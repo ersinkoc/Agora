@@ -86,7 +86,8 @@ export interface Live {
 
 export class CommandError extends Error {
   // The error's parameters as text (stable values such as `policy`, never user-facing text).
-  // `unanswered` (F518530): the request was sent and the link ended before its answer, so it may have been done.
+  // `unanswered` (F518530): the request was sent and the link, this window's or the machine's to the hub, ended before its answer, so it
+  // may have been done.
   constructor(readonly code: string, readonly params: Record<string, string> = {}, readonly unanswered = false) {
     super(code);
   }
@@ -509,7 +510,9 @@ export function connectLive(o: LiveOptions): Live {
           pending.delete(r.requestId);
           if (r.err) {
             if (p && !p.quiet && r.err.code === 'approval.grant_required') o.onGrantRequired?.(p.node, p.body);
-            p?.reject(new CommandError(r.err.code ?? 'error', paramsOf(r.err.params)));
+            const params = paramsOf(r.err.params);
+            // t-14077: the hub had handed it to the machine, whose connection ended before the answer: nobody can say what became of it.
+            p?.reject(new CommandError(r.err.code ?? 'error', params, r.err.code === 'node.offline' && params.relayed === 'true'));
           }
           else p?.resolve(r.ok ?? agora.v1.CommandOk.create());
         } catch { /* a garbled answer: the request stays pending until the connection ends */ }

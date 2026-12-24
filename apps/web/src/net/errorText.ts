@@ -104,7 +104,7 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = {
 const COMPLETE = new Set(['agent.sandbox_unavailable', 'agent.not_found']);
 /** The command may have reached the machine all the same: the hub says `node.offline` both when it could not send it and when the
  *  machine's link ended before its answer (server/commands.rs), and `node.timeout` when no answer came in time, so the flow never says it
- *  was not done. */
+ *  was not done, except where the hub itself says that it never sent it (`neverSent`). */
 // Read off docs/specs/error-codes.md with one question, "can this come after the effect?" (agent-305): an adapter that did not confirm
 // the call (ADR-0110), an input no kept receipt confirms, an adapter that crashed after the text was handed over, a mesh bridge that lost
 // the call or its answer (ADR-0075).
@@ -169,8 +169,15 @@ export const retryHelps = (refusal: unknown): boolean => {
 /** Whether a refusal may have come after the command took effect (UNCERTAIN). */
 export const mayHaveHappened = (refusal: unknown): boolean => {
   const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
-  return typeof code === 'string' && UNCERTAIN.has(code) && windowLink(refusal) !== 'unsent';
+  return typeof code === 'string' && UNCERTAIN.has(code) && windowLink(refusal) !== 'unsent' && !neverSent(refusal);
 };
+
+/** t-14077: a machine's `node.offline` whose command never left the hub (`relayed` `false`). Without the parameter (an older hub) nobody
+ *  knows. */
+function neverSent(refusal: unknown): boolean {
+  const { code, params } = (typeof refusal === 'object' && refusal !== null ? refusal : {}) as { code?: unknown; params?: { relayed?: unknown } | null };
+  return code === 'node.offline' && params?.relayed === 'false';
+}
 
 /** `node.offline` without a machine's id is this window's own link to your Agora, not a machine's (net/live.ts): `unsent` when it was
  *  closed before the command left (`unanswered` false), `lost` when it ended before the answer (`unanswered` true). A refusal without
@@ -195,7 +202,7 @@ export function refusalSentence(refusal: unknown, o: Outcome, machine?: string):
   if (link === 'lost') return `${t('refused-link-lost')} ${t(o.uncertain, { named: 'no', machine: '' })}`;
   const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
   const name = machine ? visible(machine) : '';
-  const maybe = typeof code === 'string' && UNCERTAIN.has(code);
+  const maybe = typeof code === 'string' && UNCERTAIN.has(code) && !neverSent(refusal);
   const said = refusalWhat(refusal, machine);
   // No words that can be shown (a flow that carries the code alone, or a protocol word): a refusal that can come after the effect still
   // says that it may have happened, never the general "…Try again." (agent-305).

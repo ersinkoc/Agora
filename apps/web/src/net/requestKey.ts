@@ -7,6 +7,6 @@
 export const newRequestKey = (): string => crypto.randomUUID?.()
   ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
-/** Whether nobody can say what became of the request that failed so: this window's link ended while it waited (`unanswered`,
- *  net/live.ts), or its machine did not answer the hub in time. */
+/** Whether nobody can say what became of the request that failed so: this window's link, or its machine's to the hub,
+ *  ended while it waited (`unanswered`, net/live.ts), or its machine did not answer the hub in time. */
 export const answerLost = (e: { code?: string; unanswered?: boolean }): boolean => !!e.unanswered || e.code === 'node.timeout';

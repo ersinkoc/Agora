@@ -952,6 +952,11 @@ async fn a_node_that_leaves_mid_command_gives_the_client_node_offline() {
             let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
             assert_eq!(r.request_id, "x");
             assert_eq!(err_code(&r), "node.offline");
+            assert_eq!(
+                relayed(&r).as_deref(),
+                Some("true"),
+                "the node had it: it may be done"
+            );
             break;
         }
     }
@@ -962,8 +967,24 @@ async fn a_node_that_leaves_mid_command_gives_the_client_node_offline() {
         if (fr.stream_id, fr.kind) == (STREAM_COMMANDS, 1) {
             let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
             assert_eq!(err_code(&r), "node.offline");
+            assert_eq!(
+                relayed(&r).as_deref(),
+                Some("false"),
+                "it never left the hub"
+            );
             break;
         }
+    }
+}
+
+/// `node.offline`'s `relayed` parameter (t-14077): the command had been handed to the node's connection.
+fn relayed(r: &v1::CommandResponse) -> Option<String> {
+    let Some(v1::command_response::Result::Err(e)) = &r.result else {
+        return None;
+    };
+    match e.params.get("relayed")?.value.as_ref()? {
+        v1::param_value::Value::Str(s) => Some(s.clone()),
+        v1::param_value::Value::Int(i) => Some(i.to_string()),
     }
 }
 
@@ -3687,6 +3708,19 @@ async fn a_member_gives_sees_and_ends_only_the_grants_of_its_own_projects() {
             ("GrantRevoke", "auth.forbidden"),
             ("GrantRevoke", "ok"),
         ]
+    );
+    // t-14077: the machine leaves while only its list was asked for. The end itself never left the hub, so nothing may have been done.
+    client
+        .send(&command_frame("r8", "n1", revoke("g-mine")))
+        .await
+        .unwrap();
+    let asked = recv(&mut node).await;
+    assert_eq!(asked.stream_id, STREAM_COMMANDS);
+    drop(node);
+    let r = response(&mut client).await;
+    assert_eq!(
+        (r.request_id.as_str(), err_code(&r), relayed(&r).as_deref()),
+        ("r8", "node.offline", Some("false"))
     );
 }
 

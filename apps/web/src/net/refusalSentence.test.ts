@@ -20,7 +20,7 @@ import { UPDATE_OUTCOME, type UpdateOffer } from './nodeUpdate';
 import { SIGN_IN_OUTCOME, signInErrorWords } from './signIn';
 import { postErrorWords, TEAM_CHAT_OUTCOME } from './teamChatPost';
 import { approvalNotice, noticeWords, APPROVAL_OUTCOME } from './approval';
-import { refusalSentence, STAYS_GENERAL, UNCERTAIN, type Outcome } from './errorText';
+import { mayHaveHappened, refusalSentence, STAYS_GENERAL, UNCERTAIN, type Outcome } from './errorText';
 import { ROLE_REFUSAL, START_OUTCOME, startRefusalKey } from './startRefusal';
 
 const table = readFileSync('../../docs/specs/error-codes.md', 'utf8');
@@ -101,6 +101,15 @@ describe('what follows a refusal (t-13602)', () => {
       expect(words, f.name).toContain(plain('refused-offline'));
       expect(words, f.name).toContain(t(f.outcome.uncertain));
       expect(words, f.name).not.toContain(t(f.outcome.notDone));
+    }
+  });
+  it('says it was not done where the hub says the command never left it, and only there (t-14077)', () => {
+    const said = (relayed?: string) => ({ code: 'node.offline', params: { node_id: 'laptop', ...(relayed ? { relayed } : {}) } });
+    expect(refusalSentence(said('false'), PROMPT_OUTCOME)).toBe(`${plain('refused-offline')} ${t(PROMPT_OUTCOME.notDone)}`);
+    expect(mayHaveHappened(said('false'))).toBe(false);
+    for (const other of ['true', undefined]) {
+      expect(refusalSentence(said(other), PROMPT_OUTCOME)).toContain(t(PROMPT_OUTCOME.uncertain));
+      expect(mayHaveHappened(said(other))).toBe(true);
     }
   });
   it('never says it was not done for any refusal that can come after the effect, in any flow (agent-305)', () => {

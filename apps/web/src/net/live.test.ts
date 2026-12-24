@@ -717,6 +717,20 @@ describe('commands and terminals', () => {
     live.close();
   });
 
+  it("says nobody answered when the machine's connection ended with the command already on it, and only then (t-14077)", async () => {
+    const { live, s, sentFrames } = setup();
+    const ask = async (params: Record<string, { str: string }>) => {
+      const p = live.command('laptop', { agentPrompt: { agentId: 'agent-1', text: 'go' } }).catch((e: unknown) => e);
+      const req = v1.CommandRequest.decode(sentFrames().at(-1)?.payload as Uint8Array);
+      answer(s, req.requestId, { err: { code: 'node.offline', params } });
+      return p;
+    };
+    expect(await ask({ node_id: { str: 'laptop' }, relayed: { str: 'true' } })).toMatchObject({ code: 'node.offline', unanswered: true });
+    expect(await ask({ node_id: { str: 'laptop' }, relayed: { str: 'false' } })).toMatchObject({ code: 'node.offline', unanswered: false });
+    expect(await ask({ node_id: { str: 'laptop' } })).toMatchObject({ code: 'node.offline', unanswered: false });
+    live.close();
+  });
+
   it("never holds or asks over the terminal's own replies; what the person typed waits in the terminal's own bar, not a window-wide question (t-679, t-3728)", async () => {
     const asked: unknown[] = [];
     const { live, s, sentFrames } = setup((_node, body) => asked.push(body));

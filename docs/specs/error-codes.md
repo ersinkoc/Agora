@@ -27,7 +27,7 @@ general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_fi
 | `protocol.capability_missing` | `capability` | Peer lacks a required capability |
 | `protocol.invalid_message` | `field`, `reason` (optional: `in_use`) | Message failed validation (`field = path` on `KnownFolderForget`: the hub lists no such known folder for that machine, or with `reason = in_use` a running agent works in it, ADR-0157 Amendment B; `field = argv`: a Windows node was asked to start a `.bat`/`.cmd` agent with an argument holding a line break or NUL, which `cmd.exe` cannot carry; nothing was started) |
 | `protocol.producer_mismatch` | `node_id`, `producer_id` | A node sent an event that names another producer (`producer_id`) than its certificate (`node_id`); the hub ends the connection with this code as the WebSocket close reason (protocol.md section 3) |
-| `node.offline` | `node_id` | Target node not connected |
+| `node.offline` | `node_id`, `relayed` (optional: `true`, `false`) | Target node not connected. `relayed` `true`: the hub had handed the command to the node's connection, which ended before the answer, so the command may have been done. `false`: the command never left the hub, so it was not done. Without it nothing is known of that (an older hub, or a refusal that is not a routed command's) |
 | `node.unknown` | `node_id` | The hub has never seen this node, or the request named none (ADR-0029) |
 | `node.online` | `node_id` | ADR-0073: the machine is connected, so it cannot be forgotten; only an offline machine can |
 | `node.timeout` | `node_id` | The node did not answer a routed command in time (ADR-0029) |

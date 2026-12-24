@@ -1372,6 +1372,8 @@ where
                 hub.dispatch_answered(reference, false);
             }
             audit_target_immediate(hub, who, &action, e.code.as_str(), &audit_target);
+            // Refused before anything was handed to the node.
+            let e = relayed(e, false);
             conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
                 .await?;
         }
@@ -1470,6 +1472,16 @@ where
     Ok(())
 }
 
+/// `node.offline` with whether the command had been handed to the node's connection (`relayed`, t-14077): `true`, it may have been
+/// done; `false`, it never left the hub. Any other error, and a node's own `node.offline`, stays as it is.
+fn relayed(e: Error, sent: bool) -> Error {
+    if e.code == ErrorCode::NodeOffline {
+        e.with("relayed", if sent { "true" } else { "false" })
+    } else {
+        e
+    }
+}
+
 /// The answer `item` has now (its node's, or the error that it lost its node or ran out of time), as the client gets it; `None`
 /// while it is still on its way.
 fn settle(
@@ -1517,7 +1529,7 @@ fn settle(
                             item.deadline = tokio::time::Instant::now() + COMMAND_DEADLINE;
                             return None;
                         }
-                        Err(e) => r = error_response(&item.client_request_id, &e),
+                        Err(e) => r = error_response(&item.client_request_id, &relayed(e, false)),
                     }
                 } else if !matches!(r.result, Some(v1::command_response::Result::Err(_))) {
                     r = error_response(
@@ -1598,11 +1610,13 @@ fn settle(
             }
             Some(r)
         }
-        // The node's connection ended before it answered.
-        Err(TryRecvError::Closed) => Some(error_response(
-            &item.client_request_id,
-            &Error::new(ErrorCode::NodeOffline).with("node_id", item.node.as_str()),
-        )),
+        // The node's connection ended before it answered: the command had been handed to it, so it may have been done. Not when only
+        // the list before a member's end of a grant was out: that end was never sent.
+        Err(TryRecvError::Closed) => {
+            let e = Error::new(ErrorCode::NodeOffline).with("node_id", item.node.as_str());
+            let sent = item.grant_check.as_ref().is_none_or(|c| c.revoke.is_none());
+            Some(error_response(&item.client_request_id, &relayed(e, sent)))
+        }
         Err(TryRecvError::Empty) if tokio::time::Instant::now() >= item.deadline => {
             Some(error_response(
                 &item.client_request_id,
