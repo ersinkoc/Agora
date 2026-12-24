@@ -32,8 +32,10 @@ A new `agora` therefore works with a node that has not restarted yet.
 - Hub first, as ADR-0019 says. Its page then explains what an older machine cannot do, instead of staying empty.
 - An agent on a machine that joined lately reaches a full inbox only once the *receiver's* machine is updated. Until then a channel post
   says who missed it.
-- A page left open during the hub's update keeps working. It says that Agora was updated only when it needs a part it has not loaded, so
-  a reload after the update is worth telling people.
+- A page left open during the hub's update keeps working. Once its link comes back it asks the hub for its own program file, finds it
+  gone, and says once, quietly, that Agora was updated, with Reload (`net/bundleUpdate.ts` and the window's update notice, t-5959; seen in
+  a real update on macOS on 2026-12-23). Nothing reloads by itself, and a reload keeps unsent drafts. A part it has not loaded yet says
+  the same in its place. So no step of an update has to tell people to reload; they can, to get the new page at once.
 
 ## The run
 
