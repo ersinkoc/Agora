@@ -3647,6 +3647,7 @@ mod tests {
     fn only_a_failed_start_in_an_existing_long_folder_names_the_limit() {
         let root = std::env::temp_dir().join(format!("agora-length-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        let root = plain_path(root.canonicalize().unwrap());
         let mut dir = root.clone();
         for _ in 0..4 {
             dir.push("ışık İstanbul ".repeat(5) + "x");
