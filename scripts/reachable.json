@@ -140,6 +140,9 @@
   "phoneRestart": [
     {"id": "phone.interrupted-resume", "steps": [{"hash": "#/"}], "expect": "[data-phone-interrupted] [data-phone-resume]", "wait": 60000}
   ],
+  "desktopRestart": [
+    {"id": "agent.full-page-resume", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-ended-actions] button:has-text('Resume'), [data-ended-actions] button:has-text('Start again')", "wait": 60000}
+  ],
   "phone": [
     {"id": "layout.phone-machine-actions", "steps": [{"hash": "#/machines"}], "expect": ".machine-card__actions:has(> a):has(button:has-text('New terminal')) button:has-text('Start an agent here')"},
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},

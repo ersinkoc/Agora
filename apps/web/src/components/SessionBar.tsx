@@ -182,10 +182,18 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     const items: MenuItem[] = choices(list, current).map((o) => { const no = refused.has(refusedKey(kind, o.id)); return { label: name(o), checked: o.id === current, disabled: disabled || busy || !choose || no, hint: no ? t('session-forbidden-hint') : undefined, run: () => pick(kind, o.id) }; });
     return { word, shown, items };
   };
+  // t-14151: an ended agent's settings are only read, so each is a plain chip with its value: a button there opened a menu in which nothing
+  // could be chosen.
+  const readChip = (key: string, word: string, shown: string, wide = false) => (
+    <span key={key} className={`ide-chip h-7 min-w-0 session-chip rounded-s px-2.5 ${wide ? 'max-w-full' : 'max-w-56'}`} data-session-read={key}>
+      <span className="flex-none">{word}</span>{' '}<span className="min-w-0 truncate font-medium text-ink">{shown}</span>
+    </span>
+  );
   const picker = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
     const parts = pickerParts(kind, list, current);
     if (!parts) return null;
     const { word, shown, items } = parts;
+    if (disabled) return readChip(kind, word, shown, kind === 'mode');
     return (
       <Menu label={`${word}: ${shown}`} items={items} align="start" className={kind === 'mode' ? 'ide-chip h-7 max-w-full min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink' : 'ide-chip h-7 max-w-56 min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink'}>
         {/* The space (not drawn between flex items) keeps the button's text its name, "Mode Build" in "Mode: Build" (WCAG 2.5.3, t-10983). */}
@@ -228,7 +236,7 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     const now = configChoices(o).find((c) => c.id === o.current);
     return now ? choiceName(o, now) : visible(o.current) || t('session-not-reported');
   };
-  const configChip = (o: ConfigOptionModel) => (
+  const configChip = (o: ConfigOptionModel) => disabled ? readChip(o.id, configWord(o), configShown(o)) : (
     <Menu key={o.id} label={`${configWord(o)}: ${configShown(o)}`} items={configItems(o)} align="start" className="ide-chip h-7 max-w-56 min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink">
       <span className="flex-none">{configWord(o)}</span>{' '}<span className="min-w-0 truncate font-medium text-ink">{configShown(o)}</span><Icon name="chevronDown" className="size-3" />
     </Menu>
@@ -268,7 +276,7 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     {modePicker}{modePicker && free}
     {!groups.replaces.model && picker('model', session.models, session.currentModel)}
     {groups.chips.map((o) => (o.category === 'mode' ? [configChip(o), free] : configChip(o)))}
-    {moreItems.length > 0 && <Menu label={t('session-more')} items={moreItems} align="start" className="ide-chip h-7 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink"><span>{t('session-more')}</span><Icon name="chevronDown" className="size-3" /></Menu>}
+    {disabled ? groups.more.map(configChip) : moreItems.length > 0 && <Menu label={t('session-more')} items={moreItems} align="start" className="ide-chip h-7 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink"><span>{t('session-more')}</span><Icon name="chevronDown" className="size-3" /></Menu>}
     {started.map(([id, value]) =><span key={id} className="ide-chip h-7 session-chip rounded-s px-2.5" title={t('session-started-hint')}>{t('session-started-with', { name: settingName({ id, label: `setting-${id}`, values: [], defaultValue: '' }, t), value })}</span>)}
     {notes}
   </>;
@@ -313,8 +321,12 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
         {/* The sign and the chip stay on one line: the chip's values shorten, the sign never sits alone on a row above it. */}
         <div className="flex min-w-0 max-w-full items-center gap-x-2 [&>span:last-child]:min-w-0">
         {free}
-        {items.length > 0 && (
-          <Menu label={`${t('session-settings')}: ${summary || t('session-more')}`} items={items} align="start" className="ide-chip h-7 max-w-full min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink">
+        {items.length > 0 && (disabled
+          ? <span className="ide-chip h-7 max-w-full min-w-0 session-chip rounded-s px-2.5" data-session-read="all"
+            title={[...parts.map((x) => `${x.word}: ${x.shown}`), ...[...groups.chips, ...groups.more].map((o) => `${configWord(o)}: ${configShown(o)}`)].join(', ')}>
+            <Icon name="settings" className="size-3.5 flex-none" /><span className="min-w-0 truncate font-medium text-ink">{summary || t('session-more')}</span>
+          </span>
+          : <Menu label={`${t('session-settings')}: ${summary || t('session-more')}`} items={items} align="start" className="ide-chip h-7 max-w-full min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink">
             <Icon name="settings" className="size-3.5 flex-none" /><span className="min-w-0 truncate font-medium text-ink">{summary || t('session-more')}</span><Icon name="chevronDown" className="size-3 flex-none" />
           </Menu>
         )}

@@ -195,13 +195,17 @@ try {
   // t-14016: an agent its machine's restart interrupted, on the phone's Home with its Resume. Only an added node can be restarted here
   // (agent-313): it runs one fake chat agent, its restart leaves that agent "Stopped with its machine", and the node is stopped again
   // afterwards, so the tablet's walk below still finds the machines it did before.
-  if (list.phoneRestart?.some(row => !only || row.id.startsWith(only))) {
+  if ([...list.phoneRestart, ...list.desktopRestart].some(row => !only || row.id.startsWith(only))) {
     const peer = await stack.addNode({ id: 'restart-peer', project: proj, hostname: 'restart-peer' });
     const lost = peer.run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
     await new Promise(resolve => setTimeout(resolve, 2000));
     try {
       await peer.restart();
       await walk(list.phoneRestart, 'phone');
+      // t-14151: the same agent's full page in a wide window.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await walk(list.desktopRestart, 'desktop');
+      await page.setViewportSize({ width: 390, height: 844 });
     } finally {
       peer.stop();
     }

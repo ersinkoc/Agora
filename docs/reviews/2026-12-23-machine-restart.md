@@ -111,8 +111,8 @@ The first three rows are card t-13898; the first two were run since (2026-12-23,
   kept the lines it held.
   Taken again on 2026-12-24 with main at b422602ba, where a node reads an ended agent's conversation from its file (t-13973): the
   question reads "Not answered", in both themes. The shell's page says that its output is no longer available. The full page of one agent
-  (`#/agent/…`) offers neither Resume nor Start again at desktop width; the Agents place and the phone do. The agents over the limit were
-  not looked at in pictures.
+  (`#/agent/…`) offered neither Resume nor Start again at desktop width; since t-14151 it does, as the Agents place and the phone. The
+  agents over the limit were not looked at in pictures.
 - **A project shared across machines**: claims and leases there go through the hub's board, another path.
 - **Another boot.** The agents' identities hold the boot id (`/proc/sys/kernel/random/boot_id`) and there is no test hook for another
   one; every process was gone, so no identity could match anyway. A same-boot run does not show a wiped runtime folder or tmpfs, or pids

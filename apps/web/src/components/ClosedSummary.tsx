@@ -1,10 +1,9 @@
-import { RestartClosed } from './RestartClosed';
+import { EndedActions } from './EndedActions';
 import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { noticeText, type ChatLine, type ChatSource } from '../net/chat';
 import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
-import { resumeReasonKey } from '../net/directory';
 import { endedWithError, shownExitCode, type AgentTileModel, type ResumeAction } from '../model';
 import { ago, duration } from '../net/time';
 import { Icon } from './Icon';
@@ -81,18 +80,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           <p className="m-0 min-w-0 flex-1">{t('closed-wakes-on-mail')}</p>
           {onForget && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
         </div>}
-        <RestartClosed key={agent.id} agent={agent} />
-        {agent.interrupted?.stillRunning && onResume && <div className="flex flex-wrap gap-2">
-          <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('stop')}>{t('action-stop-old')}</button>
-        </div>}
-        {agent.interrupted && !agent.interrupted.stillRunning && onResume && <div className="flex flex-wrap gap-2">
-          {agent.interrupted.resumable && <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('resume')}><Icon name="play" className="size-4" />{t('action-resume')}</button>}
-          <button type="button" className={agent.interrupted.resumable ? 'button' : 'button button--primary'} disabled={resuming} onClick={() => onResume('again')}>{t('action-start-again')}</button>
-        </div>}
-        {!agent.interrupted && agent.restartable?.resumable && onResume && <div className="flex flex-wrap gap-2">
-          <button type="button" className="button" disabled={resuming} onClick={() => onResume('resume')}><Icon name="play" className="size-4" />{t('action-resume')}</button>
-        </div>}
-        {resumeError && <p role="alert" className="m-0 text-danger">{t(resumeReasonKey(resumeError))}</p>}
+        <EndedActions agent={agent} onResume={onResume} resuming={resuming} resumeError={resumeError} />
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-m border border-line bg-surface-1 p-4 text-[0.8125rem]">
           <dt className="text-muted">{t('closed-machine')}</dt><dd className="m-0 truncate">{visible(agent.machine)}</dd>
           <dt className="text-muted">{t('closed-folder')}</dt><dd className="m-0 break-all font-mono text-xs">{visible(agent.workspace || agent.project || '—')}</dd>

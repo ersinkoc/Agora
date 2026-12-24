@@ -30,11 +30,13 @@ import type { ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import { Suspense, useMemo, useState } from 'react';
 import { EndedUnknown } from '../components/EndedUnknown';
+import { canResume, EndedActions } from '../components/EndedActions';
+import { useResume } from '../components/useResume';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { endedWithError, machineKey, shownExitCode, type AgentTileModel } from '../model';
+import { endedWithError, machineKey, shownExitCode, type AgentTileModel, type ResumeAction } from '../model';
 import { typingPlaces } from '../terminal/typingChoice';
 import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
@@ -42,7 +44,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, previews, machines = [], onPreview, cpuCount = 0 }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, onResume, previews, machines = [], onPreview, cpuCount = 0 }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -66,6 +68,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   /** How many of its helpers run now: a change reads the permissions again (the remaining count). */
   helpers?: number;
   onBack: () => void;
+  /** t-14151: brings back an agent that no longer runs, as its summary and the phone do; absent where this person may not. */
+  onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
   /** t-10944: the previews this window may show, the machines' names, and bringing the window's Preview pane; absent where previews are
    *  not offered. */
   previews?: { state: PreviewState; actions: PreviewActions };
@@ -81,6 +85,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
   // The notice sits above the cards and moves them, so a change there starts the dwell again too.
   const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
+  const { resume, resuming, resumeError } = useResume(onResume, stale);
   // ADR-0186: a different agent starts on its terminal again.
   const [chatFor, setChatFor] = useState<string>();
   // t-13780 (agent-305): once this agent's page was drawn for an ended agent the window cannot tell, it stays so (a list of kinds that
@@ -138,6 +143,10 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
+        {agent.closed && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-2 empty:hidden" data-ended-actions="">
+          <EndedActions agent={agent} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id}
+            resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} />
+        </div>}
         {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
         {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} />}

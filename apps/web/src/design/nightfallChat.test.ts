@@ -62,6 +62,7 @@ describe("Nightfall's chat", () => {
     const prompt = readFileSync('src/components/PromptBox.tsx', 'utf8');
     expect(prompt).toContain('chat-send');
     expect(prompt).toContain('gap-(--chat-stack-gap)');
-    expect(readFileSync('src/components/SessionBar.tsx', 'utf8').match(/session-chip rounded-s /g)?.length).toBe(6);
+    // Every chip there: six that open, two read-only ones of an ended agent (t-14151).
+    expect(readFileSync('src/components/SessionBar.tsx', 'utf8').match(/session-chip rounded-s /g)?.length).toBe(8);
   });
 });
