@@ -115,6 +115,26 @@ function Install-AgoraRelease {
             throw
         }
     }
+    # Give a next step only for the failure we saw. A missing checksum or a refused redirect
+    # does not mean that the requested version is missing.
+    function Fail-Download($failure, [string]$url, [bool]$program) {
+        $e = $failure.Exception
+        $detail = ($e.Message -replace '[\r\n]+', ' ').Trim()
+        if ($detail.Length -gt 220) { $detail = $detail.Substring(0, 217) + '...' }
+        if ($program -and $named -and $e.Response -and [int]$e.Response.StatusCode -eq 404) {
+            Fail "There is no Agora $Version for Windows. Check -Version, or leave it out for the newest.`n$detail"
+        }
+        while ($e) {
+            if ($e -is [Net.Sockets.SocketException] -or $e -is [TimeoutException] -or
+                ($e -is [Net.WebException] -and $e.Status -in 'NameResolutionFailure', 'ProxyNameResolutionFailure', 'ConnectFailure', 'Timeout', 'ConnectionClosed', 'ReceiveFailure')) {
+                $check = if ($BaseUrl) { ' and -BaseUrl' } else { '' }
+                Fail "Could not reach $(([Uri]$url).Host). Check this computer's internet connection$check, then try again. Nothing was installed.`n$detail"
+            }
+            $e = $e.InnerException
+        }
+        Fail "download failed: $url ($detail)"
+    }
+
     function Fail-InstallFolder {
         Fail "$Dir cannot be used as the install folder (nothing was installed). Please pass -Dir with a folder you can write to."
     }
@@ -150,6 +170,7 @@ function Install-AgoraRelease {
     if ($Version -and $Version -notmatch '^[0-9][0-9.]*$') { Fail "not a release version: $Version" }
 
     # The newest release of the address `$b`, from where `releases/latest` redirects (no API call, no rate limit); the API if that fails.
+    $latest = @{}
     function Get-LatestVersion([string]$b) {
         $tag = ''
         try {
@@ -169,7 +190,7 @@ function Install-AgoraRelease {
             $resp.Close()
             $tag = $where.TrimEnd('/').Split('/')[-1]
         }
-        catch {}
+        catch { $latest[$b] = $_ }
         if (-not $tag.StartsWith('v') -and $b -match '^https://github\.com/([^/]+/[^/]+)/releases$') {
             try { $tag = [string](Invoke-RestMethod -UseBasicParsing -MaximumRedirection 0 -Uri "https://api.github.com/repos/$($Matches[1])/releases/latest").tag_name }
             catch { $tag = '' }
@@ -222,7 +243,10 @@ function Install-AgoraRelease {
     finally { Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($chosen) { $base = $chosenBase; $Version = $chosenV }
     else {
-        if (-not $firstOk) { Fail "could not find the newest release at $($bases[0])/latest" }
+        if (-not $firstOk) {
+            if ($latest[$bases[0]]) { Fail-Download $latest[$bases[0]] "$($bases[0])/latest" $false }
+            Fail "could not find the newest release at $($bases[0])/latest"
+        }
         $base = $firstOk
         if (-not $Version) { $Version = $firstV }
     }
@@ -245,7 +269,7 @@ function Install-AgoraRelease {
         $file = Join-Path $tmp $name
         foreach ($pair in @(@($url, $file), @("$url.sha256", "$file.sha256"))) {
             try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
-            catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message))" }
+            catch { Fail-Download $_ $pair[0] ($pair[0] -eq $url) }
         }
 
         $signersProbe = Join-Path $tmp 'empty.txt'
@@ -267,7 +291,7 @@ function Install-AgoraRelease {
         }
         if ($keygen) {
             try { Get-Download -Uri "$url.sig" -OutFile "$file.sig" }
-            catch { Fail "download failed: $url.sig ($($_.Exception.Message))" }
+            catch { Fail-Download $_ "$url.sig" $false }
             $signers = Join-Path $tmp 'allowed_signers'
             [IO.File]::WriteAllText($signers, "$ReleaseKey`n", (New-Object Text.UTF8Encoding($false)))
             # The program goes to ssh-keygen's standard input as a file: PowerShell's pipeline would turn its bytes into text.
@@ -298,7 +322,7 @@ function Install-AgoraRelease {
             $manifest = Join-Path $tmp 'agora-manifest.json'
             foreach ($pair in @(@($manifestUrl, $manifest), @("$manifestUrl.sig", "$manifest.sig"))) {
                 try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
-                catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message))" }
+                catch { Fail-Download $_ $pair[0] $false }
             }
             $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
                 -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'agora-release-manifest', '-s', "`"$manifest.sig`"") `
@@ -344,7 +368,7 @@ function Install-AgoraRelease {
             try { Get-Download -Uri "$appUrl.sha256" -OutFile $appChecksum }
             catch {
                 if ($DesktopMode -ne 'auto' -or $_.Exception.Response.StatusCode -ne 404) {
-                    Fail "download failed: $appUrl.sha256 ($($_.Exception.Message)); nothing was installed"
+                    Fail-Download $_ "$appUrl.sha256" $false
                 }
                 Write-Host "note: the release has no desktop app to download yet: installing the program alone"
                 $wantApp = $false
@@ -354,7 +378,7 @@ function Install-AgoraRelease {
             $appSetup = Join-Path $tmp $appFileName
             Write-Host "Downloading the desktop app ($appFileName; -NoDesktop leaves it out)"
             try { Get-Download -Uri $appUrl -OutFile $appSetup }
-            catch { Fail "download failed: $appUrl ($($_.Exception.Message)); nothing was installed" }
+            catch { Fail-Download $_ "$appUrl" $false }
             $appWant = (([string](Get-Content -Raw -LiteralPath $appChecksum)).Trim() -split '\s+')[0].ToLowerInvariant()
             $appGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $appSetup).Hash.ToLowerInvariant()
             if ($appWant.Length -ne 64 -or $appWant -ne $appGot) {
@@ -362,7 +386,7 @@ function Install-AgoraRelease {
             }
             if ($signed) {
                 try { Get-Download -Uri "$appUrl.sig" -OutFile "$appSetup.sig" }
-                catch { Fail "download failed: $appUrl.sig ($($_.Exception.Message)); nothing was installed" }
+                catch { Fail-Download $_ "$appUrl.sig" $false }
                 $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
                     -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'file', '-s', "`"$appSetup.sig`"") `
                     -RedirectStandardInput $appSetup -RedirectStandardOutput (Join-Path $tmp 'aout.txt') -RedirectStandardError (Join-Path $tmp 'aerr.txt')
@@ -377,7 +401,7 @@ function Install-AgoraRelease {
                     $dm = Join-Path $tmp "$Bin-desktop-manifest.json"
                     foreach ($pair in @(@($dmUrl, $dm), @("$dmUrl.sig", "$dm.sig"))) {
                         try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
-                        catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
+                        catch { Fail-Download $_ "$($pair[0])" $false }
                     }
                     $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
                         -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'agora-desktop-manifest', '-s', "`"$dm.sig`"") `
@@ -506,33 +530,44 @@ function Install-AgoraRelease {
 
         # The user PATH, read and written without expanding it (a %VARIABLE% in it stays one).
         $pathNote = ''
-        $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
-        $userPath = [string]$envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $parts = @($userPath -split ';' | Where-Object { $_ })
-        $onPath = $parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $Dir.TrimEnd('\') }
-        if (-not $onPath) {
-            if (-not $NoModifyPath) {
+        $envKey = $null
+        $added = $false
+        $onPath = $false
+        try {
+            $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+            $userPath = [string]$envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $parts = @($userPath -split ';' | Where-Object { $_ })
+            $onPath = $parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $Dir.TrimEnd('\') }
+            if (-not $onPath -and -not $NoModifyPath) {
                 $envKey.SetValue('Path', (($parts + $Dir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
-                # Tell open programs (Explorer, new terminals) that the environment changed.
-                try {
-                    if (-not ('AgoraInstall.Env' -as [type])) {
-                        Add-Type -Namespace AgoraInstall -Name Env -MemberDefinition @'
+                $added = $true
+            }
+        }
+        catch {
+            if (-not $NoModifyPath) { Write-Warning "Could not change your user PATH. Add $Dir to your user PATH by hand." }
+        }
+        finally { if ($null -ne $envKey) { $envKey.Close() } }
+        if ($added) {
+            # Tell open programs (Explorer, new terminals) that the environment changed.
+            try {
+                if (-not ('AgoraInstall.Env' -as [type])) {
+                    Add-Type -Namespace AgoraInstall -Name Env -MemberDefinition @'
 [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
 public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 '@
-                    }
-                    $r = [UIntPtr]::Zero
-                    [void][AgoraInstall.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
                 }
-                catch {}
-                Write-Host "Added $Dir to your user PATH"
-                $pathNote = "Open a new terminal to use $Bin."
+                $r = [UIntPtr]::Zero
+                [void][AgoraInstall.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
             }
-            else {
-                $pathNote = "$Dir is not on PATH: add it, or run $dest."
-            }
+            catch {}
+            Write-Host "Added $Dir to your user PATH"
+            $pathNote = "Open a new terminal to use $Bin."
         }
-        $envKey.Close()
+        elseif (-not $onPath) {
+            # PowerShell also treats typographic apostrophes as delimiters.
+            $quoted = $dest -replace "['\u2018-\u201b]", '$0$0'
+            $pathNote = "Run this command to open Agora:`n& '$quoted'"
+        }
         if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $Dir.TrimEnd('\') })) { $env:Path = "$Dir;$env:Path" }
 
         # The release key for `agora update`, unless one is pinned already.
@@ -588,11 +623,13 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
                 & $dest service install
                 if ($LASTEXITCODE -ne 0) { Write-Warning "'$Bin service install' did not finish; run it again to see why" }
             }
-            if ($oldVersion -and $oldVersion -ne $Version) {
+            if ($oldVersion -eq $Version) { Write-Host "Agora $Version is up to date." }
+            elseif ($oldVersion) {
+                Write-Host "Updated Agora from $oldVersion to $Version."
                 Write-Host "$Bin keeps running $oldVersion until it restarts ($Bin down, then $Bin). Your agents keep running either way."
             }
         }
-        else {
+        elseif ($onPath -or $added) {
             if ($NoService) { Write-Host "Next: run '$Bin' to set this machine up." }
             else { Write-Host "Next: run '$Bin' to set this machine up (it asks whether to start $Bin when you log in)." }
         }
@@ -605,11 +642,20 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 
 # The desktop app: yes (asked for: refused where it cannot be installed), no (left out) or auto (the default: installed where the release
 # has one). An option beats AGORA_DESKTOP.
-if ($Desktop -and $NoDesktop) { throw 'error: -Desktop and -NoDesktop together: choose one' }
-$DesktopMode = 'auto'
-if ($env:AGORA_DESKTOP -in @('1', 'yes', 'true')) { $DesktopMode = 'yes' }
-elseif ($env:AGORA_DESKTOP -in @('0', 'no', 'false')) { $DesktopMode = 'no' }
-if ($Desktop) { $DesktopMode = 'yes' }
-if ($NoDesktop) { $DesktopMode = 'no' }
+try {
+    if ($Desktop -and $NoDesktop) { throw 'error: -Desktop and -NoDesktop together: choose one' }
+    $DesktopMode = 'auto'
+    if ($env:AGORA_DESKTOP -in @('1', 'yes', 'true')) { $DesktopMode = 'yes' }
+    elseif ($env:AGORA_DESKTOP -in @('0', 'no', 'false')) { $DesktopMode = 'no' }
+    if ($Desktop) { $DesktopMode = 'yes' }
+    if ($NoDesktop) { $DesktopMode = 'no' }
 
-Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -DesktopMode $DesktopMode -Unsigned:$Unsigned -BaseUrl $BaseUrl
+    Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -DesktopMode $DesktopMode -Unsigned:$Unsigned -BaseUrl $BaseUrl
+}
+catch {
+    # Never exit the caller's shell when pasted, dot-sourced or piped to Invoke-Expression.
+    if ($MyInvocation.MyCommand.CommandType -ne 'ExternalScript' -or $MyInvocation.InvocationName -eq '.' -or
+        -not $_.Exception.Message.StartsWith('error: ')) { throw }
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}

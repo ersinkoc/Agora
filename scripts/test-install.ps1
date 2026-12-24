@@ -71,7 +71,7 @@ function Invoke-WebRequest {
     `$parts = `$Uri.Split('/')
     `$root = if (`$Uri -match '/agora-test/squat/') { '$hostDir2' } else { '$hostDir' }
     `$f = Join-Path `$root (Join-Path `$parts[-2] `$parts[-1])
-    if (Test-Path -LiteralPath "`$f.offline") { throw "connection interrupted" }
+    if (Test-Path -LiteralPath "`$f.offline") { throw [Net.WebException]::new("connection interrupted", [Net.WebExceptionStatus]::ConnectFailure) }
     if (-not (Test-Path -LiteralPath `$f)) {
         `$missing = [Exception]::new("404 Not Found: `$Uri")
         `$missing | Add-Member NoteProperty Response ([pscustomobject]@{ StatusCode = 404 })
@@ -385,6 +385,59 @@ try {
         Publish 0.3.51 0.3.51
         Install-Case $shell '' @('-Version', '0.3.51')
         Expect 'a signed release with its manifest installs' ok 'Agora 0.3.51'
+        # A command the person can paste, even in a folder with spaces and a single quote.
+        Install-Case $shell '' @('-Version', '0.3.51', '-Dir', "Sam's tools") -noDir
+        $program = Join-Path $script:run "cwd\Sam's tools\agora.exe"
+        Expect 'the quoted folder installs' ok 'Agora 0.3.51' $program
+        $command = "& '" + $program.Replace("'", "''") + "'"
+        Expect-Text 'the opening command is ready to copy' "Run this command to open Agora: $command"
+        if (($script:out -join ' ') -match "Next: run 'agora'") { Write-Host "FAIL [$shell] contradictory PATH advice"; $script:failures++ }
+        Install-Case $shell '0.3.51' @('-Version', '0.3.51') -setup { param($r) Set-Content "$r\agora\machine.toml" '# set up' }
+        Expect-Text 'reinstalling says it is up to date' 'is up to date'
+        Install-Case $shell '0.3.50' @('-Version', '0.3.51') -setup { param($r) Set-Content "$r\agora\machine.toml" '# set up' }
+        Expect-Text 'installing over a set-up copy says it was updated' 'Updated'
+        Install-Case $shell '' @('-Version', '0.3.99999')
+        Expect 'an unknown version installs nothing' refused none
+        Expect-Text 'a missing version has a next step' 'Check -Version, or leave it out for the newest'
+        $lost = Join-Path $hostDir "v0.3.51\$name.offline"
+        Set-Content -LiteralPath $lost -Value 'offline'
+        try {
+            Install-Case $shell '' @('-Version', '0.3.51')
+            Expect 'a lost connection installs nothing' refused none
+            Expect-Text 'a connection failure has a next step' 'internet connection'
+            Expect-Text 'the underlying error stays' 'connection interrupted'
+            if (($script:out -join ' ') -match '-BaseUrl') { Write-Host "FAIL [$shell] no custom address was given"; $script:failures++ }
+            Install-Case $shell '' @('-Version', '0.3.51', '-BaseUrl', 'https://example.test/releases')
+            Expect-Text 'a custom release address can be checked' '-BaseUrl'
+        }
+        finally { Remove-Item -LiteralPath $lost }
+        # The stand-in is the only object a write can reach. Keep -NoModifyPath on every actual install.
+        $original = $underTest
+        $open = '[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(''Environment'', $true)'
+        if (-not $text.Contains($open)) { throw 'could not substitute the test registry' }
+        $fake = @'
+[pscustomobject]@{}
+        $envKey | Add-Member ScriptMethod GetValue { '' }
+        $envKey | Add-Member ScriptMethod SetValue { throw 'mock PATH write refused' }
+        $envKey | Add-Member ScriptMethod Close {}
+        $NoModifyPath = $false
+'@
+        try {
+            $underTest = Join-Path $T 'path-failure.ps1'
+            [IO.File]::WriteAllText($underTest, $text.Replace($open, $fake), $utf8)
+            Install-Case $shell '' @('-Version', '0.3.51')
+            Expect 'a refused PATH write leaves a working install' ok 'Agora 0.3.51'
+            Expect-Text 'a refused PATH write says what to add' 'to your user PATH by hand'
+            if (($script:out -join ' ') -match 'Added .* to your user PATH') { Write-Host "FAIL [$shell] a refused PATH write claimed success"; $script:failures++ }
+        }
+        finally { $underTest = $original }
+        # A direct -File refusal has no PowerShell source dump. Iex must return control to the caller.
+        $refusal = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $underTest -BaseUrl 'bad' -NoModifyPath -NoService -NoDesktop 2>&1
+        if ($LASTEXITCODE -ne 1 -or @($refusal).Count -ne 1 -or "$refusal" -notmatch 'error: -BaseUrl') {
+            Write-Host "FAIL [$shell] expected one error line and exit 1, got $refusal"; $script:failures++
+        }
+        $continued = & $shell -NoProfile -NonInteractive -Command "`$env:AGORA_BASE_URL='bad'; try { [IO.File]::ReadAllText('$underTest') | iex } catch { 'caught' }; 'still here'" 2>&1
+        if (($continued -join ' ') -notmatch 'caught still here') { Write-Host "FAIL [$shell] iex did not return after a refusal"; $script:failures++ }
         # ADR-0188 (S3): the second name wing.exe is the program too; an install over an earlier one renews it; another program's
         # wing.exe is left as it is, and named.
         # Made only beside a program that knows it: one that says it is 0.3.99 or newer, compared as numbers.
