@@ -653,18 +653,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone
   and all 16 tests passed in 20 runs alone and 10 beside two Vitest workers. Cause unknown. On recurrence check the terminal process
   status and capture a sample if it is still running.
-- On Linux, `cards-theme-desktop-dark` differed by 28,552 pixels once (t-13301, 2026-12-22). The saved HTML
-  had no folded count for `demo-login` where the matching draw had `data-folded` and `data-group-counts-one`.
-  All changed pixels were in the project list. Compare load and font timing with the plugin case below before
-  changing the shared wait. Keep the baseline and zero tolerance.
-- On Linux, the pinned visual check timed out once on plugin desktop light waiting for the login project counts to fold
-  (`scripts/visual-regression.mjs`, 2026-12-22, t-12960). The full repeat matched all 28 screens. At 1280 × 900, 30 more
-  light draws folded correctly (10 normal, 10 with 4× CPU slowdown, 5 with the font delayed 1.7 s, 5 with both). On the
-  277 px row, the full counts grew from 136 to 141 px as the font arrived and folded without a resize. Capture the row,
-  font state and counts width at the next timeout before changing the wait or the measurement.
-  Again in CI on 2026-12-23 (run 51255152750, plugin desktop dark). The head measured again only when its own box, its words or
-  the fonts changed, never when the counts alone grew; fixed with a browser check (t-13658). Whether that was the cause here and in the
-  cards-theme case above is not shown: remove both rows after ten clean CI or container runs.
 - `E2E_ENGINE=webkit node scripts/e2e-agent-use.mjs` on Linux (2026-12-22, t-12872) measured five controls under
   2 px just after switching to 480 px, once in three runs of the same build. The row was already flex and the next
   check found all three sort buttons. Both repeats measured zero tiny controls. On blackview
