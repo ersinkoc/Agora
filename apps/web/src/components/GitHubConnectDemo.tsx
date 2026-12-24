@@ -1,6 +1,7 @@
 // ADR-0172 build step 3 (t-6009): the GitHub tab's connect through a machine's own gh login and a connected tab's read-only label, on
 // demo data (#/gallery/github, also served by a production build). Nothing is sent anywhere: the plans and pages are answered here.
 // The review surface for its screenshots (scripts/screenshots-github-connect.mjs); not part of the visual-regression baselines.
+import { useMemo } from 'react';
 import type { agora } from '../gen/agora.js';
 import type { Device } from '../net/approval';
 import { GH_READ_CAPABILITY } from '../net/githubConnect';
@@ -52,8 +53,21 @@ function Panel({ ProjectGitHub, ProjectGitHubContext, command, label }: Views & 
 }
 
 export function GitHubConnectDemo(views: Views) {
+  // The initial read fails, including a second mount effect in Strict Mode. Try again opens the sample.
+  const retry = useMemo(() => {
+    let first = true;
+    return async (node: string, body: CommandBody) => {
+      if (first) {
+        await Promise.resolve();
+        first = false;
+        throw new CommandError('internal', { incident_id: 'demo' });
+      }
+      return connected(node, body);
+    };
+  }, []);
   return <main className="mx-auto grid w-full max-w-5xl gap-6 p-6">
     <Panel {...views} command={unbound} label="connect" />
     <Panel {...views} command={connected} label="read-only" />
+    <Panel {...views} command={retry} label="retry" />
   </main>;
 }

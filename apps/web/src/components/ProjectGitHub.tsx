@@ -6,7 +6,7 @@ import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
-import { EmptyState, Tag } from './kit';
+import { Button, EmptyState, Tag } from './kit';
 import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
 import { GitHubConnect } from './GitHubConnect';
 import { ConfirmDialog } from './kit';
@@ -150,7 +150,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   const command = source?.command;
   const live = source?.live;
   const [result, setResult] = useState<agora.v1.ProjectGitHubResult.$Properties>();
-  const [failed, setFailed] = useState(false);
+  const [readState, setReadState] = useState<'idle' | 'failed' | 'retrying'>('idle');
   const [offered, setOffered] = useState(false);
   const [refresh, setRefresh] = useState<'idle' | 'pending' | 'queued' | 'failed'>('idle');
   const refreshBusy = useRef(false);
@@ -170,7 +170,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     if (shownFor.current !== projectId) {
       shownFor.current = projectId;
       setResult(undefined);
-      setFailed(false);
+      setReadState('idle');
       setInvestigationFailed(false);
       setDisconnect(undefined);
     }
@@ -182,12 +182,12 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
         if (generation.current !== token) return;
         if (!page) throw new Error();
         setResult(page);
-        setFailed(false);
+        setReadState('idle');
         next = setTimeout(read, 15_000);
       } catch (error) {
         if (generation.current !== token) return;
         setResult(undefined);
-        setFailed(true);
+        setReadState('failed');
         if (!(error instanceof CommandError) || error.code === 'node.offline' || error.code === 'node.timeout') {
           next = setTimeout(read, 15_000);
         }
@@ -234,13 +234,20 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     } catch { if (token === generation.current) setInvestigationFailed(true); }
     finally { if (token === generation.current) { boardBusy.current = false; setAdding(false); } }
   } : undefined;
-  const empty = failed ? 'github-unavailable' : !live ? 'github-offline' : !result ? 'github-loading'
+  // Keep the focused button mounted during a poll. Only a manual retry announces that it is busy.
+  const retrying = readState === 'retrying';
+  const empty = !live ? 'github-offline' : readState !== 'idle' ? 'github-unavailable' : !result ? 'github-loading'
     : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
   const connectable = empty === 'github-unbound' && source?.owner && source.device && command
     ? connectMachines(folderNodes, source.machines ?? []) : [];
   if (!summary) return <div ref={panel} tabIndex={-1} className="grid flex-1 place-content-center justify-items-center gap-4 p-4">
     <EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound'
-      ? <CommandLine text={t(offered && connectable.length > 0 ? 'github-unbound-short' : 'github-unbound-ways')} /> : undefined} />
+      ? <CommandLine text={t(offered && connectable.length > 0 ? 'github-unbound-short' : 'github-unbound-ways')} /> : undefined}
+      action={empty === 'github-unavailable' && command && <Button aria-busy={retrying} aria-disabled={retrying} onClick={() => {
+        if (retrying) return;
+        setReadState('retrying');
+        setReread((n) => n + 1);
+      }}>{t(retrying ? 'github-loading' : 'changes-retry')}</Button>} />
     {connectable.length > 0 && command && source?.device && <GitHubConnect projectId={projectId} machines={connectable} command={command}
       device={source.device} onConnected={() => setReread((n) => n + 1)} onOffer={setOffered} />}
   </div>;

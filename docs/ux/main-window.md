@@ -292,8 +292,9 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   second note sits under it; plan limits a tool did report still show.
 - **Projects** lists known projects with task and machine counts. Projects that share a name also show their project identity.
   Select a project to open its task board. The **Workspaces** tab shows its folders across machines, locked files and project identity.
-  The **GitHub** tab shows the project's open pull requests, issues and checks once a machine tracks its repository (ADR-0141). While
-  none does, the owner's tab asks each of the project's machines that can read GitHub through its own `gh` login which repository its
+  The **GitHub** tab shows the project's open pull requests, issues and checks once a machine tracks its repository (ADR-0141).
+  If the window cannot read the page while connected, **Try again** rereads the hub's copy. It does not request a new GitHub check.
+  While no machine tracks the repository, the owner's tab asks each of the project's machines that can read GitHub through its own `gh` login which repository its
   folder names, and lists them, each with **Connect with <machine>'s GitHub login**, its repository and whether it is private, or
   why that machine cannot (its GitHub CLI is not logged in, its remote is not GitHub). Connect signs that machine, project and
   repository; the machine checks them again before it writes (ADR-0172). Without such a machine the tab says the two ways to connect:

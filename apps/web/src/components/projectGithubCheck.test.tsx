@@ -68,3 +68,60 @@ describe('Check now in the GitHub tab', () => {
     expect(queued()).toBe(false);
   });
 });
+
+describe('Retry a failed GitHub page read', () => {
+  const retry = () => [...host.querySelectorAll('button')].find((b) => b.textContent === t('changes-retry'));
+  it('only rereads the page and replaces the old retry timer', async () => {
+    let finish!: (value: agora.v1.CommandOk.$Properties) => void;
+    const pending = new Promise<agora.v1.CommandOk.$Properties>((resolve) => { finish = resolve; });
+    const command = vi.fn(async (_node: string, _body: CommandBody) => pending).mockRejectedValueOnce(new Error());
+    await act(async () => root.render(<ProjectGitHubContext.Provider value={{ command, live: true }}><ProjectGitHub projectId="p" /></ProjectGitHubContext.Provider>));
+    expect(host.textContent).toContain(t('github-unavailable'));
+    await advance(14_999);
+    const button = retry()!;
+    button.focus();
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    act(() => button.click());
+    expect(host.textContent).toContain(t('github-loading'));
+    await advance(1);
+    expect(command.mock.calls).toEqual(Array(2).fill(['', { projectGithubGet: { projectId: 'p' } }]));
+    await act(async () => finish(page(start, 'Now visible')));
+    expect(host.textContent).toContain('Now visible');
+    await advance(15_000);
+    expect(command).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps focus and the same retry button during and after a failed automatic read', async () => {
+    let fail!: () => void;
+    const pending = new Promise<never>((_, reject) => { fail = () => reject(new Error()); });
+    const command = vi.fn(async () => pending).mockRejectedValueOnce(new Error());
+    await act(async () => root.render(<ProjectGitHubContext.Provider value={{ command, live: true }}><ProjectGitHub projectId="p" /></ProjectGitHubContext.Provider>));
+    const button = retry()!;
+    button.focus();
+    await advance(15_000);
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(retry()).toBe(button);
+    expect(document.activeElement).toBe(button);
+    await act(async () => fail());
+    expect(retry()).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('offers no retry offline and reads again on reconnect', async () => {
+    const command = vi.fn(async () => page(start, 'Reconnected')).mockRejectedValueOnce(new Error());
+    const show = (live: boolean) => act(async () => root.render(
+      <ProjectGitHubContext.Provider value={{ command, live }}><ProjectGitHub projectId="p" /></ProjectGitHubContext.Provider>,
+    ));
+    await show(true);
+    expect(retry()).toBeTruthy();
+    await show(false);
+    expect(retry()).toBeUndefined();
+    expect(host.textContent).toContain(t('github-offline'));
+    await advance(15_000);
+    expect(command).toHaveBeenCalledTimes(1);
+    await show(true);
+    expect(host.textContent).toContain('Reconnected');
+  });
+});
