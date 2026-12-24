@@ -870,9 +870,84 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none());
         // A process outside the agent's tree is never ended: this process is not under the child.
         assert_eq!(end(pid, me, 1), Err(CloseError::Gone));
+        // Not even named with its own start time (the start time alone would let it through).
+        let mut other = sleeper();
+        let other_pid = other.0.id();
+        let other_started = agora_platform::process_start_time(other_pid).unwrap();
+        assert_eq!(end(pid, other_pid, other_started), Err(CloseError::Gone));
+        assert!(other.0.try_wait().unwrap().is_none());
         assert_eq!(end(me, pid, started), Ok(()));
         assert!(child.wait().is_ok());
         // It is gone now.
+        assert_eq!(end(me, pid, started), Err(CloseError::Gone));
+    }
+
+    /// A child that waits a minute (no window on Windows), ended when the test ends, also when it fails.
+    struct Sleeper(std::process::Child);
+
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(unix)]
+    fn sleeper() -> Sleeper {
+        Sleeper(
+            std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    #[cfg(windows)]
+    fn sleeper() -> Sleeper {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Sleeper(
+            std::process::Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    /// Windows, as `close_never_ends_the_agents_own_process`: the agent's own process named as the browser is refused, and runs on.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_close_never_ends_the_agents_own_process() {
+        let mut child = sleeper();
+        let pid = child.0.id();
+        let started = agora_platform::process_start_time(pid).unwrap();
+        assert_eq!(end(pid, pid, started), Err(CloseError::Gone));
+        assert!(child.0.try_wait().unwrap().is_none());
+    }
+
+    /// Windows, as `close_ends_a_process_that_is_in_the_agents_tree_and_nothing_else`: a process named with another start time, or
+    /// outside the agent's tree, is never ended; the one in the tree with its own start time is.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_close_ends_a_process_in_the_agents_tree_and_nothing_else() {
+        let me = std::process::id();
+        let mut child = sleeper();
+        let pid = child.0.id();
+        let started = agora_platform::process_start_time(pid).unwrap();
+        assert_eq!(end(me, pid, started + 1), Err(CloseError::Gone));
+        assert!(child.0.try_wait().unwrap().is_none());
+        assert_eq!(end(pid, me, 1), Err(CloseError::Gone));
+        // Outside the agent's tree, named with its own start time: still never ended (the start time alone would let it through).
+        let mut other = sleeper();
+        let other_pid = other.0.id();
+        let other_started = agora_platform::process_start_time(other_pid).unwrap();
+        assert_eq!(end(pid, other_pid, other_started), Err(CloseError::Gone));
+        assert!(other.0.try_wait().unwrap().is_none());
+        assert_eq!(end(me, pid, started), Ok(()));
+        assert!(child.0.wait().is_ok());
         assert_eq!(end(me, pid, started), Err(CloseError::Gone));
     }
 

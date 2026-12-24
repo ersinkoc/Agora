@@ -1661,6 +1661,127 @@ mod tests {
         }
     }
 
+    /// A PowerShell job that starts two helpers of its own (`ping`, no window), writes their pids to `AGORA_JOB_TEST_PIDS`, then waits.
+    #[cfg(windows)]
+    fn helpers_job(pids: &Path, limit: Duration) -> Job {
+        let mut j = powershell(
+            "foreach ($i in 1..2) { \
+               $s = [System.Diagnostics.ProcessStartInfo]::new('ping.exe', '-n 60 127.0.0.1'); \
+               $s.UseShellExecute = $false; $s.CreateNoWindow = $true; \
+               $p = [System.Diagnostics.Process]::Start($s); \
+               Add-Content -LiteralPath $env:AGORA_JOB_TEST_PIDS -Value $p.Id }; \
+             Start-Sleep 60",
+        );
+        j.env
+            .push(("AGORA_JOB_TEST_PIDS".into(), pids.display().to_string()));
+        j.timeout = limit;
+        j
+    }
+
+    /// The helpers a test's job wrote down, each with its start time read while it ran: a number alone may be another program's
+    /// by the time it is used.
+    #[cfg(windows)]
+    #[derive(Default)]
+    struct Helpers(std::sync::Mutex<Vec<(u32, u64)>>);
+
+    #[cfg(windows)]
+    impl Helpers {
+        /// Takes in the pids written so far that it does not know yet, with their start times.
+        fn note(&self, file: &Path) {
+            let mut known = self.0.lock().unwrap();
+            for line in std::fs::read_to_string(file).unwrap_or_default().lines() {
+                let Ok(pid) = line.trim().parse::<u32>() else {
+                    continue;
+                };
+                if known.iter().any(|(p, _)| *p == pid) {
+                    continue;
+                }
+                if let Some(start) = agora_platform::process_start_time(pid) {
+                    known.push((pid, start));
+                }
+            }
+        }
+
+        fn seen(&self) -> Vec<(u32, u64)> {
+            self.0.lock().unwrap().clone()
+        }
+
+        /// Those still running as the very process that was seen.
+        fn running(&self) -> Vec<u32> {
+            self.seen()
+                .into_iter()
+                .filter(|&(p, s)| agora_platform::process_start_time(p) == Some(s))
+                .map(|(p, _)| p)
+                .collect()
+        }
+    }
+
+    /// Ends what the test's helpers still are, whatever the test found, and only a process that is still the one seen.
+    #[cfg(windows)]
+    impl Drop for Helpers {
+        fn drop(&mut self) {
+            for (pid, start) in self.seen() {
+                let _ = agora_platform::terminate_if_started(pid, start);
+            }
+        }
+    }
+
+    /// Windows: past its time limit, and at a cancel, a job is ended with the helpers it started (its job object ends its tree),
+    /// as on Unix with its group and scope.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_job_past_its_limit_or_cancelled_leaves_no_helper() {
+        let (_d, root) = checkout();
+        for (n, cancel) in [(0x15u8, false), (0x16, true)] {
+            let pids = root.join(format!("helpers-{n}.txt"));
+            let helpers = Helpers::default();
+            let limit = Duration::from_secs(if cancel { 60 } else { 15 });
+            let j = helpers_job(&pids, limit);
+            let stop = AtomicBool::new(false);
+            let (_l, file) = log_n(&root, n);
+            let out = std::thread::scope(|s| {
+                let h = s.spawn(|| {
+                    run(
+                        &j,
+                        &place(&root, &format!("helpers-{n}")),
+                        file,
+                        &no_secrets,
+                        &stop,
+                    )
+                });
+                // Each helper is taken in, with its start time, while it runs.
+                while !h.is_finished() && helpers.seen().len() < 2 {
+                    helpers.note(&pids);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if cancel {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                h.join().unwrap()
+            });
+            assert_eq!(
+                helpers.seen().len(),
+                2,
+                "both helpers seen running: {out:?}"
+            );
+            let expected = if cancel {
+                Ended::Cancelled
+            } else {
+                Ended::Timeout { limit_s: 15 }
+            };
+            assert_eq!(out.ended, expected);
+            let at = Instant::now();
+            while !helpers.running().is_empty() && at.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert_eq!(
+                helpers.running(),
+                Vec::<u32>::new(),
+                "helpers still running (cancel: {cancel})"
+            );
+        }
+    }
+
     /// t-11956 (Windows): a job with no cap asked for has none.
     #[cfg(windows)]
     #[test]

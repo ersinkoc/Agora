@@ -696,6 +696,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   or returned “Call cancelled”. The permissions test timed out waiting for the next start even without the CLI patch.
   Include the exit code, output and elapsed time on failure, and report which condition the fixed wait did not see.
 
+- **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel and the two
+  Close refusals have Windows tests of their own since). Left, each blocked by `sh`, `sleep` or a sparse file, not by the code:
+  the window's diff and the counts stopping git at their time bound (`git.rs`, a 2 GiB sparse file: on Windows a real 2 GiB each
+  run, too much for what it shows); a process that ends its output before it exits (`git.rs`, a `sh` stand-in); the quota
+  command's time limit and output cap (`quota_command.rs`); the busy-program limit in `doctor.rs`; the supervisor's "a hung write
+  or folder holds up no other agent" (`supervisor/tests.rs`); the terminal's busy-descendant end and stop (`tests/terminal.rs`,
+  `sh` and `setsid`). Not read yet, whole files `#![cfg(unix)]` that may hold Windows cases: agora-node `tests/host_updated.rs`,
+  `tests/git_config_cleanup.rs`, `tests/private_worktrees.rs`; agora-platform `tests/stop_request_wait.rs`,
+  `tests/stop_restore.rs`, `tests/local_stream_wait.rs`. About eight `tests/*.rs` print "no sh on PATH" and run on Windows only
+  with Git's `usr\bin` on PATH.
 - **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's
   time limit is counted on `agora_platform::awake`, on Windows `QueryUnbiasedInterruptTime`, which Microsoft documents as leaving
   out sleep and hibernation. Whether a laptop in Modern Standby (S0 low-power idle, the usual "sleep" of newer laptops) is left out
