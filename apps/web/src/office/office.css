@@ -563,7 +563,7 @@
 .office-investigation .kit-btn { justify-self: start; }
 
 /* What a place holds, at a glance: the state shapes and counts of its agents (needs you first), or that the machine is offline. */
-.office-tag-name { overflow: hidden; text-overflow: ellipsis; }
+.office-tag-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* t-3145: a narrow stage (a pane or a window of about a phone's width) draws campus tags compact, so four buildings' tags fit over
    the campus: a building's name and its counts, without its project chips or its last-change note; "N need you" as its mark and N. */
 .office-narrow-only { display: none; }
@@ -626,6 +626,7 @@
 .office-project-floors { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2) var(--space-1) 2.4rem; }
 .office-project-floor {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 0.25rem;
   min-height: 1.5rem;
@@ -637,8 +638,9 @@
   font-size: var(--text-12);
   font-weight: 600;
 }
-.office-project-floor svg { width: 0.8rem; height: 0.8rem; }
-.office-project-floor .office-numeric { color: var(--text-muted); font-weight: 500; }
+.office-project-floor > span:first-of-type { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.office-project-floor svg { flex: none; width: 0.8rem; height: 0.8rem; }
+.office-project-floor .office-numeric { flex: none; color: var(--text-muted); font-weight: 500; }
 .office-project-floor:hover, .office-project-floor:focus-visible { border-color: var(--accent); color: var(--text); }
 /* The one count on a machine or floor tag that is a call to action: amber, its state's shape and its words, never colour alone. */
 .office-needs-chip {

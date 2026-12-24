@@ -110,6 +110,24 @@ try {
       if (!m.tags || !m.chips || !m.routes) fail(`${scheme} ${width}: nothing to measure (${JSON.stringify(m)})`);
       for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
       if (shots && (width === 1200 || width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
+      // Measure with a long machine name after the ordinary pictures. Both the tally and the floor count must stay visible.
+      if (width === 1440) {
+        const problems = await page.evaluate(() => {
+          const issues = [];
+          for (const selector of ['.office-building-body .office-tag-name', 'button.office-project-floor > span:first-of-type']) {
+            const label = [...document.querySelectorAll(selector)].find(e => e.offsetWidth);
+            if (!label) { issues.push('no visible ' + selector); continue; }
+            const text = label.textContent;
+            if (!label.closest('button').title.includes(text)) issues.push(selector + ' lacks its full name');
+            label.textContent = 'x'.repeat(200);
+            const parent = label.closest('.office-building-body, .office-project-floors');
+            if (parent.scrollWidth > parent.clientWidth + 1) issues.push(selector + ' overflows its column');
+            label.textContent = text;
+          }
+          return issues;
+        });
+        for (const issue of problems) fail(`${scheme} ${width}: ${issue}`);
+      }
       await ctx.close();
     }, tally);
   }

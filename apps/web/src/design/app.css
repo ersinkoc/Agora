@@ -644,7 +644,7 @@
   /* ADR-0024 Amendment D, move 4 (t-12121): Home's Working card. The avatar beside the name over "machine · project", what it does now
      on one mono line in the darker inset (decision 3), the signs that warn when it has any, then its model · effort and how long it
      has worked. No state pill: every card in the group is working, and the name's label says so. */
-  .fleet-grid--work { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); }
+  .fleet-grid--work { min-width: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); }
   .tile--work { @apply flex flex-col gap-3 p-4; }
   .tile__head--work { padding-inline-start: 0; flex-wrap: nowrap; gap: 0.625rem; }
   .tile__who { @apply grid min-w-0 flex-1 gap-0.5; }

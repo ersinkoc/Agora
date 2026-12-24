@@ -646,7 +646,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const words = mapLabels === 'full' && sceneBuildings.length <= TALLY_WORDS_LIMIT;
                   const unread = buildingUnread(entry, (id) => tiles.get(id));
                   return <Fragment key={entry.id}>
-                    {mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id)) && <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
+                    {mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id)) && <button type="button" className="office-tag office-building-tag" title={visible(entry.name)} data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
                       data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}
                       onClick={() => enterMachine(entry, scopedCampus)}>

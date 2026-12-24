@@ -104,6 +104,15 @@ for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }
       await page.waitForSelector(ready);
       await page.waitForTimeout(800);
       const { count, problems } = await page.evaluate(inspect);
+      // A single unbroken activity line used to widen the entire Working grid behind the inspector.
+      if (shell && !await page.locator('[data-working-card] .tile__activity--one').first().evaluate((line) => {
+        const grid = line.closest('.fleet-grid--work');
+        const text = line.textContent;
+        line.textContent = 'x'.repeat(200);
+        const fits = grid.clientWidth <= grid.parentElement.clientWidth + 1 && grid.scrollWidth <= grid.clientWidth + 1;
+        line.textContent = text;
+        return fits;
+      })) problems.push('a long activity line pushes Working cards outside Home');
       // The desktop demo has tiles and a request card; the phone draws its own list (redesign PR 13) and no counts.
       const enough = phone ? count.stats === 0
         : view === 'request' ? count.cards >= 1 && count.tiles >= 1 && count.stats === 0

@@ -1,0 +1,1 @@
+- Long activity lines stay inside their Home cards. Long machine names leave room for the agent count on the 3D map.
