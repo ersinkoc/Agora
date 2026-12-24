@@ -10,6 +10,8 @@
 //   --events N     a hub with much data: N events of one machine that is away are put into the stopped hub's database first
 //   --copied-program  the second machine's service runs a copy of the program (docs/guides/install.md), replaced beside
 //                  `agora update`; see "What it does not show"
+//   --mixed HUB,NODE  machines that stay on different versions (each a version or a program, as above): desk's hub and node are HUB,
+//                  lin's node is NODE, and nothing is updated; --to is what `agora update --check` finds. It may stand without --from
 //   --keep         keeps the scratch folders (they are kept after a failure too)
 // AGORA_FAKE_AGENT names another fake agent (default target/debug/agora-fake-agent). Exit 1 when one check is false.
 //
@@ -52,11 +54,12 @@ else await outside(process.argv.slice(2));
 // ---- outside the sandbox: the programs, then one sandbox for each old version ----
 
 async function outside(argv) {
-  const usage = (why) => { console.error(`${why}\nusage: node scripts/update-rehearsal.mjs --from VERSION|PROGRAM [--from …] --to VERSION|PROGRAM [--events N] [--copied-program] [--keep]`); process.exit(2); };
-  const from = []; let to, events = 0, copied = false, keep = false;
+  const usage = (why) => { console.error(`${why}\nusage: node scripts/update-rehearsal.mjs [--from VERSION|PROGRAM …] [--mixed HUB,NODE …] --to VERSION|PROGRAM [--events N] [--copied-program] [--keep]`); process.exit(2); };
+  const from = [], mixed = []; let to, events = 0, copied = false, keep = false;
   for (let i = 0; i < argv.length; i++) {
     const value = () => argv[++i] ?? usage(`${argv[i - 1]} needs a value`);
     if (argv[i] === '--from') from.push(value());
+    else if (argv[i] === '--mixed') { const pair = value().split(','); if (pair.length !== 2 || !pair.every(Boolean)) usage('--mixed takes HUB,NODE'); mixed.push(pair); }
     else if (argv[i] === '--to') to = value();
     else if (argv[i] === '--events') { events = Number(value()); if (!Number.isInteger(events) || events < 1) usage('--events takes a whole number'); }
     else if (argv[i] === '--copied-program') copied = true;
@@ -64,7 +67,7 @@ async function outside(argv) {
     else usage(`unknown: ${argv[i]}`);
   }
   if (process.platform !== 'linux' || !TARGET) usage('this rehearsal runs on Linux (x86_64 or arm64) only');
-  if (!from.length || !to) usage('--from and --to are needed');
+  if (!(from.length || mixed.length) || !to) usage('--to, and --from or --mixed, are needed');
   const root = path.resolve(path.dirname(self), '..');
   const fake = path.resolve(process.env.AGORA_FAKE_AGENT ?? path.join(root, 'target/debug/agora-fake-agent'));
   const pw = path.resolve(process.env.PW_DIR ?? path.join(root, 'apps/web'));
@@ -109,9 +112,12 @@ async function outside(argv) {
       fs.writeFileSync(m, `${JSON.stringify({ format: 1, version: nextVersion, channel: 'stable', published_ms: Date.now() - 7_200_000, targets: [{ target: TARGET, file: FILE, size: fs.statSync(p).size, sha256: sha256(p) }] })}\n`); sign(m, 'agora-release-manifest');
       fs.copyFileSync(`${key}.pub`, path.join(programs, 'release-key'));
     }
-    const runs = from.map((what, i) => {
-      const old = get(what); fs.copyFileSync(old.program, path.join(programs, `old-${i}`)); fs.chmodSync(path.join(programs, `old-${i}`), 0o755);
-      return { old: versionOf(old.program), next: nextVersion, program: `/p/old-${i}`, events, copied, w: path.join(work, `w${i}`), log: path.join(work, `run-${i}.log`) };
+    const runs = [...from.map((what) => [what]), ...mixed].map((pair, i) => {
+      const [desk, lin = desk] = pair.map((what, j) => {
+        const { program } = get(what), name = `old-${i}-${j}`; fs.copyFileSync(program, path.join(programs, name)); fs.chmodSync(path.join(programs, name), 0o755);
+        return { program: `/p/${name}`, version: versionOf(program) };
+      });
+      return { old: desk.version, next: nextVersion, program: desk.program, other: pair[1] && lin, events, copied, w: path.join(work, `w${i}`), log: path.join(work, `run-${i}.log`) };
     });
     const codes = await Promise.all(runs.map((r) => new Promise((done) => {
       fs.mkdirSync(r.w); const out = fs.openSync(r.log, 'w');
@@ -126,7 +132,7 @@ async function outside(argv) {
     })));
     runs.forEach((r, i) => {
       const text = fs.readFileSync(r.log, 'utf8'), lines = text.split('\n'), ok = lines.filter((l) => l.startsWith('TRUE ')).length;
-      console.log(`\n${r.old} -> ${r.next}: ${ok} true, ${lines.filter((l) => l.startsWith('FALSE ')).length} false, exit ${codes[i]}`);
+      console.log(`\n${r.other ? `hub ${r.old}, node ${r.other.version}` : `${r.old} -> ${r.next}`}: ${ok} true, ${lines.filter((l) => l.startsWith('FALSE ')).length} false, exit ${codes[i]}`);
       for (const l of lines) if (/^(FALSE |TIME |NOTE )/.test(l)) console.log(`  ${l}`);
       // A run that ended early must not pass for its few true lines.
       if (codes[i] !== 0 || !lines.includes('COMPLETE')) { failed = true; console.log(codes[i] === 124 ? '  it ran out of time' : `  the last lines:\n${lines.slice(-12).map((l) => `    ${l}`).join('\n')}`); }
@@ -139,7 +145,7 @@ async function outside(argv) {
 
 // ---- inside the sandbox: /p the programs, /w the scratch folder ----
 
-async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copied, chrome }) {
+async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events, copied, chrome }) {
   const PORT = 7443, PROJECT = '6f0d8c1e-2a59-4a7e-9d3a-0c1d2e3f4a5b';
   let bad = 0;
   const check = (what, ok, more = '') => { if (!ok) bad++; console.log(`${ok ? 'TRUE ' : 'FALSE'} ${what}${ok ? '' : `  << ${String(more).slice(0, 900).replace(/\n/g, ' | ')}`}`); return ok; };
@@ -163,10 +169,10 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     const t = setTimeout(() => { out += '\n[TIMED OUT]'; c.kill('SIGKILL'); }, ms);
     c.on('close', (code) => { clearTimeout(t); done({ code, out: out.trim() }); });
   });
-  const machine = (id, roles, copy = false) => {
+  const machine = (id, roles, copy = false, program = OLD_PROGRAM) => {
     const home = `/w/${id}`, prog = `${home}/prog/agora`, service = copy ? `/w/step-${id}/agora` : prog, proj = `/w/p-${id}`, user = `/w/u-${id}`;
     for (const d of [`${home}/manifests`, `${home}/data`, `${home}/hub`, path.dirname(prog), path.dirname(service), proj, user]) fs.mkdirSync(d, { recursive: true });
-    for (const p of new Set([prog, service])) { fs.copyFileSync(OLD_PROGRAM, p); fs.chmodSync(p, 0o755); }
+    for (const p of new Set([prog, service])) { fs.copyFileSync(program, p); fs.chmodSync(p, 0o755); }
     if (fs.existsSync('/p/release-key')) for (const d of [home, `${home}/hub`]) fs.copyFileSync('/p/release-key', `${d}/release-key`);
     const env = { PATH: `${path.dirname(prog)}:/usr/bin:/bin`, HOME: user, USER: 'rehearsal', AGORA_HOME: home, AGORA_LANG: 'en', LANG: 'C.UTF-8', TMPDIR: '/tmp', HOSTNAME: id, AGORA_NO_BROWSER: '1',
       AGORA_RELEASE_URL: `http://127.0.0.1:${releases.address().port}`, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
@@ -176,9 +182,10 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     fs.writeFileSync('/w/up.toml', '[[frame]]\ntext = "up\\n"\ndelay_ms = 6000000\n');
     kind('peer', '[process]\nlaunch = ["/p/agora-fake-agent", "--script", "/w/up.toml", "--relay"]\n[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]');
     kind('chat', '[adapter]\ncommand = ["/p/agora-fake-agent", "--adapter"]');
+    kind('turns', '[adapter]\ncommand = ["/p/agora-fake-agent", "--adapter", "--turns"]'); // a prompt behind its turn waits at the node
     kind('tick', `[process]\nlaunch = ["/usr/bin/python3", "-u", "/p/tick.py", "/w/tick-${id}"]`);
     fs.writeFileSync(`${home}/machine.toml`, `roles = ${roles}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"]\nresume = "auto"\n`);
-    const m = { id, home, proj, env, service, services: {} };
+    const m = { id, home, proj, env, service, program, services: {} };
     m.agora = (...a) => run(prog, a, env);
     m.typed = async (...a) => { const r = await m.agora(...a); console.log(`\n[${id}] $ agora ${a.join(' ')}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
     m.up = (role) => {
@@ -199,7 +206,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     return /^\/p\/agora-fake-agent|tick\.py/.test(line) ? [`${pid}:${read(`/proc/${pid}/stat`).split(' ')[21]}`] : [];
   }).sort().join(',');
   // One MCP client on an agent's socket, by the program that agent was started with, as a running agent keeps it over an update.
-  const client = (m, a, program = OLD_PROGRAM) => {
+  const client = (m, a, program = m.program) => {
     const c = spawn(program, ['mesh', 'stdio', '--socket', `${m.home}/r/${a}.sock`], { env: { ...m.env, AGORA_HOME: '/w/none' }, stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '', n = 1; c.stdout.on('data', (d) => { out += d; });
     const send = (x) => c.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...x })}\n`);
@@ -217,17 +224,17 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
 
   let browser;
   try {
-    const desk = machine('desk', '["hub", "node"]'), lin = machine('lin', '["node"]', copied);
+    const desk = machine('desk', '["hub", "node"]'), lin = machine('lin', '["node"]', copied, other?.program);
     desk.up('hub'); await until(listening, 30);
     const enroll = async (m) => {
       const code = /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec((await desk.agora('hub', 'code', '--hub-dir', '/w/desk/hub')).out)?.[0];
       const r = await m.agora('node', 'enroll', '--hub', `wss://localhost:${PORT}`, '--ca', '/w/desk/hub/ca.pem', '--code', code, '--id', m.id); check(`${m.id} joins`, r.code === 0, r.out);
     };
     if (events) await manyEvents(machine('away', '["node"]'), enroll, desk, { events, until, listening, check });
-    await enroll(desk); await enroll(lin); desk.up('node'); lin.up('node'); await desk.runs('node', OLD); await lin.runs('node', OLD);
+    await enroll(desk); await enroll(lin); desk.up('node'); lin.up('node'); await desk.runs('node', OLD); await lin.runs('node', other?.version ?? OLD);
     await until(async () => (await desk.agora('status')).out.includes('connected to'), 30);
     const a = {};
-    for (const [k, m, w] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, 'chat'], ['lt', lin, 'tick']]) a[k] = await m.start(w);
+    for (const [k, m, w] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, other ? 'turns' : 'chat'], ['lt', lin, 'tick']]) a[k] = await m.start(w);
     if (!check('eight agents start', Object.values(a).every(Boolean), JSON.stringify(a))) throw new Error('setup');
     await sleep(1500);
     await desk.agora('agent', 'prompt', a.chat, 'hello-before'); await desk.agora('agent', 'prompt', a.busy, 'hold:STARTED|FINISHED'); await lin.agora('agent', 'prompt', a.lc, 'hello-lin'); await sleep(1500);
@@ -237,8 +244,11 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     let shut = 0; const off = [];
     // Connected again means the hub said something on the new connection, not that the window tried one.
     page.on('websocket', (w) => { w.on('framereceived', () => { if (shut) { off.push(Date.now() - shut); shut = 0; } }); w.on('close', () => { shut ||= Date.now(); }); });
-    const code = /app: (\S+) \(/.exec((await desk.agora('hub', 'login', '--hub-dir', '/w/desk/hub')).out)?.[1] ?? 'none';
-    await page.goto(`https://localhost:${PORT}/`); await page.fill('input', code); await page.click('button[type=submit]'); await sleep(3000);
+    const signIn = async (w) => {
+      const code = /app: (\S+) \(/.exec((await desk.agora('hub', 'login', '--hub-dir', '/w/desk/hub')).out)?.[1] ?? 'none';
+      await w.goto(`https://localhost:${PORT}/`); await w.fill('input', code); await w.click('button[type=submit]'); await sleep(3000);
+    };
+    await signIn(page);
     const rows = async () => (await page.locator('.xterm-rows:visible').allTextContents()).join(' ');
     // By the address's hash only: the window is never reloaded.
     const see = async (m, k) => { await page.evaluate((h) => { location.hash = h; }, `#/agent/${encodeURIComponent(`${m.id}/${a[k]}`)}`); await sleep(1500); return `${await rows()} ${await page.locator('body').innerText()}`; };
@@ -293,34 +303,71 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
       if (m.service !== `${m.home}/prog/agora`) { console.log(`NOTE  ${m.id}: its service runs a copy of the program, replaced here without root and without the protected updater`); put(m.service); }
     };
     const put = (to) => { fs.copyFileSync('/p/new', `${to}.next`); fs.chmodSync(`${to}.next`, 0o755); fs.renameSync(`${to}.next`, to); };
-    const node = async (m, name) => {
+    let was = '';
+    const node = async (m, name, version = NEW) => {
       const at = Date.now(); await m.restart('node'); await until(async () => (await m.agora('agent', 'list')).out.includes('running'), 60, 50);
-      console.log(`TIME  ${m.id}'s node away for ${Date.now() - at} ms`); check(`${name}: ${m.id}'s node runs ${NEW}`, await m.runs('node', NEW, at)); await sleep(4000);
+      console.log(`TIME  ${m.id}'s node away for ${Date.now() - at} ms`); check(`${name}: ${m.id}'s node runs ${version}`, await m.runs('node', version, at)); await sleep(4000);
+    };
+    // --mixed: what a person and the agents do while the two machines stay on their versions.
+    const newer = (v, than) => { const [x, y] = [v, than].map((t) => t.split('.').map(Number)); const i = x.findIndex((n, k) => n !== y[k]); return i >= 0 && x[i] > y[i]; };
+    const sideBySide = async () => {
+      const name = `hub ${OLD}, node ${other.version}`;
+      await look(name); await messages(name); await clean(desk, name); await clean(lin, name);
+      // To everyone in the project: the answer names who did not get it when there is one.
+      { const w = `mail-${++mail}.`, from = client(desk, a.p1), at = client(lin, a.lp); const said = await from.call('send_message', { to: '#project', body: w });
+        check(`${name}: a post to the channel reaches lin`, !!await until(async () => (await at.call('inbox', {})).includes(w), 15, 400), said); console.log(`NOTE  the channel's answer: ${said}`); from.end(); at.end(); }
+      const log = async () => (await page.locator('[role=log]:visible').allInnerTexts()).join(' ').replace(/\s+/g, ' ');
+      const type = async (text) => { await see(lin, 'lc'); const box = page.locator('form textarea:visible').last(); await box.fill(text); await box.press('Enter'); await sleep(1500); };
+      await type('typed-in-window'); check(`${name}: a prompt typed in the window is answered`, !!await until(async () => ((await log()).match(/typed-in-window/g) ?? []).length > 1, 15), await log()); await sleep(1500);
+      await type('hold:BUSY'); await until(async () => /Agent: BUSY/.test(await log()), 10); await type('left-waiting'); console.log(`NOTE  a prompt behind a turn: ${await log()}`); await page.screenshot({ path: '/w/queued.png' });
+      await type('/exit'); const ask = page.locator('[role=dialog]:visible, [role=alertdialog]:visible').last(); await ask.getByRole('button', { name: 'Close agent' }).click().catch((e) => console.log('no question to close', e.message));
+      // A chat in the middle of a turn that does not answer is given 6 s to end; the question stays open until then.
+      const ended = await until(async () => await page.locator('[data-close-confirm]').count() === 0 && (await page.locator('body').innerText()).includes('This agent has ended'), 20);
+      check(`${name}: the window stops the chat on lin`, !!ended, await page.locator('body').innerText());
+      const after = await see(lin, 'lc'); await page.screenshot({ path: '/w/stopped.png' }); console.log(`NOTE  the stopped chat: ${await log()}`);
+      check(`${name}: the window says that the waiting prompt was not sent`, /not sent/i.test(after), after);
+      console.log(`NOTE  Send again is ${await page.getByRole('button', { name: 'Send again' }).count() ? '' : 'not '}offered`); was = agents(); check(`${name}: seven agent processes`, was.split(',').length === 7, was); await node(lin, name, other.version); same(name);
+      // In a window opened now: the open one still holds what it was told before.
+      const late = await (await browser.newContext({ locale: 'en', ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage(); late.setDefaultTimeout(15000); await signIn(late);
+      await late.evaluate((h) => { location.hash = h; }, `#/agent/${encodeURIComponent(`lin/${a.lc}`)}`); await sleep(12000); // longer than the 10 s a page waits for it
+      const past = (await late.locator('[role=log]:visible').allInnerTexts()).join(' ').replace(/\s+/g, ' '); await late.screenshot({ path: '/w/ended.png' }); await late.context().close(); console.log(`NOTE  its conversation after the node's restart, in a new window: ${past}`);
+      // What docs/reviews/2026-12-24-mixed-versions.md says: the node reads it from 0.3.99 on; before that the page says why it is not there.
+      if (newer(other.version, '0.3.98')) check(`${name}: the ended chat's conversation is there`, past.includes('typed-in-window'), past);
+      else if (newer(OLD, '0.3.98')) check(`${name}: the page says that it could not be read`, /could not be read/.test(past), past);
+      else check(`${name}: the page says that nothing was said, as before 0.3.99`, /Nothing said yet/.test(past), past);
+      await messages(`${name}, after the restart`);
+      for (const m of [desk, lin]) { const u = await m.typed('update', '--check'); const v = m === desk ? OLD : other.version; check(`${name}: ${m.id}'s update check knows ${v} and ${NEW}`, u.code === 0 && u.out.includes(NEW) && (v === NEW || u.out.includes(v)), u.out); }
+      await page.evaluate(() => { location.hash = '#/machines'; }); await sleep(2500); await page.screenshot({ path: '/w/machines.png' });
+      const machines = await page.locator('main').innerText(); console.log(`NOTE  Machines: ${machines.replace(/\s+/g, ' ').slice(0, 700)}`);
+      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`/w/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
 
-    await look('before'); await top('before'); await messages('before'); const was = agents(); check('eight agent processes', was.split(',').length === 8, was);
+    const updated = async () => {
+      await look('before'); await top('before'); await messages('before'); was = agents(); check('eight agent processes', was.split(',').length === 8, was);
 
-    console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
-    const first = await hold(desk, 'p0'); await update(desk); gaps.length = 0; off.length = 0; shut = 0;
-    const at = Date.now(); await desk.restart('hub'); check(`mixed: desk's hub runs ${NEW}`, await desk.runs('hub', NEW, at)); await until(listening, 120);
-    await until(() => !shut && off.length, 40); await sleep(3000);
-    console.log(`TIME  the hub's port closed for ${gaps.join(', ')} ms`); console.log(`TIME  the window without a connection for ${off.join(', ')} ms`); check('mixed: the open window is connected again by itself', !shut && off.length > 0);
-    const before = +read('/w/tick-desk'); await node(desk, 'mixed');
-    same('mixed'); await wake(first, a.p0, 'mixed'); await messages('mixed'); await look('mixed'); check('mixed: the program in the terminal went on', +read('/w/tick-desk') > before); await clean(desk, 'mixed'); await clean(lin, 'mixed');
+      console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
+      const first = await hold(desk, 'p0'); await update(desk); gaps.length = 0; off.length = 0; shut = 0;
+      const at = Date.now(); await desk.restart('hub'); check(`mixed: desk's hub runs ${NEW}`, await desk.runs('hub', NEW, at)); await until(listening, 120);
+      await until(() => !shut && off.length, 40); await sleep(3000);
+      console.log(`TIME  the hub's port closed for ${gaps.join(', ')} ms`); console.log(`TIME  the window without a connection for ${off.join(', ')} ms`); check('mixed: the open window is connected again by itself', !shut && off.length > 0);
+      const before = +read('/w/tick-desk'); await node(desk, 'mixed');
+      same('mixed'); await wake(first, a.p0, 'mixed'); await messages('mixed'); await look('mixed'); check('mixed: the program in the terminal went on', +read('/w/tick-desk') > before); await clean(desk, 'mixed'); await clean(lin, 'mixed');
 
-    console.log('\n######## lin follows');
-    const second = await hold(lin, 'lp'); await update(lin); await node(lin, 'both new');
-    same('both new'); await wake(second, `lin/${a.lp}`, 'both new'); await messages('both new'); await clean(lin, 'both new'); await look('both new');
-    fs.writeFileSync(`${desk.proj}/go.txt`, 'yes'); // the turn held since before the update may end
-    const ended = await until(async () => { const t = await see(desk, 'busy'); return t.includes('FINISHED') && t; }, 20); check('the turn that ran over the update ends', !!ended);
-    await desk.agora('agent', 'prompt', a.chat, 'hello-after'); check('a chat answers after the update', !!await until(async () => ((await see(desk, 'chat')).match(/hello-after/g) ?? []).length > 1, 15));
-    await top('both new');
-    // An agent started with the new version waits over the next restart of its node without an error (docs/specs/mesh-tools.md).
-    a.fresh = await desk.start('peer'); await sleep(1500);
-    const from = client(desk, a.p1); await from.call('send_message', { to: a.fresh, body: 'first' }); from.end(); // a wait goes on only from a message it names
-    const third = await hold(desk, 'fresh', '/p/new');
-    await node(desk, 'the next restart'); await wake(third, a.fresh, 'the next restart', true);
-    for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`/w/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
+      console.log('\n######## lin follows');
+      const second = await hold(lin, 'lp'); await update(lin); await node(lin, 'both new');
+      same('both new'); await wake(second, `lin/${a.lp}`, 'both new'); await messages('both new'); await clean(lin, 'both new'); await look('both new');
+      fs.writeFileSync(`${desk.proj}/go.txt`, 'yes'); // the turn held since before the update may end
+      const ended = await until(async () => { const t = await see(desk, 'busy'); return t.includes('FINISHED') && t; }, 20); check('the turn that ran over the update ends', !!ended);
+      await desk.agora('agent', 'prompt', a.chat, 'hello-after'); check('a chat answers after the update', !!await until(async () => ((await see(desk, 'chat')).match(/hello-after/g) ?? []).length > 1, 15));
+      await top('both new');
+      // An agent started with the new version waits over the next restart of its node without an error (docs/specs/mesh-tools.md).
+      a.fresh = await desk.start('peer'); await sleep(1500);
+      const from = client(desk, a.p1); await from.call('send_message', { to: a.fresh, body: 'first' }); from.end(); // a wait goes on only from a message it names
+      const third = await hold(desk, 'fresh', '/p/new');
+      await node(desk, 'the next restart'); await wake(third, a.fresh, 'the next restart', true);
+      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`/w/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
+    };
+    if (other) await sideBySide(); else await updated();
     console.log('COMPLETE');
   } catch (e) { bad++; console.log(`FALSE the rehearsal broke off  << ${e.stack.replace(/\n/g, ' | ')}`); }
   watching = false; await browser?.close().catch(() => {}); process.exit(bad ? 1 : 0);

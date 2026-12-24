@@ -20,6 +20,7 @@ its folder (logs and pictures) and prints where.
 | `--from`, `--to` | A published version, downloaded and checked against its checksum and the release key, or the path of a program. A program built here is signed with a key made for the run, which the scratch homes pin instead of the real one |
 | `--events N` | A hub with much data: before the update, `N` resource reports of a third machine, which is then away, are written into the stopped scratch hub. 1,000,000 of them make a database of 93 MB |
 | `--copied-program` | The second machine's service runs a copy of the program beside the one `agora update` replaces |
+| `--mixed HUB,NODE` | Nothing is updated: `desk` runs the hub and a node on the first version or program, `lin` a node on the second, and both keep working together, over a restart of `lin`'s node too. It may be given several times and without `--from`. Give release builds or stripped programs: a debug build of 300 MB is refused by `agora update` ([what a mixed run showed](../reviews/2026-12-24-mixed-versions.md)) |
 | `--keep` | Keeps the folder after a good run too |
 
 `AGORA_FAKE_AGENT` names another fake agent. `TMPDIR` says where the folder goes; keep it short, socket paths are limited.
