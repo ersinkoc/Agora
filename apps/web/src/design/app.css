@@ -1286,7 +1286,6 @@
 .state-ring__tail { --ring-w: 6.4%; inset: 0; border-radius: 50%; background: conic-gradient(transparent 0 8%, color-mix(in oklab, var(--kit-fg) 12%, transparent) 20%, color-mix(in oklab, var(--kit-fg) 55%, transparent) 62%, var(--kit-fg) 92%);
   -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2 * var(--ring-w) - 0.4px), #000 calc(100% - 2 * var(--ring-w) + 0.4px)); mask: radial-gradient(closest-side, transparent calc(100% - 2 * var(--ring-w) - 0.4px), #000 calc(100% - 2 * var(--ring-w) + 0.4px)); }
 .state-ring__arc { stroke: var(--kit-fg); }
-.state-ring[data-ring='idle'] .state-ring__arc { stroke-width: 1.5; }
 .state-ring[data-ring='failed'] .state-ring__arc { stroke-width: 3; }
 /* Forced colours drop a gradient: the arc keeps its shape and takes the highlight's system colour (the other rings are strokes and stay). */
 @media (forced-colors: active) { .state-ring__tail { forced-color-adjust: none; background: conic-gradient(transparent 0 30%, Highlight 60%); } }

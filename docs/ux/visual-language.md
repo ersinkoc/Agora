@@ -122,7 +122,7 @@ Agents list, on tabs, in pane heads, on tiles, Home, the phone, the board, the t
 a conversation or of Team chat say who wrote, so their logos have no ring. The logo is round inside a ring, and a row or a tab with a
 ring has no second state mark at its end. The same colours, each with its own shape, so a state is told without colour and without motion:
 working an arc that turns and fades out at its tail (it says "at work", never a share of it), needs you a ring with its notch at the top right, round the amber dot, with a gentle
-fade, finished a whole ring, failed a heavy one, idle a thin one, unknown a dashed one, an unreachable machine's agent the same dashed
+fade, finished a whole ring, failed a heavy one, idle the lower half, unknown a dashed one, an unreachable machine's agent the same dashed
 one, its logo pale. No ring may turn that the window cannot vouch for: while its own connection is lost, every running agent's ring is that
 dashed one too, and the words stay what they last were. In a tile's or a card's head the mark is in the agent's own colour. The state's
 word is written beside it or, where there is no room, in its tooltip and for a screen reader.

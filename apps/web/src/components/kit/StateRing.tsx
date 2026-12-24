@@ -5,7 +5,7 @@ import { stateTone } from './Pill';
 
 // an agent's state as a ring around its avatar, in the state's kit colour (Pill.tsx's one table) and its own shape:
 // working a long turning arc with a fading tail (the maintainer's choice, t-13513; there is no share of work to fill it with), needs you a notched ring with a gentle pulse, finished a whole
-// ring, failed a heavy one, idle a thin one, unknown a dashed one. Decoration only: the state's word is written beside it by whoever
+// ring, failed a heavy one, idle the lower half, unknown a dashed one. Decoration only: the state's word is written beside it by whoever
 // draws it. Motion is CSS on transform and opacity alone, and none with reduced motion (app.css `.state-ring`), except the finished
 // settle: when an agent the person is looking at finishes, its ring fills once (the one stroke the ADR-0024 Amendment B allows).
 // t-13513: it goes round the logo at every size, and a working agent that has been quiet for a while (net/agentLife.ts) has a still, broken
@@ -18,12 +18,12 @@ const C = 2 * Math.PI * R;
 export type RingShape = UiState | 'quiet' | 'failed' | 'away' | 'stopped';
 const TONE_OF: Record<Exclude<RingShape, UiState>, UiState | 'danger'> = { quiet: 'working', failed: 'danger', away: 'unknown', stopped: 'idle' };
 const DASH: Partial<Record<RingShape, string>> = {
-  quiet: `${C * 0.09} ${C * 0.0767}`, 'needs-you': `${C * 0.78} ${C}`, unknown: '3 3.28', away: '3 3.28',
+  idle: `${C * 0.5} ${C}`, quiet: `${C * 0.09} ${C * 0.0767}`, 'needs-you': `${C * 0.78} ${C}`, unknown: '3 3.28', away: '3 3.28',
 };
 
 // Where a line begins, as a turn of the circle itself: a CSS transform on a still ring would make the browser draw it as a picture of its own,
 // at a half pixel now and then. Needs you leaves its gap at the top right, round the amber dot the logo wears there.
-const TURN = (shape: RingShape) => `rotate(${shape === 'needs-you' ? -5.4 : -90} 16 16)`;
+const TURN = (shape: RingShape) => `rotate(${shape === 'idle' ? 0 : shape === 'needs-you' ? -5.4 : -90} 16 16)`;
 
 export function StateRing({ shape, size = 'm', title, children }: { shape: RingShape; size?: 's' | 'm' | 'l'; title?: string; children: ReactNode }) {
   const tone = shape in TONE_OF ? TONE_OF[shape as keyof typeof TONE_OF] : (shape as UiState);

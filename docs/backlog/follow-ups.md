@@ -732,11 +732,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under stderr's lock (a machine's link was silent for more than 20 s with 4 s for every disk call); now it is one write for the line. Lines
   of many links at the same moment still wait one after the other. A way: a bounded queue and a thread that writes, emptied before the
   process ends.
-- **Without colour, the rings of a finished and an idle agent are hard to tell apart** (t-13513). Both are a whole thin line; only a slightly
-  heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
-  not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
-  places. Neither state asks anything of the person.
-  Proposed (t-13973): an idle agent's ring is drawn as its lower half only. Waits for the maintainer.
 - **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
   published 0.3.95, reproduced in private scratch homes). It reports success and keeps the previous database beside the restored
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
