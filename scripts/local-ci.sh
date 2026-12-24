@@ -70,6 +70,7 @@ skip() {
 
 # 1. The web jobs (and the schema job's wire check), first: the cargo build below embeds what it builds.
 step web-npm-ci sh -c 'cd apps/web && npm ci'
+step check-manual-site python3 scripts/check-manual-site.py
 step web-gen sh -c 'cd apps/web && npm run gen'
 step web-wire sh -c "cd apps/web && node -e \"import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})\""
 step web-typecheck sh -c 'cd apps/web && npm run typecheck'

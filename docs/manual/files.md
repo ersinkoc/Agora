@@ -48,6 +48,7 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora wing enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
 | `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
+| `hub/releases/` | copies of programs for other machines, kept only on the machine running your Agora. You may remove old copies here only on a machine that joined another Agora |
 | `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven automatic copies by default. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
 | `logs/hub.log`, `logs/node.log` | logs; a line of Agora's own starts with its time in UTC (`2026-12-24T06:52:03Z`); one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
@@ -56,8 +57,6 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `m/` | each agent's own mesh socket (`agora manual mesh`) |
 | `run/` | the lock, socket, key and process files of the local service and the agent keeper while they run |
 | `tui-device.p8` | this machine's terminal-client device key, which signs what you confirm there. Keep it private |
-
-One exception to leaving these files alone: on a machine that only joined another Agora, you may remove old program copies under `hub/releases/`. Keep that folder on the machine running your Agora.
 
 `agora wing run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
 the Agora folder. An enrolled node started with `--data` prints the link folder at startup. To run
