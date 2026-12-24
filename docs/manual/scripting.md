@@ -23,8 +23,8 @@ agora agent kinds
 agora agent list
 ```
 
-- `agora status` says whether the hub and the node that `agora` set up on this machine are running. A hub or node you started by hand
-  (`agora hub run`, `agora node run`) is not in it.
+- `agora status` says whether the hub and the node that `agora` set up on this machine are running.
+  It can also detect a hub you started by hand at the usual address or a node you started in this machine's usual folder.
 - `agora agent kinds` prints one line per kind this node can start: `KIND<TAB>NAME<TAB>FOUND`, where FOUND is `installed` or
   `missing`. A fourth column may follow: `downloads` for an installed kind whose agent is downloaded at its first start (only the
   package runner, such as `npx`, is on this machine), or for a missing kind the folder off the `PATH` that holds its program.

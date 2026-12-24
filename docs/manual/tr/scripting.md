@@ -24,7 +24,7 @@ agora agent list
 ```
 
 - `agora status` bu makinede `agora` ile kurulan Agora’nın ve yerel hizmetin çalışıp çalışmadığını gösterir.
-  Elle başlattıklarınızı (`agora hub run`, `agora node run`) göstermez.
+  Olağan adresinde elle başlattığınız Agora’yı ve bu makinedeki olağan klasöründe başlattığınız yerel hizmeti de algılayabilir.
 - `agora agent kinds` yerel hizmetin başlatabildiği her tür için `KIND<TAB>NAME<TAB>FOUND` biçiminde bir satır yazdırır. FOUND, `installed` veya `missing` olur.
   Dördüncü bir sütun gelebilir: ajanı ilk başlatmada indirilen kurulu bir türde `downloads` (bu makinede yalnızca `npx` gibi bir paket
   çalıştırıcı vardır), eksik bir türde ise programın bulunduğu, `PATH` dışındaki klasör.
