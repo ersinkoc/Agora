@@ -69,6 +69,9 @@ The new machine then shows a number and waits:
 Number 417-252. Approve this machine on your Agora: your Agora shows the same number. Waiting for the owner...
 ```
 
+Once the number appears, you have **5 minutes** to compare and approve it. The 10 minutes in step 2 are for
+starting a request. If the number expires, start a new request and compare the new numbers.
+
 ## 4. Compare the number and approve
 
 On your Agora's machine the same number appears:
@@ -89,6 +92,7 @@ If Agora is not already running on the new machine, it then says:
 ```
 Start this machine with `agora`; it connects to your Agora by itself. The first time, it asks whether to start when you log in, so this machine is back after a restart.
 ```
+If it says nothing more, start it with `agora`.
 If Agora is already running and needs a restart for the new connection, it instead says to run `agora down`, then `agora` on that
 machine. Answer any browser trust prompt below first, then restart before waiting for the machine to appear online in your Agora's
 window. The restart may end agents on machines that cannot keep them running; check
@@ -114,7 +118,8 @@ To sign in to that browser window, run `agora hub login` on **your Agora's machi
 terminal that opened the window running. Ctrl+C closes the browser connection while the local service keeps running.
 
 The first time, it also asks `Start Agora when you log in? [Y/n]`. Enter (yes) brings this machine back after a restart of the
-computer. After `n` it stays **Offline** until you run `agora` there. It asks only once; `agora service install` sets it up later, and
+computer. After `n` it runs until you restart the computer. Then run `agora` there to bring it back online.
+It asks only once. `agora service install` sets it up later, and
 `agora service remove` undoes it. It does not ask when a login service is there already. Run by a script, where no one can answer, it
 sets nothing up and says how to. `agora status` and `agora doctor` say when no login service of Agora's own is set up.
 
@@ -140,6 +145,11 @@ In **Machines**, choose the offline machine, then **Updates** → **Forget…**.
 especially if two machines have the same name. To require a new join code, select **Also refuse it if it connects again**.
 Otherwise the machine can come back when it reconnects. Confirm with **Forget** followed by the machine name.
 Its history and usage stay.
+
+From a terminal on the hub machine, run `agora hub machines` to check the ID of the offline machine.
+Run `agora hub machines forget NAME` with that ID and check the name before confirming. To require a new join,
+use `agora hub machines forget NAME --refuse-return` instead. On that machine, `agora status` then reports
+`auth.device_revoked` if it tries to reconnect with its old certificate.
 
 ## Check the connection from a terminal
 
@@ -286,10 +296,11 @@ not, wait until it connects again. `agora hub record` shows the list in force, a
 | You see | Do |
 | --- | --- |
 | `Error pair.closed: This Agora is not open for new machines right now.` | Open it again (step 2): it stays open 10 minutes and closes after one machine joined |
+| `Error pair.expired` or nobody approved in time | Run `agora pair status` on your Agora's machine. If joining is closed, run `agora pair open` there. Run `agora join` again on the new machine and compare the new numbers. |
 | `agora join` finds no Agora | Give the address: `agora join 192.168.2.111:7443` (the address and port of your Agora's machine) |
-| `agora join` hangs at `Connecting to ...` or cannot connect | Your Agora listens on its own computer only (step 1), a firewall blocks the port, or the two machines are on different networks |
+| `agora join` hangs at `Connecting to ...` or cannot connect | Run `agora status` on the first machine. Check that the hub is running and that its address and port match what you typed. If it listens only on this computer, see step 1. Then check the network and firewall. |
 | The fingerprint or the number is not the same | Answer no (or **Deny**). Something else answered on your network; join by the address you know is your Agora's |
-| `agora join` ends with "Nothing was saved" | Read the preceding message. If the certificate does not name the address you typed, use the address from `agora pair open` or run `agora --listen ADDRESS:PORT` on the hub machine and restart it as in step 1 |
+| `agora join` ends with "Nothing was saved" | Read the preceding message. If the certificate check failed, check the date and time on both machines. If the certificate does not name the address you typed, use the address from `agora pair open` or run `agora --listen ADDRESS:PORT` on the hub machine and restart it as in step 1 |
 | Your Agora asks whether to replace a machine of the same name (`A machine named "laptop" has already joined. Replace it?`) | Answer yes only if you are setting up that same computer again; otherwise join with `agora join ADDRESS --id OTHER-NAME` |
 | The new machine shows **Offline** | Run `agora status` there to see whether it is running and connected, then run `agora doctor`. On macOS, check the Local Network permission above |
 | A machine shows **Needs to join again** | Its certificate expired while it was offline. Run `agora hub code` on the hub machine. On the machine that needs to rejoin, run `agora node enroll --hub wss://HOST:PORT --ca CA_FILE --code CODE --id NAME`. Use the hub address, the local path to its `ca.pem`, the new code and the rejoining machine's existing name. The window shows the filled-in command. The machine reconnects within a minute without restarting and keeps its agents and work |
