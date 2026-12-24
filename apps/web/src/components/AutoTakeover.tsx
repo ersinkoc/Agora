@@ -142,23 +142,25 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given, r
           <div id="auto-takeover-body" className="col-start-2 m-0 grid min-w-0 gap-3 text-muted">
             <p className="m-0">{t(off ? 'auto-takeover-off-body' : 'auto-takeover-set-body')}</p>
             {!off && <>
-              <ol className="m-0 grid list-none gap-1 p-0" aria-label={t('auto-takeover-list')}>
+              <ol className="@container/takeover m-0 grid min-w-0 list-none gap-1 p-0" aria-label={t('auto-takeover-list')}>
                 {rows.map((r, i) => {
                   const m = machines.find((x) => x.id === r.id);
                   const votesOnly = !!m && onlyVotes(m);
                   const name = nameOf(machines, r.id);
                   return <li key={r.id} data-auto-takeover-row={r.id} className="flex flex-wrap items-center gap-2 rounded-s border border-line px-2 py-1.5 text-ink">
-                    <label className="flex min-w-0 flex-1 items-center gap-2">
+                    <label className="flex min-w-0 flex-1 items-center gap-2 @max-[24rem]/takeover:flex-[0_0_100%]">
                       <input type="checkbox" checked={r.on} disabled={busy} onChange={(e) => change(i, { on: e.target.checked })} />
-                      <span className="min-w-0 truncate text-sm">{name}</span>
+                      <span className="min-w-0 wrap-anywhere text-sm @min-[24rem]/takeover:truncate">{name}</span>
                     </label>
-                    <select aria-label={t('auto-takeover-role', { name })} className="text-xs" value={r.candidate ? 'candidate' : 'voter'}
+                    <select aria-label={t('auto-takeover-role', { name })} className="max-w-full text-xs" value={r.candidate ? 'candidate' : 'voter'}
                       disabled={busy || !r.on || votesOnly} onChange={(e) => change(i, { candidate: e.target.value === 'candidate' })}>
                       <option value="candidate">{t('auto-takeover-role-candidate')}</option>
                       <option value="voter">{t('auto-takeover-role-voter')}</option>
                     </select>
-                    <Button size="sm" variant="ghost" aria-label={t('auto-takeover-up', { name })} disabled={busy || i === 0} onClick={() => move(i, -1)}><Icon name="arrowUp" className="size-3.5" /></Button>
-                    <Button size="sm" variant="ghost" aria-label={t('auto-takeover-down', { name })} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}><Icon name="arrowUp" className="size-3.5 rotate-180" /></Button>
+                    <div className="contents @max-[24rem]/takeover:flex @max-[24rem]/takeover:gap-2">
+                      <Button size="sm" variant="ghost" aria-label={t('auto-takeover-up', { name })} disabled={busy || i === 0} onClick={() => move(i, -1)}><Icon name="arrowUp" className="size-3.5" /></Button>
+                      <Button size="sm" variant="ghost" aria-label={t('auto-takeover-down', { name })} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}><Icon name="arrowUp" className="size-3.5 rotate-180" /></Button>
+                    </div>
                     {votesOnly && <p className="m-0 basis-full text-xs text-muted">{t('auto-takeover-windows')}</p>}
                   </li>;
                 })}

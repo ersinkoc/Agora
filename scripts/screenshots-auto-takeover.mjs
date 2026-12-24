@@ -3,6 +3,7 @@
 // served, and playwright-core with a Chromium:
 //   cd apps/web && npx vite preview --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-auto-takeover.mjs http://localhost:5199/ [outdir]
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,23 @@ for (const scheme of ['dark', 'light']) {
     await dialog.waitFor();
     await page.waitForTimeout(300);
     await dialog.screenshot({ path: join(out, `auto-takeover-${name}-${scheme}.png`) });
+    if (name === 'set') {
+      // t-14131: the role and reorder buttons used to squeeze even a short machine name out of the row.
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.evaluate(() => document.fonts.ready);
+        const names = dialog.locator('[data-auto-takeover-row] label span');
+        const rows = await dialog.locator('[data-auto-takeover-row]').count();
+        assert(rows > 0);
+        assert.equal(await names.count(), rows);
+        for (const label of await names.all()) {
+          const fits = await label.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth);
+          assert(fits, `${width}px: machine name clipped in ${scheme} mode`);
+        }
+        await dialog.screenshot({ path: join(out, `auto-takeover-set-${width}-${scheme}.png`) });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
     await dialog.locator('button', { hasText: 'Cancel' }).dispatchEvent('click');
     await dialog.waitFor({ state: 'detached' });
   }
