@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { appUpdated } from '../net/preloadError';
-import { clearReloadDrafts, keepLeftDraft } from '../net/reloadDrafts';
+import { clearReloadDrafts, keepDraft, keepLeftDraft } from '../net/reloadDrafts';
 import { canRun, runCommand } from '../keys/registry';
 import { lazyPart, PartBoundary, PartMissing, UpdatedNotice, UpdatedToast } from './UpdatedNotice';
 
@@ -39,6 +39,25 @@ const part = (Lazy: ReturnType<typeof lazyPart>) => (
     <UpdatedNotice />
   </>
 );
+
+it('asks on Reload for a task draft left after the notice appeared, keeping the draft on Escape', async () => {
+  const key = JSON.stringify(['task-editor', 'board', 't-1']);
+  act(() => root.render(<UpdatedToast onClose={() => {}} />));
+  const reload = document.querySelector<HTMLButtonElement>('[data-updated-reload]')!;
+  try {
+    keepDraft(key, { title: 'Unfinished' });
+    reload.focus();
+    act(() => reload.click());
+    const keep = document.querySelector<HTMLButtonElement>('[data-danger] button');
+    expect(keep?.textContent).toBe('Keep editing');
+    expect(document.querySelector('[data-danger]')?.textContent).toContain('If you reload now');
+    await vi.waitFor(() => expect(document.activeElement).toBe(keep));
+    act(() => { keep!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await vi.waitFor(() => expect(document.activeElement).toBe(reload));
+    act(() => reload.click());
+    expect(document.querySelector('[data-danger]')).not.toBeNull();
+  } finally { clearReloadDrafts(); }
+});
 
 it('shows one quiet update notice only while the link is live', () => {
   act(() => root.render(<UpdatedNotice live={false} />));

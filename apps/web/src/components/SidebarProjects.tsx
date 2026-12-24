@@ -4,6 +4,8 @@
 // agent or changes a board.
 import * as Dialog from './kit/Dialog';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
+import { keepDraft, keptDraft } from '../net/reloadDrafts';
+import { useUnsavedForm } from './kit/useDiscardChanges';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
@@ -144,9 +146,11 @@ export function RemoveProjectDialog({ name, agents, onKeep, onRemove, returnFocu
 const lastPart = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
-// A detour to Devices and trust keeps just the form values until the next open. App's inspect
+// Keep form values in this window only, without reusing a previous folder inspection. App's inspect
 // callback belongs to one API connection and device. Never carry the folder over to a different one.
-const trustDrafts = new WeakMap<ProjectAdding['inspect'], { node: string; path: string; pin: boolean }>();
+type FolderDraft = { node: string; path: string; pin: boolean };
+const folderDraft = (inspect: ProjectAdding['inspect']) =>
+  (keptDraft('project-folder') as WeakMap<ProjectAdding['inspect'], FolderDraft> | undefined)?.get(inspect);
 
 /**
  * Add a project: the machine, then the folder (a known one, a typed path, or Browse folders), then the machine's answer; nothing is
@@ -155,12 +159,13 @@ const trustDrafts = new WeakMap<ProjectAdding['inspect'], { node: string; path: 
 export function AddProjectDialog({ adding, onClose, initialNode }: { adding: ProjectAdding; onClose: () => void; initialNode?: string }) {
   const online = adding.machines.filter((m) => m.online);
   const [draft] = useState(() => {
-    const saved = trustDrafts.get(adding.inspect);
+    const saved = folderDraft(adding.inspect);
     return saved && (!initialNode || saved.node === initialNode) && online.some((m) => m.id === saved.node) ? saved : undefined;
   });
-  useEffect(() => { trustDrafts.delete(adding.inspect); }, [adding.inspect]);
+  useEffect(() => { if (draft) keepDraft('project-folder', undefined); }, [adding.inspect, draft]);
   const [node, setNode] = useState(() => draft?.node ?? online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
   const [path, setPath] = useState(draft?.path ?? '');
+  useUnsavedForm(!!path);
   const [info, setInfo] = useState<DirectoryInfo>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -207,14 +212,20 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
       } else setBrowse((b) => ({ ...b, busy: false, failed: true }));
     }
   };
+  const dismiss = () => {
+    if (path) keepDraft('project-folder', new WeakMap([[adding.inspect, { node, path, pin }]]));
+    else if (folderDraft(adding.inspect)?.node === node) keepDraft('project-folder', undefined);
+    onClose();
+  };
   const add = () => {
     if (!info || !keepable(info.projectId)) return;
+    keepDraft('project-folder', undefined);
     addProject(info.projectId, lastPart(info.gitRoot || info.path), { node, path: info.path }, pin);
     onClose();
   };
   const machineName = (m: MachineModel) => visible(m.name);
 
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) dismiss(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} data-project-add=""
@@ -277,15 +288,12 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
           </div>
           {error === 'approval-not-trusted' ? <p role="alert" className="m-0 break-words">
             {t('project-add-trust', { machine: visible(online.find((m) => m.id === node)?.name ?? node) })}{' '}
-            <a className="font-medium text-accent underline" href="#/device/devices" onClick={() => {
-              trustDrafts.set(adding.inspect, { node, path, pin });
-              onClose();
-            }}>{t('shell-settings-devices')}</a>
+            <a className="font-medium text-accent underline" href="#/device/devices" onClick={dismiss}>{t('shell-settings-devices')}</a>
           </p> : error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
           <label className="touch-row flex items-center gap-2 text-body"><input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{t('project-pin-on-add')}</label>
           <p className="m-0 text-caption text-muted">{t('project-add-note')}</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button onClick={onClose} disabled={busy}>{t('start-cancel')}</Button>
+            <Button onClick={dismiss} disabled={busy}>{t('start-cancel')}</Button>
             <Button variant="primary" disabled={!info || busy || !keepable(info.projectId)} onClick={add} data-project-add-confirm="">{t('project-add-confirm')}</Button>
           </div>
         </div>}

@@ -711,6 +711,9 @@ layout it is in:
 
 ### Import pack
 
+Closing the import window asks before discarding text you typed or pasted, including during preview.
+**Keep editing** has focus. Press Escape in the question to go back without losing the text.
+
 **Import pack…** in the theme editor takes a pasted pack or a file (a file over the cap is refused before it is read) and shows a
 **preview**: the pack's name, then each part with what it holds: each theme with its schemes (and how many things are hard to see
 in it), each layout with its number of panes, the keybindings with how many commands they set (and those this window does not

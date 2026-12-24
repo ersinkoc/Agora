@@ -6377,6 +6377,7 @@ flow-setup-reset-go = Replace
 flow-setup-reset-keep = Keep edits
 draft-discard-title = Discard your changes?
 draft-discard-body = If you close now, you’ll lose your unsaved edits.
+draft-reload-body = If you reload now, you’ll lose your unsaved edits.
 draft-keep-editing = Keep editing
 draft-discard = Discard changes
 flow-setup-text = The flow as text

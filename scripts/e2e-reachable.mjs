@@ -92,6 +92,8 @@ try {
       await page.reload();
     }
     else if (s.prompt !== undefined) await page.locator('[data-start-column=how] select:has(option[value=draft-check])').selectOption(s.prompt);
+    // Exercise the same stale-bundle path as a missing stylesheet, without replacing the hub.
+    else if (s.updateNotice) await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
     await page.waitForTimeout(150);

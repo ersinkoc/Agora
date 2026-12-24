@@ -59,6 +59,20 @@ describe('Set up a flow (t-6005)', () => {
     act(() => root.unmount());
   });
 
+  it('closes without asking after browsing an unedited template', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() => root.render(<SetupFlowButton source={fixedFlowSource('p', AT)} flowKey="p" label="Start" />));
+      await act(async () => { q<HTMLButtonElement>('[data-flow-setup-open]')!.click(); });
+      act(() => q<HTMLButtonElement>('[data-flow-template="dev-review"]')!.click());
+      act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(q('[data-danger]')).toBeNull();
+      expect(q('[data-flow-setup]')).toBeNull();
+    } finally { act(() => root.unmount()); }
+  });
+
   it('asks before Escape discards changed text, keeps editing on a second Escape and closes directly after undo', async () => {
     host = document.createElement('div');
     document.body.append(host);

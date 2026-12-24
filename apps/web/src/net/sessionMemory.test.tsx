@@ -63,7 +63,6 @@ const STORES: Record<string, string> = {
   'components/PromptBox.tsx:keptLines': 'kept: WeakMap by chat source',
   'components/PromptBox.tsx:MARKS': 'constant',
   'components/Quota.tsx:wordsRead': 'a cache keyed by the connection’s access, read again for a new one',
-  'components/SidebarProjects.tsx:trustDrafts': 'kept: keyed by API connection and device (its comment)',
   'components/TeamChatMailbox.tsx:bodyTags': 'constant',
   'components/tipOwner.ts:covered': 'this tab’s UI state',
   'components/tipOwner.ts:open': 'this tab’s UI state',

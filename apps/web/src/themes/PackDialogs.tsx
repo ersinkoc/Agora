@@ -2,6 +2,7 @@
 // keybindings the person picks into one file; "Import pack" reads one, shows what it holds and applies only the parts the person ticks
 // (nothing is ticked at first). Themes are added to the person's own (none is chosen for them), layouts are added as saved layouts (never
 // replacing one), and keybindings are merged only after a step that shows what they would change. Every text from a pack is shown as text.
+import { useDiscardChanges } from '../components/kit/useDiscardChanges';
 import * as Dialog from '../components/kit/Dialog';
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
@@ -175,7 +176,9 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
   onClose: () => void; themes?: ThemeStore; keys?: KeyStore; packs?: PackStore; mac?: boolean; kept?: KeptPack;
 }) {
   const [step, setStep] = useState<Step>(kept ? { at: 'preview', pack: kept.pack } : { at: 'read' });
-  const [text, setText] = useState(() => (kept ? serialisePack(kept.file) : ''));
+  const [original, setOriginal] = useState(() => (kept ? serialisePack(kept.file) : ''));
+  const [text, setText] = useState(original);
+  const { requestClose, question } = useDiscardChanges(text !== original, onClose);
   const [issues, setIssues] = useState<PackIssue[]>([]);
   const [themes, setThemes] = useState<ReadonlySet<number>>(new Set());
   const [layouts, setLayouts] = useState<ReadonlySet<number>>(new Set());
@@ -232,7 +235,8 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
     const label = (id: string) => { const d = commandById(id); return d ? commandLabel(d) : id; };
     const keysText = (ks: readonly string[]) => (ks.length === 0 ? t('keys-no-keys') : ks.map((k) => bindingLabel(parseBinding(k) ?? [], mac)).join(', '));
     return (
-      <Shell title={t('pack-keys-confirm-title')} icon="upload" onClose={onClose} label="keys">
+      <Shell title={t('pack-keys-confirm-title')} icon="upload" onClose={requestClose} label="keys">
+        {question}
         <p className="muted m-0 text-xs">{t('pack-keys-confirm-hint', { count: step.pack.keys.file.entries.length })}</p>
         {m && m.replaced.length === 0 && m.clashes.length === 0 && <p className="m-0 text-xs" data-pack-no-conflicts>{t('pack-keys-no-conflicts')}</p>}
         {m && m.replaced.length > 0 && <Section title={t('pack-keys-replaced')}>
@@ -260,7 +264,8 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
     const room = store.room();
     const nothing = themes.size === 0 && layouts.size === 0 && !withKeys;
     return (
-      <Shell title={t('pack-preview-title', { name: pack.name })} icon="upload" onClose={onClose} label="preview">
+      <Shell title={t('pack-preview-title', { name: pack.name })} icon="upload" onClose={requestClose} label="preview">
+        {question}
         <p className="muted m-0 text-xs">{t('pack-preview-hint')}</p>
         {pack.themes.length > 0 && <Section title={t('pack-themes')}>
           <div className="pack-list">
@@ -301,7 +306,8 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
   }
 
   return (
-    <Shell title={t('pack-import-title')} icon="upload" onClose={onClose} label="read">
+    <Shell title={t('pack-import-title')} icon="upload" onClose={requestClose} label="read">
+      {question}
       <p className="muted m-0 text-xs">{t('pack-import-hint')}</p>
       <label className="grid gap-1">{t('pack-import-paste')}
         <textarea className="min-h-32 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
@@ -316,7 +322,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
           if (f.size > MAX_PACK_BYTES) { readGen.current++; setIssues([{ code: 'too-large', max: MAX_PACK_BYTES / 1024 }]); return; }
           const gen = ++readGen.current;
           void f.text().then(
-            (s) => { if (readGen.current === gen) { setText(s); setIssues([]); } },
+            (s) => { if (readGen.current === gen) { setOriginal(s); setText(s); setIssues([]); } },
             () => { if (readGen.current === gen) setIssues([{ code: 'json' }]); },
           );
         }} />
@@ -328,7 +334,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
         </div>
       )}
       <div className="kit-dialog__actions">
-        <Button onClick={onClose}>{t('layout-cancel')}</Button>
+        <Button onClick={requestClose}>{t('layout-cancel')}</Button>
         <Button variant="primary" disabled={!text.trim()} onClick={preview}>{t('pack-preview-do')}</Button>
       </div>
     </Shell>

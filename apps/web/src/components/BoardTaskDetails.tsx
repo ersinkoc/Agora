@@ -20,6 +20,7 @@ import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
+import { useUnsavedForm } from './kit/useDiscardChanges';
 import { useWindowDraft } from './useWindowDraft';
 import { draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { StateAvatar } from './StateAvatar';
@@ -147,8 +148,10 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   useEffect(() => () => saving?.(false), [saving]);
   const era = useRef(draftsCleared());
   useEffect(() => { keepDraft(key, undefined); }, [key]);
+  const edited = !sameFields(draft, initial) || draft.dependsOn.length > 0;
+  useUnsavedForm(edited);
   useWindowDraft(key, () => {
-    if (forget.current || (sameFields(draft, initial) && !draft.dependsOn.length)) return;
+    if (forget.current || !edited) return;
     return { key, value: { original: restored?.original ?? initial, value: draft, uncertain: uncertain.current } satisfies TaskDraft };
   });
   useEffect(() => {
@@ -363,6 +366,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<BoardProblem>('');
   const [reason, setReason] = useState('');
+  useUnsavedForm(!!reason);
   const [noteRestored, setNoteRestored] = useState(false);
   const busy = useRef(false);
   const note = useRef<NoteDraft | undefined>(undefined);

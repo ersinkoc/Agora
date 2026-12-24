@@ -1,7 +1,8 @@
 import { Component, lazy, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
-import { leftImagesNotKept, onDraftMoved, saveReloadDrafts } from '../net/reloadDrafts';
+import { useDiscardChanges } from './kit/useDiscardChanges';
+import { hasUnsavedForm, leftImagesNotKept, onDraftMoved, saveReloadDrafts } from '../net/reloadDrafts';
 import { Icon } from './Icon';
 import { useCommands } from '../keys/registry';
 import { Button, Callout } from './kit';
@@ -36,21 +37,22 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
 
 function useReload() {
   const [problem, setProblem] = useState<ReturnType<typeof saveReloadDrafts>>();
-  const reload = () => {
+  const { requestClose: reload, question } = useDiscardChanges(hasUnsavedForm, () => {
     const failure = saveReloadDrafts();
     if (failure) { setProblem(failure); return; }
     window.location.reload();
-  };
-  return { reload, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy'
+  });
+  return { reload, question, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy'
     : problem === 'images' ? 'app-updated-draft-images' : 'app-updated-draft-unavailable') };
 }
 
 /** The words and the button, in the place of the part that could not be loaded. */
 export function PartUpdated() {
-  const { reload, problem } = useReload();
+  const { reload, problem, question } = useReload();
   return (
     <div className="part-updated" data-part-updated="">
       <Callout icon="download" title={t('app-updated')} actions={<Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>}>{problem && <span role="status">{problem}</span>}</Callout>
+      {question}
     </div>
   );
 }
@@ -98,7 +100,7 @@ export function UpdatedNotice({ live = true, agents, onOpen }: { live?: boolean 
 
 /** The toast itself; `inline` draws it in the page's flow (the gallery), not over the window. */
 export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onClose: () => void; inline?: boolean } & LeftImages) {
-  const { reload, problem } = useReload();
+  const { reload, problem, question } = useReload();
   const left = useLeftImages({ agents, notKept });
   // t-6414: it is drawn after the panes, so Tab cannot reach it past a terminal (which keeps Tab for its program). "Go to the notice"
   // (the command palette, which Ctrl+Shift+K opens from a terminal too) moves the keyboard to its Reload.
@@ -120,6 +122,7 @@ export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onC
       ) : <span className="updated-notice__text">{problem ?? t('app-updated')}</span>}
       <Button data-updated-reload="" tabIndex={0} variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
       <button type="button" tabIndex={0} className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
+      {question}
     </div>
   );
 }

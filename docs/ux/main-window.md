@@ -178,7 +178,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   returns at once (t-5483).
 - **Agora was updated** (t-5444, t-5959): after the window reconnects it checks whether the hub still has the web bundle it loaded.
   A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
-  while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
+  while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing a task draft,
+  a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.
+  Escape keeps the draft. These edits stay in memory only. The browser’s own reload does not ask.
+  Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. A page that goes away by itself (a phone drops it while the person is in another
   app, or the browser's own reload) keeps the same drafts of the open composers, and an agent's message still on its way with them; its
   waiting images are not kept (t-13424, `net/reloadDrafts.ts`). Lock and signing in again forget them. When only a part's stylesheet is gone, the part draws without its styles.

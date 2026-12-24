@@ -29,6 +29,22 @@ const type = (el: HTMLInputElement, value: string) => act(() => {
 const kept = (over: Partial<ProjectQuota> = {}): ProjectQuota => ({ share: false, routes: [], signedBy: '', signedAt: 0, ...over });
 
 describe('a project\'s plan limit settings (ADR-0156 slice 1, t-2286)', () => {
+  it('protects unsaved routes on Escape until discarded', async () => {
+    const close = vi.fn();
+    const access: ProjectQuotaAccess = { get: async () => kept(), set: vi.fn() };
+    act(() => root.render(<ProjectQuotaDialog access={access} projectId="p1" name="Project" onClose={close} />));
+    await flush();
+    type(routesInput(), 'team-max');
+    act(() => { routesInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(close).not.toHaveBeenCalled();
+    act(() => button('Keep editing')!.click());
+    expect(routesInput().value).toBe('team-max');
+    act(() => button(t('start-cancel'))!.click());
+    act(() => button('Discard changes')!.click());
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(access.set).not.toHaveBeenCalled();
+  });
+
   it('is in the project menu only while the hub offers it to this window', async () => {
     const row = { key: 'p1', name: 'Agora', agents: [], pinned: false, kept: true, folders: [] };
     act(() => root.render(<ProjectMenu row={row} onRemove={() => undefined} />));

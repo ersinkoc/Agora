@@ -1,0 +1,1 @@
+- Plan limits and Import pack ask before discarding edits. Add a project remembers the folder in the same window until you clear it or add the project. Reload asks before losing unsaved form edits or a task draft.

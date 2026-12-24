@@ -252,6 +252,20 @@ function paste(text: string) {
 const snapshot = () => ({ local: JSON.stringify(Object.entries(localStorage)), themes: themes.state(), keys: keys.state() });
 
 describe('importing a pack in the window', () => {
+  it('protects unsaved JSON on Escape and closes directly after clearing it', () => {
+    const close = vi.fn();
+    act(() => root.render(<ImportPack onClose={close} themes={themes} keys={keys} mac={false} />));
+    const area = dialog().querySelector('textarea')!;
+    paste('{"unfinished":');
+    act(() => { area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(close).not.toHaveBeenCalled();
+    click(document.querySelector('[data-danger] button')!);
+    expect(area.value).toBe('{"unfinished":');
+    paste('');
+    click(button('Cancel'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('shows what the pack holds and applies nothing until a part is ticked', () => {
     let closed = false;
     act(() => root.render(<ImportPack onClose={() => { closed = true; }} themes={themes} keys={keys} mac={false} />));
@@ -270,6 +284,8 @@ describe('importing a pack in the window', () => {
     // Back and Cancel leave everything as it was.
     click(button(t('pack-back')));
     click(button(t('layout-cancel')));
+    expect(closed).toBe(false);
+    click(document.querySelector('[data-danger] button:last-child')!);
     expect(closed).toBe(true);
     expect(snapshot()).toEqual(before);
   });

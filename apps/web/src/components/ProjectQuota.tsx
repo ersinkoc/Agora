@@ -4,6 +4,7 @@
 // read first and sent again unless the owner changes them, so switching it off and on never drops them. The hub keeps the last owner word
 // (a newer signing time wins), so Save reads again first: if another window or the CLI changed the settings since this dialog read
 // them, it shows theirs and says so instead of signing over them (all but a sub-second race).
+import { useDiscardChanges } from './kit/useDiscardChanges';
 import * as Dialog from './kit/Dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
@@ -51,6 +52,8 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
   const tooMany = new Set(typed).size > MAX_ROUTES;
   const kept = phase.kind === 'ready' ? phase.kept : undefined;
   const changed = !!kept && (share !== kept.share || [...new Set(typed)].sort().join(' ') !== [...kept.routes].sort().join(' '));
+  const cancel = useRef<HTMLButtonElement>(null);
+  const { requestClose, question } = useDiscardChanges(changed, onClose, () => cancel.current);
   const save = async () => {
     if (!kept || savingRef.current) return;
     savingRef.current = true;
@@ -81,7 +84,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
     }
   };
 
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) requestClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} data-project-quota=""
@@ -123,9 +126,10 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
           </>}
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
-          <Button onClick={onClose} disabled={busy}>{t(saved ? 'project-quota-done' : 'start-cancel')}</Button>
+          <Button ref={cancel} onClick={requestClose} disabled={busy}>{t(saved ? 'project-quota-done' : 'start-cancel')}</Button>
           {kept && <Button variant="primary" disabled={busy || !changed || wrong.length > 0 || tooMany} onClick={() => void save()} data-project-quota-save="">{t('project-quota-save')}</Button>}
         </div>
+        {question}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

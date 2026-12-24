@@ -296,3 +296,11 @@ export function draftsCleared(): number { return cleared; }
 export function keepDraft(key: string, value: unknown): void { if (value === undefined) kept.delete(key); else kept.set(key, value); }
 export function keptDraft(key: string): unknown { return kept.get(key); }
 export function takeKeptDraft(key: string): unknown { const value = kept.get(key); kept.delete(key); return value; }
+
+/** Read at the press of Reload. Only window-local forms count, never a chat that the reload will keep. */
+export function hasUnsavedForm(): boolean {
+  for (const key of kept.keys()) {
+    if (key.startsWith('open-form:') || key === 'project-folder' || key.startsWith('["task-editor",') || key.startsWith('["task-note",')) return true;
+  }
+  return false;
+}

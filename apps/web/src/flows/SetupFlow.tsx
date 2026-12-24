@@ -7,7 +7,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
 import { restoreDialogFocus, type DialogReturnFocus } from '../components/kit/dialogFocus';
 import { Icon } from '../components/Icon';
-import { Button, Callout, ConfirmDialog, SegmentedControl } from '../components/kit';
+import { useDiscardChanges } from '../components/kit/useDiscardChanges';
+import { Button, Callout, SegmentedControl } from '../components/kit';
 import { t } from '../i18n';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { hubNow } from '../net/hubClock';
@@ -278,7 +279,6 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [from, setFrom] = useState<'template' | 'paste'>(startText ? 'paste' : 'template');
   const [text, setText] = useState(() => startText ? new TextDecoder().decode(startText) : LEAD_DEV_REVIEW_TOML);
   const [openedText, setOpenedText] = useState(text);
-  const [discardFrom, setDiscardFrom] = useState<HTMLElement>();
   const [editing, setEditing] = useState(false);
   // t-13563: the version of the flow in force this dialog opened on (or started again from); another window's change of it is said,
   // never applied by itself, so the person's own text stays.
@@ -553,14 +553,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     }
     setChosen(next);
   };
-  // Only a user dismissal can abandon edits. A successful start still closes directly.
-  const requestClose = () => {
-    if (busy || discardFrom) return;
-    if (text === openedText) { onClose(); return; }
-    const focused = document.activeElement;
-    setDiscardFrom(focused instanceof HTMLElement && dialogEl?.contains(focused) ? focused : cancelButton.current ?? undefined);
-  };
-  return <Dialog.Root open onOpenChange={(open) => { if (!open) requestClose(); }}>
+  // Looking through built-in templates leaves nothing the person cannot reopen.
+  const unsaved = text !== openedText && !(templateOf(openedText) && templateOf(text));
+  const { requestClose, question } = useDiscardChanges(unsaved, onClose, () => cancelButton.current);
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) requestClose(); }}>
     <Dialog.Portal>
       {/* The start window's levels (StartAgent): a role's start opened from a part, later in the page, comes over it. */}
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
@@ -722,10 +718,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               <Button ref={startButton} variant="primary" disabled={locked || !!reason || !source.enable} data-flow-start="" onClick={openSignConfirm}>{t('flow-setup-start')}</Button>
             </span>
           </div>
-          {discardFrom && <ConfirmDialog open stacked keepFirst title={t('draft-discard-title')} body={t('draft-discard-body')}
-            cancel={t('draft-keep-editing')} confirm={t('draft-discard')}
-            returnFocus={() => discardFrom} fallbackFocus={() => cancelButton.current}
-            onCancel={() => setDiscardFrom(undefined)} onConfirm={onClose} />}
+          {question}
           {pendingSign && (
             <FlowSignConfirm
               pending={pendingSign}

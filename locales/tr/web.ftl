@@ -5974,6 +5974,7 @@ flow-setup-reset-go = Değiştir
 flow-setup-reset-keep = Değişiklikleri koru
 draft-discard-title = Değişikliklerden vazgeçilsin mi?
 draft-discard-body = Şimdi kapatırsanız kaydetmediğiniz değişiklikler kaybolacak.
+draft-reload-body = Şimdi yeniden yüklerseniz kaydetmediğiniz değişiklikler kaybolacak.
 draft-keep-editing = Düzenlemeye devam et
 draft-discard = Değişikliklerden vazgeç
 flow-setup-text = Akışın metni

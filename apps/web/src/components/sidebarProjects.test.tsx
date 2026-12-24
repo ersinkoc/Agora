@@ -152,6 +152,25 @@ describe('the left list by project', () => {
     expect(other?.textContent).toContain('a1');
   });
 
+  it('protects unsaved folder text across Escape until cleared', () => {
+    const api = adding(vi.fn());
+    render([], api);
+    const open = () => click(host.querySelector('[data-project-add-open="header"]'));
+    const field = () => document.querySelector<HTMLInputElement>('[data-project-add] input[aria-label="Working folder"]')!;
+    const escape = () => act(() => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    open();
+    typeInto(field(), '/home/a/My Docs');
+    escape();
+    expect(field()).toBeNull();
+    open();
+    expect(field().value).toBe('/home/a/My Docs');
+    typeInto(field(), '');
+    escape();
+    open();
+    expect(field().value).toBe('');
+    expect(api.inspect).not.toHaveBeenCalled();
+  });
+
   it('adds a project from a typed folder: the machine is asked without making an identity, and only the list changes', async () => {
     const inspect = vi.fn(adding().inspect);
     render([], adding(inspect));
