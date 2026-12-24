@@ -29,3 +29,23 @@ it('keeps the list open when a neighboring field scrolls and closes it when the 
     vi.unstubAllGlobals();
   }
 });
+
+it('wraps the chosen machine and the choices when only their last letters differ', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const items = ['one', 'two'].map(value => ({ value, label: 'istanbul-integration-runners-' + value }));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    act(() => root.render(<div role="dialog">
+      <StartPicker wrapLabel items={items} value="two" label="Machine" onChange={() => {}} />
+    </div>));
+    act(() => host.querySelector('button')!.click());
+    expect(host.querySelector('button .wrap-anywhere')?.textContent).toBe(items[1]!.label);
+    expect([...host.querySelectorAll('[role=option] .wrap-anywhere')].map(el => el.textContent)).toEqual(items.map(item => item.label));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

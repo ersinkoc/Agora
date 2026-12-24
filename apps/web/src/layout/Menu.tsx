@@ -13,6 +13,7 @@ import { PHONE_QUERY } from '../phone/nav';
 export interface MenuItem {
   label: string;
   run?: () => void;
+  wrapLabel?: boolean; // The end of a target name can be the only part that tells it apart.
   items?: MenuItem[]; // a submenu, shown in place of this list with a way back
   checked?: boolean;
   disabled?: boolean;
@@ -204,7 +205,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
           </div>
         )
       ) : (
-        // min-w-0: a long label is cut at the list's width (its row truncates) instead of widening the list past it.
+        // Keep the label within the list whether it wraps or truncates.
         // t-11872: the label, reason, hint and heading are each in a <bdi>, so a name written right to left takes its own direction and
         // cannot reorder the words around it.
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
@@ -218,7 +219,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
               {iconColumn && <span data-menu-icon aria-hidden className="grid size-4 flex-none place-items-center">{item.checked ? <Icon name="check" /> : item.icon && <Icon name={item.icon} />}</span>}
               {item.lead}
               <span className="min-w-0">
-                <span className="block truncate"><bdi>{visible(item.label)}</bdi></span>
+                <span className={item.wrapLabel ? 'block wrap-anywhere' : 'block truncate'}><bdi>{visible(item.label)}</bdi></span>
                 {item.disabled && item.why && <span id={`${ids}-${i}-why`} className="block text-xs text-muted"><bdi>{visible(item.why)}</bdi></span>}
               </span>
             </span>

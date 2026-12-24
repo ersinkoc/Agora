@@ -89,7 +89,8 @@ it("its row leaves the state to the heading: no pill or chevron to see, the whol
   const row = g.querySelector<HTMLButtonElement>('.phone-row')!;
   expect(row.querySelector('.kit-pill')).toBeNull();
   expect(row.lastElementChild?.tagName).not.toBe('svg');
-  expect(row.querySelector('.phone-row__name')?.className).not.toContain('truncate');
+  expect(row.querySelector('.phone-row__name')?.className).not.toMatch(/truncate|line-clamp/);
+  expect(g.closest('section')?.querySelector('h2 .wrap-anywhere')).toBeTruthy();
   expect(row.querySelector('.sr-only')?.textContent).toBeTruthy();
   // A row outside the group keeps its pill and chevron.
   const other = [...host.querySelectorAll<HTMLButtonElement>('.phone-row')].find((b) => b.textContent?.includes('claude · c2'))!;

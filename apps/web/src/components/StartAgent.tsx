@@ -616,13 +616,12 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
             chosen={info && [visible(machineLabel), visible(lastPart(info.path))].join(' · ')} />
           <div className="start-section grid gap-2">
             <h3 className={H}>{t('start-machine')}</h3>
-            {/* Many machines shrink their segments (each shows its whole name as its tooltip) rather than scroll. */}
             <div>
               {/* A few machines side by side; more, or long names, in a list, so the row never wraps or cuts a name. */}
               {machinesFit(online.map(machineName))
                 ? <StartSwitch label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
                   items={online.map((m) => ({ value: m.id, label: machineName(m), icon: OS_ICON[m.os] ?? 'machine' }))} />
-                : <StartPicker label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
+                : <StartPicker wrapLabel label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
                   items={online.map((m) => ({ value: m.id, label: machineName(m), icon: OS_ICON[m.os] ?? 'machine', note: m.agentsRunning > 0 ? t('machine-agents', { count: m.agentsRunning }) : undefined }))} />}
             </div>
           </div>

@@ -1,0 +1,1 @@
+- Long names stay readable when resuming an interrupted agent on the phone, choosing a machine to start on, or moving or swapping a pane.

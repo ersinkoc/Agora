@@ -403,7 +403,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={`phone-row__name min-w-0 font-medium text-ink ${interrupted ? 'line-clamp-2 break-words [overflow-wrap:anywhere]' : 'truncate'}`}>{visible(a.name)}</span>
+            <span className={`phone-row__name min-w-0 font-medium text-ink ${interrupted ? 'wrap-anywhere' : 'truncate'}`}>{visible(a.name)}</span>
             <RoleBadge {...roles.get(a.id)} compact />
           </span>
           {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
@@ -676,7 +676,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>
           <h2 className="phone-section__title">
             <span aria-hidden className={`size-2 flex-none rounded-full ${g.online ? 'bg-finished' : 'bg-unknown'}`} />
-            <span className="min-w-0 flex-1 truncate">{visible(g.name)}</span>
+            <span className="min-w-0 flex-1 wrap-anywhere">{visible(g.name)}</span>
             {!g.online && <Tag>{t('phone-offline')}</Tag>}
           </h2>
           {g.agents.length === 0 ? <p className="muted m-0 px-1">{t('phone-no-agents')}</p>

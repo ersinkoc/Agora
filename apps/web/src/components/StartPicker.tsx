@@ -9,25 +9,19 @@ import { foldName } from './startPins';
 export interface PickerItem { value: string; label: string; note?: string; icon?: IconName }
 const GAP = 4, MOST = 288, EDGE = 12;
 
-export function StartPicker({ items, value, onChange, label, disabled }: { items: readonly PickerItem[]; value: string; onChange: (value: string) => void; label: string; disabled?: boolean }) {
+export function StartPicker({ items, value, onChange, label, disabled, wrapLabel }: { wrapLabel?: boolean; items: readonly PickerItem[]; value: string; onChange: (value: string) => void; label: string; disabled?: boolean }) {
   const id = useId();
   const field = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [place, setPlace] = useState<{ host: HTMLElement; style: CSSProperties }>();
   const [at, setAt] = useState(0);
+  const labelClass = wrapLabel ? 'min-w-0 flex-1 py-1 wrap-anywhere' : 'min-w-0 flex-1 truncate';
   const chosen = items.find((i) => i.value === value) ?? items[0];
   const open = () => {
     const host = field.current?.closest<HTMLElement>('[role=dialog]') ?? document.body;
     if (!field.current || disabled) return;
     const f = field.current.getBoundingClientRect(), h = host.getBoundingClientRect();
-    const under = h.bottom - f.bottom - GAP - EDGE, over = f.top - h.top - GAP - EDGE;
-    const wants = Math.min(MOST, items.length * 36 + 10);
-    const up = under < wants && over > under;
-    // Measured from the dialog's padding edge, which an absolute box starts from.
-    setPlace({ host, style: {
-      left: f.left - h.left - host.clientLeft, width: f.width, maxHeight: Math.max(96, Math.min(MOST, up ? over : under)),
-      ...(up ? { bottom: h.bottom - f.top + GAP - host.clientTop } : { top: f.bottom - h.top + GAP - host.clientTop }),
-    } });
+    setPlace({ host, style: { left: f.left - h.left - host.clientLeft, width: f.width, maxHeight: MOST } });
     setAt(Math.max(0, items.findIndex((i) => i.value === chosen?.value)));
   };
   const close = () => setPlace(undefined);
@@ -39,6 +33,20 @@ export function StartPicker({ items, value, onChange, label, disabled }: { items
     window.addEventListener('scroll', away, true);
     window.addEventListener('resize', away);
     return () => { window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };
+  }, [place]);
+  // Measure at the field's width before the first paint. A wrapped name can take several lines.
+  useLayoutEffect(() => {
+    const menu = list.current;
+    if (!place || !field.current || !menu) return;
+    const { host } = place;
+    const f = field.current.getBoundingClientRect(), h = host.getBoundingClientRect();
+    const under = h.bottom - f.bottom - GAP - EDGE, over = f.top - h.top - GAP - EDGE;
+    const wants = Math.min(MOST, menu.scrollHeight + menu.offsetHeight - menu.clientHeight);
+    const up = under < wants && over > under;
+    // The absolute box starts at the dialog's padding edge.
+    menu.style.maxHeight = Math.max(96, Math.min(MOST, up ? over : under)) + 'px';
+    menu.style.bottom = up ? (h.bottom - f.top + GAP - host.clientTop) + 'px' : '';
+    menu.style.top = up ? '' : (f.bottom - h.top + GAP - host.clientTop) + 'px';
   }, [place]);
   useLayoutEffect(() => { if (place) list.current?.children[at]?.scrollIntoView?.({ block: 'nearest' }); }, [place, at]);
   const onKey = (e: KeyboardEvent) => {
@@ -62,14 +70,14 @@ export function StartPicker({ items, value, onChange, label, disabled }: { items
     <button ref={field} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={!!place} aria-controls={place ? id : undefined} aria-activedescendant={place ? `${id}-${at}` : undefined}
       aria-label={label} data-start-picker={place ? 'open' : ''} data-value={value} disabled={disabled} className="start-picker" onClick={() => (place ? close() : open())} onBlur={close} onKeyDown={onKey}>
       {chosen?.icon && <Icon name={chosen.icon} className="size-4 flex-none text-muted" />}
-      <span className="min-w-0 flex-1 truncate">{chosen?.label}</span>
+      <span className={labelClass}>{chosen?.label}</span>
       {chosen?.note && <span className="flex-none text-caption text-muted">{chosen.note}</span>}
       <Icon name="chevronDown" className="size-4 flex-none text-muted" />
     </button>
     {place && createPortal(<ul ref={list} id={id} role="listbox" aria-label={label} className="start-picker__list" style={place.style} onMouseDown={(e) => e.preventDefault()}>
       {items.map((item, i) => <li key={item.value} id={`${id}-${i}`} role="option" aria-selected={item.value === value} data-at={i === at ? '' : undefined} data-value={item.value} onMouseEnter={() => setAt(i)} onClick={() => take(i)}>
         {item.icon && <Icon name={item.icon} className="size-4 flex-none text-muted" />}
-        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        <span className={labelClass}>{item.label}</span>
         {item.note && <span className="flex-none text-caption text-muted">{item.note}</span>}
         <Icon name="check" className={`size-4 flex-none text-accent ${item.value === value ? '' : 'invisible'}`} />
       </li>)}

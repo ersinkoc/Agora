@@ -237,3 +237,12 @@ describe('a menu said seen and a row cut short (ADR-0196, t-11453)', () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });
+
+it('lets a target name wrap while ordinary labels keep their ellipsis', () => {
+  const targets = [{ label: 'customer-services-integration-east', wrapLabel: true }, { label: 'Other' }];
+  act(() => root.render(<Menu label="Move" items={targets}>Move</Menu>));
+  act(() => host.querySelector('button')!.click());
+  const rows = document.querySelectorAll('[role=menuitem]');
+  expect(rows[0]?.querySelector('.wrap-anywhere')?.textContent).toBe(targets[0]!.label);
+  expect(rows[1]?.querySelector('.truncate')?.textContent).toBe('Other');
+});

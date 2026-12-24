@@ -943,11 +943,11 @@
   .start-session__go > span { max-width: 3.75rem; }
   .start-session__go:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
   /* A list to choose from (StartPicker.tsx), and a few values in one bar (LaunchSettings.tsx). */
-  .start-picker { @apply flex w-full min-w-0 items-center gap-2 rounded-s border border-input-line bg-input px-3 text-start text-body text-input-ink; height: 2.25rem; }
+  .start-picker { @apply flex w-full min-w-0 items-center gap-2 rounded-s border border-input-line bg-input px-3 text-start text-body text-input-ink; min-height: 2.25rem; }
   .start-picker:hover:not(:disabled), .start-picker[aria-expanded='true'] { border-color: var(--border-strong); }
   .start-picker:disabled { @apply cursor-not-allowed opacity-50; }
   .start-picker__list { @apply absolute z-60 m-0 list-none overflow-y-auto rounded-m border border-line p-1 text-ink; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
-  .start-picker__list > li { @apply flex min-w-0 cursor-pointer items-center gap-2 rounded-s px-2 text-body; height: 2.25rem; }
+  .start-picker__list > li { @apply flex min-w-0 cursor-pointer items-center gap-2 rounded-s px-2 text-body; min-height: 2.25rem; }
   .start-picker__list > li[data-at] { background: var(--tint-accent); }
   .start-picker__list > li[aria-selected='true'] { @apply font-semibold; }
   .start-switch { @apply flex min-w-0 overflow-hidden rounded-s border border-input-line bg-input; height: 2.25rem; }
