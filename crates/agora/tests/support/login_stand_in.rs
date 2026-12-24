@@ -1,5 +1,6 @@
 //! The test's `agora` must not reach this machine's login services. macOS uses a fake launchctl and an empty LaunchAgents folder;
-//! Linux finds a fake systemctl first on PATH. The fakes know no job and refuse every change.
+//! Linux finds a fake systemctl first on PATH; Windows takes a fake `schtasks` (`AGORA_SCHTASKS`, debug builds only). The fakes know
+//! no job and refuse every change.
 use std::path::PathBuf;
 
 pub fn env() -> Vec<(&'static str, PathBuf)> {
@@ -11,7 +12,11 @@ pub fn env() -> Vec<(&'static str, PathBuf)> {
     {
         mac_env()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows_env()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Vec::new()
     }
@@ -50,6 +55,8 @@ fn mac_env() -> Vec<(&'static str, PathBuf)> {
 /// The same beside `env`, for a terminal a test opens itself.
 #[allow(dead_code)] // Not every test program opens one.
 pub fn pty_env(mut env: Vec<(String, String)>) -> Vec<(String, String)> {
+    // Changed only on Linux (its PATH).
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut stand_in = self::env();
     #[cfg(target_os = "linux")]
     if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
@@ -117,6 +124,34 @@ fn linux_env() -> Vec<(&'static str, PathBuf)> {
     )))
     .unwrap();
     vec![("PATH", PathBuf::from(path))]
+}
+
+/// Windows: `AGORA_SCHTASKS`, a stand-in for the Task Scheduler program. The task list (`/query /fo csv /nh`) answers with no task;
+/// `/query /tn <name> /xml` and every change fail, as they would for a task that is not there.
+#[cfg(windows)]
+fn windows_env() -> Vec<(&'static str, PathBuf)> {
+    static MADE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let program = MADE.get_or_init(|| {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("login-stand-in");
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("schtasks.cmd");
+        if !program.exists() {
+            // Written whole under a name of this process, then renamed: another test program may be starting it. Windows does not
+            // rename over a file that is running, so a stand-in another test program put there first is kept (it is the same).
+            let part = dir.join(format!("schtasks-{}.part", std::process::id()));
+            std::fs::write(
+                &part,
+                "@echo off\r\nif /i \"%~1\"==\"/query\" if /i \"%~2\"==\"/fo\" exit /b 0\r\nexit /b 1\r\n",
+            )
+            .unwrap();
+            if std::fs::rename(&part, &program).is_err() {
+                assert!(program.exists(), "the stand-in could not be put in place");
+                let _ = std::fs::remove_file(&part);
+            }
+        }
+        program
+    });
+    vec![("AGORA_SCHTASKS", program.clone())]
 }
 
 #[cfg(all(test, target_os = "linux"))]

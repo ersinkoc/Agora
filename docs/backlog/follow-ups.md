@@ -774,11 +774,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   zero-delay timer turns. One of 7,298 tests failed. All 7,298 passed on the unchanged rerun. Check whether
   the wait can observe completion of the send directly.
 
-- **Some tests of `agora` ask the machine's own login service on Windows** (t-14144, t-15005; **win**). `front_door`,
-  `update`, `pair_cli`, `silent_service`, `helper_signin`, `account_remove`, `pair_window` and `cli` can reach `schtasks`
-  (stand-in: `AGORA_SCHTASKS`). Add the Windows stand-in to `crates/agora/tests/support/login_stand_in.rs`. The Mac and Linux
-  tests have stand-ins; on Linux these eight programs made 4, 40, 144, 6, 11, 3, 16 and 66 calls before, respectively, and
-  0 reached the outside `systemctl` after the stand-in (all eight test programs passed).
 - **A busy terminal may delay input to a second terminal on Windows** (`flooding_terminal_does_not_delay_input_to_another`, 3.372 s once).
   WHITE, 2026-12-24: 8 alone and 16 in fours, at most 216 µs to write and 126 ms to see the echo. Cause unknown. Keep the 2 s limit.
 
