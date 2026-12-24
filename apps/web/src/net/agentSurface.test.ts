@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { cardValue } from '../components/CardFace';
+import { setLanguage, t } from '../i18n';
 import { pageChat, agentSurface, type SurfaceSigns } from './agentSurface';
 
 const signs = (over: Partial<SurfaceSigns>): SurfaceSigns => ({ terminalSeen: false, chatSession: false, kind: 'claude', running: false, ...over });
@@ -46,9 +48,7 @@ describe('a card says how an agent runs only when the window knows it (t-13780)'
     ['a terminal agent', { terminal: true }, 'start-runs-terminal'],
     ['a chat agent', { terminal: false }, 'start-runs-chat'],
     ['an ended agent the window cannot tell', { terminal: true, surfaceUnknown: true as const }, undefined],
-  ] as const)('%s', async (_what, over, key) => {
-    const { cardValue } = await import('../components/CardFace');
-    const { t, setLanguage } = await import('../i18n');
+  ] as const)('%s', (_what, over, key) => {
     setLanguage('en');
     expect(cardValue('interface', { agent: { ...base, ...over }, now: 0 })).toBe(key ? t(key) : undefined);
   });

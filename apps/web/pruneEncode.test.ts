@@ -70,7 +70,9 @@ function receivedTypes() {
   return types;
 }
 
-it('decodes every incoming type and skips an unknown field in the production module', async () => {
+// Load the generated module during collection, like the static imports above. A cold transform under load
+// must not spend the decoder test's time budget. The imported module outlives its temporary file.
+async function productionModule() {
   const source = readFileSync('src/gen/agora.js', 'utf8');
   const code = pruneCodecs(source, 'src');
   const dir = mkdtempSync(join(tmpdir(), 'web-codecs-'));
@@ -78,20 +80,25 @@ it('decodes every incoming type and skips an unknown field in the production mod
     const file = join(dir, 'pruned.mjs');
     const runtime = createRequire(import.meta.url).resolve('protobufjs/minimal.js');
     writeFileSync(file, code.replace('"protobufjs/minimal.js"', JSON.stringify(pathToFileURL(runtime).href)));
-    const { agora } = await import(/* @vite-ignore */ pathToFileURL(file).href);
-    expect(agora.v1.CommandRequest.encode).toBeTypeOf('function');
-    expect(agora.v1.CommandRequest.decode).toBeUndefined();
-    for (const type of receivedTypes()) {
-      const field = type.fieldsArray[0];
-      const value = !field ? {} : field.resolvedType instanceof protobuf.Type ? {} :
-        field.type === 'bytes' ? Uint8Array.of(42) : field.type === 'string' ? 'fixture' : 1;
-      const fixture = field ? { [field.name]: field.map ? { key: value } : field.repeated ? [value] : value } : {};
-      const bytes = type.encode(fixture).finish();
-      const extended = protobuf.Writer.create().raw(bytes).uint32(50000 << 3).uint32(1).finish();
-      const decoded = agora.v1[type.name].decode(extended);
-      expect([...type.encode(decoded).finish()], type.name).toEqual([...bytes]);
-    }
+    return await import(/* @vite-ignore */ pathToFileURL(file).href);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const { agora } = await productionModule();
+
+it('decodes every incoming type and skips an unknown field in the production module', () => {
+  expect(agora.v1.CommandRequest.encode).toBeTypeOf('function');
+  expect(agora.v1.CommandRequest.decode).toBeUndefined();
+  for (const type of receivedTypes()) {
+    const field = type.fieldsArray[0];
+    const value = !field ? {} : field.resolvedType instanceof protobuf.Type ? {} :
+      field.type === 'bytes' ? Uint8Array.of(42) : field.type === 'string' ? 'fixture' : 1;
+    const fixture = field ? { [field.name]: field.map ? { key: value } : field.repeated ? [value] : value } : {};
+    const bytes = type.encode(fixture).finish();
+    const extended = protobuf.Writer.create().raw(bytes).uint32(50000 << 3).uint32(1).finish();
+    const decoded = agora.v1[type.name].decode(extended);
+    expect([...type.encode(decoded).finish()], type.name).toEqual([...bytes]);
   }
 });
