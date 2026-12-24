@@ -1,7 +1,9 @@
 # Files: where each file lives and how it is read
 
-Agora keeps a machine's files in one folder, the **Agora folder**: `$AGORA_HOME` when it is set, else `.agora` in the home folder
-(`~/.agora`; on Windows `%USERPROFILE%\.agora`). Every path below is inside it.
+Agora keeps this machine's files in the **Agora folder**. The paths below start there.
+If you set `AGORA_HOME`, Agora uses that folder. Otherwise it uses `~/.agora`.
+On Windows, when `AGORA_HOME` is unset, Agora uses `$env:HOME\.agora` if `HOME` is set and
+`$env:USERPROFILE\.agora` otherwise. Run `agora status` on a configured machine to see the path to `machine.toml`.
 
 ## Files a person, or an agent for them, may write
 

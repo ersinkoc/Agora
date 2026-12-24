@@ -424,12 +424,11 @@ transaction once the installed release is newer than the pending version.
   and send what you typed: a command that was running and text not sent are lost. On Windows, Agora asks to be told of the end
   before the agents are, so that an agent the computer stops is not taken for one that finished.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
-- Run `agora service status` to check whether Agora starts at login and whether the service is running.
-  To switch to starting it yourself, run `agora service remove`. This stops the service and removes its login entry.
-  Run `agora` to open the window again.
-  There is one login service per user, and it starts one Agora folder. If that is another folder than the one you use now (a second
-  `AGORA_HOME`, for example), `agora service status` names it. To start this one instead, run `agora service remove`, then
-  `agora service install`.
+- Run `agora service status` to see what starts at login and what is running now. For each user, the local service,
+  the hub and the standby each have their own login entry. Each entry starts one [settings folder](#find-your-settings-in-powershell).
+  On Windows these entries are scheduled tasks. Check any other folder named in the output before you remove an entry.
+  To start Agora yourself, run `agora service remove`, then `agora`. To start this folder at login instead of the other
+  one, run `agora service remove`, then `agora service install`. This replaces the other folder's login entry.
 - On the hub machine, `agora password status` tells you whether a screen password is set.
 - **New releases.** Every 6 hours your Agora reads the newest stable release's signed list of files from GitHub and checks its signature
   (it downloads no program on its own). GitHub sees your Agora's address when it does. To turn this off, put the line
@@ -437,12 +436,25 @@ transaction once the installed release is newer than the pending version.
   `~/.agora/hub/hub-policy.toml`. If you started the hub with `agora hub run --hub-dir DIR`, use `DIR/hub-policy.toml`.
 - Closing the browser changes nothing: Agora and your agents keep running.
 
+### Move the program on Windows
+
+1. Run `(Get-Command agora.exe).Source` in PowerShell. Note the path and check `agora service status`.
+2. Save your work and follow [step 1 below](#remove-agora). Leave the settings folder and everything in it where they are.
+3. Choose a new folder you can write to, for example `$env:USERPROFILE\Tools`. Move `agora.exe` there.
+   Move `wing.exe` with it only if it belongs to Agora.
+4. Add the new folder to your user `PATH`. Remove the old folder only if no other tools use it.
+   Open a new PowerShell window and check that `(Get-Command agora.exe).Source` shows the new path.
+5. Run `agora`. If you want everything set up on this machine to start at login, run `agora service install`.
+   Check `agora service status` again.
+
 ## Remove Agora
 
 Stop the command-line program before removing it. The Windows desktop app is a separate installation.
 
-1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents` to stop any agents
-   still running through the keeper.
+1. **Stop it.** Save your work. Run `agora service status` and check any folder it names. If another folder still
+   needs this program at login, stop here and leave both its entry and the program in place.
+   If Agora starts at login, run `agora service remove`. Then run `agora down --agents` to stop the agents and close the
+   terminals on this machine. Check `agora status` before deleting the program.
 2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` and its second name `~/.local/bin/wing`, a link
    to it (or both in the folder named on the `Installed ...` line the installer printed). A `wing` that is no link to `agora` is another
    program: leave it. On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from

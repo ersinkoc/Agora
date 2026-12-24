@@ -1,7 +1,11 @@
 # Dosyaların konumları ve okunma biçimleri
 
-Agora her makinenin dosyalarını **Agora klasöründe** tutar. `$AGORA_HOME` tanımlıysa bu konum, değilse kullanıcı klasörünüzdeki `.agora` kullanılır
-(`~/.agora`, Windows’ta `%USERPROFILE%\.agora`). Aşağıdaki yollar bu klasöre göredir.
+Agora bu makinenin dosyalarını **Agora klasöründe** tutar. Aşağıdaki yollar bu klasöre göredir.
+`AGORA_HOME` tanımlıysa Agora o klasörü, aksi hâlde `~/.agora` klasörünü kullanır.
+Windows’ta `AGORA_HOME` tanımlı değilse PowerShell’de `$env:HOME` değerine bakın.
+Bu değişken tanımlıysa Agora `$env:HOME\.agora` klasörünü,
+tanımlı değilse `$env:USERPROFILE\.agora` klasörünü kullanır. Kurulumu tamamlanmış bir makinede
+`agora status` komutu `machine.toml` dosyasının yolunu gösterir.
 
 ## Sizin veya sizin adınıza bir ajanın yazabileceği dosyalar
 
