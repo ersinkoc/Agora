@@ -19,7 +19,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
   session: PreviewReviewSession;
   machineName: string;
   isCurrent: (target: Review['target']) => boolean;
-  cancel: () => void;
+  cancel: (reason?: 'escape') => void;
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   feedback?: PreviewFeedback;
@@ -54,7 +54,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
   };
 
   return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden || !review && !instruction && !delivery && !busy} aria-labelledby={title} onKeyDown={(event) => {
-    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel(); }
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel('escape'); }
   }}>
     <h2 id={title}>{t('preview-review-title')}</h2>
     {!review && <p className="muted">{t('preview-review-stale')}</p>}
@@ -77,7 +77,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
     <PreviewFeedbackDelivery agents={agents} machines={machines} feedback={feedback} source={source} text={reviewedText}
       session={session} stillReviewed={() => !!target && isCurrent(target)} />
     <div className="preview-review-actions">
-      <Button size="sm" onClick={cancel}>{t('preview-review-cancel')}</Button>
+      <Button size="sm" onClick={() => cancel()}>{t('preview-review-cancel')}</Button>
       <Button size="sm" variant="primary" disabled={!reviewedText} onClick={() => void copyText()}>{t('preview-review-copy')}</Button>
     </div>
     {copy && <p role="status">{t(`preview-review-${copy}`)}</p>}

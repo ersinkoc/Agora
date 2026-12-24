@@ -136,6 +136,38 @@ try {
     await page.locator('[data-phone-more] [data-more-row]').filter({ hasText: 'Preview' }).click();
     await page.locator('.phone-preview').waitFor();
   };
+  // Escape keeps the user's words separate from page text and any subsequent selection.
+  const escaped = pane.locator('[data-preview-note]');
+  const checkEscape = async (size) => {
+    const text = await instruction.inputValue();
+    await instruction.press('Escape');
+    await escaped.locator('summary').click({ timeout: 5000 });
+    const copy = escaped.getByRole('textbox');
+    assert.equal(await copy.inputValue(), text);
+    assert.ok(await copy.evaluate(el => el.readOnly));
+    await copy.focus();
+    assert.ok(await copy.evaluate(el => el.selectionStart === 0 && el.selectionEnd === el.value.length));
+    assert.equal(await exact.count(), 0);
+    assert.equal(await pane.locator('.preview-review-selected').count(), 0);
+    await capture(size);
+    await escaped.locator('summary').click();
+    await arm();
+    await button.click();
+    await exact.waitFor();
+    assert.equal(await instruction.inputValue(), '');
+    assert.ok(!(await exact.inputValue()).includes(text));
+    await instruction.fill(text);
+  };
+  await checkEscape('note-wide');
+  await instruction.fill('Explicitly cancelled.');
+  await pane.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await escaped.locator('summary').click();
+  assert.doesNotMatch(await escaped.getByRole('textbox').inputValue(), /Explicitly cancelled/);
+  await escaped.getByRole('button', { name: 'Forget note' }).click();
+  await escaped.waitFor({ state: 'detached' });
+  await arm();
+  await button.click();
+  await instruction.fill('Use the short button label.\nKeep the existing layout.');
   if (shots) {
     await pane.getByRole('checkbox', { name: 'Include the page’s text' }).check();
     await capture('wide');
@@ -149,6 +181,7 @@ try {
     await exact.waitFor();
     await instruction.fill('Make this label shorter.');
     await capture('phone');
+    await checkEscape('note-phone');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await pane.getByRole('button', { name: 'View', exact: true }).click();

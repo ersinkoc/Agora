@@ -130,6 +130,10 @@ also make any wrapper captured by another script inert. The parent cannot indepe
 Navigation clears selected page context but may retain the person's editable instruction as a visibly stale draft. Another explicit
 Select is needed. No continuous DOM scan, network connection or background timer remains after a session ends.
 
+Escape in the review clears the selection and active instruction. Only the last nonblank instruction dismissed this way stays
+available as read-only text to copy or forget in this review session. A new selection never inserts it. Cancel discards the
+active instruction without saving a copy. Neither action changes the identity of an existing delivery receipt.
+
 A switch between wide and phone views keeps that instruction and any delivery receipt in the same signed-in window and Preview
 launch context. The new view starts without page context or a chosen destination. An explicit delivery check uses the original
 input identity. A changed sign-in, device, role, project filter or launch context starts a fresh review session. A selected project

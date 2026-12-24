@@ -113,7 +113,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const device = state?.device;
   const fallbackSession = useMemo(createPreviewReviewSession, [device]);
   const reviewSession = actions?.reviewSession ?? fallbackSession;
-  const instruction = useSyncExternalStore(reviewSession.subscribe, () => reviewSession.getSnapshot().instruction);
+  const { instruction, escapedInstruction } = useSyncExternalStore(reviewSession.subscribe, reviewSession.getSnapshot);
   const frameKey = src?.key === currentKey && src ? `${src.key}:${src.n}` : undefined;
   useLayoutEffect(() => {
     getTarget.current = () => {
@@ -152,8 +152,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const inspectionMessage = inspection.phase === 'connecting' || inspection.phase === 'picking'
     ? inspection.phase : inspection.phase === 'ended' && inspection.reason !== 'cancelled' ? inspection.reason : undefined;
   const selectElement = () => selecting ? bridge.cancel() : bridge.start();
-  const cancelReview = () => {
-    reviewSession.update({ instruction: '' });
+  const cancelReview = (reason?: 'escape') => {
+    reviewSession.update(reason === 'escape' && instruction.trim()
+      ? { instruction: '', escapedInstruction: instruction }
+      : { instruction: '' });
     bridge.cancel();
     document.getElementById(`${id}-inspect`)?.focus();
   };
@@ -462,6 +464,12 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       </div>}
       {error && <p role="alert" className="preview-error m-0 text-danger">{previewWords(error, errorMachine ? machineName(errorMachine) : '')}</p>}
       {/* Between the bar and the frame, never over the page: the app stays usable under it (preview-selection-bridge.md). */}
+      {escapedInstruction && <details className="preview-inspect-setup" data-preview-note="">
+        <summary className="pointer-coarse:min-h-11 pointer-coarse:content-center">{t('preview-review-last-note')}</summary>
+        <textarea readOnly rows={3} className="kit-textarea my-1 w-full" aria-label={t('preview-review-last-note')}
+          value={escapedInstruction} onFocus={(event) => event.currentTarget.select()} />
+        <Button size="sm" onClick={() => reviewSession.update({ escapedInstruction: undefined })}>{t('preview-review-forget')}</Button>
+      </details>}
       {current && inspectionMessage === 'unsupported' && <div ref={fadeSetup} className="preview-inspect-setup">
         <div className="flex items-center gap-2">
           <p role="status" className="m-0 flex-1">{t('preview-inspect-unsupported')}</p>

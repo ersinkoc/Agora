@@ -112,6 +112,43 @@ it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when
   }
 });
 
+it('keeps only the last escaped instruction for copying in the same session', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const session = createPreviewReviewSession();
+  const state: PreviewState = { device: 'd', hostname: 'test.invalid', suggestions: [], forwards: [] };
+  const render = (reviewSession = session) => root.render(<PreviewPane state={state} machines={[]} fleet={[]}
+    actions={{ open: vi.fn(), close: vi.fn(), enter: vi.fn(), reviewSession }} />);
+  const escaped = () => host.querySelector<HTMLTextAreaElement>('[data-preview-note] textarea');
+  const press = async (isComposing = false) => {
+    await act(async () => { host.querySelector('textarea:not([readonly])')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing })); });
+  };
+  try {
+    session.update({ instruction: 'Line one\nLine two' });
+    await act(async () => render());
+    await press(true);
+    expect(escaped()).toBeNull();
+    await press();
+    expect(escaped()?.value).toBe('Line one\nLine two');
+    expect(escaped()?.readOnly).toBe(true);
+    expect(session.getSnapshot().instruction).toBe('');
+    await act(async () => root.render(null));
+    await act(async () => render());
+    expect(escaped()?.value).toBe('Line one\nLine two');
+    await act(async () => session.update({ instruction: 'Another note' }));
+    await press();
+    expect(escaped()?.value).toBe('Another note');
+    await act(async () => render(createPreviewReviewSession()));
+    expect(escaped()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it('keeps Select element in the bar, quiet until the framed page has loaded and answered the probe', async () => {
   setLanguage('en');
   const host = document.createElement('div');

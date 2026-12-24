@@ -2,6 +2,8 @@ import type { FeedbackInput, FeedbackOutcome } from '../net/previewFeedback';
 
 interface ReviewState {
   instruction: string;
+  /** Only the person's text, never an input to feedback or delivery. */
+  escapedInstruction?: string;
   busy?: 'send' | 'status';
   statusError?: boolean;
   delivery?: {

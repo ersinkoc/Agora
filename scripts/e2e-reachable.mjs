@@ -4,6 +4,7 @@
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
 // E2E_ENGINE=webkit runs the same list headlessly in WebKit. See docs/fordevs/for_macos_dev.md for the release check.
+import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
@@ -69,6 +70,30 @@ try {
       // Only after the owner has allowed the scratch machine to take over. No login service is installed.
       await page.locator('#machine-tablet-peer [data-take-over]').waitFor();
       tabletPeer.startStandby();
+    }
+    else if (s.previewNote) {
+      // A cooperating page on the local scratch node, using the same inspector as the standalone selection test.
+      const sdk = new Map(['inspector.mjs', 'element.mjs', 'protocol.mjs'].map(name =>
+        ['/' + name, readFileSync(join(root, 'packages/preview-inspector', name))]));
+      const fixture = createServer((req, res) => {
+        if (sdk.has(req.url)) {
+          res.writeHead(200, { 'content-type': 'text/javascript' });
+          res.end(sdk.get(req.url));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end(`<button>Example</button><script type="module">import { installPreviewInspector } from '/inspector.mjs';
+          installPreviewInspector({ parentOrigin: ${JSON.stringify(origin)} })</script>`);
+      });
+      await new Promise((resolve, reject) => fixture.once('error', reject).listen(0, '127.0.0.1', resolve));
+      try {
+        await page.locator('.preview-manual > summary').click();
+        await page.locator('.preview-open').getByRole('textbox', { name: 'Port' }).fill(String(fixture.address().port));
+        await page.locator('.preview-open button[type=submit]').click();
+        await page.getByRole('button', { name: 'Select an element' }).click();
+        await page.getByText('Pick an element in the preview.', { exact: false }).waitFor();
+        await page.frameLocator('iframe.preview-frame').getByRole('button', { name: 'Example' }).click();
+      } finally { fixture.close(); }
     }
     else if (s.pluginLink) {
       const browser = page.context().browser();
@@ -211,6 +236,12 @@ try {
   await page.goto(`${origin}/#/`);
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
   await walk(list.desktop, 'desktop');
+  // Opening a preview needs the original trusted test device. The separate touch context below has only its sign-in.
+  if (stack.hubPid && list.preview.some(row => !only || row.id.startsWith(only))) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.phone').first().waitFor();
+    await walk(list.preview, 'phone');
+  }
 
   // The phone: its own frame at a phone's size with a touch screen, in a window of its own that keeps this one's sign-in and storage.
   // Playwright's context options (`hasTouch`) instead of a CDP call, so the whole list runs under WebKit (E2E_ENGINE=webkit, the desktop

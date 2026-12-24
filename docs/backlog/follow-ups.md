@@ -36,10 +36,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (five runs), but the entry itself finished at 4,407 ms instead of 2,063 ms. Revisit if cold starts are frequent. Keep the
   sign-in screen fast, including in safe mode and when storage is unavailable.
 
-- **Preview review loses typed instructions on Escape** (`PreviewPane.cancelReview`, `PreviewReview`). Consider
-  offering the text to copy in the same preview session only. Never restore the selected element or send against
-  a different page.
-
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.

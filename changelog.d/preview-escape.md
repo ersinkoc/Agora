@@ -1,0 +1,1 @@
+- Pressing Escape in Preview used to lose your note. You can now select and copy the last note in the same session. A new selection starts without it.
