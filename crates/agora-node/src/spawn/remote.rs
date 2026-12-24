@@ -215,6 +215,21 @@ fn absolute_on_some_system(folder: &str) -> bool {
             && matches!(b[2], b'\\' | b'/'))
 }
 
+/// The folder a start on another machine names. There is no default there (ADR-0119 decision 1), so leaving it out is a missing argument
+/// and not a folder that was refused; one that is no full path, or hides characters, is refused.
+fn asked_folder(folder: Option<&str>) -> Result<String, Error> {
+    let folder = folder.unwrap_or_default();
+    if folder.is_empty() {
+        return Err(Error::new(ErrorCode::MeshBadArgument).with("name", "folder"));
+    }
+    if !absolute_on_some_system(folder) || folder.chars().any(|c| c.is_control() || invisible(c)) {
+        return Err(
+            Error::new(ErrorCode::MeshFolderNotAllowed).with("folder", cut(folder, MAX_FIELD))
+        );
+    }
+    Ok(folder.to_owned())
+}
+
 fn policy_off(node: &str) -> Error {
     Error::new(ErrorCode::NodePolicyDenied)
         .with("node_id", node)
@@ -822,15 +837,7 @@ impl Spawner {
             return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", agora_protocol::handshake::MESH_SPAWN_REMOTE));
         };
-        let folder = a.folder.clone().unwrap_or_default();
-        if folder.is_empty()
-            || !absolute_on_some_system(&folder)
-            || folder.chars().any(|c| c.is_control() || invisible(c))
-        {
-            return Err(
-                Error::new(ErrorCode::MeshFolderNotAllowed).with("folder", cut(&folder, MAX_FIELD))
-            );
-        }
+        let folder = asked_folder(a.folder.as_deref())?;
         check_prompt(&a.prompt)?;
         let views = self.sup().list();
         let me = views
@@ -1657,5 +1664,19 @@ mod tests {
         for relative in ["", "project", "./x", r"..\x", "D:", "D:project", r"\x", "C"] {
             assert!(!absolute_on_some_system(relative), "{relative}");
         }
+    }
+
+    /// Left out or empty, the folder is named as the missing argument; a wrong one is a refused folder with its words.
+    #[test]
+    fn a_start_on_another_machine_says_that_the_folder_is_missing() {
+        for none in [None, Some("")] {
+            let missing = Error::new(ErrorCode::MeshBadArgument).with("name", "folder");
+            assert_eq!(asked_folder(none), Err(missing), "{none:?}");
+        }
+        for wrong in ["work", " ", "/w/\u{202e}x", "/w/a\nb"] {
+            let refused = Error::new(ErrorCode::MeshFolderNotAllowed).with("folder", wrong);
+            assert_eq!(asked_folder(Some(wrong)), Err(refused), "{wrong:?}");
+        }
+        assert_eq!(asked_folder(Some("/w/p")), Ok("/w/p".to_owned()));
     }
 }

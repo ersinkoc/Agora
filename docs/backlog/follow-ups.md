@@ -670,10 +670,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A post to a channel wakes nobody, and its sender is not told** (t-14604). `send_message` to `#project` counts as nobody's direct mail
   by policy, yet agents use it to ask one agent something. The answer could say so, as it does for a direct message nothing wakes for.
 
-- **`agent_start` for another machine without a folder says nothing useful** (seen 2026-12-24 on 0.3.98 and the 0.3.100 train): an agent
-  that names `node` and leaves `folder` out gets `mesh.folder_not_allowed` with `folder` empty, although no folder was refused. The answer
-  should say that a start on another machine needs the project's folder there, or take that folder when the project has only one.
-
 ## Windows (**win**)
 
 - **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's

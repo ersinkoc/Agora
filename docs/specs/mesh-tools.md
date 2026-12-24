@@ -745,7 +745,8 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   owner trusts to widen confinement is refused (`node.policy_denied`, rule `sandbox.trust_manifest`), and so is a helper that would be
   less confined than its asker (its kind or its folder's project with a laxer `sandbox.kind`/`sandbox.project` line, decision 1:
   `node.policy_denied`, rule `sandbox`). Another machine is not
-  asked through the hub (ADR-0119, `protocol.md` "Helpers on another machine"): `node` names it, `folder` must be a full path there,
+  asked through the hub (ADR-0119, `protocol.md` "Helpers on another machine"): `node` names it, `folder` must be a full path there
+  (left out or empty it is `mesh.bad_argument`, `name = folder`: there is no default on another machine),
   and that machine decides from its own policy, with its person's signed card or a standing grant given there. The call answers with
   the helper as `<machine>/<agent>` once the target's result comes back (`node.timeout` when it never does; a start given up on
   withdraws its card there). The asking node offers `mesh.spawn.remote` only while its policy allows (`mesh.remote_helpers` with
