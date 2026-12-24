@@ -667,11 +667,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   “Could not start again. Check the machine and conversation in Start an agent.” **Resume** first asked for trust
   on a fresh device. At the terminal, both `agora agent resume ID` and the same command with `--again` gave
   `agent.not_interrupted` (exit 1). Explain which actions are available when the local record is missing.
-- **A missing working folder is reported as a missing project** (t-14458, Windows, 0.3.99 candidate).
-  With a local service running, `agora project init --cwd gone` after removing an empty `gone` folder and
-  `agora agent start KIND --cwd gone` both reported `project.not_found` (exit 1). A file instead of a folder gave
-  `protocol.invalid_message` with `directory.path`. Name the path and say to choose an existing folder. Keep the
-  missing project message for `--project`.
 - **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.

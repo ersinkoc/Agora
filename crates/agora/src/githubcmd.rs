@@ -70,7 +70,7 @@ pub fn github(say: &Say, o: &Opts) -> ExitCode {
 /// The project of the folder the command names (`--project`, `--cwd`, else the current folder), on the running node.
 fn project_here(say: &Say, o: &Opts) -> Result<(agora_node::control::Client, String), ExitCode> {
     let mut c = crate::connect(say, o)?;
-    let info = crate::inspect_directory(say, &mut c, &crate::selected_path(o), false)?;
+    let info = crate::inspect_directory(say, &mut c, o, false)?;
     if info.project_id.is_empty() {
         say.err(
             key!("cli-github-not-a-project"),

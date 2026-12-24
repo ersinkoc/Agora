@@ -233,6 +233,7 @@ cli-error = Error { $code }: { $message }
 cli-agent-list-hint = Run `agora agent list` to see the agent IDs.
 cli-launch-setting-hint = Check the settings for this agent kind. Use each `--setting ID=VALUE` only once and remove any settings it does not support.
 cli-project-cwd-hint = Check the project name or use `--cwd PATH` instead of `--project`.
+cli-cwd-unavailable = Cannot use “{ $path }” as the working folder. Give `--cwd` an existing folder you can access on this machine.
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
 cli-invalid-directory-now-checkout = This folder is a Git checkout now. When an agent last started here, Agora saw a plain folder. Add --accept-project-id-change to start one as part of the Git project.
 cli-worktree-git-missing = Git is missing or could not run on this machine. Run `agora doctor` on that machine for installation instructions and check with `git --version`.

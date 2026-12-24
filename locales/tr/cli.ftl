@@ -229,6 +229,7 @@ cli-error = Hata { $code }: { $message }
 cli-agent-list-hint = Ajan kimliklerini görmek için `agora agent list` çalıştırın.
 cli-launch-setting-hint = Bu ajan türünün ayarlarını kontrol edin. Her `--setting KİMLİK=DEĞER` ayarını yalnızca bir kez belirtin ve desteklenmeyen ayarları kaldırın.
 cli-project-cwd-hint = Proje adını kontrol edin veya `--project` yerine `--cwd YOL` kullanın.
+cli-cwd-unavailable = “{ $path }” çalışma klasörü olarak kullanılamıyor. `--cwd` ile bu makinede var olan ve erişebildiğiniz bir klasör belirtin.
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 cli-invalid-directory-now-checkout = Bu klasör artık bir Git deposu. Burada son kez ajan başlatıldığında Agora düz bir klasör görmüştü. Git projesinin parçası olarak başlatmak için --accept-project-id-change ekleyin.
 cli-worktree-git-missing = Bu makinede Git bulunamadı veya çalıştırılamadı. Kurulum adımlarını görmek için o makinede `agora doctor` çalıştırın ve `git --version` ile kontrol edin.

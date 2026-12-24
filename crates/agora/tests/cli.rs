@@ -1801,6 +1801,54 @@ fn a_node_owner_can_trust_a_device_and_bad_input_trusts_nothing() {
 }
 
 #[test]
+fn cli_guidance_for_an_unusable_cwd_names_the_folder_not_a_project() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let s = setup("bad-cwd");
+    let _node = start_node(&s);
+    std::fs::write(s.home.join("a file"), "keep").unwrap();
+    for lang in ["en", "tr"] {
+        let run = |cmd: &[&str], option: &str, value: &str| {
+            let out = Command::new(AGORA)
+                .args(cmd)
+                .args([option, value])
+                .current_dir(&s.home)
+                .env("AGORA_HOME", &s.home)
+                .env("AGORA_LANG", lang)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(out.stdout.is_empty());
+            String::from_utf8(out.stderr).unwrap()
+        };
+        for cmd in [&["agent", "start", "shell"][..], &["project", "init"]] {
+            for (path, code) in [
+                ("gone", "project.not_found"),
+                ("a file", "protocol.invalid_message"),
+            ] {
+                let err = run(cmd, "--cwd", path);
+                assert!(
+                    err.contains(code) && err.contains(path) && err.contains("--cwd"),
+                    "{err}"
+                );
+                assert!(
+                    !err.contains("--project") && !err.contains("directory.path"),
+                    "{err}"
+                );
+            }
+        }
+        let err = run(&["agent", "start", "shell"], "--project", "gone");
+        assert!(
+            err.contains("project.not_found") && err.contains("--project"),
+            "{err}"
+        );
+    }
+    assert_eq!(std::fs::read(s.home.join("a file")).unwrap(), b"keep");
+    assert!(!s.home.join("gone").exists());
+}
+
+#[test]
 fn a_registered_project_name_wins_over_same_named_folders_in_both_processes() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;

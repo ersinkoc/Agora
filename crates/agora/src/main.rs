@@ -2184,6 +2184,15 @@ fn say_unreachable(say: &Say, path: &std::path::Path, e: &std::io::Error) {
 
 /// Send one command; print the error (and return failure) if the node refuses it.
 fn call(say: &Say, c: &mut Client, cmd: Cmd) -> Result<v1::CommandOk, ExitCode> {
+    call_with_cwd(say, c, cmd, None)
+}
+
+fn call_with_cwd(
+    say: &Say,
+    c: &mut Client,
+    cmd: Cmd,
+    cwd: Option<&str>,
+) -> Result<v1::CommandOk, ExitCode> {
     match c.call(cmd) {
         Ok(Ok(ok)) => Ok(ok),
         // ADR-0082: no readable control token (a confined agent): say that, not "you are not signed in".
@@ -2192,7 +2201,25 @@ fn call(say: &Say, c: &mut Client, cmd: Cmd) -> Result<v1::CommandOk, ExitCode> 
             Err(ExitCode::from(1))
         }
         Ok(Err(e)) => {
-            say.remote_error(&e);
+            // A bare missing name can be tried as a registered project. The caller still knows it was a folder.
+            let folder = cwd.filter(|_| e.code == "project.not_found"
+                || (e.code == "protocol.invalid_message"
+                    && matches!(e.params.get("field").and_then(|v| v.value.as_ref()), Some(Value::Str(f)) if f == "directory.path")));
+            if let Some(path) = folder {
+                let message = say.text(
+                    key!("cli-cwd-unavailable"),
+                    &[("path", agora_node::device_trust::shown(path, 512).into())],
+                );
+                say.err(
+                    key!("cli-error"),
+                    &[
+                        ("code", e.code.as_str().into()),
+                        ("message", message.into()),
+                    ],
+                );
+            } else {
+                say.remote_error(&e);
+            }
             Err(ExitCode::from(1))
         }
         Err(e) => {
@@ -2238,17 +2265,18 @@ fn selected_path(o: &Opts) -> String {
 fn inspect_directory(
     say: &Say,
     c: &mut Client,
-    path: &str,
+    o: &Opts,
     create: bool,
 ) -> Result<v1::DirectoryInfo, ExitCode> {
-    match call(
+    match call_with_cwd(
         say,
         c,
         Cmd::DirectoryInspect(v1::DirectoryInspect {
-            path: path.into(),
+            path: selected_path(o),
             create_project_id: create,
             authorization: None,
         }),
+        o.cwd.as_deref(),
     )? {
         v1::CommandOk {
             result: Some(Ok_::DirectoryInfo(i)),
@@ -2261,7 +2289,7 @@ fn project_init(say: &Say, o: &Opts) -> ExitCode {
         Ok(c) => c,
         Err(e) => return e,
     };
-    match inspect_directory(say, &mut c, &selected_path(o), true) {
+    match inspect_directory(say, &mut c, o, true) {
         Ok(i) => {
             say.out(
                 key!("cli-project-identity"),
@@ -2304,8 +2332,7 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
         Ok(c) => c,
         Err(code) => return code,
     };
-    let path = selected_path(o);
-    let info = match inspect_directory(say, &mut c, &path, false) {
+    let info = match inspect_directory(say, &mut c, o, false) {
         Ok(i) => i,
         Err(e) => return e,
     };
