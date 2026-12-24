@@ -51,6 +51,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`board.local_review`) the task is open again and its prompt is never sent (`hold_node_pipes.rs`
   `a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart`); whether a shared board's claim stays with the kept agent
   that never saw the prompt was not run (that rig has no hub).
+- **A helper's account is not in the session ledger until the first supervision pass** (t-13860, read in the code, 2026-12-24). A person's start
+  writes it with the start; a start by an agent (`spawn.rs`) and a resume leave it to the pass (`record_running`). A node that ends in between
+  leaves a new helper's account not known: `agora node account remove` then treats it as possibly any account (the safe side), and a later
+  resume chooses by the kind, not by the account it ran with. A field in `HeldTerminalStart` beside the grant's project would close it.
 - **One plan account on two machines splits into two Usage cards at each reset** (t-13705, run in `usageKnownDay.test.ts`, not
   built). A fold by readings (ADR-0156 Amendment A) lasts only while both machines hold a fresh reading of a shared window, so right
   after the window resets the card separates until both report again. Read in t-13705's follow-up (agent-169, not built): the window keeps
