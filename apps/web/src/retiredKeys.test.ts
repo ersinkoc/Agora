@@ -24,5 +24,5 @@ describe('retired words', () => {
       const text = readFileSync(path, 'utf8');
       for (const key of RETIRED) expect(text.includes(`'${key}'`), `${path}: ${key}`).toBe(false);
     }
-  });
+  }, 30_000); // Reading source files takes 0.04–0.2 s on WHITE normally, but can exceed 5 s under disk load.
 });

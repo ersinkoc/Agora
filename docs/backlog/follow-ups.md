@@ -781,13 +781,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   test now records when the thread started and connected. If the agent is missing again,
   check whether the start is still pending or returned a refusal, another result or a panic.
   Keep the 1.5-second bound for the other agent's reply.
-- **Web tests scan the same source folders repeatedly** (WHITE, 2026-12-23, t-13526). On
-  `7c2a0ffaa` with the refusal changes, the full two-worker run hit the five-second timeout
-  in `net/sessionMemory.test.tsx` (7.7 s for the inventory), then in `retiredKeys.test.ts`
-  (9.3 s) on a separate run. Each file passed three runs alone. All 6,825 tests then passed
-  together on Windows and Linux with the original timeout. Check the cost of reading the
-  overlapping files once per worker while preserving each inventory's scope and reset rules.
-
 - **`pair_cli` on macOS, 2026-12-23.** Once in the full suite beside two Vitest workers,
   `a_terminal_that_falls_behind_never_closes_a_round_opened_again_in_a_window` saw no terminal output in 60 s waiting for
   "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone

@@ -26,4 +26,4 @@ it('every window dialog has a way back for the keyboard', () => {
   }
   expect(checked).toBeGreaterThan(0);
   expect(missing).toEqual([]);
-});
+}, 30_000); // Reading source files takes 0.04–0.2 s on WHITE normally, but can exceed 5 s under disk load.

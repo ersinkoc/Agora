@@ -70,4 +70,4 @@ it('names every message of web.ftl somewhere a window can show it', () => {
   const built = sources.flatMap(templates);
   const dead = ids.filter((id) => !named.has(id) && !built.some((re) => re.test(id)));
   expect(dead).toEqual([]);
-});
+}, 60_000); // Reading source files takes 0.2-0.3 s on WHITE normally, but reached 30 s under disk load.

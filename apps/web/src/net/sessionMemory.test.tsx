@@ -310,5 +310,5 @@ describe('a new session in this window (F518909)', () => {
     expect(unknown, `new module stores (file:name) not in STORES: ${unknown.join(', ')}. Add each with what it holds, and to SESSION_RESETS in net/sessionMemory.ts when it holds a person's data or an ask they left open`).toEqual([]);
     const gone = Object.keys(STORES).filter((k) => !now.includes(k));
     expect(gone, `stores in STORES no longer in their file: ${gone.join(', ')}. Take them out of STORES`).toEqual([]);
-  });
+  }, 30_000); // Reading source files takes 0.04–0.2 s on WHITE normally, but can exceed 5 s under disk load.
 });
