@@ -1,0 +1,1 @@
+- A flow with a number that is too large is refused while you set it up. Before, the window showed it as valid and enabling it failed.

@@ -52,6 +52,22 @@ describe('reading a flow in the window (t-6005)', () => {
     expect(readFlow(new Uint8Array(64 * 1024 + 1))).toEqual({ ok: false, error: { code: 'too_large', at: '', key: '' } });
   });
 
+  it('refuses TOML integers outside signed 64-bit as not_toml, as the node does', () => {
+    const flow = (bound: string) => HEAD + '[[steps]]\nid = "take"\nkind = "take"\nnext = "check"\n'
+      + '[[steps]]\nid = "check"\nkind = "check"\nargv = ["true"]\n'
+      + `metric = { after = "lines:", at_least = ${bound} }\nnext = "branch"\n`
+      + '[[steps]]\nid = "branch"\nkind = "branch"\nif_true = "end"\nif_false = "end"\n'
+      + '[[steps]]\nid = "end"\nkind = "message"\nto = "leader"\ntext = "done"\nnext = "take"\n';
+    for (const ok of ['80', '9223372036854775807', '-9223372036854775808']) {
+      expect(read(flow(ok)).ok, ok).toBe(true);
+    }
+    for (const bad of ['9223372036854775808', '-9223372036854775809']) {
+      expect(refusal(flow(bad)), bad).toEqual({ code: 'not_toml', at: '', key: '' });
+    }
+    // Rust's toml refuses the integer wherever it appears, before any unknown-key check.
+    expect(refusal('x = 9223372036854775808\n')).toEqual({ code: 'not_toml', at: '', key: '' });
+  });
+
   it('reads every fixture flow as the node does (schema/fixtures/flows, written by agora-core’s tests)', () => {
     const dir = '../../schema/fixtures/flows';
     const flows = readdirSync(dir).filter((f) => f.endsWith('.toml')).sort();

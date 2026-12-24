@@ -39,6 +39,15 @@ const bytes = (s: string): number => enc.encode(s).length;
 const isTable = (v: Value): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Date);
 const isString = (v: Value): v is string => typeof v === 'string';
 const isInt = (v: Value): v is bigint => typeof v === 'bigint';
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
+/** Rust's toml refuses an integer outside signed 64-bit, wherever it appears; smol-toml gives a bigint. */
+const integersInI64 = (v: Value): boolean => {
+  if (isInt(v)) return v >= I64_MIN && v <= I64_MAX;
+  if (Array.isArray(v)) return v.every(integersInI64);
+  if (isTable(v)) return Object.values(v).every(integersInI64);
+  return true;
+};
 /** The keys in byte order (Rust's `String` order), as the `toml` crate's table iterates them. */
 const sortedKeys = (t: Table): string[] => Object.keys(t).sort((a, b) => {
   const x = enc.encode(a), y = enc.encode(b);
@@ -227,6 +236,7 @@ function read(input: Uint8Array): Flow {
   try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input); } catch { return refuse('not_text', '', ''); }
   let doc: Table;
   try { doc = parseToml(text, { integersAsBigInt: true }) as Table; } catch { return refuse('not_toml', '', ''); }
+  if (!integersInI64(doc)) return refuse('not_toml', '', '');
   const top = new Keys(doc, '');
   top.only(['format', 'name', 'slots', 'steps']);
   if (doc.format !== FORMAT) refuse('format', '', 'format');
