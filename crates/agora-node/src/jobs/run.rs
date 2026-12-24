@@ -1661,7 +1661,8 @@ mod tests {
         }
     }
 
-    /// A PowerShell job that starts two helpers of its own (`ping`, no window), writes their pids to `AGORA_JOB_TEST_PIDS`, then waits.
+    /// A PowerShell job that starts two helpers of its own (`ping`, no window), writes each one's pid into a file of its own in the
+    /// folder `AGORA_JOB_TEST_PIDS` (under another name first, then renamed, so the test never reads a file being written), then waits.
     #[cfg(windows)]
     fn helpers_job(pids: &Path, limit: Duration) -> Job {
         let mut j = powershell(
@@ -1669,7 +1670,9 @@ mod tests {
                $s = [System.Diagnostics.ProcessStartInfo]::new('ping.exe', '-n 60 127.0.0.1'); \
                $s.UseShellExecute = $false; $s.CreateNoWindow = $true; \
                $p = [System.Diagnostics.Process]::Start($s); \
-               Add-Content -LiteralPath $env:AGORA_JOB_TEST_PIDS -Value $p.Id }; \
+               $f = $env:AGORA_JOB_TEST_PIDS + '\\' + $i; \
+               Set-Content -LiteralPath ($f + '.part') -Value $p.Id; \
+               Move-Item -LiteralPath ($f + '.part') -Destination $f }; \
              Start-Sleep 60",
         );
         j.env
@@ -1686,11 +1689,13 @@ mod tests {
 
     #[cfg(windows)]
     impl Helpers {
-        /// Takes in the pids written so far that it does not know yet, with their start times.
-        fn note(&self, file: &Path) {
+        /// Takes in the pids written so far that it does not know yet, with their start times: one finished file per helper
+        /// (`1`, `2`); a `.part` file is still being written and is left alone.
+        fn note(&self, dir: &Path) {
             let mut known = self.0.lock().unwrap();
-            for line in std::fs::read_to_string(file).unwrap_or_default().lines() {
-                let Ok(pid) = line.trim().parse::<u32>() else {
+            for i in 1..=2 {
+                let text = std::fs::read_to_string(dir.join(i.to_string())).unwrap_or_default();
+                let Ok(pid) = text.trim().parse::<u32>() else {
                     continue;
                 };
                 if known.iter().any(|(p, _)| *p == pid) {
@@ -1733,7 +1738,8 @@ mod tests {
     fn a_windows_job_past_its_limit_or_cancelled_leaves_no_helper() {
         let (_d, root) = checkout();
         for (n, cancel) in [(0x15u8, false), (0x16, true)] {
-            let pids = root.join(format!("helpers-{n}.txt"));
+            let pids = root.join(format!("helpers-{n}"));
+            std::fs::create_dir_all(&pids).unwrap();
             let helpers = Helpers::default();
             let limit = Duration::from_secs(if cancel { 60 } else { 15 });
             let j = helpers_job(&pids, limit);
