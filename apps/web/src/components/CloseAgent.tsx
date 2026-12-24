@@ -1,4 +1,5 @@
 import * as Dialog from './kit/Dialog';
+import { restoreDialogFocus } from './kit/dialogFocus';
 import { historyAsk } from '../net/historyAsk';
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
@@ -137,6 +138,9 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | Refusal | undefined>();
   const content = useRef<HTMLDivElement>(null);
+  // The same agent can appear in several panes. Remember the actual opener before Radix moves focus.
+  const opener = useRef<HTMLElement | null>(null);
+  const pane = useRef<HTMLElement | null>(null);
   const goGen = useRef(0);
   const body = `close-body-${useId()}`;
   // Closed meanwhile (here, from another window, or after a permission was given): nothing is left to ask.
@@ -174,7 +178,12 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
       // A stop that needs a permission first is sent again by its own dialog once allowed, so Restart… still ends in the start window;
       // any other refusal is the end of it.
       // While that permission is asked the confirm waits as after a sent stop (agent-193: a second click would ask a second time).
-      if (refused && code) { setError(refused); if (again && code === 'approval.grant_required') setWaiting('yes'); else restartSent = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
+      if (refused && code) { setError(refused); if (again && code === 'approval.grant_required') setWaiting('yes'); else restartSent = undefined; } else if (again) setWaiting('yes');
+      else {
+        // The stop reply can arrive before the update that removes the button.
+        if (pane.current) opener.current = null;
+        closeAsk.cancel();
+      }
     } catch {
       if (goGen.current === gen) setError('hub.unreachable');
     } finally {
@@ -189,7 +198,27 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         {/* Its keys stay in it: Escape closes this dialog only (never the pane, the panel or the list it was opened from, whose React tree
             the portal shares), and a typed letter is never a window shortcut behind it. */}
-        <Dialog.Content ref={content} role="alertdialog" aria-describedby={body} data-close-confirm onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-close-keep]')?.focus(); }}
+        <Dialog.Content ref={content} role="alertdialog" aria-describedby={body} data-close-confirm
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            const active = document.activeElement;
+            opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+            pane.current = opener.current?.closest<HTMLElement>('[data-pane]') ?? null;
+            content.current?.querySelector<HTMLButtonElement>('[data-close-keep]')?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            // Restart can already have opened the next dialog.
+            if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) { event.preventDefault(); return; }
+            restoreDialogFocus(event, () => opener.current, () => {
+              if (pane.current?.isConnected) return pane.current;
+              const main = document.querySelector<HTMLElement>('main');
+              if (main && !main.hasAttribute('tabindex')) {
+                main.tabIndex = -1;
+                main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+              }
+              return main;
+            });
+          }}
           onEscapeKeyDown={(e) => { if (held) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (held) e.preventDefault(); }}
           onInteractOutside={(e) => { if (held) e.preventDefault(); }}

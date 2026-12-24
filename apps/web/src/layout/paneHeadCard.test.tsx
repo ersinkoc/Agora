@@ -65,6 +65,15 @@ describe('an agent pane\'s head card (t-4359)', () => {
     expect(document.querySelector('[data-close-confirm]')?.textContent).toContain(t('close-title', { name: 'claude · sky' }));
   });
 
+  it.each(['restart', 'stop'])('returns to %s even when a click does not focus the button', async (action) => {
+    draw('agent');
+    const button = head()!.querySelector<HTMLButtonElement>(`[data-pane-${action}]`)!;
+    expect(button.closest('[data-pane]')?.getAttribute('tabindex')).toBe('-1');
+    act(() => { button.click(); });
+    act(() => { document.querySelector<HTMLButtonElement>('[data-close-keep]')!.click(); });
+    await vi.waitFor(() => expect(document.activeElement === button).toBe(true));
+  });
+
   it('offers neither Restart nor Stop to someone who may not close the agent', () => {
     draw('agent', false);
     expect(head()).not.toBeNull();

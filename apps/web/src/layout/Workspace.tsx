@@ -348,9 +348,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         </span>
         <span className="flex-1" />
         {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}
-        {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={() => closeAsk.ask(a.id, 'pane', true)}>
+        {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane', true); }}>
           <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
-        {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={() => closeAsk.ask(a.id, 'pane')}>
+        {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane'); }}>
           <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
         {folded && f && followOf(p) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(p)}`)}</span>}
         {folded && f && <span className="pane-head__tools" data-pane-tools="">{barTools(p, f)}

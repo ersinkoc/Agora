@@ -1,0 +1,1 @@
+- Dismissing Close agent returns keyboard focus to the button that opened it. After closing an agent, focus stays in its pane.

@@ -34,6 +34,38 @@ const withClose = (close: (a: AgentTileModel) => Promise<string | undefined>, no
 const openMenu = (id: string) => click(host.querySelector(`[data-agent="${id}"] button[aria-haspopup=menu]`));
 
 describe('Close agent: the confirm', () => {
+  it('returns to the same menu button after Keep, even with multiple rows', async () => {
+    act(() => root.render(withClose(async () => undefined, <Rows agents={[agent({ id: 'other' }), agent()]} />)));
+    const opener = host.querySelectorAll('button[aria-haspopup=menu]')[1]!;
+    openMenu('n1/a-1');
+    click(byText(t('close-agent')));
+    click(confirmBox().querySelector('[data-close-keep]'));
+    await vi.waitFor(() => expect(document.activeElement === opener).toBe(true));
+  });
+
+  it.each(['escape', 'stop'])('restores focus after %s in the originating pane', async (action) => {
+    const render = (closed: boolean) => act(() => root.render(withClose(async () => undefined,
+      <div data-pane="p" tabIndex={-1}>
+        {!closed && <button data-pane-stop="" onClick={() => closeAsk.ask(agent().id, 'pane')} />}
+        <CloseConfirm agent={agent({ closed })} where="pane" />
+      </div>)));
+    render(false);
+    const opener = host.querySelector('button')!;
+    opener.focus();
+    click(opener);
+    expect(document.activeElement === confirmBox().querySelector('[data-close-keep]')).toBe(true);
+    if (action === 'escape') {
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    } else {
+      click(byText(t('close-agent'), confirmBox()));
+      await flush();
+      render(true);
+    }
+    expect(confirmBox()).toBeNull();
+    const target = action === 'escape' ? opener : host.firstElementChild;
+    await vi.waitFor(() => expect(document.activeElement === target).toBe(true));
+  });
+
   it('skips unchanged actions on a usage tick and keeps the language and confirm current', async () => {
     const close = vi.fn(async () => undefined);
     const render = (a: AgentTileModel) => act(() => root.render(withClose(close, <Rows agents={[a]} />)));
