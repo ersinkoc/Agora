@@ -11,9 +11,9 @@ export CHROME=/path/to/chrome
 node scripts/update-rehearsal.mjs --from 0.3.96 --from 0.3.97 --to /path/to/the/candidate/agora
 ```
 
-Linux only. It needs Bubblewrap, Git, Node.js 24, Python 3, `ssh-keygen`, Chromium and, for a published version, `gh`. A run takes about
-two minutes; several `--from` run side by side. It exits with 1 when one check is false or a run did not reach its end, and then keeps
-its folder (logs and pictures) and prints where.
+Linux and macOS. It needs Git, Node.js 24, Python 3, `ssh-keygen`, Chromium or Chrome and, for a published version, `gh`; Linux also
+Bubblewrap. A run takes about two and a half minutes; several `--from` run side by side on Linux and one after another on macOS. It
+exits with 1 when one check is false or a run did not reach its end, and then keeps its folder (logs and pictures) and prints where.
 
 | Option | What it does |
 | --- | --- |
@@ -23,14 +23,18 @@ its folder (logs and pictures) and prints where.
 | `--mixed HUB,NODE` | Nothing is updated: `desk` runs the hub and a node on the first version or program, `lin` a node on the second, and both keep working together, over a restart of `lin`'s node too. It may be given several times and without `--from`. Give release builds or stripped programs: a debug build of 300 MB is refused by `agora update` ([what a mixed run showed](../reviews/2026-12-24-mixed-versions.md)) |
 | `--keep` | Keeps the folder after a good run too |
 
-`AGORA_FAKE_AGENT` names another fake agent. `TMPDIR` says where the folder goes; keep it short, socket paths are limited.
+`--events` and `--copied-program` are for Linux. `AGORA_FAKE_AGENT` names another fake agent. On Linux `TMPDIR` says where the folder
+goes; keep it short, socket paths are limited. On macOS it is `~/.agr-…`.
 
 ## What it runs
 
-Everything is inside a sandbox with its own processes, network and home. It sees no installed service, no person's home, no account and no
-real hub, and what it started ends with it. Two machines, `desk` (hub and node) and `lin` (node), run under `agora supervise` and restart
-as their systemd units do it: SIGTERM, then a new start. Eight fake agents work on them: two chats on `desk`, one in the middle of a turn,
-two agents with mesh tools, and a terminal that prints ten lines a second; on `lin` a chat, one with mesh tools and the same terminal. A
+On Linux everything is inside a sandbox with its own processes, network and home. It sees no installed service, no person's home, no
+account and no real hub, and what it started ends with it. macOS has no such sandbox: there every Agora program runs under a Seatbelt
+profile that denies `launchctl`, the keychain, the clipboard, `~/.agora`, writes to `~/Library` and `/Applications`, and every network
+address outside the machine; its home is a scratch folder with a free port, and at the end the processes whose command names that folder
+are ended by their numbers. Two machines, `desk` (hub and node) and `lin` (node), run under `agora supervise` and restart
+as their systemd units do it: SIGTERM, then a new start. Ten fake agents work on them: two chats on `desk`, one in the middle of a turn,
+three agents with mesh tools, and a terminal that prints ten lines a second; on `lin` a chat, two with mesh tools and the same terminal. A
 browser window stays open and is never reloaded.
 
 The order is the one for real machines: the hub, then the node beside it, while `lin` stays on the old version; then `lin`. After each step:
@@ -45,7 +49,15 @@ At the end the turn that ran over the update finishes and a chat answers a new p
 started with the new version holds a mesh wait over it and must get the message itself, not an error (from 0.3.99 on). Last,
 `lin` runs the new version's own `agora update` in a terminal, for its own version by name: the next update depends on it, and from
 0.3.99 on it makes `wing`. Its node then restarts while a stop of an agent that does not answer is under way: the agent must stay
-stopped. The times the
+stopped.
+
+Then what was there before the update is looked for again: a message left unread on each machine, a card and a lease, every event and
+setting of the hub, each node's ledger of agents, the conversations and the inboxes. A table of over 100,000 rows is
+compared by its number of rows and one hash over them. `desk` is stopped and started as a person without a
+login service does it (`agora down`, then `agora`). Last, both machines go back with `agora update --version` and the old number: the
+agents live on, the same things are looked for once more, and the old version starts a new agent.
+
+The times the
 window, the hub's port and each node were away are printed; they are measurements, not checks. On blackview, 0.3.97 to 0.3.98
 (2026-12-23): the window was without a connection for about half a second with an almost empty hub. With 8,000,000 events (759 MB) the hub
 read its log again and its port was closed for 5.1 s. That is one thread's processor time: in a second run, when the processor was busy,
@@ -53,7 +65,8 @@ the window was away for 17.7 s.
 
 ## What it does not show
 
-- macOS and Windows: their sessions rehearse there.
+- Windows: its session rehearses there.
+- launchd, the macOS question about the local network after a new program, and confined agents on macOS.
 - systemd itself, and the root step of a machine whose services run a root-owned copy: the protected updater, its path unit and the
   AppArmor profile need root and change the machine. `--copied-program` only replaces the copy, without root, and says so in the result.
   Check such a machine by hand as [the install guide](../guides/install.md) says.
