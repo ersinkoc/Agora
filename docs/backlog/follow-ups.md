@@ -448,25 +448,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   proof against the agent's own reader (a person's run, or a reader the agent's makers publish). Not a stricter node rule without that
   proof (agent-204, 2026-12-09): one could refuse legitimate nested values. Record: `docs/reviews/2026-12-09-evidence-audit-shared-items.md`.
 
-- **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen
-  twice, unexplained). With a saved hub that did not answer, `hub.json` became the asked hub (localhost:17446) once during the 0.3.61
-  check and once at 13:35:08, while a CDP script that had timed out waiting for the form touched nothing. Five watched runs since, with
-  no input (two right after force-killing the previous instance), never connected by themselves. Both times a scratch hub was up and
-  `agora desktop` had started the app minutes before. By the code only the `connect` command writes `hub.json`, and only two callers
-  reach it: the form's submit and the saved hub's own start (`apps/desktop/ui/shell.js`); the "Use … instead" button fills the form
-  in and connects nothing. Guesses: a stray Enter, or a second app process `agora desktop` started. Since t-4542 the app writes
-  `connect.log` beside `hub.json` (apps/desktop/README.md, "The connect log"): each start with the hub asked for, and each `connect` with
-  its cause (`submit`, `saved`, `other`), its end, and which pid wrote `hub.json`. Tried on WHITE with it (a test build, a saved hub that
-  did not answer, a scratch hub at localhost:17446 asked for): a second instance started while the first ran, and four more each started
-  right after force-killing the one before; every start tried only the saved hub (`cause=saved`, `connect-failed code=unreachable`) and
-  `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
-  which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
+- **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, WHITE, 2026-12-08, unexplained). The saved
+  hub did not answer, a scratch hub was up, and `hub.json` became the scratch one. Ten watched starts since did not repeat it. At the
+  next sighting read `connect.log` (apps/desktop/README.md): its `connected` line says which process saved the hub and why (`submit`,
+  `saved`, `other`).
 
-- **`AGORA-VOTE1` and `AGORA-VOTE1A` overlap** (ADR-0086 Amendment E, t-3558 S6a; agent-224, 2026-12-11). A request is the prefix
-  `AGORA-VOTE1` and then a random nonce, so one whose nonce began with `A` read as an answer (`AGORA-VOTE1A`) and every voter left it
-  unanswered: 1 round in 256 got no vote. The candidate now never sends such a nonce (`vote_ask::nonce_on`), which keeps the voters
-  released with S5a working. A later wire version should tell a request from an answer by tags neither of which is a prefix of the
-  other.
 - **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558 S6a, agent-226, 2026-12-10;
   agent-224's answer 1). A candidate asks as `AGORA-FIND1` finds hubs: IPv4 broadcast and the IPv6 group. Nothing holds the members'
   addresses, so a member on another network (a VPS, a machine on a VPN) never gets the request and counts as not answering. A way:
@@ -479,10 +465,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     IPv4 address is a Tailscale `/32` has no directed broadcast either: its request reaches no member on the LAN, they count as not answering,
     and the person sees a round that finds only the machine's own vote (no majority, so no takeover) although the others are up. No fix yet: a
     way is to send to the members' known addresses (as above) when the broadcast paths give nothing.
-- **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
-  2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
-  kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
-  supported hub offers `hub.replica.head.v1`.
+- **Remove `agora hub takeover --accept-unknown-lag`**, its audit row and its words, once the oldest supported hub offers
+  `hub.replica.head.v1` (ADR-0086 Amendment D item 5). Until then a copy kept against an older hub needs it.
+  Check: the oldest release the update path still accepts.
 - **macOS session cleanup can fall back to PID-based signaling** (t-6236, t-6715). Where macOS allows audit-token signaling,
   the kernel verifies the process identity when it delivers the signal. On arm64 macOS 27.2.1 (t-10558, 2026-12-19), a
   probe kept the PID of a disposable child and changed the token's process generation. The API returned `ESRCH`, and the child's
@@ -529,73 +514,32 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   start, 1.8–2.7 s (two runs, the longest 2.7 s in both). By the calls seen, not by a stack: the start's own lines in `events.log` (four a
   start) and the endpoint's lock file. A plain write waits like that only when the kernel holds writers back. Not measured: a start
   in a separate worktree and a helper an agent starts.
-- **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
-  t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
-  A 30-minute soak and slow windows were measured in t-5189 and need nothing
-  ([numbers](../design/performance.md#what-t-4538-left-the-legacy-windows-memory-and-slow-windows-t-5189-2026-12-09)). On the
-  0.3.86 tip (t-10801, [numbers](../design/performance.md#hub-delivery-to-50-windows-on-the-0386-tip-t-10801-2026-12-18)) no window
-  dropped, the rate held and the hub stayed under 175 MiB; the legacy windows' tail (113–349 ms at 4,095 cards) is closed with nothing
-  built, as it ends with the pre-0.3.53 clients. Still open:
-  - A window that reads slower than the stream is dropped only once the kernel's socket buffers in front of its 1,024-event queue are
-    full (about 5.3 MB on Linux), so before that it can be up to that much ÷ its read rate stale: 13–21 s at 256 KiB/s, and for
-    minutes when it is only a little slower. The proposal with numbers is written
-    ([a smaller send buffer for windows, or an age rule](../design/performance.md#bounding-a-slow-windows-staleness-the-proposal-t-6736-2026-12-13)):
-    it recommends a 1 MiB send buffer after one owed measurement (phones and full-speed windows), and says nothing is built until
-    agent-224 decides.
-    In a [board-only measurement](../design/performance.md#board-freshness-on-a-slow-phone-connection-t-13668-2026-12-23)
-    with 40 agents and one task per second, the simulated phone showed all 180 changes within 456 ms on a 1 Mbit/s link
-    with 200 ms round trips. The event stream used about 2 kbit/s, so the overloaded case above remains open.
-  - Ingest holds the hub's lock per event, mostly for the store's per-event commit: about 0.055–0.07 ms on blackview since the WAL
-    checkpoint left the lock (t-5140, 08f8827be, [numbers](../design/performance.md#the-hubs-wal-checkpoint-off-its-lock-t-5140-2026-12-09)), from
-    0.10–0.14; on gmktec the t-803 rows' catch-up p50 fell by about a third.
-    Group commit of a node's batch (t-5140 A) is designed and parked: build it when an ingest row misses the offered rate or real nodes'
-    groups reach 8+ events ([design, lock audit, batch sizes](../reviews/2026-12-09-hub-group-commit-design.md)).
+- **Hub delivery to many windows: what is left** (t-803, t-4538, t-5189; numbers in [performance.md](../design/performance.md)):
+  - **A slow window can be far behind before it is dropped.** Up to 5.3 MB wait in the kernel's buffers (Linux): 13 to 21 s at 256 KiB/s,
+    minutes when it is only a little too slow. The
+    [proposal](../design/performance.md#bounding-a-slow-windows-staleness-the-proposal-t-6736-2026-12-13) is a 1 MiB send buffer, after
+    one owed measurement (phones and full-speed windows); not built. An ordinary phone link is fine (t-13668).
+  - **Group commit of a node's events** is designed and parked: build it when ingest misses the offered rate or real groups reach 8 events
+    ([design](../reviews/2026-12-09-hub-group-commit-design.md)).
 
-- **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
-  one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
-  when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
-  trip, and the direct path is built if the measured echo does.
-- **Real clicks on the desktop app's links** (t-832 desktop audit, 2026-12-03, **human**, release checklist). The links, the plugin
-  frame, the preview and **Open Agora in the browser** were run in the built app on every system, with the page's own clicks
-  (t-2886: macOS 1de54f3c7, Windows b54af6bec, Linux 7fc579ec9; reviews
-  [macOS](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run),
-  [Windows](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run),
-  [Linux](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)): every
-  row ok. Left for a person at the machine: on Linux, L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md)
-  and B1/B2 with real clicks; on Windows, B2 with the fixed page and B1 in the dark theme.
-- **Pane moves and a file drop with a real mouse on macOS** (t-3078, mac/agent-40). In the desktop app at an unlocked Mac: a pane's
-  name to another's edge and into its middle, a tab's × click, and a Finder file on a Shell pasting its quoted path. The page part
-  passes there in Chrome and WebKit (`scripts/e2e-pane-move.mjs`); Windows is seen working (`docs/design/file-drop.md`).
-- **The system's Reduce motion switch in the macOS desktop app** (t-3844 row 8, 2026-12-07, mac/agent-67, **human**). The
-  stylesheet zeroes the motion tokens under `prefers-reduced-motion: reduce`, but nobody has turned on System Settings →
-  Accessibility → Display → Reduce motion at an unlocked Mac and watched the app follow it with no restart (a place change, a menu,
-  the second area). The rest of the shell's macOS rows are done
-  ([review](../reviews/2026-12-macos-desktop-shell.md)).
-- **The desktop `.deb` is a package named `agora`** (t-4247, 2026-12-08, agent-191). Tauri names it from `productName`; it installs only
-  `/usr/bin/agora-desktop`, its icons and `Agora.desktop` (checked in desktop.yml run 48023002459), so nothing clashes with the `agora`
-  program in `~/.local/bin` today. If the program itself ever ships as a `.deb`, or a distribution has a package named `agora`, rename the
-  app's package to `agora-desktop` first, and keep the `.desktop` entry's name, which `agora desktop` looks for.
-  - **No deb-only setting:** Tauri has none for this (agent-113, 2026-12-08). tauri-bundler 2.10.4, which tauri-cli 2.12.4 in
-    desktop.yml pins, takes the control file's `Package:` from `productName` (kebab case). It also names the `.desktop` file, the
-    `.deb` and the AppImage from it, and `DebConfig` has no name field.
-  - **Renaming through Tauri:** it would also rename `Agora.desktop` and the AppImage, which `agora update`'s Linux lookup
-    (511b0779b) reads.
-  - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
-    `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
-  - **The rename is safe for upgrades with one dpkg rule** (agent-1, 2026-12-18, a note, no code). The app's own code already copes:
-    `linux::desktop_app_version` finds the installed package under either name (`agora` or `agora-desktop`) by whose file list holds the
-    program, the release's `.deb` asset is already named `agora-desktop-linux-amd64.deb`, and `agora update` only names the installer, it
-    never runs dpkg. The risk is dpkg's: a machine with the old `agora` package installed and the new `agora-desktop` both own
-    `/usr/bin/agora-desktop`, `Agora.desktop` and the icons, so the new package needs `Replaces: agora (<< NEWVER)` (or dpkg refuses to
-    overwrite) and `Conflicts: agora (<< NEWVER)` (so `dpkg -i` removes the old one; with only `Breaks`, apt removes it but plain `dpkg -i`
-    stops). No `Provides` is needed (nothing depends on the name; there are no maintainer scripts). Test it on a Linux machine: `dpkg -i`
-    the old `.deb`, then the new one, and `apt install ./new.deb`.
-  - **Today:** left as is (agent-191), since the condition has not happened.
-- **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub
-  record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
-  accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
-  owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
-  hub forwards an unscoped owner's request; a decision here covers both.
+- **The direct terminal path** (M3.8, ADR-0023, t-6740): measure a key's echo with window and node on one machine and the hub across a WAN
+  (`browser-harness.mjs`'s remote mode) once such a machine is free. Built only if the echo passes 16 ms, expected beyond about 7 ms of
+  round trip.
+- **Real clicks on the desktop app's links** (t-2886, **human**, release checklist). Every row passed with the page's own clicks on all
+  three systems. Left for a person: on Linux L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md) and B1/B2; on
+  Windows B2 with the fixed page and B1 in the dark theme.
+- **Pane moves and a file drop with a real mouse on macOS** (t-3078, **human**). In the desktop app: a pane's name to another's edge and
+  middle, a tab's × click, and a Finder file on a Shell pasting its quoted path. The page part passes in Chrome and WebKit
+  (`scripts/e2e-pane-move.mjs`).
+- **Reduce motion in the macOS desktop app** (t-3844 row 8, **human**): turn on System Settings → Accessibility → Display → Reduce motion
+  and see the app follow without a restart (a place change, a menu, the second area).
+- **The desktop `.deb` is a package named `agora`** (t-4247; Tauri takes it from `productName`). Nothing clashes today. Only if the
+  program itself ships as a `.deb`, or a distribution has an `agora` package: repack ours after the build as `agora-desktop`, with
+  `Replaces:` and `Conflicts: agora (<< the version)` (with `Breaks` alone, plain `dpkg -i` stops), keep the name `Agora.desktop`, which
+  `agora desktop` and `agora update` look for, and test the old and the new package with `dpkg -i` and `apt install`.
+- **Co-owners and the hub record** (ADR-0086 step 3, ADR-0149; kept as it is by the maintainer, K21). Only the owner's own devices may
+  sign a hub record or read the default login; a co-owner's are refused by the nodes. Changing it needs an ADR on the machines' owner
+  mark.
 - **GitHub receipts against the real service** (ADR-0143, t-3217, **human**): reconciling a lost comment or review relies on
   `viewerDidAuthor` being true for entries the App installation wrote, on the review's `createdAt` against the node's clock, and on
   `body` holding the exact bytes sent. The fake GitHub assumes all three. Check them once with a real App installation: lose a
@@ -610,84 +554,29 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   without the real service (see "GitHub receipts against the real service"). There are two fixes:
   - keep the provider ids of pruned attempts as claimed for as long as a check may read them back (a change to persisted data);
   - make the comment rule strict (`createdAt` after `updatedAt`). This changes the ADR's text, so it needs the maintainer.
-- **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs` with `PERF_SPLIT`, design/performance.md
-  "One key's way, timed at each point"): with a release build and five panes of one window flooding at 58 MB/s, a key's echo in a sixth
-  pane is p50 24–31 ms, p95 60–83 ms in headless Chromium (t-567; the 42–59 ms of t-562 was mostly the debug build). Left: wire spikes of
-  p95 18–37 ms that delay the command's answer as much (the key's way in; a hub-only trace points at the hub between reading the key from
-  the window and writing it to the node), and the page drawing the echo a frame later while the others flood (not a backlog: the page's
-  thread is 62 % idle). Cause of the spikes: CPU. While five panes flood, the node's threads run 4.1 CPU-s/s and wait 4.5 in the run
-  queue, the hub's run 0.1 and wait 0.16–0.20 (schedstat); none of the queue changes helped (node reads first, node relay channel 8,
-  hub drains 32 KiB per pass then reads first, a smaller window budget, the five panes' xterm work). Most of the node's CPU is its
-  per-terminal emulator threads (`agora-terminal`, ~75 %), 27.8 ms per MB in all; the floods write ~140 MB/s. None of
-  it is the node's own work around the emulator (t-4633, performance.md "Where the node's terminal path's extra goes"): the bench's
-  ~16 against ~21 was its own reader waking for every piece, which the real node's consumers never need, and the actors' cost is the
-  emulator under six terminals' parallel load. Agents at nice 10 and all terminal threads at nice 10 did
-  not help. Trimming what the node adds (batching what waits behind a piece) helped
-  the bench and not the real path (t-569, not kept); a lower priority for quiet terminals cannot be undone on Linux without
-  `RLIMIT_NICE`. Left as today's single-machine stress limit (performance.md); reopen if a faster emulator or a node on another machine
-  than the browser changes the numbers. Holding the other terminals back while a person types (t-3175, performance.md): only a pause
-  meets the budget (p50/p95 19.9/20.1 ms against stock 31/76), and it stops the other programs while the person types; a throttle to
-  about half their rate gives 35–46/56–60. At a usual rate (10–11 MB/s together) stock is 41–51/66–72, spent on the page's drawing.
-  The node may not: [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) was rejected (option (c), the maintainer,
-  2026-12-06), so the terminals stay independent. The client-side step was measured (t-3204, performance.md): in Chrome with the
-  GPU on the Mac, five flooding give 34–39/71–81, nearly all of it the page, and drawing the other terminals less often does not
-  help. Left: the graphics-card renderer (Settings → Terminal, `gpu`), which `perf-panes.mjs` cannot measure, and Chromium with the
-  GPU on blackview.
-  Re-measured on the Mac at 0.3.85 tip, release-lto, headless Chromium (t-10629, 2026-12-18; 40 MB a pane so the floods outlast the keys,
-  62 MB/s together): a key's echo is p50 28.2 / p95 45.4 ms with five panes flooding against 33.8 / 36.2 quiet. The wire is not the
-  cost: key to the node's output 0.1 / 0.2 ms, output back at the page 0.7 / 7.6 ms (quiet 1.6 / 2.1), and the page's drawing the echo
-  25.4 / 39.8 ms (quiet 31.8 / 34.3, the headless frame pacing). Input does not queue behind the other panes' output in the node or the
-  hub; no change.
-  On gmktec (t-10990, 2026-12-19, ADR-0139 Amendment A's measurement, six panes, five flooding, load 8 to 18, each key matched to its
-  echo on a timed hub build): out → back p50 47–70 / p95 119–127 ms, of it 8–12 / 46 until the echo is queued on the hub, 0.5–7.5 /
-  29–34 queued there for room, and 32–41 / 56–82 after the hub sent it. Echoes past the credit are therefore not built (the ADR).
+- **Input behind other panes' output** (ADR-0022, `scripts/perf-panes.mjs` with `PERF_SPLIT`; all runs and what was tried in
+  [performance.md](../design/performance.md)). With five panes of one window flooding, a key's echo in a sixth missed the 16 ms budget in
+  every run: p50 24 to 39 ms, p95 45 to 83 ms, and 47 to 70 / 119 to 127 on a loaded gmktec. On the Mac the wire was not the cost, the
+  page's drawing was; on a loaded Linux machine the threads also wait for the CPU. Holding the other terminals back is rejected
+  ([ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md)). Not measured: five flooding panes with the graphics-card
+  renderer on a real display (`PERF_HEADED=1 PERF_GPU=1`).
 
-- **Board handoffs and members** (narrowed; kept as it is by K21, 2026-12-03): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
-  (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
-  copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
-  `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
-
-- **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
-  ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
-  machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569), and Claude Code through Git
-  Bash since t-5183 ([the note](../reviews/2026-12-09-claude-code-hooks-windows.md), 2.1.340); both for unconfined agents only, and
-  Claude Code only where the node finds Git Bash. A confined Windows agent is given its hooks file by handle since t-10581
-  (ADR-0050 Amendment D; `self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: it reads the file and
-  runs each hook), but its hooks cannot report: they run in Git Bash, and msys does not start under Windows confinement
-  (`0xC0000142`, ADR-0050), nor does PowerShell 7, and ADR-0050 Amendment E's measurement found no way to let it (2026-12-19: a
-  standard user may not open `HKCU\Software\Policies` to the run, and PowerShell 7 reads more of the hive). A limit. Still none:
-  a confined agent's reports on Windows, a Claude Code agent on a machine without Git Bash,
-  and every other kind until a check of how its tool runs a hook command. For Claude Code without Git Bash the node
-  has the native `"shell": "powershell"` form and its per-launch version gate (`[hooks] windows_powershell_min_version`, engine 40,
-  since 0.3.78), but the shipped manifest sets no floor until delivery to a node is seen on a machine without Git Bash. Claude Code
-  2.1.348 ran all five hook events with that form in a Windows Sandbox with no Git Bash (agent-135, 2026-12-16), but the Sandbox
-  refuses `agora.exe` (Device Guard error 4551: the release binary has no Authenticode signature), and WHITE cannot hide its Git Bash
-  (the node looks in `C:\Program Files\Git\bin` first) (t-6723, 2026-12-18). A signed `agora.exe` would unlock the Sandbox proof.
-  For Codex, all six names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
-  ([the note](../reviews/2026-12-06-codex-hooks-macos.md)). Both kinds' shipped hooks reached the node under macOS worktree
-  confinement, with Claude Code 2.1.337 and Codex 0.175.0 ([the confined run](../reviews/2026-12-09-confined-hooks-macos.md), t-5231).
-  A Codex login run on macOS or Windows remains unchecked. Codex ignores an unknown hook event name without an error, so recheck
-  the six names when Codex changes its hooks.
-- **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
-  devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
-  hub to keep names as data it reads, which ADR-0140 left out.
+- **Agents whose own state reports are missing** (ADR-0118). Without them the state is read from the screen.
+  - **A confined agent on Windows**: its hooks run in Git Bash or PowerShell 7, and neither starts confined (Amendment E found no way).
+  - **Claude Code on Windows without Git Bash**: the node has the PowerShell form (`windows_powershell_min_version`), and the shipped
+    manifest leaves it off until a report is seen to reach a node there. The Windows Sandbox refuses the unsigned `agora.exe`, so
+    this waits for code signing or a machine without Git Bash.
+  - **Codex signed in**, on macOS and Windows: not run. Codex ignores an unknown hook name silently, so check the six names when it
+    changes them.
+  - **Every other kind**, until a check of how it runs a hook command.
 - **ADR-0130 channel notices, the rest**: a channel used only in Team chat older than the window's recent messages cannot be chosen
   for a board's notices (the saved one is always offered, `BoardNotices.tsx`). Choosing one needs either a field where a person types a
   `#name` (a new control, so the maintainer's) or the hub's list of a project's channels (a schema change). (Agents read their
   project's notices with `project_notices` since 760118c38, ADR-0130 Amendment C; the recipient for an accepted leader-assigned task
   was decided, 13 (a), and built in t-6239.)
-- **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
-  hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
-  to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
-  warning without Tailscale.
-- **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
-  clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
-  `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
-- **The 3D Office in the macOS desktop app: camera input and the WebCrypto key** (t-634, mac/agent-40, 2026-12-01; **human** at the
-  Mac): drag, wheel and arrow keys on the canvas, the project filter and flights between two buildings passed in Playwright WebKit and
-  in Safari 27.2 (before/after pictures of the paused canvas), not yet in the desktop app's WKWebView, which needs someone at the Mac
-  to answer the keychain prompt. The same run checks that prompt: after "Always Allow" the app still logged `Cannot store WebCrypto
-  master key, error -60008`, so the key may not be kept and the next start may ask again.
+- **The 3D Office in the macOS desktop app** (t-634, **human** at the Mac). Drag, wheel, arrow keys, the project filter and flights
+  passed in WebKit and Safari, not yet in the app itself. The same look checks the keychain: after "Always Allow" the app once logged
+  `Cannot store WebCrypto master key, error -60008`, so the next start may ask again.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - Plugin actions (ADR-0114 Amendment B, T82) rest on `navigator.userActivation` in the engine. Both scripts have run in the desktop
@@ -696,24 +585,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   script with the window's activation check removed fails the expired case). Left, WebView2 only: the gesture script's "click
   elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
 
-- **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
-  - Since F2410 (cd934136b, 2026-12-04) the node's work-tree reads (`status`, `diff`, the changed-file list, the removal checks, the
-    ignored-file list) refuse a checked-out submodule whose Git data is not where git puts it (`submodules_contained`, before and after
-    each read; the submodule list is cached by a hash of the index and listed from a private copy of the hashed bytes). Left:
-    - a submodule `.git` or the index swapped and put back between the two checks (the residual risk threat-model T8b records);
-    - a process without the node's data folder (the command line), or an index over 64 MiB, lists the live index on every call and
-      keeps nothing;
-    - an untracked nested repository (`nest/.git` naming another Git folder) still makes `status`/`ls-files --others` open that
-      folder's `HEAD`. The answer is only whether `nest/` is listed as one entry, a yes/no on "is there a repository there", never
-      its contents;
-    - the index read and hash on every status poll: +2.8 ms per poll for 4.6k files on blackview. On WHITE (2026-12-06, debug
-      build, a static clone of this repository, 5.5k files, 636 KB index) the check takes a median of 1.9 ms per call, so about
-      3.8 ms per poll. That is about 1% of `status()` itself, whose median is 296-343 ms there (two git processes). Rounds with and
-      without the check differ only by that noise, in both directions.
-  - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked
-    worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
-    layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
-    (`discover_checkout` says it is not a repository). Allowing a verified superproject path for submodules would bring that case back.
+- **The node's git in agent folders: what is left** (G019, F2410, threat-model T8b):
+  - **A person loses the view of some folders.** A folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a
+    moved worktree with a stale back-pointer, or a Git folder with links inside is not read at all: no changes, no log, and it cannot be
+    added as a project. Allowing a verified superproject path would bring submodules back.
+  - A submodule's `.git` or the index swapped and put back between the two checks is not seen (the residual risk in T8b).
+  - An untracked nested repository still makes git open that folder's `HEAD`; only "is there a repository" can be learned from it.
 - **What a dialog that opens while the node types can still take** ([the framed composer
   audit](../reviews/2026-12-04-codex-framed-composer-audit.md), O3; ADR-0145's note of 2026-12-24). The node sends one character, as a
   paste where the program takes pastes, and the rest only once the box shows it. In a program without pastes that character is a key: a
@@ -731,30 +608,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   manifest without that line in the node's manifests folder, one message to a real agent of each arrives whole; then the line goes. A
   Claude Code text over 800 code units goes in one write in any case: a capture of its box after one character and then a long text
   would show whether the placeholder rule can take it.
-- **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
-  window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
-  not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
-  tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
-  defers.
-- **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
-  2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
-  another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.
-  A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
-  refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
-  join, and sets them again on the shared board.
+- **A role preset does not check the shared guide's version** (ADR-0155 point 11, `teamStart.ts`, `guide.ts`). The Team tab says when the
+  shared `agora-mesh` guide is another release's; starting from a preset does not. Build it with owner-made presets, which the ADR defers.
 - **The desktop window's first frames aren't measured on Linux and Windows** (t-12496, 2026-12-21). On macOS the window was white for
   about 35 ms at each start on a dark system (9 of 9 starts), after about 50 ms of the system's grey; it now has its first screen's
   colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
   tao 0.37.2) the same call colours the window and the webview under it on both, before the window is shown; nobody has looked yet.
   The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
-- **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
-  Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
-  a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
-  user's uid, so every unconfined process of the user holds `CAP_SYS_PTRACE` in it, and Yama scope 1 lets such a holder attach (read
-  from the kernel source, not measured apart). Unconfined to confined only: a confined agent is still refused by Landlock, and an
-  unconfined process of the user already reads the agent's `environ`, its login included. What it undoes is Yama's protection of the
-  agent's memory. Fix directions, each an ADR: a user namespace owned by another uid than the user's, or `PR_SET_DUMPABLE=0` in the
-  agent after its setup (T16; [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
+- **With namespaces, the user's unconfined programs can read a confined agent's memory** (t-5130, Linux, measured). The user owns the
+  agent's namespace, which undoes Yama's protection; without namespaces the same open is refused. Never the other way round, and such a
+  program reads the agent's `environ` anyway. A fix needs an ADR: another owner for the namespace, or `PR_SET_DUMPABLE=0` in the agent
+  ([record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
 - **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
   `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
   its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
@@ -763,18 +627,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora update`'s note when it says `NodeOnline` (its start and a resync), so between an update run in a terminal and the next restart
   of the services the machine's card says nothing; a restart before the install shows the step, one after it shows none. Saying it
   sooner needs a message a running node can send (NodeOnline resets the hub's view of the node): its own amendment.
-- **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
-  check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
-  - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);
-  - a resumed session's id (`claude --resume <id>`);
-  - on the node's own resume, its fixed resume sentence (ADR-0060 Amendment A).
-
-  No login goes there (ADR-0084), and a first prompt is typed into the terminal. **Can another agent use a session id to resume or read
-  that conversation?** No: the id names a file in the account's folder (`~/.claude/projects/...`, `~/.codex/sessions/...`) and grants
-  nothing. An agent that may read that folder can already list every session in it. That holds for any unconfined agent, and for a
-  confined one whose grants or account folder (ADR-0134 Amendment A) reach it. An agent that may not read the folder cannot resume or
-  read the session with the id either. So the id adds no reach: what is shared is the account folder, by the owner's choice of grants
-  and accounts. Closing arguments would need a `/proc` of the agent's own (a PID namespace, or `hidepid`), an ADR.
 - **Codex's added context reached the rollout, but the reply didn't use it** (t-6330, ADR-0175 decision 1, 2026-12-12). On codex-cli
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
   did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
@@ -805,17 +657,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
 
-- **Per-agent namespaces for confined agents, what is left** (ADR-0151, built 2026-12-04/05 by gmktec/agent-2: 487e1e776, 99232c354,
-  da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
-  `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and
-  `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). The machine's card says so,
-  with why and the fix (t-10724). Measured on gmktec without the root step (the person's own copy of 0.3.86, 2026-12-18,
-  `scripts/e2e-confined-namespaces.sh ~/.local/bin/agora expect-fallback`, 3/3): `userns_restricted`, the machine's `/dev/shm`, and an
-  agent with a terminal grant starts. Where namespaces apply, a program that opens a new pty's slave by its name now gets one of its own
-  devpts (F2423's residual, gone since t-4050; t-10805). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
-  `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
-  the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
-  under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`); the same script, with t-10805's by-name check, 14/14 under the root-installed 0.3.86 (2026-12-18).
+- **Confined agents share `/dev/shm` where the system refuses user namespaces** (ADR-0151): stock Ubuntu 24.04 and later without `sudo
+  agora confinement enable-namespaces`, a kernel switch or a zero limit. There `sandbox.write = /dev/pts` also opens every terminal of the
+  user. `agora doctor` and the machine's card say so, with the fix. Nothing to build; the step is the person's.
 
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
@@ -877,50 +721,27 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
 
-- **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
-  (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
-  on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
-  connect, are fixed.) W5 (low, winproc.rs, `spawn_detached_with`): the empty input and the log are made inheritable for the one
-  `CreateProcessW` call that lists them (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` takes only inheritable handles), so a child that another
-  thread starts through std in that same moment inherits them too: std serialises its own starts with a lock outside code cannot
-  take. Both files are closed right after the call, so at most that child keeps them open. Not fixed (agent-113, 2026-12-01): closing
-  it needs every start in the process to go through one lock of ours; worth revisiting only if Agora ever starts processes from many
-  threads at once.
-  Measured on WHITE (2026-12-04, `cargo test -p agora-platform --lib -- --ignored w5_inheritable_window --nocapture`, 93b0192e7):
-  with detached starts back to back, 90% of the std children started meanwhile inherited the log (control without a start: 0 of
-  5120). Inheritable copies made only around `CreateProcessW` gave 91%: the window is the call itself (1-20 ms per detached start),
-  so only a process-wide start lock or a broker parent (ADR-level) would close it. Re-checked on the current code (t-10831,
-  2026-12-19): the W1-W4 and W6 tests pass on WHITE, and W5 is unchanged (10 s: 1,000 of 1,112 std children inherited the log).
+- **A child started at the same moment can inherit a detached start's log** (t-582 W5, low; `winproc.rs`, `spawn_detached_with`). The
+  files stay inheritable for the one `CreateProcessW` call, and std's own starts do not wait for it: with detached starts back to back
+  about 90% of the other children held the log (`w5_inheritable_window`, again 2026-12-19). Only one lock around every start, or a
+  broker parent, would close it. Worth it only if Agora starts processes from many threads at once.
 
-- **A confined Windows agent's npm package on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01; option A, agent-113):
-  a bare-named program's folder is now read on itself and its direct files only (no walk), and an npm shim's one package as a tree.
-  Measured on WHITE (debug build), with 100,000 files in another package of the same `node_modules`: start 0.7 s and stop 0.02 s,
-  against 19-41 s each for the inherited entry on the whole folder (`NO_PROPAGATE_INHERIT_ACE` does not avoid that walk: same times).
-  The package's own tree (and a path-named program's folder) is kept open to the machine's program readers SID since t-10854
-  (ADR-0050 Amendment F, its build note): the walk is paid at the first confined start only (20,000 files: 2.1-2.3 s, then 3-10 ms; end 2-3 ms).
-  Left: an npm update that replaces the package by a rename walks it once more at the next start; a tree whose permissions the user may
-  not change, or that holds or lies in a write grant, is still the run's own and walked each time; a file or folder *moved* into a kept
-  tree (not made there) keeps its own permissions, so confined agents cannot read it until `forget-programs` and the next start grant
-  the tree again (fails closed, untested).
+- **A confined Windows agent's npm package: what still walks the whole tree** (ADR-0050 Amendment F). An npm update that replaces the
+  package walks it once more at the next start, and a tree whose permissions the user may not change, or that holds or lies in a write
+  grant, is walked at every start (20,000 files: about 2 s). A file *moved* into a kept tree keeps its own permissions, so the agent
+  cannot read it until `forget-programs` and the next start (fails closed, not tested).
 
-- **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
-  is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
-  Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not
-  work confined on Windows. Bun 1.4.5 fails the same way (2026-12-01), so Bun-built agents (Claude Code, WrongStack, opencode) wait on a
-  Bun release with the fix too. Re-checked 2026-12-19 (t-10841): libuv/libuv#5464 and #5467 are still open (the PR last updated
-  2026-11-25) and the newest libuv release (1.53.0, 2026-09-24) predates them; on WHITE, Node 26.13.0 under confinement still fails
-  `execSync` with `EPERM` (its piped stdio), while a spawn with inherited stdio works, and both work unconfined.
-- **Windows confinement with real agents** (M2.3, [review of 2026-12-01](../reviews/2026-12-01-windows-confinement-real-agents.md)): no
-  shipped real kind works confined. Left besides the pipes above: a tool's home under the profile must be opened by the owner, and Codex's is refused
-  with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
-  view says only "Finished", with no reason. The [2026-12-04 option (b) recheck](../reviews/2026-12-01-windows-confinement-real-agents.md#2026-12-04-recheck-after-option-b-t-799)
-  confirmed the PowerShell 5.1 registry and Git Bash/MSYS startup limits. The [2026-12-05 run without the profile](../reviews/2026-12-01-windows-confinement-real-agents.md#2026-12-05-real-kinds-at-current-main-without-the-profile-t-799)
-  (t-799): with their homes in `sandbox.write`, Codex and Claude Code start confined and draw their first screens; a project or home on a
-  data volume's default ACL is refused with `label_failed` (ADR-0050 Amendment B, decision 2; since t-2858 `agora confinement prepare-folder` fits such a folder when the person runs it); Windows' own TLS
-  (schannel) fails confined with `SEC_E_NO_CREDENTIALS` while plain HTTP works (t-2847: schannel refuses any restricted token; confined
-  git now uses OpenSSL, and other schannel programs stay without HTTPS unless ADR-0050's token changes); Codex's sign-in
-  menu is read as Idle (a screen rule). Signed-in agents and the real tool homes remain unmeasured.
-- **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
+- **Node.js and Bun agents cannot spawn when confined** (ADR-0105). libuv makes the child's pipes with NULL security attributes
+  (`src/win/pipe.c`); its issue 5464 and fix 5467 are still open (looked 2026-12-24, newest release 1.53.0). Done when a Node.js and a Bun
+  release with the fix are seen working confined on Windows. On WHITE (t-10841) Node 26.13.0 failed with piped output (`EPERM`) and
+  worked with inherited output.
+- **Windows confinement: no shipped kind is known to work signed in** (M2.3,
+  [review](../reviews/2026-12-01-windows-confinement-real-agents.md)). With their homes in `sandbox.write`, Codex and Claude Code start
+  and draw their first screens. What stops them after that, besides the pipes above:
+  - Git Bash and Windows PowerShell 5.1 do not start at Low integrity;
+  - schannel refuses a restricted token, so only programs with OpenSSL (the node's own git) have HTTPS;
+  - a folder on a data volume's default ACL is refused with `label_failed` until the person runs `agora confinement prepare-folder`;
+  - an ended confined agent says only "Finished", with no reason; Codex's sign-in menu is read as Idle.
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Performance budget missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
   200 ms on 2026-11-25. It needs a reboot to measure again, with the person's yes. Warm, the start is 111–204 ms on 0.3.86 (median 140;
@@ -930,13 +751,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Previews (ADR-0088)
 
-- The hub relay carries `Origin` unchanged and rewrites `Host` to `localhost:<port>` (the maintainer, ADR-0088 Amendment A point 8).
-  A TLS-terminating reverse proxy on the loopback in front of a hub is not recognised by the node's probe (it shows its own
-  certificate); its owner can deny that port (`preview.denied_ports`), but nothing refuses it by itself.
-- If members ever get preview commands (today `command_allowed` refuses every `Preview*` command to a member), the node's
-  `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
-- **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
-  (point 7; an agent started on the node itself or by another agent has no starter but the owner).
+- **Before members get preview commands:** `PreviewList` and `PreviewClose { all }` on the node answer for every forward, so they must
+  filter by the signing device first. Today `command_allowed` refuses every preview command to a member (review of 7f16c518).
 - **A machine's link on Windows keeps the kernel's whole send buffer, 64 KiB there** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
   Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
   (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
@@ -1079,44 +895,23 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
-  clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
-  `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
-  passed it on 34827b88c. Four more Linux Chromium runs on two CPUs passed 8/8 each with node logging (t-13417).
-  If it shows again, print the fake agent's stderr and the node log for agent-1 before
-  widening the wait.
+- `scripts/e2e-team-chat-reload.mjs` failed once (2026-12-07, "no relay socket for agent-1" after 15 s, beside other cargo runs) and
+  passed in every run looked at since. If it shows again, print the fake agent's stderr and the node log before widening the wait.
 - WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
   Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
   Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean
   CI WebKit runs. The separate Mac layout-seeding stall was fixed in `5c649d2a1`.
-- `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
-  t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
-  `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
-  in 17.01 s. The source of the interruption is unknown. On Linux (t-13417), six of eight concurrent copies failed at
-  startup when they picked the same ports. Letting the OS choose the port passed 200/200 on two CPUs. The collision
-  caused assertion failures, which do not explain the earlier SIGTERM. Keep the runner's termination log if it recurs.
-
 - WebKit plugin focus failed twice in CI (46261157676, 46306576945). On recurrence record whether the frame
   kept the keyboard and whether the shortcut opened `/?safe#/demo`. The Chromium assertion changed in `c0bc66fe9`.
   WebKit already allowed the frame to stay mounted. In two isolated runs of the focus check on Linux WebKit 27.2
   (t-13417, web build `4d8706f62`), the frame stayed mounted, held the keyboard in 0/20 samples each time and the
   shortcut opened `/?safe#/demo` both times.
 
-- **Two soft-wrap gaps the repaint keeps** (ADR-0100 Amendment A, accepted there with no fix planned; t-5171 fixed the wraps within
-  the screen). A wrap at the kind 4/live boundary: the replay in `crates/agora-node/src/history.rs` ends without it (at 10x5,
-  `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` apart when widened to 20, where the node
-  joins it to `abcdefghij`). And xterm.js against Alacritty at scroll margins (margins 1-3 on five rows, `0123456789X` from row 5
-  column 1: Alacritty wraps row 5 with no next row, Chromium's xterm marks row 5 a continuation of 4).
-
-- t-601 B (deferred): a node that was cut off (`link.unreachable`, macOS Local Network) could say so when it links again (the outage's
-  code and length), so the window can explain a past gap. A new hello field or event: ADR and schema first. Low value once the link is
-  back; the window's hint (below) covers the time it matters.
-- t-601: the window's Local Network hint (a Mac out of reach after `restarting` into an update) needs that stage seen live. A window
-  opened or reloaded after the restart shows the plain Offline card: the hub keeps no update progress in its projection or `Snapshot`.
-  No protocol for it until it is needed.
-- M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
-  cut (the rehearsal used test keys and loopback); a put-back is reported only by programs from that release on. On macOS the swap loses
-  Local Network access ([seen 2026-12-03](../reviews/2026-12-02-node-update-rehearsal.md), updated from a terminal, not the window).
+- **A Mac can lose its hub after an update when the hub has a LAN address** (M7.8, t-601, **mac**). On this fleet's Mac 0.3.14, 0.3.38,
+  0.3.39 and 0.3.41 lost macOS's Local Network permission (`No route to host`, once unnoticed for nine hours) until the person allowed it
+  again; 0.3.40 and 0.3.44 did not. Not met since, only because that Mac reaches the hub over Tailscale. Those updates were made by hand;
+  one from the window, and its hint for this, have not been seen on a Mac. A window opened after the restart shows only the plain Offline
+  card.
 - **Keep typing responsive beside many busy terminals** (t-13459). In [headless Linux runs](../design/performance.md#typing-beside-16-active-terminals-t-13459)
   the echo appeared at p95 85–116.4 ms with 16 staggered redraws and 429.5–648 ms with 16 continuous writers.
   The old 16 MB command used five writers. Repeat the one gmktec sample per mode without other projects running.
