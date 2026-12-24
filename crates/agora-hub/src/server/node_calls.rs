@@ -774,27 +774,31 @@ pub(super) fn board_for_node(
         }
     };
     open.fetch_add(1, Ordering::Relaxed);
-    let (hub, open, rid, node) = (
-        Arc::clone(hub),
-        Arc::clone(open),
-        rid.to_string(),
-        handoff.to_node.clone(),
-    );
+    let (hub, open, rid) = (Arc::clone(hub), Arc::clone(open), rid.to_string());
     tokio::spawn(async move {
         // The board has accepted the handoff; whether the message arrived only changes what the giver is told.
-        let delivered = matches!(
-            tokio::time::timeout(COMMAND_DEADLINE, reply).await,
+        let refused = match tokio::time::timeout(COMMAND_DEADLINE, reply).await {
             Ok(Ok(v1::CommandResponse {
                 result: Some(command_response::Result::Ok(_)),
                 ..
-            }))
-        );
+            })) => None,
+            Ok(Ok(v1::CommandResponse {
+                result: Some(command_response::Result::Err(e)),
+                ..
+            })) => Some(refused_handoff(&handoff, e)),
+            // Its link ended, or it did not answer in time.
+            _ => Some(
+                Error::new(ErrorCode::NodeOffline)
+                    .with("node_id", handoff.to_node.as_str())
+                    .to_info(),
+            ),
+        };
         open.fetch_sub(1, Ordering::Relaxed);
-        if !delivered {
+        if refused.is_some() {
             hub.board_revert(&handoff, now_ms());
         }
-        let resp = if delivered {
-            v1::CommandResponse {
+        let resp = match refused {
+            None => v1::CommandResponse {
                 request_id: rid,
                 result: Some(command_response::Result::Ok(v1::CommandOk {
                     result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
@@ -803,15 +807,27 @@ pub(super) fn board_for_node(
                         is_error,
                     })),
                 })),
-            }
-        } else {
-            error_response(
-                &rid,
-                &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
-            )
+            },
+            Some(e) => v1::CommandResponse {
+                request_id: rid,
+                result: Some(command_response::Result::Err(e)),
+            },
         };
         let _ = answers.send(resp);
     });
+}
+
+/// t-14036: a handoff the receiver's machine refused, as its giver is told it: the machine's own code, so a machine that is there is
+/// never said to be offline (`mesh.rate_limited` when the receiver's inbox has no room). A receiver that is gone is named as the giver
+/// named it. The giver's node keeps the codes its agent can act on.
+fn refused_handoff(h: &crate::board::Handoff, e: v1::ErrorInfo) -> v1::ErrorInfo {
+    let gone = [ErrorCode::MeshRecipientUnknown, ErrorCode::AgentNotFound];
+    if gone.iter().any(|c| c.as_str() == e.code) {
+        return Error::new(ErrorCode::MeshRecipientUnknown)
+            .with("to", format!("{}/{}", h.to_node, h.to_agent).as_str())
+            .to_info();
+    }
+    e
 }
 
 /// t-14036: how long a channel post waits for the machines' answers before its poster is told. A machine files a copy at once.

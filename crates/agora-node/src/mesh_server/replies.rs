@@ -520,7 +520,8 @@ fn refuses_the_tool(error: &BoardError) -> bool {
 const ARGUMENT_FIELDS: [&str; 5] = ["arguments", "arguments_json", "to", "task_id", "reason"];
 
 /// t-3146: the hub's refusal of a board call as the agent is told it, when the agent can act on it: a handoff's receiver that has no
-/// running run (`mesh.recipient_unknown`) or whose machine is away (`node.offline`), too many requests waiting at the hub
+/// running run (`mesh.recipient_unknown`), whose machine takes no more messages for it now (`mesh.rate_limited`, t-14036) or whose
+/// machine is away (`node.offline`), too many requests waiting at the hub
 /// (`node.resource_limit`), or arguments the board refused (`protocol.invalid_message`). Each keeps only its documented parameters.
 /// Anything else is `None`, and the agent is told `board.unavailable` as when no answer came: an internal incident (never shown as
 /// it is), a code this node does not know, `board.unavailable` itself (told with the agent's own project), and every error of the link.
@@ -531,6 +532,7 @@ pub(super) fn hub_refusal(error: &BoardError) -> Option<agora_protocol::Error> {
     };
     let kept: &[&str] = match &e.code {
         ErrorCode::MeshRecipientUnknown => &["to"],
+        ErrorCode::MeshRateLimited => &[],
         ErrorCode::NodeOffline => &["node_id"],
         ErrorCode::NodeResourceLimit => &["resource", "limit"],
         ErrorCode::ProtocolInvalidMessage => match e.params.get("field") {

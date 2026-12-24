@@ -3980,8 +3980,9 @@ mod event_writer_tests {
         assert!(!hub.view().0.nodes["n"].online);
     }
 
-    #[tokio::test]
-    async fn handoff_reverts_when_giver_disconnects_before_receiver_rejects() {
+    /// alpha's agent hands its task to beta's, whose machine answers the message with `refusal`. The task is back with alpha's agent
+    /// after it. Returns the code and parameters alpha gets, or `None` when it left (`giver_leaves`) before beta answered.
+    async fn refused_handoff(giver_leaves: bool, refusal: &Error) -> Option<v1::ErrorInfo> {
         let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
         let (mut alpha, alpha_link) = connect(&hub, "alpha").await;
         let (mut beta, beta_link) = connect(&hub, "beta").await;
@@ -4108,20 +4109,32 @@ mod event_writer_tests {
             }
         };
 
-        // Giver disconnects before receiver replies with delivery failure.
-        alpha.close().await;
-        let _ = alpha_link.await;
-
+        if giver_leaves {
+            alpha.close().await;
+        }
         let err_resp = v1::CommandResponse {
             request_id: forwarded.request_id,
-            result: Some(command_response::Result::Err(v1::ErrorInfo {
-                code: "agent.not_found".into(),
-                ..Default::default()
-            })),
+            result: Some(command_response::Result::Err(refusal.to_info())),
         };
         beta.send(&frame(STREAM_COMMANDS, 1, err_resp.encode_to_vec()))
             .await
             .unwrap();
+
+        let told = if giver_leaves {
+            None
+        } else {
+            let answer = loop {
+                let f = recv(&mut alpha).await;
+                if f.stream_id == STREAM_COMMANDS && f.kind == 1 {
+                    break v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                }
+            };
+            assert_eq!(answer.request_id, "handoff-1");
+            let Some(command_response::Result::Err(e)) = answer.result else {
+                panic!("not refused: {answer:?}");
+            };
+            Some(e)
+        };
 
         let mut reverted = false;
         for _ in 0..50 {
@@ -4134,7 +4147,34 @@ mod event_writer_tests {
         }
         beta.close().await;
         let _ = beta_link.await;
-        assert!(reverted, "handoff must revert after giver disconnects");
+        if !giver_leaves {
+            alpha.close().await;
+        }
+        let _ = alpha_link.await;
+        assert!(reverted, "a refused handoff gives the task back");
+        told
+    }
+
+    #[tokio::test]
+    async fn handoff_reverts_when_giver_disconnects_before_receiver_rejects() {
+        let gone = Error::new(ErrorCode::AgentNotFound).with("agent_id", "a");
+        assert_eq!(refused_handoff(true, &gone).await, None);
+    }
+
+    /// t-14036: the giver is told why the receiver's machine refused, never that a machine that answered is offline.
+    #[tokio::test]
+    async fn a_refused_handoff_says_the_receivers_machines_own_reason() {
+        let full = Error::new(ErrorCode::MeshRateLimited);
+        assert_eq!(refused_handoff(false, &full).await, Some(full.to_info()));
+        let unknown = Error::new(ErrorCode::MeshRecipientUnknown)
+            .with("to", "beta/a")
+            .to_info();
+        for gone in [
+            Error::new(ErrorCode::MeshRecipientUnknown).with("to", "a"),
+            Error::new(ErrorCode::AgentNotFound).with("agent_id", "a"),
+        ] {
+            assert_eq!(refused_handoff(false, &gone).await, Some(unknown.clone()));
+        }
     }
 
     /// #996: a machine whose connection ends while the store refuses writes is recorded offline once the store works again, with
