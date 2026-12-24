@@ -746,7 +746,7 @@ where
     })?;
     let group = hub.group_id()?;
     let epoch = hub.hub_epoch();
-    let schema = u32::try_from(crate::store::SCHEMA_VERSION).unwrap_or(0);
+    let schema = crate::store::REPLICA_SCHEMA;
     // A machine with no grant in force is refused before it can take a place (the producer checks again, on its reader, with the
     // connection's own certificate).
     let in_force = {
@@ -1452,7 +1452,7 @@ impl Producer {
             return Ok(Ok(()));
         }
         st.fed_version = version;
-        let schema = u32::try_from(crate::store::SCHEMA_VERSION).unwrap_or(0);
+        let schema = crate::store::REPLICA_SCHEMA;
         let before = st.marks.feed_seq;
         let round = before.saturating_add(1);
         let mut any = false;

@@ -200,7 +200,7 @@ fn io(e: std::io::Error) -> StoreError {
 }
 
 fn schema() -> u32 {
-    u32::try_from(crate::store::SCHEMA_VERSION).unwrap_or(0)
+    crate::store::REPLICA_SCHEMA
 }
 
 impl Copy {
@@ -1191,7 +1191,7 @@ mod tests {
             .unwrap();
         assert_eq!(conn.recv().await.unwrap().unwrap().kind, kinds::WELCOME);
         let ask = v1::ReplicaHello {
-            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            schema_version: crate::store::REPLICA_SCHEMA,
             ..Default::default()
         };
         conn.send(&frame(

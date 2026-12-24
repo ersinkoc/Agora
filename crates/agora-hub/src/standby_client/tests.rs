@@ -489,7 +489,7 @@ fn what_the_copy_must_not_take_is_refused() {
         .is_err());
     assert_eq!(copy.marks().unwrap().pos, 2);
 
-    let schema = u32::try_from(crate::store::SCHEMA_VERSION).unwrap();
+    let schema = crate::store::REPLICA_SCHEMA;
     let cols = |c: &[&str]| c.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
     let settings = cols(&["key", "value"]);
     let table =
@@ -663,7 +663,7 @@ fn an_outcome_link_its_row_does_not_take_is_refused() {
         v1::ReplicaCell { value: Some(v) }
     };
     let t = v1::ReplicaTable {
-        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        schema_version: crate::store::REPLICA_SCHEMA,
         feed_seq: 1,
         name: "audit_chain".into(),
         digest: vec![],
@@ -932,7 +932,7 @@ fn settings_table(
         crate::replica::columns(&conn, "settings").unwrap()
     };
     v1::ReplicaTable {
-        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        schema_version: crate::store::REPLICA_SCHEMA,
         feed_seq: 1,
         name: "settings".into(),
         digest,
@@ -1138,7 +1138,7 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
         };
         assert_eq!(f.columns, columns);
         v1::ReplicaTable {
-            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            schema_version: crate::store::REPLICA_SCHEMA,
             feed_seq: 1,
             name: "producers".into(),
             digest: f.digest,
@@ -1274,7 +1274,7 @@ fn a_round_counts_as_applied_only_once_its_last_frame_is_committed() {
     let whole = |name: &str, feed_seq: u64, round_last: bool| {
         let f = crate::replica::read_table(&store.lock().unwrap(), name).unwrap();
         v1::ReplicaTable {
-            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            schema_version: crate::store::REPLICA_SCHEMA,
             feed_seq,
             name: name.into(),
             digest: f.digest,
@@ -1306,7 +1306,7 @@ fn a_round_counts_as_applied_only_once_its_last_frame_is_committed() {
     audit.finish(id, "ok").unwrap();
     let tails = crate::replica::tails(&store.lock().unwrap(), 0, 0, 2000).unwrap();
     let tail = |t: crate::replica::FedTable, round_last: bool| v1::ReplicaTable {
-        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        schema_version: crate::store::REPLICA_SCHEMA,
         feed_seq: 7,
         name: t.name,
         digest: Vec::new(),

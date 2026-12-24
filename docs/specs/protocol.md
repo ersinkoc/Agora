@@ -1425,7 +1425,7 @@ or when a device it already trusts signs an **endorsement** of it. The hub only 
 
 - **Registration.** `DeviceRegister` (request field 88: `device_id`, `name`, `public_key`, `signed_at_ms`, `signature`) is sent by a
   signed-in client when it connects; the hub answers it itself and keeps the device under the session's person (`id`, name, key,
-  created, last used, and the proof). It also keeps which sign-in it came in on (ADR-0203; hub store schema 30, table
+  created, last used, and the proof). It also keeps which sign-in it came in on (ADR-0203; table
   `session_devices`: the session token's hash and the device id, every device the session registered, in a standby's copy too); the
   pair goes when the session goes, and a session that has ended registers nothing (`auth.unauthenticated`). A `DeviceRevoke` ends, in
   the transaction that keeps the revocation, that person's sessions paired with the device, never the one that asks; their windows close
@@ -1821,8 +1821,9 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   F(bytes); F(x) is x's length as 8 bytes big-endian, then x (`agora_hub::replica::TableDigest`). The standby computes it over the rows
   it applied. `audit` and `audit_chain` come by their tail (`append`: rows after the standby's `audit_after_id` / `chain_after_seq`,
   read together so a link never comes before its row, 2000 a round each); the standby applies an `outcome` link as the change of that
-  row's `outcome` and `signer_verified` from `sent` (nothing when the row already holds them). `schema_version` is the hub store's: a
-  standby in another one stops applying (`hub.standby_schema`). A table holding a row no frame can carry (a record past the frame
+  row's `outcome` and `signer_verified` from `sent` (nothing when the row already holds them). `schema_version` says which tables and
+  columns the feed carries (`store::REPLICA_SCHEMA`, not the store file's own version): a standby in another one stops applying
+  (`hub.standby_schema`). A table holding a row no frame can carry (a record past the frame
   limit) is not sent: the conversation ends there, the hub audits `standby.table_too_large[table=…]` (outcome `snapshot`, or
   `snapshot_later` within 10 minutes of the last snapshot so given), and answers that machine's next `ReplicaHello` with `snapshot`,
   at most once in 10 minutes (t-3446).

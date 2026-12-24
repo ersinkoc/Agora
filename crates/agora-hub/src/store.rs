@@ -191,7 +191,8 @@ pub enum ReplicaRefusal {
     },
 }
 
-/// The schema version this build writes (`PRAGMA user_version`). ADR-0086 step 4: a standby's copy must be in the same one.
+/// The schema version this build writes (`PRAGMA user_version`). ADR-0086 step 4: a standby's copy must be in the same one, and both sides
+/// must agree on [`REPLICA_SCHEMA`].
 ///
 /// A migration that adds a column to `audit` changes [`crate::audit_chain::COVERED`] (and the link format's version) in the same change:
 /// `agora hub audit verify` takes a column outside it as a reshaped trail (F2413), and a test fails until both agree. A migration that
@@ -199,7 +200,12 @@ pub enum ReplicaRefusal {
 /// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
 /// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
 /// before the migration could no longer be imported (agent-182's verification of F2414).
-pub const SCHEMA_VERSION: i64 = 30;
+pub const SCHEMA_VERSION: i64 = 29;
+
+/// What a hub and its standby compare (`schema_version` of the replica messages) before a table is copied: which tables and columns the
+/// feed carries. Raised with every change of [`EXPORTED_TABLES`] or of their columns, also one that leaves [`SCHEMA_VERSION`] as it is
+/// (`session_devices`, ADR-0203): a program that does not know the table says "another version" instead of failing on its name.
+pub const REPLICA_SCHEMA: u32 = 30;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -901,22 +907,22 @@ impl SqliteStore {
             }
             tx.commit()?;
         }
-        if version < 30 {
-            // ADR-0203: which devices each sign-in registered, so removing a device can end its sign-ins. A session from before has its
-            // pair the next time its window connects.
-            let tx = write_tx(&mut conn)?;
-            let now: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if now < 30 {
-                tx.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS session_devices (
-                         token_hash BLOB NOT NULL,
-                         device_id  TEXT NOT NULL,
-                         PRIMARY KEY (token_hash, device_id)
-                     );",
-                )?;
-                tx.pragma_update(None, "user_version", 30)?;
-            }
-            tx.commit()?;
+        // ADR-0203: which devices each sign-in registered, so removing a device can end its sign-ins. A session from before has its pair
+        // the next time its window connects. The table comes without a new version: a failed update puts the program of before back,
+        // which must still open this file, and that program leaves a table it does not know alone.
+        let there: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_devices')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !there {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_devices (
+                     token_hash BLOB NOT NULL,
+                     device_id  TEXT NOT NULL,
+                     PRIMARY KEY (token_hash, device_id)
+                 );",
+            )?;
         }
         Ok(Self {
             #[cfg(test)]
@@ -3264,7 +3270,8 @@ mod tests {
             let v: i64 = conn
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(v, SCHEMA_VERSION);
+            // Not raised: 0.3.100 opens files up to 29, and a failed update puts it back.
+            assert_eq!(v, 29);
             conn.execute(
                 "INSERT OR IGNORE INTO session_devices (token_hash, device_id) VALUES (x'aa', 'phone')",
                 [],

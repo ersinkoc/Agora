@@ -1562,6 +1562,61 @@ pub(crate) mod tests {
         }
     }
 
+    /// The program of before was put back for a while (ADR-0203): it signs people in and out and removes devices without knowing the
+    /// pairs. What it left ends no sign-in and is told of as it is.
+    #[test]
+    fn what_an_older_hub_left_signs_nobody_out() {
+        let dir = std::env::temp_dir().join(format!("agora-older-hub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let (phone, laptop) = (Key::new(), Key::new());
+        {
+            let store = SqliteStore::open(&path).unwrap();
+            let d = Devices::new(&store);
+            let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+            for (id, key) in [("phone", &phone), ("laptop", &laptop)] {
+                let token = signin.start_session_for(None, 1).unwrap();
+                let session = signin.access(&token, 1).unwrap().session_key.unwrap();
+                d.register_on("owner", Some(&session), &key.register(id, id, 1), 1)
+                    .unwrap();
+            }
+            // As 0.3.100 does it: the phone is removed and nothing else, the laptop signs out, a third browser signs in.
+            store
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE user_devices SET revoked_ms = 5 WHERE device_id = 'phone';
+                     DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM session_devices WHERE device_id = 'laptop');
+                     INSERT INTO sessions (token_hash, created_ms, expires_ms) VALUES (x'aa', 1, 9999999999999);",
+                )
+                .unwrap();
+        }
+        let store = SqliteStore::open(&path).unwrap();
+        let left: i64 = store
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 2, "the phone's sign-in and the third browser's");
+        let mut told: Vec<(String, Option<u32>)> = Devices::new(&store)
+            .list_for_window("owner", None, 2)
+            .unwrap()
+            .into_iter()
+            .map(|x| (x.device_id, x.sign_ins))
+            .collect();
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                ("laptop".to_string(), Some(0)),
+                ("phone".to_string(), Some(1))
+            ]
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The first key of a sign-in removed: the sign-in ends, though it has registered another since.
     #[test]
     fn a_second_key_does_not_keep_the_sign_in_of_the_first() {

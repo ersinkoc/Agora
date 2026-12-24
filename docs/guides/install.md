@@ -300,8 +300,8 @@ versions never pick one up by themselves.
   the stable channel (the default) is never offered a preview and never applies one.
 - **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`
   (or remove the line). Let your agents read their messages first: 0.3.99 and older versions lose the unread ones behind a notice that
-  an agent's role changed or its task was handed on. Going back to 0.3.100 or older on the hub's machine also needs the database
-  backup taken before the update: later releases move the hub's store to version 30, and an older hub refuses a newer store.
+  an agent's role changed or its task was handed on. Going back to 0.3.100 or older on the hub's machine needs no
+  database backup, but there a removed device stays signed in until you end its sign-in too.
 
 On its first start with 0.3.77, the hub reads its full history. It saves a private copy of its state
 beside the database in `*.replay.*` files on a clean shutdown and during use, about once an hour or

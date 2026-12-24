@@ -19,6 +19,11 @@ device key, on every connection, and the connection belongs to a session.
 1. **The hub remembers which devices a sign-in has registered.** When a `DeviceRegister` is accepted, the hub stores the pair (session,
    device) in a table of its own. It keeps every device a session ever registered, not only the last: otherwise someone holding a phone
    could register a second key on it and keep the session when the first is removed. The pairs go when the session goes.
+   *Build note (2026-12-24):* the table is made when it is missing and does not raise the store file's version (it stays 29). A hub that
+   does not come up after an update is replaced by the program of before, which refuses a file with a higher version and leaves an
+   unknown table alone. The version a hub and its standby compare is a number of its own (30): a standby from before is told that the
+   versions differ and is sent no table it does not know. A device removed while the older program was back keeps its sign-in until that
+   is ended by hand.
 2. **Removing a device ends its sign-ins.** The hub records the revocation and deletes that person's sessions paired with the device in one
    transaction, then lets live connections and previews end as they do for "Sign out" (1.4 s in the round). Only that person's own
    sessions, which they may already end without a signature. The session that asks is never ended by its own request.
@@ -52,7 +57,7 @@ sign-ins, so the question can name them.
 - A stolen phone that is still signed in and trusted can remove the person's computer, and would now sign it out too. That gives it
   nothing new: any signed-in window can already end every other sign-in of the person with "Sign out", with no trusted key at all.
 - The hub learns which sign-in belongs to which device. It already sees both on one connection, so this stores a fact it had.
-- A new table and a store migration. `sessions` is in the copy a standby keeps (hashes only), so the pairs go with it: a removal after a
+- A new table in the store. `sessions` is in the copy a standby keeps (hashes only), so the pairs go with it: a removal after a
   takeover must end the same sign-ins.
 - The device commands get the session's short id for the audit trail today, not its key; they will need the key.
 - It does not undo what a stolen, signed-in phone did before: a second browser it got signed in is a session and a device of its own,

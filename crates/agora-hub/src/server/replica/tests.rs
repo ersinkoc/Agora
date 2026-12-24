@@ -210,7 +210,7 @@ fn welcome_of(f: &Frame) -> v1::ReplicaWelcome {
 
 fn cold() -> v1::ReplicaHello {
     v1::ReplicaHello {
-        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        schema_version: crate::store::REPLICA_SCHEMA,
         ..Default::default()
     }
 }
