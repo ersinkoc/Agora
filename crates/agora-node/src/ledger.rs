@@ -669,6 +669,10 @@ impl Entry {
         if !self.start_grant_id.is_empty() {
             self.start_grant_project = bounded(&s.grant_project);
         }
+        // t-574: as [`Ledger::set_account`] writes it; one not known leaves what is there.
+        if s.account.is_some() {
+            self.account = s.account;
+        }
     }
 }
 
@@ -5178,6 +5182,7 @@ mod tests {
             held: Some((true, None)),
             kept_job: None,
             grant_project: "p".into(),
+            account: Some("acct-0123456789abcdef".into()),
         };
         let started = |id: &str, run: u8| {
             Body::AgentStarted(v1::AgentStarted {
@@ -5204,6 +5209,8 @@ mod tests {
         assert_eq!(e["confinement"], "worktree");
         assert_eq!(e["confined_by"], agora_platform::CONFINED_BY);
         assert_eq!(e["namespaced"], true);
+        // Its account too: a node that goes now leaves it known, for `account remove` and for a later resume.
+        assert_eq!(e["account"], "acct-0123456789abcdef");
         assert_eq!(
             l.get("agent-1").unwrap().start_grant_project,
             "",

@@ -2459,6 +2459,13 @@ mod process_record_tests {
             v.confinement = Some(level);
             v.confinement_next = "worktree";
             (v.held_confined, v.kept_job) = (held_confined, kept_job);
+            // The ordinary login (empty) for one, a named account for the others.
+            let account = if level == "off" {
+                ""
+            } else {
+                "acct-0123456789abcdef"
+            };
+            v.account = Some(account.into());
             let start = crate::supervisor::HeldTerminalStart::of(
                 v.clone(),
                 [2; 16],
@@ -2471,6 +2478,7 @@ mod process_record_tests {
             let at_start = ledger.get("agent-1").unwrap();
             assert_eq!((at_start.pid, at_start.holder_pid), (41, 20));
             assert_eq!(at_start.confined_by.is_empty(), level == "off");
+            assert_eq!(at_start.account.as_deref(), Some(account));
             // Any write makes the file again.
             std::fs::remove_file(&file).unwrap();
             let held = (vec![agent.clone()], Some((20, 7)));

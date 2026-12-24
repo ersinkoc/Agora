@@ -222,6 +222,8 @@ pub struct HeldTerminalStart {
     pub kept_job: Option<crate::kept::KeptJobName>,
     /// The project of the start grant it was started under (ADR-0170), empty for any other start.
     pub grant_project: String,
+    /// The account it was started with ([`AgentView::account`]).
+    pub account: Option<String>,
 }
 
 impl HeldTerminalStart {
@@ -242,6 +244,7 @@ impl HeldTerminalStart {
             held: view.held_confined,
             kept_job: view.kept_job,
             grant_project: String::new(),
+            account: view.account,
         }
     }
 }
