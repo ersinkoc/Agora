@@ -4484,13 +4484,6 @@ fn folder_place(folder: &Path) -> FolderPlace {
     }
 }
 
-/// The recovery of one ledger whose owner no longer runs (or, t-11636 slice 5, a kept agent's ledger whose job the caller proved over,
-/// [`take_back_kept_ledger`]): every entry it lists is taken back unless another live ledger still lists it, and the file is removed
-/// when all of them went. Answers whether all went. The caller holds the ledger lock.
-fn recover_one(path: &Path, text: &str) -> bool {
-    recover_one_with(path, text, &ledger_places(text))
-}
-
 /// The folders a ledger names (its label, self-grant and agent lines), each with where it is. Looked up before the ledger lock is taken:
 /// a share that does not answer takes its time (21 s measured on WHITE for an address nobody answers), and a starting confined agent
 /// waits on the same lock (agent-305's read of F517903).
@@ -4522,8 +4515,10 @@ fn ledger_places(text: &str) -> std::collections::HashMap<PathBuf, FolderPlace> 
     places
 }
 
-/// [`recover_one`] with the folders' places looked up already ([`ledger_places`]); a folder not among them (the ledger changed since)
-/// is looked up here.
+/// The recovery of one ledger whose owner no longer runs (or, t-11636 slice 5, a kept agent's ledger whose job the caller proved over,
+/// [`take_back_kept_ledger`]): every entry it lists is taken back unless another live ledger still lists it, and the file is removed
+/// when all of them went. Answers whether all went. The caller holds the ledger lock and has looked the folders' places up before it
+/// ([`ledger_places`]); a folder not among them (the ledger changed since) is looked up here.
 fn recover_one_with(
     path: &Path,
     text: &str,
@@ -4865,16 +4860,35 @@ fn strictly_below(inner: &Path, outer: &Path) -> bool {
 /// `#owner` is still exactly `holder`: one another node took over, or one already gone, is left alone (`Ok(false)`). Answers whether
 /// every entry went (the file is then removed); a ledger left whole names the holder still, and recovery at the holder's end retries.
 pub(crate) fn take_back_kept_ledger(path: &Path, holder: (u32, u64)) -> io::Result<bool> {
-    let _lock = LedgerLock::acquire();
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
+    take_back_kept_ledger_looking(path, holder, ledger_places)
+}
+
+/// [`take_back_kept_ledger`] with how the folders' places are looked up (its test gives its own): before the ledger lock is taken, as
+/// recovery does. A ledger being rewritten in place at the first read, without the lock, can show half an owner line: that is not `holder`'s
+/// then (`Ok(false)`), and recovery takes it later.
+fn take_back_kept_ledger_looking(
+    path: &Path,
+    holder: (u32, u64),
+    places: impl FnOnce(&str) -> std::collections::HashMap<PathBuf, FolderPlace>,
+) -> io::Result<bool> {
+    let owner = holder_owner_line(holder);
+    // The ledger's text, `None` when it is gone or another owner's.
+    let ours = || match std::fs::read_to_string(path) {
+        Ok(text) if text.lines().next() == Some(owner.as_str()) => Ok(Some(text)),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     };
-    if text.lines().next() != Some(holder_owner_line(holder).as_str()) {
+    let Some(text) = ours()? else {
         return Ok(false);
-    }
-    Ok(recover_one(path, &text))
+    };
+    let places = places(&text);
+    let _lock = LedgerLock::acquire();
+    // Read again under the lock: it may have changed hands meanwhile.
+    let Some(text) = ours()? else {
+        return Ok(false);
+    };
+    Ok(recover_one_with(path, &text, &places))
 }
 
 /// t-11636 slice 5: a SID as text in the one form the kept take-up compares (agent-249's S3 of 5a): a ledger's file name and a
@@ -8482,6 +8496,40 @@ mod kept_take_up_tests {
         assert!(!ours.exists());
         // Gone already: nothing to do.
         assert!(!take_back_kept_ledger(&ours, HOLDER).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder on a share that does not answer takes many seconds to look up, and a starting confined agent waits on the ledger lock:
+    /// the lock is free during the look, and a ledger that changes hands during it is left alone.
+    #[test]
+    fn a_kept_ledgers_folders_are_looked_up_before_the_ledger_lock_is_taken() {
+        let root = scratch("takeback-look");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let ours = write_ledger_text(&dir, &sid, HOLDER, &plan_lines(&root, &sid));
+        let mut looked = false;
+        let gone = take_back_kept_ledger_looking(&ours, HOLDER, |text| {
+            // Another thread takes the lock and lets it go while the folders are looked up.
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                drop(LedgerLock::acquire());
+                let _ = tell.send(());
+            });
+            let free = told.recv_timeout(std::time::Duration::from_secs(5));
+            assert!(free.is_ok(), "the ledger lock is held during the look");
+            looked = true;
+            ledger_places(text)
+        });
+        assert!(gone.unwrap() && looked);
+        assert!(!ours.exists());
+        let path = write_ledger_text(&dir, &sid, HOLDER, &plan_lines(&root, &sid));
+        let taken = take_back_kept_ledger_looking(&path, HOLDER, |text| {
+            let theirs = text.replacen(&holder_owner_line(HOLDER), &holder_owner_line((1, 2)), 1);
+            std::fs::write(&path, theirs).unwrap();
+            ledger_places(text)
+        });
+        assert!(!taken.unwrap());
+        assert!(path.exists(), "another owner's now: left whole");
         let _ = std::fs::remove_dir_all(&root);
     }
 
