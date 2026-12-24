@@ -232,14 +232,32 @@ fn hub(home: &Path, hub_dir: &Path, port: u16) -> Proc {
     )
     .arg(hub_dir)
     .stdout(Stdio::piped())
-    .stderr(Stdio::null())
+    .stderr(Stdio::piped())
     .spawn()
     .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut err = child.stderr.take().unwrap();
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
-    assert!(line.contains("running on"), "{line}");
+    if !line.contains("running on") {
+        // Once under load it ended without a line: say how it ended and what it wrote. One that still runs is ended, so the read ends.
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut status = child.try_wait().unwrap();
+        while status.is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+            status = child.try_wait().unwrap();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut said = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut err, &mut said);
+        panic!(
+            "the hub on port {port} did not say that it runs; first line {line:?}, ended: {status:?} (None: it still ran), errors: {}",
+            String::from_utf8_lossy(&said)
+        );
+    }
     std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
     Proc(child)
 }
 
