@@ -266,6 +266,19 @@ try {
   await page.locator('.phone').first().waitFor({ timeout: 30000 });
   await walk(list.phone, 'phone');
 
+  // The phone has registered its own device on the same test sign-in. Only open
+  // the question on the trusted computer. Never confirm it in this walk.
+  if (stack.hubPid && list.deviceRemoval.some(row => !only || row.id.startsWith(only))) {
+    const mobile = page;
+    page = await desktop.newPage();
+    collectPageErrors(page, errors);
+    await page.goto(`${origin}/#/`);
+    await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
+    await walk(list.deviceRemoval, 'desktop');
+    await page.close();
+    page = mobile;
+  }
+
   // t-14016: an agent its machine's restart interrupted, on the phone's Home with its Resume. Only an added node can be restarted here
   // (agent-313): it runs one fake chat agent, its restart leaves that agent "Stopped with its machine", and the node is stopped again
   // afterwards, so the tablet's walk below still finds the machines it did before.

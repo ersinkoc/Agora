@@ -162,6 +162,9 @@
     {"id": "layout.tablet-rename", "steps": [{"key": "Escape"}, {"click": "[data-agent-more]"}, {"click": "[data-back-action]:has-text('Rename')"}], "expect": "[data-agent-naming] input"},
     {"id": "machine.standby-check", "steps": [{"hash": "#/machines/tablet-peer/permissions"}, {"click": "#machine-tablet-peer button:has-text('Let this machine take over')"}, {"click": "[data-take-over-confirm] button:has-text('Let it take over')"}, {"startStandby": true}, {"hash": "#/machines/tablet-peer/updates"}], "expect": "#machine-tablet-peer [data-standby-check]:has-text('agora status')", "wait": 20000}
   ],
+  "deviceRemoval": [
+    {"id": "settings.device-removal", "steps": [{"hash": "#/settings/devices"}, {"click": "#settings-devices button[data-variant='danger-ghost']"}], "expect": "[role=dialog] [data-device-removal]:has-text('No sign-ins will end.')"}
+  ],
   "phoneDisconnected": [
     {"id": "phone.disconnected.machines", "steps": [], "expect": ".page-frame--phone:has([data-machine-stale]) .phone-link button"},
     {"id": "phone.disconnected.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone__main:has([data-phone-chat]) .phone-link button"}

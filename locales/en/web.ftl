@@ -4008,6 +4008,18 @@ device-others-desc = Browsers signed in to your Agora.
 device-remove-named = Remove { $name }
 device-remove-title = Remove { $name }?
 device-remove-body = Your machines will no longer accept answers from it. This cannot be undone here. If it is signed in, it stays signed in: it can still read and write to your agents until you sign it out in Sign-in and lock.
+device-remove-paired = { $count ->
+    [one] Your machines will no longer accept answers from this device. Removing it will end 1 sign-in. This cannot be undone here.
+   *[other] Your machines will no longer accept answers from this device. Removing it will end { $count } sign-ins. This cannot be undone here.
+    }
+device-remove-ended = { $count ->
+    [0] No sign-ins ended. Check Sign-in and lock for older sign-ins.
+    [one] 1 sign-in ended.
+   *[other] { $count } sign-ins ended.
+    }
+device-remove-same-browser = { $name } shares a sign-in with it and will be signed out there too.
+device-remove-same-window = Another sign-in on this device will end. This window will stay signed in.
+device-remove-none = Your machines will no longer accept answers from this device. No sign-ins will end. If the device hasn’t connected since the update, it may still be signed in. Check Sign-in and lock to sign it out. This cannot be undone here.
 device-remove-keep = Keep it
 device-remove-confirm = Remove
 when-day-time = { $day }, { $time }

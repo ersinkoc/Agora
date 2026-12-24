@@ -19,6 +19,7 @@ import { AboutSettings } from '../settings/AboutSettings';
 import { isolated } from '../components/pairChoice';
 import type { MachineModel } from '../net/view';
 import type { Device } from '../net/approval';
+import { removalQuestion, type Removal } from './deviceRemoval';
 import { browserName, deviceLabel } from '../net/devices';
 import { AgentsSettings } from '../components/AgentsSettings';
 import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
@@ -33,7 +34,7 @@ import type { SettingsSection } from '../shell/places/settings/sections';
 const QrAddress = lazy(() => import('../components/QrAddress'));
 
 // ADR-0061: one of the person's devices as "This device" lists it.
-export interface MyDevice { id: string; name: string; fingerprint: string; lastUsedMs: number; trustedOn: string[]; waiting: boolean; removed: boolean }
+export interface MyDevice { id: string; name: string; fingerprint: string; lastUsedMs: number; trustedOn: string[]; waiting: boolean; removed: boolean; signIns?: number; sameSignIn?: readonly string[] }
 
 // How an owner makes a machine trust this browser (ADR-0061): which machines trust it, asking another device of theirs to approve it,
 // or the command to run on the machine. Fingerprints are what people compare, so every device is shown with its own. The screen
@@ -66,7 +67,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   removed?: boolean;
   onStartAgain?: () => Promise<boolean>;
   /** `'lost'`: the answer was lost after it was sent, so it may have been done (the device list says). */
-  onRemove?: (id: string) => Promise<boolean | 'lost'>;
+  onRemove?: (id: string) => Promise<Removal>;
   // What a machine can start (Settings → Agents); without it (no live hub) the section is not offered.
   loadKinds?: (node: string) => Promise<KindChoice[]>;
   /** ADR-0142: installing agents on the machines that offer it (the owner's window). */
@@ -106,11 +107,13 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
   // What the last removal of each device came to when it was not done: refused or never sent, or its answer lost (it may have been).
   const [removeFailedIds, setRemoveFailedIds] = useState<ReadonlyMap<string, 'failed' | 'lost'>>(() => new Map());
+  const [endedSignIns, setEndedSignIns] = useState<ReadonlyMap<string, number>>(() => new Map());
   const removeGen = useRef(0);
   const removingRef = useRef(new Set<string>());
-  useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Map()); }, [onRemove]);
+  useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Map()); setEndedSignIns(new Map()); }, [onRemove]);
   useEffect(() => () => { removeGen.current++; removingRef.current.clear(); }, []);
-  const [confirming, setConfirming] = useState<MyDevice | undefined>();
+  const [confirmingId, setConfirming] = useState<string>();
+  const confirming = others?.find(d => d.id === confirmingId && !d.removed);
   const removeOpener = useRef<HTMLButtonElement>(null);
   const otherDevices = useRef<HTMLUListElement>(null);
   const name = (id: string) => visible(machines?.find((m) => m.id === id)?.name ?? id);
@@ -157,6 +160,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
     if (!d || !onRemove || removingRef.current.has(d.id)) return;
     removingRef.current.add(d.id);
     const gen = removeGen.current;
+    setEndedSignIns(s => { const n = new Map(s); n.delete(d.id); return n; });
     setRemovingIds((s) => { const n = new Set(s); n.add(d.id); return n; });
     setRemoveFailedIds((s) => { if (!s.has(d.id)) return s; const n = new Map(s); n.delete(d.id); return n; });
     void onRemove(d.id).then(
@@ -164,7 +168,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
         if (removeGen.current !== gen) return;
         removingRef.current.delete(d.id);
         setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
-        if (ok !== true) setRemoveFailedIds((s) => new Map(s).set(d.id, ok === 'lost' ? 'lost' : 'failed'));
+        if (typeof ok === 'object') setEndedSignIns(s => new Map(s).set(d.id, ok.endedSignIns));
+        else if (ok !== true) setRemoveFailedIds((s) => new Map(s).set(d.id, ok === 'lost' ? 'lost' : 'failed'));
       },
       () => {
         if (removeGen.current !== gen) return;
@@ -283,11 +288,12 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                             : d.trustedOn.length ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('device-trusted-on', { machines: d.trustedOn.map(name).join(', ') })}</Pill>
                             : <Pill>{t('device-trusted-nowhere')}</Pill>}
                           {onRemove && canVouch && !d.removed && (
-                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removingIds.has(d.id)} onClick={(event) => { removeOpener.current = event.currentTarget; setConfirming(d); }}>
+                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removingIds.has(d.id)} onClick={(event) => { removeOpener.current = event.currentTarget; setConfirming(d.id); }}>
                               <Icon name="trash" className="size-3.5" />{t('device-remove')}
                             </Button>
                           )}
                         </span>
+                        {endedSignIns.has(d.id) && <p role="status" data-ended-sign-ins="" className="set-item__alert set-item__alert--lost">{t('device-remove-ended', { count: endedSignIns.get(d.id) ?? 0 })}</p>}
                         {/* t-13635: the device list decides; under a device it shows as removed, no line says otherwise. */}
                         {!d.removed && removeFailedIds.get(d.id) === 'failed' && <p role="alert" className="set-item__alert">{t('device-remove-failed')}</p>}
                         {!d.removed && removeFailedIds.get(d.id) === 'lost' && <p role="status" className="set-item__alert set-item__alert--lost">{t('device-remove-lost')}</p>}
@@ -306,7 +312,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
           </div>
         </div>
       </div>
-      <ConfirmDialog open={!!confirming} title={t('device-remove-title', { name: isolated(confirming ? deviceLabel(confirming.name, confirming.id) : '') })} body={t('device-remove-body')}
+      <ConfirmDialog open={!!confirming} title={t('device-remove-title', { name: isolated(confirming ? deviceLabel(confirming.name, confirming.id) : '') })} body={confirming && <span data-device-removal="" className="[overflow-wrap:anywhere]">{removalQuestion(confirming, others ?? [], device?.id)}</span>}
         returnFocus={() => removeOpener.current} fallbackFocus={() => otherDevices.current}
         cancel={t('device-remove-keep')} confirm={t('device-remove-confirm')} onCancel={() => setConfirming(undefined)} onConfirm={remove} />
     </div>

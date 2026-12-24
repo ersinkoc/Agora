@@ -3799,6 +3799,14 @@ device-others-desc = Agora'nızda oturum açmış tarayıcılar.
 device-remove-named = { $name } cihazını kaldır
 device-remove-title = { $name } kaldırılsın mı?
 device-remove-body = Makineleriniz artık ondan gelen yanıtları kabul etmeyecek. Bu işlem buradan geri alınamaz. Oturumu açıksa açık kalır: Oturum ve kilit bölümünden oturumunu kapatana dek ajanlarınızı okuyabilir ve onlara yazabilir.
+device-remove-paired = Makineleriniz artık bu cihazdan gelen yanıtları kabul etmeyecek. Bu cihazın { $count } oturumu kapatılacak. Bu işlem buradan geri alınamaz.
+device-remove-ended = { $count ->
+    [0] Hiçbir oturum kapatılmadı. Eski oturumları Oturum ve kilit bölümünden kontrol edin.
+   *[other] { $count } oturum kapatıldı.
+    }
+device-remove-same-browser = { $name } aynı tarayıcı oturumunu kullanıyor. Bu oturum onun için de kapatılacak.
+device-remove-same-window = Bu cihazdaki başka bir oturum kapatılacak. Bu pencerenin oturumu açık kalacak.
+device-remove-none = Makineleriniz artık bu cihazdan gelen yanıtları kabul etmeyecek. Hiçbir oturum kapatılmayacak. Cihaz güncellemeden beri bağlanmadıysa oturumu hâlâ açık olabilir. Kapatmak için Oturum ve kilit bölümüne bakın. Bu işlem buradan geri alınamaz.
 device-remove-keep = Kalsın
 device-remove-confirm = Kaldır
 when-day-time = { $day }, { $time }

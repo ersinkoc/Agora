@@ -234,6 +234,38 @@ describe('Your other devices', () => {
     click([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Remove')!);
     await flush();
   };
+  it('names other devices sharing a sign-in, and explains the asking window first', async () => {
+    const device = { id: 'web-me', publicKeyHex: '04ab', keys: undefined as unknown as CryptoKeyPair };
+    const onRemove = vi.fn(async () => ({ endedSignIns: 1 }));
+    render(page({ device, onRemove, others: [
+      other({ signIns: 2, sameSignIn: ['web-new2222', 'web-me'] }),
+      other({ id: 'web-new2222', name: 'Tablet' }),
+    ] }));
+    click(byName('button', /^Remove Chrome/)!);
+    await flush();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const text = dialog.textContent?.replace(/[\u2068\u2069]/g, '');
+    expect(text).toMatch(/This window will stay signed in.*end 2 sign-ins.*Tablet · 2222/s);
+    expect(text).not.toContain('stays signed in: it can still');
+    click([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Remove')!);
+    await flush();
+    expect(host.querySelector('[data-ended-sign-ins]')?.textContent).toBe('1 sign-in ended.');
+  });
+
+  it('distinguishes known zero from an older hub in both question and answer', async () => {
+    for (const known of [true, false]) {
+      const onRemove = vi.fn(async () => known ? { endedSignIns: 0 } : true);
+      render(page({ onRemove, others: [other(known ? { signIns: 0 } : {})] }));
+      click(byName('button', /^Remove Chrome/)!);
+      await flush();
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.textContent).toContain(known ? 'No sign-ins will end.' : 'stays signed in');
+      click([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Remove')!);
+      await flush();
+      expect(host.querySelector('[data-ended-sign-ins]')?.textContent).toBe(known ? t('device-remove-ended', { count: 0 }) : undefined);
+    }
+  });
+
   it('says a removal whose answer was lost may have been done, never that it could not', async () => {
     const onRemove = vi.fn(async () => 'lost' as const);
     render(page({ onRemove }));

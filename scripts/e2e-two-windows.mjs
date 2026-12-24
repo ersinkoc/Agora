@@ -1,7 +1,7 @@
 // t-13484: a computer and a phone open on one hub never tell different stories about a request.
 //   F518660: both answer the same request at once. Whoever came second is told what it became, not "The request was not valid
 //   (field: approval_id)", and the words stay behind when they go to another place.
-//   F518661: removing a device says that it stays signed in; it does (its message reaches the agent).
+//   ADR-0203: removing the phone ends its sign-in. The computer stays signed in.
 //   F518663: the explanation of a refused answer stays, also when the window hears of the lost trust only after the refusal.
 // Only agora-fake-agent. See browser-harness.mjs for prerequisites; E2E_ENGINE=webkit runs it as an iPhone's engine.
 import { mkdirSync } from 'node:fs';
@@ -27,12 +27,15 @@ try {
   const phone = await context.newPage();
   phone.setDefaultTimeout(20000);
   collectPageErrors(phone, errors, webkit);
-  await phone.goto(`${origin}/`);
-  await phone.waitForSelector('button[type=submit]');
-  const code = run(['hub', 'login', '--hub-dir', join(work, 'hub')]).match(/app: (\S+) \(/)[1];
-  for (let i = 0; i < 20 && (await phone.inputValue('input')) !== code; i++) { await phone.fill('input', code); await wait(150); }
-  await phone.tap('button[type=submit]');
-  await phone.waitForSelector('.phone__bottom');
+  const signInPhone = async () => {
+    await phone.goto(`${origin}/`);
+    await phone.waitForSelector('button[type=submit]');
+    const code = run(['hub', 'login', '--hub-dir', join(work, 'hub')]).match(/app: (\S+) \(/)[1];
+    for (let i = 0; i < 20 && (await phone.inputValue('input')) !== code; i++) { await phone.fill('input', code); await wait(150); }
+    await phone.tap('button[type=submit]');
+    await phone.waitForSelector('.phone__bottom');
+  };
+  await signInPhone();
   const go = (page, hash) => page.evaluate((h) => { window.location.hash = h; }, hash);
   await go(phone, '#/device/devices');
   const trust = (await phone.locator('.codebox').first().innerText()).trim().split(/\s+/);
@@ -76,17 +79,23 @@ try {
   await desk.getByRole('button', { name: /^Remove / }).first().click();
   const question = desk.locator('[role=dialog],[role=alertdialog]').last();
   await question.waitFor();
-  check(/stays signed in/.test(await question.innerText()), 'the question says that the device stays signed in');
+  check(/end 1 sign-in\./.test(await question.innerText()), 'the question counts the phone sign-in');
   if (shots) await desk.screenshot({ path: join(shots, 'two-windows-remove.png') });
   await question.getByRole('button', { name: 'Remove', exact: true }).click();
   await question.waitFor({ state: 'detached' });
+  check(await seen(desk, /1 sign-in ended\./), 'the computer sees the count from the removal answer');
+  await phone.locator('.signin__form button[type=submit]').waitFor();
+  check(!(await phone.locator('form textarea').count()), 'the removed phone is signed out');
+  await phone.reload();
+  await phone.locator('.signin__form button[type=submit]').waitFor();
+  check(!(await phone.locator('form textarea').count()), 'reload does not bring back its sign-in');
   await go(desk, chat);
   await desk.waitForSelector('form textarea');
-  await phone.fill('form textarea', 'still here');
-  await phone.tap('form button[type=submit]');
-  check(await seen(desk, /Agent: still here/), 'and it is: its message reaches the agent');
 
-  // 3. The removed phone answers.
+  // 3. Signing in again does not restore trust in the removed key.
+  await signInPhone();
+  await go(phone, chat);
+  await phone.waitForSelector('form textarea');
   await asked();
   const told = () => says(phone).then((x) => /doesn.t trust this browser yet/.test(x));
   await allow(phone).tap();

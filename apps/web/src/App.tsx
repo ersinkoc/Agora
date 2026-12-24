@@ -94,6 +94,7 @@ import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
 import { demoSource } from './terminal/source';
 import { AuditPage, DevicePage, Focus, MachinesPage, SignInPage, demoAgentUpdates, useDemoAgentUpdates, withAgentUpdates, type MyDevice } from './screens';
+import { removalResult, type Removal } from './pages/deviceRemoval';
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, removeFailure, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, updateDirectory, waitingForApproval, watchDirectory, type DeviceDirectory, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
@@ -989,9 +990,13 @@ export function App() {
       return true;
     } catch { return false; }
   }, [api, device, refreshDevices]);
-  const removeDevice = useCallback(async (id: string): Promise<boolean | 'lost'> => {
+  const removeDevice = useCallback(async (id: string): Promise<Removal> => {
     if (!api || !device) return false;
-    try { await api.command('', { deviceRevoke: { revocation: await signRevocation(device, id, Date.now()) } }); void refreshDevices(); return true; } catch (e) { return removeFailure(e); }
+    try {
+      const ok = await api.command('', { deviceRevoke: { revocation: await signRevocation(device, id, Date.now()) } });
+      void refreshDevices();
+      return removalResult(ok);
+    } catch (e) { return removeFailure(e); }
   }, [api, device, refreshDevices]);
   const trustedOn = device ? trustedBy(live?.trusted, device.id) : [];
   const waiting = device && trustedOn.length ? waitingForApproval(mine, device.id).filter((d) => !later.has(d.deviceId ?? '') && proven.has(d.deviceId ?? '')) : [];
@@ -1106,6 +1111,7 @@ export function App() {
   };
   const others: MyDevice[] = mine.filter((d) => d.deviceId && d.deviceId !== device?.id).map((d) => ({
     id: d.deviceId ?? '', name: d.name ?? '', fingerprint: prints.get(d.deviceId ?? '') ?? '', lastUsedMs: num(d.lastUsedMs),
+    signIns: d.signIns ?? undefined, sameSignIn: d.sameSignIn ?? undefined,
     trustedOn: trustedBy(live?.trusted, d.deviceId ?? ''), waiting: num(d.approvalAskedMs) > 0, removed: num(d.revokedMs) > 0,
   }));
   const asked = num(mine.find((d) => d.deviceId === device?.id)?.approvalAskedMs) > 0;
