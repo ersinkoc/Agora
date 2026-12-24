@@ -1790,19 +1790,77 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A listener on 127.0.0.1 that counts the connections it is offered and closes each. Its port and the count.
+    /// Count requests to the fixture, not other local connections (including a preview's TLS check).
+    /// The two proxy controls send an absolute URI and the direct control sends a path.
     fn counting_listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Read};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = seen.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(stream);
+            for mut stream in listener.incoming().flatten() {
+                if stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .is_err()
+                {
+                    continue;
+                }
+                let mut line = Vec::new();
+                if BufReader::new((&mut stream).take(256))
+                    .read_until(b'\n', &mut line)
+                    .is_err()
+                {
+                    continue;
+                }
+                let Some(target) = line
+                    .strip_prefix(b"GET ")
+                    .and_then(|r| r.split(|&b| b == b' ').next())
+                else {
+                    continue;
+                };
+                if target.ends_with(b"/r.git/info/refs?service=git-upload-pack") {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
             }
         });
         (port, seen)
+    }
+
+    #[test]
+    fn only_a_request_for_the_fixture_counts() {
+        use std::io::{Read, Write};
+        let (port, seen) = counting_listener();
+        let offer = |bytes: &[u8]| {
+            let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).expect("fixture");
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("timeout");
+            if !bytes.is_empty() {
+                let _ = socket.write_all(bytes);
+            }
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+            // The listener counts before closing, so no sleeps are needed.
+            let mut end = [0];
+            match socket.read(&mut end) {
+                Ok(0) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                    ) => {}
+                other => panic!("listener did not close: {other:?}"),
+            }
+            seen.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        assert_eq!(offer(b""), 0);
+        assert_eq!(offer(b"\x16\x03\x01"), 0);
+        assert_eq!(offer(b"GET / HTTP/1.1\r\n\r\n"), 0);
+        assert_eq!(
+            offer(b"GET /r.git/info/refs?service=git-upload-pack HTTP/1.1\r\n\r\n"),
+            1
+        );
+        assert_eq!(offer(b"GET http://127.0.0.1:1234/r.git/info/refs?service=git-upload-pack HTTP/1.1\r\n\r\n"),2);
     }
 
     /// The follow-up of t-3596: a `remote.<url>.proxy` written into the checkout's config in the window is never connected to; the

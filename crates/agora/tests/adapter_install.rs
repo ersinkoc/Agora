@@ -338,12 +338,33 @@ fn serve_moved(
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(s) = stream else { break };
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if s.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .is_err()
+            {
+                continue;
+            }
             let answer = |s: &mut dyn ReadWrite| {
-                let mut buf = [0u8; 2048];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                use std::io::{BufRead, BufReader};
+                let mut line = Vec::new();
+                if BufReader::new((&mut *s).take(2048))
+                    .read_until(b'\n', &mut line)
+                    .is_err()
+                {
+                    return;
+                }
+                let Ok(req) = std::str::from_utf8(&line) else {
+                    return;
+                };
+                let Some(path) = req
+                    .strip_prefix("GET ")
+                    .and_then(|r| r.split_once(' '))
+                    .map(|(p, _)| p)
+                else {
+                    return;
+                };
+                if files.contains_key(path) {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 let (head, body) = match (&which, files.get(path)) {
                     (Some((end, to)), _) if path.ends_with(end) => {
                         (format!("302 Found\r\nLocation: {to}{path}"), &[][..])
@@ -375,6 +396,41 @@ fn serve_moved(
 
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
+
+#[test]
+fn the_registry_counts_file_requests_not_other_local_connections() {
+    use std::net::{Shutdown, TcpStream};
+    use std::sync::atomic::Ordering;
+    let files = HashMap::from([("/index.json".to_string(), b"{}".to_vec())]);
+    let (port, asked) = serve_moved(files, None, None);
+    let send = |bytes: &[u8]| {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("fixture");
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("timeout");
+        if !bytes.is_empty() {
+            let _ = s.write_all(bytes);
+        }
+        let _ = s.shutdown(Shutdown::Write);
+        let mut received = Vec::new();
+        if let Err(e) = s.read_to_end(&mut received) {
+            assert!(
+                matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ),
+                "{e}"
+            );
+        }
+        received
+    };
+    send(b"");
+    send(b"\x16\x03\x01");
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert!(
+        send(b"GET /index.json HTTP/1.1\r\nHost: localhost\r\n\r\n").starts_with(b"HTTP/1.1 200")
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
 
 /// The files of a registry with the package `demo`, and its root key.
 fn demo_files() -> (HashMap<String, Vec<u8>>, String) {
