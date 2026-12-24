@@ -927,6 +927,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   off, or one that starts the test's own folder. They only read, but a new test there can come to depend on the developer's machine: give it
   `AGORA_LAUNCHCTL` and `AGORA_LAUNCH_AGENTS`, as `hub_takeover_standby.rs` does. The same programs reach `systemctl --user` from `PATH` on
   Linux and `schtasks` on Windows (stand-in: `AGORA_SCHTASKS`): read from the code, not measured (**win**, Linux).
+- **A test that failed once on a loaded Mac** (macOS, 2026-12-24, six programs side by side, load 32; alone 30 of 30):
+  `too_much_or_a_bad_name_is_refused` (`agora-platform`, `pass_bytes.rs`) counted descriptor 3 open before its cases and closed after
+  them; what held it was not found.
+- **A test's quiet port can be taken by another test program** (macOS, 2026-12-24, seen once with six programs side by side):
+  `quiet_ports_drawn_together_differ_and_no_ephemeral_bind_is_given_one` (`panelcmd.rs`) found 27843 in use. By reading: four programs
+  draw from the same 20000 to 29999 by their process number, and nothing holds a drawn port until it is used. The same helper is in
+  `agora-node`'s `preview.rs` and `tests/preview.rs` and in `tests/hub_dial.rs`.
 - **A busy terminal may delay input to a second terminal on Windows** (WHITE, 2026-12-23).
   In the four-thread node suite on tree `6175937ca` (`488ff6992` with the five changes through t-13884),
   `flooding_terminal_does_not_delay_input_to_another` in `terminal.rs` took 3.372 s to see the echo in the
