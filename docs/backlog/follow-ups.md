@@ -655,6 +655,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   to `agora agent list` on that machine. For an unknown launch setting, say to check the kind's settings.
   A check against a missing local release folder says the newest release was not found. Identify the folder to
   check without printing any credentials or query from a release URL.
+- **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
+  terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
+  chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.
+- **An agent told once of a message is never told of it again** (t-14604). The notice and the hooks go out once per newest item, so an
+  agent that took the line and did not read its inbox stays silent until another message comes. The sender hears `hook/not_read` once
+  after ten minutes. A second line after a longer time would end it; first see in `mesh-notices.log` how often it happens.
+- **A post to a channel wakes nobody, and its sender is not told** (t-14604). `send_message` to `#project` counts as nobody's direct mail
+  by policy, yet agents use it to ask one agent something. The answer could say so, as it does for a direct message nothing wakes for.
 
 ## Windows (**win**)
 

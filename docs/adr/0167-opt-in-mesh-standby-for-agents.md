@@ -1,5 +1,5 @@
 # ADR-0167: Opt-in Mesh standby for agents
-Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11; Amendment C Accepted 2026-12-19
+Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11; Amendment C Accepted 2026-12-19; Amendment D Proposed 2026-12-24
 
 ## Context
 
@@ -229,3 +229,43 @@ let `agora agent standby ID off` keep such an agent out: it needs the person to 
 **Build** (t-11462): the ledger's shell rule and `ended_by_itself`; the mesh server's `leave_ended` with `PERSON_CLOSE_MS`; tests in
 `ledger.rs`, `mesh_server/tests.rs`, `control/tests.rs` (the resume for mail now uses an agent kind) and `tests/mesh_notice.rs` (a
 person's prompt that ends the run is not kept); the closed pane's words; mesh-tools.md.
+
+## Amendment D (Proposed 2026-12-24): under `leader`, an agent at work hears that a peer wrote
+
+Status: **Proposed**. Nothing is built before the maintainer's yes. Written on blackview (Claude Code, agent-317) at agent-305's request.
+
+**Why.** `mesh.wake_terminal = leader` is the default. Under it an agent is woken only for its project leader's items (Amendment A), and
+since ADR-0175 its own hooks follow the same line: they count only the leader's items. So when two agents that are equals write to each
+other, neither hears of it, not even while it works and calls tools every few seconds. The message waits until the agent looks into its
+inbox by itself, and nothing makes it look. A project without a bound leader has no mail that reaches anybody. The rule was made to keep
+other agents from starting turns; a line in a turn that runs anyway starts none.
+
+**Decision.**
+
+1. **A line in a running turn.** Under `leader`, a hook that adds context (`mail = "context"`: Claude Code's and Codex's
+   `UserPromptSubmit` and `PostToolUse`) also counts direct items from agents that are not the leader. The text is the node's fixed line
+   with one count, as today: never a body, a sender, a subject or an id. It is given once per newest item, as today.
+2. **Nothing is woken.** A peer's item never blocks a stop, never ends a stand, is never typed into a terminal and never resumes an ended
+   agent. Those stay the leader's under `leader`. An idle agent hears of a peer's message when its next turn begins.
+3. **What the owner's line then promises.** `leader`: only the leader's items start a turn or keep one going; any direct item may be
+   mentioned in a turn that runs. `any` and `off` are unchanged; under `off` the hooks say nothing, and so for a run the owner turned off
+   (`agora agent standby ID off`).
+4. **How to switch it off alone.** A second line in the node's policy file, `mesh.peer_mail = off` (default `on`), brings back today's
+   `leader`. Any other value, and a file the node cannot read, is `off`. As every line there it is the owner's own; the hub, the leader
+   and other agents cannot set it. `agora doctor` names it.
+
+**What it costs.** An agent at work may read a peer's message in the middle of its task and spend part of its turn on it. A peer that
+writes often can do that once per message; the broker's rate limit for messages is the bound. A message stays untrusted data: the line says
+that mail waits, not what to do.
+
+**Not covered.** Tools without such hooks (WrongStack, Antigravity) and chat agents hear nothing new. An idle agent is not reached
+sooner; its sender is told at once that nothing will wake it.
+
+**Other options.** (b) Default `any`: also reaches idle agents, but any agent may then start turns on any other, which Amendment A decided
+against. (c) Leave it and tell only the sender: the sender knows, the receiver still does not. (d) Default `off` for the new line: safest
+for other owners, but equals stay deaf until each owner finds it.
+
+**No schema change.** The line, the count and the hooks are node-local.
+
+**Tests when built:** `hook_mail` and `daemon` unit tests (a peer's item under `leader`: context yes; stop, stand, typed notice and resume
+no; `mesh.peer_mail = off` and `off` silent) and `crates/agora/tests/self_report.rs` end to end.
