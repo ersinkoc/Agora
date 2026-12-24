@@ -1639,7 +1639,8 @@ node with no record, a refused record or no hub keeps its agents running.
   none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
   connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit
   trail gets `hub.newer_epoch_claimed[epoch=N]` naming the machine, and the settings `hub.newer_epoch_claim` (`<epoch> <machine>`), each
-  only when the machine or the epoch differs from the last one written (a machine that keeps dialling writes one row). Whatever shows it
+  only when that machine's epoch differs from the last one written for it since the hub started, at most once a minute for one machine
+  (machines that keep dialling write one row each). Whatever shows it
   says "machine <name> says it follows a newer hub (epoch N)", never that this hub is superseded. A node is never dropped without saying
   why. Windows send no `Hello`, so only machines fence. With one hub at epoch 1 this does not happen
   in use; it is there for ADR-0086 step 3.

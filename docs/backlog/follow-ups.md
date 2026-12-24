@@ -797,9 +797,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under stderr's lock (a machine's link was silent for more than 20 s with 4 s for every disk call); now it is one write for the line. Lines
   of many links at the same moment still wait one after the other. A way: a bounded queue and a thread that writes, emptied before the
   process ends.
-- **An enrolled machine that states a new, higher hub epoch at each connection gets an audit row each time** (t-13614, read, not run).
-  The row is written once for each machine and epoch, so the same claim again adds nothing, but a new number does. Only a machine the
-  owner let in can do it, and its name is in each row. A way: count the claims of one machine and write one row a minute.
 - **Without colour, the rings of a finished and an idle agent are hard to tell apart** (t-13513). Both are a whole thin line; only a slightly
   heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most

@@ -4544,6 +4544,23 @@ mod event_writer_tests {
                 .as_deref(),
             Some(&b"3 n2"[..])
         );
+        // t-15158: two machines that keep dialling in turn write nothing more; one that says a new epoch each time writes one row a
+        // minute, with the epoch it says then.
+        for _ in 0..50 {
+            hub.note_superseded("n1", 3, 9);
+            hub.note_superseded("n2", 3, 9);
+        }
+        assert_eq!(claimed(&hub).len(), 3);
+        for i in 0..121u64 {
+            hub.note_superseded("n1", 10 + i, 60_009 + i * 1000);
+        }
+        let rows = claimed(&hub);
+        let last: Vec<&str> = rows[3..].iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            last,
+            [10, 70, 130].map(|e| format!("hub.newer_epoch_claimed[epoch={e}]"))
+        );
     }
 
     /// ADR-0161 (the hub step), over real links: a link that agreed on `agent.activity.v1` sets its running agent's line (the node

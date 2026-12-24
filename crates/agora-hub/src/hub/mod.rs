@@ -55,6 +55,8 @@ mod teams;
 pub const SUBSCRIBER_BUFFER: usize = 1024;
 /// How many missed events are held in memory at once while they are sent to a returning subscriber ([`Backlog`]).
 const PAGE: usize = 250;
+/// t-15158: how often one machine's claim of a newer epoch may add an audit row ([`Hub::note_superseded`]).
+const EPOCH_CLAIM_EVERY_MS: u64 = 60_000;
 /// A subscriber that resumes from a position replays at most this many events, or this many bytes of them; further behind, it gets
 /// a fresh snapshot instead (architecture review R3): what a returning client costs must not grow with how long it was away. The
 /// budget is checked under the hub lock; the events are read after it, a page at a time ([`Backlog`]).
@@ -669,6 +671,8 @@ pub struct Hub {
     refused_signins: Mutex<crate::refused_signins::RefusedSignIns>,
     /// Whether the clock may be trusted to remove notices by age ([`Hub::notices_aged_ms`]).
     notices_clock: Mutex<agora_core::steady_clock::SteadyClock>,
+    /// t-15158: for each machine that claimed a newer epoch in this run, the last epoch written and when ([`Hub::note_superseded`]).
+    epoch_claims: Mutex<std::collections::HashMap<String, (u64, u64)>>,
     /// K14: each agent's last state change (its log position) as input first found it, and when (the hub's clock), for
     /// [`Hub::audit_rollup_key`].
     state_seen: Mutex<std::collections::HashMap<String, (u64, u64)>>,
@@ -1178,6 +1182,7 @@ impl Hub {
             rollup: Mutex::new(crate::audit::Rollup::default()),
             refused_signins: Mutex::default(),
             notices_clock: Mutex::default(),
+            epoch_claims: Mutex::default(),
             state_seen: Mutex::new(std::collections::HashMap::new()),
             local_mark: Mutex::new(None),
             legacy_refresh: Mutex::new(None),
@@ -2596,8 +2601,9 @@ impl Hub {
 
     /// ADR-0086 step 2: machine `peer` said it follows a newer epoch than this hub's. That is its claim, which the hub cannot check, so it
     /// is written as such (settings `hub.newer_epoch_claim`, `<epoch> <node>`, and an audit row `hub.newer_epoch_claimed[epoch=N]`
-    /// naming the machine), and only when the machine or the epoch differs from the last one written: a machine that keeps dialling
-    /// writes one row, not one per try. The connection is refused by the caller.
+    /// naming the machine), and only when that machine's epoch differs from the last one written for it, at most once a minute for one
+    /// machine: machines that keep dialling write one row each, not one per try, also when they do so in turn, and one that says
+    /// another epoch each time cannot fill the audit trail (t-15158). The connection is refused by the caller.
     pub fn note_superseded(&self, peer: &str, epoch: u64, now_ms: u64) {
         let claim = format!("{epoch} {peer}");
         let last = self
@@ -2607,6 +2613,15 @@ impl Hub {
             .flatten();
         if last.as_deref() == Some(claim.as_bytes()) {
             return;
+        }
+        {
+            let mut claims = self.epoch_claims.lock().unwrap_or_else(|p| p.into_inner());
+            if claims.get(peer).is_some_and(|&(said, at_ms)| {
+                said == epoch || now_ms.abs_diff(at_ms) < EPOCH_CLAIM_EVERY_MS
+            }) {
+                return;
+            }
+            claims.insert(peer.to_string(), (epoch, now_ms));
         }
         let _ = self
             .store
