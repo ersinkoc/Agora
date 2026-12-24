@@ -1,4 +1,6 @@
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useWindowDraft } from './useWindowDraft';
+import { keepDraft, keptDraft } from '../net/reloadDrafts';
 import { t } from '../i18n';
 import { kindLabels, plainText, readKnown } from '../net/agentKinds';
 import type { MachineModel } from '../net/view';
@@ -73,8 +75,34 @@ export function presetOf(d: Draft, before?: ReadyPreset): ReadyPreset {
 
 // One preset's editor: its name, its agents in order of preference (chosen from the kinds the machines know), where it works, the
 // model and effort it asks for (used only where the agent takes them), and its first message.
-function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; known: Known; suggested: readonly string[]; onSave: (d: Draft) => void; onCancel: () => void }) {
-  const [d, setD] = useState(draft);
+type MessageDraft = { text: string; original: string };
+function Editor({ draft, scope, current, editing, known, suggested, onSave, onCancel }: {
+  draft: Draft; scope: string; current?: ReadyPreset; editing: boolean;
+  known: Known; suggested: readonly string[]; onSave: (d: Draft) => void; onCancel: () => void;
+}) {
+  const [left] = useState(() => keptDraft(scope) as MessageDraft | undefined);
+  const [restored, restore] = useState(!!left);
+  const [d, setD] = useState(() => left ? { ...draft, instruction: left.text } : draft);
+  const [original, setOriginal] = useState(left?.original ?? draft.instruction);
+  const [before, setBefore] = useState(current);
+  const changed = editing && (!current || current.instruction !== original || JSON.stringify(current) !== JSON.stringify(before));
+  const finished = useRef(false);
+  useLayoutEffect(() => { keepDraft(scope, undefined); }, [scope]);
+  useWindowDraft(scope, () => {
+    if (!finished.current && d.instruction !== original) {
+      return { key: scope, value: { text: d.instruction, original } satisfies MessageDraft };
+    }
+  });
+  const cancel = () => { finished.current = true; onCancel(); };
+  const undo = () => {
+    if (changed && !current) { cancel(); return; }
+    if (changed && current) {
+      setBefore(current);
+      setOriginal(current.instruction);
+      setD(draftOf(current));
+    } else setD({ ...d, instruction: original });
+    restore(false);
+  };
   const [tried, setTried] = useState(false);
   const id = useId();
   const labels = useLabels(known);
@@ -94,7 +122,11 @@ function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; k
   const toggle = (k: string) => setD((x) => ({ ...x, kinds: x.kinds.includes(k) ? x.kinds.filter((y) => y !== k) : x.kinds.length < MAX_KINDS ? [...x.kinds, k] : x.kinds }));
   const used = Array.from(d.instruction).length;
   return (
-    <form data-ready-editor="" className="set-card__block grid gap-4" onSubmit={(e) => { e.preventDefault(); setTried(true); if (!problem) onSave(d); }}>
+    <form data-ready-editor="" className="set-card__block grid gap-4" onSubmit={(e) => { e.preventDefault(); setTried(true); if (!problem && !changed) { finished.current = true; onSave(d); } }}>
+      {(restored || changed) && <div data-ready-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <span role="status">{t(changed ? 'ready-draft-changed' : 'ready-draft-kept')}</span>
+        <Button type="button" size="sm" onClick={undo}>{t('board-draft-undo')}</Button>
+      </div>}
       <label className="grid gap-1.5">
         <span className="text-body font-medium text-ink">{t('ready-field-name')}</span>
         <input value={d.name} maxLength={NAME_MAX} autoFocus className="min-h-11 text-body" onChange={(e) => setD({ ...d, name: e.target.value })} />
@@ -129,8 +161,8 @@ function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; k
       </label>
       {tried && problem && <p role="alert" className="m-0 text-body text-danger">{t(problem)}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button className="min-h-11" onClick={onCancel}>{t('ready-cancel')}</Button>
-        <Button variant="primary" type="submit" className="min-h-11">{t('ready-save')}</Button>
+        <Button className="min-h-11" onClick={cancel}>{t('ready-cancel')}</Button>
+        <Button variant="primary" type="submit" disabled={changed} className="min-h-11">{t('ready-save')}</Button>
       </div>
     </form>
   );
@@ -141,11 +173,12 @@ function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; k
 export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: readonly MachineModel[]; loadKinds?: (node: string) => Promise<KindChoice[]> }) {
   const state = useSyncExternalStore(presetStore.subscribe, presetStore.state, presetStore.state);
   const known = useKnownKinds(machines, loadKinds);
-  const [editing, setEditing] = useState<{ draft: Draft; before?: ReadyPreset } | undefined>();
+  const [editing, setEditing] = useState<{ draft: Draft; before?: ReadyPreset; copyOf?: string } | undefined>();
   const [unsaved, setUnsaved] = useState(false);
   const own = state.presets.filter((p) => !p.bundled).length;
   const save = (next: PresetState) => setUnsaved(!presetStore.set(next));
-  const add = (from?: ReadyPreset) => setEditing({ draft: from ? draftOf(from, newPresetId(state.presets), cleanName(t('ready-copy-name', { name: readyName(from) }))) : { id: newPresetId(state.presets), name: '', kinds: [], folder: 'project', model: '', effort: '', instruction: '' } });
+  const add = (from?: ReadyPreset) => setEditing({ copyOf: from?.id, draft: from ? draftOf(from, newPresetId(state.presets), cleanName(t('ready-copy-name', { name: readyName(from) }))) : { id: newPresetId(state.presets), name: '', kinds: [], folder: 'project', model: '', effort: '', instruction: '' } });
+  const current = editing?.before && state.presets.find(p => p.id === editing.before?.id);
   const labels = useLabels(known);
   const kindNames = (p: ReadyPreset) => p.kinds.map((k) => labels.get(k) ?? k).join(' → ');
   const suggested = state.presets.find((p) => p.bundled)?.kinds ?? [];
@@ -177,8 +210,9 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
         ))}
       </ul>
       {state.presets.length === 0 && <SettingsBlock><p className="muted m-0">{t('ready-none-yet')}</p></SettingsBlock>}
-      {editing && <Editor key={editing.draft.id} draft={editing.draft} known={known} suggested={suggested} onCancel={() => setEditing(undefined)} onSave={(d) => {
-        const preset = presetOf(d, editing.before);
+      {editing && <Editor key={editing.draft.id} draft={editing.draft} current={current} editing={!!editing.before}
+        scope={JSON.stringify(['helper-message', editing.before?.id, editing.copyOf])} known={known} suggested={suggested} onCancel={() => setEditing(undefined)} onSave={(d) => {
+        const preset = presetOf(d, current);
         const at = state.presets.findIndex((p) => p.id === preset.id);
         save({ ...state, presets: at >= 0 ? state.presets.map((p, i) => (i === at ? preset : p)) : [...state.presets, preset] });
         setEditing(undefined);

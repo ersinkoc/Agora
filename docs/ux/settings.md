@@ -100,6 +100,9 @@ the same entries when you search from elsewhere in the window. Search for **acco
   password or key here"). One is **Used for Helper**: the palette's **Start Helper** and the task picker's first entry. Kept in this
   browser (localStorage, validated on every read, at most 16) and kept the same on the person's devices through the hub's `ready_presets` value
   (ADR-0096, t-6771); a hub that does not keep it leaves them in the browser.
+  An unfinished first message stays only in this window. Return to the same Edit, Copy or Add form to continue.
+  If the Helper changed while you were away, copy your words before choosing Undo to return to the latest settings.
+  Cancel, Lock, sign-out and reload discard the unsaved message.
   Nothing here can choose an option that skips permission questions. Screens: `docs/ux/screens/helper-settings-{dark,light}.png`,
   `helper-settings-editor-{dark,light}.png` and `helper-phone-settings-{dark,light}.png`.
 - **Projects:** default base branch, merge policy, approval policy, retention.

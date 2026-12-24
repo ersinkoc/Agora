@@ -71,6 +71,7 @@
     {"id": "settings.sign-in", "steps": [{"hash": "#/settings/sign-in"}], "expect": "[data-settings-section=\"sign-in\"]"},
     {"id": "settings.devices", "steps": [{"hash": "#/settings/devices"}], "expect": "[data-settings-section=\"devices\"]"},
     {"id": "settings.agents", "steps": [{"hash": "#/settings/agents"}], "expect": "[data-settings-section=\"agents\"]"},
+    {"id": "settings.helper-message-undo", "steps": [{"hash": "#/settings/helpers"}, {"click": "#settings-helper button:text-is('Add')"}, {"fill": "[data-ready-editor] textarea", "text": "Check the labels"}, {"hash": "#/settings/agents"}, {"hash": "#/settings/helpers"}, {"click": "#settings-helper button:text-is('Add')"}], "expect": "[data-ready-draft] button"},
     {"id": "settings.helpers", "steps": [{"hash": "#/settings/helpers"}], "expect": "[data-settings-section=\"helpers\"]"},
     {"id": "terminal.plugin-link", "steps": [{"pluginLink": true}]},
     {"id": "settings.plugins", "steps": [{"hash": "#/settings/plugins"}], "expect": "[data-settings-section=\"plugins\"]"},
