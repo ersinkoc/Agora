@@ -7887,6 +7887,20 @@ pub fn open_files_of(pid: u32) -> Option<(u64, u64)> {
     }
 }
 
+/// After a failed start, the length of an existing directory and the Windows path limit (including the terminator).
+/// Never used to reject a path before trying it.
+pub fn start_path_limit(dir: &std::path::Path, e: &io::Error) -> Option<(i64, i64)> {
+    #[cfg(windows)]
+    {
+        windows::start_path_limit(dir, e)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (dir, e);
+        None
+    }
+}
+
 /// Whether `e` says that this process, or the whole machine, has no room for one more open file. Never on Windows.
 pub fn out_of_open_files(e: &io::Error) -> bool {
     #[cfg(unix)]

@@ -8,6 +8,13 @@ Use `--socket PATH` on commands that list it, such as `agora agent list --socket
 Only the person's own user can use the control socket, from their own shell. A confined agent cannot open it. An agent that runs
 inside Agora talks to other agents through the mesh tools instead: see `agora manual mesh`.
 
+## Garbled letters in PowerShell
+
+If Turkish letters look right on screen but wrong when `agora status` is piped into `Set-Content -Encoding utf8 out.txt`,
+run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in that PowerShell session and try again.
+Agora writes UTF-8. On code pages 857 and 1254 PowerShell can read it as another encoding.
+This also affects `agora status` redirected with `> out.txt` in Windows PowerShell 5.1.
+
 ## What is there
 
 ```sh

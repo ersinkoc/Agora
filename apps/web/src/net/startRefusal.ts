@@ -18,6 +18,7 @@ const KEYS: Record<string, string> = {
   'node.resource_limit': 'start-limit',
   // t-13332: `node.resource_limit` with a resource that is the machine's disk (see `refusalCode`).
   'node.resource_limit.disk': 'start-disk-full',
+  'node.resource_limit.windows_path': 'start-windows-path',
   // t-591/t-606: an ACP agent nobody signed in, on a machine that cannot sign it in from the window (one that can opens its card).
   'agent.sign_in_required': 'start-needs-sign-in',
   // T16 (F2460): one that signs in only through a browser, which it cannot open there while confined: no card comes. A window built
@@ -44,7 +45,10 @@ export const ROLE_REFUSAL = 'role';
 export function refusalCode(e: unknown, command: string): string | undefined {
   if (typeof e !== 'object' || e === null) return undefined;
   const { code, params } = e as { code?: string; params?: Record<string, string> };
-  if ((command === 'AgentLaunch' || command === 'AgentResume') && code === 'node.resource_limit' && DISK.has(params?.resource ?? '')) return 'node.resource_limit.disk';
+  if ((command === 'AgentLaunch' || command === 'AgentResume') && code === 'node.resource_limit') {
+    if (params?.resource === 'windows_path') return 'node.resource_limit.windows_path';
+    if (DISK.has(params?.resource ?? '')) return 'node.resource_limit.disk';
+  }
   return code === 'auth.forbidden' && params?.action === command ? ROLE_REFUSAL : code;
 }
 

@@ -1129,6 +1129,7 @@ frontdoor-saved = { $path } dosyasına kaydedildi.
 frontdoor-bad-machine-file = { $path } okunamadı. Düzeltin ya da silip ilk soruyu yeniden yanıtlamak için `agora` komutunu tekrar çalıştırın.
 frontdoor-not-set-up = Agora bu makinede henüz kurulmadı. Önce `agora` çalıştırın.
 frontdoor-no-port = { $port } ve sonrasında boş port bulunamadı.
+frontdoor-windows-path = Windows Agora’yı başlatamadı. Hizmet klasörünün yolu { $length } karakter uzunluğunda. Bu Windows işlemi için { $limit } karakterden kısa olmalı. AGORA_HOME için daha kısa bir yol kullanın.
 frontdoor-failed = Agora başlatılamadı: { $reason }
 frontdoor-lock-busy = Başka bir süreç { $path } dosyasını 10 saniyeden uzun süredir tutuyor (durdurulmuş ya da takılmış olabilir), bu yüzden Agora çalışanları değiştirmedi. `agora status` ile bulun ya da kapatın ve yeniden deneyin.
 frontdoor-lock-unsafe = { $path } (ya da klasörü) bir bağlantı, başka bir dosyanın ikinci adı ya da düz bir dosya veya klasör değil, bu yüzden Agora onu kullanmadı. Kaldırın, Agora yenisini oluşturur.

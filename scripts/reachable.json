@@ -5,7 +5,8 @@
   ],
   "empty": [
     {"id": "home.empty-overview", "steps": [{"place": "Home"}], "expect": "[data-home-queue] [data-overview] :text-is('No agents running')"},
-    {"id": "agents.empty-start", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog]"}
+    {"id": "agents.empty-start", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog]"},
+    {"id": "agents.start-folder-choice", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog] [data-start-columns]"}
   ],
   "desktop": [
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},

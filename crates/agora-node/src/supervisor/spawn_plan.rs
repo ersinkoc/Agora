@@ -533,7 +533,7 @@ fn spawn_planned(
                 program_missing_from(
                     &kind,
                     program.as_ref(),
-                    SupervisorError::Spawn(e.to_string()),
+                    SupervisorError::spawn_in_folder(&e, own_folder.as_deref()),
                 ),
             ),
         }

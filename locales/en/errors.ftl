@@ -27,6 +27,7 @@ node-resource_limit =
     { $resource ->
         [disk] This machine's disk is full. Free some space on it, then try again.
         [free_disk_gb] This machine has less than { $limit } GB of free disk space, the least it keeps. Free some space on it, then try again.
+        [windows_path] Windows could not start the agent. The project path is { $length } characters long. This Windows operation needs fewer than { $limit }. Move the project to a shorter path and try again.
         [open_files] This machine's local service cannot open more files (its limit is { $limit }), so it could not do this. Stop an agent you do not need, then try again.
         [terminals] This machine has no terminal left for an agent: all its programs together reached the system's limit. Close terminal windows or stop agents you do not need, then try again.
         [processes] This machine is short of memory or cannot start more programs, so it could not run Git. Try again in a moment.

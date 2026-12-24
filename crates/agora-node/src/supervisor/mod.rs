@@ -715,6 +715,10 @@ pub enum Submit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorError {
     UnknownKind(String),
+    WindowsPathLimit {
+        length: i64,
+        limit: i64,
+    },
     DirectoryUnsupported(String),
     /// The adapter of this kind came from a registry publisher that was revoked (ADR-0044): `(kind, publisher)`.
     PublisherRevoked(String, String),
@@ -824,6 +828,16 @@ pub enum SupervisorError {
 }
 
 impl SupervisorError {
+    fn spawn_in_folder(e: &std::io::Error, folder: Option<&Path>) -> Self {
+        match folder.and_then(|dir| agora_platform::start_path_limit(dir, e)) {
+            Some((length, limit)) => {
+                crate::log_line!("agent start failed: {e}");
+                Self::WindowsPathLimit { length, limit }
+            }
+            None => Self::Spawn(e.to_string()),
+        }
+    }
+
     pub fn to_protocol(&self) -> Error {
         match self {
             Self::DirectoryUnsupported(k) => Error::new(ErrorCode::AgentModeUnsupported)
@@ -971,6 +985,10 @@ impl SupervisorError {
                 .with("kind", k.as_str())
                 .with("option", o.as_str())
                 .with("policy", *p),
+            Self::WindowsPathLimit { length, limit } => Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "windows_path")
+                .with("limit", *limit)
+                .with("length", *length),
             Self::ResourceLimit { resource, limit } => Error::new(ErrorCode::NodeResourceLimit)
                 .with("resource", *resource)
                 .with("limit", i64::try_from(*limit).unwrap_or(i64::MAX)),

@@ -8,6 +8,13 @@ Bu seçeneği destekleyen komutlarda `--socket PATH` kullanabilirsiniz. Örneği
 Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Sınırlı ajanlar bu soketi açamaz.
 Agora içindeki bir ajan diğer ajanlarla Mesh araçları üzerinden konuşur. Ayrıntılar için `agora manual mesh` komutunu çalıştırın.
 
+## PowerShell’de bozuk görünen harfler
+
+Türkçe harfler ekranda doğru göründüğü hâlde `agora status` çıktısını `Set-Content -Encoding utf8 out.txt` komutuna
+aktarınca bozuluyorsa aynı PowerShell oturumunda `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` çalıştırıp
+yeniden deneyin. Agora UTF-8 yazar. PowerShell, 857 ve 1254 kod sayfalarında bu çıktıyı farklı bir kodlamayla okuyabilir.
+Windows PowerShell 5.1’de `agora status` çıktısını `> out.txt` ile dosyaya yazmak da bundan etkilenir.
+
 ## Mevcut hizmetler ve ajanlar
 
 ```sh

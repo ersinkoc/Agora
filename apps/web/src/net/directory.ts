@@ -162,6 +162,7 @@ export function resumeReasonKey(code: string): string {
     case ROLE_REFUSAL: return 'resume-failed-role';
     // t-13332: the machine's disk has no room (startRefusal.ts, `refusalCode`).
     case 'node.resource_limit.disk': return 'start-disk-full';
+    case 'node.resource_limit.windows_path': return 'start-windows-path';
     default: return 'resume-failed';
   }
 }

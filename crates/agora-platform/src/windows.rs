@@ -1709,11 +1709,37 @@ pub(crate) fn check_env(confined: bool) -> Vec<(String, std::ffi::OsString)> {
         .collect()
 }
 
+const MAX_PATH: usize = 260;
+
+/// PATH_NOT_FOUND and DIRECTORY also describe a missing folder. Check the directory with Rust's long-path-aware
+/// operations. Count the ordinary spelling in UTF-16 units, without the prefix added by canonicalization.
+pub(crate) fn start_path_limit(dir: &Path, e: &io::Error) -> Option<(i64, i64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_PATH_NOT_FOUND,
+    };
+    if !matches!(
+        e.raw_os_error()? as u32,
+        ERROR_DIRECTORY | ERROR_FILENAME_EXCED_RANGE | ERROR_PATH_NOT_FOUND
+    ) {
+        return None;
+    }
+    let prefix = match dir.components().next() {
+        Some(std::path::Component::Prefix(p)) => match p.kind() {
+            std::path::Prefix::VerbatimDisk(_) => 4,
+            std::path::Prefix::VerbatimUNC(..) => 6,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    let length = dir.as_os_str().encode_wide().count().saturating_sub(prefix);
+    (length >= MAX_PATH && dir.is_dir()).then_some((length as i64, MAX_PATH as i64))
+}
+
 /// `std::fs::canonicalize` answers in the verbatim form (`\\?\C:\work`, `\\?\UNC\server\share`), which `cmd.exe` refuses as a current
 /// folder (it falls back to `C:\Windows`) and which some tools cannot open. Gives the ordinary spelling when it means the same file:
 /// a drive path or a UNC share, shorter than `MAX_PATH`, whose parts need no verbatim escaping. Otherwise the path is returned as it is.
 pub(crate) fn plain_path(path: PathBuf) -> PathBuf {
-    const MAX_PATH: usize = 260;
     let Some(text) = path.to_str() else {
         return path;
     };
@@ -3615,6 +3641,31 @@ mod tests {
         assert_eq!(ready_pipe_name(Path::new(r"\\.\pipe\other")), None);
         assert!(connect(Path::new(r"\\.\pipe\other")).is_err());
         assert_eq!(ready_pipe_name(&path), None);
+    }
+
+    #[test]
+    fn only_a_failed_start_in_an_existing_long_folder_names_the_limit() {
+        let root = std::env::temp_dir().join(format!("agora-length-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut dir = root.clone();
+        for _ in 0..4 {
+            dir.push("ışık İstanbul ".repeat(5) + "x");
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let length = dir.to_string_lossy().encode_utf16().count() as i64;
+        let check =
+            |path: &Path, code| start_path_limit(path, &std::io::Error::from_raw_os_error(code));
+        for code in [3, 206, 267] {
+            assert_eq!(check(&dir, code), Some((length, 260)));
+            assert_eq!(
+                check(&dir.canonicalize().unwrap(), code),
+                Some((length, 260))
+            );
+            assert_eq!(check(&dir.join("absent"), code), None);
+            assert_eq!(check(&root, code), None);
+        }
+        assert_eq!(check(&dir, 5), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

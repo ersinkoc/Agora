@@ -955,6 +955,13 @@ fn down_lock_failed(say: &Say, lock: &Path, e: &std::io::Error) -> ExitCode {
 /// A start that failed on a write in `dir`: a full, read-only or closed folder is named with what to do (t-13343), anything else is passed
 /// on as the reason.
 pub(crate) fn start_failed(say: &Say, dir: &Path, e: &std::io::Error) -> ExitCode {
+    if let Some((length, limit)) = agora_platform::start_path_limit(dir, e) {
+        say.err(
+            key!("frontdoor-windows-path"),
+            &[("length", length.into()), ("limit", limit.into())],
+        );
+        return ExitCode::from(1);
+    }
     if crate::storagecheck::say_error(say, dir, e) {
         return ExitCode::from(1);
     }

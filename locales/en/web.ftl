@@ -400,6 +400,7 @@ start-kind-unknown = That machine does not know this agent.
 start-program-missing = That machine cannot find this agent's program in its PATH. Install it there, or start Agora on that machine from a terminal where it runs.
 start-node-restart-needed = Agora on that machine was updated while it was running, so its confined agents cannot start. Restart Agora there (agora down, then agora), then start the agent again.
 start-limit = That machine is at its limit. Stop an agent and try again.
+start-windows-path = The project path is too long for Windows. Move the project to a shorter path and try again.
 start-disk-full = That machine's disk is full or nearly full. Free some space on it, then try again.
 start-failed = The agent did not start. Try again.
 # t-13602: what happened, for a refusal any command can meet (apps/web/src/net/errorText.ts `refusalSentence`), and each flow's outcome.

@@ -384,6 +384,7 @@ start-kind-unknown = Bu makine o ajanı tanımıyor.
 start-program-missing = O makine bu ajanın programını PATH içinde bulamıyor. Programı oraya kurun ya da Agora'yı o makinede programın çalıştığı bir terminalden başlatın.
 start-node-restart-needed = O makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanları başlayamıyor. Agora'yı orada yeniden başlatın (agora down, sonra agora), sonra ajanı yeniden başlatın.
 start-limit = Makine kapasitesine ulaştı. Bir ajanı durdurup yeniden deneyin.
+start-windows-path = Proje yolu Windows için çok uzun. Projeyi daha kısa bir yola taşıyıp tekrar deneyin.
 start-disk-full = O makinenin diski dolu ya da dolmak üzere. Üzerinde biraz yer açıp yeniden deneyin.
 start-failed = Ajan başlamadı. Yeniden deneyin.
 # t-13602: bir komutun karşılaşabileceği bir ret için ne olduğu (apps/web/src/net/errorText.ts `refusalSentence`) ve her akışın sonucu.

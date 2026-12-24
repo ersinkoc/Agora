@@ -183,7 +183,8 @@ pub(super) fn launch_adapter_with(
         Some(started) => (started?, Confinement::Unconfined),
         None => {
             let confined = config.sandbox.is_some() && enforceable;
-            let spawn_err = |e: std::io::Error| SupervisorError::Spawn(e.to_string());
+            let spawn_err =
+                |e: std::io::Error| SupervisorError::spawn_in_folder(&e, Some(worktree));
             let through = holder
                 .filter(|_| hold && config.sandbox.is_some())
                 .map(|hub| launch_held_confined_adapter(agent, &config, hub));

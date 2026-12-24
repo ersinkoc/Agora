@@ -1188,6 +1188,7 @@ frontdoor-saved = Saved in { $path }.
 frontdoor-bad-machine-file = { $path } could not be read. Fix it, or delete it and run `agora` again to answer the first question anew.
 frontdoor-not-set-up = Agora is not set up on this machine yet. Run `agora` first.
 frontdoor-no-port = No free port was found from { $port } on.
+frontdoor-windows-path = Windows could not start Agora. The service folder path is { $length } characters long. This Windows operation needs fewer than { $limit }. Use a shorter AGORA_HOME path.
 frontdoor-failed = Agora could not start: { $reason }
 frontdoor-lock-busy = Another process has held { $path } for more than 10 seconds (it may be stopped or hung), so Agora did not change what runs. Find it with `agora status`, or end it, and try again.
 frontdoor-lock-unsafe = { $path } (or its folder) is a link, a second name of another file, or not a plain file or folder, so Agora did not use it. Remove it, and Agora makes a new one.

@@ -94,6 +94,7 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = {
   'node.policy_denied': 'refused-policy',
   'node.resource_limit': 'refused-limit',
   'node.resource_limit.disk': 'start-disk-full',
+  'node.resource_limit.windows_path': 'start-windows-path',
   'approval.signature_invalid': 'approval-not-trusted',
   'approval.expired': 'approval-clock-off',
   'rate.limited': 'refused-rate',

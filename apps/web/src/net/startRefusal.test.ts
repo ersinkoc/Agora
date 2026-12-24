@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { noticeKey } from './chat';
 import { opensSignInCard } from './signIn';
-import { ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
+import { refusalSentence } from './errorText';
+import { START_OUTCOME, ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
 import { resumeReasonKey } from './directory';
 
 describe('a refused start and an adapter that ended (#902, #903)', () => {
@@ -21,6 +22,18 @@ describe('a refused start and an adapter that ended (#902, #903)', () => {
     expect(startRefusalKey('internal')).toBe('start-failed');
     expect(startRefusalKey('toString')).toBe('start-failed');
     expect(startRefusalKey(undefined)).toBe('start-failed');
+  });
+  it('names the Windows path on launch and resume without asking the person to stop an agent', () => {
+    const refusal = { code: 'node.resource_limit', params: { resource: 'windows_path', length: '357', limit: '260' } };
+    const code = refusalCode(refusal, 'AgentLaunch');
+    expect(startRefusalKey(code)).toBe('start-windows-path');
+    expect(resumeReasonKey(refusalCode(refusal, 'AgentResume') ?? '')).toBe('start-windows-path');
+    expect(refusalCode(refusal, 'DirectoryInspect')).toBe('node.resource_limit');
+    for (const [lang, words] of [['en', 'shorter path'], ['tr', 'daha kısa']] as const) {
+      setLanguage(lang);
+      expect(t('start-windows-path')).toContain(words);
+      expect(refusalSentence({ code }, START_OUTCOME)).toContain(words);
+    }
   });
   it('says a full disk as one, and any other limit as a limit (t-13332)', () => {
     const why = (resource: string, command = 'AgentLaunch') => startRefusalKey(refusalCode({ code: 'node.resource_limit', params: { resource, limit: '0' } }, command));
