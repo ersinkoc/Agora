@@ -142,12 +142,18 @@ async function settle(page) {
       height: document.documentElement.scrollHeight,
       quiet: performance.now() - window.__vrLast,
       dwelling: !!document.querySelector('.attention-card [aria-disabled="true"], [id^="skip-wait-"]'),
+      // BoardView's ResizeObserver can still be pending on a quiet page (t-15068). Its input has no border or padding.
+      filtersReady: [...document.querySelectorAll('[data-board-tools] input[type="search"][aria-description]')].every((field) => {
+        const style = getComputedStyle(field);
+        const compact = parseFloat(style.width) < 27 * parseFloat(style.fontSize);
+        return field.placeholder === field.getAttribute(compact ? 'aria-label' : 'aria-description');
+      }),
       following: [...document.querySelectorAll('[role="log"]')].every((e) => e.scrollHeight - e.scrollTop - e.clientHeight <= 1)
         && !document.querySelector('.terminal-jump'),
     }));
     same = s.height === last ? same + 1 : 0;
     last = s.height;
-    if (same >= 3 && s.quiet >= QUIET_MS && !s.dwelling && s.following) return;
+    if (same >= 3 && s.quiet >= QUIET_MS && !s.dwelling && s.following && s.filtersReady) return;
     if (Date.now() - start > 15_000) { console.log(`     ${JSON.stringify(s)}: not settled, compared as it is`); return; }
   }
 }

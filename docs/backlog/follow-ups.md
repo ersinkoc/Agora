@@ -764,11 +764,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A second run timed out seeding a job with `job_submit`. The same tree at normal I/O priority reached 220/220.
   Check readiness of the view, peer and job service separately before changing any timeout.
 
-- **The dark desktop gallery can capture a different task filter hint** (t-14639, Linux Docker, 2026-12-24).
-  1,150 pixels differed. The two saved HTML bodies differed only in two placeholders, “Filter tasks” versus
-  “Filter by number, title, agent or machine”. Check whether the board filter's ResizeObserver has settled at
-  the 27 em threshold before capture. The unmodified rerun matched all 28 baselines exactly.
-
 - **An ordinary copy can miss the shared clipboard test's wait** (t-14639, blackview, 2026-12-24).
   At `apps/web/src/net/sharedClipboard.test.ts:81` the test transport still had zero items after up to 200
   zero-delay timer turns. One of 7,298 tests failed. All 7,298 passed on the unchanged rerun. Check whether
