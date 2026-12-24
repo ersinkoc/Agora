@@ -1,5 +1,5 @@
 # 0079. A terminal holder keeps agents alive when the node stops
-Status: Accepted
+Status: Accepted; Amendment A Proposed 2026-12-24
 Date: 2026-11-15
 Accepted: 2026-11-15 (the maintainer's explicit message in the merger chat, accepting the ADRs listed by number (#613 ADR-0060 Amendment A, #614 ADR-0078, #615 ADR-0080, #616 ADR-0079): they accepted all of them). The open questions' proposed answers stand.
 Built (Linux service unit): the node's `agora service` unit has `KillMode=process`, so stopping or restarting it signals only the supervisor and the holder and its agents keep running (the hub's unit keeps `control-group`); `agora service install` rewrites a unit Agora wrote earlier (and reloads systemd, never restarts); the service uses it after `systemctl --user restart`.
@@ -229,6 +229,64 @@ and typed through them.
 - the matching tests, the v1 limits, and questions 5 and 6.
 
 None of them changes a decision the maintainer accepted. **Confirmed 2026-11-16 by the maintainer's own message in the merger chat: "ADR-0079'daki inceleme eklerini onaylıyorum"** (the review additions to decisions 2, 4 and 8, the tests and limits, and the proposed answers to questions 5 and 6: later).
+
+## Amendment A: a damaged or missing ledger does not cost the running agents (2026-12-24)
+
+Status: Proposed. Nothing is built.
+
+Decision 9 lets a starting node take up exactly the agents its ledger names, and decision 4 ends every other held agent, because nobody
+would read or answer it. So one damaged `data/sessions/ledger.json` ends every agent of the machine at the node's next start, and its
+chat agents can no longer be resumed. Shown on the 0.3.99 release build on Windows with fake agents.
+
+**How likely.** Agora's own writes do not leave a damaged file: each is a new file, synced and renamed over the old one, so a power loss
+or a full disk leaves the old file or the new one, whole. A file that cannot be read at the moment (locked by a scanner) is an error, and
+the node does not start; the agents stay with the holder. What is left is a file changed by a failing disk, another program or a hand
+edit, and a file that is **gone** (a scanner's quarantine, a clean-up), for which the node today starts an empty ledger. Rare, but the
+loss is everything that runs.
+
+**Decision proposed.**
+
+1. **A second copy**, `data/sessions/ledger-last.json`, private and written like the ledger itself, right after the ledger was written:
+   - when an agent starts, when a stop is asked for, when an agent is forgotten, and when the node stops cleanly (so an update's down and
+     up always has a fresh one);
+   - else when the ledger was written and the copy is older than five minutes.
+
+   None of these is on a hot path. The cost is one more small synced write each time.
+2. **When it is used.** Only when `ledger.json` was read and is not a ledger, or is missing while the copy is there. A ledger that reads
+   is always the one that counts. The damaged file is set aside as today. A copy that does not read either: as today.
+3. **What counts from it.** An agent is taken up from the copy only when all that decision 9 asks for holds **and** the copy names the
+   very process the holder reports: the same pid, start time and boot. Today a terminal agent is matched by its id and its holder, which
+   is enough for a ledger that is up to date and not for a copy. So these are **not** taken up, and end as today:
+   - one that was started again since, under the same id (another process);
+   - one whose entry names no process;
+   - one a stop was asked for.
+4. **Ids.** The next agent id is above every id of the copy and above any the node can have given until now, as for a damaged ledger today.
+5. **Nothing is removed on its word.** After such a start the node does not count its ledger as complete, also when the file was missing
+   and no damaged one lies beside it, so no clean-up takes an agent it does not know for a forgotten one.
+6. **The version rule.** `version` in the ledger is 1 since the first build. A node that meets a newer one sets the file aside, and its copy
+   too, so a step back after a raised version would end all agents. It is raised only together with a way back: the older format is still
+   written beside it for as long as a release that reads only that one can be put back.
+
+**What may be old in the copy.** Launch mode and confinement belong to one run, so the same process has the same ones. The session id, a
+conversation that moved and the last state may be up to five minutes old: the terminal and its process are the right ones, and at worst
+a later Resume offers the conversation before. A structured agent is bound to its run already (t-9709). Entries that had aged out may
+come back once and are removed again.
+
+A **start grant withdrawn since** is read from the grants' own file and should therefore still count as withdrawn. That is to be shown by a
+test before this is built further. If it does not hold, an entry with a start grant is not taken up from the copy.
+
+**What is still lost.** Agents in a copy that is damaged or missing as well, and an agent whose start was cut off between the two writes.
+
+**Beginning anew on purpose.** Someone who removes only `ledger.json` gets their agents back from the copy. To begin anew: stop the agents
+and the node (`agora down --agents`), then remove both files. The manual's page on files says so once this is built.
+
+**Not chosen.** Leaving unknown agents running in the holder: nobody could see, answer or stop them, which decision 4 prevents. Telling
+the person in the window what happened needs new words and perhaps a schema field; the node's log says it, and the rest is a step of its
+own.
+
+**Tests.** A damaged ledger and a missing one, with a terminal agent and a chat agent running: both are the same process after the start,
+and a stopped chat agent can still be resumed. A stop asked for before a crash; the same id with a new process; a forgotten agent; a
+withdrawn start grant; both files damaged; a clean-up that removes nothing afterwards. On all three systems.
 
 ## Status of the build (2026-12-13, t-6778)
 
