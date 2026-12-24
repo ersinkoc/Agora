@@ -22,9 +22,10 @@
 //
 // Two machines, `desk` (hub and node) and `lin` (node), under `agora supervise` as their systemd units run them: SIGTERM, then a new
 // start. Ten fake agents: on desk two chats (one in the middle of a turn), three mesh peers and a terminal that prints ten lines a
-// second; on lin a chat, a peer and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
+// second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
 // on the old version beside the new hub; then lin. After each step: the same agent processes, conversations, terminals (their first
-// line too), messages both ways, a mesh wait held over the restart, `agora status`, `agora doctor`, `agora agent list`.
+// line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
+// `agora doctor`, `agora agent list`.
 //
 // What it does not show: Windows; systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
@@ -401,10 +402,14 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       await look('before'); await top('before'); await messages('before'); was = agents(); check('all ten agent processes', was.split(',').length === 10, was);
 
       console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
+      // The message for `q` and `lq` waits unread behind the notice of a role, which up to 0.3.99 hid it, and itself, from the next start.
+      for (const [k, m] of [['q', desk], ['lq', lin]]) { const r = await desk.agora('team', 'role', `id:${PROJECT}`, `${m.id}/${a[k]}`, 'developer', '--hub-dir', `${W}/desk/hub`); check(`${m.id}'s ${k} gets a role`, r.code === 0, r.out); }
+      await sleep(4000);
       const unread = { busy: a.busy }; // the one whose held turn ends meanwhile
       for (const [k, m, f, to] of [['q', desk, 'p1', a.q], ['lq', lin, 'p1', `lin/${a.lq}`]]) { const c = client(desk, a[f]); console.log(`NOTE  left unread for ${m.id}'s ${k}: ${await c.call('send_message', { to, body: `unread-${k}.` })}`); c.end(); }
       { const c = client(desk, a.p1); console.log(`NOTE  a card: ${await c.call('task_create', { title: 'rehearsal-card' })}`); console.log(`NOTE  a lease: ${await c.call('lease_acquire', { paths: ['src/held.txt'], ttl_s: 3600 })}`); c.end(); }
       await sleep(3000); const kept = await rowsOf(), book = files();
+      for (const [k, m] of [['q', desk], ['lq', lin]]) { const f = Object.values(book[m.id].inboxes).find((x) => x.includes(`unread-${k}.`)) ?? '', i = f.indexOf('"kind":"team"'); check(`before the update ${m.id} keeps ${k}'s message behind the role notice`, i > 0 && i < f.indexOf(`unread-${k}.`), f.slice(0, 600)); }
       const first = await hold(desk, 'p0'); await update(desk); gaps.length = 0; off.length = 0; shut = 0;
       const at = Date.now(); await desk.restart('hub'); check(`mixed: desk's hub runs ${NEW}`, await desk.runs('hub', NEW, at)); await until(listening, 120);
       await until(() => !shut && off.length, 40); await sleep(3000);
@@ -467,7 +472,10 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     // The nodes' own files: the ledger of agents by its agents, and the conversations, which only grow.
     const files = () => Object.fromEntries([desk, lin].map((m) => { const d = `${m.home}/data`; return [m.id, { ledger: read(`${d}/sessions/ledger.json`), talks: Object.fromEntries(fs.readdirSync(`${d}/transcripts`).map((f) => [f, read(`${d}/transcripts/${f}`)])), inboxes: Object.fromEntries(fs.readdirSync(`${d}/inboxes`).filter((f) => !f.includes('.')).map((f) => [f, read(`${d}/inboxes/${f}`)])) }]; }));
     const more = async (unread, kept, book) => { const busyId = unread.busy;
-      const grown = (name) => { const now = files(); for (const m of ['desk', 'lin']) { const b = book[m], n = now[m];
+      // Known (fixed after 0.3.99): that version's start reads an inbox up to a role or task notice only, and writes it anew without the rest.
+      const hides = (version) => !newer(version, '0.3.99');
+      const grown = (name, version) => { const now = files(); for (const m of ['desk', 'lin']) { const n = now[m], b = { ...book[m] };
+        if (hides(version)) b.inboxes = Object.fromEntries(Object.entries(b.inboxes).filter(([, x]) => !/unread-l?q\./.test(x)));
         for (const k of ['talks', 'inboxes']) check(`${name}: ${m}'s ${Object.keys(b[k]).length} ${k} begin as before`, Object.entries(b[k]).every(([f, x]) => (n[k][f] ?? '').startsWith(x)), JSON.stringify(Object.entries(b[k]).filter(([f, x]) => !(n[k][f] ?? '').startsWith(x)).map(([f, x]) => [f, x.slice(0, 200), (n[k][f] ?? '').slice(0, 200)])));
         const rows = (s) => { const d = JSON.parse(s); const l = Array.isArray(d) ? d : Object.values(d).find((v) => Array.isArray(v)) ?? d; return Array.isArray(l) ? l : Object.values(l); };
         const then = rows(b.ledger), late = rows(n.ledger), changed = {}; let gone = 0;
@@ -480,10 +488,13 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
         same('every event recorded before the update is there unchanged', Object.keys(kept).filter((k) => /:events$/.test(k)), 50 + events);
         same('the settings are as before', Object.keys(kept).filter((k) => /:(user_)?settings$/.test(k)), 1);
       };
-      const post = async (name) => {
-        for (const [k, m] of [['q', desk], ['lq', lin]]) { const c = client(m, a[k], `${m.home}/prog/agora`); const i = await c.call('inbox', {}); check(`${name}: the message left unread for ${m.id}'s ${k} is in its inbox`, i.includes(`unread-${k}.`), i); c.end(); }
+      const post = async (name, version) => {
+        for (const [k, m] of [['q', desk], ['lq', lin]]) { const c = client(m, a[k], `${m.home}/prog/agora`); const i = await c.call('inbox', {}); const role = i.indexOf('"team"'), at = i.indexOf(`unread-${k}.`);
+          if (hides(version)) console.log(`KNOWN ${name}: ${version} loses an unread message behind a role notice at its start; ${m.id}'s ${k}: ${at < 0 ? 'lost, as known' : 'there'}`);
+          else check(`${name}: the message left unread for ${m.id}'s ${k} is in its inbox, behind the role notice`, role >= 0 && role < at, i);
+          c.end(); }
         const c = client(desk, a.p1, `${desk.home}/prog/agora`); const l = await c.call('task_list', {}); check(`${name}: the card is on the board`, l.includes('rehearsal-card'), l); const w = await c.call('workspace_status', {}); check(`${name}: the lease is held`, w.includes('src/held.txt'), w); c.end(); };
-      await post('after the update'); await compare('after the update'); grown('after the update');
+      await post('after the update', NEW); await compare('after the update'); grown('after the update', NEW);
       // As a person without a login service does it: `agora down`, then `agora`.
       console.log('\n######## desk: agora down, then agora'); const procs = agents();
       const byHand = async (m, name, version) => { const at = Date.now(); const d = await m.typed('down'); check(`${name}: ${m.id}'s agora down exits 0`, d.code === 0, d.out); check(`${name}: ${m.id}'s agents live while its services are down`, agents() === procs, `${procs} / ${agents()}`);
@@ -493,7 +504,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       console.log(`\n######## back to ${OLD}`);
       for (const m of [lin, desk]) { const u = await m.typed('update', '--version', OLD); check(`back: ${m.id}: agora update --version ${OLD} is taken`, u.code === 0 && sha256(`${m.home}/prog/agora`) === sha256(OLD_PROGRAM), u.out); await byHand(m, `back`, OLD); }
       check('back: the same agent processes', agents() === procs, `${procs} / ${agents()}`);
-      await messages('back'); await look('back'); await post('back'); await compare('back'); grown('back');
+      await messages('back'); await look('back'); await post('back', OLD); await compare('back'); grown('back', OLD);
       { const n = await desk.start('peer'); check('back: the old version starts a new agent', !!n); await sleep(1500); const c = client(desk, a.p1, `${desk.home}/prog/agora`), d = client(desk, n, `${desk.home}/prog/agora`); await c.call('send_message', { to: n, body: 'mail-old.' }); check('back: and it gets a message', !!await until(async () => (await d.call('inbox', {})).includes('mail-old.'), 15, 400)); c.end(); d.end(); }
       await desk.typed('status'); await desk.typed('doctor'); await lin.typed('status');
       console.log(`NOTE  the agents after going back:\n${(await desk.agora('agent', 'list')).out}\n${(await lin.agora('agent', 'list')).out}`);
