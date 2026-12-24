@@ -126,6 +126,10 @@ const PARAMS: &[Param] = &[
         cap: Cap::Named,
         ..one("key-open-url", &["open-url.open"])
     },
+    Param {
+        cap: Cap::Named,
+        ..one("key-read-files", &["panes.read-files"])
+    },
 ];
 
 /// The command list's name of each command it lists. A name without a key of its own in the text gets the person's key when the file
@@ -148,6 +152,7 @@ const NAMES: &[(&str, &str)] = &[
     ("machines.pair", key!("tui-app-cmd-pair")),
     ("theme.choose", key!("tui-app-cmd-theme")),
     ("agent.last-reply", key!("tui-app-cmd-last-reply")),
+    ("panes.read-files", key!("tui-app-cmd-read-files")),
     ("open-url.open", key!("tui-app-cmd-open-offered")),
     ("window.mouse", key!("tui-app-cmd-mouse")),
     ("window.details", key!("tui-app-cmd-inspector")),
@@ -346,6 +351,7 @@ mod tests {
             ("tui-app-cmd-next", "Go to the next agent that needs you"),
             ("tui-app-cmd-again", "Start the selected agent again (U)"),
             ("tui-app-cmd-last-reply", "Copy last reply… (Shift+R)"),
+            ("tui-app-cmd-read-files", "Refresh the changes and files shown (Shift+F)"),
             ("tui-layout-cmd-close-pane", "Close pane (w)"),
             ("tui-layout-cmd-split-right", "Split right"),
             ("tui-layout-cmd-3x2", "Layout: six, 3 × 2 (6)"),

@@ -38,6 +38,10 @@ pub(super) fn command(
             };
             answer_command(say, session, rx, c, area, &Target::Selected, reply)
         }
+        READ_FILES => {
+            read_files_again(c);
+            false
+        }
         // ADR-0061: ask the person's other devices to approve this terminal (a), or approve one that waits (v).
         'a' => {
             c.notice = ask_approval(say, session);

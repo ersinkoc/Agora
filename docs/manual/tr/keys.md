@@ -120,6 +120,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | b, e, d, a, v, g, p, t |
 | `agent.last-reply` | Shift+R |
 | `open-url.open` | Shift+O |
+| `panes.read-files` | Shift+F |
 
 ## Örnek
 

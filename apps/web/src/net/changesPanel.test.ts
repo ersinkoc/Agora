@@ -84,3 +84,35 @@ it('shows a folder\'s held work from the snapshot, before its machine says it ag
     ] });
   expect(tiles(v).map((a) => a.heldTooLong)).toEqual([{ files: 3, commits: 0, filesSinceMs: 9000 }]);
 });
+
+// t-14323: a second edit of a file that counts as changed already moves its lines, not the number of files; the panels read again then.
+it("tells an agent's changes apart when only their lines or the last commit move", () => {
+  const v = emptyView();
+  let pos = 0;
+  const ev = (body: string, value: object) => applyEvent(v, ++pos, { producerId: 'n', body, [body]: value } as Parameters<typeof applyEvent>[2]);
+  const mark = (i: number) => tiles(v)[i]?.changesMark;
+  const folder = { workspaceId: 'directory:/p', nodeId: 'n', projectId: 'id:p', path: '/p', gitRoot: '/p', branch: 'main', filesChanged: 0 };
+  ev('nodeOnline', { nodeId: 'n', hostname: 'h' });
+  ev('workspaceRegistered', folder);
+  ev('agentWorkspaceBound', { agentId: 'agent-1', workspaceId: folder.workspaceId });
+  ev('agentStarted', { agentId: 'agent-1', nodeId: 'n', projectId: 'id:p', kind: 'shell' });
+  ev('checkoutDiscovered', { checkoutId: 'c', nodeId: 'n', projectId: 'id:p', path: '/q' });
+  ev('worktreeCreated', { worktreeId: 't', checkoutId: 'c', path: '/q', branch: 'x' });
+  ev('agentStarted', { agentId: 'agent-2', nodeId: 'n', projectId: 'id:p', kind: 'shell', worktreeId: 't' });
+  const counts = [{ insertions: 1, deletions: 0, headCommit: 'a' }, { insertions: 2, deletions: 0, headCommit: 'a' }, { insertions: 2, deletions: 1, headCommit: 'a' }, { insertions: 2, deletions: 1, headCommit: 'b' }];
+  const seen = counts.map((c) => {
+    ev('workspaceStatusChanged', { workspaceId: folder.workspaceId, filesChanged: 1, ...c });
+    ev('gitStatusChanged', { worktreeId: 't', filesChanged: 1, ...c });
+    return [mark(0), mark(1)];
+  });
+  for (const i of [0, 1]) expect(new Set(seen.map((s) => s[i])).size).toBe(4);
+  // A second agent registers the folder again: nothing moved.
+  ev('workspaceRegistered', folder);
+  expect(mark(0)).toBe(seen[3]?.[0]);
+  // A fresh snapshot (the link was lost) can hold changes no event said: it moves the mark, one at the same position does not.
+  const after = (at: number) => tiles(fromSnapshot({ pos: at, nodes: [{ nodeId: 'n', online: true }], agents: [{ agentId: 'n/agent-1', nodeId: 'n', running: true }],
+    workspaces: [{ ...folder, workspaceId: 'n/w', filesChanged: 1 }], agentWorkspaces: [{ agentId: 'n/agent-1', workspaceId: 'n/w' }] }))[0]?.changesMark;
+  expect(after(7)).toBeDefined();
+  expect(after(7)).toBe(after(7));
+  expect(after(8)).not.toBe(after(7));
+});

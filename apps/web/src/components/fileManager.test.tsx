@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { FileItem, WorkspaceFiles } from '../net/files';
@@ -424,4 +424,67 @@ describe('words', () => {
     expect(t('fm-count', { count: 2 })).toBe('2 öğe');
     expect(t('fm-write-why')).not.toBe('Changing files needs your OK on the machine, and this window cannot ask for it yet.');
   });
+});
+
+// t-14323: the list and the preview were read once and stayed so while an agent worked.
+it('reads the folders in sight and the open preview again when the agent has written, and keeps the place', async () => {
+  const disk: Record<string, string> = { 'a.txt': 'one\n', 'src/old.rs': 'x\n', 'docs/d.md': 'd\n' };
+  let down = false;
+  const listed: string[] = [];
+  const f: WorkspaceFiles = {
+    list: async (dir) => {
+      listed.push(dir);
+      if (down) throw new Error('not reached');
+      const at = dir ? `${dir}/` : '';
+      const inside = Object.keys(disk).filter((p) => p.startsWith(at)).map((p) => p.slice(at.length));
+      return [...new Set(inside.map((p) => p.split('/')[0]!))].map((name) => ({ name, isDir: !inside.includes(name), size: disk[at + name]?.length ?? 0 }));
+    },
+    read: async (p) => { if (down) throw new Error('not reached'); if (disk[p] === undefined) throw Object.assign(new Error('x'), { code: 'files.not_found' }); return new TextEncoder().encode(disk[p]); },
+  };
+  // Each draw is a while after the last: a view reads again by itself at most every few seconds (`useReadAgain`).
+  let clock = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const draw = async (changed: number, since: number, mark?: string) => { clock += 60_000; act(() => root.render(<FileManager files={f} rootName="app" changed={changed} mark={mark} since={since} />)); await flush(); };
+  const shown = () => host.querySelector('section')?.textContent ?? '';
+  await draw(0, 1);
+  // docs was open once and is out of sight now; the root is shown, and a.txt is open.
+  click(row('docs')); await flush();
+  click(host.querySelector('nav button')!); await flush();
+  click(host.querySelector('[role=treeitem][data-path="docs"] button')!); await flush();
+  click(row('a.txt')); await flush();
+  expect(shown()).toContain('one');
+  const scroller = host.querySelector('[role=grid] > div:last-child')!;
+  disk['a.txt'] = 'one\ntwo\n'; disk['b.txt'] = 'new\n'; disk['docs/e.md'] = 'e\n';
+  listed.length = 0;
+  await draw(0, 1);
+  expect(listed).toEqual([]);
+  await draw(2, 1);
+  expect(listed).toEqual(['']);
+  expect(names()).toEqual(['docs', 'src', 'a.txt', 'b.txt']);
+  expect(shown()).toContain('two');
+  expect(shown()).toContain('8 B');
+  expect(row('a.txt').getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('[role=grid] > div:last-child')).toBe(scroller);
+  // The same count, the agent's state: an edit to a file that counts as changed already.
+  disk['a.txt'] = 'three\n';
+  await draw(2, 2);
+  expect(shown()).toContain('three');
+  // Within one turn: the lines counted move, the number of files does not.
+  disk['a.txt'] = 'four\n';
+  await draw(2, 2, '2/0/a');
+  expect(shown()).toContain('four');
+  // The machine does not answer: what is shown stays. The file is gone: the preview says so.
+  down = true;
+  await draw(3, 3);
+  expect(shown()).toContain('four');
+  expect(names()).toHaveLength(4);
+  down = false;
+  delete disk['a.txt'];
+  await draw(4, 4);
+  expect(names()).toEqual(['docs', 'src', 'b.txt']);
+  expect(shown()).toContain(t('files-gone'));
+  // The folder that was out of sight is read anew when it is opened.
+  click(row('docs')); await flush();
+  expect(names()).toEqual(['d.md', 'e.md']);
+  vi.restoreAllMocks();
 });

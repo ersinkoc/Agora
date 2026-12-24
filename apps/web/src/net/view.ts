@@ -222,10 +222,16 @@ const confinementFields = (now: string | null | undefined, next: string | null |
   return { ...(c ? { confinement: c } : {}), ...(c && r ? { confinementOnRestart: r } : {}) };
 };
 
-export interface WorkspaceV { nodeId: string; projectId: string; path: string; gitRoot: string; branch: string; managed: boolean; filesChanged: number;
+/** What a machine counts in a folder besides the number of files: it moves when a file that counts as changed already is edited again. */
+const changesMark = (c: { insertions?: number | null; deletions?: number | null; headCommit?: string | null }): string =>
+  `${c.insertions ?? 0}/${c.deletions ?? 0}/${c.headCommit ?? ''}`;
+/** After a snapshot (a link that was lost, a gap): what moved meanwhile was not heard, so every folder counts as moved. */
+const changesMarkAt = (pos: number): string => `@${pos}`;
+
+export interface WorkspaceV { nodeId: string; projectId: string; path: string; gitRoot: string; branch: string; managed: boolean; filesChanged: number; changesMark?: string;
   // ADR-0173 (t-5974 step 3): what the shared folder holds too long, from its node's latest `WorkspaceHeldChanged` this window saw.
   held?: { files: number; commits: number; filesSinceMs?: number; commitsSinceMs?: number } }
-export interface WorktreeV { checkoutId: string; path: string; branch: string; filesChanged: number }
+export interface WorktreeV { checkoutId: string; path: string; branch: string; filesChanged: number; changesMark?: string }
 export interface AgentV {
   // ADR-0192 matches the project of the run, including before its workspace arrives.
   launchProjectId?: string;
@@ -628,7 +634,7 @@ export function emptyView(): View {
 export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   const v = emptyView();
   v.pos = num(s.pos);
-  for (const w of s.workspaces ?? []) v.workspaces.set(w.workspaceId ?? '', { nodeId: w.nodeId ?? '', projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged ?? 0 });
+  for (const w of s.workspaces ?? []) v.workspaces.set(w.workspaceId ?? '', { nodeId: w.nodeId ?? '', projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged ?? 0, changesMark: changesMarkAt(v.pos) });
   for (const a of s.agentWorkspaces ?? []) v.agentWorkspaces.set(a.agentId ?? '', a.workspaceId ?? '');
   // ADR-0176: each folder that still holds work, as the hub keeps its last event (ids already hub-wide, as `workspaces`).
   for (const h of s.workspaceHeld ?? []) {
@@ -665,7 +671,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   }
   for (const w of s.worktrees ?? []) {
     v.worktrees.set(w.worktreeId ?? '', {
-      checkoutId: w.checkoutId ?? '', path: w.path ?? '', branch: w.branch ?? '', filesChanged: w.filesChanged ?? 0,
+      checkoutId: w.checkoutId ?? '', path: w.path ?? '', branch: w.branch ?? '', filesChanged: w.filesChanged ?? 0, changesMark: changesMarkAt(v.pos),
     });
   }
   for (const a of s.agents ?? []) {
@@ -927,9 +933,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
   switch (ev.body) {
     // A folder is registered again for each agent started in it, with no count (#1017): the machine's Git watcher counts it and says
     // it again only when it changes, so a count already known for the folder stays.
-    case 'workspaceRegistered': { const w = e.workspaceRegistered; const known = v.workspaces.get(q(w.workspaceId)); v.workspaces.set(q(w.workspaceId), { nodeId: producer, projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged || known?.filesChanged || 0 }); break; }
+    case 'workspaceRegistered': { const w = e.workspaceRegistered; const known = v.workspaces.get(q(w.workspaceId)); v.workspaces.set(q(w.workspaceId), { nodeId: producer, projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged || known?.filesChanged || 0, ...(known?.changesMark !== undefined ? { changesMark: known.changesMark } : {}) }); break; }
     case 'agentWorkspaceBound': v.agentWorkspaces.set(q(e.agentWorkspaceBound.agentId), q(e.agentWorkspaceBound.workspaceId)); break;
-    case 'workspaceStatusChanged': { const w = v.workspaces.get(q(e.workspaceStatusChanged.workspaceId)); if (w) w.filesChanged = e.workspaceStatusChanged.filesChanged ?? 0; break; }
+    case 'workspaceStatusChanged': { const w = v.workspaces.get(q(e.workspaceStatusChanged.workspaceId)); if (w) { w.filesChanged = e.workspaceStatusChanged.filesChanged ?? 0; w.changesMark = changesMark(e.workspaceStatusChanged); } break; }
     // ADR-0173 (t-5974 step 3): all zero says the folder holds nothing any more; each clock says since when.
     case 'workspaceHeldChanged': {
       const h = e.workspaceHeldChanged; const w = v.workspaces.get(q(h.workspaceId));
@@ -1156,7 +1162,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       break;
     case 'gitStatusChanged': {
       const w = v.worktrees.get(q(e.gitStatusChanged.worktreeId));
-      if (w) w.filesChanged = e.gitStatusChanged.filesChanged ?? 0;
+      if (w) { w.filesChanged = e.gitStatusChanged.filesChanged ?? 0; w.changesMark = changesMark(e.gitStatusChanged); }
       break;
     }
     case 'agentStarted': {
@@ -1791,6 +1797,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(node?.online && node.capabilities?.includes('chat.history.earlier.v1') ? { chatEarlierHistory: true } : {}),
       branch: branch ? visible(branch) : undefined,
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,
+      changesMark: selected ? selected.changesMark : wt?.changesMark,
       ...(selected?.held ? { heldTooLong: { ...selected.held } } : {}),
       closed: !a.running,
       ...(a.running && a.runId ? { runId: a.runId } : {}),

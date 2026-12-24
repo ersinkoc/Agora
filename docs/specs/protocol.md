@@ -538,7 +538,7 @@ Initial event families:
 | terminal | `TerminalOpened`, `TerminalTitleChanged`, `TerminalClosed` |
 | approval | `ApprovalRequested`, `ApprovalResolved`, `AgentStartRefused` (ADR-0057) |
 | mesh | `MessagePosted`, `TaskChanged`, `LeaseGranted`, `LeaseReleased`, `HandoffCreated` |
-| files | `FilesChanged` (batched paths, from watch) |
+| files | `FilesChanged` (batched paths; no node sends it: clients read files again when `GitStatusChanged`, `WorkspaceStatusChanged` or `AgentStateChanged` arrives) |
 
 ## 4. Commands (client → hub → node)
 

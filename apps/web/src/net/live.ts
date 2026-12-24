@@ -2,6 +2,7 @@
 // by itself with the position it has. A browser cannot set headers on a WebSocket, so the token travels as a
 // subprotocol (`agora.v1`, `agora.bearer.<token>`).
 
+import protobuf from 'protobufjs/minimal.js';
 import { agora } from '../gen/agora.js';
 import { chatLine, type ChatLine, type ChatSource } from './chat';
 const CHAT_KIND = { SNAPSHOT: 10, ENTRY: 11 } as const;
@@ -91,6 +92,14 @@ export class CommandError extends Error {
   constructor(readonly code: string, readonly params: Record<string, string> = {}, readonly unanswered = false) {
     super(code);
   }
+}
+
+// The request a broken answer belongs to: its id is the first field, so it is often whole when what follows is not.
+function answeredId(payload: Uint8Array): string | undefined {
+  try {
+    const r = protobuf.Reader.create(payload);
+    return r.uint32() === ((1 << 3) | 2) ? r.string() : undefined;
+  } catch { return undefined; }
 }
 
 function paramsOf(p: { [k: string]: agora.v1.IParamValue } | null | undefined): Record<string, string> {
@@ -515,7 +524,16 @@ export function connectLive(o: LiveOptions): Live {
             p?.reject(new CommandError(r.err.code ?? 'error', params, r.err.code === 'node.offline' && params.relayed === 'true'));
           }
           else p?.resolve(r.ok ?? agora.v1.CommandOk.create());
-        } catch { /* a garbled answer: the request stays pending until the connection ends */ }
+        } catch {
+          // An answer that cannot be read: the machine may have done it, nobody can say, as when no answer comes in time. One whose id is
+          // broken too stays pending until the connection ends.
+          const id = answeredId(f.payload);
+          const p = id === undefined ? undefined : pending.get(id);
+          if (p) {
+            pending.delete(id as string);
+            p.reject(new CommandError('node.timeout', p.node ? { node_id: p.node } : {}, true));
+          }
+        }
         return;
       }
       if (f.streamId >= 3 && chats.has(f.streamId)) {

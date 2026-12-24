@@ -307,7 +307,10 @@ describe('files an agent writes while they are open (F518756)', () => {
       read: async (path: string) => { if (error) throw error; return new TextEncoder().encode(disk[path]); },
     };
     const load = async () => ({ diff: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n+new\n one\n' });
-    const draw = (changed: number, since: number) => act(async () => { root.render(<FilesView files={files} load={load} changed={changed} since={since} />); });
+    // Each draw is a while after the last: a view reads again by itself at most every few seconds (`useReadAgain`).
+    let clock = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const draw = (changed: number, since: number, mark?: string) => act(async () => { clock += 60_000; root.render(<FilesView files={files} load={load} changed={changed} mark={mark} since={since} />); });
     await draw(1, 1);
     await click(host.querySelector('[data-path="b.txt"]'));
     await click(host.querySelector('[data-path="a.txt"]'));
@@ -320,6 +323,10 @@ describe('files an agent writes while they are open (F518756)', () => {
     disk['a.txt'] = 'newer\none\n';
     await draw(2, 2);
     expect(text()).toContain('newer');
+    // Within one turn: the lines counted move, the number of files does not (t-14323).
+    disk['a.txt'] = 'newest\none\n';
+    await draw(2, 2, '2/0/a');
+    expect(text()).toContain('newest');
     disk['b.txt'] = 'other now\n';
     await click(tab('b.txt'));
     expect(text()).toContain('other now');
@@ -329,6 +336,7 @@ describe('files an agent writes while they are open (F518756)', () => {
     error = Object.assign(new Error('x'), { code: 'files.not_found' });
     await draw(4, 4);
     expect(host.textContent).toContain(t('files-gone'));
+    vi.restoreAllMocks();
   });
 });
 

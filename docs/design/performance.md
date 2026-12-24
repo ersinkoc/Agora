@@ -2328,9 +2328,6 @@ read later, never all at once. Nothing of this touches the PTY read, the VT pars
   for that batch before processing later frames. A larger event runs alone. Control frames, sequence gaps and acknowledgement
   boundaries preserve stream order.
 - Event fanout uses subscription indexes (by project, node, agent) instead of filtering every event per client.
-- The file watcher stops checked-handle enumeration after recording 50,000 non-directory entries. It does not first
-  collect a whole directory into memory. This is a recorded-entry budget; traversed directories are not counted.
-  Full directory requests still collect their requested level. [Watcher measurements](../reviews/0343-bounded-directory-visits.md).
 - HTTP requests that need a fresh proxy trust configuration share one file read on a blocking worker. Requests awaiting
   that read apply its result before checking proxy trust, and the cache is rechecked after two seconds.
 

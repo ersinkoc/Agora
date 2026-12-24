@@ -1153,6 +1153,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **An edit that leaves the counts as they are shows only at the end of the turn** (t-14323, by reading). Files, Changes and the File manager,
+  in the window and in the terminal client, read again when the changed files, their added or removed lines, the last commit or the
+  agent's state move. A line replaced twice, or a file Git ignores, moves none of them. Agora does not poll the open file for it
+  (agent-305, 2026-12-24); Refresh, or Shift+F in the terminal client, reads at once.
 - **Two more places keep what they measured before the window's font came** (t-14313, 2026-12-24; read in the code, not measured): the
   folder browser's path line is scrolled to its end once (`FolderBrowser.tsx`), and the flow set-up's "more below" mark watches its
   dialog, not the text in it (`SetupFlow.tsx`). Both need several clicks to reach, long after the font, so they were left alone.

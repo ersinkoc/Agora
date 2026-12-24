@@ -678,6 +678,33 @@ describe('commands and terminals', () => {
     await expect(bad).rejects.toMatchObject({ code: 'node.offline' });
   });
 
+  it('an answer that cannot be read ends its own request as one nobody knows the end of, and no other (t-14323)', async () => {
+    const { live, s, sentFrames } = setup();
+    const ends: Record<string, unknown> = {};
+    const ask = (name: string) => {
+      live.command('laptop', { agentList: {} }).then((v) => { ends[name] = v; }, (e: unknown) => { ends[name] = e; });
+      return v1.CommandRequest.decode(sentFrames().at(-1)?.payload as Uint8Array).requestId;
+    };
+    const raw = (payload: Uint8Array) => {
+      const b = encodeFrame({ streamId: STREAM_COMMANDS, kind: 1, payload });
+      s.onmessage?.({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
+    };
+    const first = ask('first');
+    const second = ask('second');
+    // Its id is whole; the result behind it is cut short.
+    raw(new Uint8Array([...v1.CommandResponse.encode({ requestId: first }).finish(), 0x12, 0x7f, 0x01]));
+    // Not even an id: nobody can say whose it was.
+    raw(new Uint8Array([0x0a, 0x7f, 0x01]));
+    await Promise.resolve(); await Promise.resolve();
+    expect(ends.first).toMatchObject({ code: 'node.timeout', params: { node_id: 'laptop' }, unanswered: true });
+    expect(ends.second).toBeUndefined();
+    expect(s.closed).toBe(false);
+    answer(s, second, { ok: {} });
+    await Promise.resolve(); await Promise.resolve();
+    expect(ends.second).toBeTruthy();
+    live.close();
+  });
+
   it('sends a command\'s idempotency key on the wire, and none when it has none (t-3741)', async () => {
     const { live, sentFrames } = setup();
     void live.command('', { teamChatPost: { projectId: 'p1', toAgentId: '', body: 'hi' } }, 'draft-1').catch(() => undefined);

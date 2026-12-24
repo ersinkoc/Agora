@@ -9,6 +9,7 @@ import {
   baseName, byFolder, firstVisible, readDiff, changedSpan, lineEndingOnly, countByStatus, diffCut, fileLines, gapLines, gapsOf, matchesFile, namesAll, pairedLines, parseDiff,
   sameChange, splitRows, hasLineCounts, lineTotals, type DiffFile, type DiffLine, type DiffSource, type DiffStatus, type Gap,
 } from '../net/diff';
+import { diffBytes, useReadAgain } from '../net/readAgain';
 import { Rounds } from '../net/rounds';
 import { Icon } from './Icon';
 import { pathMenu } from './pathMenu';
@@ -47,13 +48,15 @@ export function Counts({ added, removed }: { added: number; removed: number }) {
   </span>;
 }
 
-export function ChangesView({ load, read, changed, since }: {
+export function ChangesView({ load, read, changed, mark, since }: {
   /** The workspace's diff against HEAD; with a path, the diff of that one file. */
   load: (path?: string) => Promise<DiffSource>;
   /** The file as it is now, to show unchanged lines the diff leaves out. */
   read?: (path: string) => Promise<Uint8Array>;
   /** How many files the node counts as changed: says how many a diff cut at 512 KiB leaves out. */
   changed?: number;
+  /** Moves when lines of the folder's changes or its last commit do, also while the number of files stays (`changesMark`). */
+  mark?: string;
   /** When the agent's state last changed (it ended its turn, say; 0 while its machine is away): the changes may be others then, with the
    *  same count. */
   since?: number;
@@ -81,6 +84,7 @@ export function ChangesView({ load, read, changed, since }: {
   const body = useRef<HTMLDivElement>(null);
   // The refresh a read belongs to: a read that completes after a refresh (with success or failure) is dropped.
   const [rounds] = useState(() => new Rounds());
+  const { turn, reading: telling } = useReadAgain(changed, mark, since);
 
   useEffect(() => {
     setFilter('all');
@@ -95,7 +99,7 @@ export function ChangesView({ load, read, changed, since }: {
     setDiff('loading');
     setNewer(false);
     shownSource.current = undefined;
-    load().then(
+    telling(load(), diffBytes).then(
       (text) => {
         if (!live) return;
         const files = readDiff(text);
@@ -110,25 +114,27 @@ export function ChangesView({ load, read, changed, since }: {
     setTexts(new Map());
     setSingle(new Map());
     return () => { live = false; rounds.next(); };
-  }, [load, round, rounds]);
+  }, [load, round, rounds, telling]);
   const failed = useRef(false);
   failed.current = diff === 'failed';
-  const told = useRef([changed, since]);
+  const newerNow = useRef(newer);
+  newerNow.current = newer;
+  const told = useRef(turn);
   useEffect(() => {
-    if (told.current[0] === changed && told.current[1] === since) return;
-    told.current = [changed, since];
+    if (told.current === turn) return;
+    told.current = turn;
     const before = shownSource.current;
     if (failed.current) { setRound((r) => r + 1); return; } // its machine was away, say: back now
-    if (before === undefined) return; // being read now
+    if (before === undefined || newerNow.current) return; // being read now, or the line says so already until the person reads again
     let live = true;
-    load().then((now) => {
+    telling(load(), diffBytes).then((now) => {
       if (!live || shownSource.current !== before) return;
       if (sourceKey(now) === before.key) setNewer(false);
       else if (before.files === 0) setRound((r) => r + 1); // "No changes" has nothing to keep
       else setNewer(true);
     }, () => {});
     return () => { live = false; };
-  }, [changed, since, load]);
+  }, [turn, load, telling]);
 
   const setLayout = (l: Layout) => { setLayoutState(l); saveLayout(l); };
   const files = diff === 'loading' || diff === 'failed' ? [] : diff.files;

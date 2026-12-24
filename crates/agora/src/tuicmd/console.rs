@@ -81,10 +81,10 @@ pub(super) struct Console {
     pub(super) notices: Vec<agora_tui::traffic::Notice>,
     pub(super) notices_read: Option<u64>,
     pub(super) notices_refused: (bool, bool),
-    /// M8.9: what each agent a Changes panel shows changed, with the `FilesChanged` count and the time it was asked at.
-    pub(super) changes: Vec<(String, agora_tui::panels::Changes, u64, Instant)>,
-    /// M8.9: the top folder of each agent a Files or File manager panel shows, with the `FilesChanged` count and the time it was asked at.
-    pub(super) listings: Vec<(String, agora_tui::panels::Listing, u64, Instant)>,
+    /// M8.9: what each agent a Changes panel shows changed, and when it was asked ([`super::FilesAsked`]).
+    pub(super) changes: Vec<(String, agora_tui::panels::Changes, super::FilesAsked)>,
+    /// M8.9: the top folder of each agent a Files or File manager panel shows, and when it was asked.
+    pub(super) listings: Vec<(String, agora_tui::panels::Listing, super::FilesAsked)>,
     /// M8.9: the conversations followed for panes that have not the keyboard: the agent, its stream (0 once it ended), what it said, and
     /// when opening it last failed.
     pub(super) convos: Vec<Convo>,

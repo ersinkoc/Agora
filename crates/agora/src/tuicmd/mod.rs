@@ -14,7 +14,7 @@ use agora_protocol::v1::{
 };
 use agora_tui::app::{
     Action, App, Area, Ctx, Event as AppEvent, Key, Row, Screen as AppScreen, ALLOW_ALWAYS,
-    LAST_REPLY, OPEN_OFFERED, START_HELPER,
+    LAST_REPLY, OPEN_OFFERED, READ_FILES, START_HELPER,
 };
 use agora_tui::client::{
     password_required, sign_in_with, Answer, ChatEvent, ClientError, Hub, Session, SignInError,
@@ -1338,11 +1338,47 @@ fn follow_convos(session: &mut Session, c: &mut Console) -> Result<bool, ()> {
     Ok(changed)
 }
 
-/// M8.9: keeps `c.changes` to the agents the Changes panels show, and asks one machine for a diff when an agent is new there or files
-/// changed since its last answer (at most every 5 s each). Answers whether something to draw changed, and whether it asked a machine.
+/// When a panel that shows an agent's files last asked its machine, and the agent's `Session::changes_mark` then. `None`: ask now (the
+/// person's refresh key).
+#[derive(Clone, Copy, Debug)]
+struct FilesAsked(Option<(u64, Instant)>);
+
+impl FilesAsked {
+    /// A machine is asked by itself at most this often for one agent.
+    const AGAIN: Duration = Duration::from_secs(5);
+
+    fn now(mark: u64) -> Self {
+        Self(Some((mark, Instant::now())))
+    }
+
+    fn due(self, mark: u64) -> bool {
+        self.0
+            .is_none_or(|(then, at)| then != mark && at.elapsed() >= Self::AGAIN)
+    }
+}
+
+/// A new session counts its marks from the start, so an answer kept from the one before could pass for a new one: every panel on screen
+/// asks afresh.
+fn forget_files(c: &mut Console) {
+    c.changes.clear();
+    c.listings.clear();
+}
+
+/// The person's refresh key: each panel on screen that shows files asks once more, keeping what it shows until the answer.
+fn read_files_again(c: &mut Console) {
+    for (.., asked) in &mut c.changes {
+        asked.0 = None;
+    }
+    for (.., asked) in &mut c.listings {
+        asked.0 = None;
+    }
+}
+
+/// M8.9: keeps `c.changes` to the agents the Changes panels show, and asks one machine for a diff when an agent is new there or its
+/// files may have changed since its last answer (`Session::changes_mark`; at most every 5 s each). Answers whether something to draw
+/// changed, and whether it asked a machine.
 fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
     use agora_tui::panels::Changes;
-    const AGAIN: Duration = Duration::from_secs(5);
     let shown = c.app.agents_in(agora_tui::layout::view::Draws::Changes);
     let before = c.changes.len();
     c.changes.retain(|(a, ..)| shown.contains(a));
@@ -1350,16 +1386,17 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
     let Some(s) = c.snapshot.as_ref() else {
         return (changed, false);
     };
-    let hint = session.files_changed();
     let due = shown.iter().find(|a| {
         c.changes
             .iter()
             .find(|(id, ..)| id == *a)
-            .is_none_or(|(_, _, at_hint, at)| *at_hint != hint && at.elapsed() >= AGAIN)
+            .is_none_or(|(_, _, asked)| asked.due(session.changes_mark(s, a)))
     });
     let Some(agent) = due.cloned() else {
         return (changed, false);
     };
+    // Taken before the answer: what moves while the machine reads asks once more.
+    let mark = session.changes_mark(s, &agent);
     let got = match agora_tui::client::place_of(s, &agent) {
         Some((node, target)) => match session.diff(&node, &target) {
             Ok(d) => Changes::Files(agora_tui::review::summary_of(&d)),
@@ -1368,7 +1405,7 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
         None => Changes::Nowhere,
     };
     c.changes.retain(|(a, ..)| *a != agent);
-    c.changes.push((agent, got, hint, Instant::now()));
+    c.changes.push((agent, got, FilesAsked::now(mark)));
     (true, true)
 }
 
@@ -1378,7 +1415,6 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
 fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
     use agora_tui::layout::view::Draws;
     use agora_tui::panels::Listing;
-    const AGAIN: Duration = Duration::from_secs(5);
     let mut shown = c.app.agents_in(Draws::Files);
     shown.extend(c.app.agents_in(Draws::Manager));
     shown.sort();
@@ -1389,16 +1425,17 @@ fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
     let Some(s) = c.snapshot.as_ref() else {
         return changed;
     };
-    let hint = session.files_changed();
     let due = shown.iter().find(|a| {
         c.listings
             .iter()
             .find(|(id, ..)| id == *a)
-            .is_none_or(|(_, _, at_hint, at)| *at_hint != hint && at.elapsed() >= AGAIN)
+            .is_none_or(|(_, _, asked)| asked.due(session.changes_mark(s, a)))
     });
     let Some(agent) = due.cloned() else {
         return changed;
     };
+    // Taken before the answer: what moves while the machine reads asks once more.
+    let mark = session.changes_mark(s, &agent);
     let got = match agora_tui::client::place_of(s, &agent) {
         Some((node, place)) => match session.files_list(&node, &place, "") {
             Ok(entries) => {
@@ -1419,7 +1456,7 @@ fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
         None => Listing::Nowhere,
     };
     c.listings.retain(|(a, ..)| *a != agent);
-    c.listings.push((agent, got, hint, Instant::now()));
+    c.listings.push((agent, got, FilesAsked::now(mark)));
     true
 }
 

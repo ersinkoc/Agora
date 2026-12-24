@@ -65,8 +65,7 @@ pub(super) fn console(
     c.notices.clear();
     c.notices_read = None;
     c.notices_refused = (false, false);
-    c.changes.clear();
-    c.listings.clear();
+    forget_files(c);
     c.convos.clear();
     let mut pair_seen = c.pair.shown().len();
     loop {
@@ -142,7 +141,7 @@ pub(super) fn console(
             redraw = true;
         }
         // M8.9: the Changes panels' diffs, one machine asked per turn of the loop (input outranks output): an agent new on screen, or one
-        // whose machine said files changed, at most every 5 s.
+        // whose files may have changed (`Session::changes_mark`), at most every 5 s.
         // The Files and File manager panels' folders likewise, in a turn that asked no diff for a Changes panel.
         let (changed, asked) = refresh_changes(session, c);
         redraw |= changed;

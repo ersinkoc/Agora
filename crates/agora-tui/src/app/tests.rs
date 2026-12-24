@@ -1976,6 +1976,32 @@ mod app_tests {
         );
     }
 
+    /// t-14323: Shift+F asks for the changes and files shown again from the list, for a viewer too; typed in an agent's tab it is the
+    /// agent's, and nothing is asked.
+    #[test]
+    fn shift_f_reads_the_files_from_the_list_and_is_typed_in_a_tab() {
+        let rows = rows();
+        let mut app = App::default();
+        assert_eq!(
+            key(&mut app, &rows, Key::Char('F')),
+            vec![Action::Command(READ_FILES)]
+        );
+        assert!(!crate::role::changes(READ_FILES));
+        // A plain letter reaches its command without the table, so the default key is checked in it: the menu and the key page show it.
+        let commands = crate::keys::commands::commands();
+        let def = commands
+            .iter()
+            .find(|c| c.id == "panes.read-files")
+            .unwrap();
+        assert_eq!(def.keys, ["shift+f"]);
+        key(&mut app, &rows, Key::Enter);
+        assert_eq!(app.focus, Focus::Terminal);
+        assert_eq!(
+            key(&mut app, &rows, Key::Char('F')),
+            vec![Action::Input(b"F".to_vec())]
+        );
+    }
+
     /// ADR-0101: the always command's letter folds into no other: not Ask (`a`), not any other command.
     #[test]
     fn the_always_key_folds_into_no_other_command() {

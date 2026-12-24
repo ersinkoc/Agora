@@ -1,15 +1,12 @@
-//! Files of one worktree: lazy listing, bounded reads, lease-checked writes, and change watching.
+//! Files of one worktree: lazy listing, bounded reads and lease-checked writes.
 //!
 //! Every path from a client is relative to the worktree root and is checked twice: lexically (no absolute
 //! paths, no `..`) and after resolving symlinks (the real location must stay inside the root). Writes go
-//! through the project's [`LeaseTable`]. Watching polls modification times, which needs no extra dependency
-//! and behaves the same on every OS; a native watcher can replace it behind the same API.
+//! through the project's [`LeaseTable`].
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
 
 use agora_core::secrets::is_secret_path;
 use agora_core::{AgentId, LeaseTable};
@@ -115,6 +112,9 @@ pub enum Untracked {
     /// A symbolic link: its target as git stores it (the bytes of the path it names).
     Link(Vec<u8>),
 }
+
+/// The most entries [`disk_usage`] walks: a safety valve for enormous trees.
+const MAX_ENTRIES: usize = 50_000;
 
 /// Total size of regular files under `root` (symlinks are not followed or counted). Includes `.git` data,
 /// which is part of what a worktree costs.
@@ -640,78 +640,6 @@ impl Files {
         pending.committed();
         Ok(())
     }
-
-    /// Start watching: the first [`Watcher::poll`] reports nothing, later polls report what changed.
-    pub fn watch(&self) -> Watcher {
-        let mut w = Watcher {
-            root: self.root.clone(),
-            seen: BTreeMap::new(),
-        };
-        w.seen = w.scan(MAX_ENTRIES);
-        w
-    }
-}
-
-/// Polling change detector. One `poll` returns one batch, ready to become a `FilesChanged` event.
-#[derive(Debug)]
-pub struct Watcher {
-    root: PathBuf,
-    seen: BTreeMap<String, (SystemTime, u64)>,
-}
-
-/// Directories never reported (git's own bookkeeping changes constantly and is not project content).
-const SKIP_DIRS: &[&str] = &[".git"];
-/// Safety valve for enormous trees.
-const MAX_ENTRIES: usize = 50_000;
-
-impl Watcher {
-    fn scan(&self, max_entries: usize) -> BTreeMap<String, (SystemTime, u64)> {
-        let mut out = BTreeMap::new();
-        let mut stack = vec![self.root.clone()];
-        let mut remaining = max_entries;
-        while let Some(dir) = stack.pop() {
-            if remaining == 0 {
-                break;
-            }
-            // Through the folder's own handle, checked to be below the root: a folder found here can be a link by the time it
-            // is opened, and the walk would go on wherever it leads.
-            // Stop the handle's enumeration at the budget; collecting a directory first defeats this bound.
-            // As before, a failed directory scan does not stop watching other directories.
-            let _ = visit_inside(&self.root, &dir, |_, item| {
-                remaining -= 1;
-                let path = dir.join(&item.name);
-                if item.is_dir {
-                    if !SKIP_DIRS.iter().any(|s| item.name == *s) {
-                        stack.push(path);
-                    }
-                } else if let Ok(rel) = path.strip_prefix(&self.root) {
-                    let rel = rel.to_string_lossy().replace('\\', "/");
-                    out.insert(rel, (item.modified, item.len));
-                }
-                if remaining == 0 {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            });
-        }
-        out
-    }
-
-    /// Paths (relative to the root, `/`-separated, sorted) that were added, changed, or removed since the
-    /// previous call.
-    pub fn poll(&mut self) -> Vec<String> {
-        let now = self.scan(MAX_ENTRIES);
-        let mut changed: Vec<String> = now
-            .iter()
-            .filter(|(p, v)| self.seen.get(*p) != Some(v))
-            .map(|(p, _)| p.clone())
-            .collect();
-        changed.extend(self.seen.keys().filter(|p| !now.contains_key(*p)).cloned());
-        changed.sort();
-        self.seen = now;
-        changed
-    }
 }
 
 #[cfg(test)]
@@ -1003,30 +931,6 @@ mod tests {
         let flips = flipper.join().unwrap();
         assert!(flips > 0, "the folder was never swapped for the link");
         assert_eq!(leaked, 0, "files.list showed a folder outside the worktree");
-    }
-
-    #[test]
-    fn the_watcher_never_walks_into_a_folder_swapped_for_a_link() {
-        let (d, f) = setup();
-        let outside = d.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("OUTSIDE-NAME"), "x").unwrap();
-        let mut w = f.watch();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flipper = flip_folder(&d.join("wt"), &outside, &stop);
-        let mut leaked = 0;
-        for _ in 0..3_000 {
-            if w.poll().iter().any(|p| p.ends_with("OUTSIDE-NAME")) {
-                leaked += 1;
-            }
-        }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let flips = flipper.join().unwrap();
-        assert!(flips > 0, "the folder was never swapped for the link");
-        assert_eq!(
-            leaked, 0,
-            "the watcher reported a file outside the worktree"
-        );
     }
 
     #[test]
@@ -1757,54 +1661,6 @@ mod tests {
         assert!(matches!(e, FilesError::Io(_)), "{e:?}");
         assert_eq!(only_files_under(&root), vec!["README.md"]);
         assert!(root.join("src/a.rs").is_dir());
-    }
-
-    #[test]
-    fn watcher_batches_adds_changes_and_removals_and_skips_git() {
-        let (d, f) = setup();
-        let root = d.join("wt");
-        let mut w = f.watch();
-        assert!(w.poll().is_empty());
-
-        fs::create_dir_all(root.join(".git")).unwrap();
-        fs::write(root.join(".git/HEAD"), "ref").unwrap();
-        fs::write(root.join("src/b.rs"), "new").unwrap();
-        fs::write(root.join("src/a.rs"), "changed content").unwrap();
-        fs::remove_file(root.join("README.md")).unwrap();
-        assert_eq!(w.poll(), vec!["README.md", "src/a.rs", "src/b.rs"]);
-        assert!(w.poll().is_empty());
-    }
-
-    #[test]
-    fn watcher_counts_directories_toward_the_walk_limit() {
-        let root = tmp();
-        let folders = 12;
-        for i in 0..folders {
-            fs::create_dir(root.join(format!("folder-{i}"))).unwrap();
-        }
-        fs::create_dir(root.join("folder-0/nested")).unwrap();
-        fs::write(root.join("folder-0/nested/note.txt"), "hello").unwrap();
-        let watcher = Files::open(&root, 1024).unwrap().watch();
-        let at_root_bound = watcher.scan(folders);
-        let at_nested_bound = watcher.scan(folders + 1);
-        let with_room_for_file = watcher.scan(folders + 2);
-        fs::remove_dir_all(&root).unwrap();
-
-        assert!(
-            at_root_bound.is_empty(),
-            "root folders used the entire budget"
-        );
-        assert!(
-            at_nested_bound.is_empty(),
-            "the nested folder used the last slot"
-        );
-        assert_eq!(
-            with_room_for_file
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["folder-0/nested/note.txt"]
-        );
     }
 
     fn secret_setup() -> (Tmp, PathBuf) {

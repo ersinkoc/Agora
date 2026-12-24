@@ -568,6 +568,7 @@ tui-give-too-small = Bu terminal onayın tamamını gösteremeyecek kadar küç�
 # ADR-0113 adım 3: terminal istemcisinde temalar. Sorunlar web penceresinin sözcükleriyle (web.ftl theme-error-*).
 tui-app-cmd-theme = Tema… ({ $key-theme })
 tui-app-cmd-last-reply = Son yanıtı kopyala… ({ $key-last-reply })
+tui-app-cmd-read-files = Gösterilen değişiklikleri ve dosyaları yenile ({ $key-read-files })
 tui-theme-title = Tema
 tui-theme-folder = Tema dosyaları { $folder } klasörüne konur. Kullanılan tema dosyası değiştiğinde yeniden okunur.
 tui-theme-keys = ↑↓ seç · Enter bu temayı kullan · q veya Esc geri

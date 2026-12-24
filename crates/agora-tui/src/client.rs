@@ -479,8 +479,11 @@ pub struct Seen {
     /// ADR-0130: how many content-free notice hints the hub sent this session (a project's notices or this person's own changed): a
     /// window that shows them reads them again when this moves.
     notice_hints: u64,
-    /// M8.9: how many `FilesChanged` the machines sent this session: a Changes panel asks for its agent's diff again when this moves.
-    files_changed: u64,
+    /// M8.9: how often each agent's state, and each worktree's and workspace's changed-file counts, moved after the snapshot, by
+    /// hub-wide id ([`Session::changes_mark`]); at most [`MAX_CONFIG_AGENTS`]. A fresh snapshot keeps them.
+    moves: std::collections::HashMap<String, u64>,
+    /// How many snapshots this session took: one can hold changes whose events it never saw, so each moves every mark.
+    snapshots: u64,
     /// ADR-0161: the newest activity line of each agent since the snapshot (`AGENT_ACTIVITY` frames), by hub-wide id, until the console
     /// takes them into the snapshot it holds ([`Session::take_activity`]); at most [`MAX_CONFIG_AGENTS`]. A snapshot empties it: it is
     /// newer than every line before it.
@@ -619,8 +622,37 @@ impl Seen {
         self.cert_held = crate::cert_lapse::hold_unsaid_ends(s, now);
     }
 
+    fn moved(&mut self, id: &str) {
+        if let Some(n) = self.moves.get_mut(id) {
+            *n = n.wrapping_add(1);
+        } else if self.moves.len() < MAX_CONFIG_AGENTS {
+            self.moves.insert(id.to_owned(), 1);
+        }
+    }
+
+    /// See [`Session::changes_mark`].
+    fn changes_mark(&self, snapshot: &Snapshot, agent: &str) -> u64 {
+        let of = |id: &str| self.moves.get(id).copied().unwrap_or(0);
+        let worktree = snapshot
+            .agents
+            .iter()
+            .find(|a| a.agent_id == agent)
+            .map_or(0, |a| of(&a.worktree_id));
+        snapshot
+            .agent_workspaces
+            .iter()
+            .filter(|b| b.agent_id == agent)
+            .fold(
+                self.snapshots
+                    .wrapping_add(of(agent))
+                    .wrapping_add(worktree),
+                |n, b| n.wrapping_add(of(&b.workspace_id)),
+            )
+    }
+
     fn snapshot_at(&mut self, pos: u64) {
         self.snapshot_pos = Some(pos);
+        self.snapshots = self.snapshots.wrapping_add(1);
         self.anchor_overflow.clear();
         self.task_overflow.clear();
         self.task_fields_overflow.clear();
@@ -932,12 +964,20 @@ impl Seen {
                 if newer =>
             {
                 let id = format!("{producer}/{}", a.agent_id);
+                self.moved(&id);
                 if self.states.len() < MAX_CONFIG_AGENTS || self.states.contains_key(&id) {
                     self.states.insert(id, a.state);
                 }
             }
-            Some((_, Some(agora_protocol::v1::event::Body::FilesChanged(_)))) => {
-                self.files_changed = self.files_changed.wrapping_add(1);
+            Some((producer, Some(agora_protocol::v1::event::Body::GitStatusChanged(g))))
+                if newer =>
+            {
+                self.moved(&format!("{producer}/{}", g.worktree_id));
+            }
+            Some((producer, Some(agora_protocol::v1::event::Body::WorkspaceStatusChanged(w))))
+                if newer =>
+            {
+                self.moved(&format!("{producer}/{}", w.workspace_id));
             }
             // ADR-0130: a hint that notices changed; only the hub's own counts (a node cannot write one for the hub).
             Some((
@@ -1530,9 +1570,10 @@ impl Session {
         &self.seen.configs
     }
 
-    /// M8.9: how many `FilesChanged` the machines sent this session.
-    pub fn files_changed(&self) -> u64 {
-        self.seen.files_changed
+    /// M8.9: a number that moves when `agent`'s files may be others than before: its folder's changed-file counts moved, or its state
+    /// did, or a fresh snapshot came. It means nothing in another session. A panel that shows them asks its machine again then.
+    pub fn changes_mark(&self, snapshot: &Snapshot, agent: &str) -> u64 {
+        self.seen.changes_mark(snapshot, agent)
     }
 
     /// ADR-0130: how many notice hints the hub sent this session; a change says to read the notices again.
@@ -5113,6 +5154,88 @@ mod state_tests {
             seen.states.get("mac/agent-1"),
             Some(&(AgentState::Idle as i32))
         );
+    }
+
+    /// The Changes, Files and File manager panels ask again when this mark moves: with the counts and the states the machines send, for
+    /// the agent they are about alone, never for an event the snapshot holds already.
+    #[test]
+    fn an_agents_changes_mark_moves_with_its_folders_counts_and_its_state() {
+        use agora_protocol::v1::{
+            AgentSnapshot, AgentWorkspaceBound, GitStatusChanged, Snapshot, WorkspaceStatusChanged,
+        };
+        let mut seen = Seen {
+            snapshot_pos: Some(5),
+            ..Seen::default()
+        };
+        let send = |seen: &mut Seen, pos: u64, body: Body| {
+            seen.note(&Frame {
+                stream_id: STREAM_EVENTS,
+                kind: kinds::POSITIONED_EVENT,
+                seq: None,
+                payload: PositionedEvent {
+                    pos,
+                    event: Some(Event {
+                        producer_id: "mac".into(),
+                        body: Some(body),
+                        ..Default::default()
+                    }),
+                }
+                .encode_to_vec(),
+            });
+        };
+        let agent = |id: &str, worktree: &str| AgentSnapshot {
+            agent_id: id.into(),
+            worktree_id: worktree.into(),
+            ..Default::default()
+        };
+        let s = Snapshot {
+            agents: vec![agent("mac/agent-1", "mac/w1"), agent("mac/agent-2", "")],
+            agent_workspaces: vec![AgentWorkspaceBound {
+                agent_id: "mac/agent-2".into(),
+                workspace_id: "mac/ws2".into(),
+            }],
+            ..Default::default()
+        };
+        let marks = |seen: &Seen| {
+            (
+                seen.changes_mark(&s, "mac/agent-1"),
+                seen.changes_mark(&s, "mac/agent-2"),
+            )
+        };
+        let git = || {
+            Body::GitStatusChanged(GitStatusChanged {
+                worktree_id: "w1".into(),
+                files_changed: 1,
+                ..Default::default()
+            })
+        };
+        send(&mut seen, 5, git());
+        assert_eq!(marks(&seen), (0, 0));
+        send(&mut seen, 6, git());
+        assert_eq!(marks(&seen), (1, 0));
+        send(
+            &mut seen,
+            7,
+            Body::WorkspaceStatusChanged(WorkspaceStatusChanged {
+                workspace_id: "ws2".into(),
+                files_changed: 1,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(marks(&seen), (1, 1));
+        send(
+            &mut seen,
+            8,
+            Body::AgentStateChanged(AgentStateChanged {
+                agent_id: "agent-2".into(),
+                state: AgentState::Idle as i32,
+                reported: true,
+            }),
+        );
+        assert_eq!(marks(&seen), (1, 2));
+        // A fresh snapshot can hold what no event said.
+        seen.snapshot_at(8);
+        assert_eq!(marks(&seen), (2, 3));
     }
 
     /// ADR-0161: an `AGENT_ACTIVITY` frame keeps the newest line per agent, also one read beside a wait (`set_aside`); one that does

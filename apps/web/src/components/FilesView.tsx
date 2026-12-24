@@ -6,6 +6,7 @@ import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, 
 import { ancestors, changedFolders, changeMarks, crumbs, findMatches, holderOf, statusByPath, type ChangeMark, type HeldFile, type Match } from '../net/fileview';
 import { decodeText, formatSize, isReadFailure, joinPath, readFailure, readFailureKey, type FileItem, type ReadFailure, type WorkspaceFiles } from '../net/files';
 import { markRanges } from '../net/highlight';
+import { diffBytes, listBytes, useReadAgain } from '../net/readAgain';
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { StatusBadge } from './ChangesView';
 import { pathMenu } from './pathMenu';
@@ -27,7 +28,7 @@ const OVERSCAN = 30;
 const MAX_TABS = 12;
 const MAX_FOUND = 500; // rows of the name filter's list
 
-export function FilesView({ files, load, changed, since, compact = false, held }: {
+export function FilesView({ files, load, changed, mark, since, compact = false, held }: {
   files: WorkspaceFiles;
   /** t-4158: the files and folders other agents of the project hold (mesh leases), marked with a lock in the tree. */
   held?: readonly HeldFile[];
@@ -36,7 +37,9 @@ export function FilesView({ files, load, changed, since, compact = false, held }
   /** How many files the node counts as changed (it counts every few seconds): the marks are read again when it moves, so they
    *  follow an agent at work, and a first read made before the node had the workspace is not the last. */
   changed?: number;
-  /** When the agent's state last changed: an edit to a file that counts as changed already moves no count, so what is open is read again
+  /** Moves when lines of the folder's changes or its last commit do, also while the number of files stays (`changesMark`). */
+  mark?: string;
+  /** When the agent's state last changed: an edit that leaves the counts as they are moves neither, so what is open is read again
    *  then too (the agent ends its turn, say). 0 while its machine is away, so its coming back counts as well. */
   since?: number;
   /** In a pane: the tree starts narrower and the hints are left out. */
@@ -60,6 +63,7 @@ export function FilesView({ files, load, changed, since, compact = false, held }
   const [hit, setHit] = useState(0);
   const [copyResult, setCopyResult] = useState<'files-copied' | 'fm-copy-failed'>();
   const [round, setRound] = useState(0);
+  const { turn, reading: telling } = useReadAgain(changed, mark, since);
   const filterRef = useRef<HTMLInputElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   // The refresh a listing belongs to: one that completes after Refresh is dropped.
@@ -73,7 +77,7 @@ export function FilesView({ files, load, changed, since, compact = false, held }
     // A folder read again keeps the list it has when the machine gives none.
     const put = (v: Listing) => { if (gen === generation.current) setListings((l) => (v === 'failed' && Array.isArray(l.get(dir)) ? l : new Map(l).set(dir, v))); };
     setListings((l) => { const v = l.get(dir); return v === undefined || v === 'failed' ? new Map(l).set(dir, 'loading') : l; });
-    const attempt = (n: number) => files.list(dir).then(
+    const attempt = (n: number) => telling(files.list(dir), listBytes).then(
       (items) => put([...items].sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))),
       () => {
         if (gen !== generation.current) return;
@@ -89,7 +93,7 @@ export function FilesView({ files, load, changed, since, compact = false, held }
       },
     );
     attempt(0);
-  }, [files]);
+  }, [files, telling]);
   useEffect(() => {
     setTabs([]);
     setActive(undefined);
@@ -117,6 +121,8 @@ export function FilesView({ files, load, changed, since, compact = false, held }
   const loadRef = useRef(load);
   loadRef.current = load;
   const hasDiff = load !== undefined;
+  const changedNow = useRef(changed);
+  changedNow.current = changed;
   // Just after an agent starts, the node can answer before it holds the workspace: a failed read, or an empty one while it counts
   // changed files, is tried again a few times, a little later each time.
   useEffect(() => {
@@ -126,14 +132,14 @@ export function FilesView({ files, load, changed, since, compact = false, held }
       const loader = loadRef.current;
       if (!loader) { setChanges([]); setCut(false); return; }
       const again = () => { if (live && n < 3) timer = setTimeout(() => attempt(n + 1), 1500 * (n + 1)); };
-      loader().then(
-        (d) => { if (!live) return; const parsed = readDiff(d); setChanges(parsed); setCut(diffCut(d) && !namesAll(d)); if (parsed.length === 0 && (changed ?? 0) > 0) again(); },
+      telling(loader(), diffBytes).then(
+        (d) => { if (!live) return; const parsed = readDiff(d); setChanges(parsed); setCut(diffCut(d) && !namesAll(d)); if (parsed.length === 0 && (changedNow.current ?? 0) > 0) again(); },
         () => { if (live) { setChanges([]); setCut(false); again(); } },
       );
     };
     attempt(0);
     return () => { live = false; if (timer) clearTimeout(timer); };
-  }, [hasDiff, round, changed, since]);
+  }, [hasDiff, round, turn, telling]);
   const status = useMemo(() => statusByPath(changes), [changes]);
   const folders = useMemo(() => changedFolders(status.keys()), [status]);
   // Files the node keeps private (ADR-0080): from the listings, and from the changes (a changed one may sit in a folder not opened).
@@ -197,7 +203,7 @@ export function FilesView({ files, load, changed, since, compact = false, held }
       setContents((c) => { if (c.get(path) !== 'loading') return c; const n = new Map(c); n.delete(path); return n; });
     };
     if (!quiet) setContents((c) => new Map(c).set(path, 'loading'));
-    files.read(path).then(
+    telling(files.read(path), (b) => b.length).then(
       (b) => {
         if (stale()) { forget(); return; }
         setContents((c) => {
@@ -216,21 +222,21 @@ export function FilesView({ files, load, changed, since, compact = false, held }
         setContents((c) => (failure === 'failed' && typeof c.get(path) === 'object' ? c : new Map(c).set(path, failure)));
       },
     );
-  }, [files]);
+  }, [files, telling]);
   // An agent at work writes the files that are open and adds new ones: the marks beside the text come from the changes as they are now, so
   // the text is read again with them, and so are the folders in sight. The other tabs are read again when they are chosen.
   const shownNow = useRef({ active, open, listings });
   shownNow.current = { active, open, listings };
-  const told = useRef([round, changed, since]);
+  const told = useRef([round, turn]);
   useEffect(() => {
-    const now = [round, changed, since];
+    const now = [round, turn];
     if (now.every((v, i) => v === told.current[i])) return;
     const refreshed = now[0] !== told.current[0]; // Refresh lists the folders itself
     told.current = now;
     const s = shownNow.current;
     if (s.active !== undefined) read(s.active, true);
     if (!refreshed) for (const [dir, l] of s.listings) if (Array.isArray(l) && (dir === '' || s.open.has(dir))) list(dir);
-  }, [round, changed, since, read, list]);
+  }, [round, turn, read, list]);
   const choose = (path: string) => {
     setActive(path);
     const had = contents.get(path);

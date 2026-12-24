@@ -193,6 +193,8 @@ pub const START_HELPER: char = 'H';
 pub const LAST_REPLY: char = 'R';
 /// ADR-0196 (t-11453): open the address the footer last said an agent asked to open (Shift+O), on this computer.
 pub const OPEN_OFFERED: char = 'O';
+/// The Changes, Files and File manager panels on screen ask their machines again at once (Shift+F).
+pub const READ_FILES: char = 'F';
 
 /// One agent in the tree, in the order the caller wants them shown. Words are already localised.
 #[derive(Clone, Debug, PartialEq, Eq)]

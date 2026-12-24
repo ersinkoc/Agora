@@ -603,6 +603,7 @@ tui-give-too-small = This terminal is too small to show the whole confirmation, 
 # the web window's wording (web.ftl theme-error-*), so both clients say the same thing about the same file.
 tui-app-cmd-theme = Theme… ({ $key-theme })
 tui-app-cmd-last-reply = Copy last reply… ({ $key-last-reply })
+tui-app-cmd-read-files = Refresh the changes and files shown ({ $key-read-files })
 tui-theme-title = Theme
 tui-theme-folder = Theme files go in { $folder }. A theme file in use is read again when it changes.
 tui-theme-keys = ↑↓ choose · Enter use this theme · q or Esc back

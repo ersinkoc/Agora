@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { crumbs } from '../net/fileview';
 import { decodeText, formatSize, isReadFailure, joinPath, readFailure, readFailureKey, type FileItem, type ReadFailure, type WorkspaceFiles } from '../net/files';
 import { baseName } from '../net/diff';
+import { listBytes, useReadAgain } from '../net/readAgain';
 import { compareNames, filterEntries, kindOf, nextSort, parentOf, sortEntries, type FileKind, type Sort, type SortKey } from '../net/paneTools';
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { Skeleton } from './EmptyState';
@@ -37,9 +38,15 @@ const columns: { key: SortKey; label: string; width: string }[] = [
   { key: 'size', label: 'fm-col-size', width: 'w-20 flex-none text-end' },
 ];
 
-export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
+export function FileManager({ files, rootName, changed, mark, since, onTerminal, terminalWhy }: {
   files: WorkspaceFiles;
   rootName: string;
+  /** The signs of an agent at work, as in Files (`FilesView`): how many files its folder's changes count, and when its state last
+   *  changed (0 while its machine is away). What is in sight is read again when one of them moves. */
+  changed?: number;
+  /** Moves when lines of the folder's changes or its last commit do, also while the number of files stays (`changesMark`). */
+  mark?: string;
+  since?: number;
   /** Opens the agent's terminal beside; absent when there is none to open (`terminalWhy` says why). */
   onTerminal?: () => void;
   terminalWhy?: string;
@@ -54,6 +61,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   const [preview, setPreview] = useState<{ path: string; item: FileItem } | undefined>();
   const [content, setContent] = useState<Content>('loading');
   const [note, setNote] = useState<string | undefined>();
+  const { turn, reading: telling } = useReadAgain(changed, mark, since);
   const generation = useRef(0);
   const grid = useRef<HTMLDivElement>(null);
   const tree = useRef<HTMLDivElement>(null);
@@ -69,14 +77,15 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   // A folder that cannot be listed is tried twice more, a little later each time; then it says so, with a way to try again.
   const list = useCallback((path: string) => {
     const gen = generation.current;
-    const put = (v: Listing) => { if (gen === generation.current) setListings((l) => new Map(l).set(path, v)); };
+    // A folder read again keeps the list it has when the machine gives none.
+    const put = (v: Listing) => { if (gen === generation.current) setListings((l) => (v === 'failed' && Array.isArray(l.get(path)) ? l : new Map(l).set(path, v))); };
     setListings((l) => { const v = l.get(path); return v === undefined || v === 'failed' ? new Map(l).set(path, 'loading') : l; });
-    const attempt = (n: number) => files.list(path).then(
+    const attempt = (n: number) => telling(files.list(path), listBytes).then(
       (items) => put(items),
       () => { if (gen !== generation.current) return; if (n < 2) { const id = setTimeout(() => { retries.current.delete(id); if (gen === generation.current) attempt(n + 1); }, 1000 * (n + 1)); retries.current.add(id); } else put('failed'); },
     );
     attempt(0);
-  }, [files]);
+  }, [files, telling]);
   useEffect(() => {
     generation.current++;
     reading.current++;
@@ -146,27 +155,51 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     setExpanded((o) => { const n = new Set(o); n.add(''); for (let p = path; p; p = parentOf(p)) n.add(p); return n; });
   };
 
-  // The file shown in the preview: read once per opening; a read that completes after another file was chosen is dropped.
+  // The file shown in the preview; a read that completes after another file was chosen, or after a newer read, is dropped. `quiet`: it is
+  // open already, so its text stays until the answer, and stays where the machine gave none.
   const reading = useRef(0);
-  const openFile = (item: FileItem) => {
-    const path = joinPath(dir, item.name);
-    setPreview({ path, item });
-    setCursor(path);
+  const read = useCallback((path: string, quiet = false) => {
     const token = ++reading.current;
-    if (item.secret) { setContent('secret'); return; }
-    setContent('loading');
-    files.read(path).then(
+    if (!quiet) setContent('loading');
+    telling(files.read(path), (b) => b.length).then(
       (b) => {
         if (token !== reading.current) return;
         const text = decodeText(b);
         if (text === undefined) { setContent('binary'); return; }
         const lines = text.split(/\r?\n/);
         if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-        setContent({ lines, bytes: b.length });
+        setContent((was) => (typeof was === 'object' && was.bytes === b.length && was.lines.length === lines.length && was.lines.every((l, i) => l === lines[i]) ? was : { lines, bytes: b.length }));
       },
-      (e) => { if (token === reading.current) setContent(readFailure(e)); },
+      (e) => {
+        if (token !== reading.current) return;
+        const failure = readFailure(e);
+        setContent((was) => (failure === 'failed' && typeof was === 'object' ? was : failure));
+      },
     );
+  }, [files, telling]);
+  const openFile = (item: FileItem) => {
+    const path = joinPath(dir, item.name);
+    setPreview({ path, item });
+    setCursor(path);
+    if (item.secret) { reading.current++; setContent('secret'); return; }
+    read(path);
   };
+  // An agent at work writes these files. The folders in sight and the open preview are read again; a folder out of sight is dropped, so
+  // it is read when it is opened. The rows and the text stay until the answers, so the selection and the scroll place do too.
+  const inSight = useRef({ dir, expanded, listings, preview, content });
+  inSight.current = { dir, expanded, listings, preview, content };
+  const told = useRef({ files, turn });
+  useEffect(() => {
+    const was = told.current;
+    told.current = { files, turn };
+    if (was.files !== files || was.turn === turn) return; // another folder starts afresh above
+    const s = inSight.current;
+    const seen = (path: string) => path === s.dir || s.expanded.has(path);
+    setListings((l) => new Map([...l].filter(([path, v]) => seen(path) || !Array.isArray(v))));
+    for (const [path, l] of s.listings) if (Array.isArray(l) && seen(path)) list(path);
+    // A first read still on its way is started again: its answer may be from before the change.
+    if (s.preview && s.content !== 'secret') read(s.preview.path, s.content !== 'loading');
+  }, [files, turn, list, read]);
   const open = (item: FileItem, keepFocus = false) => (item.isDir ? go(rowPath(item), keepFocus) : openFile(item));
   // The preview takes the focus when it opens (in a narrow pane it replaces the list, so the row that had it is gone) and gives it back
   // to the file's row when it closes.
@@ -350,7 +383,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
             <div className="ide-bar flex-none gap-1.5 border-b py-1">
               <button type="button" className="ide-iconbtn @4xl:hidden" onClick={() => closePreview()} aria-label={t('fm-back')} title={t('fm-back')}><Icon name="chevron" className="rotate-180 rtl:rotate-0" /></button>
               <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold" dir="ltr" title={visible(preview.path)}>{visible(baseName(preview.path))}</span>
-              <span className="flex-none text-xs text-muted">{formatSize(preview.item.size)}</span>
+              <span className="flex-none text-xs text-muted">{formatSize(typeof content === 'object' ? content.bytes : preview.item.size)}</span>
               <button type="button" className="ide-iconbtn" onClick={() => closePreview()} aria-label={t('fm-close-preview')} title={t('fm-close-preview')}><Icon name="close" className="size-3.5" /></button>
             </div>
             <div className="min-h-0 flex-1">

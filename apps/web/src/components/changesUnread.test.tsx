@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { diffCut, diffSource, namesAll, readDiff, type DiffSource } from '../net/diff';
 import { ChangesView } from './ChangesView';
@@ -171,9 +171,13 @@ describe('a diff that names every changed file', () => {
 
   it('says that the files changed after they were read, and reads an empty list again by itself (F518759)', async () => {
     let now = A;
-    const load = async () => now;
+    let loads = 0;
+    const load = async () => { loads++; return now; };
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    const draw = (changed: number, since: number) => act(async () => { root.render(<ChangesView load={load} changed={changed} since={since} />); });
+    // Each draw is a while after the last: a view reads again by itself at most every few seconds (`useReadAgain`).
+    let clock = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const draw = (changed: number, since: number, mark?: string) => act(async () => { clock += 60_000; root.render(<ChangesView load={load} changed={changed} mark={mark} since={since} />); });
     const line = () => host.querySelector('[data-changes-newer]');
     await draw(1, 1);
     await draw(1, 2); // the agent ended its turn and changed nothing
@@ -185,6 +189,13 @@ describe('a diff that names every changed file', () => {
     await act(async () => { line()!.querySelector('button')!.click(); });
     expect(line()).toBeNull();
     expect(host.textContent).toContain('newer');
+    now = A.replace('+new', '+newest');
+    await draw(1, 3, '2/0/a'); // the same turn, more lines (t-14323)
+    expect(line()).not.toBeNull();
+    // It says so already: nothing more is read until the person asks.
+    const before = loads;
+    await draw(1, 3, '3/0/a');
+    expect(loads).toBe(before);
     now = '';
     await act(async () => { (host.querySelector('button[title="Read the changes again"]') as HTMLButtonElement).click(); });
     now = A;
@@ -197,7 +208,10 @@ describe('a diff that names every changed file', () => {
     let there = false;
     const load = async () => { if (!there) throw new Error('away'); return A; };
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    const draw = (since: number) => act(async () => { root.render(<ChangesView load={load} changed={1} since={since} />); });
+    // Each draw is a while after the last: a view reads again by itself at most every few seconds (`useReadAgain`).
+    let clock = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const draw = (since: number) => act(async () => { clock += 60_000; root.render(<ChangesView load={load} changed={1} since={since} />); });
     await draw(0);
     expect(host.querySelector('[role=alert]')).not.toBeNull();
     there = true;

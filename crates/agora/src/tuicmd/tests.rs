@@ -3423,6 +3423,102 @@ mod viewer_console_tests {
         }
     }
 
+    /// t-14323: the Changes, Files and File manager panels waited for an event no machine sends and stayed as first read. They ask again
+    /// when the agent's folder counts others changes or its state moves, not for another agent, not before five seconds, and at once on
+    /// the refresh key.
+    #[test]
+    fn the_panels_that_show_files_ask_again_when_the_agents_files_may_have_changed() {
+        use agora_protocol::v1::{self, event::Body};
+        let h = hub(PersonRoleOnHub::Owner);
+        let (mut n1, mut n2) = two_machines(&h);
+        n1.says(
+            &h,
+            Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+                agent_id: "agent-1".into(),
+                workspace_id: "w1".into(),
+            }),
+        );
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        session.follow_live();
+        let mut c = console();
+        c.snapshot = Some(first_list(&mut session));
+        let pane = |id: &str, panel: &str| serde_json::json!({"type": "pane", "id": id, "panel": panel, "bind": {"agent": "n1/agent-1"}});
+        c.app.use_layout(
+            agora_tui::layout::tree::parse_layout(&serde_json::json!({
+                "version": 1,
+                "root": {"type": "split", "direction": "row", "ratios": [0.5, 0.5],
+                    "children": [pane("p1", "changes"), pane("p2", "files")]}
+            }))
+            .unwrap(),
+        );
+        // Whether the Changes panel and then the Files panel asked, with their last answers `age` old.
+        let asks = |session: &mut Session, c: &mut Console, age: u64| {
+            let back = |f: &mut FilesAsked| {
+                if let Some((_, at)) = &mut f.0 {
+                    *at = Instant::now()
+                        .checked_sub(Duration::from_secs(age))
+                        .unwrap();
+                }
+            };
+            c.changes.iter_mut().for_each(|(.., f)| back(f));
+            c.listings.iter_mut().for_each(|(.., f)| back(f));
+            (refresh_changes(session, c).1, refresh_listings(session, c))
+        };
+        let follow = |session: &mut Session, c: &mut Console| {
+            let pos = first_list(&mut Session::connect(&h.hub, "token").unwrap()).pos;
+            assert!(!follow_to(session, c.snapshot.as_mut().unwrap(), pos));
+        };
+        let state = || {
+            Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: "agent-1".into(),
+                state: v1::AgentState::Working as i32,
+                reported: true,
+            })
+        };
+        assert_eq!(asks(&mut session, &mut c, 0), (true, true), "new on screen");
+        assert_eq!(
+            asks(&mut session, &mut c, 9),
+            (false, false),
+            "nothing moved"
+        );
+        n2.says(&h, state());
+        follow(&mut session, &mut c);
+        assert_eq!(
+            asks(&mut session, &mut c, 9),
+            (false, false),
+            "another agent"
+        );
+        // The same number of files, more lines: an edit to a file that counted as changed already.
+        for insertions in [1, 2] {
+            n1.says(
+                &h,
+                Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+                    workspace_id: "w1".into(),
+                    files_changed: 1,
+                    insertions,
+                    ..Default::default()
+                }),
+            );
+            follow(&mut session, &mut c);
+            assert_eq!(asks(&mut session, &mut c, 0), (false, false), "too soon");
+            assert_eq!(asks(&mut session, &mut c, 9), (true, true), "{insertions}");
+        }
+        n1.says(&h, state());
+        follow(&mut session, &mut c);
+        assert_eq!(asks(&mut session, &mut c, 9), (true, true), "its state");
+        assert_eq!(asks(&mut session, &mut c, 9), (false, false), "asked");
+        read_files_again(&mut c);
+        assert_eq!((c.changes.len(), c.listings.len()), (1, 1), "still shown");
+        assert_eq!(asks(&mut session, &mut c, 0), (true, true), "the key");
+        // The link was lost and is back: a new session, whose marks may equal the old ones, asks at once.
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        session.follow_live();
+        c.snapshot = Some(first_list(&mut session));
+        forget_files(&mut c);
+        assert_eq!(asks(&mut session, &mut c, 0), (true, true), "a new link");
+        assert_eq!(asks(&mut session, &mut c, 9), (false, false), "asked once");
+    }
+
     /// t-13411: what is not applied asks for a fresh snapshot as before, also for a caller that follows; one that does not follow is told
     /// of every change.
     #[test]
