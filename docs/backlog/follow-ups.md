@@ -656,6 +656,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   after ten minutes. A second line after a longer time would end it; first see in `mesh-notices.log` how often it happens.
 - **A post to a channel wakes nobody, and its sender is not told** (t-14604). `send_message` to `#project` counts as nobody's direct mail
   by policy, yet agents use it to ask one agent something. The answer could say so, as it does for a direct message nothing wakes for.
+- **The window words some invalid flows differently from the node** (2026-12-24, three changes left out on purpose). For a number like
+  `1e400`, a date that does not exist or a leap second both refuse the flow, only the reason differs; matching it took about 110 lines
+  in a window near its size limit. Also left out: a rule for an enable that arrives late, which the hub's ordered log never sends.
 
 ## Windows (**win**)
 
