@@ -192,6 +192,9 @@ cli-usage-all = All commands: agora --help
 cli-unknown-command = Unknown command “{ $word }”.
 cli-did-you-mean = Did you mean `agora { $name }`?
 cli-bad-arguments = The arguments were not understood.
+cli-timeout-seconds = Give `--timeout` a whole number of seconds, for example `--timeout 120`.
+cli-prompt-timeout-needs-wait = To set a timeout, wait for the reply with `--wait --timeout 120` (120 seconds). Otherwise omit `--timeout`.
+cli-older-than-age = Give `--older-than` an age in days, hours or minutes, for example `--older-than 7d`, `12h` or `30m`.
 cli-mcp-launch-refused = The shared MCP server { $item } was not started: { $reason }.
 cli-mcp-launch-spent = This agent's launch of the shared MCP server { $item } is no longer known to this machine (the agent's run ended, or the machine restarted since). Restart the agent to start it again.
 # `agora manual` (G10): how to drive and customize Agora, written for coding agents. The topics themselves are in docs/manual/

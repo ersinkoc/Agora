@@ -672,10 +672,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora agent start KIND --cwd gone` both reported `project.not_found` (exit 1). A file instead of a folder gave
   `protocol.invalid_message` with `directory.path`. Name the path and say to choose an existing folder. Keep the
   missing project message for `--project`.
-- **A command with a bad duration can leave the person guessing** (t-14458, Windows, 0.3.99 candidate).
-  `agora agent wait agent-1 --timeout 2m` and `agora workspaces clean --older-than 3years --dry-run` both gave
-  general usage (exit 2). Name the option and show a valid example such as `--timeout 120` or `--older-than 7d`.
-  A prompt with `--timeout` but no `--wait` could say which option it needs.
 - **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.

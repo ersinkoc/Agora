@@ -738,10 +738,14 @@ fn parse_uint<T: std::str::FromStr>(s: &str) -> Option<T> {
 
 #[cfg(test)]
 fn parse(args: &[String]) -> Option<Opts> {
-    parse_with_help_text(args, false)
+    parse_with_help_text(args, false, &mut None)
 }
 
-fn parse_with_help_text(args: &[String], prompt_text: bool) -> Option<Opts> {
+fn parse_with_help_text(
+    args: &[String],
+    prompt_text: bool,
+    hint: &mut Option<&'static str>,
+) -> Option<Opts> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -843,14 +847,26 @@ fn parse_with_help_text(args: &[String], prompt_text: bool) -> Option<Opts> {
             "--save" => o.save = true,
             "--wait" => o.wait = true,
             "--force" => o.force = true,
-            "--timeout" => o.timeout = Some(parse_uint(it.next()?)?),
+            "--timeout" => {
+                let Some(seconds) = it.next().and_then(|v| parse_uint(v)) else {
+                    *hint = Some(key!("cli-timeout-seconds"));
+                    return None;
+                };
+                o.timeout = Some(seconds);
+            }
             "--until" => o.until = Some(it.next()?.clone()),
             "--agent" => o.agent = Some(it.next()?.clone()),
             "--json" => o.json = true,
             "--out" => o.out = Some(it.next()?.into()),
             "--write-hashes" => o.write_hashes = true,
             "--watch" => o.watch = true,
-            "--older-than" => o.older_than = Some(it.next()?.clone()),
+            "--older-than" => {
+                let Some(age) = it.next() else {
+                    *hint = Some(key!("cli-older-than-age"));
+                    return None;
+                };
+                o.older_than = Some(age.clone());
+            }
             "--dry-run" => o.dry_run = true,
             "--account" => o.account = Some(it.next()?.clone()),
             "--share" => o.share = Some(it.next()?.clone()),
@@ -990,8 +1006,10 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let Some((words, opts)) = split(&args) else {
-        say.bad_arguments();
+    let mut hint = None;
+    let Some((words, opts)) = split_with_hint(&args, &mut hint) else {
+        say.err(hint.unwrap_or(key!("cli-bad-arguments")), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let Some(run) = route(&words, &opts) else {
@@ -1008,7 +1026,15 @@ fn main() -> ExitCode {
 
 /// The command words of a command line (at most two, before any flag) and its options; `None` for an unknown flag or a flag
 /// without its value. `agora manual`'s test reads its command lines with this and [`route`], as `main` does.
+#[cfg(test)]
 pub(crate) fn split(args: &[String]) -> Option<(Vec<&str>, Opts)> {
+    split_with_hint(args, &mut None)
+}
+
+fn split_with_hint<'a>(
+    args: &'a [String],
+    hint: &mut Option<&'static str>,
+) -> Option<(Vec<&'a str>, Opts)> {
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
@@ -1027,7 +1053,7 @@ pub(crate) fn split(args: &[String]) -> Option<(Vec<&str>, Opts)> {
             },
         ));
     }
-    parse_with_help_text(rest, words == ["agent", "prompt"]).map(|opts| (words, opts))
+    parse_with_help_text(rest, words == ["agent", "prompt"], hint).map(|opts| (words, opts))
 }
 
 /// ADR-0188 decision 4 (S3): the words that follow `agora node`, which `agora wing` takes the same.
@@ -3599,13 +3625,10 @@ mod usage_page_tests {
     }
 
     fn flags() -> BTreeSet<String> {
-        quoted(&source(
-            "fn parse_with_help_text(args: &[String], prompt_text: bool)",
-            "\n}\n",
-        ))
-        .into_iter()
-        .filter(|w| w.starts_with("--"))
-        .collect()
+        quoted(&source("fn parse_with_help_text(", "\n}\n"))
+            .into_iter()
+            .filter(|w| w.starts_with("--"))
+            .collect()
     }
 
     fn usage_lines() -> Vec<String> {
@@ -3625,10 +3648,7 @@ mod usage_page_tests {
 
     #[test]
     fn both_locales_list_grant_actions_and_the_options_of_the_right_command() {
-        let parser = source(
-            "fn parse_with_help_text(args: &[String], prompt_text: bool)",
-            "\n}\n",
-        );
+        let parser = source("fn parse_with_help_text(", "\n}\n");
         for catalog in [Catalog::english(), Catalog::turkish()] {
             let say = super::Say(catalog);
             let help = |words: &[&str]| {

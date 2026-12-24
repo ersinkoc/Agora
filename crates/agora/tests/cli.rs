@@ -43,6 +43,43 @@ fn help_for_the_address_command_and_the_status_alias_is_local() {
 }
 
 #[test]
+fn duration_guidance_names_the_option_and_an_example_before_connecting() {
+    for lang in ["en", "tr"] {
+        let run = |args: &[&str]| {
+            let out = Command::new(AGORA)
+                .env_clear()
+                .env("AGORA_LANG", lang)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert!(out.stdout.is_empty());
+            String::from_utf8(out.stderr).unwrap()
+        };
+        for args in [
+            &["agent", "wait", "a", "--timeout", "2m"][..],
+            &["agent", "wait", "a", "--timeout"],
+            &["agent", "prompt", "a", "hi", "--wait", "--timeout", "+10"],
+        ] {
+            let err = run(args);
+            assert!(err.contains("--timeout 120"), "{err}");
+        }
+        let err = run(&["agent", "prompt", "a", "hi", "--timeout", "15"]);
+        assert!(err.contains("--wait --timeout 120"), "{err}");
+        for args in [
+            &["workspaces", "clean", "--older-than", "3years", "--dry-run"][..],
+            &["workspaces", "clean", "--older-than"],
+        ] {
+            let err = run(args);
+            assert!(err.contains("--older-than 7d"), "{err}");
+        }
+        let err = run(&["agent", "wait", "a", "--timeout", "15", "--unknown"]);
+        assert!(!err.contains("--timeout 120"), "{err}");
+    }
+}
+
+#[test]
 fn agent_prompt_help_is_only_a_command_when_it_precedes_the_agent_id() {
     for lang in ["en", "tr"] {
         for flag in ["--help", "-h"] {

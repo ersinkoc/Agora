@@ -276,7 +276,12 @@ pub(crate) fn agent_prompt(say: &Say, o: &Opts) -> ExitCode {
         say.usage_error();
         return ExitCode::from(2);
     };
-    if text.is_empty() || (o.timeout.is_some() && !o.wait) {
+    if o.timeout.is_some() && !o.wait {
+        say.err(key!("cli-prompt-timeout-needs-wait"), &[]);
+        say.usage_error();
+        return ExitCode::from(2);
+    }
+    if text.is_empty() {
         say.usage_error();
         return ExitCode::from(2);
     }
