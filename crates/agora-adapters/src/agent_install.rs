@@ -1334,6 +1334,10 @@ pub enum Fault {
     BeforeCurrent,
     /// After `exe` is written, as if `current` could not be, and putting the records back fails too.
     RecordsUnrestorable,
+    /// The process ends once the old launcher is set aside, before the new one is there: nothing is put back.
+    DiedAside,
+    /// The process ends once the new launcher is there, before the records are written: nothing is put back.
+    DiedLinked,
 }
 
 /// What a record file (`exe`, `current`) held before the switch, so a failed switch can put it back exactly.
@@ -1784,7 +1788,16 @@ fn checked(home: &Path, agents: &Path, exe: &str, name: String) -> Option<Instal
     let canon_agents = std::fs::canonicalize(agents).ok()?;
     let version = installed_version(home, &name)?;
     let launcher = bin.join(exe);
-    let linked = std::fs::symlink_metadata(&launcher).ok()?;
+    let linked = std::fs::symlink_metadata(&launcher)
+        .or_else(|e| {
+            // An update may be between its two renames ([`set_aside`]): one more look, only when a launcher of that name is set aside.
+            if !launchers_aside(&bin).iter().any(|a| a.0 == launcher) {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::symlink_metadata(&launcher)
+        })
+        .ok()?;
     let version_dir = agents.join(&name).join(&version);
     // ADR-0142 Amendment C: a tree's version folder names its entrypoint; the program is that file, never the launcher's copy.
     let tree = tree_entrypoint(&version_dir);
@@ -2198,11 +2211,174 @@ impl Drop for TempDir {
     }
 }
 
-/// Whether the launcher in `bin` resolves into the folder `<name>/<version>` (Unix: its link names it; Windows launchers are
-/// copies, which nothing in the folder backs, so a folder there is never in use through the launcher).
+/// The file name a launcher that is a copy is set aside under while a new one takes its place: `<launcher>.before-<n>`.
+const ASIDE: &str = ".before-";
+
+/// The launchers of `bin` set aside by a switch, as (launcher, number, path).
+fn launchers_aside(bin: &Path) -> Vec<(PathBuf, u64, PathBuf)> {
+    let mut found: Vec<_> = std::fs::read_dir(bin)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let (launcher, n) = name.rsplit_once(ASIDE)?;
+            Some((bin.join(launcher), n.parse().ok()?, e.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Sets a launcher that is a copy (Windows) aside by a rename in its own folder, which works while the program runs; its new path.
+/// `None` for a link, whose target says all there is to put back, and where there is no launcher.
+fn set_aside(bin: &Path, launcher: &Path) -> io::Result<Option<PathBuf>> {
+    if !is_plain_file(launcher) {
+        return Ok(None);
+    }
+    // One left behind may still be running and so cannot be replaced: always a number above the ones there.
+    let n = launchers_aside(bin).iter().map(|a| a.1).max().unwrap_or(0) + 1;
+    let mut aside = launcher.as_os_str().to_owned();
+    aside.push(format!("{ASIDE}{n}"));
+    let aside = PathBuf::from(aside);
+    std::fs::rename(launcher, &aside)?;
+    Ok(Some(aside))
+}
+
+/// Finishes or undoes a switch whose process ended half-way, for every launcher set aside: one that is missing comes back, and so does
+/// one whose place was taken by a copy that is not the version its agent's record names. Where the switch was done, or for all but the
+/// newest, the one set aside goes. Where nothing can be told, both stay. The install lock is held.
+/// Nothing removes an installed agent today; what does one day must clear its launchers set aside too, or this brings one back.
+fn mend_launchers_locked(agents: &Path) {
+    let mut aside = launchers_aside(&agents.join("bin"));
+    while let Some((launcher, _, newest)) = aside.pop() {
+        let done = if std::fs::symlink_metadata(&launcher).is_ok() {
+            launcher_is_current(agents, &launcher)
+        } else {
+            Some(false)
+        };
+        let settled = match done {
+            Some(false) => std::fs::rename(&newest, &launcher).is_ok(),
+            Some(true) => {
+                let _ = std::fs::remove_file(&newest);
+                true
+            }
+            None => false,
+        };
+        aside.retain(|(l, _, older)| {
+            let same = *l == launcher;
+            if same && settled {
+                let _ = std::fs::remove_file(older);
+            }
+            !same
+        });
+    }
+}
+
+/// Whether `launcher` is the version its agent's `current` names; `None` when the records or the version folder cannot say.
+fn launcher_is_current(agents: &Path, launcher: &Path) -> Option<bool> {
+    let name = owner_of(agents, launcher.file_name()?.to_str()?)?;
+    let version = current_of(agents, &name)?;
+    let program = launcher_program(agents, launcher, &name, &version)?;
+    is_plain_file(&program).then(|| launcher_uses(launcher, &name, &version))
+}
+
+/// Puts right what an install whose process ended half-way left of its launchers ([`mend_launchers_locked`]). For a node's start; does
+/// nothing, and takes no lock, when no launcher is set aside, and leaves it to a running install when one holds the lock.
+pub fn mend_launchers(home: &Path) {
+    if launchers_aside(&agents_dir(home).join("bin")).is_empty() {
+        return;
+    }
+    if let Ok((root, agents)) = open_agents(home) {
+        if let Ok(_lock) = Lock::acquire(&root, &agents) {
+            mend_launchers_locked(&agents);
+        }
+    }
+}
+
+fn is_plain_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Whether two plain files hold the same bytes: their sizes first, then the bytes.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let size = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .map(|m| m.len())
+    };
+    if size(a).is_none() || size(a) != size(b) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let (mut a, mut b) = (io::BufReader::new(a), io::BufReader::new(b));
+    loop {
+        let (Ok(x), Ok(y)) = (io::BufRead::fill_buf(&mut a), io::BufRead::fill_buf(&mut b)) else {
+            return false;
+        };
+        let n = x.len().min(y.len());
+        if x[..n] != y[..n] {
+            return false;
+        }
+        if n == 0 {
+            return x.len() == y.len();
+        }
+        io::BufRead::consume(&mut a, n);
+        io::BufRead::consume(&mut b, n);
+    }
+}
+
+/// The version `<name>/current` names.
+fn current_of(agents: &Path, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(agents.join(name).join("current")).ok()?;
+    let v = text.trim();
+    valid_component_text(v).then(|| v.to_string())
+}
+
+/// The program in the folder `<name>/<version>` that `launcher` stands for.
+fn launcher_program(agents: &Path, launcher: &Path, name: &str, version: &str) -> Option<PathBuf> {
+    let dir = agents.join(name).join(version);
+    let program = tree_entrypoint(&dir).or_else(|| launcher.file_name().map(PathBuf::from))?;
+    Some(dir.join(program))
+}
+
+/// [`launcher_uses`] for a launcher that is a copy: the version `current` names when the copy is that one, else any version whose
+/// program has the copy's bytes.
+fn copy_uses(launcher: &Path, name: &str, version: &str) -> bool {
+    let Some(agents) = launcher.parent().and_then(Path::parent) else {
+        return false;
+    };
+    let is = |v: &str| {
+        launcher_program(agents, launcher, name, v).is_some_and(|p| same_bytes(launcher, &p))
+    };
+    match current_of(agents, name) {
+        Some(current) if is(&current) => current == version,
+        _ => is(version),
+    }
+}
+
+/// Whether nothing says what a launcher that is a copy stands for: neither record of its agent can be read and no version folder holds
+/// its program.
+fn launcher_unknown(agents: &Path, launcher: &Path, name: &str) -> bool {
+    is_plain_file(launcher)
+        && current_of(agents, name).is_none()
+        && std::fs::read_to_string(agents.join(name).join("exe")).is_err()
+        && !std::fs::read_dir(agents.join(name))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .any(|v| valid_component_text(&v) && copy_uses(launcher, name, &v))
+}
+
+/// Whether the launcher in `bin` leads to the folder `<name>/<version>`: its link names it (Unix), or it is a copy of that folder's
+/// program (Windows, [`copy_uses`]).
 fn launcher_uses(launcher: &Path, name: &str, version: &str) -> bool {
     let Ok(target) = std::fs::read_link(launcher) else {
-        return false;
+        return copy_uses(launcher, name, version);
     };
     // `../<name>/<version>/<program>`, the program a file at the top or (ADR-0142 Amendment C) a tree's entrypoint below it.
     // The launcher is always written relative; a program at the top is also read from its end, as before.
@@ -2217,7 +2393,7 @@ fn launcher_uses(launcher: &Path, name: &str, version: &str) -> bool {
 }
 
 /// After a failed switch, removes a launcher under a name the previous version did not have: the one this attempt `created` (a link,
-/// or a copy where links are not made, whose version `launcher_uses` cannot read), or a link into the new version.
+/// or a copy where links are not made), or one that leads to the new version.
 fn remove_new_launcher(launcher: &Path, name: &str, version: &str, created: bool) {
     if created || launcher_uses(launcher, name, version) {
         let _ = std::fs::remove_file(launcher);
@@ -2318,6 +2494,7 @@ fn install_locked(
     }
     check_names(home, &plan.name, &plan.exe)?;
     clean_leftovers(agents);
+    mend_launchers_locked(agents);
 
     // A kept version (ADR-0142 Amendment A) is already in its folder: no download, nothing staged.
     let staged = if plan.kept {
@@ -2350,7 +2527,9 @@ fn install_locked(
             // A folder of that version that nothing uses (an earlier failure, a version that was rolled back) is replaced; one the
             // launcher resolves into is live and is left alone.
             Some(e) if e.kind == EntryKind::Folder => {
-                if launcher_uses(&launcher, &plan.name, &plan.version) {
+                if launcher_uses(&launcher, &plan.name, &plan.version)
+                    || launcher_unknown(agents, &launcher, &plan.name)
+                {
                     return err(Code::IoFailed, "in_use");
                 }
                 std::fs::remove_dir_all(&version_path).map_err(|e| io_err(&e))?;
@@ -2408,6 +2587,7 @@ fn install_locked(
     // Whether this attempt makes the launcher where there was none (a link, or a copy on Windows, which `launcher_uses` cannot read).
     let launcher_was_there = std::fs::symlink_metadata(&launcher).is_ok();
     let mut created = false;
+    let mut aside = None;
     // The records as they were, put back exactly if the switch fails (Codex review of #1027: the `exe` record too, so a renamed
     // program's new name is not left owned by a version that was rolled back).
     let (exe_was, current_was) = (
@@ -2421,8 +2601,21 @@ fn install_locked(
         root.subdir(OsStr::new("bin"), true)
             .map_err(|e| io_err(&e))?;
         agora_platform::restrict_to_owner(&bin).map_err(|e| io_err(&e))?;
-        link(plan, &plan.version, &version_path, &launcher)?;
+        // The new launcher is made whole and checked under another name first, so that only two renames lie between the old and it.
+        let ready = bin.join(format!("{}.tmp-{}", plan.exe, std::process::id()));
+        link(plan, &plan.version, &version_path, &ready)?;
+        if is_plain_file(&ready) && !same_bytes(&ready, &version_path.join(plan.program_rel())) {
+            return err(Code::ChecksumMismatch, "copy");
+        }
+        aside = set_aside(&bin, &launcher).map_err(|e| io_err(&e))?;
+        if tools.fault == Some(Fault::DiedAside) {
+            return err(Code::IoFailed, "injected");
+        }
+        std::fs::rename(&ready, &launcher).map_err(|e| io_err(&e))?;
         created = !launcher_was_there;
+        if tools.fault == Some(Fault::DiedLinked) {
+            return err(Code::IoFailed, "injected");
+        }
         if tools.fault == Some(Fault::BeforeCurrent) {
             return err(Code::IoFailed, "injected");
         }
@@ -2434,8 +2627,17 @@ fn install_locked(
         agora_platform::write_private(&name_path.join("current"), plan.version.as_bytes())
             .map_err(|e| io_err(&e))
     })();
+    if matches!(tools.fault, Some(Fault::DiedAside | Fault::DiedLinked)) {
+        return err(Code::IoFailed, "injected");
+    }
     if let Err(e) = switched {
+        let _ = std::fs::remove_file(bin.join(format!("{}.tmp-{}", plan.exe, std::process::id())));
+        let mut launcher_back = true;
         match (&old_target, installed.as_deref()) {
+            // The very copy that was there, whatever the records say.
+            _ if aside.is_some() => {
+                launcher_back = aside.is_some_and(|a| std::fs::rename(a, &launcher).is_ok());
+            }
             // Exactly what the launcher pointed at before, even when `current` could not be read.
             (Some(t), _) => {
                 let _ = agora_platform::install_launcher(&bin.join(t), t, &launcher);
@@ -2449,6 +2651,7 @@ fn install_locked(
         }
         let restored = exe_was.put_back(&name_path.join("exe"))
             & current_was.put_back(&name_path.join("current"))
+            & launcher_back
             & (tools.fault != Some(Fault::RecordsUnrestorable));
         if !plan.kept {
             remove_version(&launcher, &plan.name, &plan.version, &version_path);
@@ -2458,6 +2661,10 @@ fn install_locked(
             return err(Code::IoFailed, "rollback_incomplete");
         }
         return Err(e);
+    }
+    // A copy that still runs cannot be removed on Windows: the next install or start does it.
+    if let Some(a) = aside {
+        let _ = std::fs::remove_file(a);
     }
     prune(
         &name_path,
@@ -2974,7 +3181,7 @@ mod rollback_launcher_tests {
         std::fs::create_dir_all(&bin).unwrap();
         let copy = bin.join("fake-agent-two");
         std::fs::write(&copy, b"a copy of the program").unwrap();
-        // The old criterion cannot tell a copy's version.
+        // No version folder holds this copy's bytes, so nothing tells its version.
         assert!(!launcher_uses(&copy, "fake-agent", "2.0.0"));
         remove_new_launcher(&copy, "fake-agent", "2.0.0", false);
         assert!(copy.exists(), "a copy this attempt did not make is kept");

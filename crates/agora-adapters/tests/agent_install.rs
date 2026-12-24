@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! ADR-0087 rung 3: the installer against a fake agent, a fake fetcher and a hostname table. Nothing here uses the network. The
-//! program the fake fetcher "downloads" is a shell script, so the tests that run it are skipped where scripts do not run (Windows);
-//! every test that fails before a program runs is checked on every system.
+//! program the fake fetcher "downloads" is a shell script; on Windows, which starts none, it is a small program that carries the script
+//! and does what it says (`support/stand_in.rs`, see [`bytes`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use agora_adapters::agent_install::{
     action, action_hash, blocked_address, compare_versions, curl_args, install, install_replanned,
-    kept_versions, last_seen_version, plan, plan_version, remember_list_version, Approval, Change,
-    Code, Fault, FetchRequest, Fetcher, InstallError, Plan, Resolver, SignatureCheck, SshKeygen,
-    Tools,
+    kept_versions, last_seen_version, mend_launchers, plan, plan_version, remember_list_version,
+    Approval, Change, Code, Fault, FetchRequest, Fetcher, InstallError, Plan, Resolver,
+    SignatureCheck, SshKeygen, Tools,
 };
 use agora_adapters::agent_packages::{verify_list, AgentList};
 use ring::digest;
@@ -51,8 +51,43 @@ impl Drop for Home {
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+/// The bytes of the program `script` stands for: the script itself, and on Windows a program that does what the script at its end says.
+fn bytes(script: &str) -> Vec<u8> {
+    if agora_platform::SHELL_SCRIPTS_RUN || !script.starts_with("#!/bin/sh\n") {
+        return script.into();
+    }
+    static PROGRAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let mut program = PROGRAM
+        .get_or_init(|| {
+            // Kept beside this test program under a name made from its source: the processes some tests start need it at once too.
+            let source = include_str!("support/stand_in.rs");
+            let name = hex(digest::digest(&digest::SHA256, source.as_bytes()).as_ref());
+            let me = std::env::current_exe().unwrap();
+            let built = me.with_file_name(format!("stand-in-{}.exe", &name[..16]));
+            if !built.exists() {
+                let own = Home::new();
+                let (rs, exe) = (own.0.join("stand_in.rs"), own.0.join("stand_in.exe"));
+                std::fs::write(&rs, source).unwrap();
+                let made = std::process::Command::new("rustc")
+                    .args(["--edition", "2021", "-o"])
+                    .args([&exe, &rs])
+                    .output()
+                    .unwrap();
+                assert!(made.status.success(), "{made:?}");
+                let aside = me.with_file_name(format!("stand-in-{}.tmp", std::process::id()));
+                std::fs::copy(&exe, &aside).unwrap();
+                let _ = std::fs::rename(&aside, &built);
+            }
+            std::fs::read(&built).unwrap()
+        })
+        .clone();
+    program.push(b'\n');
+    program.extend(script.bytes());
+    program
+}
+
 fn sha(text: &str) -> String {
-    hex(digest::digest(&digest::SHA256, text.as_bytes()).as_ref())
+    hex(digest::digest(&digest::SHA256, &bytes(text)).as_ref())
 }
 
 struct Opts {
@@ -150,7 +185,7 @@ impl Net {
     fn serving(body: &str) -> Self {
         let mut n = Net::default();
         n.bodies
-            .insert("https://agents.example.com/fake-agent".into(), body.into());
+            .insert("https://agents.example.com/fake-agent".into(), bytes(body));
         n.bodies.insert(
             "https://agents.example.com/fake-agent.sig".into(),
             b"sig".to_vec(),
@@ -220,9 +255,6 @@ fn run(
     let net = Net::serving(body);
     install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true)))
 }
-fn skip() -> bool {
-    !agora_platform::SHELL_SCRIPTS_RUN
-}
 fn nothing_live(home: &Home, version: &str) {
     let a = home.agents();
     assert!(
@@ -241,22 +273,30 @@ fn nothing_live(home: &Home, version: &str) {
 fn released(home: &Home) -> bool {
     std::fs::read_to_string(home.agents().join(".lock")).is_ok_and(|t| t.is_empty())
 }
+/// The program's file name in a version folder, as this system names it.
+fn program() -> String {
+    format!("fake-agent{}", agora_platform::EXECUTABLE_SUFFIX)
+}
+/// What the launcher leads to: the link's target, or on Windows, where it is a copy, the copy's bytes (so the versions a test installs
+/// must differ).
+fn leads_to(home: &Home) -> Vec<u8> {
+    let launcher = launcher(home);
+    match std::fs::read_link(&launcher) {
+        Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
+        Err(_) => std::fs::read(&launcher).unwrap(),
+    }
+}
 fn launcher(home: &Home) -> PathBuf {
-    home.agents()
-        .join("bin")
-        .join(format!("fake-agent{}", agora_platform::EXECUTABLE_SUFFIX))
+    home.agents().join("bin").join(program())
 }
 
 #[test]
 fn a_verified_download_is_installed_and_linked() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let o = run(&home, &Opts::new("1.2.3", GOOD), GOOD).unwrap();
     assert_eq!(o.version, "1.2.3");
     assert!(!o.unchanged);
-    assert!(o.dir.join("fake-agent").is_file());
+    assert!(o.dir.join(program()).is_file());
     assert!(launcher(&home).exists());
     assert_eq!(
         agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
@@ -280,9 +320,6 @@ fn a_verified_download_is_installed_and_linked() {
 
 #[test]
 fn installing_the_same_version_again_changes_nothing() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("1.2.3", GOOD), GOOD).unwrap();
     let l = list(&Opts::new("1.2.3", GOOD));
@@ -336,9 +373,6 @@ fn a_bad_signature_a_missing_key_and_a_good_signature() {
     assert_eq!(e.code, Code::SignatureInvalid);
     nothing_live(&home, "1.2.3");
     assert!(!launcher(&home).exists());
-    if skip() {
-        return;
-    }
     install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap();
     assert!(launcher(&home).exists());
 }
@@ -463,27 +497,21 @@ fn only_a_tar_gz_archive_is_read_so_far() {
 
 #[test]
 fn the_program_a_tar_gz_names_is_installed_and_verified() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let body = tar_gz(&[
         ("README.md", b"read me"),
-        ("./fake-agent-1.2.3/bin/fake-agent", GOOD.as_bytes()),
+        ("./fake-agent-1.2.3/bin/fake-agent", &bytes(GOOD)),
     ]);
     let o = run_archive(&home, &body, "fake-agent-1.2.3/bin/fake-agent").unwrap();
     assert_eq!(o.version, "1.2.3");
-    assert_eq!(
-        std::fs::read_to_string(o.dir.join("fake-agent")).unwrap(),
-        GOOD
-    );
+    assert_eq!(std::fs::read(o.dir.join(program())).unwrap(), bytes(GOOD));
     // Only the program (and the record of its install, ADR-0142 Amendment A): nothing else of the archive, and not the archive itself.
     let mut names: Vec<String> = std::fs::read_dir(&o.dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, [".agora-origin", "fake-agent"]);
+    assert_eq!(names, [".agora-origin".to_string(), program()]);
     assert!(launcher(&home).exists());
     assert!(released(&home));
     nothing_live(&home, "none");
@@ -491,24 +519,25 @@ fn the_program_a_tar_gz_names_is_installed_and_verified() {
 
 #[test]
 fn a_crafted_or_wrong_archive_installs_nothing() {
+    let good = bytes(GOOD);
     let home = Home::new();
     for (files, cmd, word) in [
         (
             vec![
-                ("../fake-agent", GOOD.as_bytes()),
-                ("bin/fake-agent", GOOD.as_bytes()),
+                ("../fake-agent", good.as_slice()),
+                ("bin/fake-agent", good.as_slice()),
             ],
             "bin/fake-agent",
             "archive_unsafe_path",
         ),
         (
-            vec![("bin/other", GOOD.as_bytes())],
+            vec![("bin/other", good.as_slice())],
             "bin/fake-agent",
             "archive_program_missing",
         ),
         (
             vec![
-                ("bin/fake-agent", GOOD.as_bytes()),
+                ("bin/fake-agent", good.as_slice()),
                 ("bin/fake-agent", b"evil".as_slice()),
             ],
             "bin/fake-agent",
@@ -609,9 +638,6 @@ fn private_and_special_addresses_are_never_downloaded_from() {
 
 #[test]
 fn the_checked_address_is_the_one_requested() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = list(&Opts::new("1.2.3", GOOD));
     let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
@@ -694,12 +720,9 @@ fn a_download_over_the_limit_is_stopped_and_leaves_nothing() {
 
 #[test]
 fn a_failed_verify_keeps_the_old_version_linked() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
-    run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
-    let before = std::fs::read_link(launcher(&home)).unwrap();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    let before = leads_to(&home);
     for (body, detail) in [
         ("#!/bin/sh\necho nothing useful\n", "no_match"),
         (
@@ -709,7 +732,7 @@ fn a_failed_verify_keeps_the_old_version_linked() {
     ] {
         let e = run(&home, &Opts::new("2.0.0", body), body).unwrap_err();
         assert_eq!((e.code, e.detail.as_str()), (Code::VerifyFailed, detail));
-        assert_eq!(std::fs::read_link(launcher(&home)).unwrap(), before);
+        assert_eq!(leads_to(&home), before);
         assert_eq!(
             agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
             Some("1.0.0")
@@ -720,7 +743,7 @@ fn a_failed_verify_keeps_the_old_version_linked() {
         .agents()
         .join("fake-agent")
         .join("1.0.0")
-        .join("fake-agent")
+        .join(program())
         .is_file());
 }
 
@@ -735,9 +758,6 @@ fn a_failed_verify_keeps_the_old_version_linked() {
 #[cfg(unix)]
 #[test]
 fn a_fork_while_the_program_is_written_never_makes_its_verify_busy() {
-    if skip() {
-        return;
-    }
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
@@ -761,9 +781,6 @@ fn a_fork_while_the_program_is_written_never_makes_its_verify_busy() {
 fn fork_while_the_program_is_written_alone() {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
-    if skip() {
-        return;
-    }
     struct ForkDuringWrite<'a> {
         net: &'a Net,
         hold: Duration,
@@ -815,12 +832,18 @@ fn fork_while_the_program_is_written_alone() {
 
 #[test]
 fn verify_runs_with_a_scrubbed_environment_and_a_time_limit() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     // The test process has a PATH with more in it; the program must not see it.
-    let body = "#!/bin/sh\nif [ \"$PATH\" = \"/usr/bin:/bin\" ] && [ -z \"$CARGO_HOME\" ] && [ -z \"$USER\" ]; then echo \"fake-agent 1\"; else echo \"leaked $PATH\"; fi\n";
+    let sh = "#!/bin/sh\nif [ \"$PATH\" = \"/usr/bin:/bin\" ] && [ -z \"$CARGO_HOME\" ] && [ -z \"$USER\" ]; then echo \"fake-agent 1\"; else echo \"leaked $PATH\"; fi\n";
+    let windows = format!(
+        "#!/bin/sh\nonly-path {}\n",
+        agora_platform::safe_search_path()
+    );
+    let body = if agora_platform::SHELL_SCRIPTS_RUN {
+        sh
+    } else {
+        windows.as_str()
+    };
     run(&home, &Opts::new("1.0.0", body), body).unwrap();
     let slow = "#!/bin/sh\nexec sleep 30\n";
     let l = list(&Opts::new("1.0.1", slow));
@@ -837,9 +860,6 @@ fn verify_runs_with_a_scrubbed_environment_and_a_time_limit() {
 
 #[test]
 fn an_older_version_needs_a_typed_go_back() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("2.0.0", GOOD), GOOD).unwrap();
     let l = list(&Opts::new("1.0.0", GOOD));
@@ -872,9 +892,6 @@ fn an_older_version_needs_a_typed_go_back() {
 
 #[test]
 fn only_the_new_and_the_previous_version_are_kept() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     for v in ["1.0.0", "1.1.0", "1.2.0"] {
         run(&home, &Opts::new(v, GOOD), GOOD).unwrap();
@@ -941,9 +958,6 @@ fn a_second_install_waits_out_a_live_lock_and_takes_over_a_dead_one() {
     let dead = child.id();
     child.wait().unwrap();
     std::fs::write(&lock, dead.to_string()).unwrap();
-    if skip() {
-        return;
-    }
     install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap();
     assert!(released(&home));
     // The same, in the current format (pid, start, boot): an identity that cannot be read falls back to the pid, which is gone.
@@ -962,9 +976,6 @@ fn a_second_install_waits_out_a_live_lock_and_takes_over_a_dead_one() {
 
 #[test]
 fn what_a_crash_left_is_removed_by_the_next_install() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let left = home.agents().join(".tmp-424242");
     std::fs::create_dir_all(left.join("stage")).unwrap();
@@ -1281,9 +1292,6 @@ fn with_lock(home: &Home, text: &str, age_secs: u64) -> Result<(), InstallError>
 
 #[test]
 fn an_empty_or_garbage_lock_nobody_holds_is_free_whatever_its_age() {
-    if skip() {
-        return;
-    }
     // Audit F100: the system lock tells who holds it; text that names no live owner (a released lock is empty) never blocks.
     for text in ["", "garbage", "0x12"] {
         for age in [0, 120] {
@@ -1296,9 +1304,6 @@ fn an_empty_or_garbage_lock_nobody_holds_is_free_whatever_its_age() {
 
 #[test]
 fn a_lock_of_a_reused_pid_is_stale() {
-    if skip() {
-        return;
-    }
     // This very pid, but a start time that is not this process's: a different process that got the pid later.
     let home = Home::new();
     with_lock(&home, &format!("{} 1 other-boot", std::process::id()), 0).unwrap();
@@ -1336,8 +1341,7 @@ fn owner_text(pid: u32) -> String {
     format!("{pid} {} {}", i.started, i.boot)
 }
 
-/// Runs on every system (review of audit F100: the Windows lock had no test). Where the fake agent cannot run, the install fails after
-/// its download, which is still inside the lock.
+/// Runs on every system (review of audit F100: the Windows lock had no test).
 #[test]
 fn a_held_lock_names_its_owner_and_refuses_another_install_until_released() {
     // Audit F100: the holder keeps the system lock; another install (here another thread of this process, which writes the same
@@ -1366,9 +1370,7 @@ fn a_held_lock_names_its_owner_and_refuses_another_install_until_released() {
     };
     let sig = Sig(true);
     let first = install(&p, &approval(&p), &home.0, &Tools::new(&net, &during, &sig));
-    if !skip() {
-        first.unwrap();
-    }
+    first.unwrap();
     let (text, other) = during.seen.into_inner().unwrap();
     if agora_platform::LOCK_FILES_MANDATORY {
         // Nobody else can read a held lock there (an older version judges it by its age instead).
@@ -1381,18 +1383,13 @@ fn a_held_lock_names_its_owner_and_refuses_another_install_until_released() {
     // Released: the next holder takes it (the list version is remembered under the same lock, on every system).
     remember_list_version(&home.0, 3).unwrap();
     assert_eq!(last_seen_version(&home.0).unwrap(), 3);
-    if !skip() {
-        let net = Net::serving(GOOD);
-        install(&p2, &approval(&p2), &home.0, &tools(&net, &Sig(true))).unwrap();
-    }
+    let net = Net::serving(GOOD);
+    install(&p2, &approval(&p2), &home.0, &tools(&net, &Sig(true))).unwrap();
     assert!(released(&home));
 }
 
 #[test]
 fn racing_installs_over_a_stale_lock_end_with_one_consistent_install() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     std::fs::create_dir_all(home.agents()).unwrap();
     std::fs::write(home.agents().join(".lock"), "").unwrap();
@@ -1639,12 +1636,9 @@ fn a_lock_an_older_version_left_with_a_second_name_is_taken() {
 
 #[test]
 fn a_failure_after_the_launcher_moved_puts_the_old_launcher_back() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
-    run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
-    let before = std::fs::read_link(launcher(&home)).unwrap();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    let before = leads_to(&home);
     let l = list(&Opts::new("2.0.0", GOOD));
     let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
     let net = Net::serving(GOOD);
@@ -1652,7 +1646,7 @@ fn a_failure_after_the_launcher_moved_puts_the_old_launcher_back() {
     t.fault = Some(Fault::BeforeCurrent);
     let e = install(&p, &approval(&p), &home.0, &t).unwrap_err();
     assert_eq!(e.detail, "injected");
-    assert_eq!(std::fs::read_link(launcher(&home)).unwrap(), before);
+    assert_eq!(leads_to(&home), before);
     assert!(launcher(&home).exists(), "the launcher must still resolve");
     nothing_live(&home, "2.0.0");
     // A first install that fails after the move leaves no launcher at all.
@@ -1669,12 +1663,9 @@ fn a_failure_after_the_launcher_moved_puts_the_old_launcher_back() {
 
 #[test]
 fn a_failed_write_of_current_is_rolled_back_for_real() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
-    run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
-    let before = std::fs::read_link(launcher(&home)).unwrap();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    let before = leads_to(&home);
     let l = list(&Opts::new("2.0.0", GOOD));
     let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
     // A folder where `current` must go makes the real write fail.
@@ -1683,26 +1674,116 @@ fn a_failed_write_of_current_is_rolled_back_for_real() {
     std::fs::create_dir(&current).unwrap();
     let net = Net::serving(GOOD);
     install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap_err();
-    assert_eq!(std::fs::read_link(launcher(&home)).unwrap(), before);
+    assert_eq!(leads_to(&home), before);
     assert!(home
         .agents()
         .join("fake-agent")
         .join("1.0.0")
-        .join("fake-agent")
+        .join(program())
         .is_file());
     assert!(!home.agents().join("fake-agent").join("2.0.0").exists());
+}
+
+/// The copies set aside in `bin` (none once an install or a mend is over).
+fn set_aside(home: &Home) -> Vec<String> {
+    std::fs::read_dir(home.agents().join("bin"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains(".before-"))
+        .collect()
+}
+
+/// t-14531: a switch whose process ends half-way leaves no agent without its launcher: the next start, or the next install, puts the
+/// one set aside back. Only where the launcher is a copy; a link is replaced in one step.
+#[test]
+fn a_switch_that_died_between_its_steps_gets_its_old_launcher_back() {
+    for fault in [Fault::DiedAside, Fault::DiedLinked] {
+        let home = Home::new();
+        run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+        if std::fs::read_link(launcher(&home)).is_ok() {
+            eprintln!("skipped: the launcher is a link on this system");
+            return;
+        }
+        let before = leads_to(&home);
+        let die = || {
+            let l = list(&Opts::new("2.0.0", GOOD));
+            let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
+            let net = Net::serving(GOOD);
+            let mut t = tools(&net, &Sig(true));
+            t.fault = Some(fault);
+            install(&p, &approval(&p), &home.0, &t).unwrap_err();
+            assert_eq!(set_aside(&home).len(), 1, "{fault:?}");
+            assert_eq!(launcher(&home).exists(), fault == Fault::DiedLinked);
+        };
+        die();
+        mend_launchers(&home.0);
+        assert_eq!(leads_to(&home), before, "{fault:?}");
+        assert!(set_aside(&home).is_empty());
+        // Twice in a row, and then an install that goes through.
+        die();
+        die();
+        run(&home, &Opts::new("2.0.0", GOOD), GOOD).unwrap();
+        assert_eq!(
+            agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
+            Some("2.0.0")
+        );
+        assert_ne!(leads_to(&home), before);
+        assert!(set_aside(&home).is_empty());
+    }
+}
+
+/// t-14531: a program that runs from its launcher can be updated (on Windows a running program can be renamed, not replaced), twice in
+/// one session too: each one set aside keeps a name of its own, a mend while they run changes nothing, and the first mend after they
+/// ended clears them.
+#[test]
+fn an_agent_that_runs_from_its_launcher_is_updated() {
+    let home = Home::new();
+    let stays = |v: &str| {
+        format!("#!/bin/sh\necho \"fake-agent {v}\"\n[ \"$1\" = --version ] || exec sleep 30\n")
+    };
+    let mut running = Children(Vec::new());
+    for version in ["1.0.0", "2.0.0"] {
+        let body = stays(version);
+        run(&home, &Opts::new(version, &body), &body).unwrap();
+        running.0.push(
+            std::process::Command::new(launcher(&home))
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        // It runs once it has said its line.
+        let out = running.0.last_mut().unwrap().stdout.take().unwrap();
+        let mut said = String::new();
+        io::BufRead::read_line(&mut io::BufReader::new(out), &mut said).unwrap();
+        assert_eq!(said.trim(), format!("fake-agent {version}"));
+    }
+    run(&home, &Opts::new("3.0.0", GOOD), GOOD).unwrap();
+    let copies = std::fs::read_link(launcher(&home)).is_err();
+    let now = leads_to(&home);
+    for _ in 0..2 {
+        if copies {
+            assert_eq!(set_aside(&home).len(), 2);
+            assert_eq!(now, bytes(GOOD));
+        }
+        for c in &mut running.0 {
+            assert!(c.try_wait().unwrap().is_none(), "still running");
+        }
+        mend_launchers(&home.0);
+        assert_eq!(leads_to(&home), now);
+    }
+    drop(running);
+    mend_launchers(&home.0);
+    assert!(set_aside(&home).is_empty());
+    assert_eq!(leads_to(&home), now);
 }
 
 /// Codex review of #1027: an update that renames the program and then fails puts the `exe` record (which agent owns which launcher
 /// name) back with `current`, so the old launcher keeps its owner and the new name is not claimed by a version that was rolled back.
 #[test]
 fn a_failed_update_that_renames_the_program_puts_the_exe_record_back() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
-    run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
-    let before = std::fs::read_link(launcher(&home)).unwrap();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    let before = leads_to(&home);
     let exe_file = home.agents().join("fake-agent").join("exe");
     let old_exe = std::fs::read_to_string(&exe_file).unwrap();
     let mut o = Opts::new("2.0.0", GOOD);
@@ -1717,7 +1798,7 @@ fn a_failed_update_that_renames_the_program_puts_the_exe_record_back() {
     let net = Net::serving(GOOD);
     let e = install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap_err();
     assert_eq!(e.code, Code::IoFailed);
-    assert_eq!(std::fs::read_link(launcher(&home)).unwrap(), before);
+    assert_eq!(leads_to(&home), before);
     assert_eq!(std::fs::read_to_string(&exe_file).unwrap(), old_exe);
     assert!(
         !home.agents().join("bin").join(&p.exe).exists(),
@@ -1730,9 +1811,6 @@ fn a_failed_update_that_renames_the_program_puts_the_exe_record_back() {
 /// rollback (Codex review of #1027).
 #[test]
 fn a_rollback_that_cannot_restore_the_records_says_so() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
     let l = list(&Opts::new("2.0.0", GOOD));
@@ -1749,12 +1827,9 @@ fn a_rollback_that_cannot_restore_the_records_says_so() {
 
 #[test]
 fn a_failed_write_of_exe_keeps_current_on_the_previous_version() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
-    run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
-    let before = std::fs::read_link(launcher(&home)).unwrap();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    let before = leads_to(&home);
     let l = list(&Opts::new("2.0.0", GOOD));
     let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
     let exe_meta = home.agents().join("fake-agent").join("exe");
@@ -1762,7 +1837,7 @@ fn a_failed_write_of_exe_keeps_current_on_the_previous_version() {
     std::fs::create_dir(&exe_meta).unwrap();
     let net = Net::serving(GOOD);
     install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap_err();
-    assert_eq!(std::fs::read_link(launcher(&home)).unwrap(), before);
+    assert_eq!(leads_to(&home), before);
     assert_eq!(
         std::fs::read_to_string(home.agents().join("fake-agent").join("current")).unwrap(),
         "1.0.0"
@@ -1792,9 +1867,6 @@ fn dot_and_dotdot_in_current_are_rejected_by_installed_version() {
 
 #[test]
 fn a_folder_the_launcher_uses_is_never_removed() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
     // `current` is lost, so the plan sees a fresh install of the very version the launcher resolves into.
@@ -1811,9 +1883,6 @@ fn a_folder_the_launcher_uses_is_never_removed() {
 
 #[test]
 fn a_launcher_name_belongs_to_one_agent_and_bin_is_not_an_agent() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("1.0.0", GOOD), GOOD).unwrap();
     // Another agent folder claims the same program name.
@@ -2089,9 +2158,6 @@ fn a_signed_approval_holds_only_for_the_exact_plan_the_node_made() {
 
 #[test]
 fn a_signature_approves_going_back_only_when_the_version_was_asked_for() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     run(&home, &Opts::new("2.0.0", GOOD), GOOD).unwrap();
     let p = plan(
@@ -2135,9 +2201,6 @@ fn a_signature_approves_going_back_only_when_the_version_was_asked_for() {
 /// install that ran meanwhile (here: the signed version is already there) turns the same signature into a mismatch.
 #[test]
 fn a_signed_install_plans_again_under_the_lock() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let o = Opts::new("1.2.3", GOOD);
     let l = list(&o);
@@ -2234,9 +2297,6 @@ fn two_installed(home: &Home, min: &'static str) -> AgentList {
 
 #[test]
 fn a_kept_version_inside_the_range_is_gone_back_to_by_a_relink_with_no_download() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = two_installed(&home, "1.0.0");
     assert_eq!(
@@ -2288,9 +2348,6 @@ fn a_kept_version_inside_the_range_is_gone_back_to_by_a_relink_with_no_download(
 
 #[test]
 fn track_pin_and_outside_the_range_keep_nothing_to_go_back_to() {
-    if skip() {
-        return;
-    }
     let refused = |l: &AgentList, home: &Home| {
         assert!(kept_versions(l, "fake-agent", PLATFORM, &home.0).is_empty());
         let e = plan_version(l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap_err();
@@ -2330,9 +2387,6 @@ fn track_pin_and_outside_the_range_keep_nothing_to_go_back_to() {
 #[cfg(unix)]
 #[test]
 fn a_kept_folder_or_program_that_is_a_link_is_not_offered() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = two_installed(&home, "1.0.0");
     let kept = home.agents().join("fake-agent").join("1.0.0");
@@ -2349,12 +2403,9 @@ fn a_kept_folder_or_program_that_is_a_link_is_not_offered() {
 
 #[test]
 fn a_failed_relink_puts_the_launcher_back_and_keeps_the_kept_folder() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = two_installed(&home, "1.0.0");
-    let before = std::fs::read_link(launcher(&home)).ok();
+    let before = leads_to(&home);
     let p = plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap();
     let net = Net::default();
     let mut t = tools(&net, &Sig(true));
@@ -2363,14 +2414,14 @@ fn a_failed_relink_puts_the_launcher_back_and_keeps_the_kept_folder() {
         install(&p, &approval(&p), &home.0, &t).unwrap_err().detail,
         "injected"
     );
-    assert_eq!(std::fs::read_link(launcher(&home)).ok(), before);
+    assert_eq!(leads_to(&home), before);
     let kept = home.agents().join("fake-agent").join("1.0.0");
-    assert!(kept.join("fake-agent").is_file(), "the kept folder stays");
+    assert!(kept.join(program()).is_file(), "the kept folder stays");
     // A kept program that no longer passes `verify` is not linked, and its folder stays too.
-    std::fs::write(kept.join("fake-agent"), "#!/bin/sh\necho broken\n").unwrap();
+    std::fs::write(kept.join(program()), bytes("#!/bin/sh\necho broken\n")).unwrap();
     let e = install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap_err();
     assert_eq!(e.code, Code::VerifyFailed);
-    assert!(kept.join("fake-agent").is_file());
+    assert!(kept.join(program()).is_file());
     assert_eq!(
         agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
         Some("1.1.0")
@@ -2379,9 +2430,6 @@ fn a_failed_relink_puts_the_launcher_back_and_keeps_the_kept_folder() {
 
 #[test]
 fn a_kept_version_from_another_publisher_with_no_record_or_changed_bytes_is_not_offered() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = two_installed(&home, "1.0.0");
     let kept = home.agents().join("fake-agent").join("1.0.0");
@@ -2411,8 +2459,8 @@ fn a_kept_version_from_another_publisher_with_no_record_or_changed_bytes_is_not_
     std::fs::write(kept.join(".agora-origin"), &origin).unwrap();
     assert_eq!(offered(&home), ["1.0.0"]);
     std::fs::write(
-        kept.join("fake-agent"),
-        "#!/bin/sh\necho \"fake-agent 6.6.6\"\n",
+        kept.join(program()),
+        bytes("#!/bin/sh\necho \"fake-agent 6.6.6\"\n"),
     )
     .unwrap();
     let e = plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap_err();
@@ -2423,9 +2471,6 @@ fn a_kept_version_from_another_publisher_with_no_record_or_changed_bytes_is_not_
 #[test]
 fn a_kept_folder_or_program_others_can_write_is_not_offered() {
     use std::os::unix::fs::PermissionsExt;
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let l = two_installed(&home, "1.0.0");
     let kept = home.agents().join("fake-agent").join("1.0.0");
@@ -2779,9 +2824,10 @@ fn tree_files() -> Vec<(&'static str, bool)> {
 
 fn tree_body(extra: &[(&str, &[u8])]) -> Vec<u8> {
     let main = format!("pkg/{}", TREE_ENTRY.as_str());
+    let main_bytes = bytes(TREE_MAIN);
     let mut files: Vec<(&str, &[u8])> = vec![
         ("README.md", b"outside the root"),
-        (main.as_str(), TREE_MAIN.as_bytes()),
+        (main.as_str(), &main_bytes),
         ("pkg/lib/ver.sh", b"V=1.2.3\n"),
         ("pkg/share/notes.txt", b"notes"),
     ];
@@ -2805,9 +2851,6 @@ fn run_tree(
 /// verified where it lies; the launcher and the node's lookup lead to it, not to a copy.
 #[test]
 fn a_tree_is_installed_whole_and_its_entrypoint_runs_in_its_folder() {
-    if skip() {
-        return;
-    }
     let home = Home::new();
     let o = run_tree(&home, &tree_body(&[]), &tree_files()).unwrap();
     assert_eq!(o.version, "1.2.3");
@@ -2881,15 +2924,12 @@ fn files_under(dir: &Path) -> Vec<String> {
 /// in the version folder, which holds exactly the listed files and the two records; the throwaway home goes too.
 #[test]
 fn a_verify_leaves_nothing_in_the_version_folder() {
-    if skip() {
-        return;
-    }
     let main = "#!/bin/sh
 mkdir -p \"$HOME/.fake-agent/tmp\" && echo s > \"$HOME/.fake-agent/tmp/lock\" && echo c > ./cwd-note && \
                 . \"$(dirname \"$0\")/../lib/ver.sh\" && echo \"fake-agent $V\"\n";
     let entry = format!("pkg/{}", TREE_ENTRY.as_str());
     let body = tar_gz(&[
-        (entry.as_str(), main.as_bytes()),
+        (entry.as_str(), &bytes(main)),
         ("pkg/lib/ver.sh", b"V=1.2.3\n"),
         ("pkg/share/notes.txt", b"notes"),
     ]);

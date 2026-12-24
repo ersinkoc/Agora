@@ -235,7 +235,11 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    and the `provides` program must exist (`verify_failed`, `timeout`). Only then the launcher moves (atomic rename) and `current` is
    written; if either step fails the previous launcher is put back first. A failed verify removes the new folder and leaves the old
    launcher. A folder the launcher resolves into is never removed. The new version and the one before it are kept; older
-   ones are removed.
+   ones are removed. Where the launcher is a copy (Windows), the new one is made and checked under another name, then the old one is
+   renamed to `<exe>.before-<n>` in `bin`, which works while it runs, and the new one takes its name; the old one is renamed back on
+   any failure. It is removed once `current` is written, or, while it still
+   runs, by a later install or node start. Which version a copy stands for is told by its size and bytes. When neither record can be
+   read and no version folder holds those bytes, a version folder that is already there is not replaced (`in_use`).
 9. **One at a time, and crashes.** `<AGORA_HOME>/agents/.lock` is held with the system's file lock (`File::try_lock`; opened through
    the held `agents` folder with `ConfinedDir::open_lock`, the checks of `agora_platform::open_lock_private`), which the system releases when its owner ends, so a crash never leaves it held and nothing
    is taken over (audit F100: the earlier rename-and-check takeover let two installs hold it at once). A lock held by another install
@@ -255,7 +259,8 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    process would not exclude each other; each `agora agent install` is its own process) and needs the server's lock service; on
    macOS a file system without these locks makes every install fail with `agent.install.io_failed`. The list version is remembered
    under the same lock. Every run first removes `.tmp-*` folders, `.lock.stale-*` files older versions left and half-made launchers
-   a crash left.
+   a crash left, and puts back a launcher a crash left set aside (`<exe>.before-<n>`) unless the switch had been recorded; a node's
+   start does this last part too, but only when no install holds the lock.
 10. **Never** a script from the entry, `sudo`, a shell profile edit, or a write outside `<AGORA_HOME>`.
 
 Test seams: `Tools` carries the resolver, the fetcher and the signature checker; the command line always passes the strict ones

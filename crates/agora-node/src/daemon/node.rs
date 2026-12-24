@@ -198,6 +198,9 @@ impl Node {
         // reservation does not stop the node: its agents run on, and messages are refused until the mesh's ticker reserves.
         mesh.reserve_ids(&cfg.data_dir);
 
+        // t-14531: before any agent starts, a launcher that an install ended half-way had set aside comes back.
+        agora_adapters::agent_install::mend_launchers(&agora_adapters::package::agora_home());
+
         let mut sup = Supervisor::new(SupervisorConfig {
             node: NodeId::new(cfg.node_id.clone()),
             restart: RestartPolicy::default(),
