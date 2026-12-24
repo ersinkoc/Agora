@@ -42,6 +42,16 @@ try {
   assert.match(await reach.innerText(), /2.*1/);
   assert.equal(await room.locator('input').isChecked(), false);
   assert.equal(await room.locator('select').inputValue(), '60');
+  // The text survives a room switch, while the broadcast choices start afresh.
+  await room.locator('textarea').fill('Unsent words');
+  await room.locator('input[type=checkbox]').check();
+  await page.locator('aside.shell-side [data-chat-room]').first().click();
+  await open();
+  assert.equal(await room.locator('textarea').inputValue(), 'Unsent words');
+  assert.equal(await room.locator('input[type=checkbox]').isChecked(), false);
+  assert.equal(await room.locator('select').inputValue(), '60');
+  assert.equal(await projects.first().getAttribute('aria-pressed'), 'false');
+  await room.locator('textarea').fill('');
   const body = 'Two project test · ğ';
   await room.locator('textarea').fill(body);
   await room.locator('button[type=submit]').click();

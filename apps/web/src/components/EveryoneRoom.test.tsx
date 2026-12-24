@@ -5,6 +5,7 @@ import { it, expect, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { allAgents, audience, canMessageEveryone, EVERYONE_CAPABILITY, everyonePost, messageSize, type EveryoneAccess, type Draft } from '../net/everyone';
 import { applyEvent, emptyView, fromSnapshot } from '../net/view';
+import { clearReloadDrafts } from '../net/reloadDrafts';
 import { ChatFolders } from '../shell/ChatPlace';
 import { PhoneChat } from '../phone/PhoneChat';
 import { Everyone, EveryoneRoom, rateIssue } from './EveryoneRoom';
@@ -146,6 +147,85 @@ it('keeps a failed draft and its deadline and key, ignores duplicate submit, cle
     expect(input.value).toBe('');
     expect(wake.checked).toBe(false);
   } finally { await act(async () => root.unmount()); }
+});
+
+it('keeps only unsent Everyone words when the room is left, then forgets them on Lock', async () => {
+  clearReloadDrafts();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const access = { fleet, machines, history: [], post: vi.fn() };
+  const input = () => host.querySelector('textarea')!;
+  try {
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '  private words  ');
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+      host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+      host.querySelector<HTMLButtonElement>('button[data-dimension=projectIds]')!.click();
+    });
+    await act(async () => root.render(null));
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    expect(input().value).toBe('  private words  ');
+    expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
+    expect(host.querySelector('select')!.value).toBe('60');
+    expect(host.querySelector<HTMLButtonElement>('button[data-dimension=projectIds]')!.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => root.render(null));
+    clearReloadDrafts();
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    expect(input().value).toBe('');
+  } finally { await act(async () => root.unmount()); clearReloadDrafts(); }
+});
+
+it('does not keep Everyone words while a post is in flight', async () => {
+  clearReloadDrafts();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let reject!: (reason: unknown) => void;
+  const post = vi.fn<EveryoneAccess['post']>().mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const access = { fleet, machines, history: [], post };
+  try {
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    const input = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'maybe sent');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(null));
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    expect(host.querySelector('textarea')!.value).toBe('');
+    await act(async () => reject({ code: 'rate.limited' }));
+  } finally { await act(async () => root.unmount()); clearReloadDrafts(); }
+});
+
+it('returns refused Everyone words, but never restores a send whose outcome is unknown', async () => {
+  clearReloadDrafts();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const post = vi.fn<EveryoneAccess['post']>()
+    .mockRejectedValueOnce({ code: 'rate.limited' })
+    .mockRejectedValueOnce({ code: 'transport.unavailable', params: { field: 'scope' } });
+  const access = { fleet, machines, history: [], post };
+  const input = () => host.querySelector('textarea')!;
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const send = async () => act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  try {
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    await type('refused');
+    await send();
+    await act(async () => root.render(null));
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    expect(input().value).toBe('refused');
+    await type('unknown');
+    await send();
+    await act(async () => root.render(null));
+    await act(async () => root.render(<EveryoneRoom access={access} />));
+    expect(input().value).toBe('');
+  } finally { await act(async () => root.unmount()); clearReloadDrafts(); }
 });
 
 it('says when the person can message everyone again, and keeps the general text for an older hub (t-10734)', async () => {

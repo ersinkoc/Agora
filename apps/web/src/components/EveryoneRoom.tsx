@@ -1,10 +1,11 @@
-import { createContext, useMemo, useRef, useState } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState } from 'react';
 import { TaskRefText } from './TaskRef';
 import { t } from '../i18n';
 import { allAgents, audience, dimensions, limits, messageSize, type Dimension, type Draft, type EveryoneAccess, type Receipt } from '../net/everyone';
 import { visible } from '../net/hidden';
 import { when } from '../net/time';
 import { TEAM_CHAT_MAX_BYTES } from '../net/teamChatPost';
+import { draftsCleared, keepDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { Button } from './kit';
 import { Icon } from './Icon';
 import './everyone.css';
@@ -24,6 +25,8 @@ export function rateIssue(params: Record<string, unknown> | undefined): Issue {
     : { key: 'everyone-rate-minutes', args: { limit, minutes: Math.ceil(whole / 60) } };
 }
 const headings = { projectIds: 'shell-group-projects', nodeIds: 'shell-group-machines', kinds: 'everyone-kinds' };
+// Everyone is one hub-wide room. The draft owner handles hub/person changes and Lock.
+const bodyDraftKey = 'everyone:body';
 
 export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess; phone?: boolean }) {
   const [scope, setScope] = useState(allAgents);
@@ -33,7 +36,22 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const retry = useRef<{ key: string; draft: Draft } | undefined>(undefined);
+  const latestBody = useRef('');
+  const keepOnLeave = useRef(true);
+  const draftEra = useRef(draftsCleared());
   const [result, setResult] = useState<Receipt | Issue>();
+  useEffect(() => {
+    const saved = takeKeptDraft(bodyDraftKey);
+    if (typeof saved === 'string') {
+      latestBody.current = saved;
+      setBody(saved);
+    }
+    return () => {
+      if (draftEra.current === draftsCleared() && keepOnLeave.current && !inFlight.current && latestBody.current.trim()) {
+        keepDraft(bodyDraftKey, latestBody.current);
+      }
+    };
+  }, []);
   const { fleet, machines, history, runs } = access;
   const target = useMemo(() => audience(fleet, machines, scope, runs), [fleet, machines, scope, runs]);
   const { text, bytes, valid } = messageSize(body);
@@ -58,6 +76,8 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
   async function send() {
     if (!canSend || inFlight.current) return;
     inFlight.current = true;
+    keepOnLeave.current = false;
+    keepDraft(bodyDraftKey, undefined);
     setBusy(true);
     setResult(undefined);
     try {
@@ -68,11 +88,16 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
       };
       const receipt = await access.post(request.draft, request.key);
       retry.current = undefined;
+      latestBody.current = '';
       setBody('');
       setWake(false);
       setResult(receipt);
     } catch (e) {
       const error = e as { code?: string; params?: Record<string, string> } | undefined;
+      // These replies prove the hub refused the post; a lost connection leaves its outcome unknown.
+      keepOnLeave.current = error?.code === 'rate.limited' || error?.code === 'auth.forbidden'
+        || error?.code === 'mesh.body_too_large'
+        || (error?.code === 'protocol.invalid_message' && error?.params?.field === 'scope');
       setResult(error?.code === 'rate.limited' ? (String(error.params?.limit) === '32' ? { key: 'everyone-queue' } : rateIssue(error.params))
         : { key: error?.code === 'auth.forbidden' ? 'everyone-forbidden'
           : error?.params?.field === 'scope' ? 'everyone-limit'
@@ -108,7 +133,7 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
             </div>
           </div>)}
           <label className="grid gap-1 font-medium">{t('team-chat-post-body')}
-            <textarea rows={4} value={body} placeholder={t('team-chat-post-placeholder')} onChange={e => { edit(); setBody(e.target.value); }} />
+            <textarea rows={4} value={body} placeholder={t('team-chat-post-placeholder')} onChange={e => { edit(); latestBody.current = e.target.value; keepOnLeave.current = true; setBody(e.target.value); }} />
           </label>
           <div className="everyone-delivery">
             <label><input type="checkbox" checked={wake} onChange={e => { edit(); setWake(e.target.checked); }} />{t('everyone-wake')}</label>

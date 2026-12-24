@@ -18,6 +18,7 @@
     {"id": "place.projects", "steps": [{"place": "Projects"}], "expect": "main[data-place=\"board\"]"},
     {"id": "chat.project-recipient", "steps": [{"hash": "#/chat"}, {"click": "[data-chat-list] [data-chat-room]"}], "expect": "form.team-composer [data-team-to]:has-text('Everyone in')"},
     {"id": "chat.opens-with-composer", "steps": [{"hash": "#/chat"}], "expect": ".chat-mailbox__compose textarea"},
+    {"id": "chat.everyone-composer", "steps": [{"hash": "#/chat"}, {"click": "aside.shell-side button:has(.kit-row__label:text-is('Everyone'))"}], "expect": "[data-everyone] textarea"},
     {"id": "place.chat", "steps": [{"place": "Team chat"}], "expect": "main[data-place=\"chat\"]"},
     {"id": "place.usage", "steps": [{"place": "Usage"}], "expect": "main[data-place=\"usage\"]"},
     {"id": "place.machines", "steps": [{"place": "Machines"}], "expect": "main[data-place=\"machines\"]"},
