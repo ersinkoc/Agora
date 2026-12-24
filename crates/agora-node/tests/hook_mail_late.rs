@@ -214,6 +214,109 @@ fn a_verdict_answered_after_the_hooks_budget_is_neither_kept_nor_given() {
     assert_eq!(kept, 1, "nothing counted for the late answer");
 }
 
+/// A run a person started may not stand by before a turn of it ended. A stop reported while the node is held up carries no verdict, but
+/// the turn did end: the stand that follows it parks, and a message wakes the run.
+#[test]
+fn a_first_turns_end_reported_late_still_lets_a_persons_run_stand_by() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOOK_COMMANDS_POSIX
+    {
+        eprintln!("skipped: no shell reporters on this system");
+        return;
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("hmturn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/policy"), "mesh.wake_terminal = any\n").unwrap();
+    let fake = fake_agent_bin::path();
+    let gate = |n: u8| dir.join(format!("go{n}")).display().to_string();
+    let out = |n: u8| dir.join(format!("answer{n}"));
+    let stand_only = json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "seq": 2, "event": "Stop", "stand_s": 60}})
+    .to_string();
+    let step = |n: u8, seq: u64| {
+        format!(
+            "while [ ! -e {} ]; do sleep 0.02; done\n{} --send-report {} {}\n",
+            q(&gate(n)),
+            q(&fake),
+            q(&if n == 1 {
+                stop_line(seq)
+            } else {
+                stand_only.clone()
+            }),
+            q(&out(n).display().to_string())
+        )
+    };
+    std::fs::write(
+        dir.join("agent.sh"),
+        format!("{}{}sleep 600\n", step(1, 1), step(2, 2)),
+    )
+    .unwrap();
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("mailed.toml"),
+        format!(
+            "kind = \"mailed\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 33\n[process]\nlaunch = [\"sh\", {}]\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n",
+            serde_json::to_string(&dir.join("agent.sh").display().to_string()).unwrap()
+        ),
+    )
+    .unwrap();
+    let n = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-t6388".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("worktrees"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let r = c
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "mailed".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(Ok_::AgentStart(s)) = r.result else {
+        panic!("not started");
+    };
+    let agent = AgentId::new(&s.agent_id);
+    let held = n.supervisor.lock().unwrap();
+    std::fs::write(gate(1), "").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    drop(held);
+    let (a, _) = answer(&out(1));
+    assert_eq!(a["result"]["accepted"], true, "{a}");
+    std::fs::write(gate(2), "").unwrap();
+    let stands = || {
+        std::fs::read_to_string(dir.join("data").join(agora_node::mesh_notice::AUDIT_FILE))
+            .unwrap_or_default()
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !stands().contains(" stand ") {
+        assert!(Instant::now() < end, "the stand was never judged");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(stands().contains(" stand parked"), "{}", stands());
+    send(&n, "sender-1", agent.as_str(), "one");
+    let (a, _) = answer(&out(2));
+    drop(n);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(a["result"]["mail"]["say"], "block", "{a}");
+}
+
 /// t-6331 with t-6388: a `Stop` report that stands by (`stand_s`, Codex's blocking `Stop`) is waited for by its hook for the whole
 /// stand, so a verdict the node gives after the plain report's second still reaches it: it is given and kept. The same hold as above.
 #[test]

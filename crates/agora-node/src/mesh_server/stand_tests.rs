@@ -431,6 +431,40 @@ fn a_stand_only_line_judges_no_block_and_no_work_within_the_grace() {
     }
 }
 
+/// The turn's own `Stop` report runs beside a stand-only line and may be recorded after its first look.
+#[test]
+fn a_stand_only_line_waits_the_grace_for_the_first_turns_end() {
+    let late = |n, _, _| {
+        Ok(match n {
+            0 => StandLook::Refused("first_turn"),
+            1 => StandLook::Park(RUN, 4),
+            _ => StandLook::Block(BLOCK),
+        })
+    };
+    let r = scripted(late);
+    let (sig, clock) = (Sig::new(), TestClock::new());
+    let (out, _) = stand(&r, &ask(1800, false), &sig.signals(), &mut || false, &clock);
+    assert_eq!(out["mail"]["say"], "block", "{out}");
+    assert!(r.refused.lock().unwrap().is_empty());
+    // No turn's end within the grace: refused, with one trace.
+    let r = scripted(|_, _, _| Ok(StandLook::Refused("first_turn")));
+    let (sig, clock) = (Sig::new(), TestClock::new());
+    let (out, took) = stand(&r, &ask(1800, false), &sig.signals(), &mut || false, &clock);
+    assert_eq!(out["stood"], "first_turn");
+    assert!(
+        took >= STAND_GRACE && took < STAND_GRACE + STAND_LOOK,
+        "{took:?}"
+    );
+    assert_eq!(*r.refused.lock().unwrap(), ["first_turn"]);
+    // A stand after its own report, and any other refusal, is answered at once.
+    for (ask, word) in [(ask(1800, true), "first_turn"), (ask(1800, false), "row")] {
+        let r = scripted(move |_, _, _| Ok(StandLook::Refused(word)));
+        let (sig, clock) = (Sig::new(), TestClock::new());
+        let (out, took) = stand(&r, &ask, &sig.signals(), &mut || false, &clock);
+        assert_eq!((&out["stood"], took), (&json!(word), Duration::ZERO));
+    }
+}
+
 #[test]
 fn a_block_the_commit_no_longer_finds_leaves_the_stand_parked() {
     // Another hook of the run told the item between the look and the commit.

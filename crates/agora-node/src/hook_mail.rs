@@ -112,6 +112,13 @@ pub struct HookRun {
     turn_ended: bool,
 }
 
+/// A stop of the run was let through: a turn of it ended. Also said of a stop answered too late to carry a verdict ([`ANSWER_WITHIN`]):
+/// its hook printed nothing, so the tool ended the turn.
+pub fn let_through(h: &mut HookRun) {
+    h.row = 0;
+    h.turn_ended = true;
+}
+
 /// The rule for one hook of a run: its answer, with `h` and the run's wake times (`wakes`, shared with the typed wake, at most
 /// `budget.0` in any `budget.1`) brought up to date. The caller keeps both, per run.
 pub fn judge(
@@ -137,8 +144,7 @@ pub fn judge(
         }
         Role::Stop => {
             fn allow(h: &mut HookRun) -> Option<Verdict> {
-                h.row = 0;
-                h.turn_ended = true;
+                let_through(h);
                 None
             }
             if !waiting

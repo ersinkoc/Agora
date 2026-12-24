@@ -1152,7 +1152,6 @@ fn a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_end
     let lines = wait_hook_lines(&log, 3);
     assert_eq!(lines[2], "HOOK[Stop]:");
     rig.wait_state("idle");
-    // Its first look, two seconds in, parks it.
     let end = Instant::now() + Duration::from_secs(20);
     while parked() == before {
         assert!(Instant::now() < end, "the second stand never parked");

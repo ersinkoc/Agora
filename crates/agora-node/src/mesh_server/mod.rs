@@ -1142,8 +1142,8 @@ impl Drop for OpenStand<'_> {
 /// blocked with the fixed line, as at the end of a turn), its time runs out, a person types into its terminal or prompts it, the run
 /// works again or ends, a newer stand of the agent takes its place, the hook goes away (`hung_up`) or the endpoint closes. The
 /// answer: the mail verdict, or `{"accepted":true,"stood":<word>}`; a first look refused is refused as a report is. The first look
-/// checks the stand at once; a stand-only line ([`StandAsk::reported`] false) judges no block and no working state within
-/// [`STAND_GRACE`], so the turn's own `Stop` report, sent beside it, is taken first. Called on the connection's own thread, which it
+/// checks the stand at once; a stand-only line ([`StandAsk::reported`] false) judges no block, no working state and no missing first
+/// turn within [`STAND_GRACE`], so the turn's own `Stop` report, sent beside it, is taken first. Called on the connection's own thread, which it
 /// holds until then.
 #[allow(clippy::too_many_arguments)]
 pub fn stand_wait(
@@ -1214,6 +1214,8 @@ pub fn stand_wait(
                 look => look,
             };
             match look {
+                // Nor may the first turn's end be recorded yet: it is looked at again, not refused.
+                Ok(StandLook::Refused("first_turn")) if first && now < settled => {}
                 Err(reason) if first => {
                     return Message::ErrorResponse {
                         id,

@@ -907,6 +907,19 @@ impl Notices {
         verdict
     }
 
+    /// A stop of `agent`'s run that was answered too late to be judged: it was let through ([`crate::hook_mail::let_through`]).
+    pub fn hook_stop_late(&self, agent: &AgentId, run: Option<[u8; 16]>) {
+        let mut s = self.s();
+        let r = s.runs.entry(agent.clone()).or_default();
+        if r.run != run {
+            *r = PerRun {
+                run,
+                ..PerRun::default()
+            };
+        }
+        crate::hook_mail::let_through(&mut r.hook);
+    }
+
     /// t-6331: whether `agent`'s run may stand by in its `Stop` hook now ([`crate::hook_mail::stand_refusal`]'s word when not). A look:
     /// nothing is kept.
     pub fn stand_refusal(

@@ -1109,7 +1109,17 @@ impl HookReports {
                 newest: 0,
             }));
         }
-        let verdict = if in_time() { ask_rule(true) } else { None };
+        let verdict = if in_time() {
+            ask_rule(true)
+        } else {
+            // No verdict of it is kept, but a stop it was: without this a person's run could not stand by until its next turn ended.
+            if let (Some((run, seen)), Some(mesh)) = (&judged, mesh.as_deref()) {
+                if seen.role == crate::hook_mail::Role::Stop {
+                    mesh.notices().hook_stop_late(agent, *run);
+                }
+            }
+            None
+        };
         // ADR-0175 decision 6 (t-6332): a verdict gives the model the fixed mail line, as context or a blocked Stop, for the items up
         // to its newest: they are `delivered` until read.
         if let (Some(v), Some(mesh)) = (&verdict, mesh.as_deref()) {

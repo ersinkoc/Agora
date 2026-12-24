@@ -1059,7 +1059,7 @@ its own to that socket, and the node answers it and closes the connection:
   word of `A-Za-z0-9_`, from `--event`) and `"stop_hook_active": true` when the hook's input says so, or when it cannot be read whole
   (cut at 64 KiB, or not JSON), which is the safe side (t-6382). When the kind's manifest gives that event a `mail` part
   (`docs/specs/agent-manifest.md`), the report is accepted and the node answers within 1 s of its arrival (later, the hook may have given
-  up: the answer then carries no mail and the node keeps nothing of it, t-6388; a line that stands by, below, is waited for its
+  up: the answer then carries no mail and the node keeps nothing of it but that a stopped turn ended, t-6388; a line that stands by, below, is waited for its
   stand's whole limit, so its time is that), the answer may carry
   `"mail": {"say": "context" | "block", "count": N}`: N direct items wait for the run (never a channel post, nor the hub's copy of
   one, which carries its post id; nor a presence notice), and
@@ -1093,7 +1093,7 @@ its own to that socket, and the node answers it and closes the connection:
   min(N, 1800) − 10 seconds, counted from the connection's start (less than 20 s: answered at once, `stood` `short`). A line with
   `state` is reported first, and its verdict counts for that whole time, not 1 s; a refusal or a `mail` answer ends it there,
   otherwise it stands. A line without `state` only stands: it is checked as a report is (the process,
-  the run's token and session) and judges nothing for its first 2 s, so the turn's own `Stop` report is taken first. It ends:
+  the run's token and session) and judges nothing for its first 2 s (no `first_turn` refusal either), so the turn's own `Stop` report is taken first. It ends:
   - with `"mail": {"say": "block", "count": N}` once a direct item comes that is newer than every line the run was given (so a stop
     the turn's own hook blocked is never blocked again for the same items), under the same consent, row of 3, 20-an-hour budget and
     a person's quiet time as the turn's stop; the run is reported `working`;
