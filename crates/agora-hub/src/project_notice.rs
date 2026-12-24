@@ -169,15 +169,16 @@ fn of_project(store: &SqliteStore, project: &str) -> Result<Vec<v1::ProjectNotic
 /// Removes what the limits and the expiry no longer keep: notices older than 30 days, then the oldest beyond 50 of `project`'s channel,
 /// then the oldest beyond 10,000 on the hub. Never touches the board. Read and removed in one write transaction (audit F238).
 /// `aged_ms`: the time now when the clock may be trusted for an age (`Hub::notices_aged_ms`); `None` and nothing goes for its age alone.
+/// With it, a notice whose date is still to come is dated just past first ([`Kept::of`]).
 pub fn prune(store: &SqliteStore, project: &str, aged_ms: Option<u64>) -> Result<(), StoreError> {
     let glob = notices_glob(project);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
-        let kept = Kept::of(rows);
+        let (kept, dated) = Kept::of(rows, aged_ms);
         let mine: Vec<&Kept> = kept
             .iter()
             .filter(|n| n.key.starts_with(&glob) && n.project.as_deref() == Some(project))
             .collect();
-        gone(&kept, mine, PER_CHANNEL, aged_ms)
+        (dated, gone(&kept, mine, PER_CHANNEL, aged_ms))
     })?;
     Ok(())
 }
@@ -192,37 +193,89 @@ struct Kept {
 }
 
 impl Kept {
-    /// The channel and personal notices and flow messages among `rows` (one that cannot be read is left alone).
-    fn of(rows: Vec<(String, Vec<u8>)>) -> Vec<Kept> {
-        rows.into_iter()
-            .filter_map(|(key, bytes)| {
-                if key.starts_with(FLOW_PREFIX) {
-                    let n = v1::FlowPersonNotice::decode(bytes.as_slice()).ok()?;
-                    Some(Kept {
-                        key,
-                        created_ms: n.created_ms,
-                        notice_id: n.notice_id,
-                        project: None,
-                    })
-                } else if key.starts_with(NOTICE_PREFIX) {
-                    let n = v1::ProjectNotice::decode(bytes.as_slice()).ok()?;
-                    Some(Kept {
-                        key,
-                        created_ms: n.created_ms,
-                        notice_id: n.notice_id,
-                        project: Some(n.project_id),
-                    })
-                } else {
-                    let n = v1::PersonalNotice::decode(bytes.as_slice()).ok()?;
-                    Some(Kept {
-                        key,
-                        created_ms: n.created_ms,
-                        notice_id: n.notice_id,
-                        project: None,
-                    })
-                }
-            })
-            .collect()
+    /// The channel and personal notices and flow messages among `rows` (one that cannot be read is left alone), and the rows of those
+    /// that get another date. t-15157: a notice made while the hub's clock read ahead has a date still to come, so it stood after every
+    /// later one until that day; with a clock that may be trusted (`now_ms`) it is dated just past, in the order these had.
+    fn of(
+        rows: Vec<(String, Vec<u8>)>,
+        now_ms: Option<u64>,
+    ) -> (Vec<Kept>, Vec<(String, Vec<u8>)>) {
+        let mut read: Vec<(String, Row)> = rows
+            .into_iter()
+            .filter_map(|(key, bytes)| Row::read(&key, &bytes).map(|row| (key, row)))
+            .collect();
+        let mut dated = Vec::new();
+        if let Some(now) = now_ms {
+            let mut ahead: Vec<&mut (String, Row)> = read
+                .iter_mut()
+                .filter(|(_, row)| row.created_ms() > now)
+                .collect();
+            ahead.sort_by_key(|(_, row)| std::cmp::Reverse(row.created_ms()));
+            for (before, (key, row)) in (1u64..).zip(ahead) {
+                row.set_created_ms(now.saturating_sub(before));
+                dated.push((key.clone(), row.bytes()));
+            }
+        }
+        let kept = read.into_iter().map(|(key, row)| row.kept(key)).collect();
+        (kept, dated)
+    }
+}
+
+/// One kept row of the three kinds.
+enum Row {
+    Channel(v1::ProjectNotice),
+    Personal(v1::PersonalNotice),
+    Flow(v1::FlowPersonNotice),
+}
+
+impl Row {
+    fn read(key: &str, bytes: &[u8]) -> Option<Row> {
+        if key.starts_with(FLOW_PREFIX) {
+            v1::FlowPersonNotice::decode(bytes).ok().map(Row::Flow)
+        } else if key.starts_with(NOTICE_PREFIX) {
+            v1::ProjectNotice::decode(bytes).ok().map(Row::Channel)
+        } else {
+            v1::PersonalNotice::decode(bytes).ok().map(Row::Personal)
+        }
+    }
+
+    fn created_ms(&self) -> u64 {
+        match self {
+            Row::Channel(n) => n.created_ms,
+            Row::Personal(n) => n.created_ms,
+            Row::Flow(n) => n.created_ms,
+        }
+    }
+
+    fn set_created_ms(&mut self, at_ms: u64) {
+        match self {
+            Row::Channel(n) => n.created_ms = at_ms,
+            Row::Personal(n) => n.created_ms = at_ms,
+            Row::Flow(n) => n.created_ms = at_ms,
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Row::Channel(n) => n.encode_to_vec(),
+            Row::Personal(n) => n.encode_to_vec(),
+            Row::Flow(n) => n.encode_to_vec(),
+        }
+    }
+
+    fn kept(self, key: String) -> Kept {
+        let created_ms = self.created_ms();
+        let (notice_id, project) = match self {
+            Row::Channel(n) => (n.notice_id, Some(n.project_id)),
+            Row::Personal(n) => (n.notice_id, None),
+            Row::Flow(n) => (n.notice_id, None),
+        };
+        Kept {
+            key,
+            created_ms,
+            notice_id,
+            project,
+        }
     }
 }
 
@@ -384,12 +437,12 @@ pub fn personal_prune(
 ) -> Result<(), StoreError> {
     let glob = personal_glob(user);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
-        let kept = Kept::of(rows);
+        let (kept, dated) = Kept::of(rows, aged_ms);
         let mine: Vec<&Kept> = kept
             .iter()
             .filter(|n| n.project.is_none() && n.key.starts_with(&glob))
             .collect();
-        gone(&kept, mine, PER_RECIPIENT, aged_ms)
+        (dated, gone(&kept, mine, PER_RECIPIENT, aged_ms))
     })?;
     Ok(())
 }
@@ -403,9 +456,9 @@ pub fn flow_messages_prune(
 ) -> Result<(), StoreError> {
     let glob = flow_glob(user);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
-        let kept = Kept::of(rows);
+        let (kept, dated) = Kept::of(rows, aged_ms);
         let mine: Vec<&Kept> = kept.iter().filter(|n| n.key.starts_with(&glob)).collect();
-        gone(&kept, mine, FLOW_PER_RECIPIENT, aged_ms)
+        (dated, gone(&kept, mine, FLOW_PER_RECIPIENT, aged_ms))
     })?;
     Ok(())
 }
@@ -792,6 +845,52 @@ mod tests {
         .unwrap()
         .notices
         .is_empty());
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// t-15157: a notice made while the hub's clock read ahead has a date still to come. Once the clock is trusted, the next clean-up
+    /// gives it one just past: an agent that read it as its last gets what came after it, and right notices do not go before it.
+    #[test]
+    fn a_notice_with_a_date_still_to_come_gets_one_just_past() {
+        let (s, path) = store("ahead");
+        set_settings(
+            &s,
+            &v1::ProjectNoticesSettingsSet {
+                project_id: "p".into(),
+                dispatcher: false,
+                channel: "#dev".into(),
+            },
+            "p",
+        )
+        .unwrap()
+        .unwrap();
+        let put = |task: &str, made: u64| {
+            let (k, v) = pending(&s, "p", task, 1, made).unwrap().unwrap();
+            s.set_setting(&k, &v).unwrap();
+        };
+        let now = 40 * KEEP_MS;
+        let tasks = |after: Option<&str>| -> Vec<String> {
+            let after = after.map(|t| notice_id("p", t, 1, "#dev"));
+            let (page, _) = agent_page(&s, "p", after.as_deref(), 100, 0).unwrap();
+            page.into_iter().map(|n| n.task_id).collect()
+        };
+        put("before", now - 10);
+        put("ahead-1", now + KEEP_MS);
+        put("ahead-2", now + 2 * KEEP_MS);
+        put("next", now);
+        // A clock that is not trusted changes no date.
+        prune(&s, "p", None).unwrap();
+        assert_eq!(tasks(None), ["before", "next", "ahead-1", "ahead-2"]);
+        prune(&s, "p", Some(now)).unwrap();
+        assert_eq!(tasks(None), ["before", "ahead-1", "ahead-2", "next"]);
+        assert_eq!(tasks(Some("ahead-2")), ["next"]);
+        for i in 0..49u64 {
+            put(&format!("later-{i}"), now + 100 + i);
+        }
+        prune(&s, "p", Some(now + 200)).unwrap();
+        let left = tasks(None);
+        assert_eq!((left.len(), left[0].as_str()), (50, "next"));
         drop(s);
         let _ = std::fs::remove_file(&path);
     }

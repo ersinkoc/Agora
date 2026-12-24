@@ -1231,14 +1231,15 @@ impl SqliteStore {
         Ok(rows)
     }
 
-    /// Reads the settings under each of `prefixes` (no glob character in them) and deletes the keys `pick` names among them, in one
-    /// write transaction: what is counted is what is deleted from, with no write between (audit F238). Returns how many went. `pick`
+    /// Reads the settings under each of `prefixes` (no glob character in them) and, in one write transaction, writes the rows `pick`
+    /// gives another value (keys among them) and deletes the keys it names: what is counted is what is deleted from, with no write
+    /// between (audit F238). Returns how many went. `pick`
     /// sees the rows as stored: a shared board's header and card rows are not put together here, so a prefix under `board` is not for
     /// it (none is passed); a board key it names is removed with its cards (t-3461).
     pub(crate) fn prune_settings(
         &self,
         prefixes: &[&str],
-        pick: impl FnOnce(Vec<(String, Vec<u8>)>) -> Vec<String>,
+        pick: impl FnOnce(Vec<(String, Vec<u8>)>) -> (Vec<(String, Vec<u8>)>, Vec<String>),
     ) -> Result<usize, StoreError> {
         let mut conn = self.lock()?;
         let tx = write_tx(&mut conn)?;
@@ -1252,7 +1253,13 @@ impl SqliteStore {
                 rows.extend(found.collect::<Result<Vec<(String, Vec<u8>)>, _>>()?);
             }
         }
-        let gone = pick(rows);
+        let (changed, gone) = pick(rows);
+        for (key, value) in &changed {
+            tx.execute(
+                "UPDATE settings SET value = ?2 WHERE key = ?1",
+                rusqlite::params![key, value],
+            )?;
+        }
         for key in &gone {
             if crate::board_cards::is_board_key(key) {
                 crate::board_cards::remove(&tx, key)?;

@@ -771,9 +771,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the record that a device was removed after 400 days. Deleting an ended session is on purpose (F386: it must not come back when the
   clock is set back), so everyone signs in again after such a moment. Proposal (agent-305): the sweep of all ended sessions at a sign-in
   waits for a trusted clock and until then only refuses them; the one session that is used and has ended is still deleted. The node's webhook receipts also read one clock, but only one slot is reused, and only when all are full.
-- **A notice written while the hub's clock read ahead stays first until that date** (F518959 round, 2026-12-23, read, not run). Its date
-  lies in the future, so it never counts as old and sorts as the newest: at the limit of 50, right notices go before it, and an agent
-  that read it as its last (`project_notices`, `after`) gets nothing newer until the date has passed.
 - **The window cannot say that a job runs without a memory limit, or why one ended** (t-13310 round, 2026-12-22; read). `JobChanged` has no
   field for the cap or the reason, so the window shows `Ended` alone; the agent is told both by `job_status`. A way: two fields appended to
   the message (schema: the maintainer's OK).
