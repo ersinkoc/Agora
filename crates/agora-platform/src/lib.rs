@@ -9857,28 +9857,49 @@ mod tree_memory_tests {
     /// cgroup does), and a tree that is gone is `NotFound`, never zero.
     #[test]
     fn a_tree_is_the_sum_of_what_its_members_hold() {
-        let mut child = std::process::Command::new("/bin/sh")
+        let mut command = std::process::Command::new("/bin/sh");
+        command
             .args(["-c", "sleep 30 & sleep 30; wait"])
-            .stdin(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn");
+            .stdin(std::process::Stdio::null());
+        crate::own_process_group(&mut command);
+        let mut child = command.spawn().expect("spawn");
         let root = child.id();
         // The shell and both sleeps, once the shell has forked.
-        let mut members = 0;
+        let mut members = Vec::new();
         for _ in 0..100 {
-            members = process_tree(root).map(|t| t.len()).unwrap_or(0);
-            if members >= 3 {
+            members = process_tree(root).unwrap_or_default();
+            if members.len() >= 3 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert!(members >= 3, "{members}");
+        assert!(members.len() >= 3, "{}", members.len());
+        let children: Vec<_> = members
+            .iter()
+            .filter(|member| member.pid != root)
+            .map(|member| process_identity(member.pid).expect("child identity"))
+            .collect();
         let total = tree_memory_bytes(root).expect("tree");
         let own = process_stats(root).expect("root").rss_bytes;
         assert!(total > own, "{total} {own}");
         assert!(total < 4 << 30, "{total}");
         crate::kill_process_tree(&mut child);
         let _ = child.wait();
+        // The shell can be collected before its two sleeps finish ending. None of this test's children may outlive the test.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        for old in &children {
+            while process_identity(old.pid)
+                .as_ref()
+                .is_ok_and(|now| now == old)
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "child {} still runs",
+                    old.pid
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
         let err = tree_memory_bytes(root).expect_err("gone");
         assert!(
             matches!(

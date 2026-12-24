@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertScratchHome, scratchHomeEnv } from './scratch-home.mjs';
+import { guardInstalledAgentManifests } from './test-manifest-guard.mjs';
 import { nameNetworkDeath } from './e2e-network.mjs';
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
@@ -220,6 +221,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     writeFileSync(join(home, 'manifests/shell.toml'), `kind = "shell"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(shellArgv)}\n${shellMcp}${shellManifest}`);
     // `manifests`: more kinds for the node, by file name and text (e2e-image-paste: a terminal kind that takes a pasted image's path).
     for (const [name, text] of Object.entries(manifests)) writeFileSync(join(home, 'manifests', name), text);
+    guardInstalledAgentManifests(work, join(home, 'manifests'));
     if (nodePolicy) {
       mkdirSync(join(home, 'data'), { recursive: true });
       writeFileSync(join(home, 'data/policy'), nodePolicy);
