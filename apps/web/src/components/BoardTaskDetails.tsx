@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { useKeyboardRoom } from './useKeyboardRoom';
 import { TaskRefText } from './TaskRef';
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { mayHaveHappened } from '../net/errorText';
@@ -616,6 +617,14 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   fallbackFocus?: () => HTMLElement | null;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const room = useKeyboardRoom();
+  useLayoutEffect(() => {
+    // When the keyboard shortens the dialog, keep the current field in its scrollable part.
+    const field = document.activeElement;
+    if (room && field instanceof HTMLElement && content.current?.contains(field)) {
+      field.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [room]);
   const close = useRef<HTMLButtonElement>(null);
   // An opened agent keeps the focus it took: the details do not hand it back to the card.
   const navigated = useRef(false);
@@ -632,6 +641,11 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content data-board-task-dialog="" aria-describedby={undefined} ref={content}
+        style={room && {
+          top: `calc(${room.top + room.height / 2}px + env(safe-area-inset-top, 0px) / 2)`,
+          maxHeight: `calc(${room.height}px - env(safe-area-inset-top, 0px) - 1rem)`,
+          maxWidth: 'calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))',
+        }}
         // t-10886: the keyboard starts on Close, as it did before the task's number (a button, to copy it) came first in the header.
         onOpenAutoFocus={event => { if (close.current) { event.preventDefault(); close.current.focus(); } }}
         onEscapeKeyDown={event => { if (saving || belowAnotherDialog(content.current)) event.preventDefault(); }}

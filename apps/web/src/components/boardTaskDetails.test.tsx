@@ -763,3 +763,23 @@ it.each([
     send.mockClear();
   }
 });
+
+it('keeps the task dialog in the visible area above a keyboard and restores the normal layout', async () => {
+  const view = Object.assign(new EventTarget(), { width: 844, height: 390, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', view);
+  const resize = (height: number, offsetTop: number) => act(() => {
+    Object.assign(view, { height, offsetTop });
+    view.dispatchEvent(new Event('resize'));
+  });
+  await act(async () => { root.render(<BoardTaskDialog board={board([])} api={{ edit: vi.fn() }} onClose={() => {}} />); });
+  const dialog = document.querySelector<HTMLElement>('[data-board-task-dialog]')!;
+  const field = dialog.querySelector('input')!;
+  field.focus();
+  resize(161, 52);
+  expect(dialog.style.top).toContain('132.5px');
+  expect(dialog.style.maxHeight).toContain('161px');
+  expect(document.activeElement).toBe(field);
+  resize(390, 0);
+  expect(dialog.style.top).toBe('');
+  expect(dialog.style.maxHeight).toBe('');
+});
