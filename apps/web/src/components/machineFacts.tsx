@@ -16,10 +16,10 @@ export function OsTile({ os }: { os: string }) {
 // (what the hub checked against the certificate) tells them apart wherever one is chosen or forgotten.
 export function MachineName({ m, id, className = '' }: { m: Pick<MachineModel, 'id' | 'name' | 'hostname'>; id?: string; className?: string }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-2" title={m.hostname ? `${visible(m.name)} · ${visible(m.hostname)} · ${visible(m.id)}` : undefined}>
-      <strong id={id} className={`truncate ${className}`.trim()}>{visible(m.name)}</strong>
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 wrap-anywhere" title={m.hostname ? `${visible(m.name)} · ${visible(m.hostname)} · ${visible(m.id)}` : undefined}>
+      <strong id={id} className={`min-w-0 ${className}`.trim()}>{visible(m.name)}</strong>
       {/* ADR-0073 Amendment A: a machine the owner named keeps its name alone here; its host name and id lead its facts line below. */}
-      {!m.hostname && m.id !== m.name && <code dir="ltr" className="truncate text-xs font-normal text-muted">{visible(m.id)}</code>}
+      {!m.hostname && m.id !== m.name && <code dir="ltr" className="min-w-0 text-xs font-normal text-muted">{visible(m.id)}</code>}
     </span>
   );
 }

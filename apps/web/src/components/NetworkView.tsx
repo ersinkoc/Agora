@@ -392,7 +392,10 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
       {start}
     </div>}
     {/* A part alone has no card head: Overview says the machine's facts (system, version, address, last seen) the head held. */}
-    {part === 'overview' && <p className="m-0 text-xs text-muted"><MachineFacts m={m} now={now} /></p>}
+    {part === 'overview' && <p className="m-0 wrap-anywhere text-xs text-muted">
+      <MachineFacts m={m} now={now} />
+      {!m.hostname && m.id !== m.name && <> · <code dir="ltr">{visible(m.id)}</code></>}
+    </p>}
     {focused && show('overview') && start}
     {focused && <div className={`machine-management${part ? ' machine-management--part' : ''}`}>
       {show('permissions') && <MachineFlow key={m.id} machine={m} owner={owner} live={linkLive} />}

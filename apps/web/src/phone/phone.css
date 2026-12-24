@@ -106,6 +106,8 @@ html:has(.phone) body { overscroll-behavior: none; }
 .page-frame__phonenav { position: sticky; bottom: 0; z-index: 10; }
 /* S7c (t-11055): a short page (one part of a machine) keeps the bar at the screen's bottom, not under its last line. */
 .page-frame--phone { display: flex; flex-direction: column; }
+/* A machine's distinguishing suffix must remain visible after opening Manage. */
+.page-frame--phone:has([data-machine-head]) .phone-title { white-space: normal; overflow-wrap: anywhere; }
 .page-frame--phone > main { flex: 1 0 auto; width: 100%; align-content: start; }
 /* Home: "Show N more" under its first three request cards, and a low disk as one quiet line under the agents. */
 .phone-more { display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--space-1); color: var(--accent); font-size: var(--text-14); text-decoration: none; }

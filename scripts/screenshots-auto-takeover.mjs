@@ -51,6 +51,16 @@ for (const scheme of ['dark', 'light']) {
         await dialog.screenshot({ path: join(out, `auto-takeover-set-${width}-${scheme}.png`) });
       }
       await page.setViewportSize({ width: 1280, height: 900 });
+      // t-14152: different suffixes must still distinguish the candidates in a wide row.
+      const candidates = dialog.locator('[data-auto-takeover-row] label span');
+      assert(await candidates.count() >= 2);
+      await candidates.evaluateAll((labels) => labels.forEach((el, i) => {
+        el.textContent = 'istanbul-customer-services-integration-runner-' + i;
+      }));
+      for (const label of await candidates.all()) {
+        const fits = await label.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+        assert(fits, `1280px: long machine name clipped in ${scheme} mode`);
+      }
     }
     await dialog.locator('button', { hasText: 'Cancel' }).dispatchEvent('click');
     await dialog.waitFor({ state: 'detached' });

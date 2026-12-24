@@ -150,7 +150,7 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given, r
                   return <li key={r.id} data-auto-takeover-row={r.id} className="flex flex-wrap items-center gap-2 rounded-s border border-line px-2 py-1.5 text-ink">
                     <label className="flex min-w-0 flex-1 items-center gap-2 @max-[24rem]/takeover:flex-[0_0_100%]">
                       <input type="checkbox" checked={r.on} disabled={busy} onChange={(e) => change(i, { on: e.target.checked })} />
-                      <span className="min-w-0 wrap-anywhere text-sm @min-[24rem]/takeover:truncate">{name}</span>
+                      <span className="min-w-0 wrap-anywhere text-sm">{name}</span>
                     </label>
                     <select aria-label={t('auto-takeover-role', { name })} className="max-w-full text-xs" value={r.candidate ? 'candidate' : 'voter'}
                       disabled={busy || !r.on || votesOnly} onChange={(e) => change(i, { candidate: e.target.value === 'candidate' })}>
