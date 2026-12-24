@@ -226,3 +226,4 @@ Date: YYYY-MM-DD
 | 0208 | A new board task is made once, however often its request is sent | Proposed |
 | 0209 | A conversation started in a plain folder goes on after the folder becomes a repository | Accepted |
 | 0210 | A person pauses all agents before a restart, and they go on afterwards | Proposed |
+| 0211 | Unread mail follows a conversation resumed after a full restart | Accepted |

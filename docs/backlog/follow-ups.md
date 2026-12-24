@@ -127,10 +127,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A Git that does not answer for a node's own project holds up its start** (t-13820, by reading). `daemon/node.rs` `checkouts_of` asks for the
   projects of `node run --project` four at a time, before the control socket and with no time limit. The window needs their ids at once; a
   limit would have to say what a project is called until Git answers.
-- **Unread messages after a full restart** (t-13642, **decision**). An agent that resumes the same conversation after
-  `agora down --agents` gets a new inbox. The [Linux rehearsal](../reviews/2026-12-23-update-rehearsal.md) found the old
-  messages in history only. `crates/agora-node/src/inbox_store.rs` binds them to a run. Decide whether unread messages
-  should follow a conversation and, if so, how to verify who may read them in the new run.
+- **Unread messages after a full restart** (t-13642; decided in [ADR-0211](../adr/0211-unread-mail-follows-a-resumed-conversation.md),
+  built under t-15250). An agent that resumes the same conversation after `agora down --agents` gets a new inbox. The
+  [Linux rehearsal](../reviews/2026-12-23-update-rehearsal.md) found the old messages in history only.
+  `crates/agora-node/src/inbox_store.rs` binds them to a run. Until ADR-0211 is built, the old messages are deleted at the restart
+  and their senders are told (t-13886).
 
 - **Decide how to explain a refused replacement on a volume with fixed permissions** (t-13631).
   Before enabling `files.write`, decide what the window should say if a volume reports every file as
