@@ -125,7 +125,17 @@ After it has drawn, the console holds the next drawing back for about 16 ms. `ag
 always meets that wait: 18.7 to 20.0 ms through the node against 19.4 to 19.6 without it. No part of it that could be measured is Agora's. A person types with
 far longer pauses. Why WHITE does not show the wait (p95 9 ms) is not known. A 1 ms timer in the process changes nothing.
 
-For the budget this means: on such a machine the row measures the console. A pause of 40 ms between keys in `footprint` would measure Agora.
+For the budget this means: on such a machine the row measures the console.
+
+**Added 2026-12-24.** This page first said that a pause of 40 ms between keys would be enough to measure Agora. It is not: the benchmark's terminals
+run Git's `sh`, and that shell takes its own time for an echo on Windows. 40 ms between an echo and the next key, p95 of 2 to 4 runs:
+
+| | console alone | through the node |
+| --- | ---: | ---: |
+| `sh` | 12.7 to 15.2 ms (p50 8) | 12.0 to 14.6 ms |
+| `cmd` | 0.35 ms | 0.40 to 0.42 ms |
+
+So `footprint` now has a second echo row, with the pause and in `cmd` on Windows; that one is judged against the 16 ms.
 
 ## Not measured
 

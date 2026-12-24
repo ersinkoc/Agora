@@ -53,6 +53,12 @@ poll for commands, and the supervisor copied a full screen per agent per tick ju
 resize and kill now go straight to the PTY on the caller's thread (`PtyControl`), the actor blocks on output, and
 the supervisor reads the exit status without copying anything.
 
+`footprint` prints two echo rows since 2026-12-24. "keystroke to echo" types each key right after the last echo; on Windows it mostly
+measures the console, which holds its next drawing back for about 16 ms after it has drawn
+([measured on AERO](../reviews/2026-12-23-aero-windows.md#key--echo-the-console-not-agora)). It is shown and not judged. "echo, console at
+rest" leaves 40 ms between an echo and the next key, on Windows in `cmd` because Git's `sh` alone needs 8 ms and more for an echo there, and
+is judged against the same 16 ms.
+
 ### How many agents a node's open files hold (macOS, 2026-12-24)
 
 A node (debug build of `b9c9c967b`, no keeper, no hub) with plain terminal agents (`/bin/sh` running `sleep`) had 11 files open, and 8 more

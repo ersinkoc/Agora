@@ -599,12 +599,15 @@ fn footprint(args: &[String]) -> ExitCode {
     let mut failed = false;
     for b in agora_bench::footprint::budgets(&report) {
         failed |= !b.ok();
+        let Some(limit) = b.limit else {
+            println!("{:<28} {:>9.2} {:<2} (not judged)", b.name, b.value, b.unit);
+            continue;
+        };
         println!(
-            "{:<28} {:>9.2} {:<2} (budget {:>6.1} {:<2}) {}",
+            "{:<28} {:>9.2} {:<2} (budget {limit:>6.1} {:<2}) {}",
             b.name,
             b.value,
             b.unit,
-            b.limit,
             b.unit,
             if b.ok() { "ok" } else { "OVER BUDGET" }
         );
