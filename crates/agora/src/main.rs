@@ -1405,6 +1405,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
         ("disk-low", Status::Fail) => key!("doctor-disk-full"),
         ("disk-low", _) => key!("doctor-disk-low"),
+        ("temp-low", _) => key!("doctor-temp-low"),
         ("open-files", Status::Fail) => key!("doctor-open-files-full"),
         ("open-files", _) => key!("doctor-open-files-low"),
         ("show-secret", _) => key!("doctor-show-secret"),
@@ -1590,7 +1591,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
 }
 
 /// t-8085: the disk that holds the node's data folder, and the hub's folder when this machine has one, is nearly full or full. For
-/// `agora doctor`, and `agora status` says the full one.
+/// `agora doctor`, and `agora status` says the full one. Both say that the folder for temporary files is nearly full.
 fn disk_checks_here(
     data: &std::path::Path,
     hub: &std::path::Path,
@@ -1599,11 +1600,18 @@ fn disk_checks_here(
     if hub.exists() {
         folders.push(hub);
     }
-    agora_node::doctor::disk_checks(
+    let mut checks = agora_node::doctor::disk_checks(
         &folders,
         agora_node::doctor::disk_space_of,
         storagecheck::is_full,
-    )
+    );
+    checks.extend(agora_node::doctor::temp_check(
+        &std::env::temp_dir(),
+        &folders,
+        agora_node::doctor::disk_space_of,
+        |f| agora_platform::free_space(f).ok(),
+    ));
+    checks
 }
 
 /// t-13471: the running local service, hub and keeper of agents, those that have few open files left. For `agora doctor`, and `agora

@@ -289,6 +289,7 @@ doctor-program-reads-unreadable = Kısıtlı ajanlara açık tutulan program kla
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
 doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
 doctor-disk-full = { $detail } klasörünü tutan disk dolu: Agora oraya hiçbir şey kaydedemiyor. O diskte yer açın. Çalışan ajanlar çalışmaya devam eder.
+doctor-temp-low = Geçici dosyaların klasöründe ({ $detail }) yalnızca { $free } MB boş yer var. Ajanlar ve çalıştırdıkları programlar oraya dosya yazar, yer yoksa hata verebilir. Orada biraz yer açın; içindekilerin çoğu başka programların olabilir.
 doctor-open-files-low = { $detail ->
         [hub] Agora'nızın programında
         [keeper] Ajan koruyucusunda

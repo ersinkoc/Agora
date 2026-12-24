@@ -1240,6 +1240,31 @@ pub fn disk_checks(
     out
 }
 
+/// With less free than this, a build or a package an agent unpacks may no longer fit into the folder for temporary files. An amount and
+/// not a share: that folder is often a small file system in memory, where a tenth or [`LOW_DISK_BYTES`] would warn all the time.
+const LOW_TEMP_BYTES: u64 = 200 * 1024 * 1024;
+
+/// A note (`temp-low`, detail: the folder, args: `free` in MB) when the folder for temporary files `temp` is nearly full: the programs
+/// that agents run fail there while everything of Agora's goes on. None where its disk already holds one of `folders`, which
+/// [`disk_checks`] looks at. `free` reads the bytes free ([`agora_platform::free_space`]).
+pub fn temp_check(
+    temp: &Path,
+    folders: &[&Path],
+    space: impl Fn(&Path) -> Option<(String, u64, u64)>,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Option<Check> {
+    let free = free(temp).filter(|free| *free < LOW_TEMP_BYTES)?;
+    if let Some((mount, _, _)) = space(temp) {
+        let same = |f: &&Path| space(f).is_some_and(|(m, _, _)| m == mount);
+        if folders.iter().any(same) {
+            return None;
+        }
+    }
+    let mut c = check("temp-low", Status::Warn, temp.display().to_string());
+    c.args = vec![("free", (free / (1024 * 1024)).to_string())];
+    Some(c)
+}
+
 /// With fewer free than this, one more agent (about eight, and three for its connection) may not start.
 const FILES_OF_A_START: u64 = 16;
 
@@ -4096,6 +4121,25 @@ mod tests {
             assert!(healthy(&rule_list_checks(&kept, &home, 0)));
         }
     }
+    /// The folder for temporary files on a file system of its own: a note under 200 MB, whatever its size, and none where the disk of a
+    /// folder of Agora's is the same one.
+    #[test]
+    fn a_nearly_full_temp_folder_of_its_own_is_said() {
+        const MIB: u64 = 1024 * 1024;
+        let (temp, data) = (Path::new("/tmp"), Path::new("/home/u/.agora/data"));
+        let memory = |p: &Path| (p != temp).then(|| ("/".to_string(), 1000 * MIB, MIB));
+        let one = |_: &Path| Some(("/".to_string(), 1000 * MIB, MIB));
+        let said = |free: Option<u64>| temp_check(temp, &[data], memory, |_: &Path| free);
+        assert!(said(Some(200 * MIB)).is_none());
+        assert!(said(None).is_none());
+        let low = said(Some(200 * MIB - 1)).unwrap();
+        assert_eq!((low.id, low.status), ("temp-low", Status::Warn));
+        assert_eq!(low.detail, "/tmp");
+        assert_eq!(low.args, [("free", "199".to_string())]);
+        assert_eq!(said(Some(0)).unwrap().args, [("free", "0".to_string())]);
+        assert!(temp_check(temp, &[data], one, |_: &Path| Some(0)).is_none());
+    }
+
     /// t-8085: a disk under 10% or under 5 GiB free is named, with its folder and what is left; a roomy one, an exact boundary, two
     /// folders on one disk and an unreadable disk are not.
     #[test]

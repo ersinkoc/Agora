@@ -2242,15 +2242,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     );
     // t-13343: a full disk explains whatever else is wrong below, so it comes first. Tried here, as `agora doctor` does, so it is said while
     // nothing runs too.
-    for full in crate::disk_checks_here(&data, &m.hub_dir)
-        .into_iter()
-        .filter(|c| c.status == agora_node::doctor::Status::Fail)
-    {
-        detail(
-            say,
-            key!("doctor-disk-full"),
-            &[("detail", full.detail.into())],
-        );
+    for c in crate::disk_checks_here(&data, &m.hub_dir) {
+        let id = match (c.id, c.status) {
+            ("temp-low", _) => key!("doctor-temp-low"),
+            (_, agora_node::doctor::Status::Fail) => key!("doctor-disk-full"),
+            _ => continue,
+        };
+        let mut args: Vec<(&str, Arg)> = vec![("detail", c.detail.into())];
+        args.extend(c.args.into_iter().map(|(k, v)| (k, v.into())));
+        detail(say, id, &args);
     }
     // t-13471: so does a service that can open no more files: it may not even answer below.
     for full in crate::open_files_checks_here(&h)

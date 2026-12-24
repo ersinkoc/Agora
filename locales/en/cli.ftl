@@ -293,6 +293,7 @@ doctor-program-reads-unreadable = The list of program folders kept open to confi
 doctor-shutdown-notice-missing = This machine does not tell the local service when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the local service saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-disk-low = The disk that holds { $detail } has only { $free } GB free ({ $percent }% of it). A local service cannot start on a full disk, and one that runs loses what it cannot save. Free some space on that disk.
 doctor-disk-full = The disk that holds { $detail } is full: Agora cannot save anything there. Free some space on that disk. Agents that are running go on.
+doctor-temp-low = The folder for temporary files, { $detail }, has only { $free } MB free. Agents and the programs they run put files there and can fail without room. Make some room there; much of what is in it may belong to other programs.
 doctor-open-files-low = { $detail ->
         [hub] The program of your Agora
         [keeper] The agent keeper
