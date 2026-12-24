@@ -53,7 +53,7 @@ Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede 
 çalıştığını görebilirsiniz. **Ekip sohbeti** bölümündeki **Alıcı** menüsünde adın yanında rol ve durum yazıyla görünür
 (örneğin **Geliştirici: Çevrimdışı**).
 
-- Sohbet ajanının konuşmasında **Makine uzakta** yazarken taslağınızı yazmaya devam edebilirsiniz.
+- Sohbet ajanının konuşmasında **Makine çevrim dışı** yazarken taslağınızı yazmaya devam edebilirsiniz.
   Pencere taslağı saklar. Bağlantı geri geldiğinde **Gönder** düğmesini seçin. Taslak kendiliğinden gönderilmez.
 - Onay isteğini yanıtlarken bağlantı kesilirse bağlantı geri geldiğinde isteği kontrol edin.
   Yalnızca hâlâ yanıt bekliyorsa yeniden yanıtlayın.

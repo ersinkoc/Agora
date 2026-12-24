@@ -40,8 +40,8 @@ describe('shownState with the agent\'s machine', () => {
   it('is written in Turkish too', () => {
     setLanguage('tr');
     const shown = shownState(agent, { online: false, lastSeenMs: now - 5 * 60_000 }, now);
-    expect(shown.short).toBe('Makine uzakta');
-    expect(shown.word).toMatch(/^Makine uzakta, son görülme: 5 dakika önce$/);
+    expect(shown.short).toBe('Makine çevrim dışı');
+    expect(shown.word).toMatch(/^Makine çevrim dışı, son görülme: 5 dakika önce$/);
   });
 });
 

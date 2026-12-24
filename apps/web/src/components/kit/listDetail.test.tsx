@@ -176,7 +176,7 @@ describe('list parts', () => {
     expect(line?.querySelector('b')?.textContent).toBe('Build server only');
     setLanguage('tr');
     render(<AppliesTo scope="Yalnızca Build server" />);
-    expect(host.querySelector('[data-applies-to]')?.textContent).toBe('Geçerli olduğu yer: Yalnızca Build server');
+    expect(host.querySelector('[data-applies-to]')?.textContent).toBe('Uygulandığı yer: Yalnızca Build server');
   });
 });
 
