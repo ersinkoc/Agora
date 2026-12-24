@@ -9,6 +9,7 @@
 // More itself is always there (t-4268: it holds Preview and Layout), so it counts at every level.
 // A step comes back only with TOP_FIT_SLACK to spare, so the bar does not flicker at the edge. Nothing in the group may overlap.
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 /** The room to spare before a fold step opens again, in CSS px. */
 export const TOP_FIT_SLACK = 24;
@@ -107,7 +108,9 @@ export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, Fold
     if (!el || typeof ResizeObserver === 'undefined') return;
     const seen = new ResizeObserver(() => measure.current());
     seen.observe(el);
-    return () => seen.disconnect();
+    // A font that arrives late changes the words' width: no text, class or size of the group says so.
+    const stopFonts = onFontsLoaded(() => measure.current());
+    return () => { stopFonts(); seen.disconnect(); };
   }, []);
   return [ref, level];
 }

@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/view';
+import { onFontsLoaded } from '../design/fontsLoaded';
 import { Menu, type MenuItem } from './Menu';
 
 export interface ChipSlot { key: string; node: ReactNode }
@@ -50,7 +51,9 @@ export function ChipStrip({ slots, cutFirst }: { slots: readonly ChipSlot[]; cut
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => measure.current());
     ro.observe(el);
-    return () => ro.disconnect();
+    // A font that arrives late changes the chips, not the row's own box.
+    const stopFonts = onFontsLoaded(() => measure.current());
+    return () => { stopFonts(); ro.disconnect(); };
   }, []);
   // The menu names each chip that left by its own words, and runs a chip that is a button (Team chat for the unread chip).
   const items = (): MenuItem[] => [...(strip.current?.querySelectorAll<HTMLElement>(':scope > [data-chip-cut] > *') ?? [])].map((chip) => ({

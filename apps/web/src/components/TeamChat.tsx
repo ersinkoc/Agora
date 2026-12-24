@@ -18,6 +18,7 @@ import { kindOf } from './AgentTile';
 import { AgentAvatar, RoleBadge, Tag } from './kit';
 import { StateAvatar } from './StateAvatar';
 import { useAgentRoles } from './useAgentRole';
+import { onFontsLoaded } from '../design/fontsLoaded';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 
 // The team chat (the mesh, in the UI's words): what agents wrote to each other, newest first. Each row is the sender's avatar, who wrote to
@@ -164,7 +165,9 @@ function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; a
     if (typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(check);
     watch.observe(el);
-    return () => watch.disconnect();
+    // A font that arrives late wraps the text again, and the two lines shown keep their box.
+    const stopFonts = onFontsLoaded(check);
+    return () => { stopFonts(); watch.disconnect(); };
   }, [m.body]);
   // t-3729: the message's right-click menu: the whole message, its text to copy, and its sender. Replying waits for the Team chat
   // composer; each item is also the row's click or the sender's row in the agent list.

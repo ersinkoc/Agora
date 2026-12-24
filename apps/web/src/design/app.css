@@ -2153,7 +2153,10 @@
 
 /* People who asked for less motion get none: transitions and animations collapse to an instant change (state is still shown by shape and text). */
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  /* No transition at all, not a very short one: even 0.01 ms begins at the old value, so a part that measures itself right after a style
+     or the window's font changed read the size it came from and kept it (an Agents-list head's counts, the chat box's hint). Nothing waits
+     for a transition's end. An animation keeps its end event, which closing dialogs and menus wait for. */
+  *, ::before, ::after { transition-duration: 0s !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
 
 /* Theme format 2 (docs/ux/themes.md, ADR-0113): the chrome values and the regions without a utility of their own. A theme sets data

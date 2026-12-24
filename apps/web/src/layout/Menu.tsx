@@ -9,6 +9,7 @@ import { placeMenu } from './placement';
 import { Icon, type IconName } from '../components/Icon';
 import { ariaKey, shownKey, useKeymap } from '../keys/view';
 import { PHONE_QUERY } from '../phone/nav';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 export interface MenuItem {
   label: string;
@@ -123,7 +124,9 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     document.addEventListener('scroll', again, true);
     vv?.addEventListener('resize', again);
     vv?.addEventListener('scroll', again);
-    return () => { window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); vv?.removeEventListener('resize', again); vv?.removeEventListener('scroll', again); };
+    // A font that arrives late moves the anchor under the list.
+    const stopFonts = onFontsLoaded(again);
+    return () => { stopFonts(); window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); vv?.removeEventListener('resize', again); vv?.removeEventListener('scroll', again); };
   }, [place, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   // The first item takes focus whenever a list opens.
   useEffect(() => { list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled])')?.focus({ preventScroll: true }); }, [trail]);

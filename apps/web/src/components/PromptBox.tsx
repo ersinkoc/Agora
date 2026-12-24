@@ -40,6 +40,7 @@ import { isolated } from './pairChoice';
 import { ComposerImagesContext } from '../terminal/paneImages';
 import { COMPOSER_MAX_IMAGES, composerNoteWords, useComposerImages, type ComposerImage } from './composerImages';
 import { ComposerImageRow } from './ComposerImageRow';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -747,10 +748,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     ro.observe(row);
     return () => ro.disconnect();
   }, [hintOffAt]);
+  // A font that arrives late (the window's own Inter after a wider fallback) can make the room the hint did not have: it is tried again.
+  // An effect of its own, once: in the one above, each try would ask for the next.
+  useEffect(() => onFontsLoaded(() => setHintOffAt(undefined)), []);
   const hintId = useId();
   useComposerClear(form);
   // An ended agent takes no request: its box goes, unless it holds a draft, which stays readable (and can be copied) but not sent.
   const boxShown = !!send && (!agent.closed || text !== '');
+  const fitBox = useRef(() => {});
   // The box also grows with lines the text wraps to, not only with the ones typed: a one-line text in a narrow pane is read whole, never
   // hidden past the first row (the plugin's read-to-end hold counted on that, e2e-plugin-prepare). Its CSS max-height still caps it,
   // and past that it scrolls. A layout without sizes (a test's) keeps the rows.
@@ -762,6 +767,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       el.style.height = '';
       if (el.scrollHeight > el.clientHeight + 1) el.style.height = `${el.scrollHeight}px`;
     };
+    fitBox.current = fit;
     fit();
     if (typeof ResizeObserver === 'undefined') return;
     // A new width wraps the text again; a height change is the fit's own.
@@ -769,6 +775,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     ro.observe(el);
     return () => ro.disconnect();
   }, [text, rowCount, expanded, boxShown]);
+  // A font that arrives late wraps the text again at the same width. An effect of its own, so typing asks for nothing more.
+  useEffect(() => onFontsLoaded(() => fitBox.current()), []);
   // t-10753: with its machine away the session row says so, not the last state it reported ("Idle").
   const away = shownState(agent, machineAway ? { online: false } : undefined);
   const working = agent.state === 'working' && !agent.closed;
