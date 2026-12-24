@@ -1149,6 +1149,8 @@ impl GitCommand {
 
     pub(crate) fn output(&mut self) -> Result<std::process::Output, GitError> {
         self.verify()?;
+        #[cfg(test)]
+        GIT_STARTS.with(|n| n.set(n.get() + 1));
         let output = self.command.output().map_err(|error| not_run(&error))?;
         self.verify()?;
         Ok(output)
@@ -1156,6 +1158,8 @@ impl GitCommand {
 
     fn spawn_piped(&mut self) -> Result<std::process::Child, GitError> {
         self.verify()?;
+        #[cfg(test)]
+        GIT_STARTS.with(|n| n.set(n.get() + 1));
         self.command
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -1876,7 +1880,8 @@ fn bounded_output(
 
 #[cfg(test)]
 thread_local! {
-    /// How many Git processes [`bounded_io`] started on this thread (a test counts a look's starts).
+    /// How many Git processes this thread started, by [`bounded_io`] or [`GitCommand`] (a test counts the starts of one look or
+    /// one diff).
     static GIT_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -2488,13 +2493,23 @@ fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
 }
 
 /// [`git_capped`], stopped at `until` when one is given; the second value says the time cut the text (what git wrote by then).
+#[cfg(test)]
 fn git_capped_until(
     dir: &Path,
     args: &[&str],
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> Result<(String, bool), GitError> {
-    let mut command = hardened(dir);
+    capped_until(hardened(dir), args, cap, until)
+}
+
+/// [`git_capped_until`] with a command already made, so that several commands can share one filter answer ([`diff_unchecked`]).
+fn capped_until(
+    mut command: GitCommand,
+    args: &[&str],
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> Result<(String, bool), GitError> {
     let index = diff_index::begin(&mut command, args, until)?;
     let mut child = command.args(args).spawn_piped()?;
     let (buf, timed_out, status) = finish_capped(&mut child, cap, until)?;
@@ -2985,6 +3000,11 @@ fn diff_unchecked(
     // which git would otherwise match against other files too (`a[1].txt` would show `a1.txt`).
     let literal = path.map(|p| format!(":(literal){p}"));
     let whole = literal.as_deref().unwrap_or(".");
+    // The filter question is asked once for the diff and the list of new files, right before the first, by the same rule as
+    // [`status_unchecked`]: one answer for the commands of one call, the diff's retries included. Each git costs time on Windows.
+    let pinned = pin(worktree);
+    let filters = Filters::of(worktree, &pinned);
+    let command = || hardened_with(worktree, &filters, pinned.clone());
     // HEAD is asked about only when the diff against it fails: a commit is the usual case, and each git costs time on Windows.
     let ((tracked, timed_out), _) = tracked_diff(worktree, whole, until, |base, scope| {
         let mut args = vec![
@@ -3007,7 +3027,7 @@ fn diff_unchecked(
             "--",
         ];
         args.extend(scope);
-        git_capped_until(worktree, &args, MAX_DIFF_READ, until)
+        capped_until(command(), &args, MAX_DIFF_READ, until)
     })?;
     let (mut out, mut secret) = if show_secret {
         (tracked, Vec::new())
@@ -3020,7 +3040,7 @@ fn diff_unchecked(
     if let Some(p) = &literal {
         ls.extend(["--", p]);
     }
-    let listed = git(worktree, &ls)?;
+    let listed = run(command(), &ls)?;
     let names: Vec<&str> = listed
         .split('\0')
         .filter(|n| !n.is_empty())
@@ -7191,6 +7211,26 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             starts(&commits, "gone"),
             (CheckpointReach::Missing("gone".into()), 3)
         );
+    }
+
+    /// A diff asks Git about the repository's filters once for its two commands (the tracked diff and the list of new files), as
+    /// the status does: each start costs time on Windows, and the window asks for the diff each time a followed agent's changes move.
+    #[test]
+    fn a_diff_asks_about_filters_once_for_its_two_commands() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "first\n").expect("write");
+        r.commit("first");
+        fs::write(r.dir.join("a.txt"), "second\n").expect("write");
+        fs::write(r.dir.join("new.txt"), "new\n").expect("write");
+        let before = GIT_STARTS.with(|n| n.get());
+        let (text, _, timed_out) = diff_unchecked(&r.dir, None, false, None).expect("diff");
+        let starts = GIT_STARTS.with(|n| n.get()) - before;
+        assert!(
+            text.contains("+second") && text.contains("new.txt"),
+            "{text}"
+        );
+        assert!(!timed_out);
+        assert_eq!(starts, 3, "filters, diff, ls-files");
     }
 
     /// t-14213: the one Git start of a look never fetches what a partial clone lacks: a commit only its promisor remote has stays

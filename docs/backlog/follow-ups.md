@@ -54,6 +54,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
   The last key preceded reload by 4.6–9.2 ms in ten trials and 2006–2011.1 ms in ten. If it recurs, check the agent
   and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
+- **The workspace status poll starts Git twice even when nothing changed** (read 2026-12-24 on e75ba1941, not built). Every 5 s
+  (`GIT_POLL`, `crates/agora-node/src/daemon/mod.rs`) the node asks each running agent's folder for its status, idle or not: one
+  `git config` for the repository's filters and one `git status`, a third (`git diff --shortstat`) when tracked files changed. With
+  10 agents in 3 projects at rest that is about 72 starts a minute in shared folders, 240 with a worktree per agent. A cache of the
+  filter answer across rounds was turned down: keyed on a config file's size and time, an agent could write a config of the same
+  size, set the old time back and run its own filter at leisure, where today it must hit the moment between the question and the
+  command; includes add to it. Polling quiet folders less often (t-14105, waits for the maintainer) gives most of the gain without
+  that question: own worktrees at rest 240 → 80 a minute.
 - **A full inbox has no words of its own** (t-14036, **decision**: a new error code). A post refused because the receiver's inbox has no
   room says `mesh.rate_limited` ("too many messages"), so the sender waits a minute for something that a minute does not change.
 - **A kept chat agent's queued prompts end with the node that held them** (F519067, run in `hold_node_pipes.rs`
