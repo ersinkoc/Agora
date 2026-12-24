@@ -106,11 +106,13 @@ The first three rows are card t-13898; the first two were run since (2026-12-23,
 - **What the window shows**, as pictures (run once, 2026-12-23 evening: a scratch hub with two nodes, the added node stopped as
   `agora down` stops it and started again; a shell and a chat agent with a session that had asked a question; both themes; kept
   outside the repository). The list shows both under their machine as stopped, with Start again and Resume; the agent's page says
-  "Stopped with its machine" with both buttons. But its conversation still showed the question as waiting for the person. F519170 is
-  right on disk (the start wrote the question cancelled into the agent's file), yet after a real restart the node answers the window's
-  `chat.subscribe`, `ChatHistory` and `ChatEarlierHistory` with `agent.not_found` for the interrupted agent, so the window keeps the
-  lines it held. It reaches the window with agent-317's node fix (the conversation of an ended agent read from its file); the pictures
-  are taken again then. The agents over the limit were not looked at in pictures.
+  "Stopped with its machine" with both buttons. But its conversation still showed the question as waiting for the person: the start had
+  written it cancelled into the agent's file (F519170), but the restarted node answered the window with `agent.not_found`, so the window
+  kept the lines it held.
+  Taken again on 2026-12-24 with main at b422602ba, where a node reads an ended agent's conversation from its file (t-13973): the
+  question reads "Not answered", in both themes. The shell's page says that its output is no longer available. The full page of one agent
+  (`#/agent/…`) offers neither Resume nor Start again at desktop width; the Agents place and the phone do. The agents over the limit were
+  not looked at in pictures.
 - **A project shared across machines**: claims and leases there go through the hub's board, another path.
 - **Another boot.** The agents' identities hold the boot id (`/proc/sys/kernel/random/boot_id`) and there is no test hook for another
   one; every process was gone, so no identity could match anyway. A same-boot run does not show a wiped runtime folder or tmpfs, or pids
