@@ -70,6 +70,10 @@ impl Kept {
     /// (a Windows pseudo console, t-12031, WHITE), 1004 alone says nothing: counted, no held terminal there would ever be quiet, and a
     /// take-up's emulator that saw only that would write over the file it needs; kept with the others, it is replayed. Elsewhere it is
     /// the program's own and is kept alone too, so a program that asked only for focus events gets them after a take-up (t-12310).
+    ///
+    /// A known limit, harmless: on Windows such a program loses its focus events after an unclean take-up. The pseudo console sends its
+    /// own `?1004h` first, passes a program's on and never its `?1004l` (t-12320), so a way would be to count a `?1004h` that comes after
+    /// its first output, and never to write a focus-only file over a richer one.
     fn is_quiet_where(&self, pty_sets_focus: bool) -> bool {
         !(self.alt_screen
             || self.mouse != 0

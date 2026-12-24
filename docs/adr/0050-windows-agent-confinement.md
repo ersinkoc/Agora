@@ -443,6 +443,9 @@ follow-up.
   | 20,000 | 2.12–2.16 s / 1.87–1.88 s | 2.07–2.30 s / 2–3 ms | 3–10 ms / 2 ms | 1.89–2.11 s |
 
   The 10 ms later start includes the check of a later run's write grants against every kept tree (below).
+- **What still walks the whole tree.** The first start after an npm update that replaced the package; and every start with a tree whose
+  permissions the user may not change, or that holds or lies in a write grant (20,000 files: about 2 s). A file *moved* into a kept tree
+  keeps its own permissions, so the agent cannot read it until `forget-programs` and the next start (fails closed, not tested).
 - **Tests** (Windows, `program_readers_tests`): a kept tree is granted to the SID and not the run's, is in no ledger, survives the run's
   end, is read by the run and by another agent, takes a file added in place, and is forgotten; the token's restricting list and default
   DACL; a tree inside or holding a write grant is the run's own; a folder replaced by a rename is granted again and forget leaves a

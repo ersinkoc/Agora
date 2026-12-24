@@ -64,7 +64,7 @@ both directions. Option 2 if the maintainer prefers the hub to stay free of plat
 ## Consequences
 
 - A keystroke, an echo or a command waits for at most 16 KiB of preview bytes in the kernel, whatever the number of preview
-  connections, on Linux and macOS. Windows keeps today's behaviour (a follow-up records it; its ideal-send-backlog notification is the
+  connections, on Linux and macOS. Windows keeps today's behaviour (its build note below; its ideal-send-backlog notification is the
   nearest equivalent and needs its own measurement).
 - Behind a reverse proxy or `tailscale serve` the cap bounds only the hop to the proxy, as ADR-0139 said of its option 2.
 - The hot paths change by one `setsockopt` at connect; the measurement stays in `preview_priority.rs` (`--ignored`), and the build
@@ -110,7 +110,7 @@ on (`docs/backlog/follow-ups.md`); until then this note stands.
 On macOS the option is set and reads back as 16 KiB, but the shaped test showed no change: `preview_priority` at 10 Mbit/s and
 20 ms each way, on a release build of `4acbb1760` (agent-14, a MacBook Air), gave a command p95 of 279 ms / 1.126 s with one / six
 preview connections without the cap (`AGORA_SHAPE_UNSENT=0`) and 276 ms / 1.131 s with it. The setting stays, as it is harmless; why
-it does nothing there is not yet known (`docs/backlog/follow-ups.md`). One candidate is that macOS uses the option only to report the
+it does nothing there was not yet known (the next note says it). One candidate is that macOS uses the option only to report the
 socket writable later, while a write that does not wait for that still fills the send buffer; others are `SO_SNDBUF` or the test's
 shaper on macOS. Until then the gain is measured on Linux only.
 
@@ -140,3 +140,6 @@ connection and 254-559 ms with six. A fixed `SO_SNDBUF` of 16 or 32 KiB gives 18
 did not change measurably (146-248 MB/s). Nothing was built: `SO_SNDBUF` also bounds the bytes in flight and turns off Windows' own growth
 of the buffer (256 KiB on loopback), which caps a long fast link. The shaper needs `timeBeginPeriod(1)` there: without it the test ran at
 0.53 MB/s, not 1.25.
+
+Left so on both systems: behind a preview on a slow link a keystroke waits about 200 ms on Windows and about 150 ms from a Mac, against
+122 ms on Linux. Reopen only with a limit that follows the link's rate and is steady on a slow one.

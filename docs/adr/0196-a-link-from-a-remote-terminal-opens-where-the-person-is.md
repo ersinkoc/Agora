@@ -432,7 +432,8 @@ From the D2 node step (t-11594, the window's pane is the next step):
     it, reads `/json/version`, and shows nothing on any other answer. A browser whose port changes is sent again with the same `browser_id`.
 - **`allow_origins`** (D3) is the value of `--remote-allow-origins=<list>` as given, from the arguments only; the last flag wins; 1 to
   256 visible ASCII characters, else empty (never cut). A window offers View only when the list holds `*`, comparing whole
-  comma-separated tokens: the `Origin` a forward carries is the preview's, not the window's, so an exact origin waits until it is measured. `*` lets any web page the person visits drive that browser's DevTools port: a window may offer View
+  comma-separated tokens: the `Origin` a forward carries is the preview's, not the window's, so an exact origin never matches in practice: the preview's port is
+  assigned when the person opens it, and no program can list it when it starts its browser. Not planned; reopen only for a real case. `*` lets any web page the person visits drive that browser's DevTools port: a window may offer View
   for it but never suggests that an agent start a browser that way.
 - **Windows** reads the command line alone (`NtQueryInformationProcess` with `ProcessCommandLineInformation`, through a handle
   that may only query), split as a C program reads it (`CommandLineToArgvW`); the process environment block is never read (t-11594).

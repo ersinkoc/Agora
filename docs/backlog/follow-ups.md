@@ -216,21 +216,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a card open in Needs you, give the window the focus again and see that the card stays and still answers. It needs a person with a login
   there; no code waits for it.
 
-- **WrongStack's shared helpers live in the scope of the agent that started them** (t-11976; measured again for t-12405 on Linux with
-  WrongStack 1.8.19, a sandbox home and a stub model, 2026-12-22). A stopped agent leaves its six helpers to the other clients, which keep
-  the same helpers, and its scope stays only while they run. After the last client they end by themselves: 1.0 s for five and 5.0 s for
-  the session catalog when `--from-agora` started them, and the scope ends with them. `wrongstack-acp`'s end after 1 s too, by the
-  variables its manifest sets (t-12713); one that a WrongStack outside Agora started stays 300 s. So nothing stays for good.
-  `end_own_scope` stays false: true would end helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
-
 - **Check terminal scrolling on an iPhone and an Android phone** (t-12031). In WrongStack, drag down for earlier messages and up
   for newer ones. Check that a tap or sideways drag does not scroll and that a long press still selects text. The desktop browser
   tests simulate touch events and cannot check native selection on a phone.
-- **On Windows a program that sets only focus reporting loses its focus events after an unclean take-up** (a known limit, harmless;
-  t-12031, t-12310 fixed Linux and macOS). ConPTY's capture (t-12320, WHITE): it sends its own `?1004h` first, passes a program's
-  `?1004h` on, never its `?1004l`, and drops our focus reports while the program has 1004 off. If it is ever reported as a real
-  problem: count 1004 where a `?1004h` came after the pseudo console's first output, so a focus-only file may outlive the program's own
-  `?1004l` (harmless, as ConPTY drops the events then), and never write a focus-only file over a richer one (t-12031's reason).
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
@@ -430,21 +418,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Remove `agora hub takeover --accept-unknown-lag`**, its audit row and its words, once the oldest supported hub offers
   `hub.replica.head.v1` (ADR-0086 Amendment D item 5). Until then a copy kept against an older hub needs it.
   Check: the oldest release the update path still accepts.
-- **macOS session cleanup can fall back to PID-based signaling** (t-6236, t-6715). Where macOS allows audit-token signaling,
-  the kernel verifies the process identity when it delivers the signal. On arm64 macOS 27.2.1 (t-10558, 2026-12-19), a
-  probe kept the PID of a disposable child and changed the token's process generation. The API returned `ESRCH`, and the child's
-  blocked `SIGUSR1` was not pending. The unchanged token delivered it. This exercised the identity check without waiting for PID
-  wraparound. Once a token was captured, the walk never signals that PID by number, whatever the token signal answered (t-12059).
-  Only where no token can be held (the API is missing on an older system, or the process cannot be named) does the walk check
-  start time before and after the membership lookup, and a small race remains between the last check and the PID-based signal. In the 2026-12-18
-  measurement, the first PID reuse followed 98,446 process starts (62 s at 1,580 starts/s). An ended process also keeps
-  its PID until its parent collects it. A job that calls `setsid` leaves the session and would need separate containment.
-- **On macOS, `kill_process_if_same` ends a recorded agent's process group by number** (t-12071). A process that leads no group of its own
-  is checked and ended through its audit token (captured before the identity check, so a reused PID is refused by the kernel). A
-  process that leads its group (an agent's terminal does) is ended with `killpg(group)` after the identity check: a group cannot carry
-  a token. The window is a leader that ended with its whole group, its PID then given to a new process that leads a group of its own,
-  all between the check and the signal; the system does not give a PID out again while a group by that number lives, so a surviving
-  member closes it. Left as is.
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-6088, t-10623): its AgentLaunch, and a terminal
   helper an agent starts, about 3 ms; every other start, resume, restart and stop runs without it. Moving them would carry the picked
   conversation, a reused id and a prompt's room to the put-back. Measure again if such launches become frequent (an agent starting helpers
@@ -520,12 +493,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   script with the window's activation check removed fails the expired case). Left, WebView2 only: the gesture script's "click
   elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
 
-- **The node's git in agent folders: what is left** (G019, F2410, threat-model T8b):
-  - **A person loses the view of some folders.** A folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a
-    moved worktree with a stale back-pointer, or a Git folder with links inside is not read at all: no changes, no log, and it cannot be
-    added as a project. Allowing a verified superproject path would bring submodules back.
-  - A submodule's `.git` or the index swapped and put back between the two checks is not seen (the residual risk in T8b).
-  - An untracked nested repository still makes git open that folder's `HEAD`; only "is there a repository" can be learned from it.
 - **What a dialog that opens while the node types can still take** ([the framed composer
   audit](../reviews/2026-12-04-codex-framed-composer-audit.md), O3; ADR-0145's note of 2026-12-24). The node sends one character, as a
   paste where the program takes pastes, and the rest only once the box shows it. In a program without pastes that character is a key: a
@@ -550,10 +517,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
   tao 0.37.2) the same call colours the window and the webview under it on both, before the window is shown; nobody has looked yet.
   The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
-- **With namespaces, the user's unconfined programs can read a confined agent's memory** (t-5130, Linux, measured). The user owns the
-  agent's namespace, which undoes Yama's protection; without namespaces the same open is refused. Never the other way round, and such a
-  program reads the agent's `environ` anyway. A fix needs an ADR: another owner for the namespace, or `PR_SET_DUMPABLE=0` in the agent
-  ([record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
 - **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
   `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
   its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
@@ -673,11 +636,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
 
-- **A confined Windows agent's npm package: what still walks the whole tree** (ADR-0050 Amendment F). An npm update that replaces the
-  package walks it once more at the next start, and a tree whose permissions the user may not change, or that holds or lies in a write
-  grant, is walked at every start (20,000 files: about 2 s). A file *moved* into a kept tree keeps its own permissions, so the agent
-  cannot read it until `forget-programs` and the next start (fails closed, not tested).
-
 - **Node.js and Bun agents cannot spawn when confined** (ADR-0105). libuv makes the child's pipes with NULL security attributes
   (`src/win/pipe.c`); its issue 5464 and fix 5467 are still open (looked 2026-12-24, newest release 1.53.0). Done when a Node.js and a Bun
   release with the fix are seen working confined on Windows. On WHITE (t-10841) Node 26.13.0 failed with piped output (`EPERM`) and
@@ -700,11 +658,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Before members get preview commands:** `PreviewList` and `PreviewClose { all }` on the node answer for every forward, so they must
   filter by the signing device first. Today `command_allowed` refuses every preview command to a member (review of 7f16c518).
-- **A machine's link on Windows and macOS keeps more unsent in the kernel than on Linux**
-  ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md), its build notes of 2026-12-19 have the numbers). Behind a preview on
-  a slow link a keystroke waits about 200 ms on Windows, whose send buffer is 64 KiB, and about 150 ms from a Mac, against 122 ms on Linux.
-  Nothing tried beat the built state: a fixed small buffer also caps a fast link. Reopen only with a limit that follows the link's rate and
-  is steady on a slow one.
 - **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
   and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
@@ -840,7 +793,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`agora node follow` and a standby's takeover look at this machine's kept hub record again after the person's answer, but not under a
   lock** (t-12881, F517601 and F517602). The command and the node are two processes and share no lock for `hub-record`, so a newer record
   the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
-- **A browser's DevTools View is by design for `--remote-allow-origins=*` only; View opens the browser's own page** (ADR-0196 D3, t-11594, the leader, 2026-12-20; not built, not planned): the `Origin` a forward carries is the preview's, with a port assigned when the person opens it (or the app's loopback mirror), so no program can list it when it starts its browser, and an exact origin never matches in practice. A port the node found for `--remote-debugging-port=0` is the one listener of the browser's own process; if it were a wrong service, View opens that service's page, which the person sees. Reopen only if a real case shows otherwise.
 - **Fix the `allow_origins` comment in `schema/agora/v1/open_url.proto`** (ADR-0196 D3, t-11594): it says a window offers View "for `*` or its own origin"; View is for `*` only now. A comment only, but the schema directory needs the maintainer's OK: do it with the next schema step.
 - **A hook's or an L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
   `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`; the node's
@@ -874,10 +826,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
-- **An edit that leaves the counts as they are shows only at the end of the turn** (t-14323, by reading). Files, Changes and the File manager,
-  in the window and in the terminal client, read again when the changed files, their added or removed lines, the last commit or the
-  agent's state move. A line replaced twice, or a file Git ignores, moves none of them. Agora does not poll the open file for it
-  (agent-305, 2026-12-24); Refresh, or Shift+F in the terminal client, reads at once.
 - **Two more places keep what they measured before the window's font came** (t-14313, 2026-12-24; read in the code, not measured): the
   folder browser's path line is scrolled to its end once (`FolderBrowser.tsx`), and the flow set-up's "more below" mark watches its
   dialog, not the text in it (`SetupFlow.tsx`). Both need several clicks to reach, long after the font, so they were left alone.

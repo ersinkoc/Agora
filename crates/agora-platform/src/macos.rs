@@ -3704,7 +3704,10 @@ struct MemberOps {
 /// captured first, the session is checked again, and the signal then goes through the token only: a PID that was
 /// reused after the capture has another identity, and the kernel refuses (`ESRCH`). Once a token was captured,
 /// no signal by bare PID follows, whatever the token signal answered (t-12059). A bare-PID signal is left only
-/// where there is no token to hold: the call is missing on an older system, or the process cannot be named.
+/// where there is no token to hold: the call is missing on an older system, or the process cannot be named. There
+/// the start time is checked before and after the session, and a small race stays between the last check and the
+/// signal (t-6236; the first PID came round after 98,446 process starts, measured 2026-12-18). A job that calls
+/// `setsid` leaves the session and is not reached.
 /// Returns the answer of a signal that was neither success nor `ESRCH` (the process was gone or is not the
 /// one captured), so a token call that stops working is reported by the caller instead of masked: that is the cost
 /// of never falling back to the PID.
@@ -3864,7 +3867,8 @@ fn kill_single(
 /// t-12071, `kill_process_if_same` on macOS: a process that leads no group of its own (and is not in this process's group) is
 /// ended through its audit token, captured before `still_running` checks the identity. `None` for a group leader, which is ended
 /// by `killpg` after the identity check (a group cannot carry a token; a PID is not given out again while a group by that number
-/// lives), and where no token can be held: the caller keeps its check and its signal by number.
+/// lives, so only a leader that ended with its whole group, its PID given to a new leader between the check and the signal, could be
+/// hit: left as is), and where no token can be held: the caller keeps its check and its signal by number.
 pub(crate) fn kill_process_if_same(
     pid: libc::pid_t,
     group: libc::pid_t,

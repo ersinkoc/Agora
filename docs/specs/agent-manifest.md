@@ -284,7 +284,9 @@ by this agent alone. It leaves the ordinary stop of the agent and its process gr
 
 Run shared helpers outside the agent's scope, under independent ownership. The two WrongStack kinds opt out while
 their helpers can still serve other clients. On Windows the whole job still ends regardless of this setting. On macOS
-there is no Linux scope to clean up.
+there is no Linux scope to clean up. Measured on Linux with WrongStack 1.8.19 (2026-12-22): its helpers end 1 to 5 s after their
+last client when an agent of Agora started them, and the scope with them; one a WrongStack outside Agora started stays 300 s.
+Ending the scope at the stop would end helpers another agent uses. Not measured on Windows and macOS.
 
 `[process] names` (ADR-0094) are the program names this kind runs as, the executable's file name the system reports for a process
 (`claude`, `claude.exe`): at most 8, each 1 to 64 bytes with no `/`, `\\`, space, control or hidden character, and not `.` or `..`

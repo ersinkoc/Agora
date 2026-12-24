@@ -193,7 +193,10 @@ a stored one only in capitals are refused as secret names on every system.
 
 What this cannot do: it gives the agent a token, not your login. A confined agent can send the token anywhere (the `worktree` level has no
 network rules), can print it into its terminal, and a process of the same user may read another process's environment (`/proc/<pid>/environ`
-on Linux, `ps eww` on macOS: not measured). Interactive login inside a confined agent does not persist (the Keychain write is denied, which
+on Linux, `ps eww` on macOS: not measured). On Linux with user namespaces the user's unconfined programs can also read a confined agent's
+memory: the user owns the agent's namespace, which undoes Yama's protection (measured, t-5130; without namespaces the same open is
+refused, and a confined agent never reads theirs). Closing it would need an ADR: another owner for the namespace, or
+`PR_SET_DUMPABLE=0` in the agent. Interactive login inside a confined agent does not persist (the Keychain write is denied, which
 is the point). Two logins of one kind on one machine are not solved by this.
 
 ## macOS (Seatbelt)
