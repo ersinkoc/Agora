@@ -59,7 +59,7 @@ Terminal istemcisi `terminal`, `agent`, `approvals`, `fleet`, `messages`, `map`,
 Agora'nızın önizleme adresini köken (origin) olarak taşır. İsteğin nereden geldiğine bakan bir geliştirme sunucusu bu kökeni
 reddedebilir. Next.js'te hiç bağlanmayan bir anında yenileme (sayfa açılır ama değişiklikler siz yenilemeden görünmez) bunu gösterir:
 Agora'nızın makine adını `next.config` içindeki `allowedDevOrigins` listesine ekleyin. Önizlemeyi açtığınız cihaza güvenmeyen bir
-makine onu reddeder; o makinede `agora node trust --from-hub` çalıştırıp cihazı onaylayın.
+makine onu reddeder; o makinede `agora wing trust --from-hub` çalıştırıp cihazı onaylayın.
 
 ## 3B harita
 

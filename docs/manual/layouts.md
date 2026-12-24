@@ -61,7 +61,7 @@ A preview reaches the app as `localhost:<port>` on its machine, and its requests
 the browser and in the desktop app alike. A dev server that checks where a request comes from may refuse that origin. In Next.js,
 a hot reload that never connects (the page loads, but changes don't appear until you reload) means the dev server refused it: add
 your Agora's host name to `allowedDevOrigins` in `next.config`. A machine that does not trust the device you opened the preview
-from refuses it; run `agora node trust --from-hub` on that machine and accept the device.
+from refuses it; run `agora wing trust --from-hub` on that machine and accept the device.
 
 ## The map in 3D
 

@@ -34,7 +34,7 @@ Do not change these unless the person asks, and show them the change first.
 | --- | --- |
 | `machine.toml` | what this machine runs (its roles, which interface opens, the hub's address and folder); written by `agora` the first time; never a secret |
 | `data/policy` | what the owner allows on this machine: `key = value` lines, `#` for comments. The hub can never widen it. Most settings are read at start. The node follows changes to `signed_commands` and `flow` while it runs. A line it does not understand makes it refuse launch options that skip permissions. A file it cannot read, or a `signed_commands` line without `=` or with a value that is not command names separated by commas, makes every command that changes something need a grant. `agora doctor` shows how it was read |
-| `data/trusted-devices` | the devices whose signatures this machine accepts; change it with `agora node trust --from-hub` and `agora node untrust DEVICE_ID` only. The owner's own devices among them are listed in `data/trusted-devices.owners` (trusted from the hub's list of the owner's devices with a yes, or added by hand); only they may confirm the hub's address record (ADR-0086). A device trusted before that, or approved from another device, is offered by `agora node trust --from-hub` to be marked |
+| `data/trusted-devices` | the devices whose signatures this machine accepts; change it with `agora wing trust --from-hub` and `agora wing untrust DEVICE_ID` only. The owner's own devices among them are listed in `data/trusted-devices.owners` (trusted from the hub's list of the owner's devices with a yes, or added by hand); only they may confirm the hub's address record (ADR-0086). A device trusted before that, or approved from another device, is offered by `agora wing trust --from-hub` to be marked |
 
 ## Files only Agora writes
 
@@ -43,9 +43,9 @@ Never edit these. They hold keys, certificates and the node's own state.
 | Path | What it is |
 | --- | --- |
 | `node.sock` | the node's control socket (`agora manual scripting`) |
-| `data/` | the node's ledger of agents, chat history, secrets and mesh IDs. Use `agora node secret list` to see the names of stored secrets |
+| `data/` | the node's ledger of agents, chat history, secrets and mesh IDs. Use `agora wing secret list` to see the names of stored secrets |
 | `data/sessions/ledger.json.unreadable-…` | A copy of an earlier agent list the local service could not read. `agora doctor` and `agora status` show its path. When the list is empty, `agora agent list` prints the same warning on stderr. Move the copy somewhere safe outside this folder to clear the warning. |
-| `link/` | this machine's certificate for the hub, from `agora join` or `agora node enroll` |
+| `link/` | this machine's certificate for the hub, from `agora join` or `agora wing enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
 | `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
 | `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven automatic copies by default. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
@@ -59,13 +59,13 @@ Never edit these. They hold keys, certificates and the node's own state.
 
 One exception to leaving these files alone: on a machine that only joined another Agora, you may remove old program copies under `hub/releases/`. Keep that folder on the machine running your Agora.
 
-`agora node run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
+`agora wing run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
 the Agora folder. An enrolled node started with `--data` prints the link folder at startup. To run
 a separate node, set a separate `AGORA_HOME`. If it needs a hub connection, enroll it under a distinct node ID.
 
 If `agora join` or re-enrollment says the local service is already running, run `agora down`, then `agora`, to use the new connection.
 
-Secrets never go in a file you write: `agora node secret set NAME` reads the value from standard input and keeps it on this machine.
+Secrets never go in a file you write: `agora wing secret set NAME` reads the value from standard input and keeps it on this machine.
 
 For backup files made on Linux or macOS with 0.3.95 or older, run `chmod 600 FILE` if you keep them, so other users of that computer cannot read them.
 
@@ -73,7 +73,7 @@ For backup files made on Linux or macOS with 0.3.95 or older, run `chmod 600 FIL
 
 If `agora doctor` says your Agora could not keep an update from this machine (`hub-event-refused`: it already holds a different update
 with that number), the machine keeps its agents running but its updates no longer reach your Agora, however often it tries. To start
-over on that machine: `agora down`, then `agora node reset-buffer`, then `agora`. The command sets the waiting updates aside under
+over on that machine: `agora down`, then `agora wing reset-buffer`, then `agora`. The command sets the waiting updates aside under
 `data/events/events.refused.<time>.log` (kept for a support look; Agora never deletes it, and `agora doctor` names it), and the machine
 then tells your Agora what it runs now. The updates that were waiting are not sent. It does nothing while the local service runs, or when
 no update was refused. Report the refusal as a bug with its number too.
@@ -141,12 +141,12 @@ In `agora tui`, `t` lists the theme. A file that cannot be used is listed as "ca
 Some checkouts made with `git clone --reference` or `git clone --shared` borrow objects from another local Git directory. To enable the changes view and worktree creation for such a checkout, use the machine that runs the node:
 
 ```sh
-agora node trust-alternates /path/to/checkout
+agora wing trust-alternates /path/to/checkout
 ```
 
 Run it for a checkout whose reference stores you have verified, before starting or resuming agents there. Keep the checkout and its reference stores idle until the command finishes. The node must be running. Use the same `--data` and `--socket` arguments as the node if it uses custom paths. Registration is refused while the node knows of an agent in the checkout, a related worktree, or a reference store. This command supports absolute paths to direct local object stores. HTTP, chained alternates, and redirected object directories are refused.
 
-The node keeps the record privately on that machine. If the files or their reference directories change, Git stops answering for that checkout and its derived worktrees. Verify the new settings before registering them again. To remove the record, run `agora node trust-alternates /path/to/checkout --untrust`. Run `agora doctor` to see registered checkouts.
+The node keeps the record privately on that machine. If the files or their reference directories change, Git stops answering for that checkout and its derived worktrees. Verify the new settings before registering them again. To remove the record, run `agora wing trust-alternates /path/to/checkout --untrust`. Run `agora doctor` to see registered checkouts.
 
 This protection relies on confinement. An unconfined agent runs as your account and can change that account's files, including the registry.
 
@@ -178,8 +178,8 @@ explains why. Look for one of these messages.
 
 ## Flow permission
 
-Run `agora node flow status` as the user that runs the node on that machine. Set the permission with `agora node flow off`,
-`agora node flow give`, or `agora node flow give_and_check`. The latter two let agents receive flow tasks, and
+Run `agora wing flow status` as the user that runs the node on that machine. Set the permission with `agora wing flow off`,
+`agora wing flow give`, or `agora wing flow give_and_check`. The latter two let agents receive flow tasks, and
 `give_and_check` also allows checks. If the node was started with `--data DIR`, use the same argument on these commands.
 The setting appears in the window when the node advertises it to the hub. The policy entries for other permissions are preserved.
 The guide `docs/guides/flow-permission.md` (Let a machine take part in a flow) walks through the window's **Flow permission** section.

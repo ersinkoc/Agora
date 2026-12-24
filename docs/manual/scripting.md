@@ -3,7 +3,7 @@
 Agora runs a **node** on each machine. The node starts **agents** (coding tools) in folders and keeps them running. The commands
 here talk to the node on this machine through its control socket: `node.sock` in the Agora folder (`$AGORA_HOME`, else `~/.agora`).
 Use `--socket PATH` on commands that list it, such as `agora agent list --socket PATH`.
-`agora status` checks the machine's configured services. The `wing` command runs the same program; `wing run` is `agora wing run`. If `wing` is missing after an update, type `agora update` once more in a terminal.
+`agora status` checks the machine's configured services. The `wing` command runs the same program; `wing run` is `agora wing run`. If `wing` is missing after an update, type `agora update` once more in a terminal. The older word `node` stays a permanent alias for `wing`: `agora node run` is `agora wing run`.
 
 Only the person's own user can use the control socket, from their own shell. A confined agent cannot open it. An agent that runs
 inside Agora talks to other agents through the mesh tools instead: see `agora manual mesh`.
@@ -103,7 +103,7 @@ To search earlier output in the window, see "Read a running terminal agent's con
 **This deletes the saved chat transcripts for every agent on this machine in the selected data folder.**
 Use `agora history purge` only if you intend to remove them all. The default location is
 `data/transcripts` under the folder described in `agora manual files`. If you started the node
-with `agora node run --data DIR`, use `agora history purge --data DIR` with that same folder.
+with `agora wing run --data DIR`, use `agora history purge --data DIR` with that same folder.
 The running node can save later messages again.
 
 ## Watch every change

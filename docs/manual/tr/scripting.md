@@ -3,7 +3,7 @@
 Agora her makinede bir **yerel hizmet** çalıştırır. Bu hizmet klasörlerde **ajanları** (kodlama araçlarını) başlatır ve çalışır durumda tutar.
 Buradaki komutlar makinenizdeki yerel hizmete Agora klasöründeki (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `node.sock` denetim soketinden ulaşır.
 Bu seçeneği destekleyen komutlarda `--socket PATH` kullanabilirsiniz. Örneğin `agora agent list --socket PATH` komutunu çalıştırabilirsiniz.
-`agora status` makinede yapılandırılmış hizmetleri denetler. `wing` aynı programı çalıştırır; `wing run`, `agora wing run` komutudur. Güncellemeden sonra `wing` komutu yoksa terminalde bir kez daha `agora update` çalıştırın.
+`agora status` makinede yapılandırılmış hizmetleri denetler. `wing` aynı programı çalıştırır; `wing run`, `agora wing run` komutudur. Güncellemeden sonra `wing` komutu yoksa terminalde bir kez daha `agora update` çalıştırın. Eski `node` sözcüğü `wing` için kalıcı takma addır: `agora node run` ile `agora wing run` aynı komutu çalıştırır.
 
 Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Sınırlı ajanlar bu soketi açamaz.
 Agora içindeki bir ajan diğer ajanlarla Mesh araçları üzerinden konuşur. Ayrıntılar için `agora manual mesh` komutunu çalıştırın.
@@ -99,7 +99,7 @@ Pencerede önceki çıktılarda arama yapmak için docs/guides/add-an-agent.md i
 
 **Bu işlem seçtiğiniz veri klasöründe bu makinedeki tüm ajanların kayıtlı sohbetlerini siler.**
 `agora history purge` komutunu yalnızca hepsini silmek istiyorsanız kullanın. Varsayılan konum `agora manual files` ile açıklanan klasörün altındaki `data/transcripts` klasörüdür.
-Yerel hizmeti `agora node run --data DIR` ile başlattıysanız `agora history purge --data DIR` komutunda aynı klasörü kullanın.
+Yerel hizmeti `agora wing run --data DIR` ile başlattıysanız `agora history purge --data DIR` komutunda aynı klasörü kullanın.
 Çalışan yerel hizmet sonraki mesajları yeniden kaydedebilir.
 
 ## Tüm değişiklikleri izleme

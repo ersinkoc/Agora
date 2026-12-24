@@ -41,12 +41,12 @@ GitHub CLI (`gh`) oturumu açık bir makinede GitHub App kurmadan projenin açı
 Bu oturum yalnızca okuma için kullanılır. Makinedeki proje klasöründe şu komutu çalıştırın.
 
 ```
-agora node github connect
+agora wing github connect
 ```
 
 Makine klasörün `origin` uzak deposunu (github.com) okur, `gh` oturumuyla GitHub’dan depo bilgilerini ister ve projeyi deponun sayısal kimliğine bağlar.
 Deponun adı değişse de bağlantı korunur. Özel depolardakiler dahil tüm başlıkları projeyi okuyabilen herkes görür.
-`agora node github disconnect` bu bağlantıyı kaldırır. GitHub App bağlantısı etkilenmez. Makinede uygulamaya bağlı olan proje zaten uygulama üzerinden okunur.
+`agora wing github disconnect` bu bağlantıyı kaldırır. GitHub App bağlantısı etkilenmez. Makinede uygulamaya bağlı olan proje zaten uygulama üzerinden okunur.
 Makine `gh` belirtecini yalnızca kontrol sırasında okur, saklamaz ve iletmez. GitHub’a yalnızca okuma istekleri gönderir.
 Kapatmak için makinenin ilke dosyasında `github.gh_read = "off"` ayarını kullanın. `agora doctor` geçerli değeri gösterir.
 
@@ -76,7 +76,7 @@ Makine GitHub’a başvurmadan önce her imzalı işlemi kaydeder ve kaydı sakl
 Makine aynı işlemi iki kez göndermemek için o issue veya pull request üzerindeki yeni işlemleri reddeder (`unknown_previous_attempt`).
 Kapatılan veya yeniden açılan issue için penceredeki kontrol GitHub’a bakarak sonucu belirler.
 Yorum veya incelemeyi GitHub’da kendiniz kontrol edin. Ardından bağlı makinede yerel hizmet durmuşken (`agora down`)
-penceredeki işlem kimliğiyle `agora node github forget ACTION` komutunu çalıştırın.
+penceredeki işlem kimliğiyle `agora wing github forget ACTION` komutunu çalıştırın.
 Yalnızca sonucu bilinmeyen denemelerin kaydı kaldırılabilir. İletilen işlemlerin kayıtları aynı taslağın tekrar gönderilmesini önlemek için 30 gün tutulur.
 
 ## Örnek
@@ -122,7 +122,7 @@ Yerel hizmetin `github.toml` dosyasının başına `local_post_commit = true` ek
 Erken kontrol istediğiniz çalışma alanında çalıştırılabilir `post-commit` dosyasına aşağıdaki satırları ekleyin. Mevcut komutları koruyun.
 
 ```sh
-agora node github post-commit
+agora wing github post-commit
 ```
 
 Yerel hizmet özel bir klasör kullanıyorsa `--data` ile aynı klasörü belirtin. Hizmet art arda gelen sinyalleri birleştirir ve mevcut Git izleyicisiyle çalışma alanlarını kontrol eder.

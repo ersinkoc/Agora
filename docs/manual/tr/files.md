@@ -36,7 +36,7 @@ Makine sahibi istemedikçe bu dosyaları değiştirmeyin. Önce değişikliği k
 | --- | --- |
 | `machine.toml` | Makinenin rolleri, açılacak arayüz, Agora adresi ve klasörü. İlk çalışmada `agora` tarafından yazılır. Gizli bilgi içermez. |
 | `data/policy` | Makine sahibinin izinlerini `key = value` satırlarıyla belirtir. Yorumlar için `#` kullanın. Agora bu izinleri genişletemez. Çoğu ayar başlangıçta okunur. Yerel hizmet çalışırken `signed_commands` ve `flow` değişikliklerini izler. Anlaşılmayan bir satır varsa izinleri atlayan başlangıç seçenekleri reddedilir. Dosya okunamıyorsa, `signed_commands` satırında `=` yoksa veya değer virgülle ayrılmış komut adlarından oluşmuyorsa değişiklik yapan her komut için izin gerekir. `agora doctor` dosyanın nasıl yorumlandığını gösterir. |
-| `data/trusted-devices` | Makinenin imzalarını kabul ettiği cihazlardır. Yalnızca `agora node trust --from-hub` ve `agora node untrust DEVICE_ID` ile değiştirin. Bunların arasından sahibine ait olanlar `data/trusted-devices.owners` içinde listelenir. Bu cihazlar Agora’daki sahip listesinden onayla veya elle eklenir. Yalnızca bu cihazlar Agora adres kaydını doğrulayabilir (ADR-0086). `agora node trust --from-hub` daha önce güvenilen veya başka bir cihazdan onaylanan cihazları işaretlemenizi önerir. |
+| `data/trusted-devices` | Makinenin imzalarını kabul ettiği cihazlardır. Yalnızca `agora wing trust --from-hub` ve `agora wing untrust DEVICE_ID` ile değiştirin. Bunların arasından sahibine ait olanlar `data/trusted-devices.owners` içinde listelenir. Bu cihazlar Agora’daki sahip listesinden onayla veya elle eklenir. Yalnızca bu cihazlar Agora adres kaydını doğrulayabilir (ADR-0086). `agora wing trust --from-hub` daha önce güvenilen veya başka bir cihazdan onaylanan cihazları işaretlemenizi önerir. |
 
 ## Yalnızca Agora’nın yazdığı dosyalar
 
@@ -45,9 +45,9 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | Yol | İçerik |
 | --- | --- |
 | `node.sock` | Yerel hizmetin denetim soketi (`agora manual scripting`) |
-| `data/` | Yerel hizmetin ajan kayıtları, sohbet geçmişi, gizli değerleri ve Mesh kimlikleri. Saklanan gizli değerlerin adlarını `agora node secret list` ile görebilirsiniz. |
+| `data/` | Yerel hizmetin ajan kayıtları, sohbet geçmişi, gizli değerleri ve Mesh kimlikleri. Saklanan gizli değerlerin adlarını `agora wing secret list` ile görebilirsiniz. |
 | `data/sessions/ledger.json.unreadable-…` | Yerel hizmetin okuyamadığı eski ajan listesinin kopyası. `agora doctor` ve `agora status` yolunu gösterir. Liste boşsa `agora agent list` aynı uyarıyı standart hata akışına yazar. Uyarıyı kaldırmak için kopyayı bu klasörün dışında güvenli bir yere taşıyın. |
-| `link/` | Makinenin `agora join` veya `agora node enroll` ile aldığı Agora bağlantı sertifikası |
+| `link/` | Makinenin `agora join` veya `agora wing enroll` ile aldığı Agora bağlantı sertifikası |
 | `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |
 | `hub/ca.pem` | Agora’nızın sertifika yetkilisinin herkese açık sertifikası. Konumunu `agora hub ca path` ile bulun. `hub/ca.key` özel anahtarını bu makinede tutun. |
 | `hub/releases/` | Diğer makineler için programlar yalnızca merkezi çalıştıran makinede tutulur. Yalnızca başka bir merkeze bağlanmış makinede buradaki eski kopyalar silinebilir. |
@@ -60,13 +60,13 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | `run/` | Yerel hizmetin ve ajanları çalışır tutan sürecin çalışma sırasında kullandığı kilit, soket, anahtar ve süreç dosyaları |
 | `tui-device.p8` | Bu makinede terminal istemcisinde onayladığınız işlemleri imzalayan cihaz anahtarı. Gizli tutun. |
 
-`agora node run --data DIR` yerel hizmetin veri klasörünü seçer. Agora bağlantısı yine Agora klasöründeki `link/` üzerinden kurulur.
+`agora wing run --data DIR` yerel hizmetin veri klasörünü seçer. Agora bağlantısı yine Agora klasöründeki `link/` üzerinden kurulur.
 Kayıtlı bir yerel hizmet `--data` ile başlatıldığında bağlantı klasörünü yazdırır. Ayrı bir yerel hizmet çalıştırmak için farklı bir `AGORA_HOME` belirleyin.
 Agora’ya bağlanması gerekiyorsa farklı bir hizmet kimliğiyle kaydedin.
 
 `agora join` veya yeniden kayıt, yerel hizmetin zaten çalıştığını söylüyorsa yeni bağlantıyı kullanmak için `agora down`, ardından `agora` çalıştırın.
 
-Gizli değerleri yazdığınız dosyalara koymayın. `agora node secret set NAME` değeri standart girdiden okur ve bu makinede saklar.
+Gizli değerleri yazdığınız dosyalara koymayın. `agora wing secret set NAME` değeri standart girdiden okur ve bu makinede saklar.
 
 Linux veya macOS üzerinde 0.3.95 ya da daha eski bir sürümle alınmış yedek dosyalarını saklıyorsanız diğer kullanıcıların bunları okuyamaması için `chmod 600 FILE` çalıştırın.
 
@@ -74,7 +74,7 @@ Linux veya macOS üzerinde 0.3.95 ya da daha eski bir sürümle alınmış yedek
 
 `agora doctor` bir güncellemenin kaydedilemediğini bildiriyorsa (`hub-event-refused`) Agora’da aynı numarayla farklı bir güncelleme vardır.
 Makine ajanları çalıştırmaya devam eder ama tekrar denese de güncellemeleri Agora’ya ulaşmaz.
-Bu makinede yeniden başlamak için sırayla `agora down`, `agora node reset-buffer` ve `agora` komutlarını çalıştırın.
+Bu makinede yeniden başlamak için sırayla `agora down`, `agora wing reset-buffer` ve `agora` komutlarını çalıştırın.
 Bekleyen güncellemeler destek incelemesi için `data/events/events.refused.<time>.log` dosyasına ayrılır.
 Agora bu dosyayı silmez. `agora doctor` dosyanın adını gösterir. Makine o anda çalıştırdıklarını Agora’ya bildirir. Bekleyen güncellemeler gönderilmez.
 Yerel hizmet çalışırken veya reddedilen güncelleme yoksa sıfırlama komutu hiçbir işlem yapmaz. Reddi numarasıyla birlikte hata olarak da bildirin.
@@ -142,7 +142,7 @@ agora tui
 Bu kopyada değişiklikleri görüntülemek ve çalışma ağacı oluşturmak için yerel hizmetin çalıştığı makinede aşağıdaki komutu kullanın.
 
 ```sh
-agora node trust-alternates /path/to/checkout
+agora wing trust-alternates /path/to/checkout
 ```
 
 Başvuru depolarını doğruladıktan sonra, o konumda ajan başlatmadan veya sürdürmeden önce komutu çalıştırın.
@@ -152,7 +152,7 @@ Hizmet çalışma kopyasında, ilişkili çalışma ağacında veya başvuru dep
 Komut doğrudan yerel nesne depolarının mutlak yollarını destekler. HTTP, zincirleme alternatifler ve yönlendirilmiş nesne dizinleri reddedilir.
 
 Yerel hizmet kaydı makinede özel olarak saklar. Dosyalar veya başvuru dizinleri değişirse Git bu çalışma kopyası ve ondan türeyen çalışma ağaçları için yanıt vermeyi bırakır.
-Yeniden kaydetmeden önce yeni ayarları doğrulayın. Kaydı kaldırmak için `agora node trust-alternates /path/to/checkout --untrust` çalıştırın.
+Yeniden kaydetmeden önce yeni ayarları doğrulayın. Kaydı kaldırmak için `agora wing trust-alternates /path/to/checkout --untrust` çalıştırın.
 Kayıtlı çalışma kopyalarını `agora doctor` ile görebilirsiniz.
 
 Bu koruma ajan sınırlamasına dayanır. Sınırsız çalışan bir ajan sizin hesabınızı kullanır ve bu kayıtlar dahil hesabınızın dosyalarını değiştirebilir.
@@ -181,8 +181,8 @@ Kayıtlı seçim sormadan çalışmak olduğu halde ajan onay isteyerek başlars
 
 ## Akış izni
 
-Makinede yerel hizmeti çalıştıran kullanıcı olarak `agora node flow status` komutunu çalıştırın.
-İzni `agora node flow off`, `agora node flow give` veya `agora node flow give_and_check` ile belirleyin.
+Makinede yerel hizmeti çalıştıran kullanıcı olarak `agora wing flow status` komutunu çalıştırın.
+İzni `agora wing flow off`, `agora wing flow give` veya `agora wing flow give_and_check` ile belirleyin.
 Son iki seçenek ajanların akış görevi almasını sağlar. `give_and_check` denetimlere de izin verir.
 Hizmet `--data DIR` ile başladıysa komutlarda aynı değeri kullanın. Hizmet ayarı Agora’ya bildirdiğinde pencerede görürsünüz.
 Diğer izinlerin ilke kayıtları korunur. `docs/guides/flow-permission.md` kılavuzu penceredeki **Akış izni** bölümünü açıklar.

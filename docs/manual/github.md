@@ -48,13 +48,13 @@ A machine that has the GitHub CLI (`gh`) logged in can read a project's open pul
 with that login, read only, with no GitHub App. In the project's folder on that machine run:
 
 ```
-agora node github connect
+agora wing github connect
 ```
 
 The machine reads the folder's `origin` (a github.com remote), asks GitHub for that repository with
 its `gh` login, and binds the project to GitHub's numeric repository id, which it follows across
 renames. Everyone who can read the project sees the titles, also those of a private repository.
-`agora node github disconnect` removes the binding; a GitHub App binding is never touched. A project
+`agora wing github disconnect` removes the binding; a GitHub App binding is never touched. A project
 with an App binding on that machine reads through the App already. The machine reads its `gh` token
 only for a check, never keeps or sends it, and sends GitHub nothing but reads. Set
 `github.gh_read = "off"` in the machine's policy file to turn this off; `agora doctor` shows the value.
@@ -91,7 +91,7 @@ The machine writes down each signed action before it asks GitHub, and keeps the 
 dropped mid-request), the outcome is unknown, and the machine refuses further actions on that issue or pull request
 (`unknown_previous_attempt`) so nothing is sent twice. For an issue closed or reopened, the window's check looks at GitHub and settles
 it. For a comment or a review, look on GitHub yourself; then, on the bound machine with its node stopped (`agora down`), run
-`agora node github forget ACTION` with the action's id the window shows. Only an attempt whose outcome is unknown can be forgotten.
+`agora wing github forget ACTION` with the action's id the window shows. Only an attempt whose outcome is unknown can be forgotten.
 Delivered records are kept 30 days, so the same draft is not sent twice meanwhile.
 
 ## Example
@@ -144,7 +144,7 @@ a workspace where you want early checks, add the following to its executable `po
 Keep any hook commands already in use.
 
 ```sh
-agora node github post-commit
+agora wing github post-commit
 ```
 
 Use the same `--data` folder as the node if it runs with a custom one. The node coalesces
