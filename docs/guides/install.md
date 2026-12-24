@@ -49,7 +49,11 @@ After opening a new PowerShell window, check which copy runs with `(Get-Command 
 The installer checks the download's checksum and the release signature before it changes anything. It never stops an Agora that is
 already running.
 
-**Open a new terminal** to load the updated `PATH`. To stay in the current Bash or Zsh terminal with the default install
+If the Windows installer prints **Run this command to open Agora**, copy the entire line below it into PowerShell,
+including the `&` and the quotes. This works even when the installer could not add the folder to your user `PATH`.
+To use the short command `agora` in new terminals, add that folder to your user `PATH`.
+
+**Open a new terminal** after a `PATH` change. To stay in the current Bash or Zsh terminal with the default install
 folder, run `export PATH="$HOME/.local/bin:$PATH"` before `agora`. If the terminal still cannot find `agora`, follow the step for your system.
 
 - **Linux or macOS** — Run the `export PATH=...` command the installer printed in the terminal you want to use.
@@ -484,7 +488,7 @@ named folder and that the disk is writable. Retry startup after fixing the repor
 
 | You see | Do |
 | --- | --- |
-| `agora: command not found` (or "not recognized" on Windows) | Open a new terminal. If it is still missing, the installer's last line says which folder to add to `PATH` |
+| `agora: command not found` (or "not recognized" on Windows) | Open a new terminal. If it is still missing, follow the [steps for your system](#1-install-the-program) above |
 | `error: ssh-keygen from OpenSSH 8.1 or newer is needed ...` | Install or update OpenSSH (on Windows: Settings > System > Optional features > OpenSSH Client), then run the installer again |
 | `error: run this as the user who will use agora, not as root ...` | Run it without `sudo` |
 | `error: this Linux uses musl libc (Alpine?) ...` | There is no release for it; build from source (`cargo build --release -p agora`) |
