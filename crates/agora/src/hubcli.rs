@@ -2902,7 +2902,12 @@ fn say_fetch_error(say: &Say, e: &crate::pricefeed::FetchError) {
 fn prices_show(say: &Say, dir: &Path) -> ExitCode {
     use crate::pricefeed as pf;
     let loaded = pf::load(dir);
-    let count = (loaded.catalog.len() as i64).into();
+    let count = (if loaded.fetched_len == 0 {
+        loaded.catalog.len()
+    } else {
+        loaded.fetched_len
+    } as i64)
+        .into();
     if loaded.at_ms == 0 {
         say.out(key!("cli-hub-prices-show-bundled"), &[("count", count)]);
     } else {

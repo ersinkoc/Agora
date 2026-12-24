@@ -296,6 +296,17 @@ impl Catalog {
         self.prices.is_empty()
     }
 
+    /// Keep a bundled price when a fetched catalog no longer names that model. A fetched price always wins.
+    pub fn keep_missing_from(&mut self, bundled: &Catalog) {
+        for (id, price) in &bundled.prices {
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.prices.entry(id.clone())
+            {
+                slot.insert(*price);
+                self.gone.insert(id.clone());
+            }
+        }
+    }
+
     /// The table that ships with the release (`scripts/update-prices.sh`), parsed once.
     pub fn bundled() -> std::sync::Arc<Catalog> {
         static BUNDLED: std::sync::OnceLock<std::sync::Arc<Catalog>> = std::sync::OnceLock::new();
@@ -769,6 +780,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_fetched_table_keeps_only_missing_bundled_prices_as_gone() {
+        let bundled = Catalog::from_models_dev(
+            r#"{"old":{"models":{"missing":{"cost":{"input":7,"output":7}},"shared":{"cost":{"input":8,"output":8}}}},"reseller":{"models":{"active":{"cost":{"input":9,"output":9}}}}}"#,
+        )
+        .unwrap();
+        let mut fetched = Catalog::from_models_dev(
+            r#"{"old":{"models":{"shared":{"cost":{"input":2,"output":2}}}},"maker":{"models":{"active":{"cost":{"input":3,"output":3}}}}}"#,
+        )
+        .unwrap();
+        fetched.keep_missing_from(&bundled);
+        assert_eq!(fetched.price("old/missing").unwrap().input, 7_000_000);
+        assert!(fetched.gone.contains("old/missing"));
+        assert_eq!(fetched.price("old/shared").unwrap().input, 2_000_000);
+        assert!(!fetched.gone.contains("old/shared"));
+        assert_eq!(fetched.price("active").unwrap().input, 3_000_000);
+        assert_eq!(fetched.price("reseller/active").unwrap().input, 9_000_000);
     }
 
     /// A price the owner set themselves counts for the bare id also where the catalog dropped the model.

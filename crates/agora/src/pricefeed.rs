@@ -46,6 +46,8 @@ pub(crate) const POLL: Duration = Duration::from_secs(5);
 /// The price table as the hub uses it.
 pub(crate) struct Loaded {
     pub catalog: Catalog,
+    /// Models in the fetched file, before bundled fallbacks are added. The shrink guard compares fetched lists only.
+    pub fetched_len: usize,
     /// When the catalog was refreshed, ms since the epoch; 0 for the bundled snapshot.
     pub at_ms: u64,
     /// Override entries that could not be read.
@@ -69,12 +71,20 @@ pub(crate) fn load(dir: &Path) -> Loaded {
         .and_then(|_| std::fs::metadata(&file).ok())
         .and_then(|m| m.modified().ok())
         .map_or(0, ms);
-    let mut catalog = refreshed.unwrap_or_else(|| (*Catalog::bundled()).clone());
+    let fetched_len = refreshed.as_ref().map_or(0, Catalog::len);
+    let mut catalog = match refreshed {
+        Some(mut fetched) => {
+            fetched.keep_missing_from(&Catalog::bundled());
+            fetched
+        }
+        None => (*Catalog::bundled()).clone(),
+    };
     let skipped = read_overrides_text(dir)
         .and_then(|t| catalog.load_overrides(&t).ok())
         .unwrap_or(0);
     Loaded {
         catalog,
+        fetched_len,
         at_ms,
         skipped,
     }
@@ -440,10 +450,10 @@ impl Feed {
                 // Half of a catalog fetched before; none while the bundled table is in use, so an owner's smaller mirror is
                 // taken the first time as `update --url` takes it.
                 let in_use = load(&self.dir);
-                let floor = if in_use.at_ms == 0 {
+                let floor = if in_use.fetched_len == 0 {
                     0
                 } else {
-                    in_use.catalog.len() / 2
+                    in_use.fetched_len / 2
                 };
                 let result = update(&self.dir, &url, floor, &*self.get);
                 let wait = match &result {
@@ -621,6 +631,24 @@ mod tests {
     }
 
     #[test]
+    fn a_fetched_catalog_keeps_bundled_prices_for_missing_models() {
+        let d = tmp("bundled-fallback");
+        let model = "anthropic/claude-opus-5-6";
+        let bundled_price = Catalog::bundled().price(model);
+        assert!(
+            bundled_price.is_some(),
+            "the bundled fixture must name {model}"
+        );
+        std::fs::write(d.join(CATALOG_FILE), ONE).unwrap();
+        let loaded = load(&d);
+        assert_eq!(loaded.fetched_len, 1);
+        assert!(loaded.at_ms > 0);
+        assert_eq!(loaded.catalog.price(model), bundled_price);
+        assert_eq!(loaded.catalog.price("p/m").unwrap().input, 1_000_000);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn overrides_are_set_replaced_and_removed_and_other_entries_are_kept() {
         let d = tmp("overrides");
         std::fs::write(d.join(OVERRIDES_FILE), r#"{"kept":{"input":"x"}}"#).unwrap();
@@ -787,6 +815,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         f.tick(retry);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(load(&d).fetched_len, 10);
         assert_eq!(read_status(&d).unwrap()["ok"], true);
         // The hub took the new table at once.
         assert!(h.usage_report().prices_at_ms > 0);

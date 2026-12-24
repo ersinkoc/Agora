@@ -84,7 +84,9 @@ reported, estimated and unpriced apart. ADR-0033 is built: the hub embeds a trim
 `scripts/update-prices.sh`), `agora hub prices update` fetches the live catalog on request into `<hub dir>/prices-catalog.json` (each connect, read or write
 at most 10 s, inside TLS too, and the whole fetch at most 120 s), and
 `<hub dir>/prices.json` overrides (USD per million tokens) sit on top, edited with `agora hub prices set|unset` and shown with
-`agora hub prices show`; an override of `provider/model` also wins for the bare id. ADR-0021's periodic fetch is built and off until
+`agora hub prices show`; an override of `provider/model` also wins for the bare id. Models missing from a fetched catalog keep their
+bundled prices, marked as gone; fetched prices win for models still listed. The displayed catalog date belongs to the fetched list,
+so an estimate from a bundled fallback may use an older price. ADR-0021's periodic fetch is built and off until
 the owner runs `agora hub prices auto on` (about daily, spread by chance, backing off after failures; `<hub dir>/prices-auto`), and a running
 hub takes a change of the price files within 5 s (`crates/agora/src/pricefeed.rs`). A kind's `[usage.model_map]` is applied by the node
 to the model it reports with the agent's usage. A bare model id (what agents report) takes its first-party
