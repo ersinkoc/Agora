@@ -13,7 +13,7 @@ import type { ApprovalModel } from '../net/view';
 import type { PairingUi } from '../components/Pairing';
 import { chatHash, phoneScreen } from './nav';
 import { msgKey, upgradeMessageKey } from '../components/TeamChatMailbox';
-import { DOCK_DWELL_MS, PhoneAgent, PhoneDetails, PhoneHome } from './Phone';
+import { DOCK_DWELL_MS, PhoneAgent, PhoneDetails, PhoneHome, PhonePlaces } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // These tests are about request cards, not terminals: a real terminal (xterm, loaded lazily) needs browser APIs jsdom lacks
@@ -257,8 +257,46 @@ describe('the phone bar for what needs you', () => {
     expect(head).toContain('Laptop');
     expect(head).not.toContain('n1');
   });
-  it('shows one notice of the offline link, not two banners', () => {
-    home([ask('p1')], { link: 'offline', onRetry: () => undefined });
+  it('keeps the first connection visible and waits two seconds across retries after a snapshot', async () => {
+    const show = (link: 'connecting' | 'offline' | 'live', cached = true) => act(() => root.render(
+      <PhonePlaces current="home" needs={0} link={link} cached={cached} onRetry={() => undefined}>
+        <PhoneHome agents={[agent]} machines={machines} approvals={[]} onResolve={async () => undefined} link={link} onOpen={() => undefined} />
+      </PhonePlaces>));
+    const row = () => host.querySelector('.phone-link');
+    show('connecting', false);
+    expect(row()).not.toBeNull();
+    show('offline', false);
+    expect(row()?.querySelector('button')).toBeTruthy();
+    show('live');
+    show('offline');
+    await dwell(1000);
+    expect(row()).toBeNull();
+    show('live');
+    await dwell(200);
+    show('offline');
+    await dwell(800);
+    show('connecting');
+    await dwell(1199);
+    expect(row()).toBeNull();
+    await dwell(1);
+    expect(row()).not.toBeNull();
+    show('offline');
+    await dwell(1000);
+    expect(row()?.querySelector('button')).toBeTruthy();
+    show('live');
+    expect(row()).toBeNull();
+    show('offline');
+    expect(row()).toBeNull();
+  });
+  it('shows one notice of the offline link, not two banners', async () => {
+    const retry = vi.fn();
+    act(() => root.render(<PhonePlaces current="home" needs={1} link="offline" cached onRetry={retry}>
+      <PhoneHome agents={[agent]} machines={machines} approvals={[ask('p1')]} onResolve={async () => undefined} link="offline" onOpen={() => undefined} />
+    </PhonePlaces>));
+    await dwell(2000);
+    expect(host.querySelectorAll('.phone-link button')).toHaveLength(1);
+    act(() => host.querySelector<HTMLButtonElement>('.phone-link button')!.click());
+    expect(retry).toHaveBeenCalledOnce();
     expect(host.querySelectorAll('[role=status]:not(.phone-dock)').length).toBe(1);
     expect(host.textContent).not.toContain('Cannot reach your Agora');
   });

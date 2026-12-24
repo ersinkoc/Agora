@@ -13,6 +13,10 @@ The page itself never moves: only lists scroll, so a finger on the top or the bo
 back. Text fields are 16 px or more on a touch screen, because iOS zooms the page in on a smaller one and leaves it there; the page's own
 pinch zoom stays on.
 
+Each phone page shows the initial connection state below its title. After the first snapshot, a lost connection
+shows a warning there after two seconds, with a retry button while offline. Retries share the same two seconds.
+Machines hides the online count and status badges immediately. The warning clears as soon as the connection returns.
+
 The phone's own **Back** closes what is open over the page (a dialog, a sheet, a menu, an agent's Files or Changes) and stays on the page,
 the top one first, by the rules Escape has there: a dialog that is busy stays. Only with nothing open does it leave the page
 (`net/backCloses.ts`, t-11990, t-13424). If a second tap opens a page while the browser is still closing a sheet,

@@ -132,11 +132,30 @@ const topDrag = (): { 'data-tauri-drag-region'?: 'deep' } => (IS_MAC && inDeskto
 // A place change replaces the page, while the five links stay mounted in their original Tab order.
 export const InPhonePlaces = createContext(false);
 
-export function PhonePlaces({ current, needs, children }: { current?: PhoneTab | 'more'; needs: number; children: ReactNode }) {
+// Both phone frames put the same connection row immediately below their title bar.
+export const PhoneLinkRow = createContext<ReactNode>(null);
+
+export function PhonePlaces({ current, needs, children, link = 'live', cached, onRetry }: {
+  current?: PhoneTab | 'more'; needs: number; children: ReactNode;
+  link?: 'live' | 'connecting' | 'offline'; cached?: boolean; onRetry?: () => void;
+}) {
   // Keep the frame even without a bar. A chat room and its list share state, as do the phone and wide Machines pages.
   const machines = current === 'machines';
   const { height, top } = useVisibleHeight(!!current && !machines);
-  return <InPhonePlaces.Provider value={!!current}>
+  // Keep the first connection visible. Once a snapshot exists, a brief reconnect (often on unlock)
+  // should not move the page. A retry alternates offline and connecting within the same interruption.
+  const interrupted = !!cached && link !== 'live';
+  const [prolonged, setProlonged] = useState(false);
+  useEffect(() => {
+    if (!interrupted) { setProlonged(false); return; }
+    const timer = window.setTimeout(() => setProlonged(true), 2000);
+    return () => window.clearTimeout(timer);
+  }, [interrupted]);
+  const warning = link === 'live' || (interrupted && !prolonged) ? null : <div role="status" className="phone-link">
+    <span className="min-w-0 flex-1">{t(link === 'connecting' ? 'link-connecting' : cached ? 'fleet-offline-stale' : 'link-offline')}</span>
+    {link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}
+  </div>;
+  return <InPhonePlaces.Provider value={!!current}><PhoneLinkRow.Provider value={warning}>
     <div className={!current ? 'contents' : machines ? 'page-frame min-h-screen bg-surface-0 page-frame--phone' : 'phone'}
       style={current && !machines && height ? { height, top } : undefined}>
       {children}
@@ -146,7 +165,7 @@ export function PhonePlaces({ current, needs, children }: { current?: PhoneTab |
         </nav>
       </div>}
     </div>
-  </InPhonePlaces.Provider>;
+  </PhoneLinkRow.Provider></InPhonePlaces.Provider>;
 }
 
 function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
@@ -156,7 +175,7 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
   return (
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
       <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
-      <main className="phone__main" aria-label={label}><PublicReach variant="row" />
+      <main className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
         {children}</main>
@@ -579,14 +598,13 @@ export const FOLD_ASKS = 3;
 // The list screens (t-4269): Home is every request, as cards with their wide Allow (the first FOLD_ASKS, then "Show N more"), and every machine
 // with its agents, and a low disk as one quiet line under them; Needs you (#/needs) is Home with every card unfolded; Agents lists the
 // machines and their agents. No list repeats a request in a bar at the bottom (that bar stays on an agent's own screen). Tapping an agent opens it.
-export function PhoneHome({ view: asked = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, previewUnseen, start, pairing, guest, watching, onResume }: PhoneCommon & {
+export function PhoneHome({ view: asked = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onOpen, onStart, onCommand, onLock, onPreview, previewUnseen, start, pairing, guest, watching, onResume }: PhoneCommon & {
   /** t-14016: Resume or Start again from the list for an agent its machine's restart interrupted, as the wide window's list offers. */
   onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
   // t-4421: More is a list screen too, with the bar and no requests (S7a: reached from Home's header, so it has Back).
   view?: 'home' | 'needs' | 'agents' | 'more';
   agents: readonly AgentTileModel[];
   link: 'connecting' | 'live' | 'offline';
-  onRetry?: () => void;
   onOpen: (id: string) => void;
   onStart?: () => void;
   onCommand?: () => void;
@@ -662,13 +680,11 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       // agent-272's N3: More is opened from any place's ⋯, so it marks no place of the bar (a marked Home under it would mislead).
       bottom={<PhoneBar current={view === 'agents' ? 'agents' : view === 'more' ? undefined : 'home'} needs={needs.length + pairs + gives} />}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
-      {/* The state of the link has a row of its own (in the title bar it pushed the buttons off a 390 px screen): one notice, what it means and Retry. */}
-      {link !== 'live' && <div role="status" className="phone-link"><span className="min-w-0 flex-1">{t(link === 'offline' ? (empty ? 'link-offline' : 'fleet-offline-stale') : 'link-connecting')}</span>{link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}</div>}
       {pairsHere && <section id="phone-pair" className="phone-section" aria-label={t('attention-title')}>
         <h2 className="phone-section__title">{t('pair-section', { count: pairs })}</h2>
         <div className="grid gap-2"><PairCards ui={pairing} /></div>
       </section>}
-      {empty && (view === 'home' || view === 'agents') && <FleetEmpty kind={empty} machines={machines} onStart={onStart ? () => onStart() : undefined} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />}
+      {empty && (view === 'home' || view === 'agents') && <FleetEmpty kind={empty} machines={machines} onStart={onStart ? () => onStart() : undefined} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />}
       {pairing && asksHere && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
       {pairing?.window?.open && !empty && asksHere && <div className="px-3"><PairWindowControl ui={pairing} /></div>}
       {listed.length > 0 && <section className="phone-section" aria-label={t('attention-title')} data-phone-needs>

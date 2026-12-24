@@ -1,0 +1,1 @@
+- On a phone, you can retry a lost connection from any page. Machines no longer shows a machine as online while the window has no connection.

@@ -4,7 +4,7 @@ import { HeaderLinks } from '../components/HeaderLinks';
 import { Icon } from '../components/Icon';
 import { useContext, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { InPhonePlaces, PhoneMoreLink, usePhone } from '../phone/Phone';
+import { InPhonePlaces, PhoneLinkRow, PhoneMoreLink, usePhone } from '../phone/Phone';
 import { WindowHeader } from '../shell/WindowButtons';
 
 // Pages other than the window itself (machines, this device, audit): the same title bar, content in a readable column.
@@ -15,6 +15,7 @@ import { WindowHeader } from '../shell/WindowButtons';
 export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle }: { title: string; onBack: () => void; backLabel?: string; children: ReactNode; wide?: boolean; plainTitle?: boolean }) {
   const phone = usePhone();
   const placeBar = useContext(InPhonePlaces) && phone;
+  const warning = useContext(PhoneLinkRow);
   const back = backLabel ?? t('focus-back');
   return (
     <div className={placeBar ? 'contents' : `page-frame min-h-screen bg-surface-0${phone ? ' page-frame--phone' : ''}`}>
@@ -36,6 +37,7 @@ export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle
           <HeaderLinks />
         </WindowHeader>
       )}
+      {phone && warning}
       <main className={`mx-auto grid gap-4 px-4 py-6 ${wide ? 'max-w-5xl' : 'max-w-3xl'}`}>{children}</main>
     </div>
   );

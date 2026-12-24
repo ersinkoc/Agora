@@ -227,6 +227,16 @@ try {
     tabletPeer = await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
     await walk(list.tablet, 'tablet');
   }
+  // The last connected walk is over. Only the local disposable hub may be stopped.
+  if (stack.hubPid && list.phoneDisconnected.some(row => !only || row.id.startsWith(only))) {
+    await closeOverlays();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${origin}/#/machines`);
+    await page.locator('.hub-strip__stats').waitFor();
+    await page.locator('.machine-card').first().waitFor();
+    await stack.stopHub();
+    await walk(list.phoneDisconnected, 'phone');
+  }
   // The trusted device above cannot see the first-use link. Open an independent window
   // with no device trusted on its machine. Stop at Settings without granting anything.
   if (list.untrusted.some(row => !only || row.id.startsWith(only))) {

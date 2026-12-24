@@ -124,7 +124,7 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
       {selected && <div className="machine-page-head" data-machine-head="">
         <OsTile os={selected.os} />
         {(selected.hubLocal || selected.following) && <Pill tone="accent">{t(selected.hubLocal ? 'shell-machine-hub' : 'shell-machine-standby')}</Pill>}
-        <Pill tone={selected.online ? 'finished' : 'plain'}>{selected.online ? t('machine-online') : offlineWord(selected)}</Pill>
+        {live !== false && <Pill tone={selected.online ? 'finished' : 'plain'}>{selected.online ? t('machine-online') : offlineWord(selected)}</Pill>}
       </div>}
       {selected && <DetailTabs label={t('machine-tabs', { name: visible(selected.name) })} current={part}
         tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(MACHINE_PART_KEYS[p]), settings: p === 'settings', href: machinePartHash(selected.id, p) }))}

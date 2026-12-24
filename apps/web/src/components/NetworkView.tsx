@@ -222,8 +222,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
         <BrandMark size="l" />
         <div className="grid min-w-0"><h2 className="hub-strip__name">{t('network-hub')}</h2><code dir="ltr" className="truncate text-xs text-muted">{hubName}</code></div>
-        <dl className="hub-strip__stats">
-          <Stat value={<>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></>} label={t('machines-stat-online', { total: all.length })} />
+        <dl className="hub-strip__stats" data-machine-stale={linkLive ? undefined : ""}>
+          <Stat value={linkLive ? <>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></> : '—'} label={t('machines-stat-online', { total: all.length })} />
           <Stat value={running} label={t('machines-stat-agents', { count: running })} />
           <Stat value={needs} label={t('machines-stat-needs', { count: needs })} needs={needs > 0} />
           {totalMem > 0 && <Stat value={bytesLabel(totalMem)} label={t('machines-stat-memory')} />}
@@ -385,7 +385,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
         <MachineName m={m} id={nameId} className="machine-card__name" />
         <span className="text-xs text-muted"><MachineFacts m={m} now={now} /></span>
       </div>
-      <Pill tone={m.online ? 'finished' : 'plain'} icon={<span aria-hidden className={`size-1.5 rounded-full ${m.online ? 'bg-finished' : 'bg-unknown'}`} />}>{t(m.online ? 'machine-online' : 'machine-offline')}</Pill>
+      {linkLive && <Pill tone={m.online ? 'finished' : 'plain'} icon={<span aria-hidden className={`size-1.5 rounded-full ${m.online ? 'bg-finished' : 'bg-unknown'}`} />}>{t(m.online ? 'machine-online' : 'machine-offline')}</Pill>}
     </div>}
     {!focused && <div className="machine-card__actions">
       <a className="kit-btn kit-btn--sm" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
