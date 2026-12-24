@@ -1,5 +1,5 @@
 import { tellChances, whenToldHere } from '../net/tellOnce';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { type AttentionMode, attentionPrefs, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, remindText, shorten, shownKey, waitedFor, WHO_MAX, whoOf, type NotifyMode, type Presence, type RemindEvery } from '../net/attention';

@@ -1,0 +1,1 @@
+- Closing a dialog such as Save layout as now returns the keyboard to the button that opened the menu. If the button disappeared, focus can stay in its section.

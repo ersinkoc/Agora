@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from '../components/kit/Dialog';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';

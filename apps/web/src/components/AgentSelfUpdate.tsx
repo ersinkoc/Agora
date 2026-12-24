@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';

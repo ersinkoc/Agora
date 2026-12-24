@@ -1,7 +1,7 @@
 // "Import from another app…" (docs/ux/themes.md): what a colour file of another app became, before anything is added. It shows the
 // terminal's colours, what changed on the way (the converter's notes), and what the theme check says of the result: a theme it refuses
 // cannot be added, one it warns about can. Adding goes through the store's own import, the same door as a theme file.
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from '../components/kit/Dialog';
 import { useId } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';

@@ -222,6 +222,10 @@ interface MenuItem {
 - A row is 28 px: icon column, label, then at the right a count or `hint`, the shortcut, or the submenu chevron.
 - A row's label, `hint` and `why`, and a heading, are each set in a `<bdi>` (t-11872): an agent's or a machine's name written right to
   left takes its own direction and cannot reorder the words around it. A label that is a sentence isolates its names itself.
+- A dialog opened from a menu returns focus to the button that opened the menu. If the button disappeared, the kit tries the
+  surrounding pane or region. A dialog with its own close action keeps it, and a new focus elsewhere takes precedence over the default.
+  On touch screens the default skips text fields to avoid reopening the keyboard. Repeats of Enter, Space or Escape pressed in
+  a dialog stay inside it until release, even if the terminal regains focus.
 - Tab and Shift+Tab close the menu and continue from its button in the page’s normal focus order.
 - Inside a dialog (a project's board, for one) a menu works as it does elsewhere (t-6385): it takes the pointer and the focus, a choice in
   it leaves the dialog open, a press outside it closes only the menu, and Escape closes only the menu (in a submenu, back one level).

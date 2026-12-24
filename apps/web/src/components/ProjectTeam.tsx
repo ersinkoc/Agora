@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { lazyPart, PartBoundary } from './UpdatedNotice';
 import { RoleBrief, type BriefSource } from './RoleBrief';
 import { roleIcons } from './kit/RoleBadge';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { refusedByMachines, type TeamRefusals } from '../net/teamRefused';
 import { TeamKeptNotices } from './KeptTeam';

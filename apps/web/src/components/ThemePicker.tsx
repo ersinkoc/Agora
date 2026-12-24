@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { type CSSProperties, useId, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { themeName } from '../themes/messages';

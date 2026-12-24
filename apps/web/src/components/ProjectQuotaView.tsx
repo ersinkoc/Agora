@@ -1,7 +1,7 @@
 // ADR-0156 slice 2 (t-2155): what a project sees of its plan limits, decision 7's three lists side by side (stacked on a phone): each
 // route's state with the reading it came from, the routes the project may use and where a kind could start on them, and its running
 // agents with their route. The hub's own clock judges every age. No percent and no account is shown (the hub sends none).
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';

@@ -4,7 +4,7 @@
 // read first and sent again unless the owner changes them, so switching it off and on never drops them. The hub keeps the last owner word
 // (a newer signing time wins), so Save reads again first: if another window or the CLI changed the settings since this dialog read
 // them, it shows theirs and says so instead of signing over them (all but a sub-second race).
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';

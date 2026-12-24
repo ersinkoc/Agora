@@ -1,5 +1,5 @@
 import { writeClipboardText } from '../net/clipboard';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';

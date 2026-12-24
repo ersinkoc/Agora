@@ -1,6 +1,6 @@
 import { searchFold } from '../searchFold';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { getLanguage, t } from '../i18n';
 import type { TranscriptItem } from '../net/transcript';
 import { visible } from '../net/hidden';

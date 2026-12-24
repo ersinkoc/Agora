@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import type { AccountRow } from '../net/accounts';
 import { SIGN_IN_CARD } from '../net/signIn';
 import { matchesModelPick, modelPicks } from '../net/fleet';

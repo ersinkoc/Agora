@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { AskTimes } from './AskTimes';
 import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { t } from '../i18n';

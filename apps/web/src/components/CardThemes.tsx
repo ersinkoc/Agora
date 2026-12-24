@@ -1,5 +1,5 @@
 import { searchFold } from '../searchFold';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { createContext, useContext, useRef, useState } from 'react';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { getLanguage, t } from '../i18n';

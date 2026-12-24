@@ -2,7 +2,7 @@
 // only the owner's permission does, for the leader's current run, for the actions it names, until it ends (its time, Remove, or a new
 // leader). The window signs it with this device's key (net/teamGrant.ts) and the machine that keeps the team checks it. Words follow
 // the UI vocabulary: "permission", never "grant".
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { useId, useState } from 'react';
 import { t } from '../i18n';
 import { DEFAULT_GRANT_ACTIONS, DEFAULT_GRANT_HOURS, GRANT_ACTIONS, type GrantAction } from '../net/teamGrant';

@@ -2,7 +2,7 @@
 // keybindings the person picks into one file; "Import pack" reads one, shows what it holds and applies only the parts the person ticks
 // (nothing is ticked at first). Themes are added to the person's own (none is chosen for them), layouts are added as saved layouts (never
 // replacing one), and keybindings are merged only after a step that shows what they would change. Every text from a pack is shown as text.
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from '../components/kit/Dialog';
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';

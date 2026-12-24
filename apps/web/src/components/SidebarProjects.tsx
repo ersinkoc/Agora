@@ -2,7 +2,7 @@
 // before removing a project agents still run in, and Add a project. The list is the person's own view: adding chooses a folder on a
 // machine the ordinary way (the machine resolves it, nothing on it changes, no agent starts), removing never deletes a file, stops an
 // agent or changes a board.
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';

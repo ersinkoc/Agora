@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { t } from '../i18n';
 import type { GrantKind } from '../net/grant';
 

@@ -6,7 +6,7 @@
 // installed yet (or newer than the installed version) are listed read only, with the command the owner runs on the hub's machine:
 // nothing is installed from a window (ADR-0114 decisions 6 and 7). A development plugin's file chosen with the picker that lets this
 // page read it again is watched for this visit (reload on save, devReload.ts).
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from '../components/kit/Dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { replaceHidden } from '../net/hidden';
