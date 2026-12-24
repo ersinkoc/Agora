@@ -119,7 +119,7 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
      - When a project has multiple boards, the machine name identifies each local board.
      - **Team** opens the window's Team page with the same permissions, and **Tasks** takes you back to the columns (t-9589).
    - **Team chat** (`#/messages`). Its list of folders is the
-     place itself; a folder or a message goes back to it.
+     place itself. A folder or a message goes back to it. An empty list explains where messages will appear.
    - **Machines** (`#/machines`), the window's Machines page with the bar under it in place of Back. A machine opened there
      (`#/machines/<id>`) has the window's tabs (ADR-0024 Amendment C, S7c): Overview, Updates, Permissions and Settings last, one row
      that scrolls sideways, each a finger and the window's address (`#/machines/<id>/<part>`), so a link from the window opens the

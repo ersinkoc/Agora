@@ -6,6 +6,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Everyone } from '../components/EveryoneRoom';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { demoStartApproval } from '../fixtures';
@@ -334,11 +335,27 @@ describe('Team chat on a phone', () => {
     { from: 'claude · amber', fromId: 'a1', to: 'you', atMs: Date.now() - 60_000, crossMachine: false, body: 'The login form is merged.' },
     { from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 120_000, crossMachine: false, body: 'Tests pass.' },
   ];
+  it('explains an empty folder list without hiding All messages', () => {
+    const onChat = vi.fn();
+    act(() => root.render(<PhoneDetails tab="messages" agents={[]} boards={[]} messages={[]} onChat={onChat} onOpen={() => undefined} onBack={() => undefined} />));
+    expect(host.textContent).toContain('No messages yet');
+    expect(host.textContent).toContain('When agents write to each other');
+    press(host, 'All messages');
+    expect(onChat).toHaveBeenCalledWith('all');
+  });
+  it('does not claim the separate Everyone room is empty', () => {
+    act(() => root.render(<Everyone.Provider value={{ fleet: [], machines: [], history: [], post: vi.fn() }}>
+      <PhoneDetails tab="messages" agents={[]} boards={[]} messages={[]} onChat={() => undefined} onOpen={() => undefined} onBack={() => undefined} />
+    </Everyone.Provider>));
+    expect(host.textContent).toContain('Everyone');
+    expect(host.textContent).not.toContain('No messages yet');
+  });
   it('first lists the folders, none of them open, and opens the one tapped', () => {
     const onChat = vi.fn();
     act(() => root.render(<PhoneDetails tab="messages" agents={[agent]} boards={[]} messages={said} onChat={onChat} onOpen={() => undefined} onBack={() => undefined} />));
     expect(host.querySelector('h1')?.textContent).toBe('Team chat');
     expect(host.querySelector('[data-phone-chat="folders"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('No messages yet');
     expect(host.querySelector('[aria-current]')).toBeNull();
     expect(host.querySelector('button[aria-label="Back to the list"]')).not.toBeNull();
     const row = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;

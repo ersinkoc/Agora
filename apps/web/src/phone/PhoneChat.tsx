@@ -60,7 +60,7 @@ export function PhoneChat({ item, message, fleet, messages, onFolder, onBack, on
   if (item === 'everyone') return everyone ? <EveryoneRoom access={everyone} phone /> : <p className="p-3 text-muted">{t('everyone-unavailable')}</p>;
   if (!view) {
     return <div className="phone-chat phone-chat--folders" data-phone-chat="folders">
-      <ChatFolders fleet={fleet} messages={messages} now={now} marked={false} pick={(key) => onFolder(key ?? 'all')} />
+      <ChatFolders fleet={fleet} messages={messages} now={now} marked={false} explainEmpty={!messages.length && !notices.length} pick={(key) => onFolder(key ?? 'all')} />
     </div>;
   }
   return <div className="phone-chat" data-phone-chat="folder">

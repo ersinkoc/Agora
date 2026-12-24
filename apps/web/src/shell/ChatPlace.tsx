@@ -1,6 +1,7 @@
 // Team chat mailbox (t-5993; R4-4 t-4360): the second area lists what can be read (ADR-0024 Amendment C rule 2, t-11057): All messages
 // first, then the rooms and the direct talks; Main renders the 2-pane message list + reading pane & composer (never a modal), with the
 // filters (All · To me · From me · Needs a reply) as chips above the messages and Activity as one switch.
+import { EmptyState } from '../components/EmptyState';
 import { StateAvatar } from '../components/StateAvatar';
 import { useContext, useEffect, useMemo } from 'react';
 import { Everyone, EveryoneRoom } from '../components/EveryoneRoom';
@@ -97,10 +98,11 @@ export function chatLabel(s: PanelState, item: string): string | undefined {
 }
 
 // The mailbox's folders, rooms and direct threads (t-5993): the window's second area, and the phone's Team chat screen (t-6063).
-export function ChatFolders({ fleet, messages, now, item, pick, marked = true }: {
+export function ChatFolders({ fleet, messages, now, item, pick, marked = true, explainEmpty }: {
   fleet: PanelState['fleet']; messages: readonly MessageModel[]; now: number; item?: string; pick: (key?: string) => void;
   /** false: no row is marked as the open one (the phone's folders screen, t-6063). */
   marked?: boolean;
+  explainEmpty?: boolean;
 }) {
   const { rooms, talks } = useMemo(() => chatRooms(fleet, messages), [fleet, messages]);
   const unreadIn = useMemo(() => chatUnread(fleet, messages), [fleet, messages]);
@@ -122,6 +124,8 @@ export function ChatFolders({ fleet, messages, now, item, pick, marked = true }:
         label={t('team-chat-for-all')} meta={unreadMeta(allUnread)} />
       {everyone && <ListRow current={marked && item === 'everyone'} onClick={() => pick('everyone')}
         leading={<Icon name="globe" className="size-4 text-accent" />} label={t('everyone-room')} />}
+
+      {explainEmpty && !everyone && !rooms.length && !channels.length && !talks.length && <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} />}
 
       {c.agent && <ListRow current leading={<StateAvatar agent={c.agent} say />}
         label={t('team-chat-for', { name: visible(c.agent.name) })} sub={visible(c.agent.machine)} />}
