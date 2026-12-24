@@ -1,5 +1,5 @@
 # ADR-0167: Opt-in Mesh standby for agents
-Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11; Amendment C Accepted 2026-12-19; Amendment D Proposed 2026-12-24
+Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11; Amendment C Accepted 2026-12-19; Amendment D Accepted 2026-12-24
 
 ## Context
 
@@ -230,9 +230,10 @@ let `agora agent standby ID off` keep such an agent out: it needs the person to 
 `ledger.rs`, `mesh_server/tests.rs`, `control/tests.rs` (the resume for mail now uses an agent kind) and `tests/mesh_notice.rs` (a
 person's prompt that ends the run is not kept); the closed pane's words; mesh-tools.md.
 
-## Amendment D (Proposed 2026-12-24): under `leader`, an agent at work hears that a peer wrote
+## Amendment D (Accepted 2026-12-24): under `leader`, an agent at work hears that a peer wrote
 
-Status: **Proposed**. Nothing is built before the maintainer's yes. Written on blackview (Claude Code, agent-317) at agent-305's request.
+Status: **Accepted** 2026-12-24 by the maintainer, in agent-305's window, as recommended (t-15242). Written on
+blackview (Claude Code, agent-317) at agent-305's request.
 
 **Why.** `mesh.wake_terminal = leader` is the default. Under it an agent is woken only for its project leader's items (Amendment A), and
 since ADR-0175 its own hooks follow the same line: they count only the leader's items. So when two agents that are equals write to each
@@ -266,6 +267,11 @@ against. (c) Leave it and tell only the sender: the sender knows, the receiver s
 for other owners, but equals stay deaf until each owner finds it.
 
 **No schema change.** The line, the count and the hooks are node-local.
+
+**As built (t-15242).** The count is taken where a hook reports (`daemon::mail_seen`); the rule in `hook_mail` is unchanged. "Direct
+item" is what `any` counts, so the node's own notices to the agent (a job's end, a wake's outcome) are in it too. WrongStack's host
+events, which use the same rule, stay with the leader's items. `agora doctor` names `mesh.peer_mail` only while the machine's line is
+`leader`, since it decides nothing otherwise.
 
 **Tests when built:** `hook_mail` and `daemon` unit tests (a peer's item under `leader`: context yes; stop, stand, typed notice and resume
 no; `mesh.peer_mail = off` and `off` silent) and `crates/agora/tests/self_report.rs` end to end.

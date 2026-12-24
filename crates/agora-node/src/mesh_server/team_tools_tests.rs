@@ -1184,6 +1184,41 @@ fn the_leader_view_counts_only_the_bound_leaders_items_addressed_to_the_agent() 
         0,
         "another node's agent of the same name"
     );
+    // ADR-0167 Amendment D: what each hook of `b` counts under `leader`: a line in a running turn every direct item, a stop (and so a
+    // stand) the leader's alone; a host's event, and `mesh.peer_mail = off`, the leader's alone too.
+    use crate::hook_mail::Role::{Context, Stop};
+    use crate::mesh_notice::WakeTerminal;
+    let notices = server.notices();
+    notices.set_standby(true, None);
+    let count = |wake, peer_mail, role, host| {
+        notices.set_wake_terminal(wake);
+        notices.set_peer_mail(peer_mail);
+        let facts = crate::supervisor::HookMailFacts {
+            role,
+            host,
+            run: Some([0xb1; 16]),
+            started_by_agent: true,
+            last_input: None,
+        };
+        let now = Instant::now();
+        let ask = crate::mesh_server::MailAsk {
+            event: "PostToolUse",
+            session_start: None,
+            stop_hook_active: false,
+            arrived: now,
+            within: crate::hook_mail::ANSWER_WITHIN,
+        };
+        let seen = crate::daemon::mail_seen(&server, &b, &facts, &ask, now);
+        (seen.covered, seen.direct)
+    };
+    let leader = WakeTerminal::Leader;
+    assert_eq!(count(leader, true, Context, false), (true, 3), "a peer too");
+    assert_eq!(count(leader, true, Stop, false), (true, 2));
+    assert_eq!(count(leader, true, Context, true), (true, 2), "a host");
+    assert_eq!(count(leader, false, Context, false), (true, 2));
+    assert_eq!(count(WakeTerminal::Any, false, Context, false), (true, 3));
+    assert_eq!(count(WakeTerminal::Any, false, Stop, false), (true, 3));
+    assert_eq!(count(WakeTerminal::Off, true, Context, false), (false, 0));
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }

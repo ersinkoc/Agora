@@ -809,9 +809,11 @@ fn admit_host_word(seen: &mut std::collections::HashSet<HostWord>, word: HostWor
 
 /// ADR-0175 decision 1 (t-6330): what the mail rule sees of `agent` when its hook reports ([`crate::hook_mail::Seen`]), with the
 /// owner's consent of decision 4 (the machine's `mesh.wake_terminal`, not declined for the run, or the run enrolled in standby) and,
-/// under `leader` for a run only the machine's line covers, only the project's leader's items. One look under the broker's lock; the
+/// under `leader` for a run only the machine's line covers, only the project's leader's items. ADR-0167 Amendment D: a line added to a
+/// turn that runs (`context`) counts every direct item under `leader` too, unless `mesh.peer_mail` is off; a stop and a stand never do,
+/// so no peer keeps a turn going. A host's events (ADR-0190) stay with the leader's items. One look under the broker's lock; the
 /// supervisor's is not held.
-fn mail_seen(
+pub(crate) fn mail_seen(
     mesh: &crate::mesh_server::MeshServer,
     agent: &AgentId,
     facts: &crate::supervisor::HookMailFacts,
@@ -824,9 +826,10 @@ fn mail_seen(
     let wake = notices.wake_terminal();
     let covered =
         enrolled || (wake != WakeTerminal::Off && !notices.standby_declined(agent, facts.run));
+    let peers = facts.role == crate::hook_mail::Role::Context && !facts.host && notices.peer_mail();
     let (direct, newest) = if !covered {
         (0, 0)
-    } else if !enrolled && wake == WakeTerminal::Leader {
+    } else if !enrolled && wake == WakeTerminal::Leader && !peers {
         // With no leader known here only a person's message to every agent that asked to wake is said (ADR-0192; the notice look logs
         // `no_leader` for the run).
         let (count, newest, _) = match mesh.leaders_of(std::slice::from_ref(agent)).pop().flatten()

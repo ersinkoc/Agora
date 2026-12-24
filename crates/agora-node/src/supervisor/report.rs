@@ -647,6 +647,7 @@ impl Supervisor {
         };
         Some(HookMailFacts {
             role,
+            host: term.host_protocol().is_some(),
             run: e.run_id,
             started_by_agent: self.parents.contains_key(id),
             last_input: self.terminal_last_input(id),

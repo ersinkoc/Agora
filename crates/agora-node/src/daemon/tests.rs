@@ -2217,6 +2217,13 @@ mod announce_tests {
         );
         let wake_typo = reg("mesh.wake_terminal = on\n");
         assert!(wake_typo.wake_terminal == WakeTerminal::Off && !wake_typo.problems.is_empty());
+        // ADR-0167 Amendment D: `mesh.peer_mail` is on unless it says off; a word it does not know turns it off.
+        assert!(read_policy(&dir.join("absent")).peer_mail);
+        assert!(reg("mesh.peer_mail = on\n").peer_mail);
+        let peer_off = reg("mesh.peer_mail = off\n");
+        assert!(!peer_off.peer_mail && peer_off.problems.is_empty());
+        let peer_typo = reg("mesh.peer_mail = onn\n");
+        assert!(!peer_typo.peer_mail && !peer_typo.problems.is_empty());
         // t-6322 (ADR-0167 Amendment B): `mesh.wake_resume`, the same words and the same rule, apart from `mesh.wake_terminal`.
         assert_eq!(
             read_policy(&dir.join("absent")).wake_resume,
@@ -2342,6 +2349,8 @@ mod announce_tests {
         assert!(p.sandbox.is_unreadable());
         // ...and no terminal agent is woken by the machine's line (ADR-0167 Amendment A).
         assert_eq!(p.wake_terminal, crate::mesh_notice::WakeTerminal::Off);
+        // ...and no agent at work is told of its equals' messages (Amendment D).
+        assert!(!p.peer_mail);
         // ...and no ended agent is resumed for mail (t-6322, Amendment B).
         assert_eq!(p.wake_resume, crate::mesh_notice::WakeTerminal::Off);
         assert_eq!(

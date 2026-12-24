@@ -1006,6 +1006,18 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             Status::Ok,
             String::new(),
         ));
+        // ADR-0167 Amendment D: under `leader` alone, whether an agent at work is told of the others' messages.
+        if policy.wake_terminal == crate::mesh_notice::WakeTerminal::Leader {
+            out.push(check(
+                if policy.peer_mail {
+                    "mesh-peer-mail-on"
+                } else {
+                    "mesh-peer-mail-off"
+                },
+                Status::Ok,
+                String::new(),
+            ));
+        }
         // t-6331: the agents standing by at the end of their turn now (read from the audit file, as the budget's line is).
         let standing = crate::mesh_notice::standing(data_dir, now_ms);
         if !standing.is_empty() {
@@ -3626,6 +3638,35 @@ mod tests {
             c.iter().all(|c| !c.id.starts_with("mesh-wake-terminal")),
             "{c:?}"
         );
+    }
+
+    /// ADR-0167 Amendment D: the doctor says whether an agent at work hears of the others' messages, only where the line decides it.
+    #[test]
+    fn the_mention_of_other_agents_messages_is_shown_under_the_leader_line() {
+        for (name, policy, shown) in [
+            ("peer-default", "", &["mesh-peer-mail-on"][..]),
+            (
+                "peer-off",
+                "mesh.peer_mail = off\n",
+                &["mesh-peer-mail-off"],
+            ),
+            (
+                "peer-typo",
+                "mesh.peer_mail = yes\n",
+                &["mesh-peer-mail-off"],
+            ),
+            ("peer-any", "mesh.wake_terminal = any\n", &[]),
+            ("peer-none", "mesh.wake_terminal = off\n", &[]),
+            ("peer-standby-off", "mesh.standby = off\n", &[]),
+        ] {
+            let c = authority_of(name, policy, "");
+            let ids: Vec<_> = c
+                .iter()
+                .filter(|c| c.id.starts_with("mesh-peer-mail"))
+                .map(|c| c.id)
+                .collect();
+            assert_eq!(ids, shown, "{policy}");
+        }
     }
 
     /// t-6322 (ADR-0167 Amendment B): the doctor says whether an agent whose session ended by itself is resumed for mail (by the

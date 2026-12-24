@@ -496,6 +496,8 @@ struct State {
     policy: TellIdle,
     /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
     wake: WakeTerminal,
+    /// ADR-0167 Amendment D: node policy `mesh.peer_mail`; off until the node sets it.
+    peer_mail: bool,
     /// ADR-0167 Amendment B (t-6322): node policy `mesh.wake_resume`.
     resume: WakeTerminal,
     /// t-6322: each plan window's last numbers sent, `(kind, used_percent, resets_at_ms)` (`crate::usage_quota::QuotaGate::sent`),
@@ -604,6 +606,16 @@ impl Notices {
     /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
     pub fn set_wake_terminal(&self, wake: WakeTerminal) {
         self.s().wake = wake;
+    }
+
+    /// ADR-0167 Amendment D: node policy `mesh.peer_mail`.
+    pub fn set_peer_mail(&self, on: bool) {
+        self.s().peer_mail = on;
+    }
+
+    /// ADR-0167 Amendment D: whether a turn that runs is told of items from others than the leader while the machine's line is `leader`.
+    pub fn peer_mail(&self) -> bool {
+        self.s().peer_mail
     }
 
     /// t-6322: the plan windows' numbers as last sent (all this run's readings, `QuotaGate::sent`). t-6413: kept in [`PLAN_FILE`] too,
@@ -1032,6 +1044,7 @@ impl Notices {
             timing,
             runs,
             budget,
+            peer_mail: _,
         } = &mut *s;
         let (budget, window) = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
         runs.retain(|id, _| seen.iter().any(|v| &v.id == id));

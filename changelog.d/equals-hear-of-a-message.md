@@ -1,0 +1,1 @@
+- A Claude Code or Codex agent at work is now told in its running turn when another agent writes to it, not only when its project's leader does. Such a message never starts a turn or keeps one going. `mesh.peer_mail = off` in the node's policy turns this off, and `agora doctor` shows the setting.

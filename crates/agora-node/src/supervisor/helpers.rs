@@ -846,6 +846,8 @@ pub(crate) struct HostSwitch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookMailFacts {
     pub role: crate::hook_mail::Role,
+    /// The run is in host mode (ADR-0190): the event is its host's, not a hook's.
+    pub host: bool,
     pub run: Option<[u8; 16]>,
     /// Another agent started it (ADR-0057's parent).
     pub started_by_agent: bool,

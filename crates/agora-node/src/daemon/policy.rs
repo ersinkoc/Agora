@@ -66,6 +66,10 @@ pub struct Policy {
     /// (`mesh.wake_terminal = off | leader | any`, default `leader`: items addressed to the agent by its project's bound leader). Any
     /// other value, and an unreadable file, are off: a typo never widens. Off too while `mesh.standby` is off.
     pub wake_terminal: crate::mesh_notice::WakeTerminal,
+    /// ADR-0167 Amendment D: whether, while `mesh.wake_terminal` is `leader`, an agent at work here is told in its running turn that
+    /// another agent than the leader wrote to it (`mesh.peer_mail = on | off`, default on). Any other value, and an unreadable file,
+    /// are off.
+    pub peer_mail: bool,
     /// ADR-0167 Amendment B (t-6322): the owner's consent to resume an agent of this machine whose run ended by itself when a direct
     /// item comes for it (`mesh.wake_resume = off | leader | any`, default `leader`: an item from its project's bound leader). Any
     /// other value, and an unreadable file, are off: a typo never widens.
@@ -265,6 +269,7 @@ impl Default for Policy {
             mesh_standby: true,
             stop_progress: Default::default(),
             wake_terminal: crate::mesh_notice::WakeTerminal::Leader,
+            peer_mail: true,
             wake_resume: crate::mesh_notice::WakeTerminal::Leader,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
@@ -434,6 +439,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch off Mesh standby (ADR-0167) and the wake of terminal agents (its Amendment A).
             p.mesh_standby = false;
             p.wake_terminal = crate::mesh_notice::WakeTerminal::Off;
+            p.peer_mail = false;
             p.wake_resume = crate::mesh_notice::WakeTerminal::Off;
             // ...and may refuse a leader's gives (ADR-0155 slice 2).
             p.leader_give = LeaderGive::Off;
@@ -609,6 +615,15 @@ pub fn policy_of(text: &str) -> Policy {
                     Some(w) => p.wake_terminal = w,
                     None => {
                         p.wake_terminal = crate::mesh_notice::WakeTerminal::Off;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0167 Amendment D: a word it does not know turns it off.
+                "mesh.peer_mail" => match unquote(v) {
+                    "on" | "true" => p.peer_mail = true,
+                    "off" | "false" => p.peer_mail = false,
+                    _ => {
+                        p.peer_mail = false;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

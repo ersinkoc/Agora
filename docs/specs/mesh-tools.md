@@ -276,6 +276,13 @@ hold; the consent checked right before typing is the run's enrollment or the lin
 `agents_list`, `workspace_status` and the reach file say `wake` for a covered agent (under `leader`, for its leader's items);
 `agora doctor` names the line's value.
 
+**An equal's message in a running turn (Amendment D).** The node policy line `mesh.peer_mail = on | off` (default `on`) counts only while
+`mesh.wake_terminal` is `leader`. With `on`, the line a hook adds to a turn that runs (`mail = "context"`, below) counts every item
+addressed to the agent, whoever sent it. Nothing else changes: such an item is never typed, blocks no stop, ends no stand and resumes no
+agent, so it starts no turn and keeps none going. With `off` the hooks say only the leader's items. Any other value, and an unreadable
+policy file, are `off`. A kind in host mode (ADR-0190) and a kind without such hooks hear of the leader's items only. Read at the node's
+start; `agora doctor` names it.
+
 **Reach (ADR-0167 point 4).** The node tells its broker which agents are enrolled whenever that changes; `agents_list` and
 `workspace_status` rows of this node's agents then carry `reach` (`waiting`, `wake` or `unread`), so a leader can match it with a
 direct acknowledgement. While any run is enrolled the node also writes `<data>/mesh-standby/reach` (`<ID> <reach>` for each agent
@@ -1082,9 +1089,9 @@ its own to that socket, and the node answers it and closes the connection:
 
   These are the keys Claude Code 2.1.346 and Codex 0.175 read (Codex refuses unknown keys). The owner's consent is ADR-0175 decision 4:
   the machine's `mesh.wake_terminal` (`off` says nothing; `leader` counts only the project's bound leader's items, and nothing while
-  no leader is known, besides the owner's message to every agent with `wake` (ADR-0192), which `leader` counts always; `any` every
-  direct item) for a run not turned off (`agora agent standby ID off`), or a run enrolled in standby
-  (every direct item). A run a person started (no agent started it and it runs no dispatched task, ADR-0147 Amendment C) has its stop
+  no leader is known, besides the owner's message to every agent with `wake` (ADR-0192), which `leader` counts always; a `context`
+  line counts every direct item under `leader` too unless `mesh.peer_mail = off` (ADR-0167 Amendment D); `any` every direct item)
+  for a run not turned off (`agora agent standby ID off`), or a run enrolled in standby (every direct item). A run a person started (no agent started it and it runs no dispatched task, ADR-0147 Amendment C) has its stop
   blocked only after a turn of it ended and while its terminal had no input for 120 s; the line during a turn is not held. Only a kind
   given the mesh tools (`[mcp]`) is told. The node writes each line it gave to `<data>/mesh-notices.log` (`hook_context`,
   `hook_block`). A report without `event` (an older command) is answered as before.

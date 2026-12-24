@@ -1075,6 +1075,49 @@ fn a_direct_message_reaches_the_agent_through_its_own_hooks_and_nothing_of_it_bu
     );
 }
 
+/// ADR-0167 Amendment D end to end, under the default `mesh.wake_terminal = leader` in a project with no leader: a message from an
+/// equal is said once in the running turn, and the turn still ends: the stop is let through and the agent goes idle.
+#[test]
+fn an_equals_message_is_said_in_a_running_turn_and_never_keeps_it_going() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX || !agora_platform::PTY_SUPPORTED {
+        eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
+        return;
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-selfrep-peer-{}", std::process::id()));
+    let repo = home.join("demo");
+    let log = home.join("hook.log");
+    let hooks = MAIL_HOOKS.replace("@LOG@", &log.display().to_string());
+    let rig = rig_in(
+        home.clone(),
+        repo.clone(),
+        None,
+        "",
+        fake_agent(),
+        &hooks,
+        &mail_script(&home),
+        AGORA,
+    )
+    .unwrap();
+    wait_hook_lines(&log, 1);
+    let (_, mut r, mut w) = sender(&rig);
+    send_message(&mut r, &mut w, "agent-1", HOSTILE);
+    std::fs::write(home.join("go1"), "").unwrap();
+    let lines = wait_hook_lines(&log, 4);
+    assert_eq!(
+        lines,
+        vec![
+            "HOOK[Stop]:",
+            "HOOK[PostToolUse]:{\"hookSpecificOutput\":{\"additionalContext\":\"You have 1 unread Agora mesh message; read it with the inbox tool before you go on.\",\"hookEventName\":\"PostToolUse\"}}",
+            "HOOK[PostToolUse]:",
+            "HOOK[Stop]:"
+        ]
+    );
+    rig.wait_state("idle");
+}
+
 /// t-6331: [`MAIL_HOOKS`] with Claude Code's stand, in the shortest time a manifest may give it (the node holds it 50 s).
 fn stand_hooks(log: &Path) -> String {
     MAIL_HOOKS
@@ -1189,6 +1232,16 @@ fn a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_end
 /// ADR-0175 decision 4: with the machine's `mesh.wake_terminal = off` (and no run enrolled) the hooks say nothing of the mail.
 #[test]
 fn without_the_owners_consent_the_hooks_say_nothing_of_the_mail() {
+    nothing_is_said("nomail", "mesh.wake_terminal = off\n");
+}
+
+/// ADR-0167 Amendment D: `mesh.peer_mail = off` keeps an equal's message out of the running turn.
+#[test]
+fn an_equals_message_is_not_said_when_the_owner_turned_that_off() {
+    nothing_is_said("nopeer", "mesh.peer_mail = off\n");
+}
+
+fn nothing_is_said(tag: &str, policy: &str) {
     if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX || !agora_platform::PTY_SUPPORTED {
         eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
         return;
@@ -1196,7 +1249,7 @@ fn without_the_owners_consent_the_hooks_say_nothing_of_the_mail() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let home = std::env::temp_dir().join(format!("agora-selfrep-nomail-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("agora-selfrep-{tag}-{}", std::process::id()));
     let repo = home.join("demo");
     let log = home.join("hook.log");
     let hooks = MAIL_HOOKS.replace("@LOG@", &log.display().to_string());
@@ -1204,7 +1257,7 @@ fn without_the_owners_consent_the_hooks_say_nothing_of_the_mail() {
         home.clone(),
         repo.clone(),
         None,
-        "mesh.wake_terminal = off\n",
+        policy,
         fake_agent(),
         &hooks,
         &mail_script(&home),
