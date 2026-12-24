@@ -35,6 +35,44 @@ Use a worktree for a check or a pull request you finish, and delete it when its 
    `docs/screenshots/`).
 5. **A real agent** (Claude Code, Codex): needs a real account; ask the maintainer first.
 
+## Run the window checks in WebKit
+
+For a release, run the list in both engines. Use the repository root and an installed Playwright browser pair. Set `PW_DIR` to the absolute path of the folder
+containing `node_modules/playwright-core`. If the matching browsers live outside the default cache, set
+`PLAYWRIGHT_BROWSERS_PATH` to that cache or `WEBKIT` to the WebKit launcher. Set `CHROME` to the Chromium executable.
+Leave `AGORA_REMOTE_ORIGIN`, `PERF_HEADED` and `REACH_ONLY` unset for a full local run.
+
+```sh
+(cd apps/web && npm ci && npm run gen && npm run build)
+cargo build -p agora -p agora-fake-agent
+export AGORA_TEST_BINARY="${CARGO_TARGET_DIR:-$PWD/target}/debug/agora"
+E2E_ENGINE=chromium /usr/bin/time -p node scripts/e2e-reachable.mjs
+E2E_ENGINE=webkit /usr/bin/time -p node scripts/e2e-reachable.mjs
+```
+
+Each command starts its own temporary hub and nodes. The same list in `scripts/reachable.json` covers a 1440 × 900
+desktop, a 390 × 844 touch phone, a 768 × 1024 tablet and the restart and first-use cases. Playwright WebKit
+checks the engine. A real iPhone is still needed to check the system keyboard and Safari's controls.
+
+Allow about five minutes for both engines, excluding the build. These runs used the same web sources and row IDs.
+
+| Host and engine | Build | Passed on each run | Elapsed seconds |
+| --- | --- | --- | --- |
+| macOS, Chromium | 588f94d99 | 212 of 212 | 126.89, 127.84 |
+| blackview, Linux, WPE WebKit 2388 with playwright-core 1.64.0 | 882bede46, 0.3.99 rehearsal | 212 of 212 | 149.51, 144.04 |
+
+Use blackview for WebKit when the Mac cannot complete sign-in. WebKit warned that it ignores the
+`interactive-widget` viewport option on both runs. Check keyboard behavior separately on a phone.
+
+Compare the final counts and exit codes. Repeat the full WebKit run before calling a failure WebKit-specific.
+To narrow a failure, set `REACH_ONLY` to a row ID or prefix. Earlier rows can
+affect the page, so keep the full run as the release check.
+
+If sign-in receives HTTP 200 but WebKit stops responding, the Mac may be waiting for Keychain access while storing
+a device key in IndexedDB. The runner gives the page one more second to report its state after the ten-second
+sign-in timeout. Record this as a blocked run. Leave Keychain settings alone and use a test machine where WebKit
+can store a device key.
+
 ## Do not
 Edit `crates/agora-platform/src/macos.rs` for a check without a message to the others; `sandbox-exec` is deprecated but is what the
 ADR chose.

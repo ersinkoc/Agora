@@ -334,10 +334,17 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await page.waitForSelector('text=Start an agent', { timeout: 10000 });
     } catch (e) {
       // Say what the page showed and whether the hub and node still run, not only the timeout.
-      const shown = await page.locator('body').innerText({ timeout: 1000 }).catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
+      // A stalled WebKit page cannot answer evaluate either. Bound the diagnostic on the runner's clock.
+      const state = await Promise.race([
+        page.evaluate(() => ({ shown: document.body?.innerText ?? '', submits: window.__agoraSubmits }))
+          .catch(() => ({ shown: '(page changed)', submits: 'unknown' })),
+        new Promise(resolve => setTimeout(() => resolve(null), 1000).unref()),
+      ]);
+      const hint = webkit && process.platform === 'darwin' && session.status === 200
+        ? ' (WebKit on macOS may be waiting for Keychain access)' : '';
+      const { shown, submits } = state ?? { shown: 'page unresponsive' + hint, submits: 'unknown' };
       const alive = (c) => (!c ? 'remote' : ended(c) ? `exited ${c.exitCode ?? c.signalCode}` : 'running');
-      const submits = await page.evaluate(() => window.__agoraSubmits).catch(() => 'unknown (the page changed)');
-      throw new Error(`signing in: no "Start an agent" ${Date.now() - signedIn} ms after submitting: ${e.message.split('\n')[0]}; at ${page.url().replace(origin, '')}; hub ${alive(hub)}, node ${alive(node)}; code typed: ${JSON.stringify(typed)}; submit events: ${submits}; POST /api/session sent ${session.sent}x, answered ${session.status}${session.answer ? ` ${JSON.stringify(session.answer)}` : ''}; failed requests: ${failed.join('; ') || 'none'}; page: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`);
+      throw new Error(`signing in: no "Start an agent" ${Date.now() - signedIn} ms after submitting: ${e.message.split('\n')[0]}; at ${page.url().replace(origin, '')}; hub ${alive(hub)}, node ${alive(node)}; code field matched: ${typed === loginCode}; submit events: ${submits}; POST /api/session sent ${session.sent}x, answered ${session.status}${session.answer ? ` ${JSON.stringify(session.answer)}` : ''}; failed requests: ${failed.join('; ') || 'none'}; page: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`);
     }
     page.off('requestfailed', onFailed);
     page.off('request', onRequest);

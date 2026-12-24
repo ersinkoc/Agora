@@ -3,6 +3,7 @@
 // width, as a phone and on a touch tablet, and must show what its entry expects with no page error. A UI slice runs this before its push and adds
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
+// E2E_ENGINE=webkit runs the same list headlessly in WebKit. See docs/fordevs/for_macos_dev.md for the release check.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
