@@ -417,7 +417,12 @@ fn the_agents_own_lease_id_still_releases_a_renewed_lease() {
     let mut s = Scene::new();
     let id = s.acquire();
     let first = s.board.calls_so_far();
-    std::thread::sleep(Duration::from_millis(TTL_S * 1000 + 500));
+    let from = Instant::now();
+    while s.board.acquires_by_a(first) == 0 && from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Past the first grant's own end.
+    std::thread::sleep(Duration::from_millis(TTL_S * 1000 + 500).saturating_sub(from.elapsed()));
     assert!(s.board.acquires_by_a(first) >= 1, "not renewed");
     let (answer, failed) = s.client.tool("lease_release", json!({"lease_id": id}));
     assert!(!failed, "{answer}");
@@ -476,7 +481,12 @@ fn an_agent_is_told_that_another_took_the_paths_of_its_lease() {
         .unwrap()
         .expire_leases(now_ms() + 3_600_000);
     assert!(s.board.probe().is_ok(), "another agent takes the path");
-    std::thread::sleep(Duration::from_millis(TTL_S * 1000));
+    // Told by its next renewal, and no second time.
+    let from = Instant::now();
+    while s.told().is_empty() && from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(TTL_S * 1000).saturating_sub(from.elapsed()));
     let told = s.told();
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["paths"], json!([PATH]));

@@ -1874,11 +1874,19 @@ mod tests {
         assert!(a.held.clone().into_vec().is_empty(), "output was taken");
         // Ending, past the grace, nobody to read: read.
         assert!(a.drain_to_end(later, false));
-        assert!(String::from_utf8_lossy(&a.held.clone().into_vec()).contains("up"));
+        let end = Instant::now() + Duration::from_secs(20);
+        while !String::from_utf8_lossy(&a.held.clone().into_vec()).contains("up") {
+            assert!(Instant::now() < end, "its output was not read");
+            std::thread::sleep(Duration::from_millis(10));
+            a.drain_to_end(later, false);
+        }
         // A reaped agent is left alone.
         let _ = a.term.signal(HeldSignal::Kill);
-        std::thread::sleep(Duration::from_millis(200));
-        a.exit = a.term.try_wait().unwrap_or(None);
+        let end = Instant::now() + Duration::from_secs(20);
+        while a.exit.is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+            a.exit = a.term.try_wait().unwrap_or(None);
+        }
         assert!(a.exit.is_some());
         assert!(!a.drain_to_end(later, false));
     }
@@ -2361,8 +2369,12 @@ mod tests {
             None,
             "a child of the lock holder that is not the node was admitted"
         );
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let agents = agora_platform::process_children(grandchild.id()).unwrap();
+        let children = || agora_platform::process_children(grandchild.id()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while children().is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let agents = children();
         assert!(!agents.is_empty(), "the shell started nothing");
         for agent in agents {
             assert_eq!(

@@ -2696,8 +2696,11 @@ mod tests {
         JOB_DELAY.with(|d| d.set(Duration::ZERO));
         let (inner, _out) = started.expect("start");
         let job = inner.job.as_ref().expect("a job");
-        // Both pings run by now: `cmd` starts them as soon as it runs.
-        std::thread::sleep(Duration::from_millis(1500));
+        // `cmd` starts both pings as soon as it runs; each runs for half a minute.
+        let end = Instant::now() + Duration::from_secs(20);
+        while in_job(job) < 3 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let active = in_job(job);
         let _ = inner.kill();
         // `cmd` and its two pings (the pseudo-console's host is not in the job).

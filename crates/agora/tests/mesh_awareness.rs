@@ -461,6 +461,16 @@ fn agents_see_who_else_is_here_on_this_machine_and_on_others() {
         }))
         .unwrap()
         .unwrap();
+    let left = format!("probe {a2} left this project");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !m1.tool("inbox", json!({})).to_string().contains(&left) {
+        assert!(
+            Instant::now() < end,
+            "the other agent's leaving was never told"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // And no second one.
     std::thread::sleep(Duration::from_millis(1500));
     let inbox = m1.tool("inbox", json!({}));
     let presence: Vec<&str> = inbox

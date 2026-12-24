@@ -379,6 +379,12 @@ fn a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
     wait_for("the agent to be idle", || {
         state_of(&node, &id) == Some(AgentState::Idle)
     });
+    let dropped = || {
+        let entries = node.chat.snapshot(&AgentId::new(id.clone()));
+        entries.iter().any(|e| e.code == "adapter.queue_dropped")
+    };
+    wait_for("the notice that it was dropped", dropped);
+    // Time in which it would be sent.
     std::thread::sleep(Duration::from_millis(1500));
     let entries = node.chat.snapshot(&AgentId::new(id.clone()));
     // Sent: the agent answered it (the fake adapter says a prompt back); a drop notice carrying the words is not that.
@@ -491,6 +497,13 @@ fn a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
     wait_for("the agent to be idle", || {
         state_of(&node, &id) == Some(AgentState::Idle)
     });
+    let dropped = || {
+        let entries = node.chat.snapshot(&AgentId::new(id.clone()));
+        entries.iter().any(|e| e.code == "adapter.queue_dropped")
+    };
+    wait_for("the notice that it was dropped", dropped);
+    wait_for("the task to be open again", || state(&tool) == "open -");
+    // Time in which its prompt would be sent.
     std::thread::sleep(Duration::from_millis(2000));
     let entries = node.chat.snapshot(&AgentId::new(id.clone()));
     let sent = entries.iter().any(|e| {

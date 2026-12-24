@@ -1416,7 +1416,7 @@ async fn check_node_notice(notices: &str, word: &str, words: &str) {
         .is_none());
     // A target known but not connected now: `node.offline`, so the sender tells it again later.
     drop(conns.remove(2));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    until("n3's link to end", || !st.hub.router().is_connected("n3")).await;
     conns[0]
         .0
         .send(&node_notice_post(word, "p5", "n3/c1", words))

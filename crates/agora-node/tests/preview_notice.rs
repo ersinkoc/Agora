@@ -288,7 +288,13 @@ fn servers_shorter_than_a_round_are_never_suggested() {
     );
     e.launch();
     std::thread::sleep(ROUNDS);
-    let opened = std::fs::read_to_string(&ports).unwrap_or_default();
+    // A program that started late gets the time for its three servers.
+    let read = || std::fs::read_to_string(&ports).unwrap_or_default();
+    let end = Instant::now() + ROUNDS;
+    while read().lines().count() < 3 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let opened = read();
     let _ = std::fs::remove_file(&ports);
     // The agent's program ran: servers came and went while the node looked (about five in the wait).
     assert!(opened.lines().count() >= 3, "servers opened: {opened:?}");

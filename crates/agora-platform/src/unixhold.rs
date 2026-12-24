@@ -1815,7 +1815,11 @@ mod tests {
         };
         let t = HeldTerminal::start(&cfg).unwrap();
         let r = t.start_reader().unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        // An `OPEN` line comes before `DONE`, so it is read with it or fails the first check below.
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while r.buffered() < "DONE".len() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let text = String::from_utf8_lossy(&r.end().buffer.into_vec()).into_owned();
         assert!(text.contains("DONE"), "the script did not run: {text:?}");
         assert!(

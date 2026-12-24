@@ -343,6 +343,7 @@ fn output_nobody_reads_is_kept_to_a_mebibyte_and_the_dropped_bytes_are_counted()
 #[test]
 fn a_later_node_gets_what_the_first_had_as_seen_and_what_nobody_had_as_new() {
     let rig = Rig::new("replay");
+    let second = rig.home.join("second-written");
     let mut a = rig.connect();
     a.attach().expect("attach");
     a.attach_pipes().expect("attach pipes");
@@ -350,7 +351,10 @@ fn a_later_node_gets_what_the_first_had_as_seen_and_what_nobody_had_as_new() {
         &mut a,
         &pipe(
             "p1",
-            "echo first; read x; echo second; read y; echo third; sleep 600",
+            &format!(
+                "echo first; read x; echo second; : > '{}'; read y; echo third; sleep 600",
+                second.display()
+            ),
         ),
     )
     .expect("start");
@@ -358,6 +362,12 @@ fn a_later_node_gets_what_the_first_had_as_seen_and_what_nobody_had_as_new() {
     // Node `a` goes away having read `first`; the agent writes `second` while no node is there.
     a.pipe_write("p1", b"go").expect("write");
     drop(a);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !second.exists() {
+        assert!(Instant::now() < end, "`second` was never written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Written; a moment for the holder to read it.
     std::thread::sleep(Duration::from_millis(300));
     let mut b = rig.connect();
     b.attach().expect("attach");

@@ -1041,7 +1041,7 @@ fn a_direct_message_reaches_the_agent_through_its_own_hooks_and_nothing_of_it_bu
     );
     // The blocked stop is reported as working: the turn goes on.
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(rig.state(), "working");
+    rig.wait_state("working");
     std::fs::write(home.join("go2"), "").unwrap();
     let lines = wait_hook_lines(&log, 5);
     assert_eq!(
@@ -1127,21 +1127,6 @@ fn a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_end
     let (from, mut r, mut w) = sender(&rig);
     let sent = Instant::now();
     send_message(&mut r, &mut w, "agent-1", HOSTILE);
-    std::thread::sleep(Duration::from_secs(8));
-    eprintln!(
-        "DEBUG audit: {:?}",
-        find(&home, "mesh-notices.log")
-            .first()
-            .map(|p| std::fs::read_to_string(p).unwrap())
-    );
-    for f in find(&home, ".json") {
-        eprintln!(
-            "DEBUG {}: {}",
-            f.display(),
-            std::fs::read_to_string(&f).unwrap_or_default()
-        );
-    }
-    eprintln!("DEBUG log: {:?}", hook_log(&log));
     let lines = wait_hook_lines(&log, 2);
     let line_1 =
         "You have 1 unread Agora mesh message; read it with the inbox tool before you go on.";
@@ -1154,12 +1139,25 @@ fn a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_end
     // The stand's block is reported as working: the agent is woken.
     assert_eq!(rig.state(), "working");
     // The next turn ends with the stop hook active and the same message: let through, and the stand waits again.
+    let parked = || {
+        let files = find(&home, "mesh-notices.log");
+        let text = files.first().map(std::fs::read_to_string);
+        let text = text.and_then(Result::ok).unwrap_or_default();
+        text.lines()
+            .filter(|l| l.ends_with(" stand parked"))
+            .count()
+    };
+    let before = parked();
     std::fs::write(home.join("go1"), "").unwrap();
     let lines = wait_hook_lines(&log, 3);
     assert_eq!(lines[2], "HOOK[Stop]:");
     rig.wait_state("idle");
     // Its first look, two seconds in, parks it.
-    std::thread::sleep(Duration::from_secs(3));
+    let end = Instant::now() + Duration::from_secs(20);
+    while parked() == before {
+        assert!(Instant::now() < end, "the second stand never parked");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let (code, _, err) = rig.cli(&["agent", "prompt", "agent-1", "hello"]);
     assert_eq!(code, 0, "{err}");
     let lines = wait_hook_lines(&log, 4);

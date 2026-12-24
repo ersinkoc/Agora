@@ -407,6 +407,7 @@ fn a_node_stopped_in_the_middle_of_a_nudge_leaves_the_program_its_size() {
     let node = rig.node();
     wait_for("one row less", || size() != own);
     drop(node);
+    wait_for("its own size again", || size() == own);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(size(), own);
 }
