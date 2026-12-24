@@ -204,7 +204,7 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
             {waiting === 'yes' && <p role="status" className="m-0 mt-1" data-restart-waiting>{t('restart-waiting')}</p>}
             {waiting === 'slow' && <p role="alert" className="m-0 mt-1 text-warn" data-restart-slow>{t('restart-slow')}</p>}
           </div>
-          <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
+          <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
             {waiting === 'slow' ? <>
               <Button data-close-keep onClick={() => closeAsk.cancel()}>{t('restart-close')}</Button>
               <Button variant="primary" onClick={() => setWaiting('yes')}>{t('restart-keep-waiting')}</Button>

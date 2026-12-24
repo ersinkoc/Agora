@@ -116,7 +116,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
           className="kit-dialog fixed left-1/2 top-1/2 z-50 w-[min(30rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto"
           data-restart-machine>
-          <div className="grid min-w-0 gap-3 wrap-anywhere">
+          <div className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere">
             <div className="flex items-start gap-3">
               <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="history" /></span>
               <div className="grid min-w-0 gap-1">
@@ -139,7 +139,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
                 : restartWords(failure, machine.name || undefined)}
             </p>}
             {stale && <p className="muted m-0">{t('machine-restart-stale')}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="dialog-actions flex flex-wrap justify-end gap-2">
               <Button data-keep variant="secondary" disabled={busy} onClick={onClose}>{t(sent ? 'machine-restart-close' : 'machine-restart-cancel')}</Button>
               {!sent && <Button variant="primary" disabled={busy || stale} onClick={() => { void send(); }}>{t('machine-restart-confirm')}</Button>}
             </div>

@@ -67,7 +67,7 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose, retu
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
-          className="kit-dialog w-[min(30rem,calc(100vw-2rem))] grid-rows-[auto_minmax(5rem,1fr)_auto_auto] gap-3 wrap-anywhere">
+          className="kit-dialog w-[min(30rem,calc(100vw-2rem))] [@media(min-height:34rem)]:grid-rows-[auto_minmax(5rem,1fr)_auto_auto] gap-3 wrap-anywhere">
           <div className="flex items-start gap-3">
             <span aria-hidden className="kit-chip kit-tone-danger"><Icon name="trash" /></span>
             <div className="grid min-w-0 gap-1">
@@ -75,7 +75,8 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose, retu
               <p id="forget-machines-explain" className="muted m-0">{t(one ? 'forget-machine-explain' : 'forget-machines-explain')}</p>
             </div>
           </div>
-          <ul className="m-0 grid max-h-[50dvh] list-none gap-2 overflow-y-auto overscroll-contain p-0">
+          {/* When too little height remains for a machine, scroll the whole dialog in one piece. */}
+          <ul className="m-0 grid min-h-0 self-stretch list-none gap-2 [@media(min-height:34rem)]:max-h-[50dvh] [@media(min-height:34rem)]:overflow-y-auto [@media(min-height:34rem)]:overscroll-contain p-0">
             {machines.map((m) => (
               <li key={m.id}>
                 <Row className="forget-row flex-wrap">

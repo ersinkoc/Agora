@@ -256,6 +256,9 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
 - **Themes are token files** (ADR-0068, `themes.md`): built-in Dark, Light, High contrast, Large text, Slate and Sand, plus
   the person's own, checked for WCAG AA contrast before they are shown (the derived colours below too, as a warning). Text and spacing sizes are rem-based so a theme's
   text size (and the browser's) scales them; components never use pixel font sizes.
+- **Large text.** At twice the default browser text size, long actions wrap and tall prompts scroll. In the machine removal
+  dialog the list scrolls in its row when height permits. With little room the whole dialog scrolls together so every checkbox
+  remains reachable above the refusal option.
 - **Widget kit** (`apps/web/src/components/kit/`): one widget per job, and every new or changed screen reuses them instead of setting
   its own padding, border or colour:
   Button (primary, secondary, ghost, danger, danger-ghost; sm and md), StatusPill and Pill, Tag, AgentAvatar (the agent's colour and

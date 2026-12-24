@@ -141,7 +141,7 @@ function Shell({ data, title, children, onClose, busy }: { data: string; title: 
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
           className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
-          <span aria-hidden className="kit-chip row-span-2 kit-tone-accent"><Icon name="agents" /></span>
+          <span aria-hidden className="kit-chip row-span-2 kit-tone-accent max-[21rem]:row-span-1"><Icon name="agents" /></span>
           <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{title}</Dialog.Title>
           {children}
         </Dialog.Content>
@@ -190,7 +190,7 @@ export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<Start
         <p className="m-0">{t(ask.what === 'end' ? 'start-grant-end-body' : 'start-grant-stop-body', { project, machine, count: ask.running })}</p>
         {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed, ask.what)}</p>}
       </div>
-      <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
+      <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
         <Button data-start-grant-first disabled={busy} onClick={onClose}>{t('start-grant-cancel')}</Button>
         <Button variant={ask.what === 'stop' ? 'danger' : 'secondary'} disabled={busy || !access} onClick={() => void go()}>
           {t(ask.what === 'end' ? 'start-grant-end-confirm' : 'start-grant-stop-confirm')}
@@ -274,7 +274,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const field = 'w-20';
   return (
     <Shell data="data-start-grant-dialog" busy={busy} onClose={onClose} title={t('start-grant-title', { machine: visible(machine.name) })}>
-      <div className="col-start-2 m-0 grid min-w-0 gap-3 text-muted">
+      <div className="col-start-2 m-0 grid min-w-0 gap-3 wrap-anywhere text-muted max-[21rem]:col-span-2">
         <p className="m-0">{t('start-grant-body')}</p>
         {projects.length > 1 && <label className="grid gap-1">
           <span className={label}>{t('start-grant-project')}</span>
@@ -312,7 +312,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
           <span id={`${id}-skip`} className={label}>{t('start-grant-skip')}</span>
           <Toggle checked={skip} onChange={setSkip} labelledBy={`${id}-skip`} risk disabled={busy} />
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] max-[21rem]:grid-cols-1 items-center gap-x-3 gap-y-2">
           <label htmlFor={`${id}-running`} className={label}>{t('start-grant-max-running', { max: MAX_RUNNING_CAP })}</label>
           <input id={`${id}-running`} className={field} inputMode="numeric" value={maxRunning} disabled={busy} onChange={(e) => setMaxRunning(e.target.value)} />
           <label htmlFor={`${id}-hour`} className={label}>{t('start-grant-per-hour', { max: STARTS_PER_HOUR_CAP })}</label>
@@ -325,7 +325,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
         {problem && projectId && <p className="m-0 text-xs" role="status">{t(`start-grant-problem-${problem}`)}</p>}
         {failed && <p role="alert" className="m-0 text-danger">{failureText(failed)}</p>}
       </div>
-      <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
+      <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
         <Button disabled={busy} onClick={onClose}>{t('start-grant-cancel')}</Button>
         <Button variant="primary" disabled={busy || !access || !!problem} onClick={() => void go()}>{t('start-grant-confirm')}</Button>
       </div>
@@ -437,7 +437,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
   };
 
   return <Shell data="data-coordinator-grant" title={t('coordinator-grant-title', { agent: leader })} busy={busy} onClose={onClose}>
-    <div className="col-start-2 grid min-w-0 gap-3 text-muted">
+    <div className="col-start-2 grid min-w-0 gap-3 wrap-anywhere text-muted max-[21rem]:col-span-2">
       <p className="m-0">{t('coordinator-grant-role')}</p>
       <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0" disabled={busy}>
         <legend className="mb-1 text-xs font-medium text-ink">{t('coordinator-grant-machines')}</legend>
@@ -486,7 +486,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
         days: DEFAULT_DAYS, agents: DEFAULT_MAX_RUNNING, limit: DEFAULT_STARTS_PER_HOUR, percent: DEFAULT_QUOTA_PERCENT,
       })}</p>
     </div>
-    <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
+    <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
       <Button disabled={busy} onClick={onClose}>{t(anySaved ? 'coordinator-grant-close' : 'start-grant-cancel')}</Button>
       <Button variant="primary" disabled={busy || !ready} onClick={() => { void save(); }}>{t('coordinator-grant-confirm')}</Button>
     </div>

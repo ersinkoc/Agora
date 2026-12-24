@@ -1953,6 +1953,8 @@
   .kit-popover:focus { outline: none; }
   .kit-dialog__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .kit-dialog__body { @apply col-start-2 m-0 text-muted; }
+  /* Keep the whole decision visible when one translated action is wider than its row. */
+  .dialog-actions > .kit-btn { @apply h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere; }
   .kit-dialog__actions { @apply col-span-2 mt-4 flex flex-wrap justify-end gap-2; }
 
   /* t-10701: accept several reports in Review. The bar docks under the columns while the person chooses; the dialog lists the chosen
@@ -2077,6 +2079,9 @@
   .pack-dialog > .kit-dialog__actions { grid-column: 1 / -1; margin-top: 0.25rem; } /* one column: the kit's span of two would add a second */
   /* A machine's workspace clean-up (ADR-0064 decision 3): one column, like the theme packs; the lists scroll inside when they are long. */
   .workspace-cleanup { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(34rem, calc(100vw - 2rem)); }
+  .workspace-cleanup .forget-row { flex-wrap: wrap; overflow-wrap: anywhere; }
+  .workspace-cleanup .forget-row > .grid { flex-basis: 8rem; }
+  .workspace-cleanup .forget-row > :last-child { min-width: 0; }
   .workspace-cleanup__list { max-height: 14rem; overflow: auto; }
   /* ADR-0019 Amendment A (t-645): updating one machine: what will happen, then how it goes. */
   .machine-update { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(32rem, calc(100vw - 2rem)); }

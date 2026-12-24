@@ -122,7 +122,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only, ini
   const keptAfter = (done ?? []).filter((o) => o.action === 'kept');
   const row = (path: string, detail: string) => (
     <span className="grid min-w-0 flex-1" title={path}>
-      <span className="truncate font-medium"><bdi className="font-mono">{folderName(path)}</bdi></span>
+      <span className="wrap-anywhere font-medium"><bdi className="font-mono">{folderName(path)}</bdi></span>
       <span className="text-xs text-muted">{detail}</span>
     </span>
   );
@@ -201,7 +201,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only, ini
                 </ul>
               </section>}
               {folders === undefined && <p className="muted m-0 text-xs">{t('workspaces-folders-loading')}</p>}
-              <div className="flex flex-wrap justify-end gap-2">
+              <div className="dialog-actions flex flex-wrap justify-end gap-2">
                 <Button data-keep disabled={busy} onClick={onClose}>{t('workspaces-keep')}</Button>
                 {buildPaths.length > 0 && <Button disabled={busy} data-clean-build="" onClick={() => void run(buildPaths, true)}>
                   {t('workspaces-clean-build', { size: bytesLabel(buildBytes) })}

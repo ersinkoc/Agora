@@ -52,41 +52,58 @@ await server.listen();
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
-  for (const lang of ['tr', 'en']) for (const colorScheme of ['light', 'dark']) {
+  for (const lang of ['tr', 'en']) for (const colorScheme of ['light', 'dark']) for (const font of [16, 32]) {
     const page = await browser.newPage({ locale: lang, colorScheme, reducedMotion: 'reduce', hasTouch: true });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard: font } });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?${lang}`);
     await page.waitForFunction(() => !!window.showMachineDialog);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), font + 'px');
     for (const width of [320, 390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       for (const mode of ['many', 'one', 'rename', 'restart']) {
-        const key = `${mode}-${width}-${lang}-${colorScheme}`;
+        const key = [mode, width, lang, colorScheme, ...(font === 32 ? ['large'] : [])].join('-');
         await page.evaluate(m => window.showMachineDialog(m), mode);
         const dialog = page.locator('.kit-dialog');
         await dialog.locator(({ many: 'li:nth-child(10)', one: 'li:only-child', rename: '[data-rename-input]', restart: '[data-restart-agents]' })[mode]).waitFor();
         await page.evaluate(() => document.fonts.ready);
         if (out) await page.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
-        const issues = await dialog.evaluate((box, mode) => {
+        const issues = await dialog.evaluate((box, { mode, font }) => {
           const problems = [];
           const bounds = box.getBoundingClientRect();
           if (box.scrollWidth > box.clientWidth + 1) problems.push('horizontal scroll');
           for (const el of box.querySelectorAll('button, input, strong, code, h2')) {
             const rect = el.getBoundingClientRect();
+            if (font === 16 && el.matches('button') && rect.height < 44) problems.push('small touch target: ' + el.textContent);
             if (rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || !rect.width
                 || (!el.matches('input') && el.scrollWidth > el.clientWidth + 1)) problems.push(el.outerHTML.slice(0, 100));
           }
           if (mode === 'one' || mode === 'many') {
             if (!box.querySelector('[data-keep]:focus')) problems.push('Keep lost initial focus');
             const list = box.querySelector('ul');
-            if (mode === 'many' && list.scrollHeight <= list.clientHeight) problems.push('long list does not scroll');
+            if (mode === 'many') {
+              if (font === 16 && list.scrollHeight <= list.clientHeight) problems.push('long list does not scroll');
+              if (font === 32 && (list.scrollHeight > list.clientHeight + 1 || box.scrollHeight <= box.clientHeight)) {
+                problems.push('large text needs one scroll for the whole dialog');
+              }
+            }
             const check = box.querySelector('.forget-row--check').getBoundingClientRect();
             if (list.getBoundingClientRect().bottom > check.top + 1) problems.push('list overlaps refusal');
             for (const button of box.querySelectorAll('button')) {
               const rect = button.getBoundingClientRect();
-              if (rect.top < check.bottom - 1 || rect.bottom > bounds.bottom + 1) problems.push('button outside footer');
+              if (rect.top < check.bottom - 1 || (box.scrollHeight <= box.clientHeight && rect.bottom > bounds.bottom + 1)) problems.push('button outside footer');
             }
           }
+          // A tall dialog can scroll as well as its list. Test each target after scrolling
+          // both containers, since an overlapping row can leave the checkbox in the DOM.
+          for (const el of box.querySelectorAll('input, button:not(:disabled)')) {
+            el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (!el.contains(top)) problems.push('covered: ' + el.outerHTML.slice(0, 100));
+          }
           return problems;
-        }, mode);
+        }, { mode, font });
         assert.deepEqual(issues, [], key + ' ' + issues.join(', '));
         console.log('ok', key);
       }

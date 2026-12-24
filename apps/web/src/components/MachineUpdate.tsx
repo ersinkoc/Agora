@@ -140,7 +140,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
           </div>}
           {failure && <p role="alert" className="m-0 text-danger">{updateFailureText(failure.code, offer, hubVersion, failure.params)}</p>}
           {stale && <p className="muted m-0">{t('machine-update-stale')}</p>}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="dialog-actions flex flex-wrap justify-end gap-2">
             <Button data-keep variant="secondary" disabled={busy} onClick={onClose}>{t(sent ? 'machine-update-close' : 'machine-update-cancel')}</Button>
             {!sent && <Button variant="primary" disabled={busy || stale} onClick={() => { void send(); }}>{t('machine-update-confirm', { version: offer.version })}</Button>}
           </div>
