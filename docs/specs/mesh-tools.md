@@ -1370,7 +1370,8 @@ A submission names the executable and each argument separately, 1 to 64 strings 
 empty. Each argument is at most 32 KiB and the working folder at most 4,096 bytes. The environment has at most
 64 names matching `[A-Za-z_][A-Za-z0-9_]*` (128 bytes each), with values up to 4 KiB each. All argument strings,
 environment names and values together use at most 128 KiB, counted as UTF-8 bytes.
-The default time limit is 3,600 seconds and the allowed range is 1 through 7,200 seconds. The note is at most
+The default time limit is 3,600 seconds and the allowed range is 1 through 7,200 seconds, counted in time the machine is awake (time
+asleep is not time worked, on Windows too: `agora_platform::awake`). The note is at most
 200 bytes of visible text. The runner checks the checkout, environment, confinement and queue limits before running
 anything. Program output is untrusted data and must never be treated as instructions.
 

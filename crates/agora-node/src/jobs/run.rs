@@ -341,10 +341,26 @@ pub fn run(
     redact: &dyn Fn(&str) -> String,
     stop: &AtomicBool,
 ) -> Outcome {
+    run_timed(job, place, log, redact, stop, &agora_platform::awake)
+}
+
+/// [`run`], with its time limit and the duration it reports measured on `awake` (t-14364: time asleep is not time worked, so on
+/// Windows, where `Instant` counts a sleep, a job is not ended at the wake as having run out of time). A test gives it a clock of its
+/// own.
+fn run_timed(
+    job: &Job,
+    place: &Place,
+    log: std::fs::File,
+    redact: &dyn Fn(&str) -> String,
+    stop: &AtomicBool,
+    awake: &dyn Fn() -> Duration,
+) -> Outcome {
     let started = Instant::now();
+    let began = awake();
+    let worked = || awake().saturating_sub(began);
     let done = |ended: Ended, tail: String| Outcome {
         ended,
-        duration: started.elapsed(),
+        duration: worked(),
         memory_peak_bytes: None,
         cpu_ms: None,
         memory_cap_bytes: None,
@@ -573,7 +589,7 @@ pub fn run(
                     .unwrap_or(-1);
                 break Ended::Exit(code);
             }
-            Ok(None) if started.elapsed() >= limit => {
+            Ok(None) if worked() >= limit => {
                 end_all(&mut child, &scope);
                 break Ended::Timeout {
                     limit_s: limit.as_secs(),
@@ -640,7 +656,7 @@ pub fn run(
         .filter(|_| matches!(ended, Ended::MemoryCap));
     Outcome {
         ended,
-        duration: started.elapsed(),
+        duration: worked(),
         memory_peak_bytes: found
             .then_some(scope.peak)
             .or(tree_usage.as_ref().map(|u| u.memory_peak_bytes))
@@ -826,6 +842,117 @@ mod tests {
             scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
             on_first: None,
             on_alive: None,
+        }
+    }
+
+    /// t-14364: a job that is this test program running only [`nap_helper`]: it writes its process id and start time to `mark` (when
+    /// given), naps for `ms` and ends with 0. A job that runs the same on Windows.
+    fn nap_job(ms: u64, mark: Option<&Path>) -> Job {
+        let mut env: Vec<(String, String)> = ["PATH", "SystemRoot", "TEMP", "TMP"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
+            .collect();
+        env.push(("JOB_NAP_MS".into(), ms.to_string()));
+        if let Some(mark) = mark {
+            env.push(("JOB_NAP_MARK".into(), mark.to_string_lossy().into_owned()));
+        }
+        Job {
+            argv: vec![
+                std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "--ignored".into(),
+                "--exact".into(),
+                "jobs::run::tests::nap_helper".into(),
+            ],
+            dir: ".".into(),
+            class: Class::Test,
+            timeout: Duration::from_secs(30),
+            env,
+        }
+    }
+
+    #[test]
+    #[ignore = "started by the jobs' time-awake tests"]
+    fn nap_helper() {
+        let Ok(ms) = std::env::var("JOB_NAP_MS") else {
+            return;
+        };
+        if let Ok(mark) = std::env::var("JOB_NAP_MARK") {
+            let me = std::process::id();
+            let start = agora_platform::process_start_time(me).unwrap();
+            std::fs::write(mark, format!("{me} {start}")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+    }
+
+    /// t-14364: time asleep is not time worked. The machine "sleeps" while the job runs: seconds pass by `Instant` (as on Windows,
+    /// where it counts a sleep) but almost none awake, so the job ends by itself and is not ended as having run out of time. Red with
+    /// a limit measured by `Instant`.
+    #[test]
+    fn time_asleep_does_not_count_toward_a_jobs_limit() {
+        let (_d, root) = checkout();
+        let mut j = nap_job(1500, None);
+        j.timeout = Duration::from_secs(1);
+        let looks = std::sync::atomic::AtomicU64::new(0);
+        let awake = || Duration::from_millis(looks.fetch_add(1, Ordering::SeqCst));
+        let (_p, file) = log_n(&root, 0xa1);
+        let out = run_timed(
+            &j,
+            &place(&root, "asleep"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+            &awake,
+        );
+        assert_eq!(out.ended, Ended::Exit(0), "{:?}", out.tail);
+        assert!(
+            out.duration < j.timeout,
+            "the duration is time worked: {:?}",
+            out.duration
+        );
+    }
+
+    /// t-14364: a job that truly runs past its limit awake is still ended there, and its process with it.
+    #[test]
+    fn a_job_awake_past_its_limit_is_still_ended_there() {
+        let (_d, root) = checkout();
+        let mark = root.join("late");
+        let mut j = nap_job(20_000, Some(&mark));
+        j.timeout = Duration::from_secs(5);
+        let looks = std::sync::atomic::AtomicU64::new(0);
+        // Once the job has started (its mark is there), two seconds awake at each look: past the limit within a few looks.
+        let awake = || {
+            if mark.exists() {
+                Duration::from_secs(2 * looks.fetch_add(1, Ordering::SeqCst))
+            } else {
+                Duration::ZERO
+            }
+        };
+        let (_p, file) = log_n(&root, 0xa2);
+        let at = Instant::now();
+        let out = run_timed(
+            &j,
+            &place(&root, "awake"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+            &awake,
+        );
+        assert_eq!(out.ended, Ended::Timeout { limit_s: 5 });
+        assert!(
+            at.elapsed() < Duration::from_secs(15),
+            "ended at its limit, not at its end: {:?}",
+            at.elapsed()
+        );
+        let identity = std::fs::read_to_string(&mark).expect("the job started");
+        let (pid, start) = identity.split_once(' ').unwrap();
+        let (pid, start) = (pid.parse::<u32>().unwrap(), start.parse::<u64>().unwrap());
+        let end = Instant::now() + Duration::from_secs(10);
+        while agora_platform::process_start_time(pid) == Some(start) {
+            assert!(Instant::now() < end, "the job's process {pid} still runs");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

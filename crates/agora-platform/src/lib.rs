@@ -5061,6 +5061,44 @@ pub fn sleep_counting_ms() -> Option<u64> {
     }
 }
 
+/// t-14364: how long this process's machine has been awake since this process first asked, for a limit that measures WORK: a job's
+/// time limit and the duration it reports, a flow check's limit, an agent package's check. Time asleep is not time worked, so it does
+/// not count. `Instant` already stands still in a sleep on Linux and macOS; on Windows it is `QueryPerformanceCounter`, which counts
+/// sleep, hibernation and connected standby, so a job given an hour that ran five minutes before a night's sleep ended at the wake as
+/// "timed out". There the unbiased interrupt time is read, which Microsoft documents as leaving out sleep and hibernation (whether a
+/// Modern Standby's low-power idle counts as sleep there is not measured; follow-ups). If it cannot be read, `Instant` is, as before.
+/// Never goes back within a process.
+///
+/// Which clock goes where: this one only for limits on work. Approvals, grants and leases keep the wall clock with an `Instant` limit
+/// beside it; link silence and waits between dials keep `Instant` (a sleep there should be noticed at once); waits of hours keep
+/// `agora_core::steady_clock::LongWait`; [`sleep_counting_ms`] is for a watch that must see a sleep.
+pub fn awake() -> std::time::Duration {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    static FIRST: std::sync::OnceLock<(Instant, Option<Duration>)> = std::sync::OnceLock::new();
+    static LAST_NANOS: AtomicU64 = AtomicU64::new(0);
+    let (anchor, counter_at_anchor) = *FIRST.get_or_init(|| (Instant::now(), awake_counter()));
+    let now = match (counter_at_anchor, awake_counter()) {
+        (Some(first), Some(now)) if now >= first => now - first,
+        _ => anchor.elapsed(),
+    };
+    let nanos = u64::try_from(now.as_nanos()).unwrap_or(u64::MAX);
+    Duration::from_nanos(LAST_NANOS.fetch_max(nanos, Ordering::Relaxed).max(nanos))
+}
+
+/// A counter of time awake, from any start, where the system has one `Instant` does not already give (Windows); `None` elsewhere or
+/// when it cannot be read.
+fn awake_counter() -> Option<std::time::Duration> {
+    #[cfg(windows)]
+    {
+        windows::unbiased_interrupt_time()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// The processes now in session `session` (the pid of the process that made it), but those that cannot be read (ended, or another
 /// user's). `Unsupported` where there are no sessions.
 pub fn session_members(session: u32) -> io::Result<Vec<ProcessIdentity>> {
@@ -10159,5 +10197,36 @@ mod log_line_tests {
         // A clock before 1970 writes a line all the same.
         let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(5);
         assert_eq!(super::log_time(before), "1970-01-01T00:00:00Z");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod awake_tests {
+    /// t-14364: the time awake moves on with the time a running process sees and never goes back, also read from many threads.
+    #[test]
+    fn the_time_awake_moves_on_and_never_goes_back() {
+        let first = super::awake();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let later = super::awake();
+        assert!(
+            later >= first + std::time::Duration::from_millis(80),
+            "{first:?} then {later:?}"
+        );
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let mut last = super::awake();
+                    for _ in 0..2000 {
+                        let now = super::awake();
+                        assert!(now >= last, "{last:?} then {now:?}");
+                        last = now;
+                    }
+                })
+            })
+            .collect();
+        for r in readers {
+            r.join().expect("a reader");
+        }
     }
 }

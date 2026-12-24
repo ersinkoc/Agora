@@ -48,6 +48,14 @@ Tests: `a_wait_of_hours_counts_the_hours_asleep` (`steady_clock.rs`), `the_first
 
 ## Left open
 
+- **Note of 2026-12-24 (agent-169, t-14364): on Windows the table's "awake" is wrong.** Rust's `Instant` there is
+  `QueryPerformanceCounter`, which counts sleep, hibernation and connected standby, so every row this table calls "awake" was a wall
+  timer on Windows. For a job's time limit (and a flow check's, and an agent package's check) that ended at the wake work that ran
+  minutes: a job given an hour that ran five minutes before a nine-hour sleep was "timed out". Those limits now use
+  `agora_platform::awake`, which on Windows reads the unbiased interrupt time. The other "awake" rows are right or harmless on
+  Windows too: link silence and dial waits notice the sleep at once, approvals and grants take the earlier clock, mail-wake limits
+  allow more wakes and never fewer, the hourly certificate look is short beside its window.
+
 - **`inbox_wait` and `ask` last longer by as much as the clock is set back** while they run. A message or an answer still ends them.
 - **The price list** (above): `agora hub prices show` can name a next time that has passed.
 - A real sleep, the four callers in a running program, and Windows.

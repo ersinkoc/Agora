@@ -851,6 +851,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's
+  time limit is counted on `agora_platform::awake`, on Windows `QueryUnbiasedInterruptTime`, which Microsoft documents as leaving
+  out sleep and hibernation. Whether a laptop in Modern Standby (S0 low-power idle, the usual "sleep" of newer laptops) is left out
+  too, reports disagree. If it is not, a long Modern Standby still counts toward a job's limit, as before the change. A person can
+  see it on their own laptop: run `powercfg /a` (it names "Standby (S0 Low Power Idle)" when the laptop has it), start a job with a
+  time limit of one hour that runs longer (for example a test suite), close the lid for two hours, open it, and look whether the job
+  was ended as timed out.
+
 - **An agent that exits 0 by itself just before a session end is recorded as finished and not offered** (t-13371). A clean exit
   (code 0) is a finished agent; one the node sees before it hears of the log off or shutdown is recorded ended (`end "self"`) and
   is neither offered to Resume nor brought back by `resume = "auto"`. Shown on Windows with the order set by the test

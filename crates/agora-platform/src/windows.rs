@@ -3231,6 +3231,17 @@ fn cpu_ticks(idle: u64, kernel: u64, user: u64) -> (u64, u64) {
     (total.saturating_sub(idle), total)
 }
 
+/// See [`crate::awake`]: the unbiased interrupt time (100 ns units since the boot, sleep and hibernation left out), or `None` when the
+/// call fails.
+pub(crate) fn unbiased_interrupt_time() -> Option<std::time::Duration> {
+    let mut units = 0u64;
+    // SAFETY: the one argument is a valid pointer to a u64 the call writes.
+    let ok = unsafe {
+        windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(&mut units)
+    };
+    (ok != 0).then(|| std::time::Duration::from_nanos(units.saturating_mul(100)))
+}
+
 /// See [`crate::sleep_counting_ms`]: the tick count since the start, sleep included, exact to about 16 ms.
 pub(crate) fn sleep_counting_ms() -> Option<u64> {
     // SAFETY: a plain call with no arguments.

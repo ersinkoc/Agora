@@ -251,6 +251,18 @@ pub fn run(
     redact: &dyn Fn(&str) -> String,
     stop: &AtomicBool,
 ) -> Ended {
+    run_timed(check, place, redact, stop, &agora_platform::awake)
+}
+
+/// [`run`], with its time limit measured on `awake` (t-14364: time asleep is not time worked, so on Windows, where `Instant` counts a
+/// sleep, a check is not ended at the wake as having run out of time). A test gives it a clock of its own.
+fn run_timed(
+    check: &Check,
+    place: &Place,
+    redact: &dyn Fn(&str) -> String,
+    stop: &AtomicBool,
+    awake: &dyn Fn() -> Duration,
+) -> Ended {
     let dir = match folder(place.checkout, &check.dir) {
         Ok(d) => d,
         Err(r) => return Ended::Refused(r),
@@ -299,7 +311,7 @@ pub fn run(
         cap: KEPT_OUTPUT,
     };
     let limit = check.timeout.min(MAX_TIMEOUT);
-    let start = Instant::now();
+    let began = awake();
     let status = loop {
         while let Ok(chunk) = rx.try_recv() {
             kept.push(&chunk);
@@ -310,7 +322,7 @@ pub fn run(
         }
         match agora_platform::try_wait_tree(&mut child, &tree) {
             Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() >= limit => {
+            Ok(None) if awake().saturating_sub(began) >= limit => {
                 agora_platform::kill_tree(&mut child, &tree);
                 return Ended::Timeout {
                     limit_s: limit.as_secs(),
@@ -1226,6 +1238,88 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!marker.exists(), "what the check started was ended with it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-14364: a check that is this test program running only [`check_nap_helper`]: it writes its process id and start time to
+    /// `mark` (when given), naps for `ms` and ends with 0.
+    fn nap_check(ms: u64, mark: Option<&Path>) -> Check {
+        let mut c = check(vec![
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "flow_checks::tests::check_nap_helper".into(),
+        ]);
+        c.env.push(("FLOW_NAP_MS".into(), ms.to_string()));
+        if let Some(mark) = mark {
+            c.env
+                .push(("FLOW_NAP_MARK".into(), mark.to_string_lossy().into_owned()));
+        }
+        c
+    }
+
+    #[test]
+    #[ignore = "started by the checks' time-awake tests"]
+    fn check_nap_helper() {
+        let Ok(ms) = std::env::var("FLOW_NAP_MS") else {
+            return;
+        };
+        if let Ok(mark) = std::env::var("FLOW_NAP_MARK") {
+            let me = std::process::id();
+            let start = agora_platform::process_start_time(me).unwrap();
+            std::fs::write(mark, format!("{me} {start}")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+    }
+
+    /// t-14364: time asleep is not time worked: seconds pass by `Instant` (as on Windows, where it counts a sleep) but almost none
+    /// awake, so the check ends by itself and is not ended as having run out of time. Red with a limit measured by `Instant`.
+    #[test]
+    fn time_asleep_does_not_count_toward_a_checks_limit() {
+        let d = temp("asleep");
+        let no = AtomicBool::new(false);
+        let mut c = nap_check(1500, None);
+        c.timeout = Duration::from_secs(1);
+        let looks = std::sync::atomic::AtomicU64::new(0);
+        let awake = || Duration::from_millis(looks.fetch_add(1, Ordering::SeqCst));
+        let out = ran(run_timed(&c, &here(&d), &plain, &no, &awake));
+        assert!(out.outcome && out.exit_status == 0, "{out:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-14364: a check that truly runs past its limit awake is still ended there, and its process with it.
+    #[test]
+    fn a_check_awake_past_its_limit_is_still_ended_there() {
+        let d = temp("awake");
+        let no = AtomicBool::new(false);
+        let mark = d.join("started");
+        let mut c = nap_check(20_000, Some(&mark));
+        c.timeout = Duration::from_secs(5);
+        let looks = std::sync::atomic::AtomicU64::new(0);
+        let awake = || {
+            if mark.exists() {
+                Duration::from_secs(2 * looks.fetch_add(1, Ordering::SeqCst))
+            } else {
+                Duration::ZERO
+            }
+        };
+        let at = Instant::now();
+        assert_eq!(
+            run_timed(&c, &here(&d), &plain, &no, &awake),
+            Ended::Timeout { limit_s: 5 }
+        );
+        assert!(at.elapsed() < Duration::from_secs(15), "{:?}", at.elapsed());
+        let identity = std::fs::read_to_string(&mark).expect("the check started");
+        let (pid, start) = identity.split_once(' ').unwrap();
+        let (pid, start) = (pid.parse::<u32>().unwrap(), start.parse::<u64>().unwrap());
+        let end = Instant::now() + Duration::from_secs(10);
+        while agora_platform::process_start_time(pid) == Some(start) {
+            assert!(Instant::now() < end, "the check's process {pid} still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

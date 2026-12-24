@@ -53,6 +53,8 @@ windows-sys = { version = "0.61", features = [
   # t-817 (b): a confined agent's entries on its window station and desktop (`winconfine::WindowObject`).
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
+  # t-14364: the time awake (`QueryUnbiasedInterruptTime`), so time asleep does not count toward a job's or a check's time limit.
+  "Win32_System_WindowsProgramming",
   # t-2858: the folders `agora confinement prepare-folder` never changes (the Windows folder, Program Files, ProgramData, the
   # profiles folder, this user's profile from its token): `SHGetFolderPathW` and `GetProfilesDirectoryW`.
   "Win32_UI_Shell",

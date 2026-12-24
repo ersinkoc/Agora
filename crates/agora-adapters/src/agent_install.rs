@@ -2837,11 +2837,12 @@ fn run_verify(
         });
     }
     drop(tx);
-    let start = Instant::now();
+    // t-14364: measured on the time awake, so a sleep during the check does not end it at the wake.
+    let began = agora_platform::awake();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() >= limit => {
+            Ok(None) if agora_platform::awake().saturating_sub(began) >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return err(Code::Timeout, "verify");
