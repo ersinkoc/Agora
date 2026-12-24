@@ -83,6 +83,9 @@ step check-docs sh scripts/check-docs.sh
 step check-case sh scripts/check-case.sh
 step check-release-manifest sh scripts/check-release-manifest.sh
 step test-check-prices sh scripts/test-check-prices-catalog.sh
+step test-update-prices sh scripts/test-update-prices.sh
+# t-14189: a release never ships a price list older than 30 days.
+step check-prices-age bash scripts/check-prices-age.sh
 # ADR-0021: the live models.dev catalog still parses as the hub's price table reads it. Exit 1 fails the run (fix it, and refresh the bundled
 # snapshot with scripts/update-prices.sh, before the release is tagged); exit 2 (models.dev not reachable from here) is only said.
 step_prices() { s=0; sh scripts/check-prices-catalog.sh || s=$?; if [ "$s" = 2 ]; then echo "skipped: models.dev not reachable"; return 0; fi; return "$s"; }

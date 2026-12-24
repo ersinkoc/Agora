@@ -95,9 +95,15 @@ estimate with the price date. Not yet: quota profiles, per-day totals (the hub k
 ## The bundled snapshot
 
 The snapshot in `crates/agora-hub/data/prices.json` is what a hub prices with until it fetches the live catalog (ADR-0021: a copy per
-release). It is refreshed by hand before the release commit: `scripts/update-prices.sh` rebuilds it from the live catalog (a catalog
-that does not parse stops it with python's error and leaves the old file), and the change is committed with the release's other
-changes (`git diff --stat crates/agora-hub/data/prices.json` shows what moved; a few hundred lines is normal).
+release). It is refreshed by hand before the release commit: `scripts/update-prices.sh` brings it up to the live catalog (one that does
+not parse, or holds no price, changes nothing), and the change is a commit of its own. A model the catalog no longer names keeps its last
+price: the hub computes a cost when it is asked, so dropping the model would take away a cost people already saw. It is marked `"gone": true`: it still
+answers its exact `provider/model`, but a reseller's such price has no say for a bare model id while any provider still lists it. The script prints what
+a person has to look at before the commit: each changed price of a maker (Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI), to be
+compared with that maker's own page, since models.dev can carry a price that starts later (then the model and the day go into
+`prices.later`, and the script leaves its price alone until that day); and each model whose bare id gets no estimate
+any more because providers now disagree. `prices.date` beside the list names the day of the last refresh; a price corrected by hand
+never moves it. `scripts/check-prices-age.sh`, a step of `scripts/local-ci.sh`, fails when that day is more than 30 days ago.
 
 Whether the live catalog still has the shape the table reads is checked by `scripts/check-prices-catalog.sh` (it must parse and hold
 the providers the usage report needs, Anthropic, OpenAI and Google, with a floor of priced models each, and at least a thousand in

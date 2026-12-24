@@ -166,6 +166,7 @@ jobs:
       # ADR-0019 Amendment A: the release manifest and its signature namespace (a throw-away key).
       - run: sh scripts/check-release-manifest.sh
       - run: sh scripts/test-check-prices-catalog.sh
+      - run: sh scripts/test-update-prices.sh
       # The install scripts (shellcheck and pwsh are on the runner image).
       - run: shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh scripts/test-check-prices-catalog.sh
       # t-832 F2260: install.sh's version, manifest and downgrade checks against a fake release host.

@@ -1,0 +1,11 @@
+[
+  {"says": "one provider", "list": {"shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": 3},
+  {"says": "two that agree", "list": {"shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}, "shop2": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": 3},
+  {"says": "two that disagree: no guess", "list": {"shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}, "shop2": {"models": {"m": {"cost": {"input": 4, "output": 4}}}}}, "input": null},
+  {"says": "the maker's before a reseller's", "list": {"openai": {"models": {"m": {"cost": {"input": 5, "output": 5}}}}, "shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": 5},
+  {"says": "a gone reseller has no vote beside present ones", "list": {"old": {"models": {"m": {"cost": {"input": 7, "output": 7}, "gone": true}}}, "shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}, "shop2": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": 3},
+  {"says": "a gone reseller alone still answers", "list": {"old": {"models": {"m": {"cost": {"input": 7, "output": 7}, "gone": true}}}}, "input": 7},
+  {"says": "two gone resellers that disagree: no guess", "list": {"old": {"models": {"m": {"cost": {"input": 7, "output": 7}, "gone": true}}}, "old2": {"models": {"m": {"cost": {"input": 8, "output": 8}, "gone": true}}}}, "input": null},
+  {"says": "a maker's gone price before present resellers", "list": {"openai": {"models": {"m": {"cost": {"input": 5, "output": 5}, "gone": true}}}, "shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": 5},
+  {"says": "a mark that is not true is none", "list": {"old": {"models": {"m": {"cost": {"input": 7, "output": 7}, "gone": false}}}, "shop": {"models": {"m": {"cost": {"input": 3, "output": 3}}}}}, "input": null}
+]

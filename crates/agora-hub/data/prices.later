@@ -1,0 +1,7 @@
+# Prices the catalog already names but that start later: scripts/update-prices.sh leaves these models as they are until the day.
+# One per line: PROVIDER/MODEL YYYY-MM-DD. Google's page (24 December 2026) names the day for 3.6 and 3.8 Flash; the catalog doubles
+# the other two by the same amounts.
+google/gemini-3.6-flash 2027-01-01
+google/gemini-3.7-flash 2027-01-01
+google/gemini-3.8-flash 2027-01-01
+google/gemini-flash-latest 2027-01-01

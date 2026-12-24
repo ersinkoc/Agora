@@ -5,7 +5,7 @@
 //! Rules from the design doc: an agent-reported cost always wins over the estimate; a model without a price gives
 //! no estimate (never a guess); an override beats the catalog.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -69,6 +69,8 @@ const FIRST_PARTY: [&str; 6] = [
 #[derive(Debug, Default, Clone)]
 pub struct Catalog {
     prices: BTreeMap<String, Price>,
+    /// The keys of `prices` whose model its catalog names no longer (`"gone": true`, written by `scripts/update-prices.sh`, t-14189).
+    gone: BTreeSet<String>,
     overrides: BTreeMap<String, Price>,
 }
 
@@ -129,10 +131,12 @@ fn micro(v: &Value) -> Option<u64> {
 impl Catalog {
     /// Reads the models.dev `api.json` shape: `{ provider: { models: { model: { cost: { input, output,
     /// cache_read, cache_write } } } } }`, keyed here as `provider/model`. Models without a usable `cost` are
-    /// skipped; a missing cache price counts as 0 (no separate charge known).
+    /// skipped; a missing cache price counts as 0 (no separate charge known). `"gone": true` beside `cost` is the bundled list's own
+    /// mark (t-14189), which a reader without it ignores.
     pub fn from_models_dev(json: &str) -> Result<Self, serde_json::Error> {
         let root: Value = serde_json::from_str(json)?;
         let mut prices = BTreeMap::new();
+        let mut gone = BTreeSet::new();
         if let Some(providers) = root.as_object() {
             for (pid, p) in providers {
                 let Some(models) = p.get("models").and_then(Value::as_object) else {
@@ -160,8 +164,12 @@ impl Catalog {
                         }
                         None => 0,
                     };
+                    let key = format!("{pid}/{mid}");
+                    if m.get("gone").and_then(Value::as_bool) == Some(true) {
+                        gone.insert(key.clone());
+                    }
                     prices.insert(
-                        format!("{pid}/{mid}"),
+                        key,
                         Price {
                             input,
                             output,
@@ -174,6 +182,7 @@ impl Catalog {
         }
         Ok(Self {
             prices,
+            gone,
             overrides: BTreeMap::new(),
         })
     }
@@ -186,7 +195,10 @@ impl Catalog {
     /// The price of `model`: an override, then the catalog by the id as given (`provider/model`), then a bare model id
     /// (what agents usually report) by its first-party provider, or by the only provider that lists it. A bare id that
     /// several providers list at their own prices has no price rather than a guess. An override of `provider/model` wins for
-    /// the bare id too: it replaces that provider's catalog price before the choice is made.
+    /// the bare id too: it replaces that provider's catalog price before the choice is made. A model its catalog names no longer keeps
+    /// its price under `provider/model`; for the bare id a reseller's such price counts only when no provider still lists the model, so
+    /// an old price never silences the present ones (t-14189). The cases are `tests/fixtures/bare-model-prices.json`, which
+    /// `scripts/test-update-prices.sh` puts to the script's own copy of this rule.
     pub fn price(&self, model: &str) -> Option<Price> {
         self.price_for(model, None)
     }
@@ -216,10 +228,19 @@ impl Catalog {
                 continue;
             };
             if candidate == model {
-                by_provider.insert(provider, *self.overrides.get(key).unwrap_or(price));
+                let old = self.gone.contains(key)
+                    && !self.overrides.contains_key(key)
+                    && !FIRST_PARTY.contains(&provider);
+                by_provider.insert(provider, (*self.overrides.get(key).unwrap_or(price), old));
             }
         }
-        let found: Vec<(&str, Price)> = by_provider.into_iter().collect();
+        if by_provider.values().any(|(_, old)| !old) {
+            by_provider.retain(|_, (_, old)| !*old);
+        }
+        let found: Vec<(&str, Price)> = by_provider
+            .into_iter()
+            .map(|(provider, (price, _))| (provider, price))
+            .collect();
         if let [(_, p)] = found.as_slice() {
             return Some(*p);
         }
@@ -721,6 +742,53 @@ mod tests {
             (2_500_000, 10_000_000, 250_000)
         );
         assert!(c.load_overrides("not json").is_err());
+    }
+
+    /// t-14189: the same table is put to `scripts/update-prices.sh` by `scripts/test-update-prices.sh`.
+    #[test]
+    fn a_bare_model_id_takes_the_price_the_shared_table_says() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/bare-model-prices.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let c = Catalog::from_models_dev(&case["list"].to_string()).unwrap();
+            assert_eq!(
+                c.price("m").map(|p| p.input),
+                case["input"].as_u64().map(|usd| usd * 1_000_000),
+                "{}",
+                case["says"]
+            );
+            // Under its provider's name every model keeps its price, gone or not.
+            for (provider, p) in case["list"].as_object().unwrap() {
+                assert_eq!(
+                    c.price(&format!("{provider}/m")).map(|p| p.input),
+                    p["models"]["m"]["cost"]["input"]
+                        .as_u64()
+                        .map(|usd| usd * 1_000_000),
+                    "{}: {provider}",
+                    case["says"]
+                );
+            }
+        }
+    }
+
+    /// A price the owner set themselves counts for the bare id also where the catalog dropped the model.
+    #[test]
+    fn an_owners_price_for_a_gone_model_is_no_old_price() {
+        let mut c = Catalog::from_models_dev(
+            r#"{"old":{"models":{"m":{"cost":{"input":7,"output":7},"gone":true}}},"shop":{"models":{"m":{"cost":{"input":3,"output":3}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.price("m").unwrap().input, 3_000_000);
+        c.set_override(
+            "old/m",
+            Price {
+                input: 3_000_000,
+                output: 9_000_000,
+                ..Price::default()
+            },
+        );
+        assert!(c.price("m").is_none(), "two present prices that disagree");
+        assert_eq!(c.price("old/m").unwrap().output, 9_000_000);
     }
 
     #[test]
