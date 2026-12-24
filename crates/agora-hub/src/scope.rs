@@ -597,6 +597,14 @@ impl Scope {
             .filter(|p| self.projects.contains(*p))
     }
 
+    /// ADR-0100 Amendment C: the project an ended agent belongs to now, by the id of the terminal it had (`t-<agent id>`), so that who may
+    /// watch it live may read what its machine still keeps of it. Read at each subscription from the agents this window holds, never
+    /// remembered from the end; only for a subscription, never for keys or a size. A terminal sign-in's id names no agent.
+    fn agent_of_closed_terminal(&self, node: &str, terminal: &str) -> Option<&String> {
+        self.agents
+            .get(&qualified(node, terminal.strip_prefix("t-")?))
+    }
+
     fn granted(&self, project: Option<&String>) -> bool {
         project.is_some_and(|p| self.projects.contains(p))
     }
@@ -1287,7 +1295,11 @@ impl Scope {
             C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
-            C::TerminalSubscribe(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
+            C::TerminalSubscribe(c) => self.granted(
+                self.terminals
+                    .get(&q(&c.terminal_id))
+                    .or_else(|| self.agent_of_closed_terminal(node, &c.terminal_id)),
+            ),
             C::FilesList(c) => self.granted(self.worktrees.get(&q(&c.worktree_id))),
             C::FilesRead(c) => self.granted(self.worktrees.get(&q(&c.worktree_id))),
             C::FilesWrite(c) => self.granted(self.worktrees.get(&q(&c.worktree_id))),
@@ -1384,6 +1396,89 @@ mod tests {
         let shown = super::redact_startup(&ev("/home/eda/bin/agora"), false).unwrap();
         assert!(matches!(shown.body, Some(Body::NodeOnline(n)) if n.binary == "agora"));
         assert!(super::redact_startup(&ev(""), false).is_none());
+    }
+
+    /// ADR-0100 Amendment C: a member may ask for an ended agent's last screen exactly while they may see the agent, on a window that was
+    /// open at the end and on one opened after it; never type into it or change its size, and never reach a terminal sign-in.
+    #[test]
+    fn an_ended_agents_screen_is_for_who_may_see_the_agent_now() {
+        let start = |agent: &str, project: &str| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: agent.into(),
+                project_id: project.into(),
+                node_id: "n1".into(),
+                ..Default::default()
+            })
+        };
+        let opened = |agent: &str| {
+            Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: format!("t-{agent}"),
+                agent_id: agent.into(),
+                ..Default::default()
+            })
+        };
+        let closed = |agent: &str| {
+            Body::TerminalClosed(v1::TerminalClosed {
+                terminal_id: format!("t-{agent}"),
+            })
+        };
+        let watch = |agent: &str| {
+            C::TerminalSubscribe(v1::TerminalSubscribe {
+                terminal_id: format!("t-{agent}"),
+                ..Default::default()
+            })
+        };
+        let keys = |agent: &str| {
+            C::TerminalInput(v1::TerminalInput {
+                terminal_id: format!("t-{agent}"),
+                ..Default::default()
+            })
+        };
+        let size = |agent: &str| {
+            C::TerminalResize(v1::TerminalResize {
+                terminal_id: format!("t-{agent}"),
+                ..Default::default()
+            })
+        };
+        let mut view = View::default();
+        let mut open = Scope::from_view(["n1/p".to_string()].into(), &view);
+        for body in [
+            start("mine", "p"),
+            opened("mine"),
+            start("other", "secret"),
+            opened("other"),
+            closed("mine"),
+            closed("other"),
+        ] {
+            let e = ev("n1", body);
+            view.apply(&e);
+            open.admit(&e);
+        }
+        let later = Scope::from_view(["n1/p".to_string()].into(), &view);
+        for scope in [&open, &later] {
+            assert!(scope.command_allowed("n1", &watch("mine")));
+            assert!(!scope.command_allowed("n1", &keys("mine")));
+            assert!(!scope.command_allowed("n1", &size("mine")));
+            for (node, agent) in [
+                ("n1", "other"),
+                ("n2", "mine"),
+                ("n1", "signin-mine"),
+                ("n1", "nobody"),
+                ("n1", ""),
+            ] {
+                assert!(
+                    !scope.command_allowed(node, &watch(agent)),
+                    "{node} {agent}"
+                );
+            }
+        }
+        // No longer in the project, the project no longer shared, or the agent in another project by now.
+        for projects in [Vec::new(), vec!["n1/else".to_string()]] {
+            let scope = Scope::from_view(projects.into_iter().collect(), &view);
+            assert!(!scope.command_allowed("n1", &watch("mine")));
+        }
+        open.admit(&ev("n1", start("mine", "secret")));
+        assert!(!open.command_allowed("n1", &watch("mine")));
     }
 
     #[test]
