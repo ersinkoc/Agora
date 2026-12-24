@@ -603,14 +603,17 @@ pub(super) fn subscribe(
     let link = ctx
         .terminals
         .get(&key(TerminalKey::Agent))
-        .or_else(|| ctx.terminals.get(&key(TerminalKey::SignIn)))
-        .ok_or_else(|| {
-            Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
-        })?;
+        .or_else(|| ctx.terminals.get(&key(TerminalKey::SignIn)));
     // ADR-0100: the window's count, capped by what the terminal keeps (and by the replay's byte cap). Copying and formatting a history
     // holds no lock but the terminal's own.
     let lines = usize::try_from(sub.history_lines).unwrap_or(usize::MAX);
-    let (history, snap, subscription) = link.watch().subscribe_with_history(lines);
+    // ADR-0100 Amendment C: of an ended agent, what its terminal held at the end, while the node keeps it.
+    let (history, snap, subscription) = link
+        .map(|l| l.watch().subscribe_with_history(lines))
+        .or_else(|| ctx.terminals.subscribe_ended(id.as_str(), lines))
+        .ok_or_else(|| {
+            Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
+        })?;
     Ok(Subscribed {
         history,
         snap,

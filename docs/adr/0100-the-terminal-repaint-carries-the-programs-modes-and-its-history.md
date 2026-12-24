@@ -1,7 +1,7 @@
 # 0100. The terminal repaint carries the program's modes and its history
 Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606); Amendment B
 Accepted 2026-12-19, option (c) (a window that missed output while away takes the node's history again, t-8862); Amendment C
-Proposed 2026-12-23 (an ended agent's last output stays readable for a while, F519130)
+Accepted 2026-12-24 (an ended agent's last output stays readable for a while, F519130; the maintainer, in agent-305's window)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -449,7 +449,7 @@ action in en and tr; `docs/ux/terminal-fidelity.md` and decision 2's "What windo
 2. In (c), should a pane whose history is longer than the node's rebuild by itself after a long outage (for example more than a
    minute away), rather than only offer it? Proposed: no; a person's older lines are only replaced on their click.
 
-## Amendment C (Proposed 2026-12-23, F519130): an ended agent's last output stays readable for a while
+## Amendment C (Accepted 2026-12-24, F519130): an ended agent's last output stays readable for a while
 
 **Context.** A person's terminal agent ends (`exit`, a crash, a stop). A window open at that moment still shows its output; after a
 reload, or on the phone, it is gone, although the machine runs on. The node drops it: the supervisor lets go of the terminal in the
@@ -481,7 +481,15 @@ only); chat agents, whose conversation is kept already (ADR-0089).
 decision). (b) Keep the emulator: simplest, but up to 10 MB an agent. (c) Keep it on disk: survives a restart, but puts terminal output,
 secrets included, into files, which `privacy.md` turns off by default.
 
-**Question for the maintainer.** Keep it as proposed (recommended), with other limits, or not at all? Nothing is built before the answer.
+**Decided.** Accepted as recommended, 2026-12-24 (the maintainer, in agent-305's window).
+
+**Settled in the build** (t-15224, with agent-305):
+
+- While a restart may still follow, the copy is held but not shown; a Stop pressed in that wait shows it.
+- A stopped agent's screen is copied after its process is gone, so its last output is in it.
+- A window that asks for fewer lines than are kept gets the newest of them; one that asks for none gets the screen only.
+- The 8 MiB count what is held: the history frames and the screens, not the emulator, which goes once the copy is made.
+- The 24 hours are counted by the steady and by the wall clock, whichever is first there (a machine that sleeps).
 
 ## Status of the build (2026-12-13, t-6792)
 

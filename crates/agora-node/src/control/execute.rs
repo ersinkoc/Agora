@@ -1784,7 +1784,8 @@ pub(super) const FORGET_WAIT: Duration = Duration::from_secs(10);
 /// process outliving an earlier node, a resume under way, or running as far as the ledger knows) is refused with `agent.running` and
 /// nothing is touched. Otherwise its ring and unsaved marks go, it is no longer listed or offered for Resume, and the transcript writer
 /// removes `<id>.jsonl` and `<id>.earlier.jsonl` after any batch it took. An agent this node does not know is fine (a forget is idempotent).
-/// The agent tool's own session files, the terminal's scrollback and the worktree stay (ADR-0053).
+/// The agent tool's own session files and the worktree stay (ADR-0053); the ended terminal's last screen, kept in memory, goes (ADR-0100
+/// Amendment C).
 pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::CommandOk, Error> {
     if !crate::transcript::plain_id(agent_id) {
         return Err(invalid("agent_id"));
@@ -1824,6 +1825,8 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
         // naming the agent until then. Its end was said by now: the ledger learns it as it is recorded for the hub, and until then the
         // check above refuses.
         sup.unrestore(&id);
+        // ADR-0100 Amendment C: nobody can reach the ended run's last screen any more.
+        ctx.terminals.forget_ended(agent_id);
     };
     // t-6322 (ADR-0167 Amendment B): a forgotten agent is never resumed for mail: what was kept for it goes.
     if let Some(mesh) = &ctx.mesh {

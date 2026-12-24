@@ -22,6 +22,9 @@ use agora_vt::{
 
 use crate::history::HistoryCapture;
 
+mod ended;
+pub use ended::{EndedOutput, ENDED_KEEP, ENDED_MAX, ENDED_MAX_BYTES};
+
 /// Settings for a terminal actor.
 #[derive(Debug, Clone, Copy)]
 pub struct TerminalOptions {
@@ -1474,6 +1477,8 @@ impl TerminalLink {
 #[derive(Default)]
 pub struct Terminals {
     listed: Mutex<std::collections::HashMap<TerminalKey, (u64, TerminalLink)>>,
+    /// ADR-0100 Amendment C: what ended agents left on their screens. Never looked at for input or a size.
+    ended: ended::EndedTerminals,
 }
 
 impl Terminals {
@@ -1484,6 +1489,10 @@ impl Terminals {
     }
 
     fn insert(&self, key: TerminalKey, launch: u64, link: TerminalLink) {
+        // ADR-0100 Amendment C: an agent that runs again has a screen of its own; the ended run's goes.
+        if let TerminalKey::Agent(id) = &key {
+            self.ended.remove(id);
+        }
         self.map().insert(key, (launch, link));
     }
 

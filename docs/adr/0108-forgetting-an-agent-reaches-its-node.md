@@ -70,6 +70,7 @@ Option 1.
    - Otherwise the node deletes `<id>.jsonl` and `<id>.earlier.jsonl` and drops the agent from its ledger and its own list, so it is
      no longer offered for Resume (an interrupted agent the person forgot is not brought back, without its conversation, by
      `resume = auto` at the next node start or by a later Resume). The agent tool's own session files, the terminal's scrollback and the worktree stay, as ADR-0053 says.
+     *Amended by ADR-0100 Amendment C:* the ended terminal's last screen and history, kept in the node's memory, go too.
    - An agent the node does not know (already forgotten, removed by retention or `agora history purge`) is answered `ok`: a forget is
      idempotent.
 3. **One owner of the files.** The delete goes through the transcript writer thread (#1103 made it the only one that touches those

@@ -49,6 +49,8 @@ Both need new protocol messages, so both need an ADR (AGENTS.md: schema changes)
   `agent.forget.local`, keeping it owed while the node is offline. That node removes the agent's saved conversation
   (`<id>.jsonl`, `<id>.earlier.jsonl`) and its Resume offer, and refuses while the agent runs there. The scrollback, the adapter's
   session files and the worktree still stay.
+  *Amended by ADR-0100 Amendment C:* an ended terminal's last screen and history, which the node now keeps in memory for a while, go
+  with the forget.
 - **Clients:** the window's "Remove from the list" offers "Remove for everyone" when the capability is present; the TUI gets the same key.
 
 ## Consequences

@@ -872,6 +872,12 @@ impl Supervisor {
         for id in ids {
             self.tick_agent(&id, now, &mut events);
         }
+        // ADR-0100 Amendment C: an ended agent's last screen is shown once no restart may follow.
+        self.terminals.settle_ended(|id| {
+            self.agents
+                .get(&AgentId::new(id))
+                .is_some_and(|e| e.restart_at.is_some())
+        });
         self.poll_adapters(now, &mut events, false);
         self.drop_old_looks();
         self.keep_terminal_modes(now);
@@ -1124,7 +1130,12 @@ impl Supervisor {
             if !unspoken || entry.native_since.is_some() {
                 entry.unspoken = None;
             }
-            let started = entry.terminal.take().and_then(|t| t.started());
+            let ended = entry.terminal.take();
+            if let Some(t) = &ended {
+                // ADR-0100 Amendment C: shown once no restart is planned ([`Self::tick`]).
+                self.terminals.hold_ended(id.as_str(), t, false).keep_soon();
+            }
+            let started = ended.and_then(|t| t.started());
             self.ended_usage.push((id.clone(), started));
             // A resume that fails within moments, for a kind that can start its session from nothing: there was nothing to resume
             // (the tool writes no session until it is spoken to), so the next start is a fresh one under the same id.
@@ -1807,8 +1818,12 @@ impl Supervisor {
             .terminal
             .as_ref()
             .and_then(|t| scope_to_end(id, t.pid(), self.kinds.get(&entry.agent.kind)));
+        let terminals = &self.terminals;
         let ending = entry.terminal.take().map_or_else(Ending::none, |t| {
-            Ending::terminal(OpenEnding::take(&endings, &ending_agents, id), t, scope)
+            // ADR-0100 Amendment C: copied by the ending once the process is gone, so its last output is in it.
+            let output = terminals.hold_ended(id.as_str(), &t, true);
+            let open = OpenEnding::take(&endings, &ending_agents, id);
+            Ending::terminal(open, t, scope, output)
         });
         self.ended_usage.push((id.clone(), started));
         set_state(entry, AgentState::Done, Origin::Node, &mut events);
@@ -2260,9 +2275,11 @@ enum EndingWhat {
         scope: Option<(AgentId, agora_platform::AgentScope)>,
     },
     /// t-11702: with the agent's own scope on Linux (found before the kill), whose leftovers end after [`SCOPE_GRACE`].
+    /// ADR-0100 Amendment C: with its screen, copied after the kill.
     Terminal(
         TerminalHandle,
         Option<(AgentId, agora_platform::AgentScope)>,
+        crate::terminal::EndedOutput,
     ),
 }
 
@@ -2386,9 +2403,10 @@ impl Ending {
         open: OpenEnding,
         t: TerminalHandle,
         scope: Option<(AgentId, agora_platform::AgentScope)>,
+        output: crate::terminal::EndedOutput,
     ) -> Self {
         Self {
-            what: EndingWhat::Terminal(t, scope),
+            what: EndingWhat::Terminal(t, scope, output),
             _open: Some(open),
         }
     }
@@ -2424,8 +2442,9 @@ impl Drop for Ending {
                 // t-11732: what left the adapter's process group is still in its own scope, as for a terminal agent.
                 end_scope_later(scope);
             }
-            EndingWhat::Terminal(t, scope) => {
+            EndingWhat::Terminal(t, scope, output) => {
                 drop(t);
+                output.keep();
                 // t-11702: helpers that left the agent's process group (setsid, a double fork) are still in its own scope: after a
                 // grace, they end with it. Only the count is written, never a program's name or arguments. The grace runs on a thread
                 // of its own, so it never holds up the stop's caller (the stop command's own thread, after the supervisor's lock is let

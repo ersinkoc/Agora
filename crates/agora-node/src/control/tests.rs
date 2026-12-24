@@ -1503,6 +1503,177 @@ mod idempotency_tests {
         assert!(path.exists());
     }
 
+    /// ADR-0100 Amendment C: a crashing agent with a restart planned, its folder and the id it was started under. It prints a line that
+    /// its own command does not contain, so finding that line anywhere means its output was written there.
+    fn ended_rig(tag: &str, script: &str) -> Option<(Forgetting, AgentId)> {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return None;
+        }
+        let dir = forget_dir(tag);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let manifest = format!(
+            "kind = \"ends\"\ndisplay_name = \"E\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", '''{script}''']\n"
+        );
+        let mut sup = bare_supervisor();
+        sup.register(agora_adapters::Manifest::parse(&manifest).unwrap());
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(tag, sup, projects, ledger, dir);
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "ends".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        Some((n, AgentId::new(&s.agent_id)))
+    }
+
+    fn watch_of(id: &AgentId, history_lines: u32) -> v1::TerminalSubscribe {
+        v1::TerminalSubscribe {
+            terminal_id: terminal_id_of(id),
+            history_lines,
+            ..Default::default()
+        }
+    }
+
+    fn shows(s: &Subscribed, text: &str) -> bool {
+        s.history
+            .iter()
+            .chain([&s.snap.to_ansi()])
+            .any(|b| String::from_utf8_lossy(b).contains(text))
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// ADR-0100 Amendment C: an agent a person stops leaves its history and last screen to a window opened afterwards, with the exit.
+    /// Keys and sizes are refused as before, nothing of it is in any file of the node, and it goes when the agent is removed.
+    #[test]
+    fn a_stopped_agents_last_screen_is_shown_until_it_is_removed_and_never_written() {
+        let script =
+            "i=1; while [ $i -le 60 ]; do echo said-$((i+7000)); i=$((i+1)); done; exec cat";
+        let Some((n, id)) = ended_rig("ended-stop", script) else {
+            return;
+        };
+        until("the output", || {
+            subscribe(&n.ctx, &watch_of(&id, 0), 3).is_ok_and(|s| shows(&s, "said-7060"))
+        });
+        execute(
+            &n.ctx,
+            &Cmd::AgentStop(v1::AgentStop {
+                agent_id: id.as_str().into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let s = subscribe(&n.ctx, &watch_of(&id, 2000), 3).unwrap();
+        assert!(!s.history.is_empty() && shows(&s, "said-7001") && shows(&s, "said-7060"));
+        until("the exit", || {
+            matches!(
+                s.sub.recv_timeout(Duration::ZERO),
+                Ok(Output::Exited(_)) | Err(RecvTimeoutError::Disconnected)
+            )
+        });
+        let screen = subscribe(&n.ctx, &watch_of(&id, 0), 3).unwrap();
+        assert!(screen.history.is_empty() && !shows(&screen, "said-7001"));
+        for cmd in [
+            Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: terminal_id_of(&id),
+                data: b"x".to_vec(),
+            }),
+            Cmd::TerminalResize(v1::TerminalResize {
+                terminal_id: terminal_id_of(&id),
+                cols: 90,
+                rows: 30,
+            }),
+        ] {
+            assert_eq!(
+                execute(&n.ctx, &cmd).unwrap_err().code,
+                ErrorCode::AgentNotFound
+            );
+        }
+        // Every file under the node's folders, read whole; a file that does hold a line is found.
+        let holding = || {
+            let (mut dirs, mut found) = (vec![n.dir.clone()], Vec::new());
+            while let Some(d) = dirs.pop() {
+                for e in std::fs::read_dir(d).unwrap().flatten() {
+                    if e.file_type().unwrap().is_dir() {
+                        dirs.push(e.path());
+                    } else if std::fs::read(e.path())
+                        .is_ok_and(|b| b.windows(8).any(|w| w == b"said-706"))
+                    {
+                        found.push(e.path());
+                    }
+                }
+            }
+            found
+        };
+        assert_eq!(holding(), Vec::<PathBuf>::new());
+        let planted = n.dir.join("data").join("planted.log");
+        std::fs::write(&planted, s.snap.to_ansi()).unwrap();
+        assert_eq!(holding(), [planted]);
+        n.forget(id.as_str()).unwrap();
+        assert_eq!(
+            subscribe(&n.ctx, &watch_of(&id, 0), 3)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::AgentNotFound)
+        );
+    }
+
+    /// ADR-0100 Amendment C: while a crashed agent waits for its restart a window is told what it was always told; a Stop pressed in
+    /// that wait shows what the crash left.
+    #[test]
+    fn a_crashed_agents_last_screen_is_shown_once_its_restart_is_called_off() {
+        let Some((n, id)) = ended_rig("ended-crash", "echo broke-$((40+2)); exit 3") else {
+            return;
+        };
+        until("the crash", || {
+            n.ctx
+                .sup()
+                .tick(Instant::now())
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { .. }))
+        });
+        assert_eq!(
+            subscribe(&n.ctx, &watch_of(&id, 0), 3)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::AgentNotFound)
+        );
+        execute(
+            &n.ctx,
+            &Cmd::AgentStop(v1::AgentStop {
+                agent_id: id.as_str().into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        n.ctx.sup().tick(Instant::now());
+        let s = subscribe(&n.ctx, &watch_of(&id, 0), 3).unwrap();
+        assert!(shows(&s, "broke-42"));
+        assert_eq!(s.snap.exit.and_then(|e| e.code), Some(3));
+    }
+
     /// F1500: a subscriber that fell behind a process that crashed is resynced from that process's terminal, never repainted with the
     /// screen of the process the restart started since (it gets the unknown exit: the crashed terminal is gone).
     ///
@@ -2160,8 +2331,8 @@ mod listed_terminal_tests {
     use super::*;
 
     /// t-5867: a person's keys and size reach a terminal while the supervisor's lock is held (an agent's start or stop holds it for
-    /// 80–160 ms), and so does a new window's subscription (t-5903); once the agent is stopped they are refused as before:
-    /// `agent.not_found`.
+    /// 80–160 ms), and so does a new window's subscription (t-5903). Once the agent is stopped, keys and sizes are refused as before
+    /// (`agent.not_found`), and a subscription gets its last screen (ADR-0100 Amendment C).
     #[test]
     fn input_size_and_a_subscription_reach_a_terminal_while_the_supervisor_is_busy() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
@@ -2302,18 +2473,41 @@ mod listed_terminal_tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(refused.code, "agent.not_found");
-        let unwatched = c
-            .call_on(
-                7,
-                Cmd::TerminalSubscribe(v1::TerminalSubscribe {
-                    terminal_id: tid,
-                    format: "terminal.raw".into(),
-                    history_lines: 0,
-                }),
-            )
+        let refused = c
+            .call(Cmd::TerminalResize(v1::TerminalResize {
+                terminal_id: tid.clone(),
+                cols: 80,
+                rows: 24,
+            }))
             .unwrap()
             .unwrap_err();
-        assert_eq!(unwatched.code, "agent.not_found");
+        assert_eq!(refused.code, "agent.not_found");
+        c.call_on(
+            7,
+            Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+                terminal_id: tid,
+                format: "terminal.raw".into(),
+                history_lines: 0,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        let mut kinds = Vec::new();
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end && !kinds.contains(&KIND_TERM_EXIT) {
+            if let Some(f) = c.read_frame(Some(Duration::from_millis(100))).unwrap() {
+                if f.stream_id == 7 {
+                    if f.kind == KIND_TERM_SNAPSHOT {
+                        assert!(String::from_utf8_lossy(&f.payload).contains("listed-42"));
+                    }
+                    kinds.push(f.kind);
+                }
+            }
+        }
+        assert_eq!(
+            kinds,
+            [KIND_TERM_SNAPSHOT, KIND_TERM_RESIZE, KIND_TERM_EXIT]
+        );
         drop(c);
         drop(server);
         std::fs::remove_dir_all(dir).unwrap();

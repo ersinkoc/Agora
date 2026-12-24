@@ -1,0 +1,1 @@
+- After a terminal agent ends, its last screen and recent output can still be read when you reload the window or open it on another device: for up to 24 hours, for the 16 agents that ended last, and until Agora restarts on that machine. They stay in that machine's memory and are never written to disk.
