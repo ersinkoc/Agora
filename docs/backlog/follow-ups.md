@@ -678,12 +678,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **Show why a Windows start or restart test timed out** (t-14570). On WHITE the four `front_door` cases for supervisor restart,
-  a restart waiting when the service stops or is killed, and taking back permissions can fail under load. The first three can
-  lose the exit code and both output streams from `taskkill /F`. A separate call on a disposable process took over 40 seconds
-  or returned “Call cancelled”. The permissions test timed out waiting for the next start even without the CLI patch.
-  Include the exit code, output and elapsed time on failure, and report which condition the fixed wait did not see.
-
 - **Two Unix-only test files have Windows cases left** (read 2026-12-24). `agora-node/tests/host_updated.rs` (a tool that updated
   itself starts in host mode): the stand-in is a `sh` script whose probe answer waits 0.7 s or 8 s per build, and
   `agora-fake-agent` can only answer at once or hang 30 s, so a Windows form needs a per-build delay in the fake host first.

@@ -157,10 +157,15 @@ fn wait_for_link(home: &Path, url: &str) {
     }
 }
 
+#[track_caller]
 fn wait_for(what: &str, limit: Duration, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + limit;
+    let start = Instant::now();
     while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < limit,
+            "timed out waiting for {what} after {elapsed:?} (limit {limit:?})"
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -1193,6 +1198,7 @@ fn alive(pid: u32) -> bool {
 }
 
 /// Kills `pid` outright, so it runs no code of its own on the way out: `SIGKILL` on Unix, `TerminateProcess` on Windows.
+#[track_caller]
 fn kill_outright(pid: u32) {
     if cfg!(unix) {
         assert!(Command::new("kill")
@@ -1202,13 +1208,19 @@ fn kill_outright(pid: u32) {
             .success());
     } else {
         // Not `terminate_process`: that asks a process with a stop event to stop (M2.6). `taskkill /F` is `TerminateProcess`.
-        assert!(Command::new("taskkill")
+        let start = Instant::now();
+        let out = Command::new("taskkill")
             .args(["/F", "/PID", &pid.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+            .output()
+            .unwrap_or_else(|e| panic!("taskkill /F /PID {pid} after {:?}: {e}", start.elapsed()));
+        assert!(
+            out.status.success(),
+            "taskkill /F /PID {pid} failed after {:?} ({})\nstdout: {}\nstderr: {}",
+            start.elapsed(),
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
     }
 }
 
