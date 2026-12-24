@@ -439,7 +439,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
 
     {m.online ? !focused && <>
       {agents.length > 0 && <details className="grid gap-1">
-        <summary className="cursor-pointer text-xs font-medium text-muted">{t('machine-on-card-agents', { count: agents.length })}</summary>
+        <summary className="cursor-pointer text-xs font-medium text-muted pointer-coarse:min-h-11 pointer-coarse:content-center">{t('machine-on-card-agents', { count: agents.length })}</summary>
         <MachineAgents agents={agents} />
       </details>}
       {grants}

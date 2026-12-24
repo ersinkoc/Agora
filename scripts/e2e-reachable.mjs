@@ -119,6 +119,11 @@ try {
           ok = await page.locator(e.expect).first().waitFor({ state: 'visible', timeout: e.wait ?? 6000 }).then(() => true, () => false);
           if (!ok) why = `"${e.expect}" is not shown`;
         }
+        if (ok && e.minHeight) {
+          const height = await page.locator(e.expect).first().evaluate(el => el.getBoundingClientRect().height);
+          ok = height >= e.minHeight;
+          if (!ok) why = `"${e.expect}" is ${height}px high, expected at least ${e.minHeight}px`;
+        }
         if (ok && e.menuHas) {
           const [button, names] = e.menuHas;
           await page.locator(button).locator('visible=true').first().click();

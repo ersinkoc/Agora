@@ -1,0 +1,1 @@
+- On touch screens, task titles, the repository link and the machine’s agent list toggle are easier to tap.

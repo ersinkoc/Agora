@@ -261,7 +261,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
         {/* t-11729: a report the person may decide on has its box beside the title; the card still opens, moves and drags as any card. */}
         {choose && <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
           onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />}
-        <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+        <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere pointer-coarse:min-h-11"
           dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
             onSelect();
             if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();

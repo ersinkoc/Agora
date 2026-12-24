@@ -10,12 +10,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
 
-- **Three phone targets have less than 24 px of hit height** (t-14677, Turkish, Chromium, 390 × 844, 2026-12-24).
-  The one-line task title in `BoardView` (246 × 20) and repository link in `ProjectGitHub` (334 × 20) each accept 20 CSS px.
-  The 60-agent disclosure in `NetworkView` (324 × 16) accepted 17 integer sample points at a fractional top edge.
-  Across their widths, `elementFromPoint` found no extension to 24 px. Two pixels above and below each centre line's
-  ends hit surrounding non-button content. Check extra padding and neighbouring targets in both themes before resizing.
-
 - **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
   times out of three alone; a whole run on another Windows machine was green. `agora-node/tests/skip_approval.rs`
   (`an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick`) gives the slow agent 10 s to start; the whole test takes 7 to 8 s there

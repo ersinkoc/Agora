@@ -281,7 +281,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   return <div ref={panel} tabIndex={-1} className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div className="grid min-w-0 gap-1">
-        {repository && <a className="break-all font-semibold text-accent" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}
+        {repository && <a className="break-all font-semibold text-accent pointer-coarse:min-h-11 pointer-coarse:content-center" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}
         {time && <p className="m-0 text-xs text-muted">{t('github-checked-at', { time: new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }).format(time) })}</p>}
         {result.readOnly && <p className="m-0 text-xs text-muted" data-github-read-only="">{t('github-read-only', { machine: bindingMachine })}</p>}
         {status && <p className="m-0 text-xs text-muted" role="status">{t(status, { machine: bindingMachine })}</p>}
