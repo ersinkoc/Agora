@@ -116,7 +116,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
           className="kit-dialog fixed left-1/2 top-1/2 z-50 w-[min(30rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto"
           data-restart-machine>
-          <div className="grid gap-3">
+          <div className="grid min-w-0 gap-3 wrap-anywhere">
             <div className="flex items-start gap-3">
               <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="history" /></span>
               <div className="grid min-w-0 gap-1">

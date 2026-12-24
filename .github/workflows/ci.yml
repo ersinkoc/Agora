@@ -445,6 +445,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-phone-doing-narrow.mjs
         timeout-minutes: 10
+      - name: Machine names and controls stay inside their dialogs at phone widths (t-14152)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node scripts/e2e-machine-dialogs.mjs
+        timeout-minutes: 10
       - name: The owner moves and adds cards on a machine's own board from the window (ADR-0163, t-6186)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-machine-board-edit.mjs

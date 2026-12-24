@@ -60,7 +60,7 @@ export function RenameMachine({ m, onRename, onClose }: {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content aria-describedby="rename-machine-explain"
           className="kit-dialog fixed left-1/2 top-1/2 z-50 w-[min(28rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto">
-          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (!tooLong) void send(name); }}>
+          <form className="grid min-w-0 gap-3 wrap-anywhere" onSubmit={(e) => { e.preventDefault(); if (!tooLong) void send(name); }}>
             <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">{t('rename-machine-title', { name: isolated(m.name) })}</Dialog.Title>
             <p id="rename-machine-explain" className="muted m-0">{t('rename-machine-explain', { id: isolated(m.id) })}</p>
             <label className="grid gap-1">
@@ -71,7 +71,7 @@ export function RenameMachine({ m, onRename, onClose }: {
             {tooLong && <span role="alert" className="text-xs text-danger">{t('rename-machine-too-long', { max: MAX_MACHINE_NAME })}</span>}
             {failed && <span role="alert" className="text-xs text-danger">{t(renameMachineReasonKey(failed))}</span>}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {m.displayName && <Button type="button" variant="ghost" disabled={busy} onClick={() => void send('')}>{t('rename-machine-use-host', { machine: isolated(fallback) })}</Button>}
+              {m.displayName && <Button type="button" variant="ghost" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere pointer-coarse:min-h-11" disabled={busy} onClick={() => void send('')}>{t('rename-machine-use-host', { machine: isolated(fallback) })}</Button>}
               <span className="flex-1" />
               <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t('rename-machine-cancel')}</Button>
               <Button type="submit" disabled={busy || tooLong || name.trim() === (m.displayName ?? '')}>{t('rename-machine-save')}</Button>

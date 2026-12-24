@@ -467,7 +467,8 @@ share one; the shape (line, folder, avatar) says which is which.
 offered for new agents. An offline machine has **Forget…**, and the old ones have **Clean up…**: one dialog lists them, ticked,
 with when each was last seen and how many agents were running then, and one box also refuses them if they connect again (a new join
 code is needed then). The dialog is a destructive one (ADR-0102): a red icon chip, the machine as a row, the refuse choice as a
-bordered row with its box, then **Keep** (first, and focused) and **Forget ⟨name⟩** (or **Forget n**) in red. Your Agora forgets them
+bordered row with its box, then **Keep** (first, and focused) and **Forget ⟨name⟩** (or **Forget n**) in red. A long list of machines
+scrolls inside the dialog so the choices below it remain in reach. Your Agora forgets them
 for every window (`node.forget`, owner only); what they did stays in the history and the costs, and a machine that connects again comes
 back with the agents it still runs. A refusal is shown on the machine's row in red. `agora hub machines` does the same from the hub's
 machine.

@@ -1,0 +1,1 @@
+- The confirmation for forgetting machines keeps the names, refusal option and buttons in one column. Long lists scroll above the buttons.

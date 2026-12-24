@@ -1942,7 +1942,10 @@
   /* A dialog (an overlay: the raised surface and the one shadow, ADR-0102): an icon chip, a 16 px title, a muted line, the answers at the end. */
   .kit-overlay { @apply fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm; }
   .kit-dialog { @apply fixed left-1/2 top-1/2 z-50 grid -translate-x-1/2 -translate-y-1/2 items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line p-5 text-ink;
-    grid-template-columns: auto minmax(0, 1fr); width: min(28rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+    grid-template-columns: minmax(0, 1fr); width: min(28rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+  /* Only dialogs with a leading chip or explicit two-column rows need the extra track.
+     Otherwise the next child would sit beside the first, even on a phone (t-14152). */
+  .kit-dialog:where(:has(> .kit-chip, > .col-span-2)) { grid-template-columns: auto minmax(0, 1fr); }
   .kit-dialog > .kit-chip { grid-row: span 2; }
   /* t-11669 step 3 (components/kit/Popover.tsx, agent-272's spec): a small panel beside the control that opened it. */
   .kit-popover { @apply z-50 overflow-auto rounded-m text-ink; width: 19rem; max-width: calc(100vw - 2 * var(--space-3)); padding: var(--space-3);

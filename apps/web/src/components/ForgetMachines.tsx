@@ -67,7 +67,7 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose, retu
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
-          className="kit-dialog fixed left-1/2 top-1/2 z-50 w-[min(30rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto">
+          className="kit-dialog w-[min(30rem,calc(100vw-2rem))] grid-rows-[auto_minmax(5rem,1fr)_auto_auto] gap-3 wrap-anywhere">
           <div className="flex items-start gap-3">
             <span aria-hidden className="kit-chip kit-tone-danger"><Icon name="trash" /></span>
             <div className="grid min-w-0 gap-1">
@@ -75,13 +75,13 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose, retu
               <p id="forget-machines-explain" className="muted m-0">{t(one ? 'forget-machine-explain' : 'forget-machines-explain')}</p>
             </div>
           </div>
-          <ul className="m-0 grid list-none gap-2 p-0">
+          <ul className="m-0 grid max-h-[50dvh] list-none gap-2 overflow-y-auto overscroll-contain p-0">
             {machines.map((m) => (
               <li key={m.id}>
-                <Row className="forget-row">
+                <Row className="forget-row flex-wrap">
                   {cleanup && <input type="checkbox" checked={chosen.has(m.id)} onChange={() => toggle(m.id)} />}
                   <OsTile os={m.os} />
-                  <span className="grid min-w-0 flex-1">
+                  <span className="grid min-w-0 flex-[1_1_8rem]">
                     <MachineName m={m} />
                     <span className="text-xs text-muted">
                       <MachineFacts m={m} now={now} />
@@ -103,7 +103,7 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose, retu
           </label>
           <div className="flex flex-wrap justify-end gap-2">
             <Button data-keep disabled={busy} onClick={onClose}>{t('forget-machines-cancel')}</Button>
-            <Button variant="danger" disabled={busy || selectedIds.length === 0} onClick={forget}>
+            <Button variant="danger" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere pointer-coarse:min-h-11" disabled={busy || selectedIds.length === 0} onClick={forget}>
               {one ? t('forget-machine-confirm-one', { name: isolated(one.name) }) : t('forget-machines-confirm', { count: selectedIds.length })}
             </Button>
           </div>
