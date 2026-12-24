@@ -3,6 +3,7 @@ import { TaskRefText } from './TaskRef';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
+import { mayHaveHappened } from '../net/errorText';
 import { boardEditError, boardProblem, boardText, PRIORITIES, type BoardProblem, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
@@ -11,14 +12,14 @@ import { flowKey } from '../flows/flowSource';
 import { TaskFlowSection } from '../flows/FlowBoard';
 import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
-import type { BoardModel, BoardTaskModel } from '../net/view';
+import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { backlog } from './boardChores';
 import { columnOf, STAGE_TODO } from './boardColumns';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
-import { draftsCleared } from '../net/reloadDrafts';
+import { draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { StateAvatar } from './StateAvatar';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
@@ -102,6 +103,14 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
   </div>;
 }
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
+// Like a room left in Team chat, these words live only in this window. Lock and sign-out clear them.
+type TaskDraft = { original: Draft; value: Draft; uncertain: boolean };
+type NoteDraft = { key: string; era: number; text: string; uncertain: boolean };
+// A later refusal cannot rule out an earlier save whose answer never came.
+const uncertainSave = (error: unknown) => boardEditError(error) === 'board-task-answer-lost' || mayHaveHappened(error);
+const taskDraftKey = (board: BoardModel, task?: BoardTaskModel, stage?: number) =>
+  JSON.stringify(['task-editor', boardKey(board), task?.taskId, stage]);
+const sameFields = (a: Draft, b: Draft) => a.title === b.title && a.detail === b.detail && a.priority === b.priority && a.labels === b.labels;
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused, pausedArgs }: {
@@ -117,10 +126,18 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   paused?: string;
   pausedArgs?: Record<string, string>;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => ({
+  const key = taskDraftKey(board, task, stage);
+  const [initial] = useState<Draft>(() => ({
     title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
     labels: task?.fields?.labels?.join('\n') ?? '', dependsOn: [],
   }));
+  const [restored, restore] = useState(() => keptDraft(key) as TaskDraft | undefined);
+  const [draft, setDraft] = useState(restored?.value ?? initial);
+  const changed = !!restored && !sameFields(restored.original, initial);
+  const uncertain = useRef(restored?.uncertain ?? false);
+  const forget = useRef(false);
+  const latest = useRef(draft);
+  latest.current = draft;
   const [problem, setProblem] = useState<BoardProblem>('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -130,6 +147,16 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   useEffect(() => () => saving?.(false), [saving]);
   const era = useRef(draftsCleared());
   useEffect(() => {
+    keepDraft(key, undefined);
+    return () => {
+      const value = latest.current;
+      if (forget.current || era.current !== draftsCleared()) return;
+      if (!sameFields(value, initial) || value.dependsOn.length) {
+        keepDraft(key, { original: restored?.original ?? initial, value, uncertain: uncertain.current } satisfies TaskDraft);
+      }
+    };
+  }, [key, initial, restored]);
+  useEffect(() => {
     genRef.current++;
     busy.current = false;
     setPending(false);
@@ -138,7 +165,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   }, [board.projectId, task?.taskId]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current || paused) return;
+    if (busy.current || paused || changed) return;
     const { title, detail: body, priority, dependsOn } = draft;
     const labels = draft.labels.split('\n').map(label => label.trim()).filter(Boolean);
     if (!title.trim() || byteLength(title) > 512) { setProblem('board-task-title-limit'); return; }
@@ -148,6 +175,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
     }
     if (dependsOn.length > 32) { setProblem('board-task-dependencies-limit'); return; }
     const gen = genRef.current;
+    forget.current = true;
     busy.current = true;
     setPending(true);
     setProblem('');
@@ -168,7 +196,11 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       if (genRef.current !== gen) return;
       onDone();
     } catch (error) {
-      if (genRef.current === gen) setProblem(boardProblem(error));
+      if (genRef.current === gen) {
+        forget.current = false;
+        uncertain.current ||= uncertainSave(error);
+        setProblem(boardProblem(error));
+      }
       // F518905: left by Cancel while it was on its way: said on the board.
       else if (era.current === draftsCleared()) noteLateEdit({ projectId: board.projectId, title, created: !task?.taskId, problem: boardProblem(error) });
     } finally {
@@ -181,6 +213,10 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   const inputStyle = 'min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body';
   const labelStyle = 'grid min-w-0 gap-1 text-sm font-medium';
   return <form className="grid gap-3" onSubmit={event => void submit(event)}>
+    {restored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
+      <span role="status">{t(changed ? 'board-draft-changed' : uncertain.current ? 'board-draft-uncertain' : 'board-draft-unsaved')}</span>
+      <Button size="sm" disabled={pending} onClick={() => { uncertain.current = false; restore(undefined); setDraft(initial); setProblem(''); }}>{t('board-draft-undo')}</Button>
+    </div>}
     <fieldset disabled={pending} className="m-0 grid min-w-0 gap-3 border-0 p-0">
       <label className={labelStyle}>{t('board-task-field-title')}
         <input required autoComplete="off" dir="auto" maxLength={512} value={draft.title} className={inputStyle}
@@ -215,8 +251,8 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
     {paused && <p className="m-0 text-sm text-muted" role="status" data-board-editor-paused={paused}>{t(paused, pausedArgs)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
-      <Button onClick={onCancel}>{t('give-cancel')}</Button>
-      <Button type="submit" variant="primary" disabled={pending || !!paused}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
+      <Button onClick={() => { forget.current = true; onCancel(); }}>{t('give-cancel')}</Button>
+      <Button type="submit" variant="primary" disabled={pending || !!paused || changed}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
     </div>
   </form>;
 }
@@ -332,7 +368,15 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<BoardProblem>('');
   const [reason, setReason] = useState('');
+  const [noteRestored, setNoteRestored] = useState(false);
   const busy = useRef(false);
+  const note = useRef<NoteDraft | undefined>(undefined);
+  const forgetNote = () => { note.current = undefined; setNoteRestored(false); };
+  useEffect(() => () => {
+    const n = note.current;
+    if (n?.text && !busy.current && n.era === draftsCleared()) keepDraft(n.key, n);
+    note.current = undefined;
+  }, [board.projectId, board.writer?.id, task.taskId]);
   const genRef = useRef(0);
   const intentLeft = useRef(intent);
   const read = api.read;
@@ -373,12 +417,14 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
     try {
       await action();
       if (genRef.current !== gen) return;
+      forgetNote();
       setConfirm(undefined);
       if (dismiss) close();
       else setRetry(value => value + 1);
     } catch (error) {
       if (genRef.current !== gen) return;
       setProblem(boardProblem(error));
+      if (keep && note.current) note.current.uncertain ||= uncertainSave(error);
       if (!keep) setConfirm(undefined);
       setRetry(value => value + 1);
     } finally {
@@ -411,8 +457,14 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       setConfirm({ kind: 'take-back', revision, todo: wanted === 'take-back-todo' && !!edit && !!api.stage });
     }
     if ((wanted === 'mark-done' || wanted === 'send-to-review') && canFinish) {
-      setReason('');
-      setConfirm({ kind: 'finish', target: wanted === 'mark-done' ? 'done' : 'review', revision: task.status === 'claimed' && revision != null ? revision : 0, status: task.status });
+      const target = wanted === 'mark-done' ? 'done' : 'review';
+      const claim = task.status === 'claimed' && revision != null ? revision : 0;
+      const key = JSON.stringify(['task-note', boardKey(board), taskId, target, String(claim)]);
+      const saved = takeKeptDraft(key) as NoteDraft | undefined;
+      note.current = saved ?? { key, era: draftsCleared(), text: '', uncertain: false };
+      setReason(note.current.text);
+      setNoteRestored(!!saved);
+      setConfirm({ kind: 'finish', target, revision: claim, status: task.status });
     }
   }, [state, canTakeBack, canFinish, revision, edit, api.stage, task.status]);
   const canReassign = canTakeBack && give && ownerId &&
@@ -434,7 +486,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const taken = !paused && !!editing && !!leftAs;
   const byWhom = leftAs === 'claimed' && !!task.owner;
   const editorPaused = paused ?? (taken ? (leftAs === 'claimed' ? (byWhom ? 'board-task-taken-meanwhile-by' : 'board-task-taken-meanwhile') : 'board-task-closed-meanwhile') : undefined);
-  if (editing && (canEdit || editorPaused) && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit} paused={editorPaused}
+  if (editing && (canEdit || editorPaused) && edit) return <TaskEditor key={taskDraftKey(board, editing.task)} board={board} task={editing.task} detail={editing.detail} edit={edit} paused={editorPaused}
     {...(taken && byWhom ? { pausedArgs: { who: visible(task.owner) } } : {})}
     onDone={() => { setEditing(undefined); setRetry(value => value + 1); }} onCancel={() => setEditing(undefined)} />;
   const claimChanged = (confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString())
@@ -454,6 +506,8 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const former = useFormerLeader(board);
   return <fieldset disabled={!!paused} className="m-0 grid min-w-0 gap-4 border-0 p-0" data-board-details-paused={paused}>
     {paused && <p className="m-0 text-sm text-muted" role="status">{t(paused)}</p>}
+    {canEdit && detail && !!keptDraft(taskDraftKey(board, task)) &&
+      <p role="status" className="m-0 text-sm text-muted">{t('board-draft-edit')}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
@@ -476,17 +530,27 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
     {problem && confirm?.kind !== 'finish' && <p role="alert" className="m-0 text-sm text-danger">{boardText(problem)}</p>}
     {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
       <p className="m-0 text-sm">{claimChanged ? t('board-task-claim-changed') : confirmLine(confirm)}</p>
+      {confirm.kind === 'finish' && noteRestored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <span role="status">{t(note.current?.uncertain ? 'board-draft-uncertain' : 'board-draft-unsaved')}</span>
+        <Button size="sm" disabled={pending} onClick={() => {
+          if (note.current) { note.current.text = ''; note.current.uncertain = false; }
+          setReason(''); setNoteRestored(false);
+        }}>{t('board-draft-undo')}</Button>
+      </div>}
       {confirm.kind === 'finish' && !claimChanged && <label className="grid min-w-0 gap-1 text-sm font-medium">
         {t(confirm.target === 'done' ? 'board-task-finish-reason' : 'board-task-review-note')}
         <textarea rows={2} dir="auto" maxLength={512} value={reason} disabled={pending} aria-invalid={reasonTooLong}
           className="min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body"
-          onChange={event => setReason(event.target.value)} />
+          onChange={event => {
+            if (note.current) note.current.text = event.target.value;
+            setReason(event.target.value);
+          }} />
         {reasonTooLong && <span role="alert" className="text-caption text-danger">{t('board-task-finish-reason-limit')}</span>}
       </label>}
       {/* F518904: a finish that failed keeps its question open with the reason as typed; why it failed is said in it. */}
       {problem && confirm.kind === 'finish' && <p role="alert" className="m-0 text-sm text-danger">{boardText(problem)}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
+        <Button size="sm" disabled={pending} onClick={() => { forgetNote(); setConfirm(undefined); }}>{t('give-cancel')}</Button>
         {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}
           onClick={() => void run(() => edit(projectId, { archive: { taskId, archived: true } }), true)}>{t('board-task-archive')}</Button>}
         {confirm.kind === 'take-back' && canTakeBack && takeBack && !claimChanged && <Button size="sm" variant="danger" disabled={pending}
@@ -569,7 +633,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   let body: ReactNode;
   if (picked?.taskId) body = <TaskDetails listed={!!task && !gone} api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
-  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} {...(api.away ? { paused: 'link-offline' } : {})} onDone={onClose} onCancel={onClose} />;
+  else if (!task && api.edit) body = <TaskEditor key={taskDraftKey(board, undefined, todo ? STAGE_TODO : undefined)} board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} {...(api.away ? { paused: 'link-offline' } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />

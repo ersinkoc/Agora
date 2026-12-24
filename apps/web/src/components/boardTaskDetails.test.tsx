@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -550,6 +550,9 @@ it('resets TaskEditor busy state and ignores stale edit completion when projectI
   expect(onClose).not.toHaveBeenCalled();
 
   const form2 = document.body.querySelector<HTMLFormElement>('[data-board-task-dialog] form')!;
+  // Project B starts empty. Never submit the first project's title to the second one.
+  expect(form2.querySelector('input')!.value).toBe('');
+  act(() => inputValue(form2.querySelector('input')!, 'Task B'));
   await act(async () => { form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(edit).toHaveBeenCalledTimes(2);
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -642,4 +645,121 @@ it('returns from Details to the card control that opened the keyboard menu', asy
   const close = document.querySelector<HTMLButtonElement>('[data-board-task-dialog] [aria-label="Close"]')!;
   await act(async () => close.click());
   await vi.waitFor(() => expect(document.activeElement === title).toBe(true));
+});
+
+describe('unfinished task text stays in this window', () => {
+  afterEach(() => clearReloadDrafts());
+  const form = () => document.querySelector<HTMLFormElement>('[data-board-task-dialog] form')!;
+  const description = () => form().querySelector('textarea')!;
+  const leave = async () => {
+    await act(async () => { form().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(form()).toBeNull();
+  };
+
+  it('brings back an unfinished task, until Undo or an explicit Cancel', async () => {
+    const edit = vi.fn(async () => {});
+    render(board([]), { edit });
+    await click('Add task');
+    act(() => inputValue(description(), 'A note\nwith two lines'));
+    await leave();
+    await click('Add task');
+    expect(description().value).toBe('A note\nwith two lines');
+    await click('Undo');
+    expect(description().value).toBe('');
+    act(() => inputValue(description(), 'Cancel me'));
+    await click('Cancel');
+    await click('Add task');
+    expect(description().value).toBe('');
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('keeps unsaved text separate from a newer description and never writes it back automatically', async () => {
+    let text = 'Original';
+    const edit = vi.fn(async () => {});
+    render(board([task('t-1')]), { edit, read: async () => ({ detail: text }) });
+    await click('Details for Task t-1');
+    await click('Edit task');
+    act(() => inputValue(description(), 'Mine'));
+    await leave();
+    text = 'Newer';
+    await click('Details for Task t-1');
+    if (!form()) await click('Edit task');
+    expect(description().value).toBe('Mine');
+    expect(form().querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+    await click('Undo');
+    expect(description().value).toBe('Newer');
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('forgets a draft on Lock and never carries it into another project or column', async () => {
+    const draw = async (projectId: string, todo = false) => {
+      await act(async () => root.render(<BoardTaskDialog board={board([], { projectId })} todo={todo} api={{ edit: async () => {} }} onClose={() => {}} />));
+    };
+    await draw('a');
+    act(() => inputValue(description(), 'Only a'));
+    await draw('b');
+    expect(description().value).toBe('');
+    await draw('a', true);
+    expect(description().value).toBe('');
+    await draw('a');
+    expect(description().value).toBe('Only a');
+    clearReloadDrafts();
+    await draw('b');
+    await draw('a');
+    expect(description().value).toBe('');
+  });
+});
+
+it('keeps the unfinished review note with its task and action only', async () => {
+  const b = board([task('t-1')]);
+  const finish = vi.fn(async () => {});
+  const read = async () => ({ detail: 'Details' });
+  const open = async (intent: 'mark-done' | 'send-to-review') => {
+    await act(async () => root.render(<BoardTaskDialog board={b} task={b.tasks[0]} api={{ read, finish }}
+      intent={intent} onClose={() => root.render(null)} />));
+    return document.querySelector<HTMLTextAreaElement>('[data-board-task-dialog] textarea')!;
+  };
+  const note = await open('send-to-review');
+  act(() => inputValue(note, 'Please check the labels'));
+  await click('Close');
+  expect((await open('mark-done')).value).toBe('');
+  await click('Close');
+  expect((await open('send-to-review')).value).toBe('Please check the labels');
+  await click('Undo');
+  await click('Close');
+  expect((await open('send-to-review')).value).toBe('');
+  expect(finish).not.toHaveBeenCalled();
+});
+
+it.each([
+  { error: { code: 'node.timeout' }, uncertain: true },
+  { error: { code: 'node.offline', unanswered: true }, uncertain: true },
+  { error: { code: 'auth.forbidden' }, uncertain: false },
+])('remembers the outcome of $error.code when reopening a new task or review note', async ({ error, uncertain }) => {
+  const b = board([task('t-1')]);
+  const send = vi.fn(async () => { throw error; });
+  const api = { read: async () => ({ detail: 'Details' }), edit: send, finish: send };
+  for (const review of [false, true]) {
+    const open = async () => {
+      await act(async () => root.render(<BoardTaskDialog board={b} task={review ? b.tasks[0] : undefined}
+        api={api} intent={review ? 'send-to-review' : undefined} onClose={() => root.render(null)} />));
+      return document.querySelector<HTMLTextAreaElement>('[data-board-task-dialog] textarea')!;
+    };
+    const field = await open();
+    act(() => {
+      if (!review) inputValue(document.querySelector('form input')!, 'Release');
+      inputValue(field, 'Please check the labels');
+    });
+    await click(review ? 'Send to review' : 'Add task');
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(field.isConnected).toBe(false);
+    expect((await open()).value).toBe('Please check the labels');
+    const words = document.querySelector('[data-task-draft]')!.textContent;
+    expect(words).toContain(uncertain ? 'Check the board' : 'They haven’t been saved');
+    if (uncertain) expect(words).not.toContain('haven’t been saved');
+    expect(send).toHaveBeenCalledTimes(1);
+    await click('Cancel');
+    send.mockClear();
+  }
 });

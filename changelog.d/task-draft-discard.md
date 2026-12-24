@@ -1,0 +1,1 @@
+- Closing a task without saving used to lose your words. Reopen the same action in this window to continue a new task, an edit or a review note. Undo restores the original fields.

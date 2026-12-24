@@ -59,7 +59,11 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`), first drawing the row's red
   acts-without-asking bolt there, with its tooltip, so it never leaves sight (t-12193). Board: its head holds
   **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
-  t-4357). If the saved copy of a shared board cannot be read, the owner sees recovery actions above the columns.
+  t-4357). Escape, Close or clicking outside keeps an unfinished task in this window. Open the same Add task, Edit task,
+  Mark done or Send to review action to continue. Undo returns to the saved fields. If the task changed while the editor
+  was closed, copy your draft before undoing it. If a save got no answer, the draft reminds you to check the board
+  before sending again. Cancel, Lock, sign-out or reloading the window forgets the draft.
+  If the saved copy of a shared board cannot be read, the owner sees recovery actions above the columns.
   Other people who can see that board see a notice that the owner can recover it (ADR-0039 Amendments E and F).
   A Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
   being done ("12 tasks · 4 doing"); a project is named as Home names it (its first open agent's name for it), also in its title, the
