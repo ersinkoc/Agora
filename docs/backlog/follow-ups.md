@@ -130,8 +130,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   store and show; so could the changes of a board, which are the busiest stream measured.
 - **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
-- **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
-  within 30 s. Green 24 of 24 alone, eight at a time, and in three whole runs of its file side by side. Cause unknown.
 - **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
   agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
   refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by

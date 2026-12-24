@@ -534,6 +534,10 @@ fn a_dialog_on_screen_gets_nothing_typed() {
     env.wait("the ready box", || {
         env.screen(&id).ends_with("BOOT-FOOTER>")
     });
+    // The dialog takes the box away for good. A node that never read the box knows no state for this agent and tries nothing.
+    env.wait("the box read as idle", || {
+        env.state(&id) == agora_core::AgentState::Idle
+    });
     env.prompt(&id, "first");
     env.wait("the dialog", || env.screen(&id).contains("TRUSTTHISFOLDER"));
     env.send(&id, &["hello"]);
@@ -919,6 +923,10 @@ fn an_agent_a_person_started_is_never_told() {
     let id = env.launch_by_person("tell");
     env.first_prompt(&id);
     env.send(&id, &["hello"]);
+    env.wait("the refusal's line", || {
+        env.audit().contains("skipped reason=no_leader\n")
+    });
+    // Time in which a notice would be typed, or another line written.
     std::thread::sleep(Duration::from_secs(4));
     assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
     // The default leader-only wake policy records one refusal even for local projects.
@@ -984,6 +992,10 @@ fn the_rule_is_off_unless_the_policy_turns_it_on() {
     let env = Env::new("default", "# nothing about mesh.tell_idle\n");
     let id = env.ready_terminal("tell");
     env.send(&id, &["hello"]);
+    env.wait("the refusal's line", || {
+        env.audit().contains("skipped reason=no_leader\n")
+    });
+    // Time in which a notice would be typed, or another line written.
     std::thread::sleep(Duration::from_secs(4));
     assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
     // The default leader-only wake policy records one refusal even for local projects.
@@ -1006,6 +1018,10 @@ fn the_policy_off_stops_all_notices() {
     let env = Env::new("off", "mesh.tell_idle = false\n");
     let id = env.ready_terminal("tell");
     env.send(&id, &["hello"]);
+    env.wait("the refusal's line", || {
+        env.audit().contains("skipped reason=no_leader\n")
+    });
+    // Time in which a notice would be typed, or another line written.
     std::thread::sleep(Duration::from_secs(4));
     assert!(!env.screen(&id).contains("[Agora]"));
     // The default leader-only wake policy records one refusal even for local projects.
