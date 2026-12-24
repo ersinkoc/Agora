@@ -1242,20 +1242,35 @@ fn record(pid: u32) -> io::Result<Record> {
     })
 }
 
-/// Process group and start time (microseconds since the epoch) of a running process.
+/// Process group and start time (microseconds since the epoch) of a running process. `NotFound` when it has ended, whether or not its
+/// parent has collected it.
 pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
-    let r = record(pid)?;
-    if r.zombie {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "zombie"));
-    }
+    let r = running_record(pid)?;
+    let name = match name(pid) {
+        Ok(name) => name,
+        // It may have ended between the two calls, and `proc_name` leaves any error behind then: the record says it.
+        Err(e) => return Err(running_record(pid).err().unwrap_or(e)),
+    };
     Ok(crate::ProcessIdentity {
         pid,
         group: r.group,
         started: r.started,
         // The start time is wall-clock time to the microsecond: another boot cannot give a process the same one.
         boot: String::new(),
-        name: name(pid)?,
+        name,
     })
+}
+
+/// [`record`] of a process that runs. F518980: for one that ended and is not collected yet the system answers `ESRCH`, which Rust does
+/// not call `NotFound`, while a signal to its number still succeeds: a caller could not tell it from one it may not read.
+fn running_record(pid: u32) -> io::Result<Record> {
+    match record(pid) {
+        Ok(r) if r.zombie => Err(io::Error::new(io::ErrorKind::NotFound, "zombie")),
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => {
+            Err(io::Error::new(io::ErrorKind::NotFound, e))
+        }
+        other => other,
+    }
 }
 
 /// See [`crate::descends_from`]: the parent the system reports, `None` when the process is gone.
@@ -4575,6 +4590,50 @@ mod member_tests {
         assert!(!short.name.is_empty() && full.starts_with(&short.name));
         let gone = kernel_record(99_999_999).err().unwrap();
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// F518980: a process that ended and that its parent has not collected yet is gone, said as such: the system answers `ESRCH` for it,
+    /// which Rust does not call `NotFound`, while a signal to its number still "arrives". And one ended by two at once is no error.
+    #[test]
+    fn an_ended_process_nobody_collected_yet_is_not_found() {
+        use std::os::unix::process::CommandExt;
+        let start = || {
+            let child = std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let id = crate::process_identity(child.id()).unwrap();
+            (child, id)
+        };
+        let (mut child, id) = start();
+        child.kill().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while start_time(id.pid).is_some() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let said = crate::process_identity(id.pid).map_err(|e| (e.kind(), e.to_string()));
+        let there = crate::process_exists(id.pid);
+        let ended = crate::kill_process_if_same(&id).map_err(|e| e.to_string());
+        let mut races = Vec::new();
+        for _ in 0..200 {
+            let (mut child, id) = start();
+            let both = std::thread::scope(|s| {
+                [(); 2]
+                    .map(|()| s.spawn(|| crate::kill_process_if_same(&id)))
+                    .map(|t| t.join().unwrap())
+            });
+            races.extend(
+                both.into_iter()
+                    .filter_map(|r| r.err().map(|e| e.to_string())),
+            );
+            child.wait().unwrap();
+        }
+        child.wait().unwrap();
+        assert!(there, "the case: its number is still taken");
+        assert_eq!(said.unwrap_err().0, io::ErrorKind::NotFound);
+        assert_eq!(ended, Ok(false));
+        assert_eq!(races, Vec::<String>::new());
     }
 
     /// F517801: a child that a member started after the look is found by the next one, a look that finds nobody is the last, one in which

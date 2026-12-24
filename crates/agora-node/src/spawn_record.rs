@@ -547,6 +547,26 @@ mod tests {
         }
     }
 
+    /// F518980: a process that ended and that nobody has collected yet runs no more, so Stop of an agent that outlived the node clears
+    /// it instead of answering with an internal error.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_process_nobody_collected_yet_runs_no_more() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let was = agora_platform::process_identity(child.id()).unwrap();
+        child.kill().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while agora_platform::process_still_running(&was) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let said = runs_as(&was, &agora_platform::process_identity).map_err(|e| e.to_string());
+        child.wait().unwrap();
+        assert_eq!(said, Ok(None));
+    }
+
     fn started(ledger: &crate::ledger::Ledger, agent: &str) {
         ledger.observe(
             &v1::event::Body::AgentStarted(v1::AgentStarted {

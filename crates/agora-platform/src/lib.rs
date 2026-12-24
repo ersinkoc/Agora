@@ -5171,7 +5171,12 @@ pub fn kill_process_if_same(id: &ProcessIdentity) -> io::Result<bool> {
             unsafe { libc::kill(pid, libc::SIGKILL) }
         };
         if r != 0 {
-            return Err(io::Error::last_os_error());
+            let e = io::Error::last_os_error();
+            // It ended between the check and the signal: macOS refuses a group of which only ended members are left (`EPERM`).
+            if !process_still_running(id) {
+                return Ok(false);
+            }
+            return Err(e);
         }
         Ok(true)
     }
