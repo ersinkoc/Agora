@@ -90,7 +90,26 @@ The web window keeps these in the browser. Each can be exported to a file and im
 
 ## Example
 
-Add a theme for the terminal client and check it:
+Save the JSON example at the end of `agora manual themes` as `slate-teal.json` in a new folder.
+Open a terminal in that folder.
+
+On Windows, use PowerShell.
+
+```powershell
+$folder = if ($env:AGORA_HOME) {
+    $env:AGORA_HOME
+} elseif ($env:HOME) {
+    Join-Path $env:HOME '.agora'
+} else {
+    Join-Path $env:USERPROFILE '.agora'
+}
+$themes = Join-Path $folder 'themes'
+New-Item -ItemType Directory -Force -Path $themes | Out-Null
+Copy-Item -LiteralPath .\slate-teal.json -Destination $themes
+agora tui
+```
+
+On Linux or macOS, use your shell.
 
 ```sh
 mkdir -p "${AGORA_HOME:-$HOME/.agora}/themes"

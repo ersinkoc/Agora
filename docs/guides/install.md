@@ -251,8 +251,11 @@ The program has a second name, `wing`, installed beside it: on Linux and macOS a
 - The installer makes it only where no other program named `wing` is in that folder or on your PATH, and never replaces one; it says so,
   and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal. Beside a release older
   than 0.3.99, which does not know the name, the installer makes none.
-- On Windows `wing.exe` is a hard link or a copy of `agora.exe`, and every update renews it. If one could not (an antivirus or a locked
-  file), it stays the older program, and `agora update` and `agora doctor` name it: delete `wing.exe` and run the installer again.
+- On Windows `wing.exe` is a hard link or a copy of `agora.exe`. Updates run by 0.3.99 or later renew it.
+  Earlier programs leave it alone. When the local service first starts on 0.3.99 or later, it can also renew a stale
+  `wing.exe` if it still matches a copy of `agora.exe` set aside by an update.
+  If a locked file or antivirus software prevents renewal, the next start tries again. If `agora update` or `agora doctor`
+  reports an old copy, check that it belongs to Agora before deleting it and running the installer again.
 - On Windows the services that `wing` starts run as `agora.exe`, so the firewall sees one program. Only `wing hub run` and `wing node run`
   typed by hand run as `wing.exe`, and Windows Firewall may ask about that separately: type `agora` there.
 - After an update back to a release older than the second name, `wing run` gives that release's usage error: type `agora` instead. On Windows a

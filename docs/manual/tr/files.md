@@ -89,7 +89,26 @@ Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda
 
 ## Örnek
 
-Terminal istemcisine bir tema ekleyip kontrol edin.
+Yeni bir klasör açın. `agora manual themes` çıktısının sonundaki JSON örneğini bu klasöre
+`slate-teal.json` adıyla kaydedin. Terminali bu klasörde açın.
+
+Windows’ta PowerShell ile şu komutları çalıştırın.
+
+```powershell
+$folder = if ($env:AGORA_HOME) {
+    $env:AGORA_HOME
+} elseif ($env:HOME) {
+    Join-Path $env:HOME '.agora'
+} else {
+    Join-Path $env:USERPROFILE '.agora'
+}
+$themes = Join-Path $folder 'themes'
+New-Item -ItemType Directory -Force -Path $themes | Out-Null
+Copy-Item -LiteralPath .\slate-teal.json -Destination $themes
+agora tui
+```
+
+Linux veya macOS’ta şu komutları çalıştırın.
 
 ```sh
 mkdir -p "${AGORA_HOME:-$HOME/.agora}/themes"
