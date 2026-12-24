@@ -20,6 +20,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
   separate processes. Never discard a lock on age alone.
 
+- **Defer early module hints for a returning phone** (2026-12-24). On a signed-in 390 × 844 phone in Chromium at 4× CPU
+  slowdown, 300 ms latency and 1.6 Mbit/s, the first agent row accepted a tap at a median 7,316 ms cold and 911 ms warm
+  (seven runs, embedded build). Hinting 30 modules after the theme script in the test browser brought cold starts to 6,866 ms
+  (five runs), but the entry itself finished at 4,407 ms instead of 2,063 ms. Revisit if cold starts are frequent. Keep the
+  sign-in screen fast, including in safe mode and when storage is unavailable.
+
 - **Preview review loses typed instructions on Escape** (`PreviewPane.cancelReview`, `PreviewReview`). Consider
   offering the text to copy in the same preview session only. Never restore the selected element or send against
   a different page.
