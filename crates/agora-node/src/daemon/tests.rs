@@ -1301,6 +1301,242 @@ mod announce_tests {
         );
     }
 
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A ledger whose node stopped with `ids` running, opened again at 5000: each is interrupted.
+    fn interrupted_ledger(dir: &Path, ids: &[&str]) -> Arc<crate::ledger::Ledger> {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let first = crate::ledger::Ledger::open(dir, 1).unwrap();
+        for id in ids {
+            first.observe(&started_body(id), 2);
+        }
+        first.flush().unwrap();
+        drop(first);
+        let ledger = Arc::new(crate::ledger::Ledger::open(dir, 5000).unwrap());
+        assert_eq!(ledger.interrupted().len(), ids.len());
+        ledger
+    }
+
+    fn started_body(id: &str) -> Body {
+        Body::AgentStarted(v1::AgentStarted {
+            agent_id: id.into(),
+            project_id: "p".into(),
+            node_id: "n1".into(),
+            kind: "probe".into(),
+            ..Default::default()
+        })
+    }
+
+    /// Every `AgentInterrupted` said after `mark`: its agent, reason, code and time.
+    fn reasons(s: &EventSink, mark: u64) -> Vec<(String, String, String, u64)> {
+        said(s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::AgentInterrupted(i) => Some((
+                    i.agent_id,
+                    i.not_brought_back,
+                    i.not_brought_back_code,
+                    i.interrupted_at_ms,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// ADR-0205: the choice moved before the announcement brings back exactly the agents it brought back before, in the same order. The
+    /// loop here is the one the node had; every mix of kind, session and last automatic resume, more of them than one start brings back.
+    #[test]
+    fn the_agents_a_start_brings_back_are_chosen_as_before() {
+        use crate::daemon::workers::{auto_wanted, bring_back};
+        let now = 100 * AUTO_RESUME_COOLDOWN_MS;
+        let agents: Vec<crate::ledger::Entry> = (0..60)
+            .map(|n: u64| crate::ledger::Entry {
+                agent_id: format!("agent-{n}"),
+                kind: ["probe", "adapter"][usize::from(n % 7 == 3)].into(),
+                folder: "/w/a".into(),
+                session_id: if n % 5 == 4 { "" } else { "s" }.into(),
+                auto_resumed_at_ms: match n % 4 {
+                    0 => now - AUTO_RESUME_COOLDOWN_MS + 1,
+                    1 => now - AUTO_RESUME_COOLDOWN_MS,
+                    _ => 0,
+                },
+                interrupted_at_ms: now,
+                ..Default::default()
+            })
+            .collect();
+        let ask = crate::daemon::policy::ResumePolicy {
+            set: true,
+            ..Default::default()
+        };
+        let auto = crate::daemon::policy::ResumePolicy {
+            set: true,
+            auto: true,
+            kinds: vec!["probe".into()],
+            kinds_set: true,
+            folders: vec![PathBuf::from("/w")],
+            ..Default::default()
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for (resume, all) in [
+            (Default::default(), true),
+            (Default::default(), false),
+            (ask, true),
+            (auto, false),
+        ] {
+            let mut waiting: Vec<String> = Vec::new();
+            let mut counts = [0usize; 4];
+            for e in &agents {
+                if !auto_wanted(&resume, all, e, &[]) {
+                    counts[0] += 1;
+                } else if e.session_id.is_empty() {
+                    counts[1] += 1;
+                } else if now.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
+                    counts[2] += 1;
+                } else if waiting.len() >= AUTO_RESUME_TOTAL {
+                    counts[3] += 1;
+                } else {
+                    waiting.push(e.agent_id.clone());
+                }
+            }
+            let chosen = bring_back(&agents, &resume, all, &[], now);
+            assert_eq!(Vec::from(chosen.waiting), waiting);
+            let words: Vec<String> = chosen.left.iter().map(|(_, w)| w.said().0).collect();
+            let count = |w: &str| words.iter().filter(|x| *x == w).count();
+            assert_eq!(
+                ["not_covered", "no_session", "cooldown", "over_limit"].map(count),
+                counts
+            );
+            seen.extend(words);
+        }
+        assert_eq!(seen.len(), 4, "each reason was met: {seen:?}");
+    }
+
+    /// ADR-0205: what a start said of an agent it did not bring back is said again, the same, by every later announcement; an agent
+    /// that started meanwhile is said no more, and one a person stopped has no reason.
+    #[test]
+    fn a_resync_says_the_reason_again() {
+        use crate::ledger::NotBroughtBack;
+        let s = sink("reason-resync");
+        let dir = s.dir.join("ledger");
+        let ledger = interrupted_ledger(&dir, &["agent-1", "agent-2", "agent-3"]);
+        let sup = Arc::new(Mutex::new(Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        })));
+        for id in ["agent-1", "agent-2", "agent-3"] {
+            ledger.set_not_brought_back(id, NotBroughtBack::Cooldown);
+        }
+        s.set_announcer(node_announcer(
+            "n1".into(),
+            sup,
+            Arc::new(crate::approvals::NodeApprovals::new(
+                "n1",
+                Box::new(crate::approvals::DenyAll),
+            )),
+            Arc::clone(&ledger),
+            Vec::new(),
+            None,
+            Box::new(|| {}),
+        ));
+        ledger.observe(&started_body("agent-2"), 6000);
+        ledger.ask_stop(&["agent-3"], 6000);
+        for how in [Announce::Present, Announce::Restart] {
+            let mark = s.next_seq() - 1;
+            s.announce_as(how);
+            assert_eq!(
+                reasons(&s, mark),
+                [
+                    ("agent-1".into(), "cooldown".into(), String::new(), 5000),
+                    ("agent-3".into(), String::new(), String::new(), 5000),
+                ],
+                "{how:?}"
+            );
+        }
+    }
+
+    /// ADR-0205: a refused bring-back is said for the same interruption with its code; never for an agent that has started again, one
+    /// whose start the supervisor holds and has not recorded yet (a person's Resume at the same moment), or one a person stopped.
+    #[test]
+    fn a_refusal_is_said_only_while_the_agent_is_still_interrupted() {
+        use crate::daemon::workers::say_refused;
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let s = sink("reason-refused");
+        let repo = s.dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        let exe = crate::supervisor::fake_agent_bin::path_buf();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{exe:?}]\n"
+            ))
+            .unwrap(),
+        );
+        let held = sup
+            .start(
+                &crate::supervisor::StartRequest {
+                    kind: "probe".into(),
+                    checkout: repo.clone(),
+                    worktree_root: s.dir.join("wt"),
+                    name: "held".into(),
+                    base: None,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        let ids = [held.as_str(), "agent-51", "agent-52", "agent-53"];
+        let ledger = interrupted_ledger(&s.dir.join("ledger"), &ids);
+        ledger.observe(&started_body("agent-52"), 6000);
+        ledger.ask_stop(&["agent-53"], 6000);
+        let sup = Mutex::new(sup);
+        let mark = s.next_seq() - 1;
+        for id in ids {
+            say_refused(
+                &sup,
+                &s,
+                &ledger,
+                id,
+                &agora_protocol::ErrorCode::AgentFolderChanged,
+            );
+        }
+        let _ = sup.lock().unwrap().stop(&held);
+        assert_eq!(
+            reasons(&s, mark),
+            [(
+                "agent-51".into(),
+                "refused".into(),
+                "agent.folder_changed".into(),
+                5000
+            )]
+        );
+    }
+
     /// #1150 (review of #1216, N3): a request decided while an announcement runs (after it read what to say, before it records) is
     /// never stated again after its `ApprovalResolved`, whatever kind it is; a request still waiting is stated. The announcer is the
     /// one the node installs, paused where it has read the supervisor and the ledger.

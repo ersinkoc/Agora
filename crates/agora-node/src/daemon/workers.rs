@@ -1,6 +1,7 @@
 //! The node's background work: memory, git watching, resume rounds, workspace cleaning, chat events, and taking up held agents.
 
 use super::*;
+use crate::ledger::NotBroughtBack;
 
 /// After a fall in the number of running agents, wait for a stable count.
 /// An increase cancels the request. Another fall starts the wait again.
@@ -613,6 +614,9 @@ pub(super) fn resume_round(
                 if e.code == agora_protocol::ErrorCode::AgentParentNotRunning {
                     park_helper(ctx, ledger, &id);
                 }
+                if let Some(events) = &ctx.events {
+                    say_refused(&ctx.supervisor, events, ledger, &id, &e.code);
+                }
                 // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).
                 crate::log_line!(
                     "resume: {id}: refused {} ({})",
@@ -626,6 +630,74 @@ pub(super) fn resume_round(
             }
         }
     }
+}
+
+/// The interrupted agents a start brings back by itself, in order, and why it leaves each other one ([`bring_back`]).
+pub(super) struct BringBack {
+    pub(super) waiting: std::collections::VecDeque<String>,
+    pub(super) left: Vec<(String, NotBroughtBack)>,
+}
+
+/// ADR-0060, ADR-0062 item 4: which of `interrupted` (in id order) this start brings back by itself. ADR-0205: and why not the others.
+pub(super) fn bring_back(
+    interrupted: &[crate::ledger::Entry],
+    resume: &super::policy::ResumePolicy,
+    resume_all: bool,
+    structured: &[String],
+    now_ms: u64,
+) -> BringBack {
+    let mut waiting = std::collections::VecDeque::new();
+    let mut left = Vec::new();
+    for e in interrupted {
+        let why = if !auto_wanted(resume, resume_all, e, structured) {
+            NotBroughtBack::NotCovered
+        } else if e.session_id.is_empty() {
+            NotBroughtBack::NoSession
+        } else if now_ms.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
+            NotBroughtBack::Cooldown
+        } else if waiting.len() >= AUTO_RESUME_TOTAL {
+            NotBroughtBack::OverLimit
+        } else {
+            waiting.push_back(e.agent_id.clone());
+            continue;
+        };
+        left.push((e.agent_id.clone(), why));
+    }
+    BringBack { waiting, left }
+}
+
+/// ADR-0205: the node tried to bring `id` back and was refused: its interruption is said again with that code. Not when it runs or is
+/// being started meanwhile (a person's Resume went ahead of this one): the supervisor holds an agent before its `AgentStarted` is
+/// recorded, so under its lock none can come between the look and this event. Nor when the node is stopping or a stop was asked for.
+pub(super) fn say_refused(
+    supervisor: &Mutex<Supervisor>,
+    events: &EventSink,
+    ledger: &crate::ledger::Ledger,
+    id: &str,
+    code: &agora_protocol::ErrorCode,
+) {
+    let why = NotBroughtBack::Refused(code.clone());
+    let said = |e: &crate::ledger::Entry| e.interrupted() && !e.stop_asked;
+    // Whether its old process still runs is a look at the system: taken before the supervisor's lock.
+    let Some(mut event) = ledger
+        .get(id)
+        .filter(said)
+        .map(|e| e.interrupted_event(false))
+    else {
+        return;
+    };
+    let sup = supervisor.lock().unwrap_or_else(|e| e.into_inner());
+    let agent = AgentId::new(id);
+    let Some(entry) = ledger.get(id).filter(said) else {
+        return;
+    };
+    if sup.live(&agent) || sup.list().iter().any(|v| v.id == agent) {
+        return;
+    }
+    event.resumable = sup.offers_resume(&entry);
+    (event.not_brought_back, event.not_brought_back_code) = why.said();
+    ledger.set_not_brought_back(id, why);
+    events.record(Body::AgentInterrupted(event));
 }
 
 /// t-14149: finishes the stops an earlier node was asked for and did not see through (it ended while an agent's process took its time):

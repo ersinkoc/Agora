@@ -614,6 +614,21 @@ impl Env {
             })
             .collect()
     }
+
+    /// ADR-0205: what the node said last of why it did not bring the agent back (its reason and code).
+    fn why(&self, id: &str) -> (String, String) {
+        let said = self.interrupted();
+        let last = said.iter().rev().find(|i| i.agent_id == id).unwrap();
+        (
+            last.not_brought_back.clone(),
+            last.not_brought_back_code.clone(),
+        )
+    }
+}
+
+/// ADR-0205: a reason without a code.
+fn reason(word: &str) -> (String, String) {
+    (word.into(), String::new())
 }
 
 impl Drop for Env {
@@ -1447,16 +1462,22 @@ fn resume_auto_brings_agents_back_eight_at_a_time_at_most_sixteen_and_not_twice_
     assert!(e.node().ledger.get(last).unwrap().interrupted());
     assert!(!e.running(&plain));
     assert!(e.node().ledger.get(&plain).unwrap().interrupted());
+    // ADR-0205: each one left says why; one that only waited for its turn was announced without a reason.
+    assert_eq!(e.why(last), reason("over_limit"));
+    assert_eq!(e.why(&plain), reason("no_session"));
+    assert_eq!(e.why(&probes[AUTO_RESUME_TOTAL - 1]), reason(""));
 
     // A restart soon after (a crash loop): the ones just brought back stay offered; only the one never brought back comes back.
     e.start();
     assert!(e.running(last));
     assert_eq!(back(&e), 1);
+    assert_eq!(e.why(&probes[0]), reason("cooldown"));
 
     // Without it (and without a policy file) nothing comes back by itself.
     e.resume_all = false;
     e.start();
     assert_eq!(back(&e), 0);
+    assert_eq!(e.why(&probes[0]), reason("not_covered"));
 }
 
 #[test]
@@ -1951,6 +1972,22 @@ fn on_auto_a_helper_comes_back_once_its_parent_is_started_again() {
         .find(|i| i.agent_id == helper)
         .unwrap();
     assert!(offered.resumable, "{offered:?}");
+    // ADR-0205: it was announced without a reason, then once more, of the same interruption, with the refusal's code.
+    let start: Vec<_> = e
+        .interrupted()
+        .into_iter()
+        .filter(|i| i.agent_id == helper)
+        .collect();
+    assert_eq!(start.len(), 2, "{start:?}");
+    assert!(start[0].not_brought_back.is_empty());
+    assert_eq!(
+        (
+            start[1].not_brought_back.as_str(),
+            start[1].not_brought_back_code.as_str()
+        ),
+        ("refused", "agent.parent_not_running")
+    );
+    assert_eq!(start[0].interrupted_at_ms, start[1].interrupted_at_ms);
     // The person starts the parent again: the helper that waited for it comes back by itself, with its parent.
     e.resume(&parent, true).unwrap();
     e.wait("the helper back with its parent", |e| e.running(&helper));

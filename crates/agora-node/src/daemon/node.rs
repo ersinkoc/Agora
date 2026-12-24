@@ -1,6 +1,7 @@
 //! Running the node: start, the control loop, commands from clients, and shutdown.
 
 use super::*;
+use crate::ledger::NotBroughtBack;
 
 /// The checkouts of a node's own projects, in their order: four at a time (t-13820), since Git reads each one's whole history for it and
 /// the node's control socket waits for them all. A thread that cannot be started is no error: that one is asked here.
@@ -612,6 +613,39 @@ impl Node {
             for a in kept_session.always {
                 events.restate(Body::AgentAlwaysAllowed(a));
             }
+        }
+        // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
+        // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
+        // back waits for it, t-13898: [`crate::parked_helpers`]). A refusal leaves the agent offered as before.
+        // ADR-0062 item 4: `agora node run --resume auto` brings back every such agent, whatever its kind and folder, unless the
+        // policy file has a `resume` line, which always wins (the stricter one). At most AUTO_RESUME_TOTAL at a start, none brought
+        // back by itself in the last AUTO_RESUME_COOLDOWN_MS, and AUTO_RESUME_MAX at a time so a machine coming back does not start
+        // everything at once: the first round here, before the socket answers, the others every AUTO_RESUME_GAP after (each still
+        // offered until then; one resumed or started again by hand meanwhile is refused and skipped).
+        // ADR-0205: chosen before they are announced, so the announcement says why each other one is not brought back.
+        let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
+        let carry_on = !resume.no_carry_on;
+        let interrupted = ledger.interrupted();
+        let super::workers::BringBack { mut waiting, left } = super::workers::bring_back(
+            &interrupted,
+            &resume,
+            cfg.resume_all,
+            &structured_kinds,
+            now_ms(),
+        );
+        // Operational log: counts only (a reboot that brought nothing back left no trace of why, 2026-12-10).
+        let count = |why: NotBroughtBack| left.iter().filter(|(_, w)| *w == why).count();
+        crate::log_line!(
+            "resume: {} interrupted at start, {} to bring back (not covered {}, no session {}, in cooldown {}, over the limit {})",
+            interrupted.len(),
+            waiting.len(),
+            count(NotBroughtBack::NotCovered),
+            count(NotBroughtBack::NoSession),
+            count(NotBroughtBack::Cooldown),
+            count(NotBroughtBack::OverLimit)
+        );
+        for (id, why) in left {
+            ledger.set_not_brought_back(&id, why);
         }
         // ADR-0060: what was running when the node last stopped, offered again (Resume, or Start again in the same folder).
         for e in ledger.interrupted() {
@@ -1553,43 +1587,7 @@ impl Node {
         }));
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
-        // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
-        // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
-        // back waits for it, t-13898: [`crate::parked_helpers`]). A refusal leaves the agent offered as before.
-        // ADR-0062 item 4: `agora node run --resume auto` brings back every such agent, whatever its kind and folder, unless the
-        // policy file has a `resume` line, which always wins (the stricter one). At most AUTO_RESUME_TOTAL at a start, none brought
-        // back by itself in the last AUTO_RESUME_COOLDOWN_MS, and AUTO_RESUME_MAX at a time so a machine coming back does not start
-        // everything at once: the first round here, before the socket answers, the others every AUTO_RESUME_GAP after (each still
-        // offered until then; one resumed or started again by hand meanwhile is refused and skipped).
-        let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
-        let carry_on = !resume.no_carry_on;
-        let started_ms = now_ms();
-        let interrupted = ledger.interrupted();
-        // Why each interrupted agent is or is not brought back, counted for one operational line (a reboot that brought nothing back
-        // left no trace of why, 2026-12-10).
-        let (mut not_covered, mut no_session, mut cooling, mut over) =
-            (0usize, 0usize, 0usize, 0usize);
-        let mut waiting: std::collections::VecDeque<String> = std::collections::VecDeque::new();
-        for e in &interrupted {
-            if !super::workers::auto_wanted(&resume, cfg.resume_all, e, &structured_kinds) {
-                not_covered += 1;
-            } else if e.session_id.is_empty() {
-                no_session += 1;
-            } else if started_ms.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
-                cooling += 1;
-            } else if waiting.len() >= AUTO_RESUME_TOTAL {
-                over += 1;
-            } else {
-                waiting.push_back(e.agent_id.clone());
-            }
-        }
-        // Operational log: counts only.
-        crate::log_line!(
-            "resume: {} interrupted at start, {} to bring back (not covered {not_covered}, no session {no_session}, in cooldown \
-             {cooling}, over the limit {over})",
-            interrupted.len(),
-            waiting.len()
-        );
+        // The interrupted agents chosen at the announcement above, eight at a time: the first round here, before the socket answers.
         resume_round(&ctx, &ledger, &mut waiting, carry_on);
         let resume_ctx = Arc::clone(&ctx);
         let mail_ctx = Arc::clone(&ctx);

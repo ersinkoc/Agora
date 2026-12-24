@@ -70,6 +70,35 @@ pub enum AdapterRun {
 }
 
 /// One agent in the ledger.
+/// ADR-0205: why a node's start did not bring an interrupted agent back by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotBroughtBack {
+    /// The `resume` policy covers neither its kind nor its folder, or brings nothing back.
+    NotCovered,
+    /// It has no session id to continue.
+    NoSession,
+    /// It was brought back by itself a short while ago (`AUTO_RESUME_COOLDOWN_MS`).
+    Cooldown,
+    /// More waited than one start brings back (`AUTO_RESUME_TOTAL`).
+    OverLimit,
+    /// The node tried, and was refused with this code.
+    Refused(agora_protocol::ErrorCode),
+}
+
+impl NotBroughtBack {
+    /// `AgentInterrupted.not_brought_back` and `not_brought_back_code`.
+    pub fn said(&self) -> (String, String) {
+        let (word, code) = match self {
+            Self::NotCovered => ("not_covered", ""),
+            Self::NoSession => ("no_session", ""),
+            Self::Cooldown => ("cooldown", ""),
+            Self::OverLimit => ("over_limit", ""),
+            Self::Refused(code) => ("refused", code.as_str()),
+        };
+        (word.to_string(), code.to_string())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     pub agent_id: String,
@@ -134,6 +163,9 @@ pub struct Entry {
     pub stop_asked: bool,
     /// When the node found it interrupted; 0 while it runs or after it ended.
     pub interrupted_at_ms: u64,
+    /// ADR-0205: why this start of the node did not bring it back, with the interruption ([`Self::interrupted_at_ms`]) it is about.
+    /// Kept in memory only: every start decides again.
+    pub not_brought_back: Option<(u64, NotBroughtBack)>,
     /// The agent's top process (its terminal's program, or its adapter) while it runs: pid, process group and start time
     /// (`agora_platform::ProcessIdentity`), so that one that outlived a crashed node is recognised, and a reused pid is not. 0: none.
     pub pid: u32,
@@ -904,6 +936,7 @@ impl Entry {
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             stop_asked: flag(v, "stop_asked"),
+            not_brought_back: None,
             start_grant_id: field(v, "start_grant_id"),
             start_grant_project: field(v, "start_grant_project"),
             parent_run: v
@@ -1143,6 +1176,13 @@ impl Entry {
     /// `agent.list` gives (ADR-0107), so the two never differ. `resumable`: [`Supervisor::offers_resume`](crate::supervisor::Supervisor::offers_resume).
     /// Reads whether its process still runs (a look at the system): callers build it outside the supervisor's lock.
     pub fn interrupted_event(&self, resumable: bool) -> v1::AgentInterrupted {
+        // ADR-0205: only about this interruption, and not once a person stopped what was left of it.
+        let (not_brought_back, not_brought_back_code) = self
+            .not_brought_back
+            .as_ref()
+            .filter(|(at, _)| *at == self.interrupted_at_ms && !self.stop_asked)
+            .map(|(_, why)| why.said())
+            .unwrap_or_default();
         v1::AgentInterrupted {
             agent_id: self.agent_id.clone(),
             kind: self.kind.clone(),
@@ -1156,9 +1196,8 @@ impl Entry {
             still_running: self.still_running(),
             parent_node_id: self.parent_node_id.clone(),
             parent_node_agent_id: self.parent_node_agent_id.clone(),
-            // ADR-0205: said by the node's start, not from the entry (a later step of t-15218).
-            not_brought_back: String::new(),
-            not_brought_back_code: String::new(),
+            not_brought_back,
+            not_brought_back_code,
         }
     }
 
@@ -2375,6 +2414,19 @@ impl Ledger {
                 (!times.is_empty()).then(|| (e.agent_id.clone(), times))
             })
             .collect()
+    }
+
+    /// ADR-0205: why this start did not bring `agent_id` back, for its interruption as it stands; nothing for one that is not interrupted.
+    /// In memory only, so nothing is written.
+    pub fn set_not_brought_back(&self, agent_id: &str, why: NotBroughtBack) {
+        if let Some(e) = self
+            .st()
+            .entries
+            .get_mut(agent_id)
+            .filter(|e| e.interrupted())
+        {
+            e.not_brought_back = Some((e.interrupted_at_ms, why));
+        }
     }
 
     /// ADR-0062 item 4: the node brought this agent back by itself now.

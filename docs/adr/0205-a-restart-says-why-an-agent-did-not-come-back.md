@@ -56,6 +56,7 @@ nothing about the node's own bring-back. What is left is the reason the node alr
    - Build note (t-15218, agreed with agent-305): the node already says an `AgentInterrupted` for each interrupted agent at its start, and
      every reason but `refused` is known from the ledger and the policy alone. So the choice of who comes back is made before that first
      event and those four go out in it; only `refused` needs the repeated event. The same agents are brought back as before.
+     A resync announcement repeats the reason, or a hub that lost its record would clear it.
    - A hub that has forgotten the agent (ADR-0108) keeps it forgotten: the reason does not bring a forgotten agent back to the list.
 3. What each side shows:
    - A new window shows the reason under the agent's row and in its pane, in words (the list below), with what helps.
