@@ -11,6 +11,8 @@ NR == FNR {
     }
     next
 }
+# The commands topic quotes the usage grammar itself; its Rust test checks each row against cli-usage.
+FILENAME ~ /^docs\/manual\/(tr\/)?commands\.md$/ { next }
 function error_at(example, word) {
     print FILENAME ":" FNR ": unknown command word or option " word " in " example
     bad = 1

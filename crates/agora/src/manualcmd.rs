@@ -27,7 +27,12 @@ pub(crate) struct Topic {
 }
 
 /// Every topic, in the order the list shows them.
-pub(crate) static TOPICS: [Topic; 10] = [
+pub(crate) static TOPICS: [Topic; 11] = [
+    Topic {
+        id: "commands",
+        summary: key!("cli-manual-topic-commands"),
+        text: include_str!("../../../docs/manual/commands.md"),
+    },
     Topic {
         id: "scripting",
         summary: key!("cli-manual-topic-scripting"),
@@ -329,6 +334,10 @@ mod tests {
         let usage = english_usage();
         let mut seen = 0;
         for t in &TOPICS {
+            // The commands page quotes usage patterns, not shell commands. Its own test checks every help row.
+            if t.id == "commands" {
+                continue;
+            }
             for line in command_lines(t.text) {
                 let args = words(&line);
                 assert_eq!(
@@ -398,6 +407,23 @@ mod tests {
         // The extraction finds what is there: a change that hides every command line fails here, not silently.
         assert!(seen >= 40, "only {seen} command lines found");
         assert!(command_lines(topic("scripting")).len() >= 15);
+    }
+
+    #[test]
+    fn every_help_usage_row_is_on_both_command_pages() {
+        let en = topic("commands");
+        let tr = include_str!("../../../docs/manual/tr/commands.md");
+        for line in english_usage() {
+            let entry = format!("- `{line}` — ");
+            assert!(
+                en.lines().any(|actual| actual.starts_with(&entry)),
+                "English commands page omits: {line}"
+            );
+            assert!(
+                tr.lines().any(|actual| actual.starts_with(&entry)),
+                "Turkish commands page omits: {line}"
+            );
+        }
     }
 
     #[test]

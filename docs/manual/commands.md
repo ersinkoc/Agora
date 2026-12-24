@@ -1,0 +1,129 @@
+# All commands
+
+The usage lines below are the same as `agora --help`; square brackets mean optional arguments. Each entry says whether it changes your running Agora. Commands that change saved files may affect its next start.
+
+## Start this machine
+
+- `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Starts this machine's saved setup and opens its chosen window, starting Agora if needed.
+- `agora web` — Opens the browser window and starts this machine's Agora if it is stopped.
+- `agora desktop` — Opens the desktop window and starts this machine's Agora if it is stopped.
+- `agora status` — Shows this machine's service and connection state without changing the running Agora.
+- `agora down [--agents]` — Stops this machine's Agora, and with `--agents` also ends its agents. Before `--agents`, ask the agents to finish or save their work.
+- `agora service install|remove|status` — Registers, removes or checks this machine's login service for Agora; removing it stops a running service.
+- `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs` — Sets up, removes or checks local protection prerequisites without sending a command to running agents.
+- `agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]` — Runs this machine's agent service in the foreground and takes care of its agents while it runs.
+- `agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]` — Adds or removes a trusted alternate checkout root in local files; adding one checks running agents for overlap. Before changing trust, inspect the alternate checkout and save a copy of the current trust list.
+
+## Agents and terminals
+
+- `agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--option ID]... [--prompt TEXT] [--accept-project-id-change] [--socket PATH]` — Starts a new agent in a chosen folder through the running Agora (see `agora manual scripting`).
+- `agora project init [--cwd PATH] [--socket PATH]` — Creates project identity in the chosen folder and tells the running Agora about it.
+- `agora agent stop AGENT_ID [--socket PATH]` — Stops the named running agent without stopping the rest of Agora (see `agora manual scripting`).
+- `agora agent prompt AGENT_ID TEXT... [--wait [--timeout SECS]] [--force] [--socket PATH]` — Sends text to a running agent and can wait for its answer (see `agora manual scripting`).
+- `agora agent wait AGENT_ID [--until working|blocked|idle|done|exited[,...]] [--timeout SECS] [--socket PATH]` — Waits for the named agent's state through the running Agora without changing it (see `agora manual scripting`).
+- `agora events [--agent AGENT_ID] [--json] [--socket PATH]` — Lists events from the running Agora and can print them as JSON without changing them (see `agora manual scripting`).
+- `agora agent resume AGENT_ID [--again] [--socket PATH]` — Resumes a stopped agent through the running Agora, or tries again with `--again` (see `agora manual scripting`).
+- `agora agent list [--socket PATH] [--data DIR]` — Lists agents from the running Agora or its selected saved data without changing them (see `agora manual scripting`).
+- `agora agent standby AGENT_ID on|off | show [--data DIR]` — Enables, disables or shows inbox standby for an agent's current run by asking the running Agora through its data folder.
+- `agora agent kinds [--socket PATH]` — Lists the agent kinds available on this machine through the running Agora without changing them.
+- `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]` — Explains how a saved terminal screen matches an agent kind's rules without contacting the running Agora.
+- `agora terminal attach AGENT_ID [--socket PATH]` — Attaches this terminal to a running agent without changing its work (see `agora manual scripting`).
+
+## Manage your Agora
+
+- `agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]` — Runs the shared service in the foreground, making this Agora available to its machines and windows.
+- `agora hub code [--hub-dir DIR]` — Creates a ten-minute code for adding a machine to this Agora.
+- `agora hub fingerprint [--hub-dir DIR]` — Prints this Agora's certificate fingerprint from disk without changing the running Agora.
+- `agora hub ca [path] [--hub-dir DIR]` — Prints this Agora's public certificate or its path without changing the running Agora.
+- `agora hub token list | rotate [--hub-dir DIR]` — Shows where the script-access token is kept or replaces it without printing its value. Before rotating it, find scripts using the old token and arrange to update them.
+- `agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]` — Manages people and their sign-in codes on this running Agora. Before removing a person, hand off their work and keep another owner sign-in.
+- `agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]` — Shows or changes which projects a person can open in the running Agora. Before revoking project access, move tasks that person still owns.
+- `agora hub broadcast [--project ID]… [--machine ID]… [--kind KIND]… [--wake] [--keep 1h] [--hub-dir DIR] [TEXT]` — Sends one announcement to selected agents through the running Agora, or shows the recipients it would reach.
+- `agora hub fleet on|off|status [--hub-dir DIR]` — Sets or shows whether agents can see machines and agents outside their own projects in this running Agora.
+- `agora hub remote-helpers on|off|status [--hub-dir DIR]` — Sets or shows whether agents can start remote helpers in this running Agora.
+- `agora hub task-review enable PROJECT_ID [--hub-dir DIR]` — Enables person review of finished tasks for one project in the running Agora (see `agora manual board`).
+- `agora hub task-review notify-parent PROJECT_ID [--hub-dir DIR]` — Enables parent-agent notices for one project's reviewed tasks in the running Agora (see `agora manual board`).
+- `agora hub plugin add FILE|list|remove ID [--hub-dir DIR]` — Adds, lists or removes plugins available to this Agora's windows (see `agora manual plugins`).
+- `agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]` — Exports this Agora's activity record from its saved data without changing the running service.
+- `agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]` — Checks the saved activity record's integrity without changing the running Agora.
+- `agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run | enable | disable [--delete-copy [--yes]]` — Manages this Agora's standby copy, including grants, running state and deletion. Before `disable --delete-copy`, run `agora hub backup` and keep a separate copy of the standby data.
+- `agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]` — Creates, lists or revokes a token for reading this Agora's measurements, changing access when created or revoked.
+- `agora hub ssh install NAME [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]` — Installs this Agora's program on a named remote machine over SSH, changing that machine rather than the running Agora here.
+- `agora hub login [--hub-dir DIR]` — Creates a short-lived sign-in code for this Agora.
+- `agora password set|clear|status [--hub-dir DIR]` — Sets, clears or checks the screen password for this Agora, changing active sign-ins when set or cleared. Tell people signed in from other machines to sign in again after `set` or `clear`.
+- `agora remote tailscale [--serve] [--port N] | status | off [--hub-dir DIR]` — Opens, checks or closes access through Tailscale to the running Agora.
+- `agora remote proxy --trust-header NAME --host NAME... [--proxy-addr IP]... [--hub-dir DIR]` — Configures a trusted reverse proxy for access to the running Agora. Before trusting the proxy header, restrict direct access to Agora and allow only a proxy you control to set it.
+- `agora hub notify [--ntfy URL | --webhook URL | --test] [--hub-dir DIR]` — Shows or changes where this Agora sends notifications, and can send a test notification.
+- `agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]` — Updates, sets or removes saved model prices used by this Agora's usage display.
+- `agora hub prices auto on [--url URL] | auto off | show [--hub-dir DIR]` — Shows or changes automatic model-price updates in this Agora.
+- `agora hub themes on|off|status | update [--url URL] [--hub-dir DIR]` — Turns the shared theme catalog on or off, checks it, or updates it for this Agora's windows.
+- `agora hub plugins on|off|status | update [--url URL] | key set FILE | install ID [--yes] | upgrade ID [--yes] [--hub-dir DIR]` — Turns the shared plugin catalog on or off, checks or updates it, or manages its keys and installed plugins.
+- `agora hub ssh [add NAME DESTINATION [--port N]] [--hub-dir DIR]` — Lists or adds SSH-connected machines to this Agora.
+
+## Backup and recovery
+
+- `agora hub backup [FILE] [--keep N] [--hub-dir DIR]` — Saves a private copy of this Agora's database while it runs, without changing its live state.
+- `agora hub restore FILE [--hub-dir DIR]` — Replaces this Agora's stopped database with a saved backup, changing the state it will use at its next start. Run `agora hub backup` while Agora runs, then `agora down` before restoring.
+- `agora hub export FILE [--hub-dir DIR]` — Exports this Agora's database for a move without changing its running state.
+- `agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]` — Shows or changes the signed address and takeover choices that this Agora and its machines rely on.
+- `agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]` — Takes over from an exported record on a replacement machine, changing which Agora the machines follow. Back up the old state and stop the former service before taking over.
+- `agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]` — Takes over from a standby copy, changing which Agora the machines follow. Keep a recent backup and make sure the former service cannot still answer before taking over.
+- `agora wing follow FILE [--yes --fingerprint FP]` — Moves this machine's saved connection to the replacement Agora named by a signed record. Save the current connection and compare the replacement certificate fingerprint through a separate channel first.
+- `agora hub import FILE [--replace] [--hub-dir DIR]` — Imports an exported database into a stopped Agora, changing the state it will use at its next start. Stop the destination Agora and back up its existing database before importing.
+- `agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]` — Lists or forgets machines in the running Agora; `--refuse-return` also blocks a forgotten machine from reconnecting. Before `--refuse-return`, save the machine's connection details and plan to enroll it again if needed.
+- `agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)` — Changes the display name of one machine in this Agora without changing the machine's own name.
+- `agora hub folders [--machine ID] | forget --machine ID PATH [--yes] [--hub-dir DIR]` — Lists or forgets folders this Agora knows about.
+- `agora hub devices [forget DEVICE_ID] [--hub-dir DIR]` — Lists devices or removes an already revoked device from this Agora's list; its revocation still applies.
+- `agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]` — Adds, lists or removes versions that this Agora offers to its machines for updates.
+
+## People, teams and tasks
+
+- `agora pair open [--minutes N] | close | status [--hub-dir DIR]` — Opens, closes or checks the period in which a new device can pair with this Agora.
+- `agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]` — Shows or changes the agents and roles on a project's team in the running Agora (see `agora manual team`).
+- `agora team grant PROJECT_ID [--hours N] [--actions ACTION,...] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]   (Defaults to create,give. You can also choose take_back_stale and move_on_quota. With move_on_quota the leader can hand a task to another project agent at a checkpoint when a plan runs out.)` — Grants or ends a project's time-limited permission for its leader to make selected task changes (see `agora manual team`).
+- `agora team reset-kept PROJECT_ID [--data DIR]` — Clears this machine's saved copy of one project's team while its local service is stopped (see `agora manual team`). Stop the local service and copy its saved team file before clearing it.
+- `agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]` — Shows or changes how usage limits and account groups are shared with a project in this Agora.
+- `agora quota show [--project PROJECT_ID] [--hub-dir DIR]` — Shows a project's plan-limit routes or the owner's machine groups without changing Agora.
+- `agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]` — Ranks where a task could go and shows excluded choices without moving it.
+- `agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]` — Shows a task's current holder and last handoff point without changing the running Agora.
+- `agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]` — Transfers a task at its holder's saved handoff point to another live agent in the running Agora.
+- `agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]` — Takes a held task back to the open board and tells its agent to stop, changing the running Agora.
+
+## Joining and this machine
+
+- `agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]` — Joins this machine to an existing Agora and saves its connection and trust details.
+- `agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]` — Registers this machine's local service with an existing Agora using a code and certificate.
+- `agora panel` — Opens a local browser connection to the Agora this machine joined and remembers its local port.
+- `agora wing trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]` — Adds one owner's device key to this machine's local trust list, affecting which approvals it accepts.
+- `agora wing trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]` — Offers this machine the owner's trusted devices from the running Agora and records any you approve locally.
+- `agora wing untrust DEVICE_ID [--data DIR]` — Removes a device key from this machine's local trust list, changing which approvals it accepts.
+- `agora wing typing ask | free | status [--data DIR]` — Shows or changes whether typing into this machine's agents from a window needs a grant, updating local policy that the running Agora reads.
+- `agora wing flow status | off | give | give_and_check [--data DIR]` — Shows or changes which local actions an agent's flow may take, updating this machine's saved policy.
+- `agora wing secret set NAME | list | remove NAME [--data DIR]` — Stores or removes secrets for this machine's agents, or lists their names; the values stay on this machine.
+- `agora wing reset-buffer [--data DIR]` — Moves aside this machine's unsent updates while its local service is stopped. Stop the local service and save a copy of its unsent updates first.
+- `agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]` — Adds, selects, checks, signs in to, trusts or removes this machine's agent accounts in local files.
+- `agora history purge [--data DIR]` — Deletes saved agent chat history from this machine's selected data folder without changing live agent processes. Export any transcripts you need before purging them.
+- `agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]` — Lists this machine's agent workspaces and why they remain, without changing the running Agora.
+- `agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]` — Removes old unused workspaces that have no work to keep; `--dry-run` only shows them. Run with `--dry-run` first and copy any listed folder you still need.
+
+## Windows, updates and extensions
+
+- `agora tui [--hub HOST:PORT --ca FILE --code CODE] [--hub-dir DIR]` — Opens a terminal window onto the running Agora without changing its agents.
+- `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — Checks or installs a signed update; where an administrator installed the updater, it restarts the local agent service and standby copy, otherwise the new program is used at their next start.
+- `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Installs, updates, lists or removes agent adapters on this machine without running them now.
+- `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Installs one agent program from a signed list on this machine without starting it.
+- `agora agent source add FILE` — Adds a source for this machine's agent program list without contacting the running Agora.
+- `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Connects, disconnects, forgets or posts a project GitHub action through this machine's running Agora (see `agora manual github`).
+- `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
+- `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
+- `agora manual [TOPIC] [--json]` — Prints a manual topic or its list without changing the running Agora.
+
+## Started by agents or Agora; no need to run manually
+
+- `agora open-url ADDRESS` — Passes an agent's request to open an address to the running Agora; Agora launches this helper command for the agent.
+- `agora wing stdio [--socket PATH]` — Carries a machine connection over standard input and output to the running Agora; connection tooling starts it.
+- `agora mesh stdio --socket PATH` — Carries an agent's collaboration connection over standard input and output to the running Agora; the agent's tool starts it.
+
+## Example
+
+`agora --help` lists the commands without changing your running Agora.

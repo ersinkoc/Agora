@@ -4,7 +4,8 @@
 
 use std::process::{Command, Output, Stdio};
 
-const TOPICS: [&str; 10] = [
+const TOPICS: [&str; 11] = [
+    "commands",
     "scripting",
     "themes",
     "layouts",
@@ -79,7 +80,7 @@ fn json_lists_the_topics_for_programs() {
     assert!(v[0]["summary"]
         .as_str()
         .unwrap()
-        .starts_with("Start, prompt"));
+        .starts_with("Every command"));
 }
 
 #[test]

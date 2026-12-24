@@ -199,6 +199,7 @@ cli-mcp-launch-spent = This agent's launch of the shared MCP server { $item } is
 cli-manual-heading = The manual has these topics. "agora manual TOPIC" prints one; "agora manual --json" lists them as JSON.
 cli-manual-unknown = The manual has no topic named "{ $topic }". Its topics: { $topics }.
 cli-manual-topic-scripting = Start, prompt, wait for and stop agents from a shell; exit codes and events.
+cli-manual-topic-commands = Every command, what it does, and whether it changes your running Agora.
 cli-manual-topic-themes = Write a theme file for the web window and the terminal client.
 cli-manual-topic-layouts = Write a layout file: splits, tab groups and panes.
 cli-manual-topic-keys = Write a keybindings file for the web window and the terminal client.

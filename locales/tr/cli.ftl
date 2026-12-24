@@ -194,6 +194,7 @@ cli-mcp-launch-spent = Bu ajanın paylaşılan MCP sunucusu { $item } için baş
 cli-manual-heading = Kılavuzun konuları bunlar. "agora manual KONU" birini yazdırır; "agora manual --json" konuları JSON olarak listeler.
 cli-manual-unknown = Kılavuzda "{ $topic }" adlı bir konu yok. Konuları: { $topics }.
 cli-manual-topic-scripting = Ajanları kabuktan başlatın, istem gönderin, bekleyin ve durdurun; çıkış kodları ve olaylar.
+cli-manual-topic-commands = Tüm komutlar, ne yaptıkları ve çalışan Agora'nızı değiştirip değiştirmedikleri.
 cli-manual-topic-themes = Web penceresi ve terminal istemcisi için bir tema dosyası yazın.
 cli-manual-topic-layouts = Bir yerleşim dosyası yazın: bölünmeler, sekme grupları ve bölmeler.
 cli-manual-topic-keys = Web penceresi ve terminal istemcisi için bir tuş dosyası yazın.
