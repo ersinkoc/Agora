@@ -1,3 +1,4 @@
+import { InitialConnection } from '../net/agentLife';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { canResume } from '../components/EndedActions';
 import { useResume } from '../components/useResume';
@@ -168,7 +169,8 @@ export function PhonePlaces({ current, needs, children, link = 'live', cached, o
   </PhoneLinkRow.Provider></InPhonePlaces.Provider>;
 }
 
-function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
+function PhoneShell({ top, bottom, dock, children, label, waitForView }: { waitForView?: boolean; top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
+  const initial = useContext(InitialConnection);
   const inPlaces = useContext(InPhonePlaces);
   const { height, top: offset } = useVisibleHeight(!inPlaces);
   // Only an agent screen has a dock. It has no place bar and keeps its own footer.
@@ -178,7 +180,7 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
       <main className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
-        {children}</main>
+        {!(waitForView && initial) && children}</main>
       {!inPlaces && (dock || bottom) && <div className="phone__foot">
         {dock}
         {bottom && <nav className="phone__bottom" aria-label={t('phone-nav')}>{bottom}</nav>}
@@ -620,6 +622,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
 }) {
   // t-11613 (agent-272's decision B): Needs you is Home's list. Home lists every request card at its top, folded to the first
   // FOLD_ASKS with "Show N more" in place; #/needs stays an address and lands on Home with every card unfolded.
+  const initial = useContext(InitialConnection);
   const needsAddress = asked === 'needs';
   const view = needsAddress ? 'home' : asked;
   // Unfolded once asked, and always on #/needs (the same Home stays drawn when the address changes to it).
@@ -702,7 +705,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         {rest > 0 && <button type="button" className="phone-more" data-phone-needs-unfold onClick={() => setUnfolded(true)}>{t('phone-needs-show-more', { count: rest })}</button>}
       </section>}
       {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /></div></section>}
-      {needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
+      {!initial && needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded sheet stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing}
@@ -829,13 +832,15 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.
   const closing = useCloseAsk();
   const guard = useAskGuard(asks, stale, [notice ?? '', !!agent?.closed, !!agent && closing?.id === agent.id && closing.where === 'pane', changed > 0 && !!loadDiff, !!files, distrusted]);
+  const initial = useContext(InitialConnection);
+  const title = agent ? visible(agent.name) : t(initial ? 'layout-panel-agent' : 'focus-not-found');
   return (
-    <PhoneShell label={agent ? visible(agent.name) : t('focus-not-found')}
+    <PhoneShell label={title}
       dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="@container min-w-0 flex-1">
-          <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
+          <h1 className="phone-title">{title}</h1>
           {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
               nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance.
               t-12619: let the activity wrap as a unit. During gaps in a turn keep its space without
@@ -870,7 +875,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         </Button>}
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
-      {!agent ? <div className="grid justify-items-start gap-3 p-4"><p className="m-0">{t('focus-not-found')}</p><button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
+      {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         <CloseConfirm agent={agent} where="pane" />
         {/* The picker the agent's ⋯ Send an image opens: outside the menu, so it is still there once the menu has closed. */}
         {takesImages && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-phone-image-pick
@@ -987,7 +992,7 @@ export function PhoneDetails({ tab, item, message, project, page, approvals = []
     },
   } : {};
   return (
-    <PhoneShell label={title} bottom={bottom}
+    <PhoneShell label={title} waitForView={tab !== 'clipboard'} bottom={bottom}
       top={<>
         {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         {tab === 'messages' && chatTitle.under !== undefined
@@ -1103,7 +1108,7 @@ export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { stat
   const [view, setView] = useState<'office' | 'map'>(flat ? 'map' : 'office');
   const toAgent = (id: string) => { window.location.hash = agentHash(id); };
   return (
-    <PhoneShell label={title}
+    <PhoneShell label={title} waitForView
       top={<>
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back-more')} title={t('phone-back-more')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <h1 className="phone-title">{title}</h1>
@@ -1131,7 +1136,7 @@ export function PhonePreview({ onBack, previews, machines, agents, preferredNode
 }) {
   const title = t('preview-panel');
   return (
-    <PhoneShell label={title} top={<>
+    <PhoneShell label={title} waitForView top={<>
       <Button variant="ghost" size="sm" onClick={onBack}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" />{t('preview-back')}</Button>
       <h1 className="phone-title">{title}</h1>
     </>}>

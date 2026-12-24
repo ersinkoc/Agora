@@ -1,3 +1,4 @@
+import { InitialConnection } from '../net/agentLife';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { type StartChoice } from '../components/StartApproval';
@@ -28,7 +29,7 @@ import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip } from '../components/ModelChip';
 import type { ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useContext, useMemo, useState } from 'react';
 import { EndedUnknown } from '../components/EndedUnknown';
 import { canResume, EndedActions } from '../components/EndedActions';
 import { useResume } from '../components/useResume';
@@ -95,10 +96,11 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   if (agent?.surfaceUnknown && agent.closed && heldUnknown !== agent.id) setHeldUnknown(agent.id);
   else if (agent && !agent.closed && heldUnknown === agent.id) setHeldUnknown(undefined); // it runs again: its own screen from now on
   const unknownSurface = !!agent && !!agent.closed && (agent.surfaceUnknown || heldUnknown === agent.id);
+  const initial = useContext(InitialConnection);
   if (!agent) {
     return (
       <><WindowFrameStrip /><main className="page">
-        <p>{t('focus-not-found')}</p>
+        <p>{t(initial === 'offline' ? 'link-offline' : initial ? 'link-connecting' : 'focus-not-found')}</p>
         <button type="button" className="link" onClick={onBack}>{t('focus-back')}</button>
       </main></>
     );

@@ -1,7 +1,8 @@
+import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
 import { useStartGrantAccess } from '../net/startGrant';
@@ -169,6 +170,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const keptNames = all.some((m) => m.keptTeams) ? projectNames(agents) : undefined;
   // t-11050: agents are counted as everywhere else, those not closed (an offline machine's too; its own card tells "N agents were running").
   const online = new Set(machines.filter((m) => m.online).map((m) => m.id));
+  const initial = useContext(InitialConnection);
   const running = live.length;
   const totalMem = machines.reduce((n, m) => n + (m.memoryBytes ?? 0), 0);
   // ADR-0113 amendment: each machine's frame colour, as its agents' pane bars show it; offered only with two machines or more.
@@ -222,13 +224,13 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
         <BrandMark size="l" />
         <div className="grid min-w-0"><h2 className="hub-strip__name">{t('network-hub')}</h2><code dir="ltr" className="truncate text-xs text-muted">{hubName}</code></div>
-        <dl className="hub-strip__stats" data-machine-stale={linkLive ? undefined : ""}>
+        {!initial && <dl className="hub-strip__stats" data-machine-stale={linkLive ? undefined : ""}>
           <Stat value={linkLive ? <>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></> : '—'} label={t('machines-stat-online', { total: all.length })} />
           <Stat value={running} label={t('machines-stat-agents', { count: running })} />
           <Stat value={needs} label={t('machines-stat-needs', { count: needs })} needs={needs > 0} />
           {totalMem > 0 && <Stat value={bytesLabel(totalMem)} label={t('machines-stat-memory')} />}
           {lowDisks > 0 && <Stat value={lowDisks} label={t('machines-stat-disks', { count: lowDisks })} needs />}
-        </dl>
+        </dl>}
       </section>}
       {/* ADR-0086 step 4 (t-947 4d-4): under the summary, only when no standby machine is up to date. */}
       <StandbyWarning machines={machines} />

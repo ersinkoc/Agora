@@ -1,5 +1,6 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
+import { InitialConnection } from '../net/agentLife';
 import { workingCounts } from '../net/fleet';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
@@ -7,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
 import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, shownSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
-import { SideFold } from './sideHead';
+import { SideFold, SideHead } from './sideHead';
 import { SideShownContext } from './sideShown';
 import { Resizer } from '../components/Resizer';
 import { useSelectionSlide } from '../components/kit/useSelectionSlide';
@@ -53,7 +54,8 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
   // #1280: the ring's view of every machine's health in the second area, over the place's own list, while the main area stays as it is.
   // Folding the area, or going to any place, gives the area back to the place.
-  const live = props.state.link === 'live';
+  const initial = useContext(InitialConnection);
+  const live = !initial && props.state.link === 'live';
   const health = useMachineHealth(props.state.machines);
   // The ring's words through Fluent only when the health, the link or the language changed, not on every render of the shell (a new list
   // of machines with the same figures has the same key). While the link is down the figures are the last ones known: the ring is grey
@@ -90,6 +92,8 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   if (!place) return null;
   const { Main } = place;
   // t-5470: a place whose second area would be empty has none (its icon then folds nothing).
+  // The lists, counts and empty states all need the first view. Keep local settings and navigation usable.
+  const waiting = initial && place.id !== 'settings';
   const second = place.empty?.(props.state) ? undefined : place.Second;
   const Second = side ? second : undefined;
   // The breadcrumb (t-3845): the place, what its second area chose, the item; every part but the last leads back to its level.
@@ -162,11 +166,16 @@ export function Shell({ places, props, start, search, end, status, side = true, 
             <HealthSide health={health} machines={props.state.machines} now={props.state.now} live={live} onOpenMachine={(id) => props.nav.go('machines', id)} />
           </aside>}
           {/* Kept while the health view covers it, so what the person typed or folded there is as they left it. */}
-          {Second && <aside key={place.id} className="shell-side" hidden={healthOn} aria-label={t(place.labelKey)}><Second {...props} /></aside>}
+          {Second && <aside key={place.id} className="shell-side" hidden={healthOn} aria-label={t(place.labelKey)}>{waiting ? <SideHead labelKey={place.labelKey} /> : <Second {...props} />}</aside>}
         </SideFold.Provider>
         <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={room} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
       </div>}
-      <main data-place={place.id} className={`shell-main${healthOn || Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><SideShownContext.Provider value={!!Second && !healthOn}><Main key={place.id} {...props} /></SideShownContext.Provider></main>
+      <main data-place={place.id} className={`shell-main${healthOn || Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><SideShownContext.Provider value={!!Second && !healthOn}>
+        {waiting && place.id !== 'home' ? <div className="shell-scroll" role="status">
+          <p className="muted">{t(initial === 'offline' ? 'link-offline' : 'loading-label')}</p>
+          {initial === 'offline' && props.actions.retry && <button type="button" className="button" onClick={props.actions.retry}>{t('link-retry')}</button>}
+        </div> : <Main key={place.id} {...props} />}
+      </SideShownContext.Provider></main>
       {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>

@@ -1,3 +1,4 @@
+import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
@@ -208,6 +209,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
   useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
+  const initial = useContext(InitialConnection);
   const notices = useContext(ChannelNotices);
   // t-10620 (ADR-0157): the projects listed here are the person's list, as Board's: a project removed from it is not offered again.
   const list = useProjectList();
@@ -225,8 +227,11 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   const giveKeys = useContext(GiveNotices).notices.map((n) => n.key);
   const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([tab, attention.filter((a) => !carded(a.id)).map((a) => [a.id, a.name, a.state]), notice ?? '',
     pairing?.cards.map((c) => c.id) ?? [], approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)]), giveKeys]), !!stale);
+  // A local clipboard and requests already received can be used before the first fleet view.
+  const showingNeeds = tab === 'needs';
+  if (initial && tab !== 'clipboard' && !(showingNeeds && needs > 0)) return null;
   return <>
-    {tab === 'needs' && <div className="grid gap-2" data-plugin-notice-needs="">
+    {showingNeeds && <div className="grid gap-2" data-plugin-notice-needs="">
         {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="truncate font-medium">{visible(a.name)}</span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
@@ -266,6 +271,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
 function QuietColumn({ fleet, changed, onOpen, onReview, onPane }: {
   fleet: readonly AgentTileModel[]; changed: readonly AgentTileModel[]; onOpen: (id: string) => void; onReview?: (id: string) => void; onPane?: (id: string) => void;
 }) {
+  if (useContext(InitialConnection)) return null;
   const ended = homeGroups(fleet).find((g) => g.key === 'ended')?.agents ?? [];
   return <div className="min-h-0 flex-1 overflow-y-auto p-3 grid content-start gap-4">
     <section aria-label={t('ide-tab-changes')} data-home-quiet-changes="">

@@ -13,7 +13,9 @@ The page itself never moves: only lists scroll, so a finger on the top or the bo
 back. Text fields are 16 px or more on a touch screen, because iOS zooms the page in on a smaller one and leaves it there; the page's own
 pinch zoom stays on.
 
-Each phone page shows the initial connection state below its title. After the first snapshot, a lost connection
+Each phone page shows the initial connection state below its title. Like the desktop window, it waits for the
+first snapshot before reporting counts, missing agents, clean folders or empty lists of requests, projects,
+machines and messages. Local clipboard history and settings stay available. After the first snapshot, a lost connection
 shows a warning there after two seconds, with a retry button while offline. Retries share the same two seconds.
 Machines hides the online count and status badges immediately. The warning clears as soon as the connection returns.
 

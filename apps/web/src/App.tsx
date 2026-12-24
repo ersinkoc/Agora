@@ -35,7 +35,7 @@ import { JobActionsContext, type JobActions } from './components/jobActions';
 import { preloadMachineJobs } from './components/DeferredMachineJobs';
 import { JOB_CAPABILITY, jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
-import { WindowCutOff } from './net/agentLife';
+import { InitialConnection, WindowCutOff } from './net/agentLife';
 import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
@@ -327,6 +327,7 @@ export function App() {
   const idle = useIdleMinutes();
   const [live, setLive] = useState<View | undefined>();
   const [link, setLink] = useState<LinkState>('connecting');
+  const initialConnection = hub && live?.snapshotAtMs === undefined ? (link === 'offline' ? 'offline' : 'connecting') : undefined;
   // t-5406: the link is live but this window is behind what the hub sends it.
   const [behind, setBehind] = useState(false);
   const [api, setApi] = useState<Live | undefined>();
@@ -2147,11 +2148,12 @@ export function App() {
     <GiveNotices.Provider value={giveNoticesUi}>
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
+    <InitialConnection.Provider value={initialConnection}>
     <WindowCutOff.Provider value={!!hub && link !== 'live'}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
-    <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? link : 'live'} cached={!!live} onRetry={api?.retry}>
+    <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
@@ -2183,12 +2185,12 @@ export function App() {
           {...(previews ? { previews, machines: live ? machines(live) : shownDemoMachines, onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
         : phone
         ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : shownDemoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
-          link={hub ? link : 'live'} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
+          link={hub ? initialConnection ?? link : 'live'} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)}
           onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} />
         : <Console agents={agents} machines={live ? machines(live) : shownDemoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
-          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
+          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? initialConnection ?? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
@@ -2262,6 +2264,7 @@ export function App() {
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>
     </WindowCutOff.Provider>
+    </InitialConnection.Provider>
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>
     </GiveNotices.Provider>

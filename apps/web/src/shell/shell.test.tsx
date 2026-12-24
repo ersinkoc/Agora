@@ -1,3 +1,4 @@
+import { InitialConnection } from '../net/agentLife';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
@@ -11,6 +12,7 @@ import { loadBarVariant, loadPlace, parsePlace, savePlace } from './nav';
 import { homeNeedsItem } from '../net/homeQueue';
 import { PLACES, needsCount } from './places';
 import { machineOrder, machineRole } from './MachinesPlace';
+import { Details } from '../components/Inspector';
 import { Shell } from './Shell';
 import type { PlaceProps } from './place';
 
@@ -84,6 +86,29 @@ describe('the frame', () => {
   const props = (place: PlaceProps['nav']['place']): PlaceProps => ({
     state: state(), sources: {}, actions: {} as HostActions, nav: { place, go: () => {} },
     host: { workspace: () => null, panel: () => null, agentList: () => null },
+  });
+  it.each(['home', 'agents', 'board', 'chat', 'usage', 'machines', 'office'] as const)('waits for the first view in %s and its side panels', (place) => {
+    const p = { ...props(place), state: state({ fleet: [], machines: [], approvals: [], link: 'connecting' }) };
+    const details = <Details tab="needs" attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} onOpen={() => {}} />;
+    const draw = (initial?: 'connecting' | 'offline') => renderToStaticMarkup(
+      <InitialConnection.Provider value={initial}>
+        <Shell places={PLACES} props={{ ...p, state: { ...p.state, link: initial ?? 'live' } }} start={null} end={null} aside={details} />
+      </InitialConnection.Provider>,
+    );
+    for (const initial of ['connecting', 'offline'] as const) {
+      const html = draw(initial);
+      const line = place === 'home' ? (initial === 'offline' ? 'fleet-offline-title' : 'fleet-loading')
+        : initial === 'offline' ? 'link-offline' : 'loading-label';
+      expect(html).toContain(t(line));
+      expect(html.includes('class="shell-side"')).toBe(place !== 'office');
+      expect(html).not.toContain(t('attention-empty'));
+      expect(html).not.toContain('kit-empty__title');
+    }
+    const folded = renderToStaticMarkup(<InitialConnection.Provider value="connecting">
+      <Shell places={PLACES} props={p} side={false} start={null} end={null} />
+    </InitialConnection.Provider>);
+    expect(folded).not.toContain('class="shell-side"');
+    expect(renderToStaticMarkup(details)).toContain(t('attention-empty'));
   });
   it('takes a badge from a place\'s hook, and a place\'s own fact to the status bar', () => {
     const places = PLACES.map((p) => (p.id === 'usage' ? { ...p, tone: 'warn' as const, count: undefined, useCount: () => 2, Status: () => <b>plan fact</b> } : p));

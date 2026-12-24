@@ -1,0 +1,1 @@
+- While connecting, the window waits for the first update before reporting empty lists, missing agents, clean folders or that nothing needs you.

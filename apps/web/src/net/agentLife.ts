@@ -16,6 +16,9 @@ export const WAITING_CORE = 150;
 /** This window's own connection is lost: it shows what it last heard, and no ring may claim that an agent works now. */
 export const WindowCutOff = createContext(false);
 
+/** A socket can be live before the first view. Once a view exists, keep showing it through reconnects. */
+export const InitialConnection = createContext<'connecting' | 'offline' | undefined>(undefined);
+
 /** What the window heard of a running agent, by its own clock. */
 export interface LifeV {
   /** The last sign that it does something. */

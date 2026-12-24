@@ -3,6 +3,7 @@
 // lets a request to start an agent be answered from the bar, or that lets an answer go out while the link is down or twice at once, is
 // caught here. Since t-4269 the bar is on an agent's own screen only (the list screens show each request once, as a card), so these run
 // there; phoneFrame.test.tsx covers the list screens.
+import { InitialConnection } from '../net/agentLife';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -446,4 +447,44 @@ describe('a disk running low on the phone', () => {
     home([], { machines: [{ ...laptop, online: false, machine: figures(2 * GB) }] });
     expect(host.querySelector('[data-disk-line]')).toBeNull();
   });
+});
+
+it.each([
+  ['agent', 'That agent is not here any more.'],
+  ['changes', 'All clean'],
+  ['board', 'No projects yet'],
+  ['messages', 'No messages yet'],
+] as const)('waits for the first view before declaring %s empty', (tab, empty) => {
+  const back = vi.fn();
+  const show = (initial?: 'connecting' | 'offline') => act(() => root.render(
+    <InitialConnection.Provider value={initial}>
+      <PhonePlaces needs={0} link={initial ?? 'live'} onRetry={vi.fn()}>
+        {tab === 'agent'
+          ? <PhoneAgent agent={undefined} agents={[]} machines={[]} approvals={[]} onResolve={vi.fn()} onOpen={vi.fn()} onBack={back} />
+          : <PhoneDetails tab={tab} agents={[]} boards={[]} messages={[]} onOpen={vi.fn()} onBack={back} />}
+      </PhonePlaces>
+    </InitialConnection.Provider>,
+  ));
+  for (const state of ['connecting', 'offline'] as const) {
+    show(state);
+    expect(host.textContent).not.toContain(empty);
+    expect(host.querySelectorAll('.phone-link')).toHaveLength(1);
+    expect(host.querySelector('.phone-iconbtn')).toBeTruthy();
+  }
+  show();
+  expect(host.textContent).toContain(empty);
+});
+
+it('does not announce a quiet Needs you page before the first view', () => {
+  const show = (initial?: 'connecting' | 'offline') => act(() => root.render(
+    <InitialConnection.Provider value={initial}>
+      <PhoneHome view="needs" agents={[]} machines={[]} approvals={[]} onResolve={vi.fn()} link={initial ?? 'live'} onOpen={vi.fn()} />
+    </InitialConnection.Provider>,
+  ));
+  show('connecting');
+  expect(host.textContent).not.toContain('All calm.');
+  show('offline');
+  expect(host.textContent).not.toContain('All calm.');
+  show();
+  expect(host.textContent).toContain('All calm.');
 });
