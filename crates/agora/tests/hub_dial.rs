@@ -1273,11 +1273,11 @@ fn the_terminal_console_learns_that_typing_was_refused_for_want_of_a_grant() {
 
 /// A free loopback port between 20000 and 30000, outside every system's ephemeral range (Linux 32768+, macOS and Windows 49152+), so no
 /// `:0` bind of another test running at once is given it (t-832 F2290; the rule of `agora`'s `panelcmd` tests): each call starts its
-/// search 97 apart from a per-process counter, and the port is bound and dropped to check that it is free right then.
+/// search one further in this process's own 20 ports, and the port is bound and dropped to check that it is free right then.
 fn quiet_port() -> u16 {
     static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
+    let start = (std::process::id() % 500 * 20 + call) % 10_000;
     (0..10_000u32)
         // At most 29999, so the cast keeps every value.
         .map(|i| (20_000 + (start + i) % 10_000) as u16)

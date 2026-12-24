@@ -953,13 +953,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   off, or one that starts the test's own folder. They only read, but a new test there can come to depend on the developer's machine: give it
   `AGORA_LAUNCHCTL` and `AGORA_LAUNCH_AGENTS`, as `hub_takeover_standby.rs` does. The same programs reach `systemctl --user` from `PATH` on
   Linux and `schtasks` on Windows (stand-in: `AGORA_SCHTASKS`): read from the code, not measured (**win**, Linux).
-- **A test that failed once on a loaded Mac** (macOS, 2026-12-24, six programs side by side, load 32; alone 30 of 30):
-  `too_much_or_a_bad_name_is_refused` (`agora-platform`, `pass_bytes.rs`) counted descriptor 3 open before its cases and closed after
-  them; what held it was not found.
-- **A test's quiet port can be taken by another test program** (macOS, 2026-12-24, seen once with six programs side by side):
-  `quiet_ports_drawn_together_differ_and_no_ephemeral_bind_is_given_one` (`panelcmd.rs`) found 27843 in use. By reading: four programs
-  draw from the same 20000 to 29999 by their process number, and nothing holds a drawn port until it is used. The same helper is in
-  `agora-node`'s `preview.rs` and `tests/preview.rs` and in `tests/hub_dial.rs`.
 - **A busy terminal may delay input to a second terminal on Windows** (WHITE, 2026-12-23).
   In the four-thread node suite on tree `6175937ca` (`488ff6992` with the five changes through t-13884),
   `flooding_terminal_does_not_delay_input_to_another` in `terminal.rs` took 3.372 s to see the echo in the
@@ -1083,8 +1076,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   opened or reloaded after the restart shows the plain Offline card: the hub keeps no update progress in its projection or `Snapshot`.
   No protocol for it until it is needed.
 - M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
-  cut (the rehearsal used test keys and loopback): on macOS whether an ad hoc program swapped in asks for Local Network again on a LAN
-  hub address; a put-back is reported only by programs from that release on.
+  cut (the rehearsal used test keys and loopback); a put-back is reported only by programs from that release on. On macOS the swap loses
+  Local Network access ([seen 2026-12-03](../reviews/2026-12-02-node-update-rehearsal.md), updated from a terminal, not the window).
 - **Keep typing responsive beside many busy terminals** (t-13459). In [headless Linux runs](../design/performance.md#typing-beside-16-active-terminals-t-13459)
   the echo appeared at p95 85–116.4 ms with 16 staggered redraws and 429.5–648 ms with 16 continuous writers.
   The old 16 MB command used five writers. Repeat the one gmktec sample per mode without other projects running.

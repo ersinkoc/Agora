@@ -30,6 +30,20 @@ fn open_fds() -> Vec<i32> {
         .collect()
 }
 
+/// Waits until this process holds no terminal any more. The threads that read one let go of their copy as they end, which can be after
+/// the terminal itself was dropped, and the next test would count it as open.
+fn terminals_let_go() {
+    let end = Instant::now() + Duration::from_secs(5);
+    // SAFETY: isatty on a number only asks.
+    while open_fds()
+        .iter()
+        .any(|&fd| unsafe { libc::isatty(fd) } == 1)
+    {
+        assert!(Instant::now() < end, "a terminal stays open");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -124,6 +138,8 @@ fn terminal_result(cfg: &PtyConfig) -> io::Result<String> {
         }
     }
     let _ = pty.wait();
+    drop(pty);
+    terminals_let_go();
     let text = String::from_utf8_lossy(&out).into_owned();
     Ok(text
         .lines()
@@ -321,6 +337,7 @@ fn a_held_start_reads_its_bytes() {
         .unwrap_or_else(|| panic!("no result in {text:?}"));
     assert!(got.ends_with(&format!("hex={}", hex(&bytes))), "{got}");
     drop(t);
+    terminals_let_go();
 }
 
 /// What the node sends the holder is a copy; its own stays until it closes it, and a start after `close` is `Spent`.

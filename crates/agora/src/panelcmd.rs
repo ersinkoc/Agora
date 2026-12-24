@@ -465,13 +465,31 @@ mod tests {
         })
     }
 
+    /// Where the search of a process's `call`-th port starts, from 20000: each process number has 20 ports of its own (500 apart share).
+    fn quiet_start(process: u32, call: u32) -> u32 {
+        (process % 500 * 20 + call) % 10_000
+    }
+
+    /// Test programs run side by side have process numbers close together: their first 20 ports are never the same.
+    #[test]
+    fn test_programs_side_by_side_draw_different_ports() {
+        let ports = |process: u32| (0..20).map(move |call| quiet_start(process, call));
+        for apart in 1..500 {
+            let mine: std::collections::BTreeSet<u32> = ports(4_321).collect();
+            assert_eq!(mine.len(), 20);
+            assert!(
+                ports(4_321 + apart).all(|p| !mine.contains(&p)),
+                "{apart} apart"
+            );
+        }
+    }
+
     fn choose_quiet_port(
         issued: &mut std::collections::BTreeSet<u16>,
         mut available: impl FnMut(u16) -> bool,
     ) -> u16 {
         // Bounded by the 10,000-port range, never reset while this process's finite tests may still use an issued port.
-        let call = issued.len() as u32;
-        let start = (std::process::id() % 10_000 + call * 97 % 10_000) % 10_000;
+        let start = quiet_start(std::process::id(), issued.len() as u32);
         let port = (0..10_000u32)
             // At most 29999, so the cast keeps every value.
             .map(|i| (20_000 + (start + i) % 10_000) as u16)
@@ -483,8 +501,8 @@ mod tests {
 
     #[test]
     fn quiet_port_searches_that_skip_taken_candidates_do_not_reissue_a_port() {
-        let start = std::process::id() % 10_000;
-        // The first 97 candidates are occupied. The first draw scans to the second draw's starting point.
+        let start = quiet_start(std::process::id(), 0);
+        // The first 97 candidates are occupied, the second draw's starting point too: both draws scan to the same first free port.
         let available = |p: u16| (u32::from(p) - 20_000 + 10_000 - start) % 10_000 >= 97;
         let mut issued = std::collections::BTreeSet::new();
         let first = choose_quiet_port(&mut issued, available);
