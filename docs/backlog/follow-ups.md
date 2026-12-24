@@ -794,13 +794,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on four threads. Measure time to deliver input and time to see the echo separately under load. Keep the
   two-second limit until the cause is known.
 
-- **A restart after a turn takes longer than the test allows on a busy Windows machine** (WHITE, 2026-12-23).
-  In `resume_fork.rs`, `restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable` saw three
-  launches of four in the suite on `895451387` with four test changes. Alone on `488ff6992` it saw two of
-  four three times (42.70, 44.92, 49.32 s). The same happened twice on `v0.3.96` (33.81, 35.13 s).
-  On that tag the first two launch records were 3.80 and 4.57 s apart. The ten-second wait checks its deadline
-  between synchronous ticks. Measure the ticks and shell starts under load. Is this only the test's clock, or
-  does a person also wait that long for a restarting agent? Keep all four launches and the session chain check.
+- **The 10 s wait for four launches in `resume_fork.rs`** timed out on 0.3.96, not reproduced in 14 runs on WHITE (2026-12-24).
+  In 13 timed runs (1–4 at once), the wait took 1,643–2,834 ms, ticks together 293–600 ms and each shell script 86–462 ms. Keep the limit.
 
 - **A hub test depends on time outside its control** (WHITE, 2026-12-23, t-13514 with t-13504).
   `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
