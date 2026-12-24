@@ -87,7 +87,20 @@ pub(crate) fn say_error(say: &Say, dir: &Path, e: &std::io::Error) -> bool {
     true
 }
 
-fn say_problem(say: &Say, dir: &Path, problem: Problem) {
+/// Directory writes with their own fallback message keep the original reason for other failures.
+pub(crate) fn say_denied(
+    say: &dyn crate::remotecmd::Report,
+    dir: &Path,
+    error: &std::io::Error,
+) -> bool {
+    if Problem::from_io(error) != Some(Problem::Denied) {
+        return false;
+    }
+    say_problem(say, dir, Problem::Denied);
+    true
+}
+
+fn say_problem(say: &dyn crate::remotecmd::Report, dir: &Path, problem: Problem) {
     say.err(problem.id(), &[("dir", dir.display().to_string().into())]);
 }
 

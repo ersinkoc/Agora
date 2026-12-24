@@ -407,6 +407,9 @@ fn install_roles(say: &Say, h: &Path, roles: &[Role], setup: bool) -> ExitCode {
     crate::private_home(h);
     for d in ["run", "logs"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
+            if crate::storagecheck::say_denied(say, &h.join(d), &e) {
+                return ExitCode::from(1);
+            }
             say.err(
                 key!("frontdoor-failed"),
                 &[("reason", e.to_string().into())],

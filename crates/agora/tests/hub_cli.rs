@@ -85,6 +85,25 @@ fn tmp(name: &str) -> Tmp {
 }
 
 #[test]
+fn cli_guidance_for_an_occupied_port_names_the_address_and_a_way_out() {
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = busy.local_addr().unwrap().to_string();
+    for lang in ["en", "tr"] {
+        let home = tmp(&format!("occupied-{lang}"));
+        let out = agora(&home, &["hub", "run", "--listen", &addr])
+            .env("AGORA_LANG", lang)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains(&addr) && text.contains("--listen") && !text.contains("os error"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_machine_enrolls_connects_and_its_agent_shows_up_in_the_hub() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;

@@ -503,6 +503,9 @@ fn tailscale_on(say: &dyn Report, dir: &Path, port: Option<u16>, serve: bool) ->
         Err(p) => return problem_refusal(say, p),
     };
     let fail = |e: std::io::Error| {
+        if crate::storagecheck::say_denied(say, dir, &e) {
+            return ExitCode::from(1);
+        }
         say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
         ExitCode::from(1)
     };

@@ -514,13 +514,24 @@ impl Say {
             .unwrap_or_else(|| self.text(&e.code.replace('.', "-"), &args));
         // The sentence ends in a parameter from the other side (`adapter-agent_exited`'s `stderr_tail`), which may be empty or
         // end in a line break; the line printed ends at its text.
-        self.text(
+        let mut line = self.text(
             key!("cli-error"),
             &[
                 ("code", e.code.as_str().into()),
                 ("message", message.trim().into()),
             ],
-        )
+        );
+        let hint = match e.code.as_str() {
+            "agent.not_found" if matches!(e.params.get("agent_id").and_then(|v| v.value.as_ref()), Some(Value::Str(id)) if !id.contains('/')) =>
+            {
+                key!("cli-agent-list-hint")
+            }
+            "project.not_found" => key!("cli-project-cwd-hint"),
+            _ => return line,
+        };
+        line.push('\n');
+        line.push_str(&self.text(hint, &[]));
+        line
     }
 }
 
@@ -1436,7 +1447,11 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("control-token-reachable", _) => key!("doctor-control-token-reachable"),
         ("protected-path-reachable", _) => key!("doctor-protected-path-reachable"),
         ("git", Status::Ok) => key!("doctor-git"),
-        ("git", _) => key!("doctor-git-missing"),
+        ("git", _) => match std::env::consts::OS {
+            "windows" => key!("doctor-git-missing-windows"),
+            "macos" => key!("doctor-git-missing-macos"),
+            _ => key!("doctor-git-missing"),
+        },
         ("trusted-alternates", Status::Ok) => key!("doctor-trusted-alternates"),
         ("trusted-alternates", _) => key!("doctor-trusted-alternates-unreadable"),
         ("data-dir", Status::Ok) => key!("doctor-data-dir"),
@@ -3009,6 +3024,72 @@ mod unreachable_tests {
 mod remote_error_tests {
     use super::*;
     use agora_protocol::{Error, ErrorCode};
+
+    #[test]
+    fn cli_guidance_after_a_missing_name_keeps_the_error_and_its_code() {
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let say = Say(catalog);
+            for (code, key, name, hint) in [
+                (
+                    ErrorCode::AgentNotFound,
+                    "agent_id",
+                    "agent-3",
+                    "agora agent list",
+                ),
+                (ErrorCode::ProjectNotFound, "project_id", "notes", "--cwd"),
+            ] {
+                let error = Error::new(code).with(key, name).to_info();
+                let text = say.remote_error_text(&error);
+                let (first, next) = text.split_once('\n').unwrap();
+                assert!(
+                    first.contains(&error.code) && first.contains(name),
+                    "{text}"
+                );
+                assert!(next.contains(hint), "{text}");
+            }
+            let remote = Error::new(ErrorCode::AgentNotFound)
+                .with("agent_id", "mac/agent-3")
+                .to_info();
+            let text = say.remote_error_text(&remote);
+            assert!(
+                text.contains("mac/agent-3") && !text.contains("agora agent list"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_guidance_for_git_and_pairing_names_the_next_command() {
+        let git = doctor_sentence(&agora_node::doctor::Check {
+            id: "git",
+            status: agora_node::doctor::Status::Warn,
+            detail: String::new(),
+            args: Vec::new(),
+        })
+        .unwrap();
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let say = Say(catalog);
+            let line = say.text(git, &[]);
+            assert!(line.contains("git --version"));
+            assert_eq!(
+                line.contains("xcode-select --install"),
+                std::env::consts::OS == "macos"
+            );
+            assert_eq!(
+                line.contains("Git for Windows"),
+                std::env::consts::OS == "windows"
+            );
+            let shared = say.text(key!("pair-expired"), &[]);
+            assert!(!shared.contains("agora join") && !shared.contains("agora pair open"));
+            let expired = say.text(key!("join-pair-expired"), &[]);
+            assert!(expired.contains("agora join") && expired.contains("agora pair open"));
+            let away = say.text(
+                key!("join-unreachable"),
+                &[("reason", "offline".into()), ("address", "office".into())],
+            );
+            assert!(away.contains("office") && away.contains("agora status"));
+        }
+    }
 
     #[test]
     fn a_changed_project_identity_says_what_to_do_instead_of_reading_like_a_protocol_bug() {

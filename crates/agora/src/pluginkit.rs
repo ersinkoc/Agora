@@ -169,10 +169,7 @@ fn new(say: &Say, id: &str, folder: Option<&str>) -> ExitCode {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             say.err(key!("cli-plugin-new-exists"), &[("folder", shown.into())]);
         } else {
-            say.err(
-                key!("cli-plugin-write-failed"),
-                &[("path", shown.into()), ("reason", e.to_string().into())],
-            );
+            crate::err_line(&write_error(say, &shown, &e));
         }
         return ExitCode::from(1);
     }
@@ -184,13 +181,11 @@ fn new(say: &Say, id: &str, folder: Option<&str>) -> ExitCode {
             .open(&path)
             .and_then(|mut f| f.write_all(bytes));
         if let Err(e) = written {
-            say.err(
-                key!("cli-plugin-write-failed"),
-                &[
-                    ("path", printable(&path.display().to_string()).into()),
-                    ("reason", e.to_string().into()),
-                ],
-            );
+            crate::err_line(&write_error(
+                say,
+                &printable(&path.display().to_string()),
+                &e,
+            ));
             return ExitCode::from(1);
         }
     }
@@ -598,13 +593,11 @@ fn pack_once(
     if let Some(m) = &packed.manifest {
         let path = folder.join(MANIFEST);
         if let Err(e) = std::fs::write(&path, m) {
-            say.err(
-                key!("cli-plugin-write-failed"),
-                &[
-                    ("path", printable(&path.display().to_string()).into()),
-                    ("reason", e.to_string().into()),
-                ],
-            );
+            crate::err_line(&write_error(
+                say,
+                &printable(&path.display().to_string()),
+                &e,
+            ));
             return false;
         }
         // The package itself may be going to stdout: what was done is said on stderr then.
@@ -628,10 +621,7 @@ fn pack_once(
     }
     let shown_out = printable(&out.display().to_string());
     if let Err(e) = write_whole(out, &packed.bundle) {
-        say.err(
-            key!("cli-plugin-write-failed"),
-            &[("path", shown_out.into()), ("reason", e.to_string().into())],
-        );
+        crate::err_line(&write_error(say, &shown_out, &e));
         return false;
     }
     say.out(
@@ -644,6 +634,16 @@ fn pack_once(
     );
     *last = Some(packed.bundle);
     true
+}
+
+fn write_error(say: &Say, path: &str, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return say.text(key!("cli-write-denied"), &[("path", path.into())]);
+    }
+    say.text(
+        key!("cli-plugin-write-failed"),
+        &[("path", path.into()), ("reason", error.to_string().into())],
+    )
 }
 
 /// Writes a file whole: into a hidden file beside it, then renamed over it, so a window watching it never reads half a package.
@@ -742,6 +742,29 @@ mod tests {
             String::from_utf8(only.bundle).unwrap(),
             r#"{"agora-plugin-bundle":1,"files":{"agora-plugin.json":"e30="}}"#
         );
+    }
+
+    #[test]
+    fn cli_guidance_for_writes_keeps_other_system_reasons() {
+        for catalog in [
+            agora_i18n::Catalog::english(),
+            agora_i18n::Catalog::turkish(),
+        ] {
+            let say = Say(catalog);
+            let denied =
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "internal detail");
+            let message = write_error(&say, "notes/file", &denied);
+            assert!(
+                message.contains("notes/file") && !message.contains("internal detail"),
+                "{message}"
+            );
+            let other = std::io::Error::other("system detail");
+            let message = write_error(&say, "notes/file", &other);
+            assert!(
+                message.contains("notes/file") && message.contains("system detail"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

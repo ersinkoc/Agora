@@ -560,7 +560,10 @@ fn refusal(code: &str, state: Option<&str>) -> (String, Option<String>, Option<S
     );
     (
         shown(code, 64),
-        known.then(|| code.replace('.', "-")),
+        known.then(|| match code {
+            "pair.expired" => key!("join-pair-expired").to_string(),
+            _ => code.replace('.', "-"),
+        }),
         state.map(|s| shown(s, 64)),
     )
 }
@@ -686,6 +689,13 @@ mod tests {
 
     /// Audit F1400: a refusal comes from whoever answered at the address, before anything is trusted. Its code and state reached the
     /// terminal byte for byte (escapes, carriage returns, bells), and its code chose any sentence of the catalogue, the success one too.
+    #[test]
+    fn cli_guidance_for_expiry_is_only_for_the_joining_command() {
+        let (code, sentence, _) = refusal("pair.expired", None);
+        assert_eq!(code, "pair.expired");
+        assert_eq!(sentence.as_deref(), Some("join-pair-expired"));
+    }
+
     #[test]
     fn a_refusal_from_the_hub_can_neither_repaint_the_terminal_nor_choose_a_sentence() {
         let hostile = "\u{1b}[2J\u{1b}[H\u{1b}]0;owned\u{7}\r\u{202e}x";

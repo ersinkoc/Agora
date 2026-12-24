@@ -524,6 +524,9 @@ pub fn enable(say: &Say, o: &Opts) -> ExitCode {
     crate::private_home(&h);
     for d in ["logs", "run"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
+            if crate::storagecheck::say_denied(say, &h.join(d), &e) {
+                return ExitCode::from(1);
+            }
             say.err(
                 key!("cli-standby-run-failed"),
                 &[("reason", e.to_string().into())],

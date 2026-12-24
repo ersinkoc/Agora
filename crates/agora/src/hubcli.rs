@@ -775,10 +775,14 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             .map_err(|e| e.to_string())?;
         let ran = rt.block_on(async {
             state.hub.start_audit_status_writer();
-            let listener =
-                tokio::net::TcpListener::bind(o.listen.as_deref().unwrap_or(DEFAULT_LISTEN))
-                    .await
-                    .map_err(|e| e.to_string())?;
+            let address = o.listen.as_deref().unwrap_or(DEFAULT_LISTEN);
+            let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    say.text(key!("cli-listen-address-busy"), &[("addr", address.into())])
+                } else {
+                    e.to_string()
+                }
+            })?;
             let addr = listener.local_addr().map_err(|e| e.to_string())?;
             sessions.listening_on(addr);
             // ADR-0065, spec section 5b: the hub's certificate names the addresses the hub is reachable at (the `--name` values,
