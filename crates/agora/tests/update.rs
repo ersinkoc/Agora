@@ -153,8 +153,51 @@ fn triple_and_ext() -> Option<(&'static str, &'static str)> {
         ("linux", "aarch64") => Some(("aarch64-unknown-linux-gnu", "")),
         ("macos", "x86_64") => Some(("x86_64-apple-darwin", "")),
         ("macos", "aarch64") => Some(("aarch64-apple-darwin", "")),
+        ("windows", "x86_64") => Some(("x86_64-pc-windows-msvc", ".exe")),
         _ => None,
     }
+}
+
+/// The program of a stand-in release: `--version` says `version`, anything else says `otherwise`. A shell script, and on Windows, which
+/// starts no script as a program, a small program that reads both from its own last line.
+fn stand_in(version: &str, otherwise: &str) -> Vec<u8> {
+    if std::env::consts::OS != "windows" {
+        return format!(
+            "#!/bin/sh\ncase \"$1\" in --version) echo 'Agora {version}';; *) echo '{otherwise}';; esac\n"
+        )
+        .into_bytes();
+    }
+    static PROGRAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let mut program = PROGRAM
+        .get_or_init(|| {
+            let dir = Folder::new();
+            let (source, built) = (dir.join("stand_in.rs"), dir.join("stand_in.exe"));
+            std::fs::write(
+                &source,
+                r#"fn main() {
+    let me = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    let last = me.rsplit(|b| *b == b'\n').next().unwrap();
+    let (version, otherwise) = std::str::from_utf8(last).unwrap().split_once('|').unwrap();
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("Agora {version}");
+    } else {
+        println!("{otherwise}");
+    }
+}
+"#,
+            )
+            .unwrap();
+            let made = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+                .args(["--edition", "2021", "-o"])
+                .args([&built, &source])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            std::fs::read(&built).unwrap()
+        })
+        .clone();
+    program.extend(format!("\n{version}|{otherwise}").into_bytes());
+    program
 }
 
 fn keygen(dir: &Path, name: &str) -> PathBuf {
@@ -621,8 +664,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let dir = Folder::new();
     // t-10452: this machine's own root updater (on one where it is set up) is never handed this test's release.
     let machine_inbox = machine_root_update_inbox();
-    let new_program =
-        b"#!/bin/sh\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec();
+    let new_program = stand_in("9.9.9", "updated-program");
     let asset = dir.join("asset");
     std::fs::write(&asset, &new_program).unwrap();
     let release_key = keygen(&dir, "release");
@@ -661,7 +703,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     // ADR-0142 Amendment B: a good release whose agent list is signed for another use (as a file): the update is done, the list is
     // not kept.
-    let program_4 = b"#!/bin/sh\necho 'Agora 9.9.4'\n".to_vec();
+    let program_4 = stand_in("9.9.4", "");
     files.insert(
         format!("/releases/download/v9.9.4/{name}"),
         program_4.clone(),
@@ -821,7 +863,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
 
     // t-581 F2: a release host that tags an older, validly signed program as the newest is refused: the program must say it is the
     // version it was fetched as. Asked for by its version (`--version`), an older one is installed, and the command says it is older.
-    let old_program = b"#!/bin/sh\necho 'Agora 0.0.1'\n".to_vec();
+    let old_program = stand_in("0.0.1", "");
     let old_asset = dir.join("old-asset");
     std::fs::write(&old_asset, &old_program).unwrap();
     let old_signature = sign(&old_asset, &release_key);
@@ -1607,7 +1649,7 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
     let dir = Folder::new();
     let key = keygen(&dir, "release");
     let name = format!("agora-{triple}{ext}");
-    let small = b"#!/bin/sh\necho 'Agora 9.9.9'\n".to_vec();
+    let small = stand_in("9.9.9", "");
     let m = manifest("9.9.9", triple, &name, &small);
     let mut files = HashMap::new();
     files.insert(
@@ -1767,7 +1809,7 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     } else {
         ("aarch64-apple-darwin", "agora-aarch64-apple-darwin")
     };
-    let program_of = |v: &str| format!("#!/bin/sh\necho 'Agora {v}'\n").into_bytes();
+    let program_of = |v: &str| stand_in(v, "");
     let two_targets = |version: &str, program: &[u8], other_program: &[u8]| {
         let mut rows = [
             (triple, name.as_str(), program),
@@ -1922,8 +1964,8 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     std::fs::write(
         lan_home.join("machine.toml"),
         format!(
-            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:7444\"\nhub_names = []\nhub_dir = \"{}\"\nnode_projects = []\n",
-            lan.display()
+            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:7444\"\nhub_names = []\nhub_dir = {:?}\nnode_projects = []\n",
+            lan.display().to_string()
         ),
     )
     .unwrap();
@@ -2069,13 +2111,14 @@ struct Scratch {
 }
 
 fn scratch() -> Option<Scratch> {
-    scratch_for(triple_and_ext()?)
-}
-
-fn scratch_for((triple, ext): (&'static str, &'static str)) -> Option<Scratch> {
+    let Some((triple, ext)) = triple_and_ext() else {
+        eprintln!("skipped: no release is made for this system");
+        return None;
+    };
     if Command::new("curl").arg("--version").output().is_err()
         || Command::new("ssh-keygen").arg("-?").output().is_err()
     {
+        eprintln!("skipped: no curl or ssh-keygen");
         return None;
     }
     let dir = Folder::new();
@@ -2093,7 +2136,7 @@ fn scratch_for((triple, ext): (&'static str, &'static str)) -> Option<Scratch> {
         home,
         triple,
         name: format!("agora-{triple}{ext}"),
-        new_program: b"#!/bin/sh\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec(),
+        new_program: stand_in("9.9.9", "updated-program"),
     })
 }
 
@@ -2194,7 +2237,7 @@ fn a_list_of_hosts_uses_the_first_that_answers_and_the_highest_release() {
         &s.new_program,
     );
     let b = serve_moved(newer, "9.9.9", "/none", "/b");
-    let older_program = b"#!/bin/sh\necho 'Agora 9.9.4'\n".to_vec();
+    let older_program = stand_in("9.9.4", "");
     let older = host_files(
         &s.dir,
         &s.key,
@@ -2634,15 +2677,7 @@ fn an_update_with_nothing_to_install_makes_a_missing_second_name() {
     if !agora_platform::PTY_SUPPORTED {
         return;
     }
-    // Windows too, unlike the tests that put a shell script in the program's place: nothing is installed here.
-    let windows = cfg!(windows).then_some(("x86_64-pc-windows-msvc", ".exe"));
-    let Some(target) = triple_and_ext().or(windows) else {
-        return;
-    };
-    let Some(mut s) = scratch_for(target) else {
-        eprintln!("skipped: no curl or ssh-keygen");
-        return;
-    };
+    let Some(mut s) = scratch() else { return };
     let exe = std::env::consts::EXE_SUFFIX;
     let (bin, theirs) = (s.dir.join("bin"), s.dir.join("theirs"));
     for d in [&bin, &theirs] {
