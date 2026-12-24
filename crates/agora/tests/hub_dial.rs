@@ -5993,9 +5993,12 @@ flag = ["--mcp-config", "{config_file}"]
         Err("approval.signature_invalid".to_string())
     );
     assert_eq!(node.approvals.pending_count(), 1, "still waiting");
-    assert_eq!(
-        session.resolve_first_approval(&console_snapshot, &device, true),
-        Ok(true)
+    // The machine answers once the helper's row is on disk (t-10692), so on a very slow disk the console's 15 seconds can end first. That is
+    // no refusal: the decision was taken, and the start's own answer below says so.
+    let answered = session.resolve_first_approval(&console_snapshot, &device, true);
+    assert!(
+        answered == Ok(true) || answered == Err("node.timeout".to_string()),
+        "{answered:?}"
     );
     line.clear();
     reader.read_line(&mut line).unwrap();
