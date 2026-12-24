@@ -155,10 +155,10 @@ cli-unknown-project = No project named { $project } is registered on this machin
 cli-ambiguous-project = More than one project is registered; choose one with --project.
 cli-no-projects = This machine has no projects. Start it with --project PATH.
 cli-plugin-usage = Usage: agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
-cli-plugin-new-done = Made the plugin { $id } in { $folder }. Next: "agora plugin pack { $folder } --out { $id }.json --write-hashes --watch", then in the window open Plugins, Load from a file…, and choose { $id }.json. { $folder }/README.md says more.
+cli-plugin-new-done = Made the plugin { $id } in { $folder }. Open a terminal in that folder. Run `agora plugin pack . --out ../{ $id }.json --write-hashes --watch` to write the package one folder up. Press Ctrl+C to stop watching. In the window open Plugins, Load from a file…, and choose { $id }.json. See README.md in the plugin folder.
 cli-plugin-new-bad-id = "{ $id }" cannot be a plugin's id: use lower-case letters, digits and "-" (at most 40, not starting with "-").
 cli-plugin-new-exists = { $folder } already exists, so nothing was written. Choose another folder.
-cli-plugin-write-failed = Could not write { $path }: { $reason }
+cli-plugin-write-failed = Could not write { $path } ({ $reason }). Check that the parent folder exists and you can write there. If the file is read-only, choose a new output file.
 cli-plugin-ok = { $path } passes the window's checks: { $name } { $version } ({ $id }), { $panels ->
     [one] one panel
    *[other] { $panels } panels
@@ -1196,7 +1196,7 @@ frontdoor-resume-saved = Saved. Agora uses this choice when it starts on this ma
 frontdoor-get-started = Agora is not set up on this machine yet. Run `agora` in a terminal and answer the setup questions. (Settings are kept in { $path }.)
 frontdoor-set-up-by-hand = This machine already has an Agora started by hand ({ $path }). `agora` does not take it over yet: keep using `agora hub run` and `agora node run`, or set AGORA_HOME to a new folder to let `agora` set one up there.
 frontdoor-saved = Saved in { $path }.
-frontdoor-bad-machine-file = { $path } could not be read. Fix it, or delete it and run `agora` again to answer the first question anew.
+frontdoor-bad-machine-file = Agora could not read the settings in { $path }. Keep a copy before making changes. Check that you can read the file and correct any mistakes, then run `agora` again.
 frontdoor-not-set-up = Agora is not set up on this machine yet. Run `agora` first.
 frontdoor-no-port = No free port was found from { $port } on.
 frontdoor-windows-path = Windows could not start Agora. The service folder path is { $length } characters long. This Windows operation needs fewer than { $limit }. Use a shorter AGORA_HOME path.
