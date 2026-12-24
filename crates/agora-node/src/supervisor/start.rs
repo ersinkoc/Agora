@@ -1021,8 +1021,11 @@ impl Supervisor {
                 &worktree,
                 planned,
             )?;
-            let private_config =
-                private.then(|| req.worktree_root.join(".sessions").join(&req.name));
+            // Named with the agent too, so the node knows whose it is once the agent is forgotten (`daemon::sweep_session_folders`).
+            let private_config = private.then(|| {
+                let own = format!("{}.{}", req.name, id.as_str());
+                req.worktree_root.join(".sessions").join(own)
+            });
             // ADR-0154 (`[sessions] launch_args`): a continued conversation keeps the chosen options and settings only where its kind
             // takes them with its resume.
             let keeps_options = picked.is_none() || self.picked_session_keeps_options(&req.kind);

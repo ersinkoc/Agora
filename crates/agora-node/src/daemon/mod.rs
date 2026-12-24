@@ -732,6 +732,24 @@ fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
     }
 }
 
+/// t-14134: removes the folders in `sessions` (an agent's own mesh settings, `<name>.<agent>` or `resume-<agent>`) of agents this node
+/// no longer knows. One it still knows may be resumed, so it keeps its folder. A folder that does not say whose it is stays (older
+/// starts named it without the agent).
+fn sweep_session_folders(sessions: &Path, known: impl Fn(&str) -> bool) {
+    for e in std::fs::read_dir(sessions).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let agent = name.to_str().and_then(|n| {
+            n.strip_prefix("resume-")
+                .or_else(|| n.rsplit_once('.').map(|(_, agent)| agent))
+                .filter(|a| crate::agent_socket::is_agent_id(a))
+        });
+        // A link is not a folder here, and none inside is followed.
+        if e.file_type().is_ok_and(|t| t.is_dir()) && agent.is_some_and(|a| !known(a)) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// t-6088 B: how long an agent's report waits for its start's put-back ([`HookReports::check_inside`]).
 const STARTING_REPORT_WAIT: Duration = Duration::from_secs(2);
 

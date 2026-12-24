@@ -173,9 +173,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   nothing it holds grows ([figures](../reviews/2026-12-24-does-anything-grow.md)). Returning unused pages, as the node does, helped only in
   part. Next: the hub with the default pools, with 2 and with 1, under many windows and much terminal output at once, p95 and p99 of the
   delay beside the memory. Only if a cap costs nothing measurable, set it.
-- **The mesh settings of ended agents are never removed** (t-14134). An agent started in the project's own folder leaves
-  `worktrees/.sessions/<name>/.agora-mcp.json` (about 200 bytes) in the node's home for good; a node that starts many agents gathers one
-  small folder for each. A way: remove it when the agent is forgotten or its record ages out, not at its end (Resume writes its own).
 - **Wake the supervisor on events where possible** (t-13360). At 40 idle agents the loop used 21–24%
   of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
   exits and preserve the deadlines for retries, approvals and restarts. Compare the

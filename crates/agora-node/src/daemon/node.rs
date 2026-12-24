@@ -513,6 +513,13 @@ impl Node {
             // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
             // taken up keep theirs (they were started naming it).
             sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
+            // Only in this node's own home: a worktree folder chosen by the person may be another node's too, whose agents have the
+            // same names. And only by a whole ledger: one that could not be read knows nobody, also not the agents that can be resumed.
+            if ledger.knows_all() && cfg.worktree_root.parent() == cfg.data_dir.parent() {
+                sweep_session_folders(&cfg.worktree_root.join(".sessions"), |id| {
+                    keep.contains(&id) || ledger.get(id).is_some()
+                });
+            }
             // ADR-0197: the runs taken up above (the holder's take-up is the only path that gives the supervisor a run at a start; the
             // t-6465 adoption only records a process in the ledger) have their kept job recipes; every other agent's kept recipe goes.
             sup.sweep_job_envs();

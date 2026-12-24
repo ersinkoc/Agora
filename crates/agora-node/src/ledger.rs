@@ -536,6 +536,8 @@ fn drop_kept(st: &mut State, agent: &str, dir: Option<&Path>) -> Option<String> 
 pub struct Ledger {
     /// `None`: kept in memory only (tests, a node without a data folder).
     path: Option<PathBuf>,
+    /// See [`Self::knows_all`].
+    whole: bool,
     state: Arc<Mutex<State>>,
     /// Held through a whole write (snapshot, temporary file, rename): two writers never share the temporary file, and the newer
     /// snapshot is always the one left on disk. Taken before `state`, never after it.
@@ -1252,6 +1254,7 @@ impl Ledger {
     pub fn in_memory() -> Self {
         Self {
             path: None,
+            whole: false,
             state: Arc::new(Mutex::new(State {
                 next_id: 1,
                 ..State::default()
@@ -1274,6 +1277,7 @@ impl Ledger {
             ..State::default()
         };
         let mut complete = false;
+        let aside = format!("{LEDGER_FILE}.unreadable-");
         match std::fs::metadata(&path) {
             Ok(meta) => {
                 // A file that cannot be read now (a disk error, no permission) is an error, never set aside: the next start may read
@@ -1313,7 +1317,6 @@ impl Ledger {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // Stopped after an unreadable one was set aside and before the new one was written: the ids it gave are not known here.
-                let aside = format!("{LEDGER_FILE}.unreadable-");
                 for f in std::fs::read_dir(&dir)? {
                     if f?.file_name().to_string_lossy().starts_with(&aside) {
                         state.next_id = now_ms / 1000;
@@ -1322,6 +1325,9 @@ impl Ledger {
             }
             Err(e) => return Err(e),
         }
+        let whole = complete
+            && std::fs::read_dir(&dir)?
+                .all(|f| f.is_ok_and(|f| !f.file_name().to_string_lossy().starts_with(&aside)));
         for e in state.entries.values_mut() {
             if let Some(n) = id_number(&e.agent_id) {
                 state.next_id = state.next_id.max(n.saturating_add(1));
@@ -1334,6 +1340,7 @@ impl Ledger {
         state.dirty = true;
         let ledger = Self {
             path: Some(path),
+            whole,
             state: Arc::new(Mutex::new(state)),
             write: Arc::new(Mutex::new(())),
         };
@@ -1347,6 +1354,12 @@ impl Ledger {
 
     fn st(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether an agent that is not in the ledger is one the node forgot: the file was read whole as the node started, and no earlier
+    /// one lies beside it that could not be read (damaged, or a newer Agora's), whose agents nobody here knows.
+    pub(crate) fn knows_all(&self) -> bool {
+        self.whole
     }
 
     /// The number the node's next agent id must start from, so an id is never given twice across restarts (an interrupted
@@ -5626,7 +5639,9 @@ mod tests {
         assert_eq!((e.folder.as_str(), e.directory), ("/work/two", true));
         drop(l);
         // And after a restart, where it is offered again in that folder.
-        let e = Ledger::open(&dir, 10).unwrap().get("agent-2").unwrap();
+        let l = Ledger::open(&dir, 10).unwrap();
+        assert!(l.knows_all());
+        let e = l.get("agent-2").unwrap();
         assert!(e.interrupted());
         assert_eq!((e.folder.as_str(), e.directory), ("/work/two", true));
     }
@@ -5652,6 +5667,11 @@ mod tests {
         std::fs::write(dir.join(LEDGER_DIR).join(LEDGER_FILE), b"{not json").unwrap();
         let l = Ledger::open(&dir, 1_800_000_000_000).unwrap();
         assert!(l.interrupted().is_empty());
+        // t-14134: it knows nobody, so nothing of an agent it does not list may go; nor at any later start while that file lies there.
+        assert!(!l.knows_all());
+        drop(l);
+        let l = Ledger::open(&dir, 1_800_000_000_000).unwrap();
+        assert!(!l.knows_all());
         // Ids continue from a floor no earlier run can have reached, not from 1.
         assert_eq!(l.next_id(), 1_800_000_000);
         assert!(dir

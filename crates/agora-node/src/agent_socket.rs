@@ -85,7 +85,7 @@ pub fn sweep(dir: &Path, ended: impl Fn(&str) -> bool) {
     }
 }
 
-fn is_agent_id(name: &str) -> bool {
+pub(crate) fn is_agent_id(name: &str) -> bool {
     name.strip_prefix("agent-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }

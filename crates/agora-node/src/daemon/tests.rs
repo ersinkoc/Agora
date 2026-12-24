@@ -2015,6 +2015,26 @@ mod announce_tests {
         assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
         // t-10581 S3: a confined Windows run's file of a kept agent is kept with it.
         assert!(hooks.join(leaf2).exists());
+        // t-14134: the mesh settings folder of an agent the node no longer knows goes; one that does not say whose it is stays.
+        let sessions = dir.join("sessions-sweep");
+        let made = [
+            "peer-1a.agent-1",
+            "peer-1b.agent-2",
+            "resume-agent-1",
+            "resume-agent-2",
+            "peer-1c",
+            "a.b",
+        ];
+        for f in made {
+            std::fs::create_dir_all(sessions.join(f)).unwrap();
+            std::fs::write(sessions.join(f).join(".agora-mcp.json"), "{}").unwrap();
+        }
+        std::fs::write(sessions.join("note.agent-1"), "").unwrap();
+        sweep_session_folders(&sessions, |id| id == "agent-2");
+        let there: Vec<bool> = made.iter().map(|f| sessions.join(f).exists()).collect();
+        assert_eq!(there, [false, true, false, true, true, true]);
+        assert!(sessions.join("note.agent-1").exists());
+        sweep_session_folders(&dir.join("absent"), |_| false);
         // ADR-0133 decision 4: only https origins, normalised; anything else adds nothing and is a problem.
         let urls = reg("share.secret_urls = https://MCP.example.com/mcp, \"https://b.example:8443\", http://c.example\n");
         assert_eq!(

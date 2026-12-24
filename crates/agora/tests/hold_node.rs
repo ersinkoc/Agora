@@ -2339,6 +2339,12 @@ fn a_git_that_does_not_answer_holds_up_no_take_up() {
             config.join(".agora-mcp.json").is_file(),
             "{id} has no settings file"
         );
+        // t-14134: its start's own folder names it, so a later node knows whose it is; the node that took it up kept it.
+        let mine = std::fs::read_dir(rig.root.join("worktrees/.sessions"))
+            .expect("sessions")
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(&format!(".{id}")));
+        assert!(mine, "{id}'s first settings folder is gone");
     }
 }
 
