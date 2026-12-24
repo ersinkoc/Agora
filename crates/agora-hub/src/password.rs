@@ -340,6 +340,7 @@ fn commit(
         Some(keep) => tx.execute("DELETE FROM sessions WHERE token_hash != ?1", params![keep])?,
         None => tx.execute("DELETE FROM sessions", [])?,
     };
+    crate::signin::drop_ended_pairs(&tx)?;
     drop_unvouched_in(&tx)?;
     tx.commit()?;
     Ok(Some(revoked))

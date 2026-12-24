@@ -1013,6 +1013,7 @@ fn person(role: crate::users::Role, projects: Option<&[&str]>) -> crate::users::
         user: "p".into(),
         projects: projects.map(|p| p.iter().map(|s| s.to_string()).collect()),
         session: String::new(),
+        session_key: None,
     }
 }
 

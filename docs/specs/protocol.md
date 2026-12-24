@@ -1421,7 +1421,12 @@ or when a device it already trusts signs an **endorsement** of it. The hub only 
 
 - **Registration.** `DeviceRegister` (request field 88: `device_id`, `name`, `public_key`, `signed_at_ms`, `signature`) is sent by a
   signed-in client when it connects; the hub answers it itself and keeps the device under the session's person (`id`, name, key,
-  created, last used, and the proof). A device id matches `[A-Za-z0-9._-]{1,64}`, a name is at most 64 characters with no control,
+  created, last used, and the proof). It also keeps which sign-in it came in on (ADR-0203; hub store schema 30, table
+  `session_devices`: the session token's hash and the device id, every device the session registered, in a standby's copy too); the
+  pair goes when the session goes, and a session that has ended registers nothing (`auth.unauthenticated`). A `DeviceRevoke` ends, in
+  the transaction that keeps the revocation, that person's sessions paired with the device, never the one that asks; their windows close
+  at the next check, as after a sign-out, each with an audit row `session_end`. A standby's copy arrives table by table, so a takeover
+  first ends every session paired with a removed device (one that removed its own device included). A device id matches `[A-Za-z0-9._-]{1,64}`, a name is at most 64 characters with no control,
   format, bidi or other hidden character (agora-core's list), a key is a 65-byte uncompressed P-256 point. **Proof of possession:**
   `signature` is the device's own ES256 signature by `public_key` over
 

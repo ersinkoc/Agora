@@ -807,6 +807,7 @@ mod tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         }
     }
 
@@ -820,6 +821,7 @@ mod tests {
             user: "scoped".into(),
             projects: Some(["p1".to_string()].into_iter().collect()),
             session: String::new(),
+            session_key: None,
         };
         let unscoped = who(Role::Owner);
         let scope = Scope::from_view(
@@ -874,6 +876,7 @@ mod tests {
             user: "scoped".into(),
             projects: Some(["n1/p1".to_string()].into_iter().collect()),
             session: String::new(),
+            session_key: None,
         };
         let scope = Scope::from_view(
             ["n1/p1".to_string()].into_iter().collect(),

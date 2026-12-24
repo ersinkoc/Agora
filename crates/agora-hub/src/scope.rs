@@ -2245,6 +2245,7 @@ mod tests {
                 user: "user".into(),
                 projects: Some(projects.clone()),
                 session: String::new(),
+                session_key: None,
             };
             let advice = |board_node: &str| v1::CommandRequest {
                 command: Some(Command::TaskRouteAdviceGet(v1::TaskRouteAdviceGet {
@@ -2789,6 +2790,7 @@ mod tests {
             projects,
             user: "person".into(),
             session: String::new(),
+            session_key: None,
         };
         let owner = access(Role::Owner, None);
         let member = access(Role::Member, Some(["n1/mine".into()].into_iter().collect()));

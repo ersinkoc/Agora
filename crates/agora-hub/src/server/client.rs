@@ -80,6 +80,7 @@ pub trait ClientAuth {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -1630,6 +1631,7 @@ where
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         })
     })
     .await
@@ -1658,6 +1660,7 @@ where
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         })
     };
     serve_client_while(conn, hub, first, &owner, None, &|| true, Some(&life)).await
@@ -3966,6 +3969,7 @@ mod board_recover_capability_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         for who in [
             access(Role::Owner, None),
@@ -3987,6 +3991,7 @@ mod board_recover_capability_tests {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         // ADR-0156 slice 1 (t-2809): the quota settings and groups too; slice 3 (t-3205 S9, S8b): handing a task on, and on the
         // shared board. ADR-0155 slice 2 (t-2128): the leader's permission on the shared board, and (t-3205 S11c) `move_on_quota` in it.
@@ -4036,6 +4041,7 @@ mod board_recover_capability_tests {
                     user: "u".into(),
                     projects,
                     session: String::new(),
+                    session_key: None,
                 },
                 0,
             )

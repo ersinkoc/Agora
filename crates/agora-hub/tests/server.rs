@@ -1679,6 +1679,7 @@ impl ClientAuth for Demotable {
             user: "eda".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -2952,6 +2953,7 @@ impl ClientAuth for Scoped {
             user: "eda".into(),
             projects: Some(["n1/mine".to_string()].into()),
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -5677,6 +5679,7 @@ impl ClientAuth for PrivacyProbeAuth {
             user: "reader".into(),
             projects: self.scoped.then(|| ["n1/mine".to_string()].into()),
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -6325,6 +6328,7 @@ impl ClientAuth for InOneProject {
             user: "eda".into(),
             projects: Some(["n1/mine".to_string()].into()),
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -6838,6 +6842,7 @@ impl ClientAuth for As {
             user: "eda".into(),
             projects: self.1.clone(),
             session: String::new(),
+            session_key: None,
         })
     }
 }
@@ -6980,6 +6985,7 @@ impl ClientAuth for OwnerAndMember {
                 user: "owner".into(),
                 projects: None,
                 session: String::new(),
+                session_key: None,
             }),
             _ => Scoped.access(token),
         }

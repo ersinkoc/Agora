@@ -89,6 +89,7 @@ mod project_notice_scope_tests {
                             user: "member".into(),
                             projects: Some(projects),
                             session: String::new(),
+                            session_key: None,
                         })
                     };
                     serve_client_loop(
@@ -4675,6 +4676,7 @@ mod hub_record_tests {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         }
     }
 
@@ -5712,6 +5714,7 @@ mod github_access_tests {
                 user: "user".into(),
                 projects,
                 session: String::new(),
+                session_key: None,
             };
             let result = settings::github_project_command(&hub, &who, &request)
                 .await
@@ -5810,6 +5813,7 @@ mod github_access_tests {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let scope = v1::ProjectGitHubDrafts {
             project_id: "github.com/owner/repo#root".into(),
@@ -5932,6 +5936,7 @@ mod github_access_tests {
                 user: "owner".into(),
                 projects: None,
                 session: String::new(),
+                session_key: None,
             };
             let scope = v1::ProjectGitHubDrafts {
                 project_id: "github.com/owner/repo#root".into(),
@@ -6043,6 +6048,7 @@ mod github_access_tests {
             role: Role::Owner,
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let scoped = Access {
             projects: Some(["n/github.com/owner/repo#root".into()].into()),
@@ -6081,6 +6087,7 @@ mod github_access_tests {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let request = v1::CommandRequest {
             command: Some(command_request::Command::ProjectGithubGet(
@@ -6128,6 +6135,7 @@ mod github_access_tests {
                 user: "viewer".into(),
                 projects: Some([grant.into()].into()),
                 session: String::new(),
+                session_key: None,
             };
             let request = v1::CommandRequest {
                 command: Some(command_request::Command::ProjectGithubGet(
@@ -6170,6 +6178,7 @@ mod github_access_tests {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let binding = v1::ProjectGitHubDrafts {
             project_id: "github.com/owner/repo#root".into(),
@@ -6525,6 +6534,7 @@ mod release_list_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         let err = |who: &Access, command: command_request::Command, node: &str| {
             let req = v1::CommandRequest {
@@ -6574,6 +6584,7 @@ mod release_list_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         let offered = |access: &Access| {
             super::client::client_welcome(access, 0)
@@ -6600,6 +6611,7 @@ mod release_list_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         let offered = |access: &Access| {
             super::client::client_welcome(access, 0)
@@ -6661,6 +6673,7 @@ mod release_list_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         let req = |node: &str| v1::CommandRequest {
             request_id: "r".into(),
@@ -6741,6 +6754,7 @@ mod release_list_tests {
             user: "u".into(),
             projects,
             session: String::new(),
+            session_key: None,
         };
         let req = |node: &str, plain: bool| v1::CommandRequest {
             request_id: "r".into(),
@@ -6867,6 +6881,7 @@ mod release_list_tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let req = |plain: bool| v1::CommandRequest {
             request_id: "r".into(),
@@ -6944,6 +6959,7 @@ mod release_list_tests {
                     user: "u".into(),
                     projects: None,
                     session: String::new(),
+                    session_key: None,
                 };
                 hub_restart(&h, &owner, &r).await.map(|a| a.resp)
             });
@@ -6973,6 +6989,7 @@ mod release_list_tests {
                     user: "u".into(),
                     projects: None,
                     session: String::new(),
+                    session_key: None,
                 };
                 hub_restart(&h, &owner, &r).await.map(|a| a.resp)
             });
@@ -7091,6 +7108,7 @@ mod release_list_tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         // No releases folder told: the hub keeps none.
         let r = release_command(&hub, &who(Role::Owner), &ask("")).unwrap();
@@ -7159,6 +7177,7 @@ mod release_list_tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let dir = std::env::temp_dir().join(format!(
             "agora-hub-release-available-{}",
@@ -7225,6 +7244,7 @@ mod release_list_tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         };
         let dir =
             std::env::temp_dir().join(format!("agora-hub-release-keep-{}", std::process::id()));
@@ -7592,7 +7612,31 @@ mod takeover_tests {
             "browser-1",
             record(2, &pem, chained, "mac.local:7443"),
         );
+        // ADR-0203: a copy cut between two tables, with a removed phone's sign-in still in it.
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms, revoked_ms)
+                     VALUES ('phone', 'owner', 'Phone', x'01', 1, 1, 5), ('desk', 'owner', 'Desk', x'02', 1, 1, 0);
+                 INSERT INTO sessions (token_hash, created_ms, expires_ms)
+                     VALUES (x'aa', 1, 9999999999999), (x'bb', 1, 9999999999999), (x'cc', 1, 9999999999999);
+                 INSERT INTO session_devices (token_hash, device_id) VALUES (x'aa', 'phone'), (x'aa', 'desk'), (x'bb', 'desk');",
+            )
+            .unwrap();
         hub.take_over(&r, 10).unwrap();
+        let left: (String, String) = hub
+            .store()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT group_concat(hex(token_hash)) FROM (SELECT token_hash FROM sessions ORDER BY token_hash)),
+                        (SELECT group_concat(hex(token_hash)) FROM session_devices)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(left, ("BB,CC".to_string(), "BB".to_string()));
         assert_eq!(hub.hub_record(), Some(r));
         assert_eq!(hub.hub_epoch(), 2);
         assert_eq!(hub.previous_ca(10 + 1000), Some(before.ca_cert_pem.clone()));
@@ -8526,6 +8570,7 @@ mod clone_progress_tests {
                     user: "member".into(),
                     projects: Some(["laptop/visible".into()].into_iter().collect()),
                     session: String::new(),
+                    session_key: None,
                 })
             };
             serve_client_loop(
@@ -8620,6 +8665,7 @@ mod clone_progress_tests {
                     user: "member".into(),
                     projects: Some(["laptop/visible".into()].into_iter().collect()),
                     session: String::new(),
+                    session_key: None,
                 })
             };
             serve_client_loop(
@@ -8728,6 +8774,7 @@ mod clone_progress_tests {
                     user: "owner".into(),
                     projects: None,
                     session: String::new(),
+                    session_key: None,
                 })
             };
             serve_client_loop(
@@ -8801,12 +8848,14 @@ mod clone_progress_tests {
             user: "scoped-owner".into(),
             projects: Some(vec!["p1".into()].into_iter().collect()),
             session: "s-scoped".into(),
+            session_key: None,
         };
         let unscoped = Access {
             role: Role::Owner,
             user: "owner".into(),
             projects: None,
             session: "s-owner".into(),
+            session_key: None,
         };
 
         let send_release_list = |access: Access| {

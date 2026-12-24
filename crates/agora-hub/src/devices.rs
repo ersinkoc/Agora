@@ -184,15 +184,66 @@ impl<'a> Devices<'a> {
 
     /// Registers (or touches) `r` under `user`. A device id is bound to its key and its person for good.
     pub fn register(&self, user: &str, r: &DeviceRegister, now_ms: u64) -> Result<(), Error> {
-        check_registration(r, now_ms)?;
-        self.store_registration(user, r, now_ms)
+        self.register_on(user, None, r, now_ms)
     }
 
-    fn store_registration(&self, user: &str, r: &DeviceRegister, now_ms: u64) -> Result<(), Error> {
+    /// As [`Self::register`], on the session the request came in on: the hub remembers every device a sign-in registered, in the same
+    /// transaction (ADR-0203). A session that ended meanwhile registers nothing.
+    pub fn register_on(
+        &self,
+        user: &str,
+        session: Option<&crate::users::SessionKey>,
+        r: &DeviceRegister,
+        now_ms: u64,
+    ) -> Result<(), Error> {
+        check_registration(r, now_ms)?;
+        self.store_registration(user, session, r, now_ms)
+    }
+
+    fn store_registration(
+        &self,
+        user: &str,
+        session: Option<&crate::users::SessionKey>,
+        r: &DeviceRegister,
+        now_ms: u64,
+    ) -> Result<(), Error> {
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         Self::register_in(&tx, user, r, now_ms)?;
+        if let Some(session) = session {
+            Self::pair_in(&tx, user, session, &r.device_id, now_ms)?;
+        }
         tx.commit().map_err(|e| store_error(e.into()))
+    }
+
+    /// Remembers that this live session of `user` registered the device. Every one is kept, not only the last: otherwise a second key
+    /// registered on a phone would keep its session when the first is removed.
+    fn pair_in(
+        tx: &rusqlite::Transaction<'_>,
+        user: &str,
+        session: &crate::users::SessionKey,
+        device_id: &str,
+        now_ms: u64,
+    ) -> Result<(), Error> {
+        // The owner's sessions name nobody.
+        let live = tx
+            .query_row(
+                "SELECT 1 FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2 AND COALESCE(user_id, 'owner') = ?3",
+                params![session.as_bytes(), to_i64(now_ms), user],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|e| store_error(e.into()))?
+            .is_some();
+        if !live {
+            return Err(Error::new(ErrorCode::AuthUnauthenticated));
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO session_devices (token_hash, device_id) VALUES (?1, ?2)",
+            params![session.as_bytes(), device_id],
+        )
+        .map_err(|e| store_error(e.into()))?;
+        Ok(())
     }
 
     /// The writes of a registration inside the caller's transaction, which the caller commits (dropping it undoes them).
@@ -555,6 +606,19 @@ impl<'a> Devices<'a> {
         r: &DeviceRevocation,
         now_ms: u64,
     ) -> Result<(), Error> {
+        self.remove(user, None, r, now_ms).map(|_| ())
+    }
+
+    /// As [`Self::record_revocation`], and ends every sign-in of `user` that registered the device, in the same transaction (ADR-0203):
+    /// both happen or neither. `asking`, the session the request came in on, is never ended by its own request. Returns the short ids of
+    /// the live sign-ins that ended, for the audit trail.
+    pub fn remove(
+        &self,
+        user: &str,
+        asking: Option<&crate::users::SessionKey>,
+        r: &DeviceRevocation,
+        now_ms: u64,
+    ) -> Result<Vec<String>, Error> {
         if !valid_device_id(&r.device_id) {
             return Err(invalid("device_id"));
         }
@@ -609,8 +673,58 @@ impl<'a> Devices<'a> {
             params![r.device_id, to_i64(now_ms)],
         )
         .map_err(|e| store_error(e.into()))?;
+        let ended = Self::end_sign_ins_in(&tx, user, asking, &r.device_id, now_ms)
+            .map_err(|e| store_error(e.into()))?;
         tx.commit().map_err(|e| store_error(e.into()))?;
-        Ok(())
+        Ok(ended)
+    }
+
+    /// A takeover's copy came table by table: it can hold a removal whose sign-ins the copy had not ended yet (the hub it came from had
+    /// not said it was done). Ends every sign-in that registered a removed device, before the new hub serves anyone (ADR-0203).
+    pub(crate) fn end_removed_sign_ins(&self) -> Result<usize, StoreError> {
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let ended = tx.execute(
+            "DELETE FROM sessions WHERE token_hash IN (
+                 SELECT d.token_hash FROM session_devices d WHERE d.device_id IN (
+                     SELECT device_id FROM user_devices WHERE revoked_ms > 0 UNION SELECT device_id FROM device_revocations))",
+            [],
+        )?;
+        crate::signin::drop_ended_pairs(&tx)?;
+        tx.commit()?;
+        Ok(ended)
+    }
+
+    fn end_sign_ins_in(
+        tx: &rusqlite::Transaction<'_>,
+        user: &str,
+        asking: Option<&crate::users::SessionKey>,
+        device_id: &str,
+        now_ms: u64,
+    ) -> rusqlite::Result<Vec<String>> {
+        // The owner's sessions name nobody. `IS NOT`: with no asking session every one of them ends.
+        let found: Vec<(Vec<u8>, i64)> = tx
+            .prepare(
+                "SELECT s.token_hash, s.expires_ms FROM sessions s JOIN session_devices d ON d.token_hash = s.token_hash
+                 WHERE d.device_id = ?1 AND COALESCE(s.user_id, 'owner') = ?2 AND s.token_hash IS NOT ?3
+                 ORDER BY s.created_ms, s.token_hash",
+            )?
+            .query_map(
+                params![device_id, user, asking.map(crate::users::SessionKey::as_bytes)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<Result<_, _>>()?;
+        for (hash, _) in &found {
+            tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash])?;
+        }
+        if !found.is_empty() {
+            crate::signin::drop_ended_pairs(tx)?;
+        }
+        Ok(found
+            .iter()
+            .filter(|(_, expires_ms)| *expires_ms > to_i64(now_ms))
+            .map(|(hash, _)| crate::audit::session_id(hash))
+            .collect())
     }
 
     /// Deletes a revoked device from the hub's list (`agora hub devices forget ID`). Its revocations stay, so machines keep refusing
@@ -687,8 +801,12 @@ impl<'a> Devices<'a> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 pub(crate) mod tests {
     use super::*;
+    use crate::enroll::Lockout;
+    use crate::signin::SignIn;
+    use crate::users::SessionKey;
     use ring::rand::SystemRandom;
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    use std::sync::Arc;
 
     /// A device key for tests, and what it signs.
     pub struct Key(EcdsaKeyPair);
@@ -1126,6 +1244,249 @@ pub(crate) mod tests {
         assert!(late.for_machines(boundary + 500).unwrap().1.is_empty());
         assert!(late.for_machines(boundary).unwrap().1.is_empty());
         println!("FIX VERIFIED");
+    }
+
+    /// The pairs the hub keeps (ADR-0203), as (is it this session, device), by device.
+    fn pairs(store: &SqliteStore, key: &SessionKey) -> Vec<(bool, String)> {
+        let conn = store.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT token_hash, device_id FROM session_devices ORDER BY device_id, rowid")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?)))
+            .unwrap();
+        rows.map(|r| r.map(|(h, d)| (h == key.as_bytes(), d)).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_sign_in_keeps_every_device_it_registered() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let session = |now| {
+            let token = signin.start_session(now).unwrap();
+            signin.access(&token, now).unwrap().session_key.unwrap()
+        };
+        let (phone, second, desk) = (Key::new(), Key::new(), Key::new());
+        let (one, two) = (session(1), session(1));
+        // A session from before this was kept has no pair, and gets it the next time its window registers.
+        d.register("owner", &phone.register("phone", "Phone", 1), 1)
+            .unwrap();
+        assert!(pairs(&store, &one).is_empty());
+        for at in [2, 3] {
+            d.register_on(
+                "owner",
+                Some(&one),
+                &phone.register("phone", "Phone", at),
+                at,
+            )
+            .unwrap();
+        }
+        assert_eq!(pairs(&store, &one), [(true, "phone".to_string())]);
+        // A second key on the same sign-in, and the same device on a second sign-in.
+        d.register_on(
+            "owner",
+            Some(&one),
+            &second.register("second", "Phone", 4),
+            4,
+        )
+        .unwrap();
+        d.register_on("owner", Some(&two), &phone.register("phone", "Phone", 5), 5)
+            .unwrap();
+        assert_eq!(
+            pairs(&store, &one),
+            [
+                (true, "phone".to_string()),
+                (false, "phone".to_string()),
+                (true, "second".to_string())
+            ]
+        );
+        // A refused registration pairs nothing.
+        assert!(d
+            .register_on("owner", Some(&two), &desk.register("phone", "Phone", 6), 6)
+            .is_err());
+        assert_eq!(pairs(&store, &one).len(), 3);
+    }
+
+    fn count(store: &SqliteStore, sql: &str) -> i64 {
+        store
+            .lock()
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// ADR-0203: a removal ends the person's sign-ins that ever registered the device, and nobody else's.
+    #[test]
+    fn removing_a_device_ends_the_sign_ins_that_registered_it() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let users = crate::users::Users::new(&store);
+        let eda = users.add("Eda", crate::users::Role::Member, 1).unwrap().id;
+        let session = |user: Option<&str>| {
+            let token = signin.start_session_for(user, 1).unwrap();
+            let key = signin.access(&token, 1).unwrap().session_key.unwrap();
+            (token, key)
+        };
+        let (desk, phone, second) = (Key::new(), Key::new(), Key::new());
+        let (asking, away, away_too, old, hers) = (
+            session(None),
+            session(None),
+            session(None),
+            session(None),
+            session(Some(&eda)),
+        );
+        let on = |s: &SessionKey, r: &DeviceRegister| {
+            d.register_on("owner", Some(s), r, 1).unwrap();
+        };
+        // The phone is on two sign-ins, one of which registered a second key later; the asking one has it as well.
+        on(&asking.1, &desk.register("desk", "Desk", 1));
+        on(&asking.1, &phone.register("phone", "Phone", 1));
+        on(&away.1, &phone.register("phone", "Phone", 1));
+        on(&away.1, &second.register("second", "Phone", 1));
+        on(&away_too.1, &phone.register("phone", "Phone", 1));
+        // Another person's sign-in with the same device id cannot be made by a registration; it stays even so.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO session_devices (token_hash, device_id) VALUES (?1, 'phone')",
+                [hers.1.as_bytes()],
+            )
+            .unwrap();
+        let live = |s: &(String, SessionKey)| signin.access(&s.0, 2).is_some();
+
+        // A refused removal ends nothing.
+        assert!(d
+            .remove(
+                "owner",
+                Some(&asking.1),
+                &second.revoke("desk", "phone", 2),
+                2
+            )
+            .is_err());
+        assert!(live(&away) && live(&away_too));
+
+        let ended = d
+            .remove(
+                "owner",
+                Some(&asking.1),
+                &desk.revoke("desk", "phone", 2),
+                2,
+            )
+            .unwrap();
+        let mut want: Vec<String> = [&away, &away_too]
+            .map(|s| crate::audit::session_id(s.1.as_bytes()))
+            .into();
+        want.sort();
+        let mut got = ended.clone();
+        got.sort();
+        assert_eq!(got, want);
+        assert!(!live(&away) && !live(&away_too));
+        assert!(live(&asking) && live(&old) && live(&hers));
+        assert_eq!(
+            count(
+                &store,
+                "SELECT COUNT(*) FROM session_devices WHERE token_hash NOT IN (SELECT token_hash FROM sessions)"
+            ),
+            0
+        );
+        // Again: still a success, with nothing left to end. A device on no sign-in is removed the same way.
+        for device in ["phone", "second"] {
+            assert_eq!(
+                d.remove("owner", Some(&asking.1), &desk.revoke("desk", device, 3), 3),
+                Ok(Vec::new()),
+                "{device}"
+            );
+        }
+        assert!(d.list_for("owner").unwrap()[2].revoked_ms > 0);
+    }
+
+    /// The first key of a sign-in removed: the sign-in ends, though it has registered another since.
+    #[test]
+    fn a_second_key_does_not_keep_the_sign_in_of_the_first() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let token = signin.start_session(1).unwrap();
+        let phone = signin.access(&token, 1).unwrap().session_key.unwrap();
+        let (desk, first, second) = (Key::new(), Key::new(), Key::new());
+        d.register("owner", &desk.register("desk", "Desk", 1), 1)
+            .unwrap();
+        for (key, id) in [(&first, "first"), (&second, "second")] {
+            d.register_on("owner", Some(&phone), &key.register(id, "Phone", 1), 1)
+                .unwrap();
+        }
+        let ended = d
+            .remove("owner", None, &desk.revoke("desk", "first", 2), 2)
+            .unwrap();
+        assert_eq!(ended, [crate::audit::session_id(phone.as_bytes())]);
+        assert!(signin.access(&token, 2).is_none());
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM session_devices"), 0);
+    }
+
+    /// Both or neither: a store that cannot end the sign-ins keeps the device too, and says so.
+    #[test]
+    fn a_removal_the_store_cannot_finish_changes_nothing() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let token = signin.start_session(1).unwrap();
+        let phone = signin.access(&token, 1).unwrap().session_key.unwrap();
+        let (desk, key) = (Key::new(), Key::new());
+        d.register("owner", &desk.register("desk", "Desk", 1), 1)
+            .unwrap();
+        d.register_on("owner", Some(&phone), &key.register("phone", "Phone", 1), 1)
+            .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER no_end BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        let e = d
+            .remove("owner", None, &desk.revoke("desk", "phone", 2), 2)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        let said = format!("{e:?}");
+        assert!(
+            !said.contains(&crate::signin::session_key(&token)),
+            "{said}"
+        );
+        assert_eq!(d.list_for("owner").unwrap()[1].revoked_ms, 0);
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM device_revocations"), 0);
+        assert!(signin.access(&token, 2).is_some());
+    }
+
+    #[test]
+    fn a_session_that_is_over_or_another_persons_registers_nothing() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let token = signin.start_session(1).unwrap();
+        let session = signin.access(&token, 1).unwrap().session_key.unwrap();
+        let key = Key::new();
+        let refused = |user: &str, now: u64| {
+            let e = d
+                .register_on(
+                    user,
+                    Some(&session),
+                    &key.register("phone", "Phone", now),
+                    now,
+                )
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::AuthUnauthenticated);
+            assert!(e.params.is_empty(), "{e:?}");
+            assert!(pairs(&store, &session).is_empty());
+            assert!(d.list_for(user).unwrap().is_empty(), "{user}");
+        };
+        refused("eda", 2);
+        refused("owner", crate::signin::SESSION_TTL_MS + 1);
+        assert!(signin.end(&token).unwrap());
+        refused("owner", 2);
     }
 
     #[test]

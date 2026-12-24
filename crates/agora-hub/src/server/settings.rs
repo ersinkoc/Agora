@@ -15,6 +15,7 @@ pub(super) fn device_command(
     let empty = || command_ok::Result::Empty(v1::Empty {});
     let viewer = who.role == crate::users::Role::Viewer;
     let aimed = !req.target_node.is_empty();
+    let mut ended: Vec<String> = Vec::new();
     let (action, result): (&str, Result<command_ok::Result, Error>) = match &req.command {
         // Nothing is registered, kept or carried for a request that names a node: device commands are the hub's.
         Some(
@@ -29,10 +30,12 @@ pub(super) fn device_command(
         ),
         Some(C::DeviceRegister(r)) => (
             "",
-            devices.register(&who.user, r, now).map(|()| {
-                hub.replication().flush();
-                empty()
-            }),
+            devices
+                .register_on(&who.user, who.session_key.as_ref(), r, now)
+                .map(|()| {
+                    hub.replication().flush();
+                    empty()
+                }),
         ),
         Some(C::DeviceList(_)) => (
             "",
@@ -69,12 +72,16 @@ pub(super) fn device_command(
                 None => {
                     Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "revocation"))
                 }
-                Some(r) => devices.record_revocation(&who.user, r, now).map(|()| {
-                    carry_device_change(hub, C::DeviceRevoke(d.clone()), &[]);
-                    // A preview its device opened ends now (ADR-0088 Amendment A).
-                    hub.previews().recheck();
-                    empty()
-                }),
+                Some(r) => devices
+                    .remove(&who.user, who.session_key.as_ref(), r, now)
+                    .map(|sessions| {
+                        ended = sessions;
+                        carry_device_change(hub, C::DeviceRevoke(d.clone()), &[]);
+                        // A preview its device opened, or one of the sign-ins that ended, ends now (ADR-0088 Amendment A). Their
+                        // live connections end at their next check, as after "Sign out" (ADR-0203).
+                        hub.previews().recheck();
+                        empty()
+                    }),
             },
         ),
         _ => return None,
@@ -85,6 +92,10 @@ pub(super) fn device_command(
             Err(e) => e.code.as_str(),
         };
         audit(hub, who, action, "", outcome);
+    }
+    // One row for each sign-in the removal ended, as for one ended from the list of them.
+    for session in &ended {
+        audit(hub, who, "session_end", session, "ok");
     }
     Some(match result {
         Ok(ok) => v1::CommandResponse {

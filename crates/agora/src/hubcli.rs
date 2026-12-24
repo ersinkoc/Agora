@@ -556,6 +556,7 @@ impl ClientTokens {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         }
     }
 }

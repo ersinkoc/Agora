@@ -199,7 +199,7 @@ pub enum ReplicaRefusal {
 /// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
 /// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
 /// before the migration could no longer be imported (agent-182's verification of F2414).
-pub const SCHEMA_VERSION: i64 = 29;
+pub const SCHEMA_VERSION: i64 = 30;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -901,6 +901,23 @@ impl SqliteStore {
             }
             tx.commit()?;
         }
+        if version < 30 {
+            // ADR-0203: which devices each sign-in registered, so removing a device can end its sign-ins. A session from before has its
+            // pair the next time its window connects.
+            let tx = write_tx(&mut conn)?;
+            let now: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if now < 30 {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS session_devices (
+                         token_hash BLOB NOT NULL,
+                         device_id  TEXT NOT NULL,
+                         PRIMARY KEY (token_hash, device_id)
+                     );",
+                )?;
+                tx.pragma_update(None, "user_version", 30)?;
+            }
+            tx.commit()?;
+        }
         Ok(Self {
             #[cfg(test)]
             audit_insert_fail_once: std::sync::atomic::AtomicBool::new(false),
@@ -1491,6 +1508,7 @@ pub const EXPORTED_TABLES: &[&str] = &[
     "device_revocations",
     "passkeys",
     "sessions",
+    "session_devices",
     "audit",
     "audit_chain",
     "resyncs",
@@ -3215,6 +3233,44 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
             .unwrap();
         assert_eq!(events, 1);
+    }
+
+    /// ADR-0203: an older store gains the table of a sign-in's devices, and keeps its sign-ins.
+    #[test]
+    fn a_store_from_before_keeps_its_sessions_and_gains_their_devices() {
+        let d = tmpdir("upgrade29-session-devices");
+        let path = d.join("hub.db");
+        SqliteStore::open(&path)
+            .unwrap()
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO sessions (token_hash, created_ms, expires_ms) VALUES (x'aa', 1, 9999999999999);
+                 DROP TABLE session_devices; PRAGMA user_version = 29;",
+            )
+            .unwrap();
+        // Opened twice: the second start changes nothing.
+        for pairs in [0, 1] {
+            let s = SqliteStore::open(&path).unwrap();
+            let conn = s.lock().unwrap();
+            let row: (i64, i64) = conn
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM session_devices)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(row, (1, pairs));
+            let v: i64 = conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, SCHEMA_VERSION);
+            conn.execute(
+                "INSERT OR IGNORE INTO session_devices (token_hash, device_id) VALUES (x'aa', 'phone')",
+                [],
+            )
+            .unwrap();
+        }
     }
 
     #[test]

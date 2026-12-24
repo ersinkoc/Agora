@@ -1,5 +1,5 @@
 # 0203. Removing a device signs it out
-Status: Proposed
+Status: Accepted 2026-12-24 (the maintainer, in agent-305's window)
 Date: 2026-12-22
 Task: t-13484
 
@@ -22,6 +22,9 @@ device key, on every connection, and the connection belongs to a session.
 2. **Removing a device ends its sign-ins.** The hub records the revocation and deletes that person's sessions paired with the device in one
    transaction, then lets live connections and previews end as they do for "Sign out" (1.4 s in the round). Only that person's own
    sessions, which they may already end without a signature. The session that asks is never ended by its own request.
+   *Build note (2026-12-24):* a standby's copy arrives table by table, so a takeover in the middle of a round could hold the revocation
+   and still the phone's session. A takeover therefore first ends every session paired with a removed device. That includes a window that
+   had removed its own device and stayed: it signs in once more.
 3. **Sessions that name no device are left alone.** One from before this change gets its pair the next time its window connects. One
    that never connects again, or a client that never registers, stays unpaired. The hub does not guess from the browser's name.
 4. **The question says what will happen**, from what the hub knows:

@@ -234,12 +234,9 @@ async fn superseded_certificate_revocation_flushes_the_standby_feed() {
 async fn device_registration_flushes_the_standby_feed() {
     let copy = TestCopy::start().await;
     let key = crate::devices::tests::Key::new();
-    let who = crate::users::Access {
-        user: "owner".into(),
-        role: crate::users::Role::Owner,
-        projects: None,
-        session: String::new(),
-    };
+    let signin = crate::signin::SignIn::new(copy.hub.store(), Arc::new(Lockout::new()));
+    let token = signin.start_session(now_ms()).unwrap();
+    let who = signin.access(&token, now_ms()).unwrap();
     let request = v1::CommandRequest {
         command: Some(command_request::Command::DeviceRegister(key.register(
             "fixture-device",
@@ -254,6 +251,37 @@ async fn device_registration_flushes_the_standby_feed() {
         1,
     )
     .await;
+    // ADR-0203: with the sign-in it was registered on, so a removal after a takeover ends the same sign-ins.
+    let paired = "SELECT count(*) FROM session_devices d JOIN sessions s ON s.token_hash = d.token_hash WHERE d.device_id = 'fixture-device'";
+    copy.sees(paired, 1).await;
+    // Removed from another window: the copy loses the sign-in and its pair, and keeps the removal.
+    let desk = crate::devices::tests::Key::new();
+    let desk_token = signin.start_session(now_ms()).unwrap();
+    let at_desk = signin.access(&desk_token, now_ms()).unwrap();
+    let send = |command| {
+        let request = v1::CommandRequest {
+            command: Some(command),
+            ..Default::default()
+        };
+        assert_ok(settings::device_command(&copy.hub, &at_desk, &request).unwrap());
+    };
+    send(command_request::Command::DeviceRegister(desk.register(
+        "desk",
+        "desk",
+        now_ms(),
+    )));
+    send(command_request::Command::DeviceRevoke(v1::DeviceRevoke {
+        revocation: Some(desk.revoke("desk", "fixture-device", now_ms())),
+    }));
+    // What the command's answer waits for on a live connection.
+    copy.hub.replication().flush();
+    copy.sees(
+        "SELECT count(*) FROM user_devices WHERE device_id = 'fixture-device' AND revoked_ms > 0",
+        1,
+    )
+    .await;
+    copy.sees("SELECT count(*) FROM sessions", 1).await;
+    copy.sees("SELECT count(*) FROM session_devices", 1).await;
     copy.finish().await;
 }
 

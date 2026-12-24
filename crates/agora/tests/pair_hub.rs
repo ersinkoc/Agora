@@ -49,6 +49,7 @@ impl ClientAuth for People {
             user: t.to_string(),
             projects: (role != Role::Owner).then(std::collections::BTreeSet::new),
             session: String::new(),
+            session_key: None,
         })
     }
 }

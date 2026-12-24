@@ -38,6 +38,7 @@ impl ClientAuth for People {
             user: user.into(),
             projects,
             session: String::new(),
+            session_key: None,
         })
     }
 }

@@ -34,6 +34,27 @@ impl Role {
     }
 }
 
+/// The stored key of the session a request came in on: its token's hash, as `sessions` keeps it (ADR-0203). It says which sign-in a
+/// device was registered on. It stays in the hub: printed, it says nothing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionKey(Vec<u8>);
+
+impl SessionKey {
+    pub(crate) fn new(token_hash: &[u8]) -> Self {
+        Self(token_hash.to_vec())
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SessionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionKey(..)")
+    }
+}
+
 /// Whose connection this is and what they may do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
@@ -44,6 +65,9 @@ pub struct Access {
     pub projects: Option<std::collections::BTreeSet<String>>,
     /// The session's short id for the audit trail ([`crate::audit::session_id`]); `""` when there is no session (L16).
     pub session: String,
+    /// The session itself, for what the hub keeps about it (ADR-0203). `None` only where no row of `sessions` stands behind the
+    /// connection: the hub machine's own token file, and tests that ask for no token.
+    pub session_key: Option<SessionKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,6 +238,7 @@ impl<'a> Users<'a> {
             let tx = crate::store::write_tx(&mut conn)?;
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])
                 .map_err(db)?;
+            crate::signin::drop_ended_pairs(&tx).map_err(db)?;
             tx.execute("DELETE FROM signin_codes WHERE user_id = ?1", [id])
                 .map_err(db)?;
             tx.execute("DELETE FROM grants WHERE user_id = ?1", [id])
@@ -271,6 +296,7 @@ impl<'a> Users<'a> {
                 user: "owner".into(),
                 projects: None,
                 session: crate::audit::session_id(token_hash),
+                session_key: Some(SessionKey::new(token_hash)),
             }),
             Some(id) => {
                 let role: String = conn
@@ -296,6 +322,7 @@ impl<'a> Users<'a> {
                     user: id,
                     projects,
                     session: crate::audit::session_id(token_hash),
+                    session_key: Some(SessionKey::new(token_hash)),
                 })
             }
         }

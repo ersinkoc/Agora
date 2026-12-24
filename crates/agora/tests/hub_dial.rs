@@ -4486,6 +4486,7 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
                 user: "eda".into(),
                 projects: Some(self.0.lock().unwrap().clone()),
                 session: String::new(),
+                session_key: None,
             })
         }
     }
@@ -6032,6 +6033,7 @@ fn the_terminal_console_keeps_a_forget_refusals_permission_details() {
                 user: "viewer".into(),
                 projects: None,
                 session: String::new(),
+                session_key: None,
             })
         }
     }
@@ -8923,6 +8925,7 @@ fn a_member_sees_its_projects_worktrees_and_nothing_of_another_projects() {
                 user: "rm".into(),
                 projects: Some(self.0.lock().unwrap().clone()),
                 session: String::new(),
+                session_key: None,
             })
         }
     }

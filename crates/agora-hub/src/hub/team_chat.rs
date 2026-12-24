@@ -418,6 +418,7 @@ mod tests {
             user: "owner".into(),
             projects: None,
             session: "s1".into(),
+            session_key: None,
         }
     }
 
@@ -712,6 +713,7 @@ mod tests {
         let a = owner();
         let b = Access {
             session: "s2".into(),
+            session_key: None,
             ..owner()
         };
         let keyed = send(&f, &a, None, &post("n1/a1", "kept"), "k").unwrap();
@@ -752,6 +754,7 @@ mod tests {
             user: "eda".into(),
             projects: Some(["n1/github.com/acme/app#a1b2".to_string()].into()),
             session: "s3".into(),
+            session_key: None,
         };
         let scope =
             crate::scope::Scope::from_view(member.projects.clone().unwrap(), &f.hub.view().0);

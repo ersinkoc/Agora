@@ -2110,6 +2110,9 @@ impl Hub {
         let group = self.group_id().map_err(internal)?;
         let key = self.owner_device_key(&r.signer_device_id);
         crate::hub_record::check_takeover(r, &group, &facts, &current, key.as_deref())?;
+        crate::devices::Devices::new(&self.store)
+            .end_removed_sign_ins()
+            .map_err(internal)?;
         self.store
             .set_setting(
                 crate::hub_record::PREVIOUS_CA_KEY,

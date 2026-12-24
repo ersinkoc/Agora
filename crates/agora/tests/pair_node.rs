@@ -40,6 +40,7 @@ impl ClientAuth for Owner {
             user: "owner".into(),
             projects: None,
             session: String::new(),
+            session_key: None,
         })
     }
 }

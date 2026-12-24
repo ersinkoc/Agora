@@ -160,6 +160,7 @@ mod tests {
             user: "owner".into(),
             projects: None,
             session: "fixture".into(),
+            session_key: None,
         }
     }
 

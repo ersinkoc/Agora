@@ -754,3 +754,169 @@ async fn the_owner_publishes_lists_and_removes_a_shared_item_with_a_signed_word(
         other => panic!("{other:?}"),
     }
 }
+
+/// The hub's own sign-ins, as `agora hub` serves them.
+struct SignIns(Arc<agora_hub::signin::HubSessions>);
+
+impl ClientAuth for SignIns {
+    fn access_if_ready(&self, token: &str) -> Option<Option<agora_hub::users::Access>> {
+        self.0.access_if_ready(token)
+    }
+
+    fn check(&self, token: &str) -> bool {
+        self.0.check(token)
+    }
+
+    fn access(&self, token: &str) -> Option<agora_hub::users::Access> {
+        self.0.access(token)
+    }
+}
+
+/// A hub on disk whose windows sign in for real, and a person of its team.
+struct SignedIn {
+    hub: Arc<Hub>,
+    addr: std::net::SocketAddr,
+    dir: std::path::PathBuf,
+    member: String,
+}
+
+impl Drop for SignedIn {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl SignedIn {
+    async fn start(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("agora-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Arc::new(Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap());
+        let member = agora_hub::users::Users::new(hub.store())
+            .add("Eda", agora_hub::users::Role::Member, 1)
+            .unwrap()
+            .id;
+        let sessions = Arc::new(agora_hub::signin::HubSessions::new(Arc::clone(&hub)));
+        let addr = start(Arc::new(ServerState {
+            hub: Arc::clone(&hub),
+            support: Support {
+                generations: vec![1],
+                capabilities: vec!["device.trust".into(), "device.list".into()],
+                required: vec![],
+            },
+            ca: None,
+            lockout: Arc::new(Lockout::new()),
+            auth: Box::new(SignIns(sessions)),
+            assets: None,
+            sessions: None,
+        }))
+        .await;
+        Self {
+            hub,
+            addr,
+            dir,
+            member,
+        }
+    }
+
+    fn sign_in(&self, user: Option<&str>) -> String {
+        agora_hub::signin::SignIn::new(self.hub.store(), Arc::new(Lockout::new()))
+            .start_session_for(user, server::now_ms())
+            .unwrap()
+    }
+
+    /// A window signed in with `token` that registered its device, as every window does when it connects.
+    async fn window(&self, token: &str, id: &str, n: u8) -> Conn<TcpStream> {
+        let mut c = dial(self.addr, Some(token)).await;
+        subscribe(&mut c, v1::Subscribe::default().encode_to_vec()).await;
+        c.send(&command("register", register(id, n))).await.unwrap();
+        let r = answer(&mut c).await;
+        assert!(ok(&r).is_some(), "{r:?}");
+        c
+    }
+
+    /// The devices the hub keeps for the live sign-ins of `user`.
+    fn paired(&self, user: Option<&str>) -> Vec<String> {
+        let db = agora_hub::store::open_reader(&self.dir.join("hub.db")).unwrap();
+        let mut stmt = db
+            .prepare(
+                "SELECT d.device_id FROM session_devices d JOIN sessions s ON s.token_hash = d.token_hash
+                 WHERE s.user_id IS ?1 ORDER BY d.device_id",
+            )
+            .unwrap();
+        let rows = stmt.query_map([user], |r| r.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+}
+
+/// ADR-0203: a window that signed in and registers its device over its own connection is remembered with that sign-in, the owner's
+/// and a member's alike.
+#[tokio::test]
+async fn a_windows_sign_in_is_remembered_with_its_device_for_the_owner_and_a_member() {
+    let s = SignedIn::start("sign-in-devices").await;
+    let _owner = s.window(&s.sign_in(None), "web-owner", 1).await;
+    let _eda = s.window(&s.sign_in(Some(&s.member)), "web-eda", 2).await;
+    assert_eq!(s.paired(None), ["web-owner"]);
+    assert_eq!(s.paired(Some(&s.member)), ["web-eda"]);
+}
+
+/// ADR-0203 over real connections: the window that removes a phone stays, the phone's sign-in ends and its open window with it, for the
+/// owner and for a member; the audit trail names the ended sign-in by its short id.
+#[tokio::test]
+async fn removing_a_device_signs_it_out_for_the_owner_and_a_member() {
+    let s = SignedIn::start("removal").await;
+    let member = s.member.clone();
+    for (user, desk, phone, n) in [
+        (None, "owner-desk", "owner-phone", 3),
+        (Some(member.as_str()), "eda-desk", "eda-phone", 5),
+    ] {
+        let (at_desk, on_phone) = (s.sign_in(user), s.sign_in(user));
+        let mut window = s.window(&at_desk, desk, n).await;
+        let mut lost = s.window(&on_phone, phone, n + 1).await;
+        let mut r = v1::DeviceRevocation {
+            device_id: phone.into(),
+            issued_at_ms: server::now_ms(),
+            revoker_device_id: desk.into(),
+            signature: Vec::new(),
+        };
+        r.signature = sign(n, &agora_hub::devices::revoke_message(&r));
+        window
+            .send(&command(
+                "remove",
+                cr::Command::DeviceRevoke(v1::DeviceRevoke {
+                    revocation: Some(r),
+                }),
+            ))
+            .await
+            .unwrap();
+        let said = answer(&mut window).await;
+        assert!(ok(&said).is_some(), "{user:?}: {said:?}");
+        // Its open window ends at the next check, and its token opens nothing any more.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while let Ok(Some(_)) = lost.recv().await {}
+        })
+        .await
+        .expect("the removed phone's window ends");
+        let signin = agora_hub::signin::SignIn::new(s.hub.store(), Arc::new(Lockout::new()));
+        assert!(signin.access(&on_phone, server::now_ms()).is_none());
+        // The window that asked is still there.
+        window
+            .send(&command("list", cr::Command::DeviceList(v1::DeviceList {})))
+            .await
+            .unwrap();
+        assert!(ok(&answer(&mut window).await).is_some());
+        assert_eq!(s.paired(user), [desk]);
+        let rows = agora_hub::audit::Audit::new(s.hub.store())
+            .list(0, None, 100)
+            .unwrap();
+        let who = user.unwrap_or("owner");
+        let ended: Vec<_> = rows
+            .iter()
+            .filter(|r| r.action == "session_end" && r.who == who)
+            .collect();
+        assert_eq!(ended.len(), 1, "{rows:?}");
+        let key = agora_hub::signin::session_key(&on_phone);
+        assert_eq!(ended[0].node, key[..6]);
+        assert!(!format!("{rows:?}").contains(&key));
+    }
+}

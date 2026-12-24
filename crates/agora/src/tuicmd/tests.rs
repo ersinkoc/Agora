@@ -3093,6 +3093,7 @@ mod viewer_console_tests {
                 user: "eda".into(),
                 projects: self.projects.clone(),
                 session: String::new(),
+                session_key: None,
             })
         }
     }

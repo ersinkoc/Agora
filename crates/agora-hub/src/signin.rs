@@ -58,6 +58,15 @@ fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+/// ADR-0203: which devices a session registered goes when the session goes. Called in the transaction of everything that deletes
+/// sessions, so no pair outlives its session.
+pub(crate) fn drop_ended_pairs(tx: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    tx.execute(
+        "DELETE FROM session_devices WHERE token_hash NOT IN (SELECT token_hash FROM sessions)",
+        [],
+    )
+}
+
 /// The most of a sign-in's origin a session keeps (its browser's name is the caller's to write).
 const MAX_ORIGIN: usize = 256;
 
@@ -248,6 +257,7 @@ impl<'a> SignIn<'a> {
             "DELETE FROM sessions WHERE expires_ms <= ?1",
             [to_i64(now_ms)],
         )?;
+        drop_ended_pairs(&tx)?;
         tx.execute(
             "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -292,6 +302,7 @@ impl<'a> SignIn<'a> {
             "DELETE FROM sessions WHERE expires_ms <= ?1",
             [to_i64(now_ms)],
         )?;
+        drop_ended_pairs(&tx)?;
         tx.execute(
             "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -339,6 +350,7 @@ impl<'a> SignIn<'a> {
         };
         if expires_ms <= to_i64(now_ms) {
             let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]);
+            let _ = drop_ended_pairs(tx);
             return false;
         }
         // Use extends the session: once less than half of its time is left it runs a full term again from now.
@@ -406,15 +418,15 @@ impl<'a> SignIn<'a> {
     /// Ends every session (the owner's "sign out everywhere").
     /// A future in-process caller must complete the revocation against the standby before replying.
     pub fn revoke_all(&self) -> Result<usize, SignInError> {
-        Ok(self.store.lock()?.execute("DELETE FROM sessions", [])?)
+        self.delete_sessions("DELETE FROM sessions", [])
     }
 
     /// Ends every session but `keep`. A future in-process caller must complete the revocation against the standby before replying.
     pub fn revoke_others(&self, keep: &str) -> Result<usize, SignInError> {
-        Ok(self.store.lock()?.execute(
+        self.delete_sessions(
             "DELETE FROM sessions WHERE token_hash != ?1",
             [token_hash(keep)],
-        )?)
+        )
     }
 
     /// The live sessions of the person who holds `token` (theirs only: the same `user_id`, the owner's being none), newest first.
@@ -494,16 +506,31 @@ impl<'a> SignIn<'a> {
             "DELETE FROM sessions WHERE token_hash = ?1 AND user_id IS ?2",
             params![target, owner],
         )?;
+        drop_ended_pairs(&tx)?;
         tx.commit()?;
         Ok(Some(target))
     }
 
     /// Ends this one session (sign out, or "Lock" in the window).
     pub fn end(&self, token: &str) -> Result<bool, SignInError> {
-        Ok(self.store.lock()?.execute(
+        Ok(self.delete_sessions(
             "DELETE FROM sessions WHERE token_hash = ?1",
             [token_hash(token)],
         )? > 0)
+    }
+
+    /// Runs `sql`, which deletes sessions, and drops their device pairs in the same transaction. How many sessions ended.
+    fn delete_sessions(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<usize, SignInError> {
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let ended = tx.execute(sql, params)?;
+        drop_ended_pairs(&tx)?;
+        tx.commit()?;
+        Ok(ended)
     }
 }
 
@@ -1307,6 +1334,115 @@ mod tests {
 
     fn si(store: &SqliteStore) -> SignIn<'_> {
         SignIn::new(store, Arc::new(Lockout::new()))
+    }
+
+    /// ADR-0203: a sign-in's devices go with it, whichever way it ends, and nobody else's do.
+    #[test]
+    fn every_way_a_session_ends_takes_its_devices_with_it() {
+        type End = fn(&SqliteStore, &str, &str);
+        let ways: [(&str, usize, End); 10] = [
+            ("end", 1, |s, t, _| assert!(si(s).end(t).unwrap())),
+            ("end_own", 1, |s, t, keep| {
+                assert!(si(s)
+                    .end_own(keep, &session_handle(&token_hash(t)), 2)
+                    .unwrap()
+                    .is_some());
+            }),
+            ("revoke_others", 1, |s, _, keep| {
+                assert_eq!(si(s).revoke_others(keep).unwrap(), 1);
+            }),
+            ("revoke_all", 0, |s, _, _| {
+                assert_eq!(si(s).revoke_all().unwrap(), 2);
+            }),
+            ("password set", 0, |s, _, _| {
+                crate::password::set_and_sign_out_all(s, "x").unwrap();
+            }),
+            ("password changed", 1, |s, _, keep| {
+                crate::password::set_and_sign_out_all(s, "x").unwrap();
+                put(s, keep);
+                put(s, "other");
+                crate::password::commit_change_if(s, Some("x"), "y", &token_hash(keep)).unwrap();
+            }),
+            ("expired at a check", 1, |s, t, _| {
+                expire(s, t);
+                assert!(!si(s).check(t, 2));
+            }),
+            ("expired at a passkey sign-in", 1, |s, t, _| {
+                expire(s, t);
+                si(s).start_session(2).unwrap();
+            }),
+            ("expired at a code", 1, |s, t, _| {
+                expire(s, t);
+                let code = si(s).create_code(2).unwrap();
+                si(s).redeem(&code, 2).unwrap();
+            }),
+            ("person removed", 1, |s, t, _| {
+                s.lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE sessions SET user_id = 'eda' WHERE token_hash = ?1",
+                        [token_hash(t)],
+                    )
+                    .unwrap();
+                crate::users::Users::new(s).remove("eda").unwrap();
+            }),
+        ];
+        for (way, left, end) in ways {
+            let store = SqliteStore::open_in_memory().unwrap();
+            put(&store, "gone");
+            put(&store, "keep");
+            end(&store, "gone", "keep");
+            let conn = store.lock().unwrap();
+            let devices: Vec<Vec<u8>> = conn
+                .prepare("SELECT token_hash FROM session_devices")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(devices, vec![token_hash("keep"); left], "{way}");
+        }
+    }
+
+    /// A live session of the owner's with one device.
+    fn put(store: &SqliteStore, token: &str) {
+        let conn = store.lock().unwrap();
+        conn.execute(
+            "INSERT INTO sessions (token_hash, created_ms, expires_ms) VALUES (?1, 1, 9999999999999)",
+            [token_hash(token)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_devices (token_hash, device_id) VALUES (?1, 'phone')",
+            [token_hash(token)],
+        )
+        .unwrap();
+    }
+
+    fn expire(store: &SqliteStore, token: &str) {
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET expires_ms = 1 WHERE token_hash = ?1",
+                [token_hash(token)],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_session_key_prints_nothing_of_the_session() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let token = si(&store).start_session(1).unwrap();
+        let access = si(&store).access(&token, 1).unwrap();
+        assert_eq!(
+            access.session_key.as_ref().map(|k| k.as_bytes().to_vec()),
+            Some(token_hash(&token))
+        );
+        let said = format!("{access:?}");
+        assert!(said.contains("SessionKey(..)"), "{said}");
+        let hash = session_key(&token);
+        assert!(!said.contains(&hash) && !said.contains(&format!("{:?}", token_hash(&token))));
     }
 
     #[test]

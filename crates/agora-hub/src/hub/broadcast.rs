@@ -674,6 +674,7 @@ mod tests {
             user: "owner".into(),
             projects: None,
             session: "s1".into(),
+            session_key: None,
         }
     }
 

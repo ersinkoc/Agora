@@ -146,6 +146,7 @@ fn access(role: Role, projects: Option<&[&str]>) -> Access {
         user: "person".into(),
         projects: projects.map(|p| p.iter().map(ToString::to_string).collect()),
         session: String::new(),
+        session_key: None,
     }
 }
 
