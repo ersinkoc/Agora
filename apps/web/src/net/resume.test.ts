@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { setLanguage, t } from '../i18n';
 import { directoryMessage, resumeReasonKey, signDirectory, STOP_LEFT_IT } from './directory';
 import { thisDevice } from './approval';
 import { applyEvent, emptyView, fromSnapshot, tiles } from './view';
@@ -104,4 +105,15 @@ it('does not blame the viewer for an automatic attempt or guess which resource r
       agentInterrupted: { agentId: 'a', notBroughtBack: 'refused', notBroughtBackCode: code } });
     expect(tiles(v)[0]?.interrupted?.reasonKey, code).toBe('interrupted-refused');
   }
+});
+
+it('explains the saved name after a manual refusal and leaves the automatic reason alone', () => {
+  expect(resumeReasonKey('agent.not_interrupted')).toBe('resume-record-unavailable');
+  setLanguage('en');
+  expect(t('resume-record-unavailable')).toContain('That machine no longer offers it.');
+  expect(t('resume-record-unavailable')).toContain('If this machine no longer has');
+  const v = emptyView();
+  applyEvent(v, 1, { producerId: 'n', body: 'agentInterrupted',
+    agentInterrupted: { agentId: 'a', notBroughtBack: 'refused', notBroughtBackCode: 'agent.not_interrupted' } });
+  expect(tiles(v)[0]?.interrupted?.reasonKey).toBe('resume-failed-gone');
 });

@@ -674,6 +674,13 @@ Screens: `screens/auto-takeover-strip-{dark,light}.png`, `auto-takeover-set-{dar
 ![Automatic take-over off and on](screens/auto-takeover-strip-light.png)
 ![Choosing the machines](screens/auto-takeover-set-dark.png)
 
+## When an agent’s name remains but its machine has lost the record
+
+A saved name can outlive the information the machine needs to resume or restart the agent. If the machine no longer has
+that record, use **Start an agent** to start a new one. The window explains this possibility when the machine cannot
+offer the saved run for **Resume** or prepare **Start again**. Other conditions can cause the same refusal, so the
+window keeps the actions available.
+
 ## Earlier saved session
 
 After **Start again**, an agent's conversation can offer **Earlier saved session** on its latest fresh-start notice when

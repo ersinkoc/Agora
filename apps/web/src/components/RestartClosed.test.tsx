@@ -211,3 +211,30 @@ it('resets open/busy and ignores stale start when availability drops and recover
     expect(document.querySelector('[role="alert"]')).toBeNull();
   } finally { act(() => root.unmount()); host.remove(); }
 });
+
+it.each([
+  ['protocol.invalid_message', 'agent.restart', true],
+  ['protocol.invalid_message', 'other', false],
+  ['node.offline', 'agent.restart', false],
+] as const)('explains a missing local record only for a refused restart plan (%s, %s)', async (code, field, explain) => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const agent: AgentTileModel = { id: 'm/a', name: 'Parser', accent: '#fff', machineId: 'm', machine: 'Laptop',
+    closed: true, workspace: '/a', state: 'finished', terminal: false, preview: '' };
+  const closed = { available: () => true, inspect: vi.fn(async () => { throw { code, params: { field } }; }), start: vi.fn(async () => {}) };
+  try {
+    act(() => root.render(<RestartAgentContext.Provider value={{ closed, plan: vi.fn(), open: vi.fn() }}>
+      <RestartClosed agent={agent} />
+    </RestartAgentContext.Provider>));
+    await act(async () => host.querySelector('button')!.click());
+    const words = document.querySelector('[role="alert"]')?.textContent;
+    if (explain) {
+      expect(words).toContain('It could not be started again.');
+      expect(words).toContain('If this machine no longer has');
+      expect(words).toContain('Start a new agent');
+    } else expect(words).toBe(t('restart-unavailable'));
+    expect(closed.start).not.toHaveBeenCalled();
+  } finally { act(() => root.unmount()); host.remove(); }
+});

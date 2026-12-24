@@ -17,7 +17,7 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState<ClosedPlan>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'restart-unavailable' | 'restart-record-unavailable'>();
   const inspectGen = useRef(0);
   const busyRef = useRef(false);
   const node = agent.machineId;
@@ -29,7 +29,7 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
     setPlan(undefined);
     setVersions(undefined);
     setBusy(false);
-    setFailed(false);
+    setFailed(undefined);
     return () => { inspectGen.current++; busyRef.current = false; };
   }, [agent.id, canRestart]);
   useEffect(() => {
@@ -52,7 +52,7 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
       else await closed.start(node, plan, fresh);
       if (inspectGen.current === gen) setOpen(false);
     }
-    catch { if (inspectGen.current === gen) setFailed(true); }
+    catch { if (inspectGen.current === gen) setFailed('restart-unavailable'); }
     finally {
       if (inspectGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
@@ -62,12 +62,19 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
     setOpen(value);
     const mine = ++inspectGen.current;
     if (!value) return;
-    setFailed(false);
+    setFailed(undefined);
     setPlan(undefined);
     setVersions(undefined);
     void closed.inspect(node, localAgentId(agent.id)).then(
       (p) => { if (inspectGen.current === mine) setPlan(p); },
-      () => { if (inspectGen.current === mine) setFailed(true); },
+      (error: unknown) => {
+        if (inspectGen.current !== mine) return;
+        // The same refusal covers a missing record and other cases the machine
+        // cannot restart. It does not tell us which one happened.
+        const refusal = error as { code?: string; params?: { field?: string } } | undefined;
+        setFailed(refusal?.code === 'protocol.invalid_message' && refusal.params?.field === 'agent.restart'
+          ? 'restart-record-unavailable' : 'restart-unavailable');
+      },
     );
   }}>
     <Dialog.Trigger className={compact ? 'ide-iconbtn size-6' : 'button button--primary justify-self-start'} title={t('action-start-again')} aria-label={t('action-start-again')}>
@@ -87,7 +94,7 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
           {!versions && plan.promptRevision && <span>{t('shared-prompt')} · {visible(plan.promptRevision.slice(0,10))}</span>}
           {plan.skipsPermissions && <strong className="text-danger">{t('restart-skip')}</strong>}
         </div>}
-        {failed ? <span role="alert" className="text-danger">{t('restart-unavailable')}</span> : !plan && <span role="status">{t('loading-label')}</span>}
+        {failed ? <span role="alert" className="text-danger">{t(failed)}</span> : !plan && <span role="status">{t('loading-label')}</span>}
         <div className="flex flex-wrap justify-end gap-2">
           <Dialog.Close disabled={busy} className="button">{t('start-cancel')}</Dialog.Close>
           {plan && !failed && <>

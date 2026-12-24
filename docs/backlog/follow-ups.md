@@ -548,13 +548,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   model call, asked for with `clientCapabilities.session.tokenUsage`, and `cumulativeUsage` on `usage_update`
   (`docs/rfds/token-usage.mdx` there). Read those once they are in the published schema; not the prompt answer's field.
 
-- **A saved agent name can outlive its conversation controls** (t-14458, Windows, 0.3.99 candidate).
-  After the local service set aside an unreadable agent list, an ended chat stayed visible in the open window.
-  The same page after reload, a fresh browser and a second restart all said “This agent's conversation could not
-  be read from its machine. Try again”. Both **Resume** and **Start again** stayed enabled. **Start again** said
-  “Could not start again. Check the machine and conversation in Start an agent.” **Resume** first asked for trust
-  on a fresh device. At the terminal, both `agora agent resume ID` and the same command with `--again` gave
-  `agent.not_interrupted` (exit 1). Explain which actions are available when the local record is missing.
 - **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.

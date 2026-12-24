@@ -366,8 +366,8 @@ function interruptionReason(b: { notBroughtBack?: string | null; notBroughtBackC
         case 'agent.parent_not_running':
         case 'agent.session_missing':
         case 'agent.still_running':
-        case 'agent.not_interrupted':
           return resumeReasonKey(code);
+        case 'agent.not_interrupted': return 'resume-failed-gone';
         default: return 'interrupted-refused';
       }
     }

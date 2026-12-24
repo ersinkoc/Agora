@@ -14,6 +14,7 @@
   ],
   "desktop": [
     {"id": "draft.routes", "steps": [{"place": "Agents"}, {"click": "[data-group-actions] button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='Plan limits…']"}, {"fill": "[data-project-quota] input", "text": "team-max"}, {"key": "Escape"}, {"click": "[data-danger] button:text-is('Discard changes')"}], "expect": "[data-project-add-open=foot]"},
+    {"id": "agent.restart-record", "steps": [{"hash": "#/agent/{ended}", "reloadAfterExit": true}, {"click": "[data-ended-actions] button[aria-label='Start again']"}], "expect": "[role=dialog] [role=alert]:has-text('Start a new agent')"},
     {"id": "draft.pack", "steps": [{"hash": "#/settings/appearance/editor"}, {"click": "button:text-is('Import pack…')"}, {"fill": "[data-pack-dialog] textarea", "text": "{\"partial\":"}, {"key": "Escape"}, {"click": "[data-danger] button:text-is('Discard changes')"}], "expect": "button:text-is('Import pack…')"},
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
