@@ -251,8 +251,9 @@ The program has a second name, `wing`, installed beside it: on Linux and macOS a
 `wing run` is `agora wing run`, and every other command works the same under either name.
 
 - The installer makes it only where no other program named `wing` is in that folder or on your PATH, and never replaces one; it says so,
-  and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal. Beside a release older
-  than 0.3.99, which does not know the name, the installer makes none.
+  and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal and it installs
+  an update. The update from an older version to 0.3.99 does not make it yet: to get it at once, run the installer again; otherwise the next
+  update you type in a terminal makes it. Beside a release older than 0.3.99, which does not know the name, the installer makes none.
 - On Windows `wing.exe` is a hard link or a copy of `agora.exe`. Updates run by 0.3.99 or later renew it.
   Earlier programs leave it alone. When the local service first starts on 0.3.99 or later, it can also renew a stale
   `wing.exe` if it still matches a copy of `agora.exe` set aside by an update.
