@@ -1767,11 +1767,14 @@ impl McpConnection {
                     mesh.send_message(me, to, body, &refs, reply_to, now)
                         .map(|m| {
                             let mut answer = json!({"message_id": m});
-                            if wake_feedback && !to.starts_with('#') {
+                            if !to.starts_with('#') {
                                 let (wake, reason) = mesh.delivery_estimate(me, to);
-                                answer["wake"] = json!(wake);
-                                if let Some(reason) = reason {
-                                    answer["wake_reason"] = json!(reason);
+                                // Said unasked when nothing will wake the receiver: its sender would learn it only much later.
+                                if wake_feedback || wake == "unread" {
+                                    answer["wake"] = json!(wake);
+                                    if let Some(reason) = reason {
+                                        answer["wake_reason"] = json!(reason);
+                                    }
                                 }
                             }
                             answer
@@ -2640,6 +2643,35 @@ mod tests {
             json!({"to":"b","body":"hello"}),
         ));
         assert_eq!(legacy.as_object().unwrap().len(), 1);
+    }
+
+    /// A sender hears at once that nothing will wake the receiver, and why, without asking for it.
+    #[test]
+    fn a_message_nothing_wakes_its_receiver_for_says_so_in_its_answer() {
+        let (mut m, mut a, _) = setup();
+        let send = |a: &mut McpConnection, m: &mut Mesh, to: &str| {
+            let args = json!({"to": to, "body": "hello"});
+            payload(call(a, m, 1, "send_message", args)).0
+        };
+        // The machine's settings do not wake it.
+        let answer = send(&mut a, &mut m, "b");
+        assert_eq!(answer["wake"], "unread", "{answer}");
+        assert_eq!(answer["wake_reason"], "local_policy");
+        // Only its leader's messages do.
+        let b = AgentId::new("b");
+        m.set_standby([b.clone()].into());
+        let rule = crate::broker::WakeRule {
+            leader_only: true,
+            leader: Some(("other".into(), "lead".into())),
+            ..Default::default()
+        };
+        m.set_wake_rules([(b, rule)].into());
+        assert_eq!(send(&mut a, &mut m, "b")["wake_reason"], "different_leader");
+        // Nothing is known of another machine's agent, nor said of a channel post.
+        for to in ["other/x", "#project"] {
+            let answer = send(&mut a, &mut m, to);
+            assert_eq!(answer.as_object().unwrap().len(), 1, "{answer}");
+        }
     }
 
     /// ADR-0147: what `inbox` and `inbox_wait` hand an agent is read (its unread count falls); a `limit = 0` page hands nothing.

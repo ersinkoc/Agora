@@ -277,7 +277,8 @@ hold; the consent checked right before typing is the run's enrollment or the lin
 direct acknowledgement. While any run is enrolled the node also writes `<data>/mesh-standby/reach` (`<ID> <reach>` for each agent
 its broker knows, only when it changed; removed once none is enrolled, and at the node's start), which `agora agent standby show`
 prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reach changes.
-ADR-0180. For a local direct message, `wake_feedback: true` asks for the last local estimate.
+ADR-0180. For a local direct message, `wake_feedback: true` asks for the last local estimate. Without it the answer carries the estimate
+only when it is `unread`, so a sender hears at once that nothing will wake the receiver, and why.
 A successful send still returns `message_id`. The optional `wake` is `pending` when a wake or read might follow,
 or `unread` when no wake is expected. Neither proves a turn began. The optional `wake_reason` can include
 `no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `screen_blank`, `busy` or `unknown`.
@@ -285,7 +286,7 @@ or `unread` when no wake is expected. Neither proves a turn began. The optional 
 launch; `agents_list` and `workspace_status` say it as `reach_reason` beside `unread`. The window is not told this reason.
 `screen_blank` (t-13437): its terminal's screen has shown nothing for a minute, so nothing is typed into it until it draws again; an
 `idle` is `unknown` meanwhile. A sender whose items wait ten minutes is told the same (`route=typed reason=screen_blank`).
-An absent estimate (including older peers or remote delivery) is unknown. The local rows of `agents_list`
+An absent estimate is `pending`, a remote delivery or an older peer. The local rows of `agents_list`
 and `workspace_status` use the same sender and last observed leader. A waiting hook or inbox wait takes priority.
 Delivery rechecks the run's consent. The estimate grants no authority.
 An `ask` that runs out says the same two words about the agent it asked, as they were at the timeout (t-12408): `mesh.timeout` with

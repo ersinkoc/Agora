@@ -3685,7 +3685,10 @@ The broker's part (t-6332 B1) and the node's (B2). The node looks once a minute 
 of its own: `route=hook reason=not_read` when the agent's hook gave it the mail line for those items (`HookReports::report_mail`
 calls `Mesh::told` with each verdict's newest); else the notice rule's last try of the run, `typed` (a terminal agent) or `prompt` (a
 structured one) with the skip's word of its audit line (`not_ready`, `busy`, `no_leader`, `budget`, ...) or `not_read` once it
-reached it; else `route=none reason=not_tried` (the machine's policy does not wake it). A dormant agent's kept mail (ADR-0167
+reached it; else `route=none` with why nothing wakes it: `local_policy`, `no_mesh_tool`, `host_restarted`, `first_turn`, or
+`not_tried` when the node cannot tell. A sender whose items cannot wake the run because only its leader's do is told `route=none
+reason=different_leader` (or `no_leader`) before anything else: a hook's or a try's word speaks of the leader's items. An older machine
+passes these words on as they are. A dormant agent's kept mail (ADR-0167
 Amendment B), what it held when its run ended or what came since, is told of at its ten minutes too, with `route=resume reason=ended`
 (t-6459); what its senders were told stays with it, so a resume tells nobody twice.
 

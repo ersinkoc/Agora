@@ -3120,6 +3120,27 @@ impl Mesh {
         from: &AgentId,
         agent: &AgentId,
     ) -> (&'static str, Option<&'static str>) {
+        let node = self.agent_info(from).map_or("", |a| a.node.as_str());
+        self.reach_from(node, from.as_str(), agent)
+    }
+
+    /// Why nothing wakes `o`'s recipient for its sender's items, as far as this node knows now: a word of [`Self::reach_for`], or
+    /// `local_policy` when its machine's settings do not wake it. `None` when something may, or the last look is too old to tell.
+    pub fn unwoken_reason(&self, o: &Overdue) -> Option<&'static str> {
+        match self.reach_from(&o.sender_node, o.sender.as_str(), &o.recipient) {
+            (_, Some("unknown")) => None,
+            (REACH_UNREAD | REACH_NONE, reason) => Some(reason.unwrap_or("local_policy")),
+            _ => None,
+        }
+    }
+
+    /// [`Self::reach_for`] for the sender `from` (its id, or `<node>/<id>`) on `from_node`, which need not be an agent of this broker.
+    fn reach_from(
+        &self,
+        from_node: &str,
+        from: &str,
+        agent: &AgentId,
+    ) -> (&'static str, Option<&'static str>) {
         let reach = self.reach(agent);
         if !matches!(reach, REACH_WAKE | REACH_UNREAD) {
             return (reach, self.reach_reason(agent));
@@ -3143,15 +3164,10 @@ impl Mesh {
             let Some((node, id)) = &rule.leader else {
                 return (REACH_UNREAD, Some("no_leader"));
             };
-            if !self.agent_info(from).is_some_and(|a| {
-                a.node == *node
-                    && (from.as_str() == id
-                        || from
-                            .as_str()
-                            .strip_prefix(node)
-                            .and_then(|s| s.strip_prefix('/'))
-                            == Some(id.as_str()))
-            }) {
+            let own = from
+                .strip_prefix(node.as_str())
+                .and_then(|s| s.strip_prefix('/'));
+            if from_node != node || (from != id && own != Some(id.as_str())) {
                 return (REACH_UNREAD, Some("different_leader"));
             }
         }

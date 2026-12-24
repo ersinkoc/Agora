@@ -8146,6 +8146,99 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Only the leader's messages wake a1: another sender is told so, here and on another machine, and never what became of the leader's.
+    #[test]
+    fn a_sender_that_is_not_the_leader_is_told_so_after_ten_minutes() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-notlead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        let now = now_ms();
+        let leads = |leader: Option<(&str, &str)>| {
+            let mut m = server.mesh.lock().unwrap();
+            m.set_standby([a.clone()].into());
+            let rule = agora_mesh::broker::WakeRule {
+                leader_only: true,
+                leader: leader.map(|(n, i)| (n.into(), i.into())),
+                ..Default::default()
+            };
+            m.set_wake_rules([(a.clone(), rule)].into());
+        };
+        let from_mac = |sender: &str, id: &str| {
+            let about = agora_mesh::broker::PostLink {
+                message_id: id,
+                ..Default::default()
+            };
+            server
+                .deliver_remote_linked("mac", sender, &a, "ping", &[], &about, "n")
+                .unwrap();
+        };
+        from_mac("peer", "m-41");
+        from_mac("lead", "m-42");
+        let m1 = server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "hi", &[], None, now)
+            .unwrap();
+        // A hook gave a1 the line for everything up to the newest item: that was said of the leader's only.
+        let newest = m1.strip_prefix("m-").unwrap().parse().unwrap();
+        server.told(&a, newest);
+        leads(Some(("mac", "lead")));
+        assert_eq!(server.tell_overdue(now + 11 * 60_000), 3);
+        let to_mac: Vec<(String, String)> = link
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| (s.1.clone(), s.3.clone()))
+            .collect();
+        let line = |who: &str, how: &str| (format!("mac/{who}"), format!("count=1 {how}"));
+        assert!(
+            to_mac.contains(&line("peer", "route=none reason=different_leader")),
+            "{to_mac:?}"
+        );
+        assert!(
+            to_mac.contains(&line("lead", "route=hook reason=not_read")),
+            "{to_mac:?}"
+        );
+        // With no leader known, nobody's messages wake it.
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "again", &[], None, now)
+            .unwrap();
+        leads(None);
+        assert_eq!(server.tell_overdue(now + 12 * 60_000), 1);
+        let told: Vec<String> = server
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&b, None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "delivery_waiting")
+            .map(|m| m.body)
+            .collect();
+        assert_eq!(
+            told,
+            [
+                "notice=unread count=1 route=none reason=different_leader",
+                "notice=unread count=2 route=none reason=no_leader"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_sender_whose_mail_waits_ten_minutes_is_told_how_it_was_tried() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -8188,7 +8281,7 @@ mod server_tests {
         // No notice was tried for a1 (the machine's policy does not wake it).
         assert_eq!(
             notices(&server),
-            ["notice=unread count=1 route=none reason=not_tried"]
+            ["notice=unread count=1 route=none reason=local_policy"]
         );
         assert_eq!(server.tell_overdue(now + 120_000), 0, "once");
         // t-13437: its screen went blank: that is what the sender is told, not what an earlier try said.
@@ -8294,7 +8387,7 @@ mod server_tests {
         assert_eq!(server.tell_overdue(now + 41 * 60_000), 1);
         assert_eq!(
             told(&b)[1],
-            "notice=unread count=2 route=none reason=not_tried"
+            "notice=unread count=2 route=none reason=local_policy"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -8672,7 +8765,7 @@ mod server_tests {
                 "a1".into(),
                 "mac/lead".into(),
                 "unread".into(),
-                "count=1 route=none reason=not_tried".into(),
+                "count=1 route=none reason=local_policy".into(),
                 "m-41".into(),
                 "mac".into()
             )
