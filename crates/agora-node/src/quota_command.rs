@@ -333,4 +333,73 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Windows: the same as the Unix test, with PowerShell scripts in place of `sh` ones; `powershell` is found on `PATH` as any
+    /// usage command's program is. The script over the cap writes a good reading first, so only the cap can refuse it.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_command_that_fails_times_out_or_says_too_much_reads_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-quota-cmd-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("{body}\r\n")).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let ps = |file: &str| {
+            command(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    file,
+                ],
+            )
+        };
+        let good = script(
+            "good.ps1",
+            r#"[Console]::Error.WriteLine('noise'); '{"w":[{"used":12,"len":300,"at":1797000000}],"secret":"S"}'"#,
+        );
+        let failed = script(
+            "failed.ps1",
+            r#"'{"w":[{"used":12,"len":300,"at":1797000000}]}'; exit 3"#,
+        );
+        let big = script(
+            "big.ps1",
+            &format!(
+                "'{{\"w\":[{{\"used\":12,\"len\":300,\"at\":1797000000}}]}}'; [Console]::Out.Write(' ' * {})",
+                MAX_OUTPUT + 10
+            ),
+        );
+        let home = dir.clone();
+        let read = |c: &QuotaCommand| run_command(c, &home, &dir.join("no-agora-home"));
+        let got = read(&ps(&good));
+        assert_eq!(got.len(), 1, "the good script's reading");
+        assert_eq!((got[0].minutes, got[0].resets_ms), (300, 1_797_000_000_000));
+        assert!(read(&ps(&failed)).is_empty(), "a failed exit");
+        assert!(read(&ps(&big)).is_empty(), "over the cap");
+        assert!(
+            read(&command("no-such-program-agora", &[])).is_empty(),
+            "not found"
+        );
+        let slow = script("slow.ps1", "Start-Sleep 30");
+        let began = Instant::now();
+        assert!(read(&ps(&slow)).is_empty(), "timed out");
+        let took = began.elapsed();
+        assert!(
+            took >= TIMEOUT && took < TIMEOUT + Duration::from_secs(5),
+            "{took:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

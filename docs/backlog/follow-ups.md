@@ -678,12 +678,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora-node/tests/git_config_cleanup.rs` (a launch's own Git configuration goes with its launch): on Windows that file exists only
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a
   person's machine, and matters the day confinement is on by default.
-- **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel and the two
-  Close refusals have Windows tests of their own since). Left, each blocked by `sh`, `sleep` or a sparse file, not by the code:
-  the window's diff and the counts stopping git at their time bound (`git.rs`, a 2 GiB sparse file: on Windows a real 2 GiB each
-  run, too much for what it shows); a process that ends its output before it exits (`git.rs`, a `sh` stand-in); the quota
-  command's time limit and output cap (`quota_command.rs`); the busy-program limit in `doctor.rs`; the supervisor's "a hung write
-  or folder holds up no other agent" (`supervisor/tests.rs`); the terminal's busy-descendant end and stop (`tests/terminal.rs`,
+- **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel, the two
+  Close refusals and the quota command's limits have Windows tests of their own since). Left, each blocked by `sh`, `sleep` or a
+  sparse file, not by the code: the window's diff and the counts stopping git at their time bound (`git.rs`, a 2 GiB sparse file:
+  on Windows a real 2 GiB each run, too much for what it shows); a process that ends its output before it exits (`git.rs`, a `sh`
+  stand-in); the busy-program limit in `doctor.rs`; the supervisor's "a hung write or folder holds up no other agent"
+  (`supervisor/tests.rs`); the terminal's busy-descendant end and stop (`tests/terminal.rs`,
   `sh` and `setsid`). Not read yet, whole files `#![cfg(unix)]` that may hold Windows cases: agora-node `tests/host_updated.rs`,
   `tests/git_config_cleanup.rs`, `tests/private_worktrees.rs`; agora-platform `tests/stop_request_wait.rs`,
   `tests/stop_restore.rs`, `tests/local_stream_wait.rs`. About eight `tests/*.rs` print "no sh on PATH" and run on Windows only
