@@ -208,6 +208,44 @@ pub enum ForkLaunch<'a> {
     Failed { session: &'a str },
 }
 
+/// t-13860: [`Supervisor::held_terminal_start`].
+#[derive(Debug, Clone)]
+pub struct HeldTerminalStart {
+    pub run: [u8; 16],
+    pub process: agora_platform::ProcessIdentity,
+    /// A time before its process was spawned (ms, rounded up; 0: none is needed), as the supervision tick writes it (#925).
+    pub since_ms: u64,
+    pub holder: (u32, u64),
+    pub launched_level: Option<&'static str>,
+    pub next_level: &'static str,
+    pub held: Option<(bool, Option<PathBuf>)>,
+    pub kept_job: Option<crate::kept::KeptJobName>,
+    /// The project of the start grant it was started under (ADR-0170), empty for any other start.
+    pub grant_project: String,
+}
+
+impl HeldTerminalStart {
+    pub(crate) fn of(
+        view: AgentView,
+        run: [u8; 16],
+        process: agora_platform::ProcessIdentity,
+        since_ms: u64,
+        holder: (u32, u64),
+    ) -> Self {
+        Self {
+            run,
+            process,
+            since_ms,
+            holder,
+            launched_level: view.confinement,
+            next_level: view.confinement_next,
+            held: view.held_confined,
+            kept_job: view.kept_job,
+            grant_project: String::new(),
+        }
+    }
+}
+
 /// t-9709: [`Supervisor::held_adapter_snapshot`].
 #[derive(Debug, Clone)]
 pub struct HeldAdapterSnapshot {

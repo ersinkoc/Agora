@@ -1,0 +1,1 @@
+- An agent you started with limits is still shown with them when Agora stopped right after the start. It was shown as having none.

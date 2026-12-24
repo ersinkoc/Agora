@@ -1928,6 +1928,7 @@ impl Spawner {
                     .unwrap_or_default()
             };
             let run_id = view.as_ref().and_then(|v| v.run_id);
+            ev.held_at_start(&self.sup, &id);
             match remote {
                 Some(parent) => ev.remote_helper_launched(
                     &id,

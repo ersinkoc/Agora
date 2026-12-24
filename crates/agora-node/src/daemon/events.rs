@@ -1482,6 +1482,25 @@ impl EventSink {
         }
     }
 
+    /// t-13860: called right before a start is recorded: the ledger writes what the holder runs for `id` with that start
+    /// ([`crate::ledger::Ledger::held_at_start`]). The supervisor's lock is let go before the ledger's is taken.
+    pub fn held_at_start(
+        &self,
+        supervisor: &std::sync::Mutex<crate::supervisor::Supervisor>,
+        id: &AgentId,
+    ) {
+        let Some(ledger) = self.ledger.get() else {
+            return;
+        };
+        let start = supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_terminal_start(id);
+        if let Some(start) = start {
+            ledger.held_at_start(id.as_str(), start);
+        }
+    }
+
     /// The agent's own session id (ADR-0060: chosen by the node at its first launch, or read from its session file).
     pub fn session_reported(&self, agent: &AgentId, session: &str) {
         self.record(Body::AgentSessionReported(v1::AgentSessionReported {

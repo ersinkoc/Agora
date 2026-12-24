@@ -2411,6 +2411,66 @@ mod process_record_tests {
         assert_eq!(seen(), (30, "worktree".to_string(), by));
     }
 
+    /// t-13860: what a start hands the ledger is what the supervision pass writes of the same agent: the pass then changes nothing in the
+    /// entry and writes nothing, however the agent is confined. Whoever adds a field to one of the two finds it here.
+    #[test]
+    fn a_pass_after_a_start_finds_all_it_would_write() {
+        let git: std::path::PathBuf = std::env::temp_dir().join("git-config").join("agent-0a");
+        let job =
+            crate::kept::KeptJobName::new("Local\\agora-keep-0123456789abcdef0123456789abcdef")
+                .unwrap();
+        for (level, held_confined, kept_job) in [
+            ("off", None, None),
+            ("worktree", Some((true, None)), None),
+            ("worktree-offline", Some((false, Some(git.clone()))), None),
+            ("worktree", Some((false, None)), Some(job)),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("agora-start-is-pass-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+            let file = dir
+                .join(crate::ledger::LEDGER_DIR)
+                .join(crate::ledger::LEDGER_FILE);
+            let agent = AgentId::new("agent-1");
+            let mut v = super::announce_tests::view("agent-1", true, true);
+            v.run_id = Some([2; 16]);
+            v.confinement = Some(level);
+            v.confinement_next = "worktree";
+            (v.held_confined, v.kept_job) = (held_confined, kept_job);
+            let start = crate::supervisor::HeldTerminalStart::of(
+                v.clone(),
+                [2; 16],
+                identity(41).unwrap(),
+                900,
+                (20, 7),
+            );
+            ledger.held_at_start("agent-1", start);
+            started(&ledger, 2, 2);
+            let at_start = ledger.get("agent-1").unwrap();
+            assert_eq!((at_start.pid, at_start.holder_pid), (41, 20));
+            assert_eq!(at_start.confined_by.is_empty(), level == "off");
+            // Any write makes the file again.
+            std::fs::remove_file(&file).unwrap();
+            let held = (vec![agent.clone()], Some((20, 7)));
+            record_running(&ledger, &v, &held, 3);
+            record_new_processes(
+                &ledger,
+                &mut HashMap::new(),
+                &[(agent.clone(), 41)],
+                &[(agent, 900)].into(),
+                |_| Some([2; 16]),
+                identity,
+                3,
+            );
+            assert_eq!(ledger.get("agent-1").unwrap(), at_start, "{level}");
+            ledger.flush().unwrap();
+            assert!(!file.exists(), "{level}: the pass wrote");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     #[test]
     fn the_spawn_tick_keeps_a_reused_pid_until_the_new_process_is_recorded() {
         let dir = std::env::temp_dir().join(format!("agora-procrec-reused-{}", std::process::id()));

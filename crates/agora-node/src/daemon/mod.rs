@@ -44,6 +44,7 @@ pub fn flow_policy_for(data: Option<&std::path::Path>) -> FlowPolicy {
     data.map_or(FlowPolicy::Off, |d| read_policy(&d.join(POLICY_FILE)).flow)
 }
 use waiting::EventLog;
+pub(crate) use workers::ms_after;
 use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
 

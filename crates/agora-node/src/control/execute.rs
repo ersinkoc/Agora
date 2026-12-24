@@ -1026,6 +1026,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
             crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
             if let Some(ev) = &ctx.events {
+                ev.held_at_start(&ctx.supervisor, &id);
                 ev.agent_launched_with(
                     &id,
                     &project.id,
@@ -2286,6 +2287,7 @@ fn resume_agent_who(
         String::new()
     };
     if let Some(ev) = &ctx.events {
+        ev.held_at_start(&ctx.supervisor, &id);
         if entry.directory {
             ev.helper_launched(
                 &id,
@@ -3264,6 +3266,7 @@ fn launch_checked(
         } else {
             info.git_root.clone()
         };
+        ev.held_at_start(&ctx.supervisor, &id);
         ev.directory_agent_launched_with(
             &id,
             &v1::WorkspaceRegistered {

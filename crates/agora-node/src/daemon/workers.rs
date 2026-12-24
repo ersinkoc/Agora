@@ -2788,9 +2788,23 @@ pub(super) fn held_since(ms: u64) -> Option<SystemTime> {
 }
 
 /// `t` in ms since the epoch, rounded up: never earlier than `t`, so a bound stays a bound.
-pub(super) fn ms_after(t: SystemTime) -> u64 {
+pub(crate) fn ms_after(t: SystemTime) -> u64 {
     let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(d.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
+}
+
+/// A test seam, compiled into a debug build only: with `AGORA_TEST_PASS_RECORDS_NOTHING` set, the supervision passes write nothing of what
+/// they see to the ledger, as when the node ends before the first one after a start (`crates/agora/tests/node_start_step.rs`).
+#[cfg(debug_assertions)]
+fn test_pass_records_nothing() -> bool {
+    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var_os("AGORA_TEST_PASS_RECORDS_NOTHING").is_some())
+}
+
+/// The seam described above: never in a release build.
+#[cfg(not(debug_assertions))]
+fn test_pass_records_nothing() -> bool {
+    false
 }
 
 /// What one pass of the supervision loop saw of a running agent, written to the ledger for the next node: which holder it is in
@@ -2805,6 +2819,9 @@ pub(super) fn record_running(
     held: &(Vec<AgentId>, Option<(u32, u64)>),
     now_ms: u64,
 ) {
+    if test_pass_records_nothing() {
+        return;
+    }
     let (id, run) = (v.id.as_str(), v.run_id);
     // t-9709: an adapter whose run cannot be told (its process not readable) gets none of these.
     let run_known = v.terminal || run.is_some();
@@ -2863,6 +2880,9 @@ pub(super) fn record_new_processes(
     identity: impl Fn(u32) -> io::Result<agora_platform::ProcessIdentity>,
     now_ms: u64,
 ) {
+    if test_pass_records_nothing() {
+        return;
+    }
     for (agent, pid) in pids {
         if recorded.get(agent.as_str()).map(|p| p.pid) != Some(*pid) {
             // Still the scope's helper (it becomes the agent's program in place a moment later): read again on the next tick, never

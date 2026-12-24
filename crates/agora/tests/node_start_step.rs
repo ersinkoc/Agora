@@ -947,13 +947,41 @@ fn a_held_confined_agent_its_node_started_again_right_before_it_stopped_is_taken
 /// starts none of them a second time and leaves none out. One that ended in between is brought back once, as after any restart.
 #[test]
 fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent() {
+    ends_after_its_take_ups("before-ledger", First::Recorded);
+}
+
+/// t-13860: the same end when the ledger is written in between after all. An agent whose entry names no holder (its node ended before a
+/// supervision pass wrote it) is taken up through the spawn record, which writes its holder and with it that the ones before it are
+/// taken up. The next node must find them all the same.
+#[test]
+fn a_node_that_ends_when_only_some_of_its_take_ups_are_written_loses_and_doubles_no_agent() {
+    ends_after_its_take_ups("some-in-ledger", First::WithoutHolderOf("agent-2"));
+}
+
+/// t-13860: a node that ends before its first supervision pass after a start has written what the pass writes with the start itself: its
+/// agents are taken up as they were started, confined ones as confined.
+#[test]
+fn agents_whose_node_ended_right_after_their_start_are_taken_up_confined() {
+    ends_after_its_take_ups("no-pass", First::EndedBeforeAPass);
+}
+
+/// How the first node of [`ends_after_its_take_ups`] left its three agents.
+#[derive(PartialEq)]
+enum First {
+    Recorded,
+    WithoutHolderOf(&'static str),
+    EndedBeforeAPass,
+}
+
+/// The three tests above.
+fn ends_after_its_take_ups(name: &str, first: First) {
     if !held_supported() || !cfg!(debug_assertions) {
         eprintln!(
             "skipped: no start step, confinement or holder, or a release build without the seam"
         );
         return;
     }
-    let (dir, home, repo, _) = held_probe_home("before-ledger");
+    let (dir, home, repo, _) = held_probe_home(name);
     // Every start and every resume appends its process and conversation.
     let run = |how: &str| {
         serde_json::to_string(&[
@@ -982,7 +1010,9 @@ fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent
     )
     .unwrap();
     let log = repo.join("runs.log");
-    let service = Service::start(&home, &dir);
+    let no_pass = [("AGORA_TEST_PASS_RECORDS_NOTHING", "1")];
+    let env = &no_pass[..usize::from(first == First::EndedBeforeAPass)];
+    let service = Service::start_with(&home, &dir, env);
     let mut pids = Vec::new();
     for n in 1..=3 {
         let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
@@ -990,13 +1020,26 @@ fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent
         let line = lines(&log, n).pop().unwrap();
         let pid: u32 = line.split(' ').nth(1).unwrap().parse().unwrap();
         ledger_entry(&home, &format!("agent-{n}"), |e| {
-            e["pid"] == pid
-                && e["process_started"].as_u64() != Some(0)
-                && e["session_id"].as_str().is_some_and(|s| !s.is_empty())
+            e["session_id"].as_str().is_some_and(|s| !s.is_empty())
+                // Without the holder the take-up writes the ledger early (the second test's case).
+                && (first == First::EndedBeforeAPass
+                    || e["pid"] == pid
+                        && e["process_started"].as_u64() != Some(0)
+                        && e["holder_pid"].as_u64().unwrap_or(0) != 0
+                        && e["confined_by"] == agora_platform::CONFINED_BY)
         });
         pids.push(pid);
     }
     service.down_keeping_agents();
+    if let First::WithoutHolderOf(agent) = first {
+        let file = home.join("data/sessions/ledger.json");
+        let mut ledger: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let entries = ledger["entries"].as_array_mut().unwrap();
+        let e = entries.iter_mut().find(|e| e["agent_id"] == agent).unwrap();
+        (e["holder_pid"], e["holder_started"]) = (0.into(), 0.into());
+        std::fs::write(&file, ledger.to_string()).unwrap();
+    }
     // This node takes all three up and ends before the ledger says so; an end this soon is not started again.
     let marker = dir.join("taken-up");
     let mut supervisor = Command::new(node_program())
@@ -1022,7 +1065,10 @@ fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "3");
     for n in 1..=3 {
         let e = ledger_entry(&home, &format!("agent-{n}"), |_| true);
-        assert_ne!(e["interrupted_at_ms"].as_u64().unwrap_or(0), 0, "{e}");
+        let marked = e["interrupted_at_ms"].as_u64().unwrap_or(0) != 0;
+        // The one before the agent without a holder is already written as taken up.
+        let early = n == 1 && matches!(first, First::WithoutHolderOf(_));
+        assert_eq!(marked, !early, "{e}");
     }
     assert!(
         pids.iter().all(|p| running(*p)),

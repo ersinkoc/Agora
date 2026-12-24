@@ -262,6 +262,9 @@ struct State {
     /// ADR-0154: agents whose start is on a conversation the person picked, said before their `AgentStarted` is recorded, so the
     /// entry that start makes is marked in the same write (never on disk unmarked). At most [`MAX_EARLY`].
     early_picked: BTreeSet<String>,
+    /// t-13860: what the holder runs for agents whose `AgentStarted` is about to be recorded ([`Ledger::held_at_start`]).
+    /// At most [`MAX_EARLY`]; the oldest goes, as in `early_exits`.
+    early_held: VecDeque<(String, crate::supervisor::HeldTerminalStart)>,
     early_prompt: BTreeMap<String, String>,
     /// Successful terminal starts awaiting publication under a reused id (true for a new conversation).
     restarting: BTreeMap<String, bool>,
@@ -636,6 +639,35 @@ pub struct HeldAdapterRecord<'a> {
     pub launched_level: Option<&'a str>,
     pub next_level: &'a str,
     pub held: Option<(bool, Option<&'a Path>)>,
+}
+
+impl Entry {
+    /// t-13860: what the supervision tick writes of a held terminal agent (`record_running`, `record_new_processes`), as its start saw it.
+    fn held_start(&mut self, s: crate::supervisor::HeldTerminalStart) {
+        (self.holder_pid, self.holder_started) = s.holder;
+        self.pid = s.process.pid;
+        self.process_group = s.process.group;
+        self.process_started = s.process.started;
+        self.process_boot = bounded(&s.process.boot);
+        self.process_name = bounded(&s.process.name);
+        self.process_since_ms = s.since_ms;
+        self.host_protocol = 0;
+        if let Some(level) = s.launched_level {
+            self.confinement = Some(level.to_string());
+        }
+        self.confinement_next = Some(s.next_level.to_string());
+        (self.confined_by, self.namespaced, self.git_config) =
+            held_record(s.held.as_ref().map(|(ns, git)| (*ns, git.as_deref())));
+        self.kept_job = crate::kept::KeptJobName::default();
+        if let (Some(job), true) = (s.kept_job, s.held.is_some()) {
+            self.confined_by = agora_platform::CONFINED_BY_TOKEN.to_string();
+            self.kept_job = job;
+        }
+        // ADR-0170: as `Ledger::set_start_grant_project` writes it.
+        if !self.start_grant_id.is_empty() {
+            self.start_grant_project = bounded(&s.grant_project);
+        }
+    }
 }
 
 /// t-13632: whether the entry names a run other than `run`. An entry with no run (a node from before wrote it, and a take-up does not
@@ -2119,6 +2151,18 @@ impl Ledger {
         }
     }
 
+    /// t-13860: what the holder runs for `agent_id`, told before its `AgentStarted` is recorded: the entry that makes is written with it,
+    /// in the same write, so a node that goes before the supervision tick leaves the agent as it was started, confined or not. Given
+    /// to that start only while it names the same run; of more than [`MAX_EARLY`] that wait for one, the oldest goes.
+    pub fn held_at_start(&self, agent_id: &str, start: crate::supervisor::HeldTerminalStart) {
+        let mut st = self.st();
+        st.early_held.retain(|(id, _)| id != agent_id);
+        if st.early_held.len() >= MAX_EARLY {
+            st.early_held.pop_front();
+        }
+        st.early_held.push_back((agent_id.to_string(), start));
+    }
+
     /// t-9709: right after a held adapter's `AgentStarted` (and an automatic restart's), what the supervision tick would write for it,
     /// in one write, so a node that goes before that tick leaves an agent the next node takes up rather than ends: its holder, its
     /// process, its session and capabilities bound to the run, and its level and how the holder confined it. Written only while
@@ -2815,6 +2859,13 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             }
             .to_string();
             e.interrupted_at_ms = 0;
+            // t-13860: one that ended before its start was recorded has no process to name.
+            let waiting = st.early_held.iter().position(|(id, _)| id == &a.agent_id);
+            if let Some((_, held)) = waiting.and_then(|i| st.early_held.remove(i)) {
+                if e.run == Some(held.run) && !e.ended {
+                    e.held_start(held);
+                }
+            }
             let changed = *e != before;
             if changed {
                 e.updated_at_ms = now;
@@ -5091,6 +5142,99 @@ mod tests {
         assert!(!l.defer_restart_exit(id, 1));
         l.observe(&exit, 8);
         assert!(l.get(id).unwrap().ended);
+    }
+
+    /// t-13860: what the holder runs for an agent is written with the entry its start makes, and only for the run it was seen of.
+    #[test]
+    fn a_start_writes_what_the_holder_runs_in_the_same_write() {
+        let dir = temp("held-at-start");
+        let l = Ledger::open(&dir, 1_000).unwrap();
+        let start = |run: [u8; 16]| crate::supervisor::HeldTerminalStart {
+            run,
+            process: agora_platform::ProcessIdentity {
+                pid: 41,
+                group: 41,
+                started: 7,
+                boot: "b".into(),
+                name: "probe".into(),
+            },
+            since_ms: 900,
+            holder: (5, 6),
+            launched_level: Some("worktree"),
+            next_level: "worktree",
+            held: Some((true, None)),
+            kept_job: None,
+            grant_project: "p".into(),
+        };
+        let started = |id: &str, run: u8| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                kind: "probe".into(),
+                worktree_id: "/x".into(),
+                run_id: vec![run; 16],
+                ..Default::default()
+            })
+        };
+        let file = || std::fs::read_to_string(dir.join(LEDGER_DIR).join(LEDGER_FILE)).unwrap();
+        l.held_at_start("agent-1", start([1; 16]));
+        assert!(!file().contains("agent-1"));
+        l.observe(&started("agent-1", 1), 2_000);
+        // One write: the file already has it all, with no second flush.
+        let v: Value = serde_json::from_str(&file()).unwrap();
+        let e = &v["entries"][0];
+        assert_eq!((&e["pid"], &e["process_started"]), (&json!(41), &json!(7)));
+        assert_eq!(e["process_since_ms"], 900);
+        assert_eq!(
+            (&e["holder_pid"], &e["holder_started"]),
+            (&json!(5), &json!(6))
+        );
+        assert_eq!(e["confinement"], "worktree");
+        assert_eq!(e["confined_by"], agora_platform::CONFINED_BY);
+        assert_eq!(e["namespaced"], true);
+        assert_eq!(
+            l.get("agent-1").unwrap().start_grant_project,
+            "",
+            "no grant"
+        );
+        // One started under a grant is written with the grant's project (ADR-0170), so a node that goes now leaves it to be found.
+        l.held_at_start("agent-5", start([8; 16]));
+        l.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-5".into(),
+                run_id: vec![8; 16],
+                start_grant_id: "0123456789abcdef0123456789abcdef".into(),
+                ..Default::default()
+            }),
+            2_050,
+        );
+        assert_eq!(l.get("agent-5").unwrap().start_grant_project, "p");
+        // Another run's start takes nothing of it, and it does not wait for a later one.
+        l.held_at_start("agent-2", start([2; 16]));
+        l.observe(&started("agent-2", 3), 2_100);
+        l.observe(&started("agent-2", 2), 2_200);
+        let e = l.get("agent-2").unwrap();
+        assert_eq!((e.pid, e.holder_pid), (0, 0));
+        // Many whose start never came keep no new one out.
+        for n in 0..MAX_EARLY + 10 {
+            l.held_at_start(&format!("agent-{}", 100 + n), start([5; 16]));
+        }
+        assert_eq!(l.st().early_held.len(), MAX_EARLY);
+        l.held_at_start("agent-4", start([6; 16]));
+        l.observe(&started("agent-4", 6), 2_250);
+        assert_eq!(l.get("agent-4").unwrap().pid, 41);
+        // One whose exit was recorded before its start names no process.
+        l.held_at_start("agent-3", start([4; 16]));
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-3".into(),
+                ..Default::default()
+            }),
+            2_300,
+        );
+        l.observe(&started("agent-3", 4), 2_400);
+        let e = l.get("agent-3").unwrap();
+        assert!(e.ended);
+        assert_eq!((e.pid, e.holder_pid), (0, 0));
     }
 
     /// Review of #1221 (F1620): exits held for agents whose start never comes (more than [`MAX_EARLY`] of them) do not keep a new

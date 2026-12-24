@@ -453,6 +453,32 @@ impl Supervisor {
         })
     }
 
+    /// t-13860: [`Self::held_adapter_snapshot`] for a terminal agent the holder runs: what the supervision tick would write for it, so its
+    /// start can hand it to the ledger. Never an `unconfined_kept_job`: only a take-up gives a terminal one. `None` too while its process is still the scope's helper (the tick waits for the agent's own).
+    pub fn held_terminal_start(&self, id: &AgentId) -> Option<HeldTerminalStart> {
+        let terminal = self.agents.get(id)?.terminal.as_ref()?;
+        if !terminal.is_held() {
+            return None;
+        }
+        let holder = self.holder.as_ref().and_then(|h| h.identity())?;
+        let process = agora_platform::process_identity(terminal.pid()).ok()?;
+        let view = self.list().into_iter().find(|v| &v.id == id)?;
+        let run = view.run_id?;
+        if super::held_run_of(&process) != Some(run)
+            || agora_platform::is_scope_helper(&process.name)
+        {
+            return None;
+        }
+        let mut targets = self.session_file_targets().into_iter();
+        let started = targets.find(|t| &t.agent == id).and_then(|t| t.started);
+        let since_ms = started.map_or(0, crate::daemon::ms_after);
+        let mut start = HeldTerminalStart::of(view, run, process, since_ms, holder);
+        if let Some((_, project)) = self.start_grants.get(id) {
+            start.grant_project.clone_from(project);
+        }
+        Some(start)
+    }
+
     /// ADR-0093 decisions 1 and 3: takes an adapter agent the holder kept running while the node was away. Nothing is started and the
     /// adapter is not initialised again (it still has its session): the node talks to the process it left, through the holder.
     /// `pipe` is what the holder kept of its output: lines an earlier node was given (what was still waiting on a person is asked again,
