@@ -66,6 +66,15 @@ describe('Menu placement', () => {
     expect(top + 200).toBeLessThanOrEqual(756); // its bottom edge is above the button
     expect(top).toBeGreaterThanOrEqual(0);
   });
+  it.each([false, true])('lets Tab continue from the opener in document order (shift=%s)', (shiftKey) => {
+    open();
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    act(() => { document.activeElement?.dispatchEvent(event); });
+    expect(document.body.querySelector('[role=menu]')).toBeNull();
+    expect(event.defaultPrevented).toBe(false);
+    // jsdom has no native Tab step. In a browser that step now starts at the button.
+    expect(document.activeElement).toBe(host.querySelector('button'));
+  });
   it('keeps the keyboard behaviour: first item focused, End, Escape closes and returns focus', () => {
     buttonTop = 760;
     open();

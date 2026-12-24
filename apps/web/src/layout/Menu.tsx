@@ -160,7 +160,8 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     else if (e.key === 'End') { e.preventDefault(); all[all.length - 1]?.focus(); }
     else if (e.key === back && trail.length) { e.preventDefault(); setTrail((cur) => cur.slice(0, -1)); }
     else if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')) { const item = page[Number((document.activeElement as HTMLElement)?.dataset.index)]; if (item?.items) { e.preventDefault(); choose(item); } }
-    else if (e.key === 'Tab') close(false);
+    // Return from the portal before the browser takes its native forward or backward Tab step.
+    else if (e.key === 'Tab') close();
     else if (e.key.length === 1 && e.key.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const i = nextByLetter(all.map((x) => x.dataset.label ?? ''), at, e.key);
       if (i >= 0) { e.preventDefault(); all[i]?.focus(); }
