@@ -725,7 +725,9 @@ impl Runner<'_> {
         // the branch, and the branch's own way is not taken.
         let at = run.step;
         self.follow(run, used, at, EdgeKey::Next, &check.next);
-        if !matches!(run.phase, Phase::At) {
+        // The check's edge must have arrived at the branch: when that edge is a back edge past its budget, its `exhausted` edge
+        // goes on to another step instead, and that step is the run's next (the branch is no longer where the run stands).
+        if !matches!(run.phase, Phase::At) || run.step != branch {
             return true;
         }
         // The branch's own edge takes it from here; a note on it takes precedence over the check edge's.
@@ -1864,5 +1866,67 @@ next = "take"
             matches!(run.phase, Phase::Blocking),
             "the back edge's max must end in Blocked"
         );
+    }
+
+    /// A check's `next` edge to an earlier branch that has used its `max`: its `exhausted` edge goes on to a
+    /// later step, and that step is the run's next. The branch's outcome edge is not applied on the exhausted step.
+    #[test]
+    fn a_check_back_edge_past_its_max_takes_its_exhausted_step_not_the_branch() {
+        let src = r#"format = 1
+name = "loop-exhausted-check"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "check"
+
+[[steps]]
+id = "br"
+kind = "branch"
+if_true = "check"
+if_false = "fin"
+
+[[steps]]
+id = "check"
+kind = "check"
+argv = ["true"]
+next = { to = "br", max = 1, exhausted = "fin" }
+
+[[steps]]
+id = "fin"
+kind = "message"
+to = "leader"
+text = "done"
+next = "take"
+"#;
+        let flow = parse(src.as_bytes()).unwrap();
+        let r = runner(&flow);
+        for outcome in [false, true] {
+            let mut used = FlowUse::default();
+            let mut run = r.start(&mut used);
+            assert!(matches!(
+                r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+                Action::Check { .. }
+            ));
+            r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+            assert!(r.check_result(&mut run, ID, outcome, None, &mut used));
+            // A false outcome reaches `fin` through the branch; a true one goes round the loop once.
+            if outcome {
+                assert_eq!(step_id(&flow, &run), "check");
+                r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+                assert!(r.check_result(&mut run, ID, true, None, &mut used));
+            }
+            assert_eq!(step_id(&flow, &run), "fin", "{outcome}");
+            assert_eq!(
+                r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+                Action::Message {
+                    to: MessageTo::Leader,
+                    text: "done".into()
+                },
+                "{outcome}"
+            );
+        }
     }
 }
