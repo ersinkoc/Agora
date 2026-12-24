@@ -99,6 +99,13 @@ twice, since its first sending may have been carried out. A line sent into the a
 does not end the wait (a wait begun after the input waits as before). An agent keeps the bridge it was started with, so one started
 before this gets the error until it is started again.
 
+**A node that holds the connection open and says nothing** is noticed too. While a call is open and nothing has come from the node for a
+minute, the bridge sends it one `ping` of its own (its answer stays in the bridge); when nothing at all comes for two minutes more, it
+closes the connection and goes on as over a restart: open calls get `mesh.unavailable`, a kept `inbox_wait` is asked again on the next
+connection. So no call has a limit of its own, and a long one goes on for as long as the node answers. The time is counted in looks 15 s
+apart, so a computer that slept does not count as a silent node. A node that stays silent (stopped in a debugger, say) is then one that
+is away: after 15 minutes without a connection the bridge ends, and the agent has no mesh tools until its client starts the server again.
+
 ## Telling an idle agent (ADR-0147)
 
 The node keeps a **read mark** for each agent: the highest message number `inbox` or `inbox_wait` handed it (a page hands every

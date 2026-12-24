@@ -10,6 +10,9 @@
 //!   sends it again on the new connection with the time it has left, so an agent that waits for mail sees one wait and no error. An
 //!   empty list, as at any timeout, when its time runs out first; `mesh.unavailable` after [`HELD_FOR`] without a connection, and at
 //!   once when the connection lives but the bridge has no open file left to write to it;
+//! - takes a connection that stays open but says nothing for a lost one ([`Silence`]): while a call is open and nothing came for a
+//!   minute it asks the node with a `ping` of its own, whose answer the client never sees, and closes the connection when nothing
+//!   at all comes for two minutes more. So no call needs a limit of its own, and a long one on a node that answers goes on;
 //! - answers other requests that arrive while disconnected with `mesh.unavailable`, at once (a batch's as a batch only where the conversation has
 //!   batches, #981), and a line that is not JSON or not a valid request with the JSON-RPC error the node would send (#984);
 //! - reconnects to the SAME socket path with bounded exponential backoff, without closing its stdout or exiting, so the client's
@@ -39,7 +42,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -74,6 +77,49 @@ const MAX_HELD: usize = 8;
 /// The longest line it keeps of one (a real call is about 200 bytes). They are sent again under the link's lock, so all of them must
 /// fit in a local socket's buffer even when the node does not read: about 8 KB on macOS.
 const HELD_LINE_MAX: usize = 1000;
+
+/// The time between two looks at whether the node still says something ([`Silence`]).
+const LOOK_EVERY: Duration = Duration::from_secs(15);
+/// After this many looks without a word from the node, while a call is open, the bridge asks it (a minute).
+const ASK_AT: u32 = 4;
+/// After this many the connection is over (three minutes). The node answers one line after another and holds a single call at most 45 s
+/// before the next (`TRANSFER_WAIT`), so one that works says something well before. Only a batch of several such calls could
+/// pass this: its answers come in one line.
+const OVER_AT: u32 = 12;
+/// The id of the bridge's own `ping`: a string no client counts to.
+const PING_ID: &str = "agora-bridge-still-there";
+
+/// How long the node has said nothing while it owes an answer, counted in looks and not by a clock: a computer that slept counts one
+/// look, not the hours.
+#[derive(Default)]
+struct Silence {
+    heard: u64,
+    looks: u32,
+}
+
+/// What a look asks for.
+#[derive(Debug, PartialEq)]
+enum Look {
+    Fine,
+    Ask,
+    Over,
+}
+
+impl Silence {
+    /// One look: `heard` counts what came from the node, `owed` says that a call is open.
+    fn look(&mut self, heard: u64, owed: bool) -> Look {
+        if !owed || heard != self.heard {
+            *self = Self { heard, looks: 0 };
+            return Look::Fine;
+        }
+        self.looks += 1;
+        match self.looks {
+            ASK_AT => Look::Ask,
+            n if n >= OVER_AT => Look::Over,
+            _ => Look::Fine,
+        }
+    }
+}
 
 /// The waits between connection attempts: doubling, capped.
 pub struct Backoff {
@@ -141,6 +187,12 @@ struct Shared {
     out: Mutex<Box<dyn Write + Send>>,
     /// The client closed its input: stop reconnecting and end.
     closed: AtomicBool,
+    /// Counts the lines and the connections that came from the node.
+    heard: AtomicU64,
+    /// A line from the node is on its way to the client: when that takes long, it is the client that does not read.
+    delivering: AtomicBool,
+    /// Held while a line is written to the node, so the bridge's own never lands inside the client's.
+    writing: Arc<Mutex<()>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -331,6 +383,68 @@ impl Shared {
         }
     }
 
+    /// Looks at the connection every `every` until the client is gone (see [`Silence`]).
+    fn watch(&self, every: Duration) {
+        let mut silence = Silence::default();
+        while !self.closed.load(Ordering::Acquire) {
+            std::thread::sleep(every);
+            let (owed, generation) = {
+                let link = lock(&self.link);
+                let owed = link.stream.is_some() && !link.pending.is_empty();
+                (owed, link.generation)
+            };
+            let owed = owed && !self.delivering.load(Ordering::Acquire);
+            match silence.look(self.heard.load(Ordering::Acquire), owed) {
+                Look::Fine => {}
+                Look::Ask => {
+                    if !self.ask() {
+                        // Nothing was asked, so nothing is held against the node: the next look tries again.
+                        silence.looks -= 1;
+                    }
+                }
+                // Its reader wakes, answers what was in flight and connects again.
+                Look::Over => {
+                    let link = lock(&self.link);
+                    if link.generation == generation {
+                        if let Some(s) = link.stream.as_ref() {
+                            let _ = s.shutdown();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks the node whether it is there; `false` when that was not possible. The write has a thread of its own: a node that reads
+    /// nothing may hold it. A node that has the client's `initialize` to answer is asked by that.
+    fn ask(&self) -> bool {
+        let hello = lock(&self.hello).initialize_id.clone();
+        let stream = {
+            let link = lock(&self.link);
+            if hello.is_some_and(|id| link.pending.contains_key(&id)) {
+                return true;
+            }
+            link.stream.as_ref().and_then(|s| s.try_clone().ok())
+        };
+        let Some(mut w) = stream else {
+            return false;
+        };
+        let ping = to_line(&Message::Request {
+            id: PING_ID.into(),
+            method: "ping".into(),
+            params: serde_json::json!({}),
+        });
+        let writing = Arc::clone(&self.writing);
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _one = lock(&writing);
+                let _ = w
+                    .write_all(format!("{}\n", ping.trim_end()).as_bytes())
+                    .and_then(|()| w.flush());
+            })
+            .is_ok()
+    }
+
     /// While there is no connection: answers the kept waits whose own time is over at `now` (an empty list) and those kept long enough
     /// (`mesh.unavailable`).
     fn end_waits(&self, now: Instant) {
@@ -469,12 +583,17 @@ fn read_node(
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
+                shared.delivering.store(true, Ordering::Release);
+                shared.heard.fetch_add(1, Ordering::AcqRel);
                 // ADR-0158: the node's one answer to a process outside the agent's own; it closes the connection after it.
                 if outside_agent(&line) {
                     shared.refused_outside();
                 }
-                shared.answered(generation, &line);
-                shared.to_client(&line);
+                if !own_answer(&line) {
+                    shared.answered(generation, &line);
+                    shared.to_client(&line);
+                }
+                shared.delivering.store(false, Ordering::Release);
             }
         }
         shared.lost(generation);
@@ -533,6 +652,7 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
                 return None;
             }
             link.generation += 1;
+            shared.heard.fetch_add(1, Ordering::AcqRel);
             link.pending.clear();
             // Before anything else is sent on it, and under the lock, so a cancellation cannot overtake the call it names. One that
             // cannot be written stays kept: the connection is over, and its reader says so.
@@ -583,6 +703,14 @@ fn outside_agent(line: &[u8]) -> bool {
         classify(line),
         Some(Message::ErrorResponse { data: Some(d), .. })
             if d.get("code").and_then(|c| c.as_str()) == Some(ErrorCode::MeshOutsideAgent.as_str())
+    )
+}
+
+/// Whether `line` answers the bridge's own `ping`, in whatever way.
+fn own_answer(line: &[u8]) -> bool {
+    matches!(
+        classify(line),
+        Some(Message::Response { id, .. } | Message::ErrorResponse { id, .. }) if id == PING_ID
     )
 }
 
@@ -685,6 +813,7 @@ fn to_node(shared: &Shared, line: &[u8]) {
             if !framed.ends_with(b"\n") {
                 framed.push(b'\n');
             }
+            let _one = lock(&shared.writing);
             w.write_all(&framed).and_then(|()| w.flush()).is_ok()
         }
         None => false,
@@ -750,11 +879,18 @@ fn run(
         hello: Mutex::new(Hello::default()),
         out: Mutex::new(output),
         closed: AtomicBool::new(false),
+        heard: AtomicU64::new(0),
+        delivering: AtomicBool::new(false),
+        writing: Arc::default(),
     });
     let reader = {
         let (shared, path): (Arc<Shared>, PathBuf) = (Arc::clone(&shared), path.to_path_buf());
         std::thread::spawn(move || read_node(&shared, &path, first, 0, Vec::new()))
     };
+    {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || shared.watch(look_every()));
+    }
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     loop {
@@ -842,6 +978,22 @@ fn first_wait() -> Duration {
     FIRST_WAIT
 }
 
+/// [`LOOK_EVERY`], or in a debug build only `AGORA_TEST_BRIDGE_LOOK_MS` (milliseconds), so a test does not wait three minutes. A
+/// release build has neither the variable's name nor the code that reads it.
+#[cfg(debug_assertions)]
+fn look_every() -> Duration {
+    std::env::var("AGORA_TEST_BRIDGE_LOOK_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(LOOK_EVERY, |ms| Duration::from_millis(ms).min(LOOK_EVERY))
+}
+
+/// Always [`LOOK_EVERY`] in a release build.
+#[cfg(not(debug_assertions))]
+fn look_every() -> Duration {
+    LOOK_EVERY
+}
+
 /// `agora mesh stdio`: `Err` is the failure of the first connection (after [`first_connection`]'s wait), which the caller reports
 /// as for any command.
 pub fn mesh_stdio(path: &Path) -> Result<ExitCode, std::io::Error> {
@@ -858,6 +1010,28 @@ pub fn mesh_stdio(path: &Path) -> Result<ExitCode, std::io::Error> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// A silent node is asked once and then left; any word, or nothing owed, starts the count again.
+    #[test]
+    fn silence_is_counted_only_while_an_answer_is_owed_and_nothing_comes() {
+        let mut s = Silence::default();
+        for _ in 0..100 {
+            assert_eq!(s.look(0, false), Look::Fine);
+        }
+        let seen = |s: &mut Silence, heard, n: u32| -> Vec<Look> {
+            (0..n).map(|_| s.look(heard, true)).collect()
+        };
+        let all = seen(&mut s, 0, OVER_AT);
+        assert_eq!(all.iter().filter(|l| **l == Look::Ask).count(), 1);
+        assert_eq!(all[ASK_AT as usize - 1], Look::Ask);
+        assert_eq!(all.last(), Some(&Look::Over));
+        assert_eq!(all.iter().filter(|l| **l == Look::Over).count(), 1);
+        // It answered: a whole count again.
+        assert!(!seen(&mut s, 1, OVER_AT).contains(&Look::Over));
+        assert_eq!(s.look(1, true), Look::Over);
+        assert_eq!(s.look(1, false), Look::Fine);
+        assert_eq!(s.look(1, true), Look::Fine);
+    }
 
     /// ADR-0075 decision 6: a socket another user serves is not the node. The refusal is a failed try, never a connection.
     #[test]
@@ -1018,6 +1192,9 @@ mod tests {
             hello: Mutex::new(Hello::default()),
             out: Mutex::new(Box::new(Capture(Arc::clone(&seen)))),
             closed: AtomicBool::new(false),
+            heard: AtomicU64::new(0),
+            delivering: AtomicBool::new(false),
+            writing: Arc::default(),
         };
         (shared, seen)
     }

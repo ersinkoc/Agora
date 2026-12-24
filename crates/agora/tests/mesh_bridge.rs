@@ -23,6 +23,7 @@ struct Seen {
     initializes: AtomicUsize,
     initialized_notes: AtomicUsize,
     hung: AtomicUsize,
+    pings: AtomicUsize,
     /// The `inbox_wait` calls, and whether the client had said it is initialized on that connection.
     waits: Mutex<Vec<(bool, Value)>>,
 }
@@ -44,6 +45,10 @@ enum Mode {
     Wake,
     /// A node on which nothing arrives: it takes an `inbox_wait` and does not answer it.
     Quiet,
+    /// A node whose first connection takes the handshake and answers nothing after it, and stays open. Later ones are [`Mode::Accept`].
+    Silent,
+    /// The same, but it does not even read what is sent to it.
+    Deaf,
 }
 
 /// ADR-0190 decision 3: a host's wake as the node writes it, with an unusual key order and spacing, so only a line passed on
@@ -137,6 +142,12 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
         }
         let msg: Value = serde_json::from_str(&line).unwrap();
         let (id, method) = (msg.get("id").cloned(), msg["method"].as_str().unwrap_or(""));
+        if method == "ping" {
+            seen.pings.fetch_add(1, Ordering::SeqCst);
+        }
+        if mode == Mode::Silent && serial == 1 && initialized {
+            continue;
+        }
         let reply = match (method, id) {
             ("initialize", Some(id)) => {
                 seen.initializes.fetch_add(1, Ordering::SeqCst);
@@ -164,6 +175,10 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
             ("notifications/initialized", None) => {
                 seen.initialized_notes.fetch_add(1, Ordering::SeqCst);
                 noted = true;
+                if mode == Mode::Deaf && serial == 1 {
+                    // The copy in `streams` keeps the connection open.
+                    return;
+                }
                 if mode == Mode::Wake && writeln!(out, "{WAKE_LINE}").is_err() {
                     return;
                 }
@@ -206,9 +221,23 @@ impl Client {
         Self::spawn(socket, true)
     }
 
+    /// With a short time between the bridge's looks at whether its node still answers.
+    fn start_watching(socket: &Path, every_ms: u32) -> Self {
+        Self::spawn_with(
+            socket,
+            true,
+            &[("AGORA_TEST_BRIDGE_LOOK_MS", every_ms.to_string())],
+        )
+    }
+
     /// `listening: false` closes the client's end of the bridge's stdout at once.
     fn spawn(socket: &Path, listening: bool) -> Self {
+        Self::spawn_with(socket, listening, &[])
+    }
+
+    fn spawn_with(socket: &Path, listening: bool, env: &[(&str, String)]) -> Self {
         let mut child = Command::new(AGORA)
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .args(["mesh", "stdio", "--socket"])
             .arg(socket)
             .stdin(Stdio::piped())
@@ -522,6 +551,82 @@ fn a_wait_the_bridge_cannot_send_on_a_live_connection_is_answered_at_once() {
     wait_for("the node holds the wait", || {
         node.seen.waits.lock().unwrap().len() == 1
     });
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// A node that keeps its connection open and answers nothing: the calls in flight are answered as when it goes, a wait is asked
+/// again on the next connection, and that one serves.
+#[test]
+fn a_node_that_falls_silent_on_an_open_connection_is_left_for_a_new_one() {
+    let path = socket("silent");
+    let node = FakeNode::start(&path, Mode::Silent);
+    let mut client = Client::start_watching(&path, 50);
+    client.initialize();
+    let wait = json!({"name": "inbox_wait", "arguments": {"since": "m-41", "timeout_s": 300}});
+    let waiting = client.request("tools/call", wait);
+    let call = client.request("tools/call", json!({"name": "echo", "arguments": {}}));
+    let answers: Vec<Value> = (0..2)
+        .map(|_| client.answer(Duration::from_secs(10)).expect("an answer"))
+        .collect();
+    let of = |id: u64| answers.iter().find(|a| a["id"] == id).expect("its answer");
+    assert!(unavailable(of(call)), "{answers:?}");
+    assert_eq!(of(waiting)["result"]["connection"], 2, "{answers:?}");
+    assert_eq!(node.seen.pings.load(Ordering::SeqCst), 1);
+    let a = client.call("echo", Duration::from_secs(5));
+    assert_eq!(a["result"]["connection"], 2, "{a}");
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// A node that does not read either: the client's line fills the connection and its write never ends by itself. The bridge leaves
+/// that node too, answers the call once, and serves on.
+#[test]
+fn a_node_that_reads_nothing_is_left_while_a_line_to_it_is_stuck() {
+    let path = socket("noread");
+    let node = FakeNode::start(&path, Mode::Deaf);
+    let mut client = Client::start_watching(&path, 50);
+    client.initialize();
+    wait_for("the node stops reading", || {
+        node.seen.initialized_notes.load(Ordering::SeqCst) == 1
+    });
+    let big = json!({"name": "echo", "arguments": {"pad": "x".repeat(4 << 20)}});
+    let id = client.request("tools/call", big);
+    let a = client
+        .answer(Duration::from_secs(10))
+        .expect("the stuck call gets an answer");
+    assert_eq!(a["id"], id, "{a}");
+    assert!(unavailable(&a), "{a}");
+    // The next answer is the next call's: the stuck one was answered once.
+    wait_for("the bridge connects again", || {
+        node.seen.initialized_notes.load(Ordering::SeqCst) == 2
+    });
+    let mut a = client.call("echo", Duration::from_secs(5));
+    if unavailable(&a) {
+        // The node had the handshake just before the bridge took the connection.
+        std::thread::sleep(Duration::from_millis(200));
+        a = client.call("echo", Duration::from_secs(5));
+    }
+    assert_eq!(a["result"]["connection"], 2, "{a}");
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// A call that takes long is no silent node: the node answers the bridge's own question, which the client never sees, and the
+/// connection stays. Without a call open nothing is asked.
+#[test]
+fn a_long_call_on_a_node_that_answers_keeps_its_connection() {
+    let path = socket("long");
+    let node = FakeNode::start(&path, Mode::Accept);
+    let mut client = Client::start_watching(&path, 20);
+    client.initialize();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(node.seen.pings.load(Ordering::SeqCst), 0);
+    let _ = client.request("tools/call", json!({"name": "hang", "arguments": {}}));
+    wait_for("the bridge asks several times", || {
+        node.seen.pings.load(Ordering::SeqCst) >= 4
+    });
+    assert_eq!(client.answer(Duration::from_millis(100)), None);
+    let a = client.call("echo", Duration::from_secs(5));
+    assert_eq!(a["result"]["connection"], 1, "{a}");
+    assert_eq!(node.seen.connections.load(Ordering::SeqCst), 1);
     assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
 }
 
