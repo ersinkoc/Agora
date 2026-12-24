@@ -1650,11 +1650,9 @@ mod tests {
 
     /// A pipe whose read end is returned with one marker byte waiting in it; the write end is returned too.
     fn marked_pipe(mark: u8) -> (OwnedFd, OwnedFd) {
-        let mut fds = [0 as RawFd; 2];
-        // SAFETY: `fds` is a valid array of two descriptors for `pipe` to fill.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: `pipe` just made both; each is owned once.
-        let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        // Close-on-exec: another test's program must not keep an end for as long as it runs.
+        let (r, w) = io::pipe().unwrap();
+        let (r, w) = (OwnedFd::from(r), OwnedFd::from(w));
         // SAFETY: one byte from a live buffer into the pipe's write end.
         assert_eq!(
             unsafe { libc::write(w.as_raw_fd(), [mark].as_ptr().cast(), 1) },
@@ -1680,10 +1678,20 @@ mod tests {
     }
 
     /// Whether every read end of the pipe whose write end is `w` is closed: a write then fails with `EPIPE` (Rust ignores `SIGPIPE`).
+    /// Looked at again for a while: a program another test of this process starts holds a copy between its fork and its exec.
     fn readers_gone(w: &OwnedFd) -> bool {
-        // SAFETY: one byte from a live buffer.
-        let r = unsafe { libc::write(w.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
-        r < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EPIPE)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            // SAFETY: one byte from a live buffer.
+            let r = unsafe { libc::write(w.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
+            if r < 0 {
+                return io::Error::last_os_error().raw_os_error() == Some(libc::EPIPE);
+            }
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// ADR-0160 Amendment A: up to MAX_BESIDE descriptors go with one message, come back in the order sent and close-on-exec; more is

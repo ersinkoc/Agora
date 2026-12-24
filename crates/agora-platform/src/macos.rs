@@ -2155,10 +2155,11 @@ mod sandbox_tests {
         }
         let confined_ran = ran.exists();
         let _ = std::fs::remove_file(&ran);
-        // Control: started by an unconfined process, the same app runs and marks.
+        // Control: started by an unconfined process, the same app runs and marks. Its mark counts, not what `open -W` answers: an app that
+        // ended before `open` began to wait for it makes that a failure ("Unable to block on applications ... No such process").
         let control = std::process::Command::new("/bin/sh")
             .args(["-c", &open])
-            .status()
+            .output()
             .unwrap();
         let control_ran = ran.exists();
         // `open` registered the app with LaunchServices: take it out again.
@@ -2170,8 +2171,8 @@ mod sandbox_tests {
         .status();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            control.success() && control_ran,
-            "control: the app runs when opened unconfined"
+            control_ran,
+            "control: the app runs when opened unconfined: {control:?}"
         );
         assert_eq!(readable, canary, "control: the pasteboard works here");
         assert!(
