@@ -4,7 +4,7 @@ import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
 import { manualAddress } from './net/manualLink';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
-import { GitHubConnectDemo } from './components/GitHubConnectDemo';
+import { GalleryRoute } from './GalleryRoute';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
@@ -92,7 +92,7 @@ import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
 import { demoSource } from './terminal/source';
-import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, SignInPage, demoAgentUpdates, useDemoAgentUpdates, withAgentUpdates, type MyDevice } from './screens';
+import { AuditPage, DevicePage, Focus, MachinesPage, SignInPage, demoAgentUpdates, useDemoAgentUpdates, withAgentUpdates, type MyDevice } from './screens';
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, removeFailure, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, updateDirectory, waitingForApproval, watchDirectory, type DeviceDirectory, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
@@ -2153,7 +2153,7 @@ export function App() {
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
     <PhonePlaces current={phonePlace} needs={phoneNeeds}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
+      {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}

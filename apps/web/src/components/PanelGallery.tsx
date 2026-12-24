@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
-import { Details, type DetailsTab } from './Inspector';
+import type { Details as DetailsView, DetailsTab } from './Inspector';
 
 // The side panel's lists for the gallery: the team chat with long and short messages, and the kit empty state of two lists, at the panel's
 // width. The clock is fixed so the gallery does not change by itself. (Usage is left out: its plan limits read the live quota clock.)
@@ -19,7 +19,7 @@ function Panel({ tab, title, children }: { tab: DetailsTab; title: string; child
   );
 }
 
-export function PanelGallery({ messages, fleet }: { messages: readonly MessageModel[]; fleet: readonly AgentTileModel[] }) {
+export function PanelGallery({ Details, messages, fleet }: { Details: typeof DetailsView; messages: readonly MessageModel[]; fleet: readonly AgentTileModel[] }) {
   return (
     <div className="gallery__row items-start">
       <Panel tab="messages" title={t('ide-tab-messages')}><Details tab="messages" {...none} fleet={fleet} now={GALLERY_NOW} messages={messages} /></Panel>

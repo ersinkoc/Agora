@@ -6,7 +6,7 @@ import type { Device } from '../net/approval';
 import { GH_READ_CAPABILITY } from '../net/githubConnect';
 import { CommandError, type CommandBody } from '../net/live';
 import type { MachineModel } from '../net/view';
-import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
+import type { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 
 const device = { id: 'web-10a3e055eea9e45f', publicKeyHex: '', keys: undefined as unknown as CryptoKeyPair } satisfies Device;
 const m = (id: string, name: string): MachineModel => ({ id, name, os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0, capabilities: [GH_READ_CAPABILITY] });
@@ -41,7 +41,9 @@ const connected = async (_node: string, body: CommandBody): Promise<agora.v1.Com
   } } };
 };
 
-function Panel({ command, label }: { command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>; label: string }) {
+type Views = { ProjectGitHub: typeof ProjectGitHub; ProjectGitHubContext: typeof ProjectGitHubContext };
+
+function Panel({ ProjectGitHub, ProjectGitHubContext, command, label }: Views & { command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>; label: string }) {
   return <section aria-label={label} className="flex min-h-[26rem] flex-col rounded-m border border-line bg-surface-raised" data-github-demo={label}>
     <ProjectGitHubContext.Provider value={{ command, live: true, device, machines, owner: true }}>
       <ProjectGitHub projectId="github.com/acme/shop" folderNodes={folders} />
@@ -49,9 +51,9 @@ function Panel({ command, label }: { command: (node: string, body: CommandBody) 
   </section>;
 }
 
-export function GitHubConnectDemo() {
+export function GitHubConnectDemo(views: Views) {
   return <main className="mx-auto grid w-full max-w-5xl gap-6 p-6">
-    <Panel command={unbound} label="connect" />
-    <Panel command={connected} label="read-only" />
+    <Panel {...views} command={unbound} label="connect" />
+    <Panel {...views} command={connected} label="read-only" />
   </main>;
 }

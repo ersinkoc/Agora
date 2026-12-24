@@ -19,7 +19,8 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const timing = (page) => page.evaluate(() => {
   const paint = performance.getEntriesByType('paint').find((e) => e.name === 'first-contentful-paint')?.startTime;
   const window = performance.getEntriesByType('resource').filter((e) => /\/assets\/windowMain-[\w-]+\.js$/.test(e.name)).map((e) => e.startTime);
-  return { paint, window };
+  const gallery = performance.getEntriesByType('resource').filter((e) => /\/assets\/galleryScreens-[\w-]+\.js$/.test(e.name));
+  return { paint, window, gallery: gallery.length };
 });
 
 for (const { label, viewport } of [{ label: 'desktop', viewport: { width: 1440, height: 900 } }, { label: 'phone', viewport: { width: 390, height: 844 } }]) {
@@ -66,6 +67,14 @@ for (const { label, viewport } of [{ label: 'desktop', viewport: { width: 1440, 
     }
     check(!(await page.evaluate(() => window.__signInDrawn === true)), `${label}: after a reload with the session stored the sign-in screen is never drawn`);
     check((await timing(page)).window.length === 1, `${label}: after the reload the window's chunk is fetched once`);
+    check((await timing(page)).gallery === 0, `${label}: Home loads no gallery samples`);
+    await page.evaluate(() => { location.hash = '#/gallery'; });
+    const gallery = page.locator('main.gallery [data-approval-sizes]').first();
+    await gallery.waitFor({ timeout: 30000 });
+    check((await timing(page)).gallery === 1, `${label}: navigating to the gallery loads its samples once`);
+    await page.reload();
+    await gallery.waitFor({ timeout: 30000 });
+    check((await timing(page)).gallery === 1, `${label}: opening the gallery directly loads its samples once`);
     check(errors.length === 0, `${label}: no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   } finally {
     await stack.close();

@@ -1994,6 +1994,18 @@ on demand. The window's own figure fell 12.6 kB, but the bundler moved the modul
 keyboard code, about 17 kB by source map) into the sign-in entry, which grew 9.2 kB, so a window opened with a session fell only
 3.4 kB and the whole app grew 12 kB. A part split off the window must not share much with it.
 
+### Gallery samples load only in the gallery (2026-12-24)
+
+A direct gallery address loads `galleryScreens` alongside the demo data before the first paint in `windowMain.prepareWindow`.
+Navigating there later starts both loads together. The gallery, panel, Settings and GitHub samples use the components the window
+already has through `galleryParts`. Importing them all again from the lazy module split the window into 52 chunks and erased the
+saving. Passing them in keeps the window at 37 chunks. The Machines page and normal Settings routes still load as before.
+
+Measured with `npm run build` on the same private export before and after the split. The window fell from 775,182 to 761,354 bytes
+gzip, the sign-in entry went from 202,967 to 202,970 and the two together fell from 978,149 to 964,324. The whole app as embedded
+grew from 1,838,574 to 1,839,627 bytes. The budgets stay the same. `scripts/e2e-first-load.mjs` checks the gallery fetches on
+Home, on navigation and on a direct load at desktop and phone widths.
+
 ### Three rarely first parts on demand (t-12050, 2026-12-20)
 
 The Jobs view (848cfdf54) left the window at 768,973 of 776,000 gzip. Measured with `vite build` on 848cfdf54, a clean export, one
