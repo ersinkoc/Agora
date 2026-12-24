@@ -1,0 +1,1 @@
+- On narrow screens the tab you reach with the keyboard or tap now scrolls clear of the faded edge of the row.

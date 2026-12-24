@@ -281,7 +281,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   - **Detail side:** MainHead with `lead` and `state` (one header: the avatar or icon, the name with its state, the facts under it, one
     primary action at the end); DetailTabs (the sections as a row of links, the current one `aria-current="page"` with the accent
     underline, Overview first and Settings at the row's end; a row that does not fit scrolls sideways with a fade and never folds a tab
-    into a More); and AppliesTo (the line above settings that says which things they change, and where the same setting is for more).
+    into a More, with a focused or selected tab scrolled clear of the fade); and AppliesTo (the line above settings that says which things they change, and where the same setting is for more).
 - **Derived colours** (`app.css`, not theme tokens, so every theme, a user's too, gets them): a soft tint (`--tint-*`) and a hairline
   (`--line-*`) per role (accent, working, needs you, finished, danger, idle), `--danger` and its label colour `--on-danger` (both fixed
   per scheme in `tokens.css`, never the theme's on-accent, so a theme cannot make a filled danger button unreadable), `--surface-raised`,

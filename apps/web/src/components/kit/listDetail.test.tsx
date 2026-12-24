@@ -82,6 +82,20 @@ describe('detail tabs', () => {
     afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
     const row = () => host.querySelector('nav')!;
 
+    it('shows a partly visible tab at either edge on keyboard focus without changing the selection', () => {
+      wide = 400;
+      const link = host.querySelector<HTMLElement>('[data-tab=tasks]')!;
+      for (const end of [145, 15]) {
+        row().scrollLeft = 100;
+        edge = 100 + end;
+        act(() => link.focus());
+        const rect = link.getBoundingClientRect();
+        expect(rect.left).toBeGreaterThanOrEqual(0);
+        expect(rect.right).toBeLessThanOrEqual(100);
+        expect(link.getAttribute('aria-current')).toBeNull();
+        link.blur();
+      }
+    });
     it('watches the row and every tab, and brings the current tab back into sight', () => {
       expect(watched).toEqual([row(), ...all('nav > a')]);
       expect(row().scrollLeft).toBe(60);

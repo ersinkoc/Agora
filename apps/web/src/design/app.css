@@ -1624,7 +1624,7 @@
 
   /* A detail's sections (DetailTabs): one row under its head, 14 px, the current one in ink with an accent underline; Settings at the
      row's end. The row scrolls sideways rather than fold a tab away, with a fade at an edge that has more. */
-  .kit-tabs { @apply relative flex min-w-0 gap-1 overflow-x-auto border-b border-edge; scrollbar-width: none; }
+  .kit-tabs { @apply relative flex min-w-0 gap-1 overflow-x-auto border-b border-edge; scrollbar-width: none; scroll-padding-inline: 1.5rem; }
   .kit-tabs::-webkit-scrollbar { display: none; }
   .kit-tabs[data-fade-end] { mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent); }
   .kit-tabs[data-fade-start] { mask-image: linear-gradient(to right, transparent, black 1.5rem); }

@@ -18,6 +18,17 @@ export interface DetailTab<T extends string = string> {
   settings?: boolean;
 }
 
+// A partly visible tab can be entirely inside the fade. Move only the row, leaving the page in place.
+// Use the physical edges in either direction. At the ends the browser clamps the scroll and the fade goes away.
+function reveal(row: HTMLElement, target: Element | null) {
+  if (!target || row.scrollWidth <= row.clientWidth) return;
+  const tab = target.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  const inset = Math.min(parseFloat(getComputedStyle(row).scrollPaddingInlineStart) || 0, Math.max(0, (box.width - tab.width) / 2));
+  if (tab.right > box.right - inset) row.scrollLeft += Math.ceil(tab.right - box.right + inset);
+  else if (tab.left < box.left + inset) row.scrollLeft += Math.floor(tab.left - box.left - inset);
+}
+
 export function DetailTabs<T extends string>({ tabs, current, label, onSelect, attrs }: {
   tabs: readonly DetailTab<T>[]; current: T; label: string; onSelect?: (id: T) => void;
   attrs?: (id: T) => Record<`data-${string}`, string>;
@@ -42,7 +53,7 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
   const placed = useRef(0);
   useLayoutEffect(() => {
     const el = row.current;
-    el?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (el) reveal(el, el.querySelector('[aria-current="page"]'));
     placed.current = el?.scrollLeft ?? 0;
     measure();
   }, [current, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps -- measured again on scroll and resize
@@ -58,11 +69,7 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
       const end = Math.abs(Math.abs(left) - (el.scrollWidth - el.clientWidth)) <= 1;
       const pushed = end && Math.abs(left) < Math.abs(placed.current);
       if (Math.abs(left - placed.current) <= 1 || pushed) {
-        const tab = el.querySelector('[aria-current="page"]')?.getBoundingClientRect();
-        const box = el.getBoundingClientRect();
-        // Whole pixels, away from the edge: WebKit drops the fraction of a scroll position, and the tab stayed cut by it.
-        if (tab && tab.right > box.right) el.scrollLeft += Math.ceil(tab.right - box.right);
-        else if (tab && tab.left < box.left) el.scrollLeft += Math.floor(tab.left - box.left);
+        reveal(el, el.querySelector('[aria-current="page"]'));
         placed.current = el.scrollLeft;
       }
       measure();
@@ -72,7 +79,8 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
     return () => watch.disconnect();
   }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps -- one observer for a set of tabs
   return (
-    <nav ref={row} className="kit-tabs" aria-label={label} onScroll={measure} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}>
+    <nav ref={row} className="kit-tabs" aria-label={label} onScroll={measure}
+      onFocus={(event) => { if (event.target.matches(':focus-visible')) reveal(event.currentTarget, event.target); }} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}>
       {shown.map((tab) => {
         const on = tab.id === current;
         const inner = <>{tab.label}{tab.count ? <span className="kit-tabs__count">{tab.count}</span> : null}</>;
