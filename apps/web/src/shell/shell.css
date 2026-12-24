@@ -145,6 +145,10 @@
 .shell-side__head > :not(h2) { flex: none; }
 /* Without the title (beside the labelled icon bar, t-4268) the fold button still keeps the head's far end. */
 .shell-side__head [data-side-fold] { margin-inline-start: auto; }
+/* At larger text sizes the label can need a second line beside the fold control. */
+@container shell-side (min-width: 280px) and (width < 17.5rem) {
+  .shell-side__head > .kit-btn { flex: 0 1 auto; min-width: 0; min-height: 2rem; height: auto; white-space: normal; overflow-wrap: anywhere; }
+}
 @container shell-side (max-width: 279px) {
   .shell-side__head .kit-btn { gap: 0; padding-inline: var(--space-2); }
   .shell-side__head .kit-btn [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

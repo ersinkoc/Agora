@@ -182,6 +182,8 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
   Needs you) → folded, and says "Show details" until the subjects show. A subject's rail button or key (`Alt Shift 2…6`) opens that
   subject. Home opens on the column again each visit. While the column is drawn, Home's Overview leaves "Finished or failed" out;
   whenever it is not (folded, folded for room, the subjects open), the group is back in the Overview.
+- At 1024 CSS pixels and above the panel stays inside its own column even with a larger browser font. The Start label in the
+  agent list can wrap beside its fold button.
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 
