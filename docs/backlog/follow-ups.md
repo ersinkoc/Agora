@@ -701,10 +701,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   or returned “Call cancelled”. The permissions test timed out waiting for the next start even without the CLI patch.
   Include the exit code, output and elapsed time on failure, and report which condition the fixed wait did not see.
 
-- **A worktrees folder Windows could not close is said only in the node's log** (read 2026-12-24). Every start closes the folder its
-  worktrees go in (`ensure_private_dir`); where that fails on Windows (another owner, a folder it cannot open), the start goes on by
-  design and the node writes "not closed to other users" to its log (`supervisor/config.rs`). `agora doctor` does not check that
-  folder, so a person on a shared machine is never told that other users can read the copies of their projects.
 - **Two Unix-only test files have Windows cases left** (read 2026-12-24). `agora-node/tests/host_updated.rs` (a tool that updated
   itself starts in host mode): the stand-in is a `sh` script whose probe answer waits 0.7 s or 8 s per build, and
   `agora-fake-agent` can only answer at once or hang 30 s, so a Windows form needs a per-build delay in the fake host first.

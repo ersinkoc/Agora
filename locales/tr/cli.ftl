@@ -456,6 +456,11 @@ doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
 doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. { $file } dosyasını manifestler klasöründen kaldırın: gönderilen tanımlar zaten yerleşik.
 doctor-manifest-invalid = { $detail } ajan tanımı okunamadı.
 doctor-node-project-missing = Bu makinenin { $detail } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya bu makinenin machine.toml dosyasındaki `node_projects` listesinden çıkarın.
+doctor-worktrees-open = Bu bilgisayarda oturum açan başka kişiler, ajanların projelerinizin kopyalarını tuttuğu { $detail } klasörünü açabiliyor. Agora orada bir sonraki ajanı başlattığında klasörü kapatır. Bu not kalırsa { $os ->
+        [windows] klasör başka bir hesaba aittir: klasörün Özellikler'indeki Güvenlik sekmesinden sahipliğini alın ya da Agora'yı bunlar için başka bir klasörle başlatın (bkz. `agora wing run --help`).
+       *[other] klasör başka bir hesaba aittir: `chmod 700` ile (gerekirse `chown` ile de) kendinize ait yapın ya da Agora'yı bunlar için başka bir klasörle başlatın (bkz. `agora wing run --help`).
+    }
+doctor-worktrees-unchecked = Agora, ajanların projelerinizin kopyalarını tuttuğu { $detail } klasörünü kimlerin açabileceğini okuyamadı; bu yüzden bu bilgisayarda oturum açan başka kişilerin onu açıp açamayacağını söyleyemiyor. Klasörün izinlerini kendiniz denetleyin.
 doctor-manifest-parse = { $detail } ajan tanımı kullanılmıyor: geçerli bir TOML değil ya da içindeki bir alanın adı veya türü yanlış.
 doctor-manifest-field = { $detail } ajan tanımı kullanılmıyor: { $field } alanı geçerli değil.
 doctor-manifest-engine = { $detail } ajan tanımı daha yeni bir Agora gerektiriyor (motor { $required }; bu sürümde motor { $supported }). Agora'yı güncelleyin ya da bu sürüm için yazılmış bir tanım kullanın.

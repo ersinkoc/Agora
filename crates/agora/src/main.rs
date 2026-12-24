@@ -1504,6 +1504,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("signed-detail", _) => key!("doctor-signed-detail"),
         ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
         ("node-project-missing", _) => key!("doctor-node-project-missing"),
+        ("worktrees-open", _) => key!("doctor-worktrees-open"),
+        ("worktrees-unchecked", _) => key!("doctor-worktrees-unchecked"),
         ("standby-revoked", _) => key!("doctor-standby-revoked"),
         ("standby-schema", _) => key!("doctor-standby-schema"),
         ("standby-copy-broken", _) => key!("doctor-standby-copy-broken"),
@@ -1659,6 +1661,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         });
     }
     checks.extend(open_files_checks_here(&h));
+    // The folder agents' copies of the person's projects go in, as `agora wing run` takes it: open to other users is a note.
+    checks.extend(agora_node::doctor::worktree_folder_checks(
+        &o.worktrees.clone().unwrap_or_else(|| h.join("worktrees")),
+    ));
     checks.extend(alternatescmd::doctor(o));
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());

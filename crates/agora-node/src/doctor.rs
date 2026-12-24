@@ -1857,6 +1857,30 @@ pub fn project_checks(projects: &[PathBuf]) -> Vec<Check> {
         .collect()
 }
 
+/// The folder agents' copies of the person's projects go in (`worktree_root`): `worktrees-open` (detail: the folder)
+/// when another user of this machine can enter it. A start closes it where it can, and where it cannot (another owner on Windows) it
+/// says so only in the node's log, so the person hears it here. `worktrees-unchecked` when its access cannot be read: no answer is no
+/// all-clear. Nothing when it is missing (the first start makes it closed) or closed. A warning, never a failure: agents run either way.
+/// Read only: nothing is made or changed.
+pub fn worktree_folder_checks(root: &Path) -> Vec<Check> {
+    match agora_platform::folder_access(root) {
+        Ok(agora_platform::FolderAccess::OpenToOthers) => {
+            let mut c = check("worktrees-open", Status::Warn, root.display().to_string());
+            // What to do differs by system; the sentence names only this one's way.
+            c.args.push(("os", std::env::consts::OS.to_string()));
+            vec![c]
+        }
+        Ok(agora_platform::FolderAccess::OwnerOnly | agora_platform::FolderAccess::Missing) => {
+            Vec::new()
+        }
+        Err(_) => vec![check(
+            "worktrees-unchecked",
+            Status::Warn,
+            root.display().to_string(),
+        )],
+    }
+}
+
 /// How many days before the kept first-party agent list runs out `agora doctor` warns (ADR-0142 Amendment B): a release brings a
 /// newer list long before, so a warning means this machine has not been updated for months.
 pub const AGENT_LIST_WARN_DAYS: u64 = 30;
@@ -3080,6 +3104,57 @@ mod tests {
         assert_eq!(c.id, "agent-installed");
         assert!(c.args.contains(&("by", "you".to_string())));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The worktrees folder: open to another user is a note with the folder; closed or missing says nothing.
+    #[test]
+    fn a_worktrees_folder_others_can_enter_is_a_note_and_a_closed_one_says_nothing() {
+        let root = test_base().join(format!("agora-doctor-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let folder = root.join("worktrees");
+        let missing = worktree_folder_checks(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        open_to_others(&root, &folder);
+        let open = worktree_folder_checks(&folder);
+        agora_platform::ensure_private_dir(&folder).unwrap();
+        let closed = worktree_folder_checks(&folder);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].id, "worktrees-open");
+        assert_eq!(open[0].status, Status::Warn);
+        assert_eq!(open[0].detail, folder.display().to_string());
+        assert!(closed.is_empty(), "{closed:?}");
+    }
+
+    /// Where the test's folder goes: on Unix under /tmp, which everyone may pass through (a temporary folder under a closed parent, as
+    /// on macOS, would be unreachable by others whatever its own bits).
+    #[cfg(unix)]
+    fn test_base() -> PathBuf {
+        PathBuf::from("/tmp")
+    }
+
+    #[cfg(windows)]
+    fn test_base() -> PathBuf {
+        std::env::temp_dir()
+    }
+
+    /// Lets other users into `folder`: other permission bits on Unix; on Windows Everyone through what `root` passes on.
+    #[cfg(unix)]
+    fn open_to_others(_root: &Path, folder: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn open_to_others(root: &Path, _folder: &Path) {
+        let out = Command::new("icacls")
+            .arg(root)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(RX)"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
 
     #[test]

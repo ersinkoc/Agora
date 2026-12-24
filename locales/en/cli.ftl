@@ -495,6 +495,11 @@ doctor-rules-list-record = The signed update of how Agora reads agents' screens 
 doctor-rules-list-entry = The signed update of how Agora reads agents' screens has rules for { $detail } that this program cannot use ({ $code }), so { $detail } keeps its built-in rules.
 doctor-manifest-invalid = The agent description { $detail } could not be read.
 doctor-node-project-missing = This machine’s project folder { $detail } is not a git checkout with a commit, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or remove it from `node_projects` in this machine's machine.toml.
+doctor-worktrees-open = Other people who sign in to this computer can open { $detail }, where agents keep their copies of your projects. Agora closes it the next time it starts an agent there. If this note stays, { $os ->
+        [windows] the folder belongs to another account: take it over in its Properties, on the Security tab, or start Agora with another folder for them (see `agora wing run --help`).
+       *[other] the folder belongs to another account: make it yours with `chmod 700` (and `chown` if needed), or start Agora with another folder for them (see `agora wing run --help`).
+    }
+doctor-worktrees-unchecked = Agora could not read who may open { $detail }, the folder where agents keep their copies of your projects, so it cannot tell whether other people who sign in to this computer can open it. Check the folder's permissions yourself.
 doctor-manifest-parse = The agent description { $detail } is not used: it is not valid TOML, or a field in it has the wrong name or type.
 doctor-manifest-field = The agent description { $detail } is not used: its field { $field } is not valid.
 doctor-manifest-engine = The agent description { $detail } needs a newer Agora (engine { $required }; this one has engine { $supported }). Update Agora, or use a description made for this version.

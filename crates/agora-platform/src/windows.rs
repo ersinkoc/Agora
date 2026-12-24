@@ -441,9 +441,111 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     set_owner_only_handle(&held, true)
 }
 
-/// Whether an open file or folder (opened with `READ_CONTROL`) is owned by this process's user, or by the default owner of its token
-/// (the Administrators group when it runs elevated, which owns what such a process creates).
-fn owned_by_this_user(file: &std::fs::File) -> io::Result<bool> {
+/// See [`crate::folder_access`]. The folder is opened to read its access only (`READ_CONTROL`), as itself when it is a link.
+pub(crate) fn folder_access(dir: &Path) -> io::Result<crate::FolderAccess> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+    };
+    /// `ACCESS_ALLOWED_ACE_TYPE`, and `INHERIT_ONLY_ACE`: an entry that is only passed on.
+    const ALLOWED: u8 = 0;
+    const INHERIT_ONLY: u8 = 0x08;
+    /// List the folder (`FILE_LIST_DIRECTORY`), `GENERIC_ALL`, `GENERIC_READ`.
+    const READS: u32 = 0x0000_0001 | 0x1000_0000 | 0x8000_0000;
+    /// The system, the Administrators group and the owner's own entry (`OWNER RIGHTS`) can enter any folder of this user anyway.
+    const ALWAYS: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-4"];
+
+    let folder = match std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(crate::FolderAccess::Missing),
+        Err(e) => return Err(e),
+    };
+    // A folder an elevated process made is owned by the Administrators group (or the system): that owner is no other user.
+    let owner = owner_sid_text(&folder)?;
+    if !owned_by_this_user(&folder)? && !ALWAYS[..2].contains(&owner.as_str()) {
+        return Ok(crate::FolderAccess::OpenToOthers);
+    }
+    let mut acl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: a live handle and valid out pointers; `sd` is LocalAlloc'd and owned by `Descriptor` below, `acl` points into it.
+    let err = unsafe {
+        GetSecurityInfo(
+            folder.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut acl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if err != 0 {
+        return Err(os_error(err));
+    }
+    let _descriptor = Descriptor(sd);
+    // No access list at all lets everyone in.
+    if acl.is_null() {
+        return Ok(crate::FolderAccess::OpenToOthers);
+    }
+    let me = crate::winconfine::current_user_sid_text()?;
+    let token_owner = crate::winconfine::current_owner_sid_text().ok();
+    // SAFETY: a valid ACL inside the descriptor held above.
+    let count = unsafe { (*acl).AceCount };
+    for i in 0..u32::from(count) {
+        let mut ace = null_mut();
+        // SAFETY: an index below AceCount of a valid ACL.
+        if unsafe { GetAce(acl, i, &mut ace) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: every ACE starts with an ACE_HEADER.
+        let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
+        if header.AceType != ALLOWED || header.AceFlags & INHERIT_ONLY != 0 {
+            continue;
+        }
+        // SAFETY: an access-allowed ACE has the ACCESS_ALLOWED_ACE layout.
+        let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+        if allowed.Mask & READS == 0 {
+            continue;
+        }
+        let sid: PSID = (&allowed.SidStart as *const u32).cast_mut().cast();
+        let mut text: *mut u16 = null_mut();
+        // SAFETY: `sid` is a valid SID inside the ACE; `text` receives a LocalAlloc'd string.
+        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a NUL-terminated wide string from the system.
+        let len = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        // SAFETY: `len` units are valid.
+        let who = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+        // SAFETY: allocated by ConvertSidToStringSidW, freed once.
+        unsafe { LocalFree(text.cast()) };
+        if who != me
+            && token_owner.as_deref() != Some(who.as_str())
+            && !ALWAYS.contains(&who.as_str())
+        {
+            return Ok(crate::FolderAccess::OpenToOthers);
+        }
+    }
+    Ok(crate::FolderAccess::OwnerOnly)
+}
+
+/// The text of the owner's SID of an open file or folder (opened with `READ_CONTROL`).
+fn owner_sid_text(file: &std::fs::File) -> io::Result<String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -483,9 +585,13 @@ fn owned_by_this_user(file: &std::fs::File) -> io::Result<bool> {
     };
     // SAFETY: allocated by GetSecurityInfo, freed once (after the last use of `owner`).
     unsafe { LocalFree(sd) };
-    let Some(sid) = sid else {
-        return Err(io::Error::last_os_error());
-    };
+    sid.ok_or_else(io::Error::last_os_error)
+}
+
+/// Whether an open file or folder (opened with `READ_CONTROL`) is owned by this process's user, or by the default owner of its token
+/// (the Administrators group when it runs elevated, which owns what such a process creates).
+fn owned_by_this_user(file: &std::fs::File) -> io::Result<bool> {
+    let sid = owner_sid_text(file)?;
     Ok(sid == crate::winconfine::current_user_sid_text()?
         || crate::winconfine::current_owner_sid_text().is_ok_and(|o| o == sid))
 }
@@ -4338,6 +4444,38 @@ mod tests {
         assert!(!acl.contains("Everyone") && !acl.contains("(I)"), "{acl}");
         assert!(acl.contains("SYSTEM"), "{acl}");
         assert!(!other_acl.contains("Everyone"), "{other_acl}");
+    }
+
+    /// `folder_access` reads, and changes nothing: a folder open to Everyone (inherited from its parent) is open to others, the same
+    /// folder after `ensure_private_dir` is its user's only, a missing one is missing; reading leaves the access list as it was.
+    #[test]
+    fn a_folder_open_to_everyone_is_told_and_a_closed_one_is_not() {
+        use crate::FolderAccess;
+        let root = std::env::temp_dir().join(format!("agora-access-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let grant = std::process::Command::new("icacls")
+            .arg(&root)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(RX)"])
+            .output()
+            .unwrap();
+        assert!(grant.status.success(), "{grant:?}");
+        let open = root.join("open");
+        std::fs::create_dir_all(&open).unwrap();
+        let first = crate::folder_access(&open);
+        let again = crate::folder_access(&open);
+        crate::ensure_private_dir(&open).unwrap();
+        let closed = crate::folder_access(&open);
+        let missing = crate::folder_access(&root.join("missing"));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(first.unwrap(), FolderAccess::OpenToOthers);
+        assert_eq!(
+            again.unwrap(),
+            FolderAccess::OpenToOthers,
+            "reading closed nothing"
+        );
+        assert_eq!(closed.unwrap(), FolderAccess::OwnerOnly);
+        assert_eq!(missing.unwrap(), FolderAccess::Missing);
     }
 
     /// Option A of the program folder's cost (agent-113): an npm shim's package is read strictly from its `"%dp0%\node_modules\...`

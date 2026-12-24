@@ -6599,6 +6599,38 @@ pub fn ensure_private_dir(dir: &std::path::Path) -> io::Result<()> {
     }
 }
 
+/// What a folder's access allows other users, as [`folder_access`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAccess {
+    /// There is no folder at that path.
+    Missing,
+    /// Only its user can enter it (Windows: besides the system and the Administrators group, which can anyway).
+    OwnerOnly,
+    /// Another user can enter or list it, or it belongs to another user.
+    OpenToOthers,
+}
+
+/// Whether users other than this one can enter `dir`, read only: nothing is created or changed (`agora doctor`, for the folder agents'
+/// copies of the person's projects go in, which [`ensure_private_dir`] closes at each start where it can). Unix: another owner, or any
+/// group or other permission bit, unless a folder above it lets neither its group nor others pass through (a closed home). Windows: an access list (no list at all included) that lets anyone but this user, the system,
+/// Administrators or the owner's own entry read or list it; entries only passed on to what the folder will hold are not its own access.
+/// An error when the folder's access cannot be read: that is no answer either way.
+pub fn folder_access(dir: &std::path::Path) -> io::Result<FolderAccess> {
+    #[cfg(unix)]
+    {
+        unix::folder_access(dir)
+    }
+    #[cfg(windows)]
+    {
+        windows::folder_access(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
 /// True where this build has a way to register a program to start at the user's login (ADR-0062 item 6): Windows (a logon task),
 /// Linux (a systemd user unit) and macOS (a LaunchAgent). Whether this machine can use it is [`services_available`], asked at run time.
 pub const SERVICES_SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));

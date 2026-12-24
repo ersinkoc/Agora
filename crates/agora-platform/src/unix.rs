@@ -2521,6 +2521,33 @@ pub(crate) fn private_file(file: &File) -> io::Result<bool> {
         && !crate::others_can_write(&meta))
 }
 
+/// `folder_access` reads, and changes nothing: group or other bits make a folder open to others, 0700 makes it its user's only.
+#[test]
+fn a_folder_others_may_enter_is_told_and_a_closed_one_is_not() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // Under /tmp, which everyone may pass through: a temporary folder under a closed parent (macOS) would be unreachable anyway.
+    let dir = std::path::Path::new("/tmp").join(format!("agora-access-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
+    let open = crate::folder_access(&dir)?;
+    let mode_after = dir.metadata()?.permissions().mode() & 0o777;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let closed = crate::folder_access(&dir)?;
+    // Open inside a folder nobody else may pass through: unreachable, so its user's only.
+    let inner = dir.join("inner");
+    std::fs::create_dir(&inner)?;
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755))?;
+    let behind_closed = crate::folder_access(&inner)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(behind_closed, crate::FolderAccess::OwnerOnly);
+    assert_eq!(open, crate::FolderAccess::OpenToOthers);
+    assert_eq!(mode_after, 0o755, "reading closed nothing");
+    assert_eq!(closed, crate::FolderAccess::OwnerOnly);
+    assert_eq!(crate::folder_access(&dir)?, crate::FolderAccess::Missing);
+    Ok(())
+}
+
 #[test]
 fn a_readable_private_cache_is_discarded_without_changing_its_mode() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -2554,6 +2581,31 @@ pub(crate) fn check_own_file(path: &std::path::Path) -> io::Result<()> {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
     Ok(())
+}
+
+/// See [`crate::folder_access`].
+pub(crate) fn folder_access(dir: &std::path::Path) -> io::Result<crate::FolderAccess> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = match std::fs::metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(crate::FolderAccess::Missing),
+        Err(e) => return Err(e),
+    };
+    // SAFETY: plain call.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Ok(crate::FolderAccess::OpenToOthers);
+    }
+    if meta.mode() & 0o077 == 0 {
+        return Ok(crate::FolderAccess::OwnerOnly);
+    }
+    // Open bits do not reach anyone past a folder above that neither its group nor others may pass through (a closed home).
+    let full = std::fs::canonicalize(dir)?;
+    for above in full.ancestors().skip(1) {
+        if std::fs::metadata(above)?.mode() & 0o011 == 0 {
+            return Ok(crate::FolderAccess::OwnerOnly);
+        }
+    }
+    Ok(crate::FolderAccess::OpenToOthers)
 }
 
 /// See [`crate::ensure_private_dir`]: the folder (created by the caller when missing) is opened as itself (`O_DIRECTORY|O_NOFOLLOW`),
