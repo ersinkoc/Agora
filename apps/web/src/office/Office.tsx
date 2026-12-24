@@ -24,7 +24,7 @@ import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey
 import { isTimeOfDayMode, resolveTimeOfDay, TIME_OF_DAY_STORAGE_KEY, type TimeOfDayMode } from './timeOfDay';
 import { planTour, type TourStop } from './tour';
 import { trafficKeys, unseenCount } from './trafficModel';
-import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { CHANGE_FEED_LIMIT, CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
@@ -277,14 +277,16 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const names = useMemo(() => new Map(fleet.map((agent) => [agent.id, visible(agent.name)])), [fleet]);
   const changeLocations = useMemo(() => new Map([...agents].map(([id, place]) => [id, place.location] as const)), [agents]);
   const snapshot = useMemo(() => officeSnapshot(fleet, boards, approvals), [fleet, boards, approvals]);
+  // Approvals in `changes` are kept as history after they are answered; only the requests pending now suppress a duplicate state row.
+  const pendingAgents = useMemo(() => new Set(approvals.map((approval) => approval.agentId)), [approvals]);
   const previousSnapshot = useRef<OfficeSnapshot | undefined>(undefined);
   const [changes, setChanges] = useState<OfficeChange[]>(() => seedChanges(snapshot, Date.now()));
   useEffect(() => {
     if (!previousSnapshot.current) { previousSnapshot.current = snapshot; return; }
     const fresh = diffChanges(previousSnapshot.current, snapshot, Date.now());
     previousSnapshot.current = snapshot;
-    if (fresh.length) setChanges((feed) => mergeChanges(feed, fresh));
-  }, [snapshot]);
+    if (fresh.length) setChanges((feed) => mergeChanges(feed, fresh, CHANGE_FEED_LIMIT, pendingAgents));
+  }, [snapshot, pendingAgents]);
   // The last change on each machine (its campus tag) and on each floor (`officeKey(machine, floor)`, the building rail's rows).
   const lastChanges = useMemo(() => {
     const byPlace = new Map<string, number>();
@@ -304,8 +306,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   // Campus also lists the messages, dated by themselves, so a reload keeps them (t-2949).
   // Office round 5: what "Needs you" lists right above is not repeated in "Just now".
   const needsIds = overview.needsYou.map((entry) => entry.location.agent ?? '').join('\n');
-  const campusFeed = useMemo(() => campusChanges(notListed(changes, new Set(needsIds.split('\n').filter(Boolean))), messages, now),
-    [changes, messages, now, needsIds]);
+  const campusFeed = useMemo(() => campusChanges(notListed(changes, new Set(needsIds.split('\n').filter(Boolean))), messages, now, CHANGE_FEED_LIMIT, pendingAgents),
+    [changes, messages, now, needsIds, pendingAgents]);
   // t-3115: Traffic's badge counts only what arrived since its pane was last open (what was listed when the Office opened counts as
   // seen), and reads 0 while the pane is open.
   const trafficItems = useMemo(() => trafficKeys(messages, changes), [messages, changes]);

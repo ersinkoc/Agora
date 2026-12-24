@@ -59,9 +59,10 @@ export function officeSnapshot(
   return { agents, tasks, approvals: pending };
 }
 
-/** t-2949: one row per agent for its state (the newest), and none for a needs-you state its pending request already says. */
-function fold(changes: readonly OfficeChange[]): OfficeChange[] {
-  const asking = new Set(changes.flatMap((change) => change.kind === 'approval' && change.agentId ? [change.agentId] : []));
+/** t-2949: one row per agent for its state (the newest), and none for a needs-you state its pending request already says. `pending`
+ *  is the agents with a request pending now; without it (a feed of one snapshot), approvals in `changes` are taken as pending. */
+function fold(changes: readonly OfficeChange[], pending?: ReadonlySet<string>): OfficeChange[] {
+  const asking = pending ?? new Set(changes.flatMap((change) => change.kind === 'approval' && change.agentId ? [change.agentId] : []));
   const seen = new Set<string>();
   return [...changes].sort((a, b) => b.atMs - a.atMs).filter((change) => {
     if (change.kind !== 'state' || !change.agentId) return true;
@@ -72,7 +73,8 @@ function fold(changes: readonly OfficeChange[]): OfficeChange[] {
   });
 }
 
-const newest = (changes: readonly OfficeChange[], limit: number): OfficeChange[] => fold(changes).slice(0, Math.max(0, limit));
+const newest = (changes: readonly OfficeChange[], limit: number, pending?: ReadonlySet<string>): OfficeChange[] =>
+  fold(changes, pending).slice(0, Math.max(0, limit));
 
 /** When a request was asked: its own time when the window knows it, else when its agent began to need you, if the snapshot knows it. */
 function askedAt(snapshot: OfficeSnapshot, approval: ApprovalEntry): number | undefined {
@@ -138,8 +140,9 @@ export function messageChanges(messages: readonly MessageModel[], now: number, w
 }
 
 /** Campus's feed: the changes and the recent messages, folded, newest first. */
-export function campusChanges(changes: readonly OfficeChange[], messages: readonly MessageModel[], now: number, limit = CHANGE_FEED_LIMIT): OfficeChange[] {
-  return newest([...changes, ...messageChanges(messages, now)], limit);
+export function campusChanges(changes: readonly OfficeChange[], messages: readonly MessageModel[], now: number, limit = CHANGE_FEED_LIMIT,
+  pending?: ReadonlySet<string>): OfficeChange[] {
+  return newest([...changes, ...messageChanges(messages, now)], limit, pending);
 }
 
 /** Office round 5: Campus lists who needs you right above "Just now", so the feed leaves out an agent's turn to needs-you and its
@@ -151,10 +154,11 @@ export function notListed(changes: readonly OfficeChange[], needsYou: ReadonlySe
 }
 
 /** Keep one entry per change, newest first, bounded. */
-export function mergeChanges(feed: readonly OfficeChange[], fresh: readonly OfficeChange[], limit = CHANGE_FEED_LIMIT): OfficeChange[] {
+export function mergeChanges(feed: readonly OfficeChange[], fresh: readonly OfficeChange[], limit = CHANGE_FEED_LIMIT,
+  pending?: ReadonlySet<string>): OfficeChange[] {
   const byKey = new Map(feed.map((change) => [change.key, change]));
   for (const change of fresh) byKey.set(change.key, change);
-  return newest([...byKey.values()], limit);
+  return newest([...byKey.values()], limit, pending);
 }
 
 /** At most `max` characters of `text`, counted in code points (a pair is never split), cut after a word when one ends in the last third,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, BoardModel, MessageModel } from '../net/view';
-import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, messageChanges, notListed, officeSnapshot, seedChanges } from './changes';
+import { CHANGE_FEED_LIMIT, CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, messageChanges, notListed, officeSnapshot, seedChanges } from './changes';
 
 const agent = (id: string, state: AgentTileModel['state'], since: number): AgentTileModel =>
   ({ id, name: id, machine: 'm', workspace: '/w', state, accent: '', preview: '', since });
@@ -95,6 +95,24 @@ describe('the Office change feed', () => {
       { key: 'task:p/t:claimed:4', kind: 'task' as const, atMs: 4, agentId: 'm/a', taskId: 'p/t', status: 'claimed' as const },
     ];
     expect(mergeChanges([], flips).map((change) => change.key)).toEqual(['task:p/t:claimed:4', 'approval:m/ok', 'state:m/a:idle:2']);
+  });
+
+  it('does not let an answered approval in the feed hide a later needs-you state', () => {
+    const at = (state: 'working' | 'needs-you', since: number, approvals: ApprovalModel[] = []) =>
+      officeSnapshot([agent('m/a', state, since)], [], approvals);
+    const asked = at('needs-you', 100, [approval('m/ok', 'm/a')]);
+    const working = at('working', 200);
+    let feed = mergeChanges([], diffChanges(at('working', 0), asked, 100), CHANGE_FEED_LIMIT, new Set());
+    feed = mergeChanges(feed, diffChanges(asked, working, 200), CHANGE_FEED_LIMIT, new Set());
+    const later = at('needs-you', 300);
+    const fresh = diffChanges(working, later, 300);
+    const next = mergeChanges(feed, fresh, CHANGE_FEED_LIMIT, new Set());
+    const needs = (rows: readonly { kind: string; state?: string; atMs: number }[]) =>
+      rows.some((change) => change.kind === 'state' && change.state === 'needs-you' && change.atMs === 300);
+    expect(needs(next)).toBe(true);
+    expect(needs(campusChanges(notListed(next, new Set()), [], 300, CHANGE_FEED_LIMIT, new Set()))).toBe(true);
+    // A still-pending approval for the agent does suppress the duplicate state row.
+    expect(needs(mergeChanges(feed, fresh, CHANGE_FEED_LIMIT, new Set(['m/a'])))).toBe(false);
   });
 
   it('lists the recent messages on campus, dated by themselves, beside the changes', () => {
