@@ -1153,6 +1153,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **A price list the owner fetches replaces the bundled one whole** (t-14189, by reading). The bundled list keeps the last price of a model
+  the catalog no longer names; a list fetched with `agora hub prices auto on` lacks those models, so what people used on them loses its
+  cost there. The fix: take from the bundled list the entries the fetched one lacks, marked as gone.
 - **An edit that leaves the counts as they are shows only at the end of the turn** (t-14323, by reading). Files, Changes and the File manager,
   in the window and in the terminal client, read again when the changed files, their added or removed lines, the last commit or the
   agent's state move. A line replaced twice, or a file Git ignores, moves none of them. Agora does not poll the open file for it
