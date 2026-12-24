@@ -86,7 +86,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     replay of processor time per update, beside the running hub, instead of a wait. It needs an ADR (it amends ADR-0135) and nothing
     is built. Until a hub has several million events the gain is a second or two, once per update,
     so the advice is: not now (agent-305, 2026-12-24).
-- **A running node needs a restart when re-enrollment changes both hub address and CA** (F519240, t-13914). The [backup guide review](../reviews/2026-12-23-backup-guide.md) kept a fake agent running but found the machine offline for 61 s after both changed; `agora down` then `agora` connected it and preserved that agent. Changing only the CA at the same address, or only the address with the original CA, connected without a restart in scratch. After enrollment, have the CLI check whether the running local service actually connected to the new link, then print the clear restart sentence in English and Turkish only if it did not; test all four combinations and a stopped node. A live switch when **both** differ is deferred: it needs local consent, an event-transfer policy, grant and approval reset, and takeover serialization for a route used rarely.
 - **Decide which activity history follows a machine to somebody else's hub** (t-13914, **decision**). The [scratch transfer and source audit](../reviews/2026-12-23-backup-guide.md#what-goes-to-an-unrelated-hub-after-enrollment) found that a fresh, unrelated hub accepted all 13 previously recorded node events plus newer ones after explicit enrollment and restart. The active event log has a 64 MiB cap and no age limit; it can include folder names, task and message text, and approval details. Choose between keeping transfer with clear words, asking at enrollment to a foreign CA whether to bring retained history, or starting a new event line while keeping the old one locally. No event deletion or protocol change before that decision.
 - **A person's message to an agent whose mail a restart deletes is lost without a word** (t-13886, read, not built). A start that
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
@@ -581,9 +580,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.
 - **An agent told once of a message is never told of it again** (t-14604). The notice and the hooks go out once per newest item, so an
   agent that took the line and did not read its inbox stays silent until another message comes. The sender hears `hook/not_read` once
-  after ten minutes. A second line after a longer time would end it; first see in `mesh-notices.log` how often it happens.
-- **A post to a channel wakes nobody, and its sender is not told** (t-14604). `send_message` to `#project` counts as nobody's direct mail
-  by policy, yet agents use it to ask one agent something. The answer could say so, as it does for a direct message nothing wakes for.
+  after ten minutes. How often: in blackview's `mesh-notices.log` (12-04 to 12-24) at most 76 of 1,670 agents told still had the item
+  unread at their next line more than ten minutes later (busy ones among them). A second line after a longer time would end it; it
+  changes ADR-0147's one notice for each newest item, so an amendment first.
 - **The window words some invalid flows differently from the node** (2026-12-24, three changes left out on purpose). For a number like
   `1e400`, a date that does not exist or a leap second both refuse the flow, only the reason differs; matching it took about 110 lines
   in a window near its size limit. Also left out: a rule for an enable that arrives late, which the hub's ordered log never sends.

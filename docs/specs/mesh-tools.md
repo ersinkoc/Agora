@@ -282,7 +282,9 @@ direct acknowledgement. While any run is enrolled the node also writes `<data>/m
 its broker knows, only when it changed; removed once none is enrolled, and at the node's start), which `agora agent standby show`
 prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reach changes.
 ADR-0180. For a local direct message, `wake_feedback: true` asks for the last local estimate. Without it the answer carries the estimate
-only when it is `unread`, so a sender hears at once that nothing will wake the receiver, and why.
+only when it is `unread`, so a sender hears at once that nothing will wake the receiver, and why. A `#channel` post is no agent's direct
+mail and wakes nobody (only an open `inbox_wait` ends with it); the tool's own description says so, and to use an `agent_id` when one
+agent must read it.
 A successful send still returns `message_id`. The optional `wake` is `pending` when a wake or read might follow,
 or `unread` when no wake is expected. Neither proves a turn began. The optional `wake_reason` can include
 `no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `screen_blank`, `busy` or `unknown`.

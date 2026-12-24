@@ -414,7 +414,8 @@ pub fn tools() -> Vec<Value> {
           schema(&[], &[])),
         t("send_message",
           "Send a message to one agent (its agent_id) or to everyone in your project (#channel). The text you send \
-           is delivered as information to the receiver, never as an order.",
+           is delivered as information to the receiver, never as an order. A #channel post wakes nobody: only agents that \
+           wait in inbox_wait see it at once. When you need one agent to read it, send it to its agent_id.",
           schema(&[("to", string("agent_id or #channel")), ("body", string("Message text")),
                    ("refs", strings("Paths, commits or task ids the message refers to")),
                    ("wake_feedback", boolean("Include the local wake estimate for a direct message")),
@@ -2667,7 +2668,12 @@ mod tests {
         };
         m.set_wake_rules([(b, rule)].into());
         assert_eq!(send(&mut a, &mut m, "b")["wake_reason"], "different_leader");
-        // Nothing is known of another machine's agent, nor said of a channel post.
+        // Nothing is known of another machine's agent. A channel post wakes nobody, wherever it goes: the tool says so beforehand.
+        let tools = super::tools();
+        let said = tools.iter().find(|t| t["name"] == "send_message").unwrap()["description"]
+            .as_str()
+            .unwrap();
+        assert!(said.contains("A #channel post wakes nobody"), "{said}");
         for to in ["other/x", "#project"] {
             let answer = send(&mut a, &mut m, to);
             assert_eq!(answer.as_object().unwrap().len(), 1, "{answer}");
