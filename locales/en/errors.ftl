@@ -232,6 +232,10 @@ task-blocked = Task { $task_id } waits for { $depends_on }.
 task-not_owner = Task { $task_id } belongs to another agent.
 task-checkpoint_missing = Task { $task_id } has no checkpoint from the agent working on it, so it was not handed on. Ask the agent to save a checkpoint first.
 task-checkpoint_ref_locked = Task { $task_id } was not handed on: a lock file left by a git that stopped, { $path }, blocks the other agent's copy from fetching it. Remove that file on its machine, then try again.
+task-checkpoint_unchecked = { $reason ->
+    [timeout] Task { $task_id } was not handed on: the other machine could not check its copy of the project in time. Nothing was changed. Try again.
+   *[other] Task { $task_id } was not handed on: the other machine could not check its copy of the project. Nothing was changed. Try again.
+}
 task-checkpoint_unreachable = Task { $task_id } was not handed on: the other agent's copy of the project does not have { $missing } yet. Wait for the other copy to catch up and try again.
 task-leases_held = Task { $task_id } was not handed on. The agent working on it still has files locked ({ $paths }). Wait for the agent to release them.
 task-transfer_reused = Task { $task_id } was not handed on: that request was already used for a different hand-on. Check the current owner before starting a new handoff.

@@ -4219,6 +4219,29 @@ pub fn git_config_env(file: &std::path::Path) -> [(String, String); 4] {
 /// temp folder, and leaves the rest of the shared Git folder (config, hooks) read-only. Callers use this instead of a `cfg`.
 pub const NARROW_GIT_WRITES: bool = cfg!(windows);
 
+/// How long the node's read-only look for a task's checkpoint in a checkout may take, all its Git starts together (one per commit, the
+/// branch, the remotes). Windows starts a process far more slowly: on a loaded Windows 11 machine (measured 2026-12-24) one `git rev-parse` took
+/// about 1.8 s through Git for Windows' `cmd\git.exe`, so three starts ran out of 3 s. Capped by the hub's wait for this look on a
+/// shared board (`PROBE_WAIT` in agora-hub `server/task_transfer.rs`, 5 s, which a hub not yet updated keeps): past it the person
+/// hears "machine silent" instead of why. [`GIT_LOOK_DEADLINE_LONGEST`] is what a hub's wait has to cover.
+pub const GIT_LOOK_DEADLINE: std::time::Duration = if cfg!(windows) {
+    GIT_LOOK_DEADLINE_LONGEST
+} else {
+    std::time::Duration::from_secs(3)
+};
+/// [`GIT_LOOK_DEADLINE`] on the operating system where it is longest (Windows).
+pub const GIT_LOOK_DEADLINE_LONGEST: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long a hand-on's fetch of a missing checkpoint may take (`task.checkpoint_fetch`, ADR-0156 slice 3), its ten or so Git starts
+/// and the network together. Capped by the hub's wait for the node's answer to a routed command (`COMMAND_DEADLINE` in agora-hub
+/// `server/client.rs`, 30 s), which holds a look, this fetch and a second look ([`GIT_FETCH_DEADLINE_LONGEST`]).
+pub const GIT_FETCH_DEADLINE: std::time::Duration = if cfg!(windows) {
+    GIT_FETCH_DEADLINE_LONGEST
+} else {
+    std::time::Duration::from_secs(3)
+};
+/// [`GIT_FETCH_DEADLINE`] on the operating system where it is longest (Windows).
+pub const GIT_FETCH_DEADLINE_LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Git for Windows needs core.longpaths to reach the same checkout paths as the node.
 pub const GIT_NEEDS_LONG_PATHS: bool = cfg!(windows);
 

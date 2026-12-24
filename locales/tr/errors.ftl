@@ -239,6 +239,10 @@ task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
 task-checkpoint_missing = { $task_id } görevinde onu yürüten ajanın bir ara kaydı yok, bu yüzden görev devredilmedi. Önce ajandan bir ara kayıt oluşturmasını isteyin.
 task-checkpoint_ref_locked = { $task_id } görevi devredilmedi: durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının onu almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin.
+task-checkpoint_unchecked = { $reason ->
+    [timeout] { $task_id } görevi devredilmedi: diğer makine proje kopyasını zamanında denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
+   *[other] { $task_id } görevi devredilmedi: diğer makine proje kopyasını denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
+}
 task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın proje kopyasında henüz { $missing } yok. Diğer kopyanın güncellenmesini bekleyip yeniden deneyin.
 task-leases_held = { $task_id } görevi devredilmedi. Görevi üstlenen ajanın kilitlediği dosyalar var ({ $paths }). Ajanın kilitleri kaldırmasını bekleyin.
 task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı. Yeni bir devir başlatmadan önce görevin kimde olduğunu kontrol edin.

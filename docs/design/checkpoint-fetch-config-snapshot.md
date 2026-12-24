@@ -87,7 +87,7 @@ left by an interrupted run after acquiring the node data lock.
 
 - **Disk:** fetched pack data exists in the private directory and the checkout while publication is in progress.
 - **Time:** one `for-each-ref` seeds negotiation before the fetch. One `for-each-ref` and one small file write per ref publish the refs
-  afterward, with the pack and its index copied under the existing 3 s deadline.
+  afterward, with the pack and its index copied under the fetch's existing deadline (3 s, 10 s on Windows).
 - **Code:** a module of about 200 lines plus tests, in place of the per-key overrides. These parts of the fetch stay as they are:
   `GIT_ALLOW_PROTOCOL`, `GIT_SSH_COMMAND`, the credential reset, the fetch's own remote and the command-line flags. They cost nothing,
   and they still matter, because git still reads the person's system and global config.

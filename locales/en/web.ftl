@@ -5486,6 +5486,10 @@ handon-not-yet = This board does not take hand-ons yet. Nothing was changed.
 handon-target-gone = That agent is no longer running as shown. Nothing was changed.
 handon-no-checkpoint = The checkpoint is gone (the task moved on). Nothing was changed.
 handon-unreachable = The other agent's copy does not have { $missing } yet. Nothing was changed.
+handon-unchecked = { $reason ->
+    [timeout] The other machine could not check its copy in time. Nothing was changed. Try again.
+   *[other] The other machine could not check its copy. Nothing was changed. Try again.
+}
 handon-ref-locked = A lock file left by a git that stopped, { $path }, keeps the other agent's copy from fetching the work. Remove that file on its machine, then try again. Nothing was changed.
 handon-leases-held = The agent working on it still holds files ({ $paths }). Nothing was changed.
 handon-reused = That request was already used for a different hand-on. Open the task again and retry.

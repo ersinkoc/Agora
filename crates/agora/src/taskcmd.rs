@@ -26,6 +26,10 @@ use crate::{Opts, Say};
 
 /// How long the hub's answer may take.
 const WAIT: Duration = Duration::from_secs(15);
+/// How long a hand-on's answer may take: past the hub's own waits for it (40 s for the shared board's, 30 s for a machine's own board,
+/// whose look, fetch and second look take up to 18 s on Windows, `agora_platform::GIT_LOOK_DEADLINE` and `GIT_FETCH_DEADLINE`), so
+/// the person hears why rather than "no answer" while the task moves on afterwards.
+const TRANSFER_WAIT: Duration = Duration::from_secs(45);
 /// How long the hub may stay quiet before the snapshot is taken as whole (what did not fit follows it at once).
 const SETTLE: Duration = Duration::from_millis(400);
 
@@ -566,7 +570,7 @@ pub(crate) fn transfer(say: &Say, o: &Opts) -> ExitCode {
             ],
         ),
     }
-    match session.command_info("", Cmd::TaskTransfer(t), WAIT) {
+    match session.command_info("", Cmd::TaskTransfer(t), TRANSFER_WAIT) {
         Ok(v1::CommandOk {
             result: Some(command_ok::Result::TaskTransfer(done)),
         }) => {

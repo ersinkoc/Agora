@@ -8,7 +8,8 @@ use super::*;
 use crate::hub::task_transfer::{kept, SharedTransfer, TransferStart};
 use agora_core::task_transfer::Receipt;
 
-/// How long the target's node may take to look for the checkpoint.
+/// How long the target's node may take to look for the checkpoint: its look's own deadline
+/// ([`agora_platform::GIT_LOOK_DEADLINE_LONGEST`]) and the link (checked by `the_nodes_git_deadlines_fit_the_hubs_waits`).
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 /// How long the transfer's dispatch may take on the target's node, as any command the hub forwards.
 const DISPATCH_WAIT: Duration = super::client::COMMAND_DEADLINE;
@@ -70,6 +71,21 @@ async fn ask(
     }
 }
 
+/// `refusal`, with `task.checkpoint_unchecked`'s `task_id` set to `task`: the node's probe names no task.
+fn with_task(mut refusal: v1::CommandResponse, task: &str) -> v1::CommandResponse {
+    if let Some(command_response::Result::Err(info)) = refusal.result.as_mut() {
+        if info.code == ErrorCode::TaskCheckpointUnchecked.as_str() {
+            info.params.insert(
+                "task_id".into(),
+                v1::ParamValue {
+                    value: Some(v1::param_value::Value::Str(task.into())),
+                },
+            );
+        }
+    }
+    refusal
+}
+
 pub(super) async fn run(s: SharedTransfer) -> v1::CommandResponse {
     let refuse = |e: Error| error_response("", &e);
     // The look in the target's checkout, read only, outside any lock; the claim below proves the claim, not the checkout (T119).
@@ -81,19 +97,29 @@ pub(super) async fn run(s: SharedTransfer) -> v1::CommandResponse {
                 })),
             ..
         }) => check,
-        // The node's refusal (an older node's `protocol.capability_missing`, another probe running there), as it gave it.
+        // The node's refusal (an older node's `protocol.capability_missing`, another probe running there), as it gave it; a look it
+        // could not make (`task.checkpoint_unchecked`) is named by its task, which only the hub knows.
         Ok(
             refusal @ v1::CommandResponse {
                 result: Some(command_response::Result::Err(_)),
                 ..
             },
-        ) => return refusal,
+        ) => return with_task(refusal, &s.task),
         // Any other answer is not a probe's (agora-ac N1).
         Ok(_) => {
             return refuse(Error::new(ErrorCode::Internal).with("incident_id", "transfer.probe"))
         }
         Err(error) => return refuse(error),
     };
+    // A node before `task.checkpoint_unchecked` answered a look it could not make (its Git failed or ran out of time) as not reachable
+    // with nothing named missing: said as a look that could not be made, never a sentence with a hole.
+    if check.reach() != v1::TaskCheckpointReach::Reachable && check.missing.is_empty() {
+        return refuse(
+            Error::new(ErrorCode::TaskCheckpointUnchecked)
+                .with("task_id", s.task.as_str())
+                .with("reason", "failed"),
+        );
+    }
     if check.reach() != v1::TaskCheckpointReach::Reachable {
         return refuse(
             Error::new(ErrorCode::TaskCheckpointUnreachable)
@@ -406,6 +432,70 @@ mod tests {
     /// nothing moves and nothing is recorded.
     #[tokio::test]
     async fn an_unreachable_checkpoint_moves_nothing() {
+        let check = |missing: &str| {
+            ok(command_ok::Result::TaskCheckpointCheck(
+                v1::TaskCheckpointCheck {
+                    node_id: "beta".into(),
+                    checked_at_ms: 35,
+                    reach: v1::TaskCheckpointReach::NotReachable as i32,
+                    missing: missing.into(),
+                },
+            ))
+        };
+        let (e, task) = probed(check("work")).await;
+        assert_eq!(e.code, "task.checkpoint_unreachable");
+        assert_eq!(text(&e, "task_id"), task);
+        assert_eq!(text(&e, "missing"), "work");
+        // A node before `task.checkpoint_unchecked` said a look it could not make with nothing missing: never "does not have  yet".
+        let (e, task) = probed(check("")).await;
+        assert_eq!(e.code, "task.checkpoint_unchecked");
+        assert_eq!(text(&e, "task_id"), task);
+        assert_eq!(text(&e, "reason"), "failed");
+    }
+
+    /// The node's look ran out of time: its refusal names no task, which the hub adds; the reason stays the node's.
+    #[tokio::test]
+    async fn a_look_that_ran_out_of_time_is_said_with_its_task() {
+        let refusal = error_response(
+            "",
+            &Error::new(ErrorCode::TaskCheckpointUnchecked)
+                .with("task_id", "")
+                .with("reason", "timeout"),
+        );
+        let (e, task) = probed(refusal).await;
+        assert_eq!(e.code, "task.checkpoint_unchecked");
+        assert_eq!(text(&e, "task_id"), task);
+        assert_eq!(text(&e, "reason"), "timeout");
+    }
+
+    /// The node's Git deadlines for a checkpoint (longest on Windows) fit the hub's waits for its answers: the probe's one look within
+    /// [`PROBE_WAIT`] with a second to spare for the link, and an own-board hand-on's look, fetch and second look within the routed
+    /// command's deadline. Past either the person hears "machine silent" instead of why.
+    #[test]
+    fn the_nodes_git_deadlines_fit_the_hubs_waits() {
+        use agora_platform::{
+            GIT_FETCH_DEADLINE, GIT_FETCH_DEADLINE_LONGEST, GIT_LOOK_DEADLINE,
+            GIT_LOOK_DEADLINE_LONGEST,
+        };
+        assert!(GIT_LOOK_DEADLINE <= GIT_LOOK_DEADLINE_LONGEST);
+        assert!(GIT_FETCH_DEADLINE <= GIT_FETCH_DEADLINE_LONGEST);
+        assert!(GIT_LOOK_DEADLINE_LONGEST + Duration::from_secs(1) <= PROBE_WAIT);
+        assert!(
+            GIT_LOOK_DEADLINE_LONGEST + GIT_FETCH_DEADLINE_LONGEST + GIT_LOOK_DEADLINE_LONGEST
+                < super::super::client::COMMAND_DEADLINE
+        );
+    }
+
+    fn text(e: &v1::ErrorInfo, name: &str) -> String {
+        match e.params.get(name).and_then(|v| v.value.as_ref()) {
+            Some(v1::param_value::Value::Str(s)) => s.clone(),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    /// The owner's transfer of a held task whose probe the target answers with `answer`: the refusal and the task, after checking that
+    /// no dispatch was sent, nothing moved and nothing was recorded.
+    async fn probed(answer: v1::CommandResponse) -> (v1::ErrorInfo, String) {
         let (hub, task) = held();
         checkpoint(&hub, &task, 30);
         let revision = row(&hub, &task).board_revision.unwrap();
@@ -420,7 +510,7 @@ mod tests {
             .map(String::from)
             .to_vec(),
         );
-        let super::super::replica::Answer::Later(answer) =
+        let super::super::replica::Answer::Later(later) =
             start(&hub, "owner", &transfer(&task, revision))
         else {
             panic!("answered at once");
@@ -428,21 +518,11 @@ mod tests {
         let Some(ToNode::Command { reply, .. }) = beta.recv().await else {
             panic!("no probe");
         };
-        reply
-            .send(ok(command_ok::Result::TaskCheckpointCheck(
-                v1::TaskCheckpointCheck {
-                    node_id: "beta".into(),
-                    checked_at_ms: 35,
-                    reach: v1::TaskCheckpointReach::NotReachable as i32,
-                    missing: "work".into(),
-                },
-            )))
-            .unwrap();
-        let answered = answer.await.unwrap();
+        reply.send(answer).unwrap();
+        let answered = later.await.unwrap();
         let Some(command_response::Result::Err(e)) = answered.result else {
             panic!("{answered:?}")
         };
-        assert_eq!(e.code, "task.checkpoint_unreachable");
         assert!(beta.try_recv().is_err(), "no dispatch after a failed probe");
         assert_eq!(row(&hub, &task).owner, "alpha/a");
         assert!(hub
@@ -450,6 +530,7 @@ mod tests {
             .setting(&crate::hub::task_transfer::receipts_key("p", &task))
             .unwrap()
             .is_none());
+        (e, task)
     }
     /// t-3205 S11b, end to end with a fake target machine: the leader's hand-on, carried outside the lock, probes the target's checkout
     /// with `leader_transfer` (the grant, the stamped run, the task, the claim it replaces and the leader's transfer id), then routes the

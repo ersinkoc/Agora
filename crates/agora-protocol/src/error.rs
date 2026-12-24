@@ -180,6 +180,9 @@ pub enum ErrorCode {
     /// t-5325: the target's fetch of the checkpoint was refused because a lock file left on the node's private ref (`path`, on the
     /// target's machine) stayed taken; the person removes it.
     TaskCheckpointRefLocked,
+    /// The target's node could not look in its checkout for the checkpoint: `reason` `timeout` (its Git ran out of time, the look's or
+    /// the fetch's) or `failed` (Git failed), so nothing is known to be missing there.
+    TaskCheckpointUnchecked,
     /// ADR-0156 slice 3: the holder still holds leases in the project (`paths`), so the task is not handed on.
     TaskLeasesHeld,
     /// ADR-0156 slice 3: this transfer id was used for another transfer.
@@ -524,6 +527,7 @@ impl ErrorCode {
         ErrorCode::TaskCheckpointMissing,
         ErrorCode::TaskCheckpointUnreachable,
         ErrorCode::TaskCheckpointRefLocked,
+        ErrorCode::TaskCheckpointUnchecked,
         ErrorCode::TaskLeasesHeld,
         ErrorCode::TaskTransferReused,
         ErrorCode::TeamJoining,
@@ -784,6 +788,7 @@ impl ErrorCode {
             ErrorCode::TaskCheckpointMissing => "task.checkpoint_missing",
             ErrorCode::TaskCheckpointUnreachable => "task.checkpoint_unreachable",
             ErrorCode::TaskCheckpointRefLocked => "task.checkpoint_ref_locked",
+            ErrorCode::TaskCheckpointUnchecked => "task.checkpoint_unchecked",
             ErrorCode::TaskLeasesHeld => "task.leases_held",
             ErrorCode::TaskTransferReused => "task.transfer_reused",
             ErrorCode::TeamJoining => "team.joining",
@@ -1057,6 +1062,7 @@ impl ErrorCode {
             ErrorCode::TaskCheckpointMissing | ErrorCode::TaskTransferReused => &["task_id"],
             ErrorCode::TaskCheckpointUnreachable => &["task_id", "missing"],
             ErrorCode::TaskCheckpointRefLocked => &["task_id", "path"],
+            ErrorCode::TaskCheckpointUnchecked => &["task_id", "reason"],
             ErrorCode::TaskLeasesHeld => &["task_id", "paths"],
             ErrorCode::TeamJoining => &["project_id"],
             ErrorCode::TeamNotLeader | ErrorCode::TeamGrantExpired => &["project_id"],

@@ -98,7 +98,13 @@ export function handOnError(error: unknown): { key: string; args?: Record<string
   if (code === 'protocol.invalid_message' && params?.field === 'claim_revision') return { key: 'board-task-claim-changed' };
   if (code === 'protocol.invalid_message' && (params?.field === 'target' || params?.field === 'target_run_id')) return { key: 'handon-target-gone' };
   if (code === 'task.checkpoint_missing') return { key: 'handon-no-checkpoint' };
+  // A node before task.checkpoint_unchecked said a look that failed or ran out of time with an empty `missing`: never a sentence with a
+  // hole, and not "in time", since it did not say why.
+  if (code === 'task.checkpoint_unreachable' && !params?.missing) return { key: 'handon-unchecked', args: { reason: 'failed' } };
   if (code === 'task.checkpoint_unreachable') return { key: 'handon-unreachable', args: { missing: params?.missing ?? '' } };
+  if (code === 'task.checkpoint_unchecked') {
+    return { key: 'handon-unchecked', args: { reason: params?.reason === 'timeout' ? 'timeout' : 'failed' } };
+  }
   if (code === 'task.checkpoint_ref_locked') return { key: 'handon-ref-locked', args: { path: params?.path ?? '' } };
   if (code === 'task.leases_held') return { key: 'handon-leases-held', args: { paths: params?.paths ?? '' } };
   if (code === 'task.transfer_reused') return { key: 'handon-reused' };

@@ -16,6 +16,9 @@ use agora_core::task_transfer::TaskCheckpoint;
 use std::path::Path;
 use v1::command_ok::Result as Ok_;
 
+/// What a look in a checkout found, or why it could not look ([`crate::git::GitError::TimedOut`]: its Git ran out of time).
+type Look = Result<CheckpointReach, crate::git::GitError>;
+
 pub(super) fn task_transfer(
     ctx: &ControlContext,
     t: &v1::TaskTransfer,
@@ -35,7 +38,7 @@ fn look<'a>(
     ctx: &'a ControlContext,
     project: &'a str,
     task: &'a str,
-) -> impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()> + 'a {
+) -> impl Fn(&Path, &TaskCheckpoint) -> Look + 'a {
     move |checkout, c| {
         crate::git::checkpoint_look(
             checkout,
@@ -46,7 +49,6 @@ fn look<'a>(
             ctx.checkpoint_fetch.as_deref(),
             crate::grants::now_ms(),
         )
-        .map_err(|_| ())
     }
 }
 
@@ -55,7 +57,7 @@ fn task_transfer_with(
     ctx: &ControlContext,
     t: &v1::TaskTransfer,
     live: impl Fn(&AgentId) -> Option<[u8; 16]>,
-    reach: impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+    reach: impl Fn(&Path, &TaskCheckpoint) -> Look,
 ) -> Result<v1::CommandOk, Error> {
     // The hub's shared board takes transfers in a later step, and a node with no board of its own does not offer them (as its uplink's
     // capabilities say); another node's board is that node's.
@@ -138,7 +140,7 @@ pub(super) fn leader_task_transfer_with(
     ctx: &ControlContext,
     t: &crate::mesh_server::LeaderTransfer<'_>,
     live: impl Fn(&AgentId) -> Option<[u8; 16]>,
-    reach: impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+    reach: impl Fn(&Path, &TaskCheckpoint) -> Look,
 ) -> Result<serde_json::Value, Error> {
     let refused = |reason: &str| {
         Error::new(ErrorCode::TeamGrantRefused)
@@ -285,9 +287,22 @@ enum Moved {
     },
 }
 
+/// `task.checkpoint_unchecked` for task `task_id`: a look in a checkout (or its fetch) that could not be made, `timeout` only when its
+/// Git ran out of time.
+fn unchecked(task_id: &str, e: &crate::git::GitError) -> Error {
+    let reason = if *e == crate::git::GitError::TimedOut {
+        "timeout"
+    } else {
+        "failed"
+    };
+    Error::new(ErrorCode::TaskCheckpointUnchecked)
+        .with("task_id", task_id)
+        .with("reason", reason)
+}
+
 /// What the target's look at the checkpoint means for the move: `None` (it holds the checkpoint), the private ref its fetch wrote, or why
 /// the task is not handed on.
-fn reached(task_id: &str, look: Result<CheckpointReach, ()>) -> Result<Option<String>, Error> {
+fn reached(task_id: &str, look: Look) -> Result<Option<String>, Error> {
     match look {
         Ok(CheckpointReach::Reachable) => Ok(None),
         // t-3933: the target's prompt names the private ref the look's fetch wrote.
@@ -301,10 +316,8 @@ fn reached(task_id: &str, look: Result<CheckpointReach, ()>) -> Result<Option<St
         Ok(CheckpointReach::Locked(at)) => Err(Error::new(ErrorCode::TaskCheckpointRefLocked)
             .with("task_id", task_id)
             .with("path", at.display().to_string().as_str())),
-        // The look itself failed (a git error, its deadline): nothing is known to be there.
-        Err(()) => Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
-            .with("task_id", task_id)
-            .with("missing", "")),
+        // The look itself failed or ran out of time (or the fetch did): nothing is known to be there or missing.
+        Err(e) => Err(unchecked(task_id, &e)),
     }
 }
 
@@ -318,7 +331,7 @@ fn move_task(
     mesh: &crate::mesh_server::MeshServer,
     mut bound: BoundTransfer<'_>,
     vouch: impl FnOnce() -> Result<(), Error>,
-    reach: &impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+    reach: &impl Fn(&Path, &TaskCheckpoint) -> Look,
     leader: Option<crate::task_dispatch::LeaderTag>,
     by_user: String,
 ) -> Result<Moved, Error> {
@@ -547,9 +560,7 @@ pub(super) fn task_checkpoint_probe(
                 .find(|v| v.id == *agent && agora_core::same_project(&v.project, &p.project_id))
                 .map(|v| v.worktree)
         },
-        |checkout, commits, branch| {
-            crate::git::checkpoint_reach(checkout, commits, branch).map_err(|_| ())
-        },
+        crate::git::checkpoint_reach,
     )
 }
 
@@ -560,7 +571,7 @@ fn task_checkpoint_probe_with(
     p: &v1::TaskCheckpointProbe,
     running: impl Fn(&AgentId) -> bool,
     checkout: impl Fn(&AgentId) -> Option<PathBuf>,
-    reach: impl Fn(&Path, &[String], &str) -> Result<CheckpointReach, ()>,
+    reach: impl Fn(&Path, &[String], &str) -> Look,
 ) -> Result<v1::CommandOk, Error> {
     if !ctx.has_project(&p.project_id) {
         return Err(invalid("project_id"));
@@ -595,9 +606,9 @@ fn task_checkpoint_probe_with(
             (v1::TaskCheckpointReach::Reachable, String::new())
         }
         Ok(CheckpointReach::Missing(missing)) => (v1::TaskCheckpointReach::NotReachable, missing),
-        Ok(CheckpointReach::Locked(_)) | Err(()) => {
-            (v1::TaskCheckpointReach::NotReachable, String::new())
-        }
+        Ok(CheckpointReach::Locked(_)) => (v1::TaskCheckpointReach::NotReachable, String::new()),
+        // The look could not be made: the refusal says why, the hub names the task (the probe carries none).
+        Err(e) => return Err(unchecked("", &e)),
     };
     Ok(v1::CommandOk {
         result: Some(Ok_::TaskCheckpointCheck(v1::TaskCheckpointCheck {
@@ -985,7 +996,7 @@ mod tests {
             agent_id: agent.into(),
         };
         let looked = std::cell::RefCell::new(Vec::new());
-        let ask = |p: &v1::TaskCheckpointProbe, found: Result<CheckpointReach, ()>| {
+        let ask = |p: &v1::TaskCheckpointProbe, found: Look| {
             let running = |agent: &AgentId| agent.as_str() == "b";
             let checkout = |agent: &AgentId| {
                 (agent.as_str() != "c").then(|| PathBuf::from(format!("/wt/{}", agent.as_str())))
@@ -1037,9 +1048,21 @@ mod tests {
                 true
             )
         );
+        // A look that could not be made is a refusal that says why, never "not reachable" with nothing named missing; only a Git that
+        // ran out of time says "in time". The hub names the task.
+        let refused = |e: crate::git::GitError| {
+            let e = ask(&probe("b"), Err(e)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::TaskCheckpointUnchecked);
+            assert_eq!(e.params.get("task_id"), Some(&"".into()));
+            e.params.get("reason").cloned()
+        };
         assert_eq!(
-            ask(&probe("b"), Err(())).unwrap().1,
-            v1::TaskCheckpointReach::NotReachable
+            refused(crate::git::GitError::TimedOut),
+            Some("timeout".into())
+        );
+        assert_eq!(
+            refused(crate::git::GitError::Io("not read".into())),
+            Some("failed".into())
         );
 
         // T119 (agora-ac F1): one probe per project at a time. A second while the first looks is refused before it looks; once the
@@ -1056,9 +1079,7 @@ mod tests {
                     &probe("b"),
                     |_| true,
                     |_| Some(PathBuf::from("/wt/b")),
-                    |_: &Path, _: &[String], _: &str| -> Result<CheckpointReach, ()> {
-                        panic!("the second probe looked")
-                    },
+                    |_: &Path, _: &[String], _: &str| -> Look { panic!("the second probe looked") },
                 );
                 *inner.borrow_mut() = Some(second.map(|_| ()).unwrap_err().code);
                 Ok(CheckpointReach::Reachable)
@@ -1295,6 +1316,30 @@ mod tests {
             reached("t-1", Ok(CheckpointReach::Fetched("refs/agora/x".into()))).unwrap(),
             Some("refs/agora/x".into())
         );
+    }
+
+    /// A hand-on whose look (or fetch) could not be made says why, with its task, never "does not have  yet": `timeout` only for a Git
+    /// that ran out of time.
+    #[test]
+    fn a_look_that_could_not_be_made_says_why() {
+        use agora_protocol::ParamValue;
+        for (e, reason) in [
+            (crate::git::GitError::TimedOut, "timeout"),
+            (crate::git::GitError::Io("not read".into()), "failed"),
+            (crate::git::GitError::NoRoom { files: true }, "failed"),
+        ] {
+            let e = reached("t-1", Err(e)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::TaskCheckpointUnchecked);
+            assert_eq!(
+                e.params.get("task_id"),
+                Some(&ParamValue::Str("t-1".into()))
+            );
+            assert_eq!(
+                e.params.get("reason"),
+                Some(&ParamValue::Str(reason.into()))
+            );
+            assert_eq!(e.params.get("missing"), None);
+        }
     }
 
     /// t-3205 S5: a retried transfer replays its first result (with no checkpoint: it went with the claim) without looking again.

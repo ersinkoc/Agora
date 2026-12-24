@@ -310,7 +310,7 @@ fn copy_pack_file(
         let mut buf = [0; 64 * 1024];
         loop {
             if Instant::now() >= deadline {
-                return Err(refused("pack publication timed out"));
+                return Err(GitError::TimedOut);
             }
             let n = source.read(&mut buf).map_err(io_error)?;
             if n == 0 {

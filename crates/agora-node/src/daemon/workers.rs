@@ -331,7 +331,10 @@ impl StatusRefresh {
                 self.known.get(path).cloned()
             }
             Err(
-                git::GitError::Command { .. } | git::GitError::Io(_) | git::GitError::NoRoom { .. },
+                git::GitError::Command { .. }
+                | git::GitError::Io(_)
+                | git::GitError::TimedOut
+                | git::GitError::NoRoom { .. },
             ) => {
                 // A plain directory is rejected before Git runs. Only probe after a command or I/O error.
                 self.check_launcher();

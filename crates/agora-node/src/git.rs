@@ -44,6 +44,9 @@ pub enum GitError {
         stderr: String,
     },
     Io(String),
+    /// A bounded Git run passed its deadline and its whole process tree was stopped (a checkpoint's look or fetch says so to the person,
+    /// `task.checkpoint_unchecked` `timeout`; nothing is known about what was asked).
+    TimedOut,
     /// t-13471: Git is there but could not be started, or its folder not be looked at, because this machine is short of something for
     /// now: open files (`files`), or processes or memory. What was asked is not known, so it is never taken for "no repository".
     NoRoom {
@@ -95,6 +98,7 @@ impl GitError {
             Self::LinksMoved(_)
             | Self::Command { .. }
             | Self::Io(_)
+            | Self::TimedOut
             | Self::PrivateRef(_)
             | Self::PrivateRefLocked(_) => {
                 Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
@@ -1692,7 +1696,8 @@ const CHECKPOINT_REMOTES: usize = 8;
 /// Whether `checkout` holds each commit a checkpoint names (as a commit object) and its branch (`refs/heads/<branch>`, or a remote's
 /// `refs/remotes/<remote>/<branch>`). Read only, from what the checkout already has: no fetch, and `GIT_NO_LAZY_FETCH` keeps a partial
 /// clone from fetching a missing object. The names were checked by `agora_core::task_transfer` (full object names, a git branch name)
-/// and go after `--end-of-options`; the whole look is bounded by one 3 s deadline, as [`task_position`].
+/// and go after `--end-of-options`; the whole look is bounded by one deadline ([`agora_platform::GIT_LOOK_DEADLINE`]: 3 s, 4 s on
+/// Windows, where each of its Git starts costs far more).
 // Called by the node board's transfer (t-3205 S5); until then only its test uses it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn checkpoint_reach(
@@ -1700,34 +1705,26 @@ pub(crate) fn checkpoint_reach(
     commits: &[String],
     branch: &str,
 ) -> Result<CheckpointReach, GitError> {
-    checkpoint_reach_at(checkout, commits, branch, None)
+    checkpoint_reach_at(
+        checkout,
+        commits,
+        branch,
+        None,
+        agora_platform::GIT_LOOK_DEADLINE,
+    )
 }
 
 /// [`checkpoint_reach`], where the branch also counts as held at `fetched`: the private ref the node's own fetch just wrote from the
-/// remote's branch ([`checkpoint_fetch`]), named only when that fetch succeeded, so an older one never counts.
+/// remote's branch ([`checkpoint_fetch`]), named only when that fetch succeeded, so an older one never counts; within `wait`.
 fn checkpoint_reach_at(
     checkout: &Path,
     commits: &[String],
     branch: &str,
     fetched: Option<&str>,
+    wait: std::time::Duration,
 ) -> Result<CheckpointReach, GitError> {
-    use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let held = |reference: &str| match task_ref(
-        checkout,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            reference,
-        ],
-        deadline,
-    ) {
-        Ok(_) => Ok(true),
-        Err(GitError::Command { .. }) => Ok(false),
-        Err(e) => Err(e),
-    };
+    use std::time::Instant;
+    let deadline = Instant::now() + wait;
     // Checked again here, before any git call: a name the writer would have refused is missing, never passed to git.
     use agora_core::task_transfer::{branch_ok, object_name_ok};
     if let Some(bad) = commits.iter().find(|c| !object_name_ok(c)) {
@@ -1737,32 +1734,101 @@ fn checkpoint_reach_at(
         return Ok(CheckpointReach::Missing(branch.to_owned()));
     }
     with_links(checkout, || {
-        for commit in commits {
-            if !held(&format!("{commit}^{{commit}}"))? {
-                return Ok(CheckpointReach::Missing(commit.clone()));
+        // One Git start answers every commit, the branch and the fetched ref (t-14213: one start per name took seconds on a loaded
+        // Windows machine); the answers are taken in the order the names were asked one by one before.
+        let mut names: Vec<String> = commits.iter().map(|c| format!("{c}^{{commit}}")).collect();
+        if !branch.is_empty() {
+            names.push(format!("refs/heads/{branch}^{{commit}}"));
+            if let Some(fetched) = fetched {
+                names.push(format!("{fetched}^{{commit}}"));
             }
         }
-        if branch.is_empty() || held(&format!("refs/heads/{branch}^{{commit}}"))? {
+        let held = held_commits(checkout, &names, deadline)?;
+        if let Some(i) = held.iter().take(commits.len()).position(|h| !h) {
+            return Ok(CheckpointReach::Missing(commits[i].clone()));
+        }
+        if branch.is_empty() || held[commits.len()] {
             return Ok(CheckpointReach::Reachable);
         }
         if let Some(fetched) = fetched {
-            if held(&format!("{fetched}^{{commit}}"))? {
+            if held[commits.len() + 1] {
                 return Ok(CheckpointReach::Fetched(fetched.to_owned()));
             }
         }
         let remotes = task_ref(checkout, &["remote"], deadline)?;
-        for remote in remotes
+        let names: Vec<String> = remotes
             .lines()
             .map(str::trim)
             .filter(|r| branch_ok(r) && !r.contains('/'))
             .take(CHECKPOINT_REMOTES)
-        {
-            if held(&format!("refs/remotes/{remote}/{branch}^{{commit}}"))? {
-                return Ok(CheckpointReach::Reachable);
-            }
+            .map(|remote| format!("refs/remotes/{remote}/{branch}^{{commit}}"))
+            .collect();
+        if held_commits(checkout, &names, deadline)?.contains(&true) {
+            return Ok(CheckpointReach::Reachable);
         }
         Ok(CheckpointReach::Missing(branch.to_owned()))
     })
+}
+
+/// The most bytes of names one `git cat-file --batch-check` is given: it and its answer (a name and ` missing` at most, per line) stay
+/// within any pipe's buffer (4 KiB on Windows), so writing the names before Git reads, and reading the answer only once it has
+/// exited, never waits on the other side. A name is at most about 430 bytes (a remote and a branch of 200 each).
+const BATCH_INPUT_MAX: usize = 2048;
+
+/// Whether each of `names` (revisions that peel to a commit, `<name>^{commit}`, checked before: no space, `:` or line break) is a commit
+/// the checkout at `dir` holds, in order, read only and from what it already has (`GIT_NO_LAZY_FETCH`: a partial clone's missing object
+/// stays missing): one `git cat-file --batch-check` per [`BATCH_INPUT_MAX`] bytes of names, within `deadline`; where the batch fails, one
+/// `git rev-parse --verify` per name of it.
+fn held_commits(
+    dir: &Path,
+    names: &[String],
+    deadline: std::time::Instant,
+) -> Result<Vec<bool>, GitError> {
+    let mut held = Vec::with_capacity(names.len());
+    let mut rest = names;
+    while !rest.is_empty() {
+        let mut take = 0;
+        let mut input = String::new();
+        while let Some(name) = rest.get(take) {
+            if take > 0 && input.len() + name.len() + 1 > BATCH_INPUT_MAX {
+                break;
+            }
+            input.push_str(name);
+            input.push('\n');
+            take += 1;
+        }
+        let mut command = refs_only(dir);
+        command.command.env("GIT_NO_LAZY_FETCH", "1");
+        let args = ["cat-file", "--batch-check=%(objecttype)"];
+        let keep = (2 * BATCH_INPUT_MAX) as u64;
+        let (status, bytes) = bounded_io(
+            command,
+            &args,
+            deadline,
+            Some(input.as_bytes()),
+            std::process::Stdio::piped(),
+            keep,
+        )?;
+        let answer = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = answer.lines().collect();
+        if status.success() && lines.len() == take {
+            // `commit` for a commit it holds; `<name> missing` for any other (absent, or not a commit).
+            held.extend(lines.iter().map(|line| *line == "commit"));
+        } else {
+            // A batch that failed (a config git cannot read, a Git that ended early) answers nothing: these names are asked one by
+            // one, as before this was one start, so each answer stays what it was (a name that does not resolve is missing).
+            for name in &rest[..take] {
+                let one = ["rev-parse", "--verify", "--quiet", "--end-of-options", name];
+                held.push(match task_ref(dir, &one, deadline) {
+                    Ok(_) => true,
+                    Err(GitError::Command { .. }) => false,
+                    Err(e) => return Err(e),
+                });
+            }
+        }
+        rest = &rest[take..];
+    }
+    Ok(held)
 }
 
 // These two refs-only commands have short output. Wait for exit before
@@ -1805,28 +1871,29 @@ fn bounded_output(
     stdout: std::process::Stdio,
     keep: u64,
 ) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
-    bounded_io(
-        command,
-        args,
-        deadline,
-        std::process::Stdio::null(),
-        stdout,
-        keep,
-    )
+    bounded_io(command, args, deadline, None, stdout, keep)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many Git processes [`bounded_io`] started on this thread (a test counts a look's starts).
+    static GIT_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`bounded_output`], with `input` written to Git's standard input and closed (none: no input at all). `input` must fit in a pipe's
+/// buffer ([`BATCH_INPUT_MAX`]): it is written before Git reads, in this thread.
 fn bounded_io(
     mut command: GitCommand,
     args: &[&str],
     deadline: std::time::Instant,
-    stdin: std::process::Stdio,
+    input: Option<&[u8]>,
     stdout: std::process::Stdio,
     keep: u64,
 ) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
     use std::io::Read;
     use std::time::{Duration, Instant};
     let io = |error: std::io::Error| GitError::Io(error.to_string());
-    let expired = || GitError::Io("task Git lookup timed out".into());
+    let expired = || GitError::TimedOut;
     if Instant::now() >= deadline {
         return Err(expired());
     }
@@ -1834,12 +1901,24 @@ fn bounded_io(
     command
         .args(args)
         .command
-        .stdin(stdin)
+        .stdin(if input.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(stdout)
         .stderr(std::process::Stdio::null());
     // Windows: git's own children (a remote helper, a credential helper, `sh`, `ssh`) are in the tree too; a process group does it on Unix.
     let (mut child, tree) =
         agora_platform::spawn_bounded_child(&mut command.command).map_err(io)?;
+    #[cfg(test)]
+    GIT_STARTS.with(|n| n.set(n.get() + 1));
+    // Within a pipe's buffer, so this never waits for Git; a Git that already ended (a broken pipe) answers below by its status and
+    // output, and dropping the pipe closes its input.
+    if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        let _ = pipe.write_all(input);
+    }
     let status = loop {
         match agora_platform::try_wait_group(&mut child) {
             Ok(Some(status)) => break status,
@@ -7077,6 +7156,77 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         }
     }
 
+    /// t-14213: a look asks Git once for every commit and the branch, not once each (each start took seconds on a loaded Windows
+    /// machine); a branch only a remote has costs two more (`git remote`, then its refs), never one per remote.
+    #[test]
+    fn a_checkpoints_look_starts_git_once_for_all_it_names() {
+        let r = Repo::new(None);
+        let mut commits = Vec::new();
+        for i in 0..agora_core::task_transfer::MAX_COMMITS {
+            fs::write(r.dir.join("a.txt"), format!("{i}\n")).expect("write");
+            r.commit(&format!("c{i}"));
+            commits.push(r.git(&["rev-parse", "HEAD"]).trim().to_owned());
+        }
+        let starts = |commits: &[String], branch: &str| {
+            let before = GIT_STARTS.with(|n| n.get());
+            let minute = std::time::Duration::from_secs(60);
+            let reach = checkpoint_reach_at(&r.dir, commits, branch, None, minute).expect("reach");
+            (reach, GIT_STARTS.with(|n| n.get()) - before)
+        };
+        assert_eq!(starts(&commits, "main"), (CheckpointReach::Reachable, 1));
+        let absent = "0123456789abcdef0123456789abcdef01234567".to_string();
+        let mut with_absent = commits.clone();
+        with_absent[7] = absent.clone();
+        assert_eq!(
+            starts(&with_absent, "main"),
+            (CheckpointReach::Missing(absent), 1)
+        );
+        let head = commits.last().expect("a commit").clone();
+        for remote in ["a", "b", "c", "origin"] {
+            r.git(&["remote", "add", remote, "https://example.invalid/x.git"]);
+        }
+        r.git(&["update-ref", "refs/remotes/origin/pushed", &head]);
+        assert_eq!(starts(&commits, "pushed"), (CheckpointReach::Reachable, 3));
+        assert_eq!(
+            starts(&commits, "gone"),
+            (CheckpointReach::Missing("gone".into()), 3)
+        );
+    }
+
+    /// t-14213: the one Git start of a look never fetches what a partial clone lacks: a commit only its promisor remote has stays
+    /// missing, and the remote's upload program never runs (as F2766 for the diff).
+    #[test]
+    fn a_checkpoints_look_never_fetches_from_a_promisor_remote() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "promisor\n").expect("write");
+        r.commit("promisor");
+        let head = r.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let absent = "0123456789abcdef0123456789abcdef01234567".to_string();
+        let marker = r.dir.join("pwned-t14213");
+        let cfg_path = r.dir.join(".git/config");
+        let mut cfg = fs::read_to_string(&cfg_path).expect("test setup");
+        cfg.push_str(&format!(
+            "\n[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\turl = .\n\tpromisor = true\n\tuploadpack = touch {}\n",
+            // Forward slashes: a backslash in a config value is an escape, and `\U` would make every git here fail (so pass for
+            // the wrong reason) on Windows.
+            marker.display().to_string().replace('\\', "/")
+        ));
+        fs::write(&cfg_path, cfg).expect("test setup");
+        assert_eq!(
+            // Not about the deadline: a minute, as for the fetch's tests (t-10871), so a loaded machine's slow starts do not answer.
+            checkpoint_reach_at(
+                &r.dir,
+                &[head, absent.clone()],
+                "main",
+                None,
+                std::time::Duration::from_secs(60)
+            )
+            .expect("reach"),
+            CheckpointReach::Missing(absent)
+        );
+        assert!(!marker.exists(), "the look must never lazily fetch");
+    }
+
     #[test]
     fn exclude_locally_never_follows_a_link_or_hard_link() {
         let plain = Repo::new(None);
@@ -7160,7 +7310,9 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let mut cfg = fs::read_to_string(&cfg_path).expect("test setup");
         cfg.push_str(&format!(
             "\n[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\turl = .\n\tpromisor = true\n\tuploadpack = touch {}\n",
-            marker.display()
+            // Forward slashes: a backslash in a config value is an escape, and `\U` would make every git here fail (so pass for
+            // the wrong reason) on Windows.
+            marker.display().to_string().replace('\\', "/")
         ));
         fs::write(&cfg_path, cfg).expect("test setup");
 

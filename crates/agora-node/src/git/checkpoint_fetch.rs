@@ -22,11 +22,12 @@
 //! - only `https` and `ssh` connect (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting): no `file`, no `ext::`, no
 //!   remote helper;
 //! - no tags, no submodules, no hooks ([`super::HARDENED`]), no automatic maintenance, no `FETCH_HEAD`, no prompt (no terminal, no
-//!   askpass), and one 3 s deadline that stops the whole process tree (ssh included);
+//!   askpass), and one deadline ([`agora_platform::GIT_FETCH_DEADLINE`]: 3 s, 10 s on Windows, where each Git start costs far more)
+//!   that stops the whole process tree (ssh included); a fetch that ran out of time says so to the person, not what is missing;
 //! - the branch goes only into `refs/agora/checkpoint/<task in hex>/branch` (and a branch-less checkpoint's commits into `.../commit-<n>`),
 //!   so the person's refs never move.
 
-use super::{checkpoint_reach, checkpoint_reach_at, CheckpointReach, GitError, Pin};
+use super::{checkpoint_reach_at, CheckpointReach, GitError, Pin};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -42,8 +43,8 @@ const ALLOWED: &str = "https:ssh";
 /// again and again does not turn into a stream of connections.
 const PER_PROJECT: usize = 6;
 const MINUTE_MS: u64 = 60_000;
-/// The fetch's own deadline, as the look's (ADR-0156 slice 3, P4).
-const DEADLINE: Duration = Duration::from_secs(3);
+/// The fetch's own deadline (ADR-0156 slice 3, P4), longer on Windows ([`agora_platform::GIT_FETCH_DEADLINE`]).
+const DEADLINE: Duration = agora_platform::GIT_FETCH_DEADLINE;
 /// A task ID longer than this gets no private ref, and so no fetch.
 const MAX_TASK_BYTES: usize = 64;
 /// Config keys (as `git config --name-only` prints them, lower case) that make a fetch run a program, ask for or send credentials, or
@@ -58,6 +59,9 @@ pub(crate) struct CheckpointFetch {
     allowed: &'static str,
     /// [`DEADLINE`]; a test that is not about the deadline gives itself more (t-10871: git starting slowly on a loaded machine missed it).
     deadline: Duration,
+    /// The looks' own deadline before and after the fetch ([`agora_platform::GIT_LOOK_DEADLINE`]); a test not about it gives more, as
+    /// for [`Self::deadline`].
+    look: Duration,
     data_dir: Option<PathBuf>,
     started: Mutex<HashMap<String, VecDeque<u64>>>,
 }
@@ -77,15 +81,18 @@ impl CheckpointFetch {
         Self {
             allowed,
             deadline: DEADLINE,
+            look: agora_platform::GIT_LOOK_DEADLINE,
             data_dir: None,
             started: Mutex::new(HashMap::new()),
         }
     }
 
-    /// With another deadline than the node's [`DEADLINE`] (tests that are not about it).
+    /// With another deadline than the node's [`DEADLINE`] and [`agora_platform::GIT_LOOK_DEADLINE`], for the fetch and its looks
+    /// (tests that are not about them).
     #[cfg(test)]
     fn with_deadline(mut self, deadline: Duration) -> Self {
         self.deadline = deadline;
+        self.look = deadline;
         self
     }
 
@@ -112,9 +119,10 @@ impl CheckpointFetch {
     }
 }
 
-/// What `checkout` holds of task `task`'s checkpoint (its `commits` and `branch`), as [`checkpoint_reach`] reads it; when something is
+/// What `checkout` holds of task `task`'s checkpoint (its `commits` and `branch`), as [`super::checkpoint_reach`] reads it; when something is
 /// missing and `fetch` is on (within its bound), after one fetch from the checkout's remote, looked at again. A fetch that fails or is
-/// refused leaves the first answer, except one refused for a lock on the node's private ref ([`CheckpointReach::Locked`]).
+/// refused leaves the first answer, except one refused for a lock on the node's private ref ([`CheckpointReach::Locked`]) and one that
+/// ran out of time ([`GitError::TimedOut`]: the person hears that the copy could not be checked in time, not that it lacks the work).
 pub(crate) fn checkpoint_look(
     checkout: &Path,
     project: &str,
@@ -124,7 +132,8 @@ pub(crate) fn checkpoint_look(
     fetch: Option<&CheckpointFetch>,
     now_ms: u64,
 ) -> Result<CheckpointReach, GitError> {
-    let first = checkpoint_reach(checkout, commits, branch)?;
+    let look = fetch.map_or(agora_platform::GIT_LOOK_DEADLINE, |f| f.look);
+    let first = checkpoint_reach_at(checkout, commits, branch, None, look)?;
     if first == CheckpointReach::Reachable {
         // t-5325: the checkout holds the checkpoint without the private refs an earlier fetch wrote, so they have served.
         drop_private_refs(checkout, task);
@@ -137,12 +146,16 @@ pub(crate) fn checkpoint_look(
         return Ok(first);
     }
     match fetch_checkpoint(checkout, task, commits, branch, fetch) {
-        Ok(fetched) => checkpoint_reach_at(checkout, commits, branch, fetched.as_deref()),
+        Ok(fetched) => checkpoint_reach_at(checkout, commits, branch, fetched.as_deref(), look),
         // t-5325: a lock left on the node's private ref blocks every later fetch of this checkpoint until the person removes it, so
         // the transfer names it (`task.checkpoint_ref_locked`) instead of what is missing.
         Err(GitError::PrivateRefLocked(at)) => {
             crate::log_line!("checkpoint fetch: not fetched, {} is taken", at.display());
             Ok(CheckpointReach::Locked(at))
+        }
+        Err(GitError::TimedOut) => {
+            crate::log_line!("checkpoint fetch: not fetched, it ran out of time");
+            Err(GitError::TimedOut)
         }
         Err(e) => {
             crate::log_line!("checkpoint fetch: not fetched ({})", e.to_protocol());
@@ -1567,13 +1580,24 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         loop {
             let _ = std::fs::remove_file(&pid_file);
             let began = Instant::now();
+            // The fetch ran out of time: said so to the person, not that the copy lacks the work.
             assert_eq!(
-                look(&down, Some(&fetch), &tip, attempt * 2 * MINUTE_MS),
-                CheckpointReach::Missing(tip.clone())
+                checkpoint_look(
+                    &down,
+                    "p",
+                    "t-1",
+                    std::slice::from_ref(&tip),
+                    "feat",
+                    Some(&fetch),
+                    attempt * 2 * MINUTE_MS
+                ),
+                Err(GitError::TimedOut)
             );
             let took = began.elapsed();
             assert!(
-                took < DEADLINE + std::time::Duration::from_secs(3),
+                took < agora_platform::GIT_LOOK_DEADLINE
+                    + DEADLINE
+                    + std::time::Duration::from_secs(3),
                 "the look came back after {took:?}"
             );
             attempt += 1;

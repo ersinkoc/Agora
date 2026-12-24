@@ -5196,6 +5196,10 @@ handon-not-yet = Bu görev listesi henüz devir kabul etmiyor. Hiçbir şey değ
 handon-target-gone = O ajan artık gösterildiği haliyle çalışmıyor. Hiçbir şey değişmedi.
 handon-no-checkpoint = Ara kayıt artık yok (görev değişti). Hiçbir şey değişmedi.
 handon-unreachable = Diğer ajanın kopyasında { $missing } henüz yok. Hiçbir şey değişmedi.
+handon-unchecked = { $reason ->
+    [timeout] Diğer makine kopyasını zamanında denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
+   *[other] Diğer makine kopyasını denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
+}
 handon-ref-locked = Durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının işi almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin. Hiçbir şey değişmedi.
 handon-leases-held = Üzerinde çalışan ajan hâlâ dosya tutuyor ({ $paths }). Hiçbir şey değişmedi.
 handon-reused = O istek başka bir devir için kullanılmıştı. Görevi yeniden açıp tekrar deneyin.

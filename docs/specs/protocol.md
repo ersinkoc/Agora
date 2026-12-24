@@ -4911,8 +4911,10 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
 - **`TaskCheckpointCheck`**, written by a node, never by the holder: `node_id`, `checked_at_ms`, `reach` (`REACHABLE`, `NOT_REACHABLE`,
   `NOT_CHECKED`) and `missing` (the first commit or branch the target's checkout does not hold). The look is read only, from what the
   checkout already holds; a fetch runs only under the target node's own `task.checkpoint_fetch` (`off` by default), with the hardened
-  runner, `protocol.allow=never` except `https` and `ssh`, no submodules, tags or hooks, a 3 s deadline, the branch's configured remote
-  only, and into a private ref namespace, so the person's refs never move. A failed fetch is `NOT_REACHABLE`, with no retry.
+  runner, `protocol.allow=never` except `https` and `ssh`, no submodules, tags or hooks, a deadline of its own (3 s, 10 s on Windows,
+  `agora_platform::GIT_FETCH_DEADLINE`), the branch's configured remote only, and into a private ref namespace, so the person's refs never
+  move. A failed fetch is `NOT_REACHABLE`, with no retry. The look itself has one deadline for all its Git starts (3 s, 4 s on Windows,
+  `GIT_LOOK_DEADLINE`, where a process start costs far more).
 - **`TaskTransfer`** (`CommandRequest` 199), from the owner or (through its node) a leader whose grant holds `move_on_quota`:
   `project_id`, `task_id`, `transfer_id` (16 random bytes; all zero is refused), `claim_revision`, `target` (`TeamAgentIdentity`),
   `target_run_id` (the target's live run) and `local_board_node_id` (the node whose own board holds the task; empty for the shared
@@ -4927,7 +4929,8 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   revision, target and its run) answers the first result with `replayed` and no `checkpoint` (it went with the claim it was
   written at), even after the task moved on; with another request `task.transfer_reused`. A stale claim
   revision is `protocol.invalid_message` `field` `claim_revision`; no checkpoint at it is `task.checkpoint_missing`; an unreachable one
-  `task.checkpoint_unreachable` `missing`; held leases `task.leases_held` `paths`. Nothing is half moved. A writer keeps at most 16
+  `task.checkpoint_unreachable` `missing`; a look (or its fetch) that could not be made `task.checkpoint_unchecked` `reason`
+  (`timeout` when its Git ran out of time, `failed` otherwise); held leases `task.leases_held` `paths`. Nothing is half moved. A writer keeps at most 16
   receipts per task, durable before its answer. On a node's own board (S5) the writer is the target's node: it looks in the
   target's checkout itself, read only, outside the board lock, then checks again under the lock that the card has not changed. The
   check in the answer's `checkpoint` is that look, and nothing moves when the look fails or the card changed. The holder's checkpoint
@@ -4945,7 +4948,9 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   `task.transfer.v1` cannot tell, as a node offers it only while it writes a board of its own. It checks the request under its lock, as above: a replay is answered at once. The
   target's machine must have agreed on `task.transfer.target.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`, or the answer
   is `protocol.capability_missing` naming the first it lacks. Then the hub sends that machine a `TaskCheckpointProbe` (5 s at most; its
-  refusal is the answer, and a look that is not `REACHABLE` is `task.checkpoint_unreachable`). Then it routes a replacing `TaskDispatch`
+  refusal is the answer, with the task named in a `task.checkpoint_unchecked` (the probe carries none), and a look that is not
+  `REACHABLE` is `task.checkpoint_unreachable`; an older node's `NOT_REACHABLE` with no `missing`, a look it could not make, is
+  `task.checkpoint_unchecked` `failed`). A node answers a probe whose look it could not make with that refusal, never a check. Then it routes a replacing `TaskDispatch`
   carrying a reference only the hub mints for this transfer: single-use, bound to the task, the claim revision, the target and its runs
   and the transfer id, and waiting two minutes. The target's claim under that reference checks everything again under the hub's lock.
   It moves the task, writes the `TRANSFERRED` line and the receipt in one store append, and its answer carries the checkpoint, which the
@@ -5061,11 +5066,12 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   `remote.<URL>.*` key and no `url.<base>.insteadOf` rule of the checkout's config applies, even one written after the check, while
   the person's own rewrite rules (system, global and command-line scope) the node applies to the URL first, as git would; no
   remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
-  no tags, submodules, hooks, automatic maintenance, `FETCH_HEAD`, pruning or prompt; within 3 s, after which its whole process tree
-  is stopped. The branch goes only into `refs/agora/checkpoint/<task id in hex>/branch` (a checkpoint with no branch fetches its
+  no tags, submodules, hooks, automatic maintenance, `FETCH_HEAD`, pruning or prompt; within its deadline (3 s, 10 s on Windows), after
+  which its whole process tree is stopped. The branch goes only into `refs/agora/checkpoint/<task id in hex>/branch` (a checkpoint with no branch fetches its
   commits into `…/commit-<n>`), which counts as the branch for that look only, so the person's own refs never move; the private refs
   stay, holding the work for the target. At most 6 fetches a minute per project, failed ones included. A fetch that fails, is refused
-  or is over that bound leaves the look's answer, `task.checkpoint_unreachable`, with no retry. The hub's `TaskCheckpointProbe` stays
+  or is over that bound leaves the look's answer, `task.checkpoint_unreachable`, with no retry; one that ran out of time is
+  `task.checkpoint_unchecked` `timeout`, since what the copy lacks is then not the reason. The hub's `TaskCheckpointProbe` stays
   read only: a hub never makes a node fetch.
 - **The shared board's checkpoint** (S8a, capability `task.checkpoint.shared.v1`, the lead's call like S7b; no new message). The
   hub offers the word from this build, and a node while its mesh reaches the hub (step 2e of S8b); a node lists `task_checkpoint` on a shared project only while its hub agreed on it, and before

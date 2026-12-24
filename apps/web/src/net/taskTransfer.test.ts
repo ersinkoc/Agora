@@ -71,6 +71,15 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('protocol.invalid_message', { field: 'claim_revision' }).key).toBe('board-task-claim-changed');
     expect(e('protocol.invalid_message', { field: 'target_run_id' }).key).toBe('handon-target-gone');
     expect(e('task.checkpoint_unreachable', { missing: 'abc' })).toEqual({ key: 'handon-unreachable', args: { missing: 'abc' } });
+    // A look that could not be made says why, never a sentence with a hole; only a Git that ran out of time says "in time".
+    expect(e('task.checkpoint_unchecked', { task_id: 't-1', reason: 'timeout' })).toEqual({ key: 'handon-unchecked', args: { reason: 'timeout' } });
+    expect(e('task.checkpoint_unchecked', { task_id: 't-1', reason: 'failed' })).toEqual({ key: 'handon-unchecked', args: { reason: 'failed' } });
+    expect(e('task.checkpoint_unchecked', { task_id: 't-1' })).toEqual({ key: 'handon-unchecked', args: { reason: 'failed' } });
+    // An older node's look that could not be made: not reachable, with nothing named missing.
+    expect(e('task.checkpoint_unreachable', { missing: '' })).toEqual({ key: 'handon-unchecked', args: { reason: 'failed' } });
+    expect(e('task.checkpoint_unreachable')).toEqual({ key: 'handon-unchecked', args: { reason: 'failed' } });
+    expect(t('handon-unchecked', { reason: 'timeout' })).toBe('The other machine could not check its copy in time. Nothing was changed. Try again.');
+    expect(t('handon-unchecked', { reason: 'failed' })).toBe('The other machine could not check its copy. Nothing was changed. Try again.');
     expect(e('task.checkpoint_ref_locked', { path: '/w/.git/refs/agora/checkpoint/74/branch.lock' }))
       .toEqual({ key: 'handon-ref-locked', args: { path: '/w/.git/refs/agora/checkpoint/74/branch.lock' } });
     expect(e('task.leases_held', { paths: 'src/a.rs' })).toEqual({ key: 'handon-leases-held', args: { paths: 'src/a.rs' } });
