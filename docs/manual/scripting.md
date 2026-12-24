@@ -141,8 +141,9 @@ agora manual files
 - `agora agent explain KIND --file SCREEN` replays a captured terminal screen and says which rule of the kind's manifest decides its
   state, and why each other rule did not. It needs no node.
 - Run `agora --help` for the command list, and put `--help` after a command's name (for example `agora join --help`) for the
-  usage of that command. A command typed wrongly shows its own usage the same way, with exit code 2. The one exception is `agora agent prompt`,
-  whose last words are the text for the agent: read its line in `agora --help`.
+  usage of that command. An unknown command points to `agora --help` and exits with code 2; invalid arguments to a known command
+  print its usage on stderr and also exit with code 2. `agora agent prompt --help` prints its usage on stdout and exits with code 0.
+  After an agent ID, `--help` and `-h` are prompt text sent to that agent.
 
 ## Example
 

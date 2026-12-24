@@ -42,6 +42,25 @@ fn help_for_the_address_command_and_the_status_alias_is_local() {
     }
 }
 
+#[test]
+fn agent_prompt_help_is_only_a_command_when_it_precedes_the_agent_id() {
+    for lang in ["en", "tr"] {
+        for flag in ["--help", "-h"] {
+            let out = Command::new(AGORA)
+                .env_clear()
+                .env("AGORA_LANG", lang)
+                .args(["agent", "prompt", flag])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(stdout.contains("agora agent prompt "), "{stdout}");
+            assert!(out.stderr.is_empty(), "{out:?}");
+        }
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .arg("-C")

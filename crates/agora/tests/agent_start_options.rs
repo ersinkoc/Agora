@@ -185,6 +185,21 @@ fn an_option_named_on_the_command_line_starts_the_agent_with_it_and_the_prompt_r
 }
 
 #[test]
+fn a_help_word_after_the_agent_id_is_sent_as_prompt_text() {
+    for (name, word) in [("long", "--help"), ("short", "-h")] {
+        let (_node, home, repo) = node(&format!("prompt-help-word-{name}"), "");
+        let (code, said) = cli(
+            &home,
+            &["agent", "start", "opt", "--cwd", repo.to_str().unwrap()],
+        );
+        assert_eq!(code, 0, "{said}");
+        let (code, said) = cli(&home, &["agent", "prompt", "agent-1", word]);
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(written(&repo.join("prompt.log")).trim(), word);
+    }
+}
+
+#[test]
 fn the_machine_s_policy_refuses_an_option_that_skips_permissions_and_nothing_starts() {
     let (_node, home, repo) = node("forbid", "skip_permissions = forbid\n");
     let (code, said) = cli(

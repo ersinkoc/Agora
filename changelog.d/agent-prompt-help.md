@@ -1,0 +1,1 @@
+- `agora agent prompt --help` and `-h` now show that command’s usage and exit successfully; either help-looking word after an agent ID reaches the agent as prompt text.

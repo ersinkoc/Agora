@@ -314,11 +314,14 @@ fn help_switch(word: &str) -> bool {
     matches!(word, "--help" | "-h")
 }
 
-/// `agora COMMAND --help` (or `-h`) asks for that command's usage. Not for text typed to an agent (`agent prompt ID TEXT`).
+/// `agora COMMAND --help` (or `-h`) asks for that command's usage. After an agent ID, these are prompt text.
 fn wants_command_help(args: &[String]) -> bool {
-    args.len() >= 2
-        && args.last().is_some_and(|word| help_switch(word))
-        && !(args[0] == "agent" && args[1] == "prompt")
+    if args.first().map(String::as_str) == Some("agent")
+        && args.get(1).map(String::as_str) == Some("prompt")
+    {
+        return args.len() == 3 && args.get(2).is_some_and(|word| help_switch(word));
+    }
+    args.len() >= 2 && args.last().is_some_and(|word| help_switch(word))
 }
 
 pub(crate) struct Say(Catalog);
@@ -732,7 +735,12 @@ fn parse_uint<T: std::str::FromStr>(s: &str) -> Option<T> {
         .flatten()
 }
 
+#[cfg(test)]
 fn parse(args: &[String]) -> Option<Opts> {
+    parse_with_help_text(args, false)
+}
+
+fn parse_with_help_text(args: &[String], prompt_text: bool) -> Option<Opts> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -850,6 +858,9 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--hours" => o.hours = Some(parse_uint(it.next()?)?),
             "--actions" => o.actions = Some(it.next()?.clone()),
             "--include-skip-permissions" => o.include_skip_permissions = true,
+            s if prompt_text && help_switch(s) && !o.positional.is_empty() => {
+                o.positional.push(a.clone())
+            }
             s if s.starts_with("--") => return None,
             _ => o.positional.push(a.clone()),
         }
@@ -1015,7 +1026,7 @@ pub(crate) fn split(args: &[String]) -> Option<(Vec<&str>, Opts)> {
             },
         ));
     }
-    parse(rest).map(|opts| (words, opts))
+    parse_with_help_text(rest, words == ["agent", "prompt"]).map(|opts| (words, opts))
 }
 
 /// ADR-0188 decision 4 (S3): the words that follow `agora node`, which `agora wing` takes the same.
@@ -3558,10 +3569,13 @@ mod usage_page_tests {
     }
 
     fn flags() -> BTreeSet<String> {
-        quoted(&source("fn parse(args: &[String])", "\n}\n"))
-            .into_iter()
-            .filter(|w| w.starts_with("--"))
-            .collect()
+        quoted(&source(
+            "fn parse_with_help_text(args: &[String], prompt_text: bool)",
+            "\n}\n",
+        ))
+        .into_iter()
+        .filter(|w| w.starts_with("--"))
+        .collect()
     }
 
     fn usage_lines() -> Vec<String> {
@@ -3581,7 +3595,10 @@ mod usage_page_tests {
 
     #[test]
     fn both_locales_list_grant_actions_and_the_options_of_the_right_command() {
-        let parser = source("fn parse(args: &[String])", "\n}\n");
+        let parser = source(
+            "fn parse_with_help_text(args: &[String], prompt_text: bool)",
+            "\n}\n",
+        );
         for catalog in [Catalog::english(), Catalog::turkish()] {
             let say = super::Say(catalog);
             let help = |words: &[&str]| {
@@ -3848,9 +3865,13 @@ mod usage_for_tests {
         assert!(wants_command_help(&args(&["join", "--help"])));
         assert!(wants_command_help(&args(&["hub", "user", "-h"])));
         assert!(!wants_command_help(&args(&["--help"])));
-        assert!(
-            !wants_command_help(&args(&["agent", "prompt", "agent-1", "--help"])),
-            "text typed to an agent is not a request for help"
-        );
+        assert!(wants_command_help(&args(&["agent", "prompt", "--help"])));
+        assert!(wants_command_help(&args(&["agent", "prompt", "-h"])));
+        for word in ["--help", "-h"] {
+            assert!(
+                !wants_command_help(&args(&["agent", "prompt", "agent-1", word])),
+                "text typed to an agent is not a request for help"
+            );
+        }
     }
 }
