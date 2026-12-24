@@ -1109,6 +1109,21 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
         2,
         "the kill and `agora down` are not crashes: {log}"
     );
+    // Each line of the node and of its supervisor says when it was written (UTC); the start's sentence for a person follows one.
+    let timed = |l: &str| {
+        let b = l.as_bytes();
+        b.len() > 21 && b[4] == b'-' && b[10] == b'T' && &b[19..21] == b"Z "
+    };
+    for wanted in [
+        "node starts: release ",
+        "Supervisor: the local service ended after",
+    ] {
+        let lines: Vec<&str> = log.lines().filter(|l| l.contains(wanted)).collect();
+        assert!(
+            !lines.is_empty() && lines.iter().all(|l| timed(l)),
+            "{wanted}: {log}"
+        );
+    }
     let _ = std::fs::remove_dir_all(home);
 }
 

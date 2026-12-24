@@ -546,6 +546,20 @@ pub(crate) fn private_home(dir: &std::path::Path) {
     }
 }
 
+/// A node or hub starts: its log's lines carry their time from here on, and the first says which release starts and when, for what
+/// follows it in the log without a time of its own (the start's sentences for a person, an agent's own error output). Operational log,
+/// not UI text; on a terminal there is neither.
+pub(crate) fn service_log(role: &str) {
+    agora_platform::time_log_lines();
+    if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        agora_node::log_line!(
+            "{role} starts: release {}, process {}",
+            env!("CARGO_PKG_VERSION"),
+            std::process::id()
+        );
+    }
+}
+
 /// Options shared by the subcommands, plus leftover positional arguments.
 #[derive(Default)]
 pub(crate) struct Opts {
@@ -1734,11 +1748,10 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
                 let _ = tx.send(());
                 std::thread::sleep(NODE_STOP_DEADLINE);
                 // Operational log, not UI text. Never a panic (a closed or hung-up stderr): the end below must come.
-                let _ = writeln!(
-                    std::io::stderr(),
+                agora_platform::log_line(format_args!(
                     "node: not stopped {} s after the stop request; ending now",
                     NODE_STOP_DEADLINE.as_secs()
-                );
+                ));
                 agora_platform::end_as_stopped();
             }
         })
@@ -1751,14 +1764,14 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
 pub(crate) fn raise_open_files(who: &str) {
     if let Err(e) = agora_platform::raise_open_files() {
         // Operational log, not UI text. Never a panic (a closed stderr).
-        let _ = writeln!(
-            std::io::stderr(),
+        agora_platform::log_line(format_args!(
             "{who}: the limit on open files stays as it was: {e}"
-        );
+        ));
     }
 }
 
 fn node_run(say: &Say, o: &Opts) -> ExitCode {
+    service_log("node");
     // ADR-0160: the node's terminal starts go through `agora start-step` (this program's own image), never a fork of the node.
     agora_platform::start_terminals_through_step();
     raise_open_files("node");
@@ -1779,10 +1792,9 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // one that ended by itself.
     if let Err(e) = agora_platform::hear_session_end_first() {
         // Operational log, not UI text; the start goes on.
-        let _ = writeln!(
-            std::io::stderr(),
+        agora_platform::log_line(format_args!(
             "node: not told of the session's end first: {e}"
-        );
+        ));
     }
     // A machine enrolled with a hub reports under the id the hub's certificate names. A link folder another command held past every
     // working hold is not read (it may be half saved) and the node does not start with no link or half of one: it ends, and its
@@ -1969,10 +1981,9 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     let why = say.text(key!("cli-node-shutdown-hold"), &[]);
     if let Err(e) = node.watch_os_shutdown(&who, &why) {
         if e.kind() != std::io::ErrorKind::Unsupported {
-            let _ = writeln!(
-                std::io::stderr(),
+            agora_platform::log_line(format_args!(
                 "node: no OS shutdown notice ({e}); a shutdown still stops the node cleanly"
-            );
+            ));
         }
     }
     // Connect to the hub in the background when enrolled. Agents never depend on it: events wait in the buffer.

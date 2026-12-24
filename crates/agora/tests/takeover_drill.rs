@@ -1433,7 +1433,7 @@ fn takeover_drill(name: &str) -> Report {
             let log = std::fs::read_to_string(g.nodes[0].home.join("node.log")).unwrap_or_default();
             let status = log
                 .lines()
-                .filter(|l| !l.starts_with("manifests:"))
+                .filter(|l| !l.contains("manifests:"))
                 .rev()
                 .take(15)
                 .collect::<Vec<_>>()

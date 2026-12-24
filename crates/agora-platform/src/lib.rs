@@ -6252,15 +6252,93 @@ pub fn shutdown_notice_available() -> Option<bool> {
 
 /// Writes one line to this process's log (stderr); a log that takes none is no error. The line is put together first and goes in one
 /// write: stderr is not buffered, so each part of a formatted line was a write of its own, each waited for a slow disk, and the lock
-/// on stderr was held over all of them, with every other thread that had a line to say behind it (t-13529).
+/// on stderr was held over all of them, with every other thread that had a line to say behind it (t-13529). A service's line starts
+/// with its time ([`time_log_lines`]).
 pub fn log_line(line: std::fmt::Arguments<'_>) {
-    write_line(&mut io::stderr(), line);
+    let at = LOG_TIMES
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(std::time::SystemTime::now);
+    write_line(&mut io::stderr(), at, line);
 }
 
-fn write_line(to: &mut impl io::Write, line: std::fmt::Arguments<'_>) {
-    let mut text = line.to_string();
+static LOG_TIMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// From here on each [`log_line`] of this process starts with its moment ([`log_time`]): for a service, whose log is read days later.
+/// Only where the log needs it ([`log_needs_time`]), and never for a command, whose error output is an answer.
+pub fn time_log_lines() {
+    LOG_TIMES.store(log_needs_time(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether what this process writes to its error output is read later without a time: not on a terminal, where a person reads it as it
+/// comes, nor in the systemd journal, which keeps the time of each line itself. The services Agora sets up write to files
+/// (`supervise --log`); a unit of the person's own that runs `agora node run` or `agora hub run` writes to the journal.
+pub fn log_needs_time() -> bool {
+    !io::IsTerminal::is_terminal(&io::stderr()) && !stderr_is_the_journal()
+}
+
+/// Whether this process's error output is the journal's stream: `JOURNAL_STREAM` names the device and inode of the one systemd gave it.
+/// A child whose output was sent elsewhere still has the variable, so the numbers are compared (systemd.exec(5)).
+fn stderr_is_the_journal() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::MetadataExt;
+        let Some(named) = std::env::var_os("JOURNAL_STREAM") else {
+            return false;
+        };
+        io::stderr()
+            .as_fd()
+            .try_clone_to_owned()
+            .and_then(|fd| std::fs::File::from(fd).metadata())
+            .is_ok_and(|m| names_stream(&named.to_string_lossy(), m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Whether `JOURNAL_STREAM`'s value (`device:inode`, decimal) names this stream.
+#[cfg(unix)]
+fn names_stream(value: &str, dev: u64, ino: u64) -> bool {
+    value
+        .split_once(':')
+        .is_some_and(|(d, i)| d.parse() == Ok(dev) && i.parse() == Ok(ino))
+}
+
+fn write_line(
+    to: &mut impl io::Write,
+    at: Option<std::time::SystemTime>,
+    line: std::fmt::Arguments<'_>,
+) {
+    let mut text = at.map_or_else(String::new, |at| log_time(at) + " ");
+    let _ = std::fmt::Write::write_fmt(&mut text, line);
     text.push('\n');
     let _ = to.write_all(text.as_bytes());
+}
+
+/// A log line's moment, `2026-12-24T06:52:03Z`: UTC, so the logs of two machines can be laid side by side. It is the machine's clock,
+/// which can be set back: a line's place in the file is its order, not its time.
+pub fn log_time(at: std::time::SystemTime) -> String {
+    let secs = at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (y, mo, d) = utc_date(secs);
+    let (h, m, s) = (secs % 86_400 / 3600, secs % 3600 / 60, secs % 60);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+/// The UTC year, month and day of a moment in seconds since 1970-01-01 (Howard Hinnant's algorithm).
+pub fn utc_date(secs: u64) -> (i64, i64, i64) {
+    let z = i64::try_from(secs / 86_400).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(mo <= 2), mo, d)
 }
 
 /// Whether [`watch_os_shutdown`] heard an OS shutdown announced and not called off since; `false` where there is no such notice.
@@ -10026,8 +10104,37 @@ mod log_line_tests {
         let mut to = Writes::default();
         super::write_line(
             &mut to,
+            None,
             format_args!("node refused: {} {} {:?}", "n1", 7, ["x", "y"]),
         );
         assert_eq!(to.0, [b"node refused: n1 7 [\"x\", \"y\"]\n".to_vec()]);
+        // With its time it is still one write.
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(951_868_799);
+        super::write_line(&mut to, Some(at), format_args!("node silent: {}", "n1"));
+        assert_eq!(
+            to.0[1..],
+            [b"2000-02-29T23:59:59Z node silent: n1\n".to_vec()]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_stream_the_journal_named_is_the_journal() {
+        assert!(super::names_stream("8:1234", 8, 1234));
+        for other in ["8:1235", "9:1234", "8", "", "8:1234:5", "a:b"] {
+            assert!(!super::names_stream(other, 8, 1234), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_log_time_is_utc_to_the_second() {
+        let at = |s| super::log_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(1_700_000_000), "2023-11-14T22:13:20Z");
+        assert_eq!(at(1_798_761_599), "2026-12-31T23:59:59Z");
+        assert_eq!(at(1_798_761_600), "2027-01-01T00:00:00Z");
+        // A clock before 1970 writes a line all the same.
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(5);
+        assert_eq!(super::log_time(before), "1970-01-01T00:00:00Z");
     }
 }

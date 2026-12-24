@@ -1008,22 +1008,30 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     } else {
         Box::new(std::io::stderr())
     };
+    // In a log file each note starts with its time, as the role's own lines do.
+    let timed = start.log || agora_platform::log_needs_time();
+    let mut note = |line: std::fmt::Arguments<'_>| {
+        let at = if timed {
+            agora_platform::log_time(std::time::SystemTime::now()) + " "
+        } else {
+            String::new()
+        };
+        let _ = writeln!(out, "{at}{line}");
+    };
     if let Some(e) = not_renewed {
         // Operational log, not UI text; the start goes on.
-        let _ = writeln!(
-            out,
+        note(format_args!(
             "supervisor: the second name of the program could not be renewed, the next start tries again: {e}"
-        );
+        ));
     }
     // t-13371: at a log off or shutdown (Windows) the node's supervisor is ended last: it hears nothing itself, and the node it holds in
     // its job would end with it before the node heard of the session's end.
     if role == Role::Node {
         if let Err(e) = agora_platform::end_with_session_last() {
             // Operational log, not UI text; the start goes on.
-            let _ = writeln!(
-                out,
+            note(format_args!(
                 "supervisor: not set to end last at the session's end: {e}"
-            );
+            ));
         }
     }
     let record = record_path(&h, role);
@@ -1048,7 +1056,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
             }
         },
         |e| {
-            let _ = writeln!(out, "{}", text(say, role, &rule, e));
+            note(format_args!("{}", text(say, role, &rule, e)));
             if let Some(r) = Record::of(e, unix_ms()) {
                 append_record(&record, &r);
             }
