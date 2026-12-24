@@ -785,6 +785,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | undefined>();
   // Use the authorized terminal source when there is no structured conversation.
+  const [outputFor, setOutputFor] = useState<string>();
+  const canReadLast = !!source && agent?.closed && agent.terminalEnded && !agent.interrupted;
+  const readingLast = canReadLast && outputFor === agent?.id;
+  const backLabel = t(readingLast ? 'terminal-last-back' : 'phone-back');
   const [chatFor, setChatFor] = useState<string>();
   const switchable = !!agent && agent.terminal !== false && !agent.closed && !!(chatSource || source);
   const asChat = switchable && chatFor === agent?.id;
@@ -839,7 +843,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
     <PhoneShell label={title}
       dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
-        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        <button type="button" className="phone-iconbtn" onClick={readingLast ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="@container min-w-0 flex-1">
           <h1 className="phone-title">{title}</h1>
           {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
@@ -911,7 +915,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node}
           onPreview={onPreview} machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} className="border-t phone-note" />}
         {helperGrants && revokeGrant && !agent.closed && <div className="phone-helpers"><HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && machines.find((m) => m.id === agent.machineId)?.online !== false} /></div>}
-        {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
+        {readingLast && source ? <div className="min-h-0 min-w-0 flex-1">
+          <TerminalHistory key={agent.id} source={source} ended away={stale || awayMachine?.online === false ? agent.machine : undefined} />
+        </div> : agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary onLastOutput={canReadLast ? () => setOutputFor(agent.id) : undefined} agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
           {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />

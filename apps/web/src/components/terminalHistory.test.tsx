@@ -142,3 +142,63 @@ it("an ended agent's note waits until there are lines (t-13964): not while its m
     expect(host.textContent).toContain('Only the lines its machine still kept');
   } finally { act(() => root.unmount()); }
 });
+
+it('keeps the recorded columns, final output and exit, including after a refused refresh', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const stream = session();
+  const paid = vi.fn();
+  let requests = 0;
+  try {
+    act(() => root.render(<TerminalHistory ended source={{ connect(fn, options) {
+      if (++requests > 1) options?.onRefused?.(requests === 2 ? 'agent.not_found' : 'auth.forbidden');
+      else {
+        fn({ type: 'snapshot', history: bytes('earlier\r\n'), bytes: bytes('\x1b[2J\x1b[H12345678X') });
+        fn({ type: 'resize', cols: 8, rows: 4 });
+        fn({ type: 'data', bytes: bytes('\x1b[3;3Hend'), done: paid });
+        fn({ type: 'exit', code: 3 });
+      }
+      return stream;
+    } }} />));
+    await act(async () => { await vi.waitFor(() => expect(stream.close).toHaveBeenCalledOnce()); });
+    expect(host.querySelector('[data-last-screen]')?.textContent).toBe('12345678\nX\n  end');
+    expect(host.textContent).toContain('earlier');
+    expect(host.textContent).toContain('exit code 3');
+    expect(host.textContent).toContain('up to a day');
+    expect(stream.close).toHaveBeenCalledOnce();
+    expect(paid).toHaveBeenCalledOnce();
+    expect(stream.sendInput).not.toHaveBeenCalled();
+    expect(stream.resize).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh terminal history"]')!.click());
+    expect(requests).toBe(2);
+    expect(host.textContent).toContain('end');
+    expect(host.querySelector('[data-last-screen]')).not.toBeNull();
+    const input = host.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'END');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('[data-last-screen]')?.textContent).toBe('  end');
+    expect(host.textContent).not.toContain('earlier');
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh terminal history"]')!.click());
+    expect(host.querySelector('[data-last-screen]')).toBeNull();
+    expect(host.textContent).toContain('no longer available');
+  } finally { act(() => root.unmount()); }
+});
+
+it('labels an alternate screen separately from the retained rows and omits the unknown exit code', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const stream = session();
+  try {
+    act(() => root.render(<TerminalHistory ended source={{ connect(fn) {
+      fn({ type: 'snapshot', history: bytes('earlier\r\n'), bytes: bytes('\x1b[?1049h\x1b[H\x1b[32mTürkçe\x1b[0m') });
+      fn({ type: 'resize', cols: 80, rows: 24 });
+      fn({ type: 'exit', code: -2147483648 });
+      return stream;
+    } }} />));
+    await act(async () => { await vi.waitFor(() => expect(stream.close).toHaveBeenCalledOnce()); });
+    expect(host.textContent).toMatch(/earlier.*Last screen of a full-screen program.*Türkçe/s);
+    expect(host.textContent).not.toContain('2147483648');
+  } finally { act(() => root.unmount()); }
+});

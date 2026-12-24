@@ -460,3 +460,12 @@ the machine running the agent to read the clipboard.
 
 The browser fixture checks the device clipboard without connecting to an agent. The terminal fixture checks routing into its
 selected source without requiring a second physical machine. The separate cross-device clipboard is specified by [ADR-0164](../adr/0164-a-private-clipboard-across-devices.md).
+
+## Reading an ended agent’s last screen
+
+After a reload, open an ended terminal agent in the window, or choose **Last output** in its summary on the phone.
+When the machine still has the output (ADR-0100 amendment C, up to a day), the history view shows the last screen
+after the retained lines. It labels an alternate screen separately. Find, Older and Newer cover both parts.
+The screen is selectable text at the original column width. Scroll sideways to read a wide row. There is no cursor
+or keyboard input, and the window sends no size. If the machine has dropped the output, the text already open
+stays visible until the view closes. A refusal for lack of access clears it. The window does not save it.

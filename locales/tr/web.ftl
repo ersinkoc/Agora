@@ -1670,7 +1670,7 @@ closed-forget = Herkes için kaldır
 closed-ok = Tamamlandı
 closed-failed = Hatayla bitti (çıkış kodu { $code })
 closed-failed-signal = Hatayla bitti
-closed-note = Terminali artık yok. Geride bıraktıkları aşağıda.
+closed-note = Terminali kapandı. Geride bıraktıkları aşağıda.
 closed-note-chat = Sona erdi. Geride bıraktıkları aşağıda.
 closed-note-resume-chat = Sona erdi; bu, geride bıraktığı. Devam Et onu aynı klasörde, konuşmasının ortasından geri getirir.
 # t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
@@ -6646,3 +6646,11 @@ agent-back-tokens = { $count } token
 agent-give-task = Görev ver
 agent-sheet-close = { $name } işlemlerini kapat
 agent-sheet-close-short = Kapat
+
+terminal-last-output = Son çıktı
+terminal-last-back = Geri
+terminal-last-screen = Son ekran
+terminal-last-alternate = Tam ekran çalışan programın son ekranı
+terminal-last-note = Bu ajan sona erdi. Son ekranı makinesinde en fazla bir gün tutulur.
+terminal-last-exit = Bu ajan sona erdi (çıkış kodu { $code }). Son ekranı makinesinde en fazla bir gün tutulur.
+terminal-last-stale = Yenilenemedi. Önceki çıktı gösteriliyor.

@@ -12,7 +12,7 @@ import { StateMark } from './StateBadge';
 import { StatusMark } from './kit';
 import { visible } from '../net/hidden';
 
-// What a closed agent leaves behind: how it ended, how long it ran, what it changed and how many tokens it used. Its terminal is gone, so this is shown
+// What a closed agent leaves behind: how it ended, how long it ran, what it changed and how many tokens it used. This is shown
 // in its place, with the ways to look at the work and to clear it from the list.
 // #902: the node's give-up notice in a chat agent's conversation (`adapter.gave_up`), the last one said, or undefined. The conversation is
 // replaced by this summary once the agent is closed, so the summary says why it ended.
@@ -30,12 +30,13 @@ function useGaveUp(source: ChatSource | undefined): ChatLine | undefined {
   return line;
 }
 
-export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError, onRemoveWorkspace }: {
+export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError, onRemoveWorkspace }: {
   agent: AgentTileModel;
   now: number;
   /** A chat agent's conversation: said once closed when the node gave up restarting it (#902). */
   source?: ChatSource;
   onReview?: () => void;
+  onLastOutput?: () => void;
   onHistory?: () => void;
   onFiles?: () => void;
   onDismiss: () => void;
@@ -104,6 +105,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           <button type="button" className="button" onClick={onDismiss}>{t('closed-dismiss')}</button>
           {onForget && !waitsForMail && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
           {onRemoveWorkspace && <button type="button" className="button" onClick={onRemoveWorkspace}><Icon name="trash" className="size-4" />{t('closed-remove-workspace')}</button>}
+          {onLastOutput && <button type="button" className="button" data-last-output="" onClick={onLastOutput}><Icon name="history" className="size-4" />{t('terminal-last-output')}</button>}
         </div>
         {forgetError && <p role="alert" className="m-0 text-danger">{forgetWords(forgetError)}</p>}
       </div>

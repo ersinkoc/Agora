@@ -150,7 +150,8 @@
     {"id": "agent.name-other-window", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"renameInOtherWindow": "Second window"}], "expect": "[data-agent-row='laptop/agent-1'] [data-agent-name]:text-is('Second window')"},
     {"id": "draft.folder", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"fill": "[data-project-add] input[aria-label=\"Working folder\"]", "text": "/unfinished"}, {"key": "Escape"}, {"click": "[data-project-add-open=foot]"}], "expect": "[data-project-add] input[aria-label=\"Working folder\"][value=\"/unfinished\"]"},
     {"id": "update.status-line", "steps": [{"hash": "#/projects/{project}/tasks"}, {"updateNotice": true}], "expect": "[data-region=status-line] [data-updated-reload]"},
-    {"id": "draft.reload", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"fill": "[data-project-add] input[aria-label=\"Working folder\"]", "text": "/unfinished"}, {"key": "Escape"}, {"updateNotice": true}, {"click": "[data-updated-reload]"}], "expect": "[data-danger] button:text-is('Keep editing')"}
+    {"id": "draft.reload", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"fill": "[data-project-add] input[aria-label=\"Working folder\"]", "text": "/unfinished"}, {"key": "Escape"}, {"updateNotice": true}, {"click": "[data-updated-reload]"}], "expect": "[data-danger] button:text-is('Keep editing')"},
+    {"id": "last-output.desktop", "steps": [{"hash": "#/agent/{ended}", "reloadAfterExit": true}], "expect": "[data-last-screen]:has-text('Done.')"}
   ],
   "tablet": [
     {"id": "project.specialist.draft-undo", "steps": [{"hash": "#/projects/{project}/team"}, {"click": "[data-specialists] button:has-text('New specialist')"}, {"fill": "[data-specialists] textarea", "text": "Check the labels"}, {"hash": "#/projects/{project}/tasks"}, {"click": "main [data-project-view='team']"}], "expect": "[data-specialist-draft] button"},
@@ -259,6 +260,7 @@
     {"id": "gallery.update-left-images", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-updated] [data-updated-left-images-open]", "wait": 60000},
     {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.idle-ring", "steps": [{"hash": "#/gallery"}], "expect": "[data-ring-samples] [data-ring=idle] circle[stroke-dasharray][transform='rotate(0 16 16)']", "wait": 60000},
-    {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"}
+    {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"},
+    {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"}
   ]
 }

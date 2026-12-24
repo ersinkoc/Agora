@@ -1757,13 +1757,13 @@ closed-forget = Remove for everyone
 closed-ok = Finished
 closed-failed = Ended with an error (exit code { $code })
 closed-failed-signal = Ended with an error
-closed-note = Its terminal is gone. This is what it left behind.
+closed-note = Its terminal has closed. This is what it left behind.
 # t-13964: the same for an agent that works through requests, which has no terminal.
 closed-note-chat = It has ended. This is what it left behind.
 closed-note-resume-chat = It has ended; this is what it left. Resume brings it back in the same folder and picks up its conversation.
 # t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
 closed-wakes-on-mail = Its machine keeps it for mail: a message for it starts it again here. Remove it to keep it closed.
-closed-note-resume = Its terminal is gone; this is what it left. Resume brings it back in the same folder and picks up its conversation.
+closed-note-resume = Its terminal has closed. This is what it left. Resume brings it back in the same folder and picks up its conversation.
 closed-machine = Machine
 closed-folder = Folder
 closed-branch = Branch
@@ -7106,3 +7106,11 @@ agent-back-tokens = { $count } tokens
 agent-give-task = Give a task
 agent-sheet-close = Close the actions of { $name }
 agent-sheet-close-short = Close
+
+terminal-last-output = Last output
+terminal-last-back = Back
+terminal-last-screen = Last screen
+terminal-last-alternate = Last screen of a full-screen program
+terminal-last-note = This agent has ended. Its last screen is kept on its machine for up to a day.
+terminal-last-exit = This agent has ended (exit code { $code }). Its last screen is kept on its machine for up to a day.
+terminal-last-stale = Couldn’t refresh. The previous output is still shown.

@@ -31,6 +31,7 @@ try {
     // A scratch terminal kind that accepts a private system prompt. The draft check never starts it.
     'prompt.toml': 'kind = "prompt-agent"\ndisplay_name = "Prompt agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[resume]\nargv = ["sh", "{session_id}"]\n[sessions]\nglob = "{home}/scratch/*.jsonl"\nid = "sessionId"\ncwd = "cwd"\nlaunch_args = true\nappend_system_prompt = true\n',
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
+    'last-output.toml': `kind = "last-output"\ndisplay_name = "Last output"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify([fake, '--script', join(root, 'crates/agora-fake-agent/fixtures/working-blocked-idle.toml')])}\n`,
     'session.toml': `kind = "session-agent"\ndisplay_name = "Session agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp', '--start-bypass'])} }\n`,
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n[[launch.setting]]\nid = "effort"\nlabel = "setting-effort"\nargs = ["--effort", "{value}"]\nvalues = ["low", "high"]\n`,
   } });
@@ -38,7 +39,7 @@ try {
   let { page } = stack;
   page.setDefaultTimeout(8000);
   let projectId;
-  let machineId;
+  let machineId, ended;
   let tabletPeer;
   const step = async (s) => {
     if (s.hash !== undefined) {
@@ -55,10 +56,15 @@ try {
         if (!machineId) throw new Error('The scratch machine is missing');
       }
       let hash = projectId ? s.hash.replace('{project}', encodeURIComponent(projectId)) : s.hash;
+      if (ended) hash = hash.replace('{ended}', encodeURIComponent('laptop/' + ended));
       if (machineId) hash = hash.replace('{machine}', encodeURIComponent(machineId));
       // place.map.3d remembers Office. Start the flat map directly so software WebGL cannot delay this separate check.
       if (s.flatMap) await page.evaluate(() => localStorage.setItem('agora.map.view', 'map'));
       await page.evaluate((h) => { window.location.hash = h; }, hash);
+      if (s.reloadAfterExit) {
+        await page.locator('[data-ended-actions]').waitFor({ state: 'attached' });
+        await page.reload();
+      }
     } else if (s.place) await goPlace(page, s.place);
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
     // A tab or toggle that is already chosen is left alone, so a second click does not close it.
@@ -232,6 +238,8 @@ try {
 
   // t-12780: the fake agent reports a session mode that skips asking, with no such launch option.
   run(['agent', 'start', 'session-agent', '--cwd', proj]);
+  // ADR-0100 C. This script ends on Done. Open it after exit, from two fresh views.
+  ended = run(['agent', 'start', 'last-output', '--cwd', proj]).match(/agent-\d+/)?.[0];
 
   await page.goto(`${origin}/#/`);
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });

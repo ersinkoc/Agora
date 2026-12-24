@@ -68,3 +68,20 @@ it("names this window's lost link, not the machine, when the hub is the one away
   await flush();
   expect(host.querySelector('[role=alert]')?.textContent).not.toBe('Your Agora could not be reached.');
 });
+
+it('opens an ended terminal only on request and returns to the summary with Back', () => {
+  const agent = { ...interrupted(), interrupted: undefined, terminalEnded: true as const };
+  const close = vi.fn();
+  const connect = vi.fn(() => ({ sendInput: vi.fn(), resize: vi.fn(), close }));
+  const back = vi.fn();
+  act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} approvals={[]} machines={[]} source={{ connect }}
+    onResolve={() => true} link="live" onOpen={() => {}} onBack={back} />));
+  expect(connect).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('terminal is gone');
+  act(() => button('Last output')!.click());
+  expect(host.querySelector('[data-terminal-history]')).not.toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click());
+  expect(close).toHaveBeenCalledOnce();
+  expect(button('Last output')).toBeDefined();
+  expect(back).not.toHaveBeenCalled();
+});
