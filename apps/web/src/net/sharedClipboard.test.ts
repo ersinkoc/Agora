@@ -63,7 +63,18 @@ async function setUp({ pinned = true, enrolled = true, haveKey = true, removes =
   // The phone's own view of the same hub, to read what the mac sent.
   const fromPhone = createSharedClipboard({ readKey: async () => phone, pin: async () => await keyFingerprint(mac.publicKeySpki), now: () => NOW, storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, history: createCopyHistory(), name: () => 'Chrome · Android' });
   fromPhone.attach(net.transport('phone') as unknown as Parameters<typeof shared.attach>[0], 'phone', undefined, removes);
-  return { net, history, shared, fromPhone, storage, memory };
+  // The number of timer turns while sealing and sending varies with load. Listen before recording the copy.
+  function recordAndWaitForSend(text: string, context?: Parameters<typeof history.record>[1]) {
+    return new Promise<void>((resolve) => {
+      const unsubscribe = shared.subscribe(() => {
+        if (!shared.state().sent.has(text)) return;
+        unsubscribe();
+        resolve();
+      });
+      history.record(text, context);
+    });
+  }
+  return { net, history, shared, fromPhone, storage, memory, recordAndWaitForSend };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -73,13 +84,11 @@ async function until(check: () => boolean) {
 
 describe('the shared clipboard of the Clipboard tab', () => {
   it('sends an ordinary copy on its own once enrolled, sealed to the other device, and does not list it back here', async () => {
-    const { net, history, shared, fromPhone } = await setUp();
+    const { net, recordAndWaitForSend, shared, fromPhone } = await setUp();
     expect(shared.state().status).toBe('ready');
     expect(shared.state().send).toBe(true);
-    history.record('cargo test -p agora-node', { source: 'claude · amber', machine: 'laptop' });
-    await until(() => net.items.length === 1);
+    await recordAndWaitForSend('cargo test -p agora-node', { source: 'claude · amber', machine: 'laptop' });
     expect(net.items).toHaveLength(1);
-    await until(() => shared.state().sent.has('cargo test -p agora-node'));
     await shared.refresh();
     expect(shared.state().entries).toEqual([]);
     await fromPhone.refresh();
@@ -111,10 +120,9 @@ describe('the shared clipboard of the Clipboard tab', () => {
   });
 
   it('does not send back a copy that came from the other devices, nor the same text twice', async () => {
-    const { net, history, shared } = await setUp();
+    const { net, history, recordAndWaitForSend } = await setUp();
     history.record('from the phone', { shared: true });
-    history.record('make build');
-    await until(() => shared.state().sent.has('make build'));
+    await recordAndWaitForSend('make build');
     history.record('make build');
     await settle(); await settle();
     expect(net.items).toHaveLength(1);
