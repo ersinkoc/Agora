@@ -1341,6 +1341,7 @@ supervise-lost-lock = Gözetici: { $role } kilidi artık bu gözeticiyi gösterm
 supervise-lock-held = Bu Agora klasöründe { $role } ile zaten başka bir süreç (süreç { $pid }) ilgileniyor; bu gözetici kapanıyor.
 supervise-standby-not-listed = Bu makine artık yedek kopya tutmuyor (`agora hub standby disable`), bu yüzden yedek başlatılmıyor. Kalan bir oturum hizmeti varsa `agora service remove` ile kaldırın.
 status-restarting = { $role } çalışmıyor: çöktü ({ $end }) ve gözeticisi (süreç { $pid }) onu birazdan yeniden başlatacak ({ $max } yeniden başlatmadan { $count }.).
+status-waiting-space = { $role } çalışmıyor: diskinde boş yer açılmasını bekliyor. Gözeticisi (süreç { $pid }) her dakika bakar ve yer açılınca onu başlatır.
 status-restarts = son { $window } dakikada { $count } kez yeniden başlatıldı; son çökme: { $end }, { $minutes ->
     [0] bir dakikadan kısa süre önce
    *[other] { $minutes } dk önce
@@ -1358,6 +1359,8 @@ supervise-end-signal = { $signal } sinyali
 supervise-refused = Gözetici: { $role } başladıktan { $seconds } sn sonra kapandı ({ $end }); bu bir çökme sayılamayacak kadar erken, bu yüzden yeniden başlatılmıyor. Nedeni yukarıda.
 supervise-restarting = Gözetici: { $role } { $seconds } sn çalıştıktan sonra kapandı ({ $end }); { $wait } sn sonra yeniden başlatılıyor ({ $minutes } dakikada { $max } yeniden başlatmadan { $count }.).
 supervise-gave-up = Gözetici: { $role } { $minutes } dakikada { $max } yeniden başlatmadan sonra yine kapandı ({ $end }); vazgeçiliyor. `agora` onu yeniden başlatır.
+supervise-no-space = Gözetici: { $role }, diski doluyken çalışamıyor. Yer açılana kadar yeniden başlatılmıyor; buna her dakika bakılıyor.
+supervise-space-again = Gözetici: diskte yeniden yer var; { $role } şimdi başlatılıyor.
 supervise-update-restart = Supervisor: { $role }, { $version } sürümünü yerine koydu ve onu başlatmak için kapandı; şimdi yeniden başlatılıyor.
 supervise-updated = Supervisor: { $version } sürümündeki { $role } başladı; güncelleme tamam.
 supervise-put-back = Supervisor: { $version } sürümündeki { $role } zamanında başlamadı; önceki program geri kondu ve yeniden başlıyor. Bu sürüm burada bir daha uygulanmaz.

@@ -1065,6 +1065,15 @@ impl Role {
         home.join("logs").join(format!("{}.log", self.name()))
     }
 
+    /// The folder this role keeps its data in, as [`command`] starts it.
+    pub(crate) fn folder(self, home: &Path, m: &Machine) -> PathBuf {
+        match self {
+            Role::Hub => m.hub_dir.clone(),
+            Role::Node => home.join("data"),
+            Role::Standby => home.to_path_buf(),
+        }
+    }
+
     /// The sentence naming this role in messages.
     pub(crate) fn label(self, say: &Say) -> String {
         say.text(
@@ -1587,6 +1596,13 @@ pub(crate) fn ensure(
     let ready =
         || role_answers(home, m, role) || (role == Role::Standby && holder(home, role).is_some());
     while !ready() {
+        // One found here that waits for free space (a service's) goes on by itself: said at once.
+        if !started_here {
+            if let Some(l) = holder(home, role).filter(|l| waits_for_space(home, m, role, l)) {
+                waiting_space_line(say, role, l.pid);
+                return Err(ExitCode::from(1));
+            }
+        }
         // A process that ended will not answer: say so now instead of at the end of the wait.
         let ended = read_lock(&lock).is_some_and(|l| !l.alive());
         // One found here that was just ending (its supervisor killed a moment ago) is no failed start: it is started now.
@@ -2224,6 +2240,22 @@ fn audit_status_matches_run(
         .any(|(pid, start)| counts.pid == u64::from(pid) && counts.process_start == start)
 }
 
+/// Whether the role's supervisor `l` waits for free space: it runs no child and the role's folder takes nothing. Its own record cannot
+/// say so, as nothing can be written then.
+fn waits_for_space(home: &Path, m: &Machine, role: Role, l: &LockInfo) -> bool {
+    supervised_child(l.pid).is_none() && crate::storagecheck::is_full(&role.folder(home, m))
+}
+
+fn waiting_space_line(say: &Say, role: Role, pid: u32) {
+    say.err(
+        key!("status-waiting-space"),
+        &[
+            ("role", role.label(say).into()),
+            ("pid", i64::from(pid).into()),
+        ],
+    );
+}
+
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
@@ -2279,6 +2311,13 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         // Only a version reported by the running program can establish a mismatch with the installed build (t-8835).
         let mut running_version: Option<String> = None;
         match (held.clone(), answers) {
+            // First, as a crash recorded before the disk was full is not what it waits for now.
+            (Some(l), false) if waits_for_space(&h, &m, role, &l) => {
+                say.out(
+                    key!("status-waiting-space"),
+                    &[("role", label), ("pid", i64::from(l.pid).into())],
+                );
+            }
             // Its supervisor runs, the role does not: it crashed and starts again shortly.
             (Some(_), _) if waiting.is_some() => {
                 if let Some((pid, r)) = &waiting {

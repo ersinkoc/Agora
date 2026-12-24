@@ -32,6 +32,13 @@ impl Problem {
         }
     }
 
+    fn exit_code(self) -> u8 {
+        match self {
+            Self::Full => EXIT_NO_SPACE,
+            Self::ReadOnly | Self::Denied => 1,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Full => key!("cli-storage-full"),
@@ -40,6 +47,10 @@ impl Problem {
         }
     }
 }
+
+/// How `agora node run` and `agora hub run` end when their folder has no room left (`EX_CANTCREAT`): their supervisor waits for room and
+/// starts them again, where any other end soon after a start is final. An older supervisor takes it for such an end, as before.
+pub(crate) const EXIT_NO_SPACE: u8 = 73;
 
 /// How much [`probe`] writes: a start needs more than one block (logs, locks, a database's log), so a disk with a few kB left is full too.
 const PROBE: usize = 1 << 20;
@@ -104,20 +115,23 @@ fn say_problem(say: &dyn crate::remotecmd::Report, dir: &Path, problem: Problem)
     say.err(problem.id(), &[("dir", dir.display().to_string().into())]);
 }
 
+/// Whether `e` says that there is no room left: no space, no inodes or a quota that is used up.
+pub(crate) fn no_room(e: &std::io::Error) -> bool {
+    Problem::from_io(e) == Some(Problem::Full)
+}
+
 /// Whether nothing more fits into `dir`: no room, no inodes or a quota that is used up, on any file system. A folder this user may not
 /// write in is not that.
 pub(crate) fn is_full(dir: &Path) -> bool {
     probe(dir) == Some(Problem::Full)
 }
 
-/// After a start failed: says which folder cannot be written and what to do, when it is the cause. `false` leaves the caller to say
-/// what it did before.
-pub(crate) fn say_if_unwritable(say: &Say, dir: &Path) -> bool {
-    let Some(problem) = probe(dir) else {
-        return false;
-    };
+/// After a start failed: says which folder cannot be written and what to do, when it is the cause, and gives the exit code
+/// ([`EXIT_NO_SPACE`] for a full disk). `None` leaves the caller to say what it did before.
+pub(crate) fn say_if_unwritable(say: &Say, dir: &Path) -> Option<u8> {
+    let problem = probe(dir)?;
     say_problem(say, dir, problem);
-    true
+    Some(problem.exit_code())
 }
 
 #[cfg(test)]

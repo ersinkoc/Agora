@@ -1927,10 +1927,11 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         }
         Err(e) => {
             // A write that failed because the data folder is full, read-only or closed says which folder and what to do.
-            if !storagecheck::say_if_unwritable(say, &cfg.data_dir) {
+            let code = storagecheck::say_if_unwritable(say, &cfg.data_dir);
+            if code.is_none() {
                 err_line(&e.to_string());
             }
-            return ExitCode::from(1);
+            return ExitCode::from(code.unwrap_or(1));
         }
     };
     // ADR-0088: a preview never reaches this machine's hub, the hub this node dials, or the panel, wherever their folders are.
@@ -1953,8 +1954,14 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0019 Amendment A: up on this machine (its control socket bound, its ledger read): what a supervisor waits for after an
     // update, whether or not a hub is reached.
     let run_dir = h.join("run");
-    let _ =
-        agora_node::updates::write_started(&run_dir, env!("CARGO_PKG_VERSION"), std::process::id());
+    let started_dir = run_dir.clone();
+    supervise::say_started(move || {
+        agora_node::updates::write_started(
+            &started_dir,
+            env!("CARGO_PKG_VERSION"),
+            std::process::id(),
+        )
+    });
     // ...and how the update the previous node handed over went (done, or put back by the supervisor).
     node.updates.report_previous();
     // Under a supervisor that restarts into an update (it names the program it runs), the node can put a release in place and hand

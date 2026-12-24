@@ -850,11 +850,13 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                         started.elapsed(),
                     )
                 }));
-                let _ = crate::hubrestart::write_started(
-                    &run_dir,
-                    env!("CARGO_PKG_VERSION"),
-                    std::process::id(),
-                );
+                crate::supervise::say_started(move || {
+                    crate::hubrestart::write_started(
+                        &run_dir,
+                        env!("CARGO_PKG_VERSION"),
+                        std::process::id(),
+                    )
+                });
             }
             watch_remote_names(&dir, &leaf);
             keep_certificates_fresh(&state, &leaf);
@@ -993,10 +995,11 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         Ok(false) => ExitCode::SUCCESS,
         Err(e) => {
             // A write that failed because this folder is full, read-only or closed says which folder and what to do.
-            if !crate::storagecheck::say_if_unwritable(say, &dir) {
+            let code = crate::storagecheck::say_if_unwritable(say, &dir);
+            if code.is_none() {
                 say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
             }
-            ExitCode::from(1)
+            ExitCode::from(code.unwrap_or(1))
         }
     }
 }

@@ -6,6 +6,10 @@
 //! decision is a line in the role's log and in the owner-only `run/<role>.restarts`, which `agora status` reads. Under a service
 //! (`--log`) every end the supervisor decides itself exits 0, so the service manager restarts only a crash of the supervisor itself.
 //!
+//! One end soon after the start is no refusal: the role's folder has no room left (`storagecheck::EXIT_NO_SPACE`). It passes without
+//! anyone touching Agora, so the supervisor looks again each minute, without an end, and starts the role once there is room. Only a
+//! front door that waits for a first start gets that end at once, to say it to the person who typed `agora`.
+//!
 //! The supervisor holds the role's lock (`run/<role>.lock`), so two never run on one Agora folder: the front door takes the lock,
 //! starts the supervisor and writes the supervisor's process id in it; a supervisor started any other way takes the lock itself.
 //! `agora down` stops the supervisor and the child goes with it (Windows: the job ends it; Unix: the stop request is passed on, and a
@@ -31,6 +35,63 @@ use crate::{home, Say};
 /// machine's start, one small write can take that long, and a supervisor that gave up left the machine without Agora.
 const HANDOFF: Duration = Duration::from_secs(60);
 
+/// How often a supervisor that waits for free space looks whether there is room: a full disk is emptied by a person or a cleaner, and
+/// each look writes and removes a scratch file of 1 MB.
+const SPACE_LOOK: Duration = Duration::from_secs(60);
+
+/// When the role ends because its folder has no room left.
+pub(crate) struct Space<'a> {
+    /// Whether a first start waits too: under a service. Else only a role that ran under this supervisor before.
+    pub from_start: bool,
+    /// Whether the role's folder still takes nothing.
+    pub full: &'a dyn Fn() -> bool,
+    pub look: Duration,
+}
+
+/// Sleeps `wait` or until a stop is asked.
+fn wait_or_stop(wait: Duration, stop: &dyn Fn() -> bool) {
+    let end = Instant::now() + wait;
+    while Instant::now() < end && !stop() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `f`, and under a service again each `look` while it fails because the disk is full: what a supervisor writes before it starts its
+/// role (its folders, its lock, its log). Said once. A stop asked meanwhile gives the error back.
+fn once_there_is_room<T>(
+    service: bool,
+    look: Duration,
+    stop: &dyn Fn() -> bool,
+    mut say: impl FnMut(),
+    mut f: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut said = false;
+    loop {
+        match f() {
+            Err(e) if service && crate::storagecheck::no_room(&e) && !stop() => {
+                if !std::mem::replace(&mut said, true) {
+                    say();
+                }
+                wait_or_stop(look, stop);
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Writes that this role is up, what its supervisor waits for after an update. On a full disk it is tried again each second beside the
+/// role, which runs meanwhile.
+pub(crate) fn say_started(write: impl Fn() -> std::io::Result<()> + Send + 'static) {
+    if write().is_err_and(|e| crate::storagecheck::no_room(&e)) {
+        // Without the thread the note is missing, as it was before.
+        let _ = std::thread::Builder::new()
+            .name("agora-started".into())
+            .spawn(move || {
+                once_there_is_room(true, Duration::from_secs(1), &|| false, || {}, write)
+            });
+    }
+}
+
 /// The lines kept in `run/<role>.restarts`.
 const RECORD_LINES: usize = 20;
 
@@ -48,6 +109,11 @@ impl End {
             code: status.code().unwrap_or(-1),
             signal: agora_platform::exit_signal(status).unwrap_or(0),
         }
+    }
+
+    /// Whether the role ended because its folder has no room left.
+    fn no_space(&self) -> bool {
+        self.signal == 0 && self.code == i32::from(crate::storagecheck::EXIT_NO_SPACE)
     }
 
     /// The child's end as the supervisor's own exit code: never 0 (a signal or an out-of-range code becomes 1).
@@ -78,6 +144,10 @@ pub(crate) enum Event {
         wait_ms: u64,
         count: usize,
     },
+    /// The child ended because its folder has no room left; it starts again once there is some.
+    NoSpace,
+    /// There is room again: the child starts now.
+    SpaceAgain,
     /// The child crashed once more after the allowed restarts.
     GaveUp { end: End },
     /// Before a start: the role already answers here (started by hand), so starting another would fight over its socket or port.
@@ -462,11 +532,27 @@ pub(crate) fn run(
     mut note: impl FnMut(&Event),
     updater: &mut dyn Updater,
     update_wait: Duration,
+    space: &Space<'_>,
     stop: &dyn Fn() -> bool,
 ) -> std::io::Result<i32> {
     let clock = Instant::now();
     let ms = |at: Instant| u64::try_from(at.duration_since(clock).as_millis()).unwrap_or(u64::MAX);
     let mut restarts = Restarts::default();
+    let mut waits_for_space = space.from_start;
+    // Waits until the role's folder takes something again, or a stop is asked.
+    let wait_for_room = |note: &mut dyn FnMut(&Event)| {
+        note(&Event::NoSpace);
+        loop {
+            wait_or_stop(space.look, stop);
+            if stop() {
+                return;
+            }
+            if !(space.full)() {
+                note(&Event::SpaceAgain);
+                return;
+            }
+        }
+    };
     // ADR-0019 Amendment A: the release the child just started for, when it was handed over (or left unchecked by a stopped
     // supervisor, t-601).
     let mut updating: Option<String> = updater.unchecked();
@@ -501,16 +587,47 @@ pub(crate) fn run(
         // ADR-0019 Amendment A decision 6: the node of a new release has `update_wait` to say it is up on this machine (whether it
         // reaches its hub is not asked); else it is ended and the previous program is put back and started at once.
         if let Some(version) = updating.take() {
-            let until = Instant::now() + update_wait;
+            let mut until = Instant::now() + update_wait;
+            let mut ended = None;
             let up = loop {
                 if updater.started(b.child.id()) {
                     break true;
                 }
-                if stop() || b.child.try_wait()?.is_some() || Instant::now() >= until {
+                if stop() {
                     break false;
+                }
+                ended = b.child.try_wait()?;
+                if ended.is_some() {
+                    break false;
+                }
+                if Instant::now() >= until {
+                    // On a full disk it cannot say so: no verdict on the release either.
+                    if !(space.full)() {
+                        break false;
+                    }
+                    until = Instant::now() + update_wait;
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };
+            // An update is what fills a nearly full disk, so an end for want of room says nothing about the release. The previous
+            // program would find no room either, and one of before this wait would then stay stopped: the same release is started and
+            // checked anew once there is room.
+            if let Some(end) = ended.as_ref().map(End::of).filter(End::no_space) {
+                if !stop() {
+                    agora_platform::forward_stop_to(None);
+                    if !waits_for_space {
+                        updater.keep_unchecked();
+                        note(&Event::Refused {
+                            end,
+                            up_ms: ms(Instant::now()).saturating_sub(began),
+                        });
+                        return Ok(end.failure());
+                    }
+                    wait_for_room(&mut note);
+                    updating = Some(version);
+                    continue;
+                }
+            }
             if up {
                 updater.done();
                 note(&Event::Updated { version });
@@ -543,6 +660,7 @@ pub(crate) fn run(
                 version: version.clone(),
             });
             updating = Some(version);
+            waits_for_space = true;
             continue;
         }
         // ADR-0019 Amendment C, C3 (Q4): ended by the hub's supervisor because its release went back with the hub: the program now on
@@ -562,6 +680,12 @@ pub(crate) fn run(
         }
         let now = ms(Instant::now());
         let up_ms = now.saturating_sub(began);
+        waits_for_space |= up_ms >= rule.refusal_ms;
+        // Neither a crash nor a refusal, and not counted: it ends without anyone doing something about Agora.
+        if waits_for_space && end.no_space() {
+            wait_for_room(&mut note);
+            continue;
+        }
         let ending = if status.success() {
             Ending::Clean
         } else {
@@ -587,10 +711,7 @@ pub(crate) fn run(
                     wait_ms,
                     count,
                 });
-                let end = Instant::now() + Duration::from_millis(wait_ms);
-                while Instant::now() < end && !stop() {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+                wait_or_stop(Duration::from_millis(wait_ms), stop);
             }
         }
     }
@@ -781,6 +902,8 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
                 ("minutes", minutes.into()),
             ],
         ),
+        Event::NoSpace => say.text(key!("supervise-no-space"), &[("role", r)]),
+        Event::SpaceAgain => say.text(key!("supervise-space-again"), &[("role", r)]),
         Event::GaveUp { end } => say.text(
             key!("supervise-gave-up"),
             &[
@@ -888,13 +1011,26 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     // Started by a service manager rather than the front door, the folders may not exist yet. t-5219 F2560: Agora's folder is made (or
     // closed) as the person's only before anything is put in it.
     crate::private_home(&h);
+    let no_space = || {
+        say.err(
+            key!("supervise-no-space"),
+            &[("role", role.label(say).into())],
+        );
+    };
+    // Before the stop requests are caught (below), one simply ends this process.
     for d in ["run", "logs"] {
-        if let Err(e) = std::fs::create_dir_all(h.join(d)) {
+        let made = once_there_is_room(start.log, SPACE_LOOK, &|| false, no_space, || {
+            std::fs::create_dir_all(h.join(d))
+        });
+        if let Err(e) = made {
             return frontdoor::start_failed(say, &h, &e);
         }
     }
     let lock = role.lock(&h);
-    match take_lock(&lock, handoff) {
+    let taken = once_there_is_room(start.log, SPACE_LOOK, &|| false, no_space, || {
+        take_lock(&lock, handoff)
+    });
+    match taken {
         Ok(true) => {}
         Ok(false) => {
             match frontdoor::read_lock(&lock).filter(LockInfo::alive) {
@@ -982,8 +1118,16 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
             return planned(1);
         }
         frontdoor::rotate(&log);
-        let file = match agora_platform::open_append_private(&log) {
+        let opened = once_there_is_room(
+            true,
+            SPACE_LOOK,
+            &agora_platform::stop_requested,
+            no_space,
+            || agora_platform::open_append_private(&log),
+        );
+        let file = match opened {
             Ok(f) => f,
+            Err(_) if agora_platform::stop_requested() => return planned(0),
             Err(e)
                 if matches!(
                     e.kind(),
@@ -1039,6 +1183,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     let _ = std::fs::remove_file(&record);
     let rule = RestartRule::default();
     let me = LockInfo::of(std::process::id());
+    let folder = role.folder(&h, &m);
     let code = run(
         &rule,
         || agora_platform::spawn_bound(&mut cmd),
@@ -1063,6 +1208,11 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         },
         updater,
         UPDATE_START_WAIT,
+        &Space {
+            from_start: start.log,
+            full: &|| crate::storagecheck::is_full(&folder),
+            look: SPACE_LOOK,
+        },
         &agora_platform::stop_requested,
     );
     match code {
@@ -1218,6 +1368,382 @@ mod tests {
         }
     }
 
+    /// Any end soon after the start is final.
+    const NO_WAIT: Space<'static> = Space {
+        from_start: false,
+        full: &|| false,
+        look: Duration::ZERO,
+    };
+
+    /// Children that end with `ends` (after, code), one after the other, under a supervisor whose role's folder is full for the first
+    /// `full` looks. Gives the exit code, the starts, the looks and the events.
+    fn supervise_ends(
+        rule: &RestartRule,
+        from_start: bool,
+        full: usize,
+        ends: &[(u64, i32)],
+    ) -> (i32, usize, usize, Vec<Event>) {
+        let looks = std::cell::Cell::new(0);
+        let mut starts = 0;
+        let mut events = Vec::new();
+        let rc = run(
+            rule,
+            || {
+                let (after, code) = ends[starts];
+                starts += 1;
+                agora_platform::spawn_bound(&mut child(after, code))
+            },
+            || None,
+            |e| events.push(e.clone()),
+            &mut NoUpdates,
+            UPDATE_START_WAIT,
+            &Space {
+                from_start,
+                full: &|| {
+                    looks.set(looks.get() + 1);
+                    looks.get() <= full
+                },
+                look: Duration::from_millis(1),
+            },
+            &|| false,
+        )
+        .unwrap();
+        (rc, starts, looks.get(), events)
+    }
+
+    fn slow_refusals() -> RestartRule {
+        // As in `a_child_failing_at_once_is_a_refusal_and_is_not_restarted`: a slow start of the child still counts as soon.
+        RestartRule {
+            refusal_ms: 120_000,
+            ..fast_rule()
+        }
+    }
+
+    /// A service whose disk is full at the start waits as long as it takes, says so once, and goes on by itself.
+    #[test]
+    fn a_role_without_room_is_started_once_there_is_some() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let (rc, starts, looks, events) =
+            supervise_ends(&slow_refusals(), true, 7, &[(0, full), (0, 0)]);
+        assert_eq!((rc, starts, looks), (0, 2, 8), "{events:?}");
+        assert_eq!(
+            events,
+            [Event::NoSpace, Event::SpaceAgain, Event::Stopped],
+            "one line when the wait begins and one when it ends"
+        );
+    }
+
+    /// More often than the restarts a crash is given: a full disk is not counted.
+    #[test]
+    fn a_disk_that_fills_again_and_again_never_makes_the_supervisor_give_up() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let mut ends = vec![(0, full); fast_rule().max_restarts + 3];
+        ends.push((0, 0));
+        let (rc, starts, _, events) = supervise_ends(&slow_refusals(), true, 0, &ends);
+        assert_eq!((rc, starts), (0, ends.len()), "{events:?}");
+    }
+
+    /// The front door's first start: the person who typed `agora` hears at once that the disk is full.
+    #[test]
+    fn a_first_start_without_room_ends_at_once_for_the_front_door() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let (rc, starts, looks, events) = supervise_ends(&slow_refusals(), false, 1, &[(0, full)]);
+        assert_eq!((rc, starts, looks), (full, 1, 0));
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
+    /// The same supervisor once its role had run: a crash on a full disk waits.
+    #[test]
+    fn a_role_that_ran_before_waits_for_room_under_the_front_door_too() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let (rc, starts, looks, events) =
+            supervise_ends(&fast_rule(), false, 2, &[(600, 3), (0, full), (600, 0)]);
+        assert_eq!((rc, starts, looks), (0, 3, 3), "{events:?}");
+        assert!(
+            matches!(
+                events[..],
+                [
+                    Event::Restarting { .. },
+                    Event::NoSpace,
+                    Event::SpaceAgain,
+                    Event::Stopped
+                ]
+            ),
+            "{events:?}"
+        );
+    }
+
+    /// #563 stays: any other end soon after a start is final under a service too.
+    #[test]
+    fn another_refusal_is_final_where_a_full_disk_waits() {
+        let (rc, starts, looks, events) = supervise_ends(&slow_refusals(), true, 1, &[(0, 1)]);
+        assert_eq!((rc, starts, looks), (1, 1, 0));
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
+    /// The look interval is a minute; a stop does not wait for it.
+    #[test]
+    fn a_stop_ends_the_wait_for_room_at_once() {
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        let mut events = Vec::new();
+        let began = Instant::now();
+        let rc = run(
+            &slow_refusals(),
+            || {
+                let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+                agora_platform::spawn_bound(&mut child(0, full))
+            },
+            || None,
+            |e| {
+                if *e == Event::NoSpace {
+                    asked.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                events.push(e.clone());
+            },
+            &mut NoUpdates,
+            UPDATE_START_WAIT,
+            &Space {
+                from_start: true,
+                full: &|| true,
+                look: Duration::from_secs(600),
+            },
+            &|| asked.load(std::sync::atomic::Ordering::SeqCst),
+        )
+        .unwrap();
+        assert_eq!(rc, 0);
+        assert_eq!(events, [Event::NoSpace, Event::StopRequest]);
+        assert!(began.elapsed() < Duration::from_secs(300));
+    }
+
+    /// A release handed over whose node says it is up from its child number `up_from` on, and after `up_after`.
+    struct OnFullDisk {
+        left_unchecked: bool,
+        handed: bool,
+        up_from: usize,
+        up_after: Duration,
+        pids: Vec<u32>,
+        since: Option<Instant>,
+        put_back: usize,
+        done: usize,
+        kept: usize,
+    }
+
+    impl OnFullDisk {
+        fn new(up_from: usize) -> Self {
+            OnFullDisk {
+                left_unchecked: false,
+                handed: false,
+                up_from,
+                up_after: Duration::ZERO,
+                pids: Vec::new(),
+                since: None,
+                put_back: 0,
+                done: 0,
+                kept: 0,
+            }
+        }
+    }
+
+    impl Updater for OnFullDisk {
+        fn handed_over(&mut self, end: End) -> Option<String> {
+            (end.code == agora_node::updates::EXIT_UPDATE
+                && !std::mem::replace(&mut self.handed, true))
+            .then(|| "0.3.50".to_string())
+        }
+        fn started(&mut self, pid: u32) -> bool {
+            if self.pids.last() != Some(&pid) {
+                self.pids.push(pid);
+                self.since = Some(Instant::now());
+            }
+            self.pids.len() >= self.up_from
+                && self.since.is_some_and(|s| s.elapsed() >= self.up_after)
+        }
+        fn put_back(&mut self) -> std::io::Result<()> {
+            self.put_back += 1;
+            Ok(())
+        }
+        fn done(&mut self) {
+            self.done += 1;
+        }
+        fn keep_unchecked(&mut self) {
+            self.kept += 1;
+        }
+        fn unchecked(&mut self) -> Option<String> {
+            self.left_unchecked.then(|| "0.3.50".to_string())
+        }
+    }
+
+    /// Children that end with `ends` under `updater`, their folder full for the first `full` looks; `stop_at_wait` asks for a stop once
+    /// the wait for room begins.
+    fn update_on_full_disk(
+        updater: &mut OnFullDisk,
+        ends: &[(u64, i32)],
+        from_start: bool,
+        full: usize,
+        stop_at_wait: bool,
+    ) -> (i32, usize, Vec<Event>) {
+        let (looks, asked) = (std::cell::Cell::new(0), std::cell::Cell::new(false));
+        let mut starts = 0;
+        let mut events = Vec::new();
+        let rc = run(
+            &slow_refusals(),
+            || {
+                let (after, code) = ends[starts];
+                starts += 1;
+                agora_platform::spawn_bound(&mut child(after, code))
+            },
+            || None,
+            |e| {
+                asked.set(asked.get() || stop_at_wait && *e == Event::NoSpace);
+                events.push(e.clone());
+            },
+            updater,
+            Duration::from_millis(400),
+            &Space {
+                from_start,
+                full: &|| {
+                    looks.set(looks.get() + 1);
+                    looks.get() <= full
+                },
+                look: Duration::from_millis(if stop_at_wait { 600_000 } else { 1 }),
+            },
+            &|| asked.get(),
+        )
+        .unwrap();
+        (rc, starts, events)
+    }
+
+    /// The update itself filled the disk: its release is not put back for a program that would find no room either, it is started and
+    /// checked anew once there is some. Under the front door too: a role that hands over had run.
+    #[test]
+    fn an_update_that_finds_no_room_is_started_again_and_not_put_back() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let handed = agora_node::updates::EXIT_UPDATE;
+        let version = || "0.3.50".to_string();
+        for from_start in [true, false] {
+            let mut u = OnFullDisk::new(3);
+            let ends = [(0, handed), (0, full), (0, full), (600, 0)];
+            let (rc, starts, events) = update_on_full_disk(&mut u, &ends, from_start, 2, false);
+            assert_eq!((rc, starts), (0, 4), "{events:?}");
+            assert_eq!((u.put_back, u.done, u.kept), (0, 1, 0));
+            assert_eq!(
+                events,
+                [
+                    Event::UpdateRestart { version: version() },
+                    Event::NoSpace,
+                    Event::SpaceAgain,
+                    Event::NoSpace,
+                    Event::SpaceAgain,
+                    Event::Updated { version: version() },
+                    Event::Stopped
+                ]
+            );
+        }
+    }
+
+    /// A stop while an update waits for room: the next supervisor finishes the check.
+    #[test]
+    fn a_stop_while_an_update_waits_for_room_keeps_its_check() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let mut u = OnFullDisk::new(9);
+        let ends = [(0, agora_node::updates::EXIT_UPDATE), (0, full)];
+        let (rc, starts, events) = update_on_full_disk(&mut u, &ends, true, 9, true);
+        assert_eq!((rc, starts), (0, 2), "{events:?}");
+        assert_eq!((u.put_back, u.done, u.kept), (0, 0, 1));
+        assert_eq!(events.last(), Some(&Event::StopRequest));
+    }
+
+    /// An update a stopped supervisor left unchecked, started by the front door on a full disk: the person hears it at once, and the
+    /// check is still owed.
+    #[test]
+    fn an_unchecked_update_on_a_full_disk_ends_at_once_for_the_front_door() {
+        let full = i32::from(crate::storagecheck::EXIT_NO_SPACE);
+        let mut u = OnFullDisk::new(9);
+        u.left_unchecked = true;
+        let (rc, starts, events) = update_on_full_disk(&mut u, &[(0, full)], false, 9, false);
+        assert_eq!((rc, starts), (full, 1));
+        assert_eq!((u.put_back, u.done, u.kept), (0, 0, 1));
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
+    /// The new node runs but its note that it is up finds no room: it is not ended for that.
+    #[test]
+    fn an_update_that_runs_on_a_full_disk_has_until_there_is_room_to_say_so() {
+        let mut u = OnFullDisk::new(1);
+        u.up_after = Duration::from_millis(1000);
+        let ends = [(0, agora_node::updates::EXIT_UPDATE), (2500, 0)];
+        let (rc, starts, events) = update_on_full_disk(&mut u, &ends, true, 99, false);
+        assert_eq!((rc, starts), (0, 2), "{events:?}");
+        assert_eq!((u.put_back, u.done, u.kept), (0, 1, 0));
+    }
+
+    /// The other side: one that hangs is ended and put back once the disk has room and its time is over, however full it was before.
+    #[test]
+    fn an_update_that_hangs_with_room_on_the_disk_is_put_back() {
+        for full in [0, 2] {
+            let mut u = OnFullDisk::new(9);
+            let ends = [(0, agora_node::updates::EXIT_UPDATE), (600_000, 0), (0, 0)];
+            let began = Instant::now();
+            let (rc, starts, events) = update_on_full_disk(&mut u, &ends, true, full, false);
+            assert_eq!((rc, starts), (0, 3), "{events:?}");
+            assert_eq!((u.put_back, u.done, u.kept), (1, 0, 0));
+            // Its time began anew at each look at the full disk.
+            assert!(began.elapsed() >= Duration::from_millis(400) * (full as u32 + 1));
+            assert!(began.elapsed() < Duration::from_secs(300));
+        }
+    }
+
+    /// The note itself: written once there is room, and given up on for any other error.
+    #[test]
+    fn a_role_says_it_is_up_once_there_is_room() {
+        use std::io::{Error, ErrorKind};
+        for (kind, more) in [(ErrorKind::StorageFull, true), (ErrorKind::NotFound, false)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tried = std::sync::atomic::AtomicUsize::new(0);
+            say_started(move || {
+                let n = tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = tx.send(n);
+                if n == 0 {
+                    Err(Error::from(kind))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(rx.recv(), Ok(0));
+            // The sender goes with the last try.
+            assert_eq!(rx.recv().is_ok(), more);
+            assert!(rx.recv().is_err());
+        }
+    }
+
+    /// What the supervisor writes before it starts its role: tried again only under a service, and only for a full disk.
+    #[test]
+    fn a_supervisor_without_room_for_its_own_files_tries_again_under_a_service() {
+        use std::io::{Error, ErrorKind};
+        let tries = |service: bool, kind: ErrorKind| {
+            let (mut tried, mut said) = (0, 0);
+            let r = once_there_is_room(
+                service,
+                Duration::from_millis(1),
+                &|| false,
+                || said += 1,
+                || {
+                    tried += 1;
+                    if tried < 4 {
+                        Err(Error::from(kind))
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            (r.is_ok(), tried, said)
+        };
+        assert_eq!(tries(true, ErrorKind::StorageFull), (true, 4, 1));
+        assert_eq!(tries(true, ErrorKind::QuotaExceeded), (true, 4, 1));
+        assert_eq!(tries(false, ErrorKind::StorageFull), (false, 1, 0));
+        assert_eq!(tries(true, ErrorKind::PermissionDenied), (false, 1, 0));
+    }
+
     fn supervise_child(after_ms: u64, code: i32) -> (i32, usize, Vec<Event>) {
         supervise_child_under(&fast_rule(), after_ms, code)
     }
@@ -1239,6 +1765,7 @@ mod tests {
             |e| events.push(e.clone()),
             &mut NoUpdates,
             UPDATE_START_WAIT,
+            &NO_WAIT,
             &agora_platform::stop_requested,
         )
         .unwrap();
@@ -1350,6 +1877,7 @@ mod tests {
             |e| events.push(e.clone()),
             updater,
             Duration::from_millis(400),
+            &NO_WAIT,
             &agora_platform::stop_requested,
         )
         .unwrap();
@@ -1827,6 +2355,7 @@ mod tests {
             |e| events.push(e.clone()),
             &mut u,
             Duration::from_secs(30),
+            &NO_WAIT,
             &|| {
                 checked_from
                     .get()
@@ -1860,6 +2389,7 @@ mod tests {
             |e| events.push(e.clone()),
             &mut u,
             Duration::from_millis(400),
+            &NO_WAIT,
             &|| false,
         )
         .unwrap();
@@ -1942,6 +2472,7 @@ mod tests {
                 |e| events.push(e.clone()),
                 &mut NoUpdates,
                 UPDATE_START_WAIT,
+                &NO_WAIT,
                 &agora_platform::stop_requested,
             )
             .unwrap();

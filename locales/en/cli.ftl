@@ -1409,6 +1409,7 @@ supervise-lost-lock = Supervisor: the { $role }'s lock no longer names this supe
 supervise-lock-held = Another process (process { $pid }) already looks after the { $role } on this Agora folder; this supervisor ends.
 supervise-standby-not-listed = This machine no longer keeps a standby copy (`agora hub standby disable`), so the standby is not started. Remove its login service with `agora service remove` if one is left.
 status-restarting = The { $role } is not running: it crashed ({ $end }) and its supervisor (process { $pid }) starts it again shortly (restart { $count } of { $max }).
+status-waiting-space = The { $role } is not running: it waits for free space on its disk. Its supervisor (process { $pid }) looks every minute and starts it once there is room.
 status-restarts = { $count ->
     [one] restarted once in the last { $window } minutes
    *[other] restarted { $count } times in the last { $window } minutes
@@ -1429,6 +1430,8 @@ supervise-end-signal = signal { $signal }
 supervise-refused = Supervisor: the { $role } ended { $seconds } s after starting ({ $end }), too soon to be a crash, so it is not started again. The reason is above.
 supervise-restarting = Supervisor: the { $role } ended after { $seconds } s ({ $end }); starting it again in { $wait } s (restart { $count } of { $max } in { $minutes } minutes).
 supervise-gave-up = Supervisor: the { $role } ended again ({ $end }) after { $max } restarts in { $minutes } minutes; giving up. `agora` starts it again.
+supervise-no-space = Supervisor: the { $role } cannot run while its disk is full. It is not started again until there is room; that is looked at every minute.
+supervise-space-again = Supervisor: there is room on the disk again; starting the { $role } now.
 supervise-update-restart = Supervisor: the { $role } put release { $version } in place and ended to start it; starting it again now.
 supervise-updated = Supervisor: the { $role } of release { $version } started; the update is done.
 supervise-put-back = Supervisor: the { $role } of release { $version } did not start in time; the previous program was put back and starts again. That release is not applied here again.
