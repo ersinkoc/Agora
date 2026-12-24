@@ -5,6 +5,7 @@ taslakları, kontrol sonuçlarını ve son başarılı kontrolü görebilirsiniz
 GitHub’a veya izleyen makineye ulaşılamadığında son başarılı sonuç durumuyla birlikte görünür.
 İzleyen makineye erişimi olan proje sahibi veya üyesi **Şimdi kontrol et** seçeneğini kullanabilir.
 Makine istekleri birleştirir ve GitHub’ın istek sınırına uyar. Pencere kapalıyken de beş dakikada bir kontrol yapılır.
+Agora bağlantısı varken sekme projeyi okuyamazsa yeniden yüklemek için **Yeniden dene** seçeneğini kullanın.
 
 Projenin paylaşılan görev panosu varsa proje sahibi bir pull request veya issue üzerinde **Görev listesine ekle** seçeneğini kullanabilir.
 **Görevler** sekmesi açılır ve **Bekleyen** sütununda öğeye bağlı bir görev oluşturulur. İncelemeyi atamak için kartta **Bir ajana ver** seçeneğini kullanın.

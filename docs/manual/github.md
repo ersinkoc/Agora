@@ -6,6 +6,7 @@ A count with `+` means more results exist in that list. When GitHub or the track
 unreachable, the last successful result remains visible with its status. A project owner or member
 with access to the tracking machine can select **Check now**. The machine coalesces requests and
 honors GitHub's rate limit. The regular check runs every five minutes with the window closed.
+If the tab cannot read the project while your Agora is connected, choose **Try again** to load it again.
 
 When the project has a shared task board, its owner can choose **Add to task board** on a pull
 request or issue. This opens the **Tasks** tab and creates a Backlog task linked to the item.
