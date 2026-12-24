@@ -66,7 +66,8 @@ $hostDir2 = Join-Path $T 'host2'
 $prelude = Join-Path $T 'prelude.ps1'
 [IO.File]::WriteAllText($prelude, @"
 function Invoke-WebRequest {
-    param([string]`$Uri, [string]`$OutFile, [string]`$Method, [switch]`$UseBasicParsing)
+    [CmdletBinding()]
+    param([string]`$Uri, [string]`$OutFile, [string]`$Method, [switch]`$UseBasicParsing, [int]`$MaximumRedirection, [switch]`$PassThru)
     `$parts = `$Uri.Split('/')
     `$root = if (`$Uri -match '/agora-test/squat/') { '$hostDir2' } else { '$hostDir' }
     `$f = Join-Path `$root (Join-Path `$parts[-2] `$parts[-1])
@@ -80,7 +81,7 @@ function Invoke-WebRequest {
     Copy-Item -LiteralPath `$f -Destination `$OutFile -Force
 }
 function Invoke-RestMethod {
-    param([string]`$Uri, [switch]`$UseBasicParsing)
+    param([string]`$Uri, [switch]`$UseBasicParsing, [int]`$MaximumRedirection)
     `$latest = if (`$Uri -match '/agora-test/squat/') { '$T\latest2' } else { '$T\latest' }
     [pscustomobject]@{ tag_name = 'v' + ([IO.File]::ReadAllText(`$latest).Trim()) }
 }
@@ -196,6 +197,80 @@ function Publish-DesktopManifest([string]$version, [string]$tag = "v$version", [
     if ($append) { [IO.File]::AppendAllText($m, ' ') }
 }
 
+# A release host that redirects, for the cases that run the real Invoke-WebRequest (install.ps1 follows the redirects itself on
+# Windows PowerShell 5.1, which would follow one to plain http without a word): node serves host\<tag>\<file> over https on
+# loopback with a certificate made here for the run and trusted only by those cases' prelude (never put in a certificate store), and
+# the same files over plain http. /good/ reaches a file over five https redirects, /http/ sends it to the plain server (with a user and
+# a token in the address, which a refusal must not repeat), /loop/ over six.
+$tlsPort = $null
+$tlsHost = $null
+if ($node) {
+    try {
+        $rsa = [Security.Cryptography.RSA]::Create(2048)
+        $csr = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=127.0.0.1', $rsa,
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+        $san.AddIpAddress([Net.IPAddress]::Loopback)
+        $csr.CertificateExtensions.Add($san.Build())
+        $cert = $csr.CreateSelfSigned([DateTimeOffset]::Now.AddMinutes(-5), [DateTimeOffset]::Now.AddDays(1))
+        [IO.File]::WriteAllBytes("$T\tls.pfx", $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'test'))
+        [IO.File]::WriteAllText("$T\redirect-host.mjs", @'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer as http } from 'node:http';
+import { createServer as https } from 'node:https';
+import { join } from 'node:path';
+const [root, pfx, portFile] = process.argv.slice(2);
+const serve = (res, tag, file) => {
+  const f = join(root, tag, file);
+  if (!/^v[0-9.]+$/.test(tag) || !/^[A-Za-z0-9._-]+$/.test(file) || !existsSync(f)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200); res.end(readFileSync(f));
+};
+const files = (url) => /^\/files\/([^/]+)\/([^/?]+)/.exec(url);
+const plain = http((req, res) => { const m = files(req.url); if (m) return serve(res, m[1], m[2]); res.writeHead(404); res.end(); });
+plain.listen(0, '127.0.0.1', () => {
+  const hp = plain.address().port;
+  const secure = https({ pfx: readFileSync(pfx), passphrase: 'test' }, (req, res) => {
+    const go = (to) => { res.writeHead(302, { location: to }); res.end('moved'); };
+    let m = files(req.url);
+    if (m) return serve(res, m[1], m[2]);
+    m = /^\/(good|http|loop)\/releases\/download\/([^/]+)\/([^/?]+)/.exec(req.url);
+    if (m) {
+      const [, how, tag, file] = m;
+      if (how === 'http') return go(`http://user:pw@127.0.0.1:${hp}/files/${tag}/${file}?token=secret`);
+      return go(`/hop/${how === 'good' ? 4 : 5}/${tag}/${file}?sig=x`);
+    }
+    m = /^\/hop\/(\d+)\/([^/]+)\/([^/?]+)/.exec(req.url);
+    if (m) { const n = Number(m[1]); return go(n > 1 ? `/hop/${n - 1}/${m[2]}/${m[3]}?sig=x` : `/files/${m[2]}/${m[3]}`); }
+    res.writeHead(404); res.end();
+  });
+  secure.listen(0, '127.0.0.1', () => writeFileSync(portFile, String(secure.address().port)));
+});
+'@, $utf8)
+        New-Item -ItemType Directory -Force -Path $hostDir | Out-Null
+        $tlsHost = Start-Process -FilePath $node -PassThru -WindowStyle Hidden -ArgumentList @("`"$T\redirect-host.mjs`"", "`"$hostDir`"", "`"$T\tls.pfx`"", "`"$T\tls.port`"")
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath "$T\tls.port"); $i++) { Start-Sleep -Milliseconds 100 }
+        if (Test-Path -LiteralPath "$T\tls.port") { $tlsPort = [IO.File]::ReadAllText("$T\tls.port").Trim() }
+    }
+    catch { $tlsPort = $null }
+}
+# Their prelude: the real Invoke-WebRequest, trusting the run's certificate in that process only (5.1 through .NET's callback, 7
+# through the cmdlet's own switch), and no running desktop app.
+$preludeReal = Join-Path $T 'prelude-real.ps1'
+[IO.File]::WriteAllText($preludeReal, @'
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    Add-Type -TypeDefinition 'using System.Net; public static class TrustRun { public static void On() { ServicePointManager.ServerCertificateValidationCallback = (s, c, ch, e) => true; } }'
+    [TrustRun]::On()
+}
+else {
+    function Invoke-WebRequest {
+        [CmdletBinding()]
+        param([string]$Uri, [string]$OutFile, [string]$Method, [switch]$UseBasicParsing, [int]$MaximumRedirection, [switch]$PassThru)
+        Microsoft.PowerShell.Utility\Invoke-WebRequest @PSBoundParameters -SkipCertificateCheck
+    }
+}
+function Get-Process { [CmdletBinding()] param() }
+'@, $utf8)
+
 $failures = 0
 # Copy-Item of a program that something else may still hold for a moment on Windows (a virus scanner reading a file just written, or the
 # end of a process that ran it: "The process cannot access the file because it is being used by another process"). Any error is tried
@@ -285,6 +360,28 @@ function Expect-Line([string]$case, [string]$prefix, [string]$wanted) {
 
 try {
     foreach ($shell in $shells) {
+        if ($tlsPort) {
+            Publish 0.3.51 0.3.51
+            $shadowed = $prelude
+            $prelude = $preludeReal
+            try {
+                Install-Case $shell '' @('-Version', '0.3.51', '-BaseUrl', "https://127.0.0.1:$tlsPort/good/releases")
+                Expect 'the real download over five https redirects installs' ok 'Agora 0.3.51'
+                Install-Case $shell '' @('-Version', '0.3.51', '-BaseUrl', "https://127.0.0.1:$tlsPort/http/releases")
+                Expect 'a download redirected to plain http is refused' refused none
+                Expect-Text 'the refusal says why' 'the download was sent to an address that is not https'
+                if (($script:out -join ' ') -match 'secret|user:pw') { Write-Host "FAIL [$shell] the refusal repeats the address's user or token"; $script:failures++ }
+                Install-Case $shell '' @('-Version', '0.3.51', '-BaseUrl', "https://127.0.0.1:$tlsPort/loop/releases")
+                Expect 'a download redirected six times is refused' refused none
+                Expect-Text 'the refusal counts the redirects' 'the download was redirected more than 5 times'
+            }
+            finally { $prelude = $shadowed }
+        }
+        else { Write-Host "skip [$shell] the real download's redirects (no node, or no certificate for the run)" }
+        # The first address is https as well: -BaseUrl with plain http is refused before anything is asked for.
+        Install-Case $shell '' @('-Version', '0.3.51', '-BaseUrl', 'http://127.0.0.1:9/releases')
+        Expect '-BaseUrl over plain http is refused' refused none
+        Expect-Text '-BaseUrl over plain http says it must be https' '-BaseUrl is an https:// address'
         Publish 0.3.51 0.3.51
         Install-Case $shell '' @('-Version', '0.3.51')
         Expect 'a signed release with its manifest installs' ok 'Agora 0.3.51'
@@ -563,6 +660,7 @@ try {
     }
 }
 finally {
+    if ($tlsHost) { Stop-Process -Id $tlsHost.Id -Force -ErrorAction SilentlyContinue; $tlsHost.WaitForExit(5000) | Out-Null }
     Pop-Location
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
 }

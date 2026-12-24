@@ -68,6 +68,53 @@ function Install-AgoraRelease {
     $base = $bases[0]
     $target = 'x86_64-pc-windows-msvc'
     function Fail([string]$why) { throw "error: $why" }
+    # Every download comes through here. Windows PowerShell 5.1 follows a redirect from https to plain http without a word (7 refuses
+    # one), so there the redirects are followed here, one at a time: at most 5, each to an https address. PowerShell 7 follows them
+    # itself under the same two rules, and its refusals are said in the same words. The address said leaves out its user, query and
+    # fragment (a release host's redirect carries a signed token in its query). A refused or failed download leaves no file behind;
+    # any other failure is the cmdlet's own (a 404 stays a 404).
+    function Get-Download([string]$Uri, [string]$OutFile, [switch]$Head) {
+        $shown = { param([Uri]$u) $u.GetComponents([UriComponents]::SchemeAndServer -bor [UriComponents]::Path, [UriFormat]::UriEscaped) }
+        $at = [Uri]$Uri
+        # The first address too (-BaseUrl is refused earlier unless it is https; this holds for every caller).
+        if ($at.Scheme -ne 'https') { throw "the download was sent to an address that is not https ($(& $shown $at))" }
+        $common = @{ UseBasicParsing = $true; PassThru = $true; Method = $(if ($Head) { 'Head' } else { 'Get' }) }
+        if ($OutFile) { $common.OutFile = $OutFile }
+        try {
+            if ($PSVersionTable.PSVersion.Major -ge 6) {
+                try { $r = Invoke-WebRequest @common -Uri $at -MaximumRedirection 5 }
+                catch {
+                    if ($_.FullyQualifiedErrorId -like 'InsecureRedirection*') { throw "the download was sent to an address that is not https (from $(& $shown $at))" }
+                    $st = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+                    if ($_.FullyQualifiedErrorId -like 'MaximumRedirectExceeded*' -or ($st -ge 300 -and $st -lt 400)) {
+                        throw "the download was redirected more than 5 times ($(& $shown $at))"
+                    }
+                    throw
+                }
+                # An older PowerShell 7 hands back the redirect it would not follow.
+                if ($r -and [int]$r.StatusCode -ge 300 -and [int]$r.StatusCode -lt 400) { throw "the download was sent to an address that is not https (from $(& $shown $at))" }
+                return
+            }
+            for ($hop = 0; ; $hop++) {
+                $ev = $null
+                $r = Invoke-WebRequest @common -Uri $at -MaximumRedirection 0 -ErrorAction SilentlyContinue -ErrorVariable ev
+                $code = if ($r) { [int]$r.StatusCode } else { 0 }
+                if ($code -lt 300 -or $code -ge 400) {
+                    if (-not $r -and $ev) { throw $ev[0] }
+                    return
+                }
+                if ($OutFile) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+                $next = [Uri]::new($at, [string]@($r.Headers['Location'])[0])
+                if ($hop -ge 5) { throw "the download was redirected more than 5 times ($(& $shown $next))" }
+                if ($next.Scheme -ne 'https') { throw "the download was sent to an address that is not https ($(& $shown $next))" }
+                $at = $next
+            }
+        }
+        catch {
+            if ($OutFile) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+            throw
+        }
+    }
     function Fail-InstallFolder {
         Fail "$Dir cannot be used as the install folder (nothing was installed). Please pass -Dir with a folder you can write to."
     }
@@ -124,7 +171,7 @@ function Install-AgoraRelease {
         }
         catch {}
         if (-not $tag.StartsWith('v') -and $b -match '^https://github\.com/([^/]+/[^/]+)/releases$') {
-            try { $tag = [string](Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$($Matches[1])/releases/latest").tag_name }
+            try { $tag = [string](Invoke-RestMethod -UseBasicParsing -MaximumRedirection 0 -Uri "https://api.github.com/repos/$($Matches[1])/releases/latest").tag_name }
             catch { $tag = '' }
         }
         if ($tag.StartsWith('v') -and $tag.Substring(1) -match '^[0-9][0-9.]*$') { return $tag.Substring(1) }
@@ -161,8 +208,8 @@ function Install-AgoraRelease {
             if (-not (Test-Older $v '0.3.50')) {
                 $m = Join-Path $probeDir 'manifest.json'
                 try {
-                    Invoke-WebRequest -UseBasicParsing -Uri "$b/download/v$v/agora-manifest.json" -OutFile $m
-                    Invoke-WebRequest -UseBasicParsing -Uri "$b/download/v$v/agora-manifest.json.sig" -OutFile "$m.sig"
+                    Get-Download -Uri "$b/download/v$v/agora-manifest.json" -OutFile $m
+                    Get-Download -Uri "$b/download/v$v/agora-manifest.json.sig" -OutFile "$m.sig"
                     $pv = Start-Process -FilePath $probeKeygen.Source -NoNewWindow -Wait -PassThru `
                         -ArgumentList @('-Y', 'verify', '-f', "`"$probeSigners`"", '-I', 'agora-release', '-n', 'agora-release-manifest', '-s', "`"$m.sig`"") `
                         -RedirectStandardInput $m -RedirectStandardOutput (Join-Path $probeDir 'pv-out.txt') -RedirectStandardError (Join-Path $probeDir 'pv-err.txt')
@@ -186,7 +233,7 @@ function Install-AgoraRelease {
     # it, the first one is used and the download below says what is missing.
     if ($named -and -not $chosen) {
         foreach ($b in $bases) {
-            try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$b/download/v$Version/$name.sha256" | Out-Null; $base = $b; break }
+            try { Get-Download -Head -Uri "$b/download/v$Version/$name.sha256"; $base = $b; break }
             catch {}
         }
     }
@@ -197,7 +244,7 @@ function Install-AgoraRelease {
         Write-Host "Downloading $Bin $Version for $target"
         $file = Join-Path $tmp $name
         foreach ($pair in @(@($url, $file), @("$url.sha256", "$file.sha256"))) {
-            try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+            try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
             catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message))" }
         }
 
@@ -219,7 +266,7 @@ function Install-AgoraRelease {
             if ((Get-Content -Raw -LiteralPath $probe -ErrorAction SilentlyContinue) -match 'option -- Y') { $keygen = $null }
         }
         if ($keygen) {
-            try { Invoke-WebRequest -UseBasicParsing -Uri "$url.sig" -OutFile "$file.sig" }
+            try { Get-Download -Uri "$url.sig" -OutFile "$file.sig" }
             catch { Fail "download failed: $url.sig ($($_.Exception.Message))" }
             $signers = Join-Path $tmp 'allowed_signers'
             [IO.File]::WriteAllText($signers, "$ReleaseKey`n", (New-Object Text.UTF8Encoding($false)))
@@ -250,7 +297,7 @@ function Install-AgoraRelease {
             $manifestUrl = "$base/download/v$Version/agora-manifest.json"
             $manifest = Join-Path $tmp 'agora-manifest.json'
             foreach ($pair in @(@($manifestUrl, $manifest), @("$manifestUrl.sig", "$manifest.sig"))) {
-                try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+                try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
                 catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message))" }
             }
             $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
@@ -294,7 +341,7 @@ function Install-AgoraRelease {
             $appUrl = "$base/download/v$Version/$appFileName"
             # Only a missing checksum means the optional app has not been published yet.
             $appChecksum = Join-Path $tmp "$appFileName.sha256"
-            try { Invoke-WebRequest -UseBasicParsing -Uri "$appUrl.sha256" -OutFile $appChecksum }
+            try { Get-Download -Uri "$appUrl.sha256" -OutFile $appChecksum }
             catch {
                 if ($DesktopMode -ne 'auto' -or $_.Exception.Response.StatusCode -ne 404) {
                     Fail "download failed: $appUrl.sha256 ($($_.Exception.Message)); nothing was installed"
@@ -306,7 +353,7 @@ function Install-AgoraRelease {
         if ($wantApp) {
             $appSetup = Join-Path $tmp $appFileName
             Write-Host "Downloading the desktop app ($appFileName; -NoDesktop leaves it out)"
-            try { Invoke-WebRequest -UseBasicParsing -Uri $appUrl -OutFile $appSetup }
+            try { Get-Download -Uri $appUrl -OutFile $appSetup }
             catch { Fail "download failed: $appUrl ($($_.Exception.Message)); nothing was installed" }
             $appWant = (([string](Get-Content -Raw -LiteralPath $appChecksum)).Trim() -split '\s+')[0].ToLowerInvariant()
             $appGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $appSetup).Hash.ToLowerInvariant()
@@ -314,7 +361,7 @@ function Install-AgoraRelease {
                 Fail "the desktop app's checksum does not match: the download is damaged or not the release (nothing was installed)"
             }
             if ($signed) {
-                try { Invoke-WebRequest -UseBasicParsing -Uri "$appUrl.sig" -OutFile "$appSetup.sig" }
+                try { Get-Download -Uri "$appUrl.sig" -OutFile "$appSetup.sig" }
                 catch { Fail "download failed: $appUrl.sig ($($_.Exception.Message)); nothing was installed" }
                 $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
                     -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'file', '-s', "`"$appSetup.sig`"") `
@@ -329,7 +376,7 @@ function Install-AgoraRelease {
                     $dmUrl = "$base/download/v$Version/$Bin-desktop-manifest.json"
                     $dm = Join-Path $tmp "$Bin-desktop-manifest.json"
                     foreach ($pair in @(@($dmUrl, $dm), @("$dmUrl.sig", "$dm.sig"))) {
-                        try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+                        try { Get-Download -Uri $pair[0] -OutFile $pair[1] }
                         catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
                     }
                     $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `

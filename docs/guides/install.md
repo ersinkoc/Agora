@@ -239,6 +239,8 @@ the install scripts take `--base-url ADDRESS` (Windows: `-BaseUrl`). The address
 The updater and hub follow redirects to a different host or path. If the configured address starts with HTTPS, every
 redirect must also use HTTPS. An explicitly configured HTTP mirror may use HTTP or HTTPS. Neither can redirect to a local file.
 A local release folder named with `--release-url file:///…` reads files directly and follows no redirects.
+The install scripts take their files over HTTPS only, also after a redirect, and follow at most five redirects: an address that is
+not HTTPS, or a sixth redirect, is refused and named, without the address's user or query.
 
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
 separately using the installer or the script above.
