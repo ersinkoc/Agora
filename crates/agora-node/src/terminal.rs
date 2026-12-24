@@ -712,6 +712,8 @@ pub struct InputHandle {
 pub struct InputLine {
     state: Mutex<LineState>,
     writer: Mutex<u64>,
+    /// The first characters of a text the node typed on their own, and the write they were ([`InputHandle::keep_piece`]).
+    piece: Mutex<Option<(u64, String)>>,
 }
 
 impl InputLine {
@@ -730,10 +732,29 @@ impl InputLine {
     }
 
     // Hold the writer for one actual PTY write. Reads of the composer and delays between writes leave it free for keys.
+    #[cfg(test)]
     fn write<R>(&self, action: impl FnOnce() -> R) -> R {
+        self.write_as(false, action)
+    }
+
+    /// `aside`: the program is told something that is no input to its box (a focus report), so a kept piece is still the last thing
+    /// typed. It counts as a write all the same.
+    fn write_as<R>(&self, aside: bool, action: impl FnOnce() -> R) -> R {
         let mut generation = self.write_generation();
+        let before = *generation;
         *generation = generation.wrapping_add(1);
+        if aside {
+            if let Some((at, _)) = self.piece().as_mut().filter(|(at, _)| *at == before) {
+                *at = *generation;
+            }
+        }
         action()
+    }
+
+    fn piece(&self) -> MutexGuard<'_, Option<(u64, String)>> {
+        self.piece
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn write_if_unchanged<R>(
@@ -902,7 +923,22 @@ impl InputHandle {
 
     /// Send input to the process (see [`PtyControl::write_input`]), counted once it was written.
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
-        self.line.write(|| self.write_counted(bytes))
+        let aside = matches!(bytes, b"\x1b[I" | b"\x1b[O");
+        self.line.write_as(aside, || self.write_counted(bytes))
+    }
+
+    /// Remembers `piece`, written by the node as write `generation`: the beginning of a text whose rest may never follow. Any later
+    /// write to the terminal but a focus report makes it nobody's ([`Self::own_piece`]).
+    pub(crate) fn keep_piece(&self, generation: u64, piece: String) {
+        *self.line.piece() = Some((generation, piece));
+    }
+
+    /// The piece of a text the node typed on its own, if nothing was written to the terminal since.
+    pub(crate) fn own_piece(&self) -> Option<String> {
+        let generation = self.try_write_generation()?;
+        let piece = self.line.piece();
+        let (at, piece) = piece.as_ref()?;
+        (*at == generation).then(|| piece.clone())
     }
 
     /// Marks the last write attempt before a look at the live composer, if the writer is available.

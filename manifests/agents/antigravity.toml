@@ -2,11 +2,14 @@ kind = "antigravity"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.20.1"
-min_engine = 47
+version = "2026.12.24.1"
+min_engine = 52
 
 # ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
 input_box = '^─{20,}\n>[^\S\n]?((?s:.*?))\n─{20,}$'
+# The node types a prompt in one write here, after its last look at the empty box: how this box takes one pasted character and then typed
+# text was not seen yet (docs/backlog/follow-ups.md). Engine 52.
+one_write = true
 
 # t-6193: agy's first-run screens wait for the person, who is told so: nothing is typed while one shows. Captured on agy 1.5.29 (official
 # installer) with a new home folder: the sign-in menu, then after the sign-in the color scheme picker, the terms and data-use screen and

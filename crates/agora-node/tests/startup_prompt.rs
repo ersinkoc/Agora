@@ -64,6 +64,33 @@ impl Env {
         kind("boot", &rules("BOOT-FOOTER"));
         kind("boot-dialog", &rules("NEVER-ON-SCREEN"));
         kind("plain", "");
+        // A program that opens a dialog before it reads its input, or after the first character, or never.
+        for mode in [
+            "late",
+            "late-bare",
+            "after-first",
+            "busy",
+            "box",
+            "box-bare",
+            "box-one",
+        ] {
+            let launch = serde_json::to_string(&[
+                &fake_agent_bin::path(),
+                "--late-dialog",
+                mode,
+                &root.join(format!("{mode}.keys")).to_string_lossy(),
+            ])
+            .unwrap();
+            let rules = rules("BOOT-FOOTER");
+            std::fs::write(
+                root.join(format!("manifests/{mode}.toml")),
+                format!("kind = \"{mode}\"\ndisplay_name = \"{mode}\"\nversion = \"1\"\nmin_engine = 52\none_write = {}\n{rules}\
+                    [[rules]]\nid = \"dialog\"\nstate = \"blocked\"\npriority = 9\nregion = \"bottom_non_empty_lines(12)\"\ncontains = \"DIALOG:\"\n\
+                    [[rules]]\nid = \"working\"\nstate = \"working\"\npriority = 8\nregion = \"bottom_non_empty_lines(12)\"\ncontains = \"WORKING:\"\n\
+                    [process]\nlaunch = {launch}\n", mode == "box-one"),
+            )
+            .unwrap();
+        }
         let node = Node::start(&NodeConfig {
             resume_all: false,
             node_id: "node-startup".into(),
@@ -143,6 +170,15 @@ impl Env {
                 Err((e.code, reason))
             }
         }
+    }
+
+    /// What the program behind kind `mode` took, one line for each key, paste or piece.
+    fn keys(&self, mode: &str) -> Vec<String> {
+        std::fs::read_to_string(self.root.join(format!("{mode}.keys")))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
     }
 
     fn screen(&self, agent: &str) -> String {
@@ -266,4 +302,172 @@ fn a_kind_without_ready_rules_is_typed_at_once() {
     let id = env.launch("plain");
     env.wait_screen(&id, "the sign-in screen", |s| s.contains("SIGN IN"));
     assert_eq!(env.prompt(&id, "straight in"), Ok(()));
+}
+
+fn typed_only(r: &Result<(), (String, String)>) -> bool {
+    matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("typed"))
+}
+
+/// A dialog that opens behind a box the node already saw empty takes no letter of the prompt where the program takes pastes, and one
+/// where it does not; never the whole text, and never an Enter.
+#[test]
+fn a_dialog_that_opens_before_the_program_reads_takes_no_word_of_the_prompt() {
+    let env = Env::new("late");
+    for (mode, took) in [("late", "dialog paste 1"), ("late-bare", "dialog k t")] {
+        let id = env.launch(mode);
+        env.wait_screen(&id, "the empty box", ready_box);
+        let refused = env.prompt(&id, "trust the tests, then quit");
+        assert!(typed_only(&refused), "{mode}: {refused:?}");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(env.keys(mode), [took], "{mode}: {:?}", env.screen(&id));
+    }
+}
+
+/// A dialog that opens after the first character reached the box gets nothing of the rest.
+#[test]
+fn a_dialog_that_opens_after_the_first_character_gets_nothing() {
+    let env = Env::new("after");
+    let id = env.launch("after-first");
+    env.wait_screen(&id, "the empty box", ready_box);
+    let refused = env.prompt(&id, "trust the tests, then quit");
+    assert!(typed_only(&refused), "{refused:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(env.keys("after-first"), ["box paste t"]);
+}
+
+/// The usual case: the first character, the rest once the box shows it, one Enter; the program has exactly the text. A text that starts
+/// with a sign sends its first word first, typed. How long one takes is said, not judged.
+#[test]
+fn a_prompt_arrives_whole_after_its_first_character() {
+    let env = Env::new("whole");
+    for (mode, text, first) in [
+        ("box", "write the tests", "box paste w"),
+        ("box", "[Agora] New messages", "box paste ["),
+        ("box", "\u{f6}nce testleri yaz", "box paste \u{f6}"),
+        ("box", "@src/main.rs explain it", "box typed @src/main.rs "),
+        ("box", "x", "box typed x"),
+        ("box-bare", "write the tests", "box typed w"),
+    ] {
+        let _ = std::fs::remove_file(env.root.join(format!("{mode}.keys")));
+        let id = env.launch(mode);
+        env.wait_screen(&id, "the empty box", ready_box);
+        let began = Instant::now();
+        let sent = env.prompt(&id, text);
+        eprintln!("{mode} {text:?}: {} ms", began.elapsed().as_millis());
+        assert_eq!(sent, Ok(()), "{:?}", env.screen(&id));
+        let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+        assert!(s.contains(&format!("SUBMITTED: {text}")), "{s:?}");
+        assert_eq!(env.keys(mode)[0], first, "{mode} {text:?}");
+        env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .stop(&AgentId::new(&id))
+            .unwrap();
+    }
+}
+
+/// The agent works for longer than the rule waits, right after a text's first character: the rest is given up and the character stays in
+/// the box. It is the node's own, so the next text takes it back and arrives whole; the agent is not deaf for good.
+#[test]
+fn a_first_character_left_in_the_box_is_taken_back_by_the_next_text() {
+    use agora_node::spawn::{deliver_by_rule, StartupRefusal};
+    let env = Env::new("left");
+    let id = env.launch("busy");
+    let agent = AgentId::new(&id);
+    env.wait_screen(&id, "the empty box", ready_box);
+    let notice = "[Agora] New messages are waiting";
+    let send = |text: &str| deliver_by_rule(&env.node().supervisor, &agent, text, true, || {});
+    assert_eq!(send(notice), Err(StartupRefusal::Typed));
+    env.wait_screen(&id, "the box after the work", |s| {
+        s.contains("> [") && !s.contains("WORKING:")
+    });
+    // A window that gains or loses the focus tells the program so; that is no input to the box.
+    let key = |bytes: &[u8]| {
+        let sup = env.node().supervisor.lock().unwrap();
+        sup.terminal(&agent)
+            .unwrap()
+            .send_input(bytes.to_vec())
+            .unwrap();
+    };
+    key(b"\x1b[O");
+    assert_eq!(send("tell me more"), Ok(()), "{:?}", env.screen(&id));
+    let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+    assert!(s.contains("SUBMITTED: tell me more"), "{s:?}");
+}
+
+/// Once a window wrote anything else, the character may be part of a person's text: nothing is taken back and nothing is typed. That
+/// holds for a key that was deleted again, and for a click where the program takes mouse reports.
+#[test]
+fn a_first_character_is_left_alone_once_a_window_wrote_something() {
+    use agora_node::spawn::{deliver_by_rule, StartupRefusal};
+    let env = Env::new("behind");
+    for wrote in [&b"x\x7f"[..], b"\x1b[<0;3;2M\x1b[<0;3;2m"] {
+        let _ = std::fs::remove_file(env.root.join("busy.keys"));
+        let id = env.launch("busy");
+        let agent = AgentId::new(&id);
+        env.wait_screen(&id, "the empty box", ready_box);
+        let send = |text: &str| deliver_by_rule(&env.node().supervisor, &agent, text, true, || {});
+        assert_eq!(send("[Agora] New messages"), Err(StartupRefusal::Typed));
+        env.wait_screen(&id, "the box after the work", |s| {
+            s.contains("> [") && !s.contains("WORKING:")
+        });
+        {
+            let sup = env.node().supervisor.lock().unwrap();
+            let terminal = sup.terminal(&agent).unwrap();
+            terminal.send_input(wrote.to_vec()).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(send("tell me more"), Err(StartupRefusal::NotReady));
+        assert!(env.screen(&id).contains("> ["), "{:?}", env.screen(&id));
+        assert!(!env.keys("busy").iter().any(|k| k.contains("tell")));
+    }
+}
+
+/// A kind that asks for one write (`one_write`) gets the whole text at once, and nothing at all when its box is not empty.
+#[test]
+fn a_kind_that_asks_for_one_write_gets_the_text_whole_or_not_at_all() {
+    use agora_node::spawn::{deliver_by_rule, StartupRefusal};
+    let env = Env::new("one");
+    let id = env.launch("box-one");
+    let agent = AgentId::new(&id);
+    env.wait_screen(&id, "the empty box", ready_box);
+    let send = |text: &str| deliver_by_rule(&env.node().supervisor, &agent, text, true, || {});
+    {
+        let sup = env.node().supervisor.lock().unwrap();
+        let terminal = sup.terminal(&agent).unwrap();
+        terminal.send_input(b"mine".to_vec()).unwrap();
+    }
+    env.wait_screen(&id, "a person's draft", |s| s.contains("> mine"));
+    assert_eq!(send("write the tests"), Err(StartupRefusal::NotReady));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(env.keys("box-one").concat(), "box typed mine");
+    let id = env.launch("box-one");
+    env.wait_screen(&id, "the empty box", ready_box);
+    assert_eq!(env.prompt(&id, "write the tests"), Ok(()));
+    env.wait_screen(&id, "the entered prompt", |s| {
+        s.contains("SUBMITTED: write the tests")
+    });
+    assert_eq!(env.keys("box-one")[1], "box typed write the tests");
+}
+
+/// How long one prompt takes from the call to its Enter, 20 agents one after the other: run by hand, alone on a still machine.
+#[test]
+#[ignore = "a measurement"]
+fn measure_a_prompts_time() {
+    let env = Env::new("cost");
+    let mut took: Vec<u128> = (0..20)
+        .map(|_| {
+            let id = env.launch("box");
+            env.wait_screen(&id, "the empty box", ready_box);
+            let began = Instant::now();
+            assert_eq!(env.prompt(&id, "write the tests, then stop"), Ok(()));
+            let ms = began.elapsed().as_millis();
+            let sup = &env.node().supervisor;
+            sup.lock().unwrap().stop(&AgentId::new(&id)).unwrap();
+            ms
+        })
+        .collect();
+    took.sort_unstable();
+    eprintln!("median {} ms, worst {} ms: {took:?}", took[10], took[19]);
 }

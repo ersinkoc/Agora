@@ -101,3 +101,16 @@ t-6447 (2026-12-12): a prompt in the startup window that is refused because the 
 `[[typed]]` rules see text in it: a paste placeholder, keys a person typed, an earlier try's text. Nothing is typed, and the person is
 told to finish or clear what is there instead of waiting. An agent still starting keeps `not_ready`. A notice of waiting messages
 keeps `not_ready` and its own handling of a box it filled itself.
+
+2026-12-24 (follow-ups, "can a Codex dialog appear after the empty composer"): the ready look says nothing about a dialog the program
+opens before it reads its input, and a whole text typed then is that dialog's keys (`t` trusts a hook in Codex's hook review). The text
+now goes out in two writes: one character, then the rest after the box shows that character (`docs/specs/agent-manifest.md`), each after a
+look right before it and only if nothing else was written since. The first character goes as a paste where the program has pastes on. Read
+in Codex's public source (0.170, 0.176 and 0.179): while a dialog is open a paste goes to the dialog, and the hook review takes none.
+Left: a dialog that acts on a paste, or one letter in a program without pastes; a dialog that opens in the moment between the look and the
+rest; and Claude Code's texts over 800 code units, which go in one write after the look, because its rule takes no text beside its
+placeholder. An agent that is busy for longer than the rule waits can keep the first character in its box; the node remembers it as its
+own until anything else is written to the terminal, and the next text deletes it first, so the box does not stay occupied. A manifest can
+ask for one write (`one_write`). Claude Code and Antigravity do: how their boxes take a pasted character is not known, so they keep
+today's way plus the fresh look, and get the two pieces once a person has seen one message arrive. The refusals and their reasons are
+unchanged.

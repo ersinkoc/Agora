@@ -1242,6 +1242,20 @@ impl Supervisor {
         self.look(id, text, true)
     }
 
+    /// How the node begins to type `line` into terminal agent `id`: how many bytes go first, on their own ([`crate::spawn::first_piece`];
+    /// all of them where the kind takes no text in two), and whether the program takes pastes now (DECSET 2004).
+    pub(crate) fn typing_start(&self, id: &AgentId, line: &str) -> Option<(usize, bool)> {
+        let e = self.agents.get(id)?;
+        let pastes = e.terminal.as_ref()?.bracketed_paste();
+        let two = self.kinds.get(&e.agent.kind)?.manifest.takes_in_two(line);
+        let first = if two {
+            crate::spawn::first_piece(line)
+        } else {
+            line.len()
+        };
+        Some((first, pastes))
+    }
+
     /// [`Self::screen_check`] that takes no placeholder for the text: the box must show exactly `text` (ADR-0153's reviewed input, whose
     /// echo check never accepted a folded text; whether it should is open, t-3219).
     pub(crate) fn screen_check_exact(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use agora_fake_agent::{play, Script};
 
+mod late_dialog;
 mod preview_input;
 
 /// t-11702: starts N `setsid -f sleep 60` for a `--detached-helpers N` among `rest` (each in a session and group of its own, so a kill
@@ -67,6 +68,12 @@ fn main() -> ExitCode {
     }
     if std::env::args().nth(1).as_deref() == Some("--preview-input") {
         return match preview_input::run(std::env::args_os().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(1),
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("--late-dialog") {
+        return match late_dialog::run(std::env::args_os().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::from(1),
         };

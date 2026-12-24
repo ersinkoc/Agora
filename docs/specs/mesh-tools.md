@@ -767,9 +767,11 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   scrollback) or, for a chat agent without a terminal, the end of its transcript; at most 16 KiB. It is untrusted text.
 - **The first prompt** is typed into a terminal helper only after two fresh looks in a row at its live screen (taken then, not the
   paced detection's last result) show the kind's empty input box (`[[ready]]`) and an idle state; line breaks and tabs are typed as
-  spaces. Enter follows only after two later fresh looks in a row show the input box (`input_box`) holding exactly the typed prompt
-  and nothing else, with no dialog or menu on screen (`[[typed]]`), see `agent-manifest.md`. A blocked screen, keys someone else typed
-  into the box, or text that does not show within a second leave it for the user. A kind without these rules never gets its first
+  spaces. It goes out in two writes: its first character, and the rest once the box shows exactly that character on an idle screen,
+  each after a look right before it (in one write for a kind that asks for it, `one_write`; see `agent-manifest.md`). Enter follows
+  only after two later fresh looks in a row show the input box (`input_box`) holding exactly the typed prompt and nothing else, with
+  no dialog or menu on screen (`[[typed]]`), see `agent-manifest.md`. A blocked screen, keys someone else typed into the box, or text
+  that does not show within a second leave it for the user. A kind without these rules never gets its first
   prompt typed, and a prompt long enough to wrap where the kind's `input_box` reads one row is left for the user too. When it is not
   typed within 120 seconds, or not sent, that is recorded as an `AgentStartRefused` with `code = agent.blocked` (its `folder` holds
   the helper's id). t-6193: a kind's `[waits]` (see `agent-manifest.md`) can ask for the empty box to keep showing longer before the

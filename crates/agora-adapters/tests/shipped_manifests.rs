@@ -291,6 +291,24 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             "{}: typed rules\n{screen}",
             f.display()
         );
+        // The node types a prompt's first character alone and goes on only when the box is seen to hold it: the same screen with one
+        // character in place of the text must be read as typed text and nothing else.
+        let raw = std::fs::read_to_string(&f).unwrap_or_default();
+        if typed_text == Some("write the tests") && raw.contains("write the tests") {
+            for one in ["w", "[", "1", "\u{f6}"] {
+                let mut term = AlacrittyTerminal::new(screen_size(&f));
+                let padded = format!("{one}{}", " ".repeat("write the tests".len() - 1));
+                term.feed(raw.replace("write the tests", &padded).as_bytes());
+                assert!(
+                    typed.detect(&term).is_some(),
+                    "{}: {one:?} alone in the box",
+                    f.display()
+                );
+                let pattern = manifest.input_box.as_deref().expect("input_box");
+                let got = Detector::input_box(pattern, &term).expect("the input box");
+                assert!(manifest.box_holds(&got, one), "{}: {got:?}", f.display());
+            }
+        }
         if let Some(text) = typed_text {
             let pattern = manifest.input_box.as_deref().expect("input_box");
             let captured = Detector::input_box(pattern, &term).expect("the input box");

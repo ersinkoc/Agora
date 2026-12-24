@@ -1,0 +1,116 @@
+//! A box whose program opens a dialog before it reads what was typed: the letters typed into the box become the dialog's keys. It
+//! records every key the dialog took, outside the simulated screen.
+
+use std::ffi::OsString;
+use std::fs::OpenOptions;
+use std::io::{self, Read, Write};
+
+const START: &[u8] = b"\x1b[200~";
+const END: &[u8] = b"\x1b[201~";
+
+/// `MODE RECORD`. `late`: the dialog is there before the first byte is read. `after-first`: it opens once the first character was drawn
+/// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
+/// (`dialog k t`) and paste (`dialog paste 5`) the dialog took, and for each piece the box took (`box paste h`, `box typed ello`).
+pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
+    let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    let mode = mode.to_string_lossy().into_owned();
+    let path = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    let _raw = agora_platform::RawMode::enable()?;
+    let mut record = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut out = io::stdout().lock();
+    if !mode.ends_with("-bare") {
+        out.write_all(b"\x1b[?2004h")?;
+    }
+    let mut text = String::new();
+    draw(&mut out, &text, false)?;
+    let mut input = io::stdin().lock();
+    let mut held: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut dialog = false;
+    let mut worked = false;
+    loop {
+        let n = input.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(());
+        }
+        held.extend_from_slice(&chunk[..n]);
+        if mode.starts_with("late") && !dialog {
+            dialog = true;
+            draw(&mut out, &text, dialog)?;
+        }
+        // A paste is one event; every other byte is a key. An unfinished paste or character waits for the rest.
+        while !held.is_empty() {
+            // A focus report is no key.
+            if held.starts_with(b"\x1b[I") || held.starts_with(b"\x1b[O") {
+                held.drain(..3);
+                continue;
+            }
+            // Nor is a mouse report here.
+            if held.starts_with(b"\x1b[<") {
+                let Some(end) = held.iter().position(|b| matches!(b, b'M' | b'm')) else {
+                    break;
+                };
+                held.drain(..=end);
+                continue;
+            }
+            let (piece, pasted, used) = if held.starts_with(START) {
+                let Some(end) = held.windows(END.len()).position(|w| w == END) else {
+                    break;
+                };
+                (held[START.len()..end].to_vec(), true, end + END.len())
+            } else {
+                let end = held.iter().position(|b| *b == 0x1b).unwrap_or(held.len());
+                if end == 0 {
+                    break;
+                }
+                (held[..end].to_vec(), false, end)
+            };
+            let Ok(piece) = String::from_utf8(piece) else {
+                break;
+            };
+            held.drain(..used);
+            if dialog {
+                if pasted {
+                    writeln!(record, "dialog paste {}", piece.chars().count())?;
+                } else {
+                    for key in piece.chars() {
+                        writeln!(record, "dialog k {key}")?;
+                    }
+                }
+                continue;
+            }
+            let how = if pasted { "paste" } else { "typed" };
+            writeln!(record, "box {how} {}", piece.trim_end_matches('\r'))?;
+            for c in piece.chars() {
+                if c == '\u{7f}' {
+                    text.pop();
+                } else if c == '\r' {
+                    write!(out, "\x1b[2J\x1b[HSUBMITTED: {text}\r\n")?;
+                    out.flush()?;
+                    text.clear();
+                } else {
+                    text.push(c);
+                }
+            }
+            if mode == "busy" && !worked {
+                worked = true;
+                write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> {text}")?;
+                out.flush()?;
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+            }
+            if !text.is_empty() || piece.contains('\u{7f}') {
+                dialog = mode.starts_with("after-first");
+                draw(&mut out, &text, dialog)?;
+            }
+        }
+    }
+}
+
+fn draw(out: &mut impl Write, text: &str, dialog: bool) -> io::Result<()> {
+    if dialog {
+        write!(out, "\x1b[2J\x1b[HDIALOG: t trusts, q quits")?;
+    } else {
+        write!(out, "\x1b[2J\x1b[HBOOT-FOOTER\r\n> {text}")?;
+    }
+    out.flush()
+}

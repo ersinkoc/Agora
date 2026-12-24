@@ -696,12 +696,23 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
     (`discover_checkout` says it is not a repository). Allowing a verified superproject path for submodules would bring that case back.
-- **Open question: can a Codex dialog appear after the empty composer, while the node types?** ([the framed composer audit](../reviews/2026-12-04-codex-framed-composer-audit.md),
-  O3, 2026-12-04). ADR-0057 gates the Enter after typing (`[[typed]]` and `input_box`). The typing itself is gated by `[[ready]]` only
-  when it starts. A Codex dialog that appeared between that check and the typing would take the typed letters as its keys. The worst case
-  seen is the hook review's detail screen (`hook_review_detail`), where `t` trusts a hook, which can then run outside the sandbox, and
-  any prompt holds a `t`. Whether any dialog can appear after the empty composer at Codex's start needs a real Codex startup (the
-  maintainer can run one; tests stay synthetic). If one can, one remedy is for the node to check the screen again while it types.
+- **What a dialog that opens while the node types can still take** ([the framed composer
+  audit](../reviews/2026-12-04-codex-framed-composer-audit.md), O3; ADR-0145's note of 2026-12-24). The node sends one character, as a
+  paste where the program takes pastes, and the rest only once the box shows it. In a program without pastes that character is a key: a
+  digit or a `y` can still pick a dialog's option. How each kind with ready rules takes a pasted character and then a burst of keys (its
+  source read on 2026-12-24, no real agent run):
+
+  | Kind | Pasted character, then typed text | Source |
+  | --- | --- | --- |
+  | Codex | inserted; the text after it is a burst of its own, folded over 1,000 characters into a placeholder that counts them, which the rule takes | 0.176.0 |
+  | WrongStack | inserted; the text after it is ordinary input | 21505f22f |
+  | Claude Code | not known (closed source) | |
+  | Antigravity | not known (closed source) | |
+
+  So Claude Code and Antigravity say `one_write = true`: today's way plus the fresh look. Owed (**human**): with a copy of the kind's
+  manifest without that line in the node's manifests folder, one message to a real agent of each arrives whole; then the line goes. A
+  Claude Code text over 800 code units goes in one write in any case: a capture of its box after one character and then a long text
+  would show whether the placeholder rule can take it.
 - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team

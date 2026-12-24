@@ -54,7 +54,8 @@ use serde::Deserialize;
 /// it copied add nothing (ADR-0042 point 2, t-12333).
 /// 51: `[host] answers`, a host whose approvals are answered from the window over its prompt's own connection (ADR-0190
 /// Amendment C, host protocol version 3, t-12314).
-pub const ENGINE_VERSION: u32 = 51;
+/// 52: `one_write`, a kind whose box must get a prompt's text in one write, never its first character alone.
+pub const ENGINE_VERSION: u32 = 52;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -985,6 +986,10 @@ pub struct Manifest {
     /// only when it holds exactly the typed prompt (whitespace ignored, so a wrapped line still counts).
     /// Engine 23 also supports named captures for a one-line alternative or for a bordered composer with several rows.
     pub input_box: Option<String>,
+    /// The box must get a prompt's text in one write: the node looks right before it, but does not send the first character alone and
+    /// wait for it ([`Manifest::takes_in_two`]). For a kind whose box joins the two in some other way (`min_engine` 52).
+    #[serde(default)]
+    pub one_write: bool,
     /// t-3219: how the input box shows a long text typed into it at once, for a kind that folds one into a placeholder (Claude Code
     /// shows a text of more than 800 UTF-16 code units as `[Pasted text #1]`). Older engines ignore it, and such a text is then never
     /// confirmed in the box: it is left there for the person. See [`Manifest::box_holds`].
@@ -1681,6 +1686,21 @@ impl Manifest {
             .map(String::as_str)
     }
 
+    /// Whether `text` may reach the box in two writes, its first characters and then the rest: not when the kind says
+    /// [`Manifest::one_write`], and not when it folds a text that long
+    /// into a placeholder that does not count its characters, because [`Self::box_holds`] takes no text beside such a one.
+    pub fn takes_in_two(&self, text: &str) -> bool {
+        if self.one_write {
+            return false;
+        }
+        let Some(fold) = &self.paste_fold else {
+            return true;
+        };
+        text.encode_utf16().count() <= fold.over
+            || crate::rules::compile(&whole(&fold.placeholder))
+                .is_ok_and(|r| r.capture_names().any(|n| n == Some(FOLD_COUNT)))
+    }
+
     /// ADR-0057: whether the input box, as `input_box` captured it (`got`), holds `text` that the node typed into it at once: exactly that
     /// text, whitespace ignored (a wrapped line still counts), or (t-3219) for a text longer than the kind's `[paste_fold] over`, the
     /// kind's one placeholder for it and nothing else. A shorter text never stands behind a placeholder, so one there is someone else's.
@@ -1971,6 +1991,9 @@ impl Manifest {
             && kind_chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !kind_ok {
             return Err(invalid("kind"));
+        }
+        if self.one_write && self.min_engine < 52 {
+            return Err(invalid("one_write"));
         }
         if !self.install_dirs.is_empty()
             && (self.min_engine < 13
@@ -6299,6 +6322,9 @@ mod paste_fold_tests {
         // Counted as Claude Code counts: a JavaScript string's `length` (401 emoji are 802 code units, 400 are 800).
         assert!(m.box_holds("[Pasted text #1]", &"😀".repeat(401)));
         assert!(!m.box_holds("[Pasted text #1]", &"😀".repeat(400)));
+        // Its placeholder counts nothing, so such a text goes into the box in one write; a shorter one may go in two.
+        assert!(!m.takes_in_two(&long));
+        assert!(m.takes_in_two(&short));
         // Anything beside the one placeholder: someone else's text, a second paste, one of several lines.
         for got in [
             "hi there [Pasted text #2]",
@@ -6314,6 +6340,19 @@ mod paste_fold_tests {
         assert!(plain.paste_fold.is_none());
         assert!(!plain.box_holds("[Pasted text #1]", &long));
         assert!(plain.box_holds(&long, &long));
+    }
+
+    /// A kind may say that its box must get a prompt in one write; an engine that would ignore it is not offered the manifest.
+    #[test]
+    fn a_kind_can_ask_for_one_write() {
+        let split = parse(BOX).unwrap();
+        assert!(split.takes_in_two("write the tests"));
+        let said = format!("{BASE}{BOX}one_write = true\n[process]\nlaunch = [\"k\"]\n");
+        let said = said.replace("min_engine = 1\n", "min_engine = 52\n");
+        assert!(!Manifest::parse(&said)
+            .unwrap()
+            .takes_in_two("write the tests"));
+        assert!(Manifest::parse(&said.replace("52", "51")).is_err());
     }
 
     #[test]
@@ -6353,6 +6392,7 @@ mod paste_fold_tests {
         assert!(m.box_holds("[Pasted Content 1145 chars]", &text));
         assert!(m.box_holds("This is a lo[Pasted Content 1133 chars]", &text));
         assert!(m.box_holds("T[Pasted Content 1144 chars]", &text));
+        assert!(m.takes_in_two(&text));
         for got in [
             // Another count: someone else's paste, or a part of this text lost.
             "[Pasted Content 1144 chars]",
