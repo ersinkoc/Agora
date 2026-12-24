@@ -186,6 +186,16 @@ try {
     const folded = await head.locator('[data-group-counts-one]').waitFor({ timeout: 3000 }).then(() => true, () => false);
     const width = await head.evaluate((h) => h.offsetWidth);
     check(!before.folded && folded && width === before.width, `the counts fold when they grow and the head does not (folded before ${before.folded}, after ${folded}; head ${before.width} -> ${width} px)`);
+    // CI run 51499857285's picture check: a font that comes late gives the name's floor (in `ch`) its new width a frame after "loaded" under reduced motion, when neither
+    // the head nor the counts change their box: only the name's own says so. The counts stayed wide for good, over the room there is.
+    await page.reload();
+    await head.waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 300))));
+    const again = await head.evaluate((h) => ({ width: h.offsetWidth, folded: !!h.querySelector('[data-folded]') }));
+    await head.evaluate((h) => { const name = h.querySelector('[data-group-name]'); name.style.minWidth = `${name.offsetWidth + 40}px`; });
+    const byName = await head.locator('[data-group-counts-one]').waitFor({ timeout: 3000 }).then(() => true, () => false);
+    const after = await head.evaluate((h) => h.offsetWidth);
+    check(!again.folded && byName && after === again.width, `the counts fold when only the name's smallest width grows (folded before ${again.folded}, after ${byName}; head ${again.width} -> ${after} px)`);
     await ctx.close();
   }
 } finally {

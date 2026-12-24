@@ -72,6 +72,8 @@ const pages = [
   // scheme suggests, Aurora (dark) and Lagoon (light). A desktop only: the phone's Agents list has no address in the built demo (`#/demo`
   // is its Home), so e2e-card-editor checks it at 390 px on the development server.
   { name: 'cards-theme', hash: '#/demo', ready: '[data-agent-row][data-frame]', quiet: true, only: 'desktop',
+    // As `plugin` above: the login-fix counts fold after measurement, and the wide ones move every row below (CI run 51499857285).
+    act: (page) => page.locator('[data-project-row="demo-login"] [data-group-counts-one]').waitFor(),
     storage: {
       'agora.shell.place': 'agents',
       'agora.theme.choice.v1': JSON.stringify({ dark: 'starter-aurora', light: 'starter-lagoon' }),

@@ -175,6 +175,10 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     observer?.observe(head);
     // The counts can grow while the head keeps its box: then only their own size says so (t-13658). The icons beside them have one size.
     observer?.observe(counts);
+    // And the name's: its floor (in `ch`) can settle a frame after the font's "loaded", when a transition holds the old one for that frame;
+    // neither the head nor the counts change their box then, and the counts stayed wide for good.
+    const named = head.querySelector('[data-group-name]');
+    if (named) observer?.observe(named);
     return () => { stopFonts(); observer?.disconnect(); };
   }, [words]);
   return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>

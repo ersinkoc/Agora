@@ -1,0 +1,1 @@
+- A project's line in the Agents list no longer stays crowded with all its counts when the window's fonts arrive late and the system asks for reduced motion: the counts fold into one as soon as there is no room for them.
