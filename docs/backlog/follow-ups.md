@@ -15,6 +15,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
   separate processes. Never discard a lock on age alone.
 
+- **Team chat can lose the words of a post if the page reloads before the answer.** A hard reload skips a busy post
+  (`TeamChatComposer.tsx`, `net/reloadDrafts.ts`). It may have arrived. If recovery changes, mark delivery as uncertain,
+  check history first and never restore it as ordinary unsent text or send it automatically. The hub keeps the retry key
+  for 24 hours (`crates/agora-hub/src/hub/team_chat.rs`).
+
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
