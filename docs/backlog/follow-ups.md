@@ -679,15 +679,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a
   person's machine, and matters the day confinement is on by default.
 - **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel, the two
-  Close refusals and the quota command's limits have Windows tests of their own since). Left, each blocked by `sh`, `sleep` or a
-  sparse file, not by the code: the window's diff and the counts stopping git at their time bound (`git.rs`, a 2 GiB sparse file:
-  on Windows a real 2 GiB each run, too much for what it shows); a process that ends its output before it exits (`git.rs`, a `sh`
-  stand-in); the busy-program limit in `doctor.rs`; the supervisor's "a hung write or folder holds up no other agent"
-  (`supervisor/tests.rs`); the terminal's busy-descendant end and stop (`tests/terminal.rs`,
-  `sh` and `setsid`). Not read yet, whole files `#![cfg(unix)]` that may hold Windows cases: agora-node `tests/host_updated.rs`,
-  `tests/git_config_cleanup.rs`, `tests/private_worktrees.rs`; agora-platform `tests/stop_request_wait.rs`,
-  `tests/stop_restore.rs`, `tests/local_stream_wait.rs`. About eight `tests/*.rs` print "no sh on PATH" and run on Windows only
-  with Git's `usr\bin` on PATH.
+  Close refusals and the quota command's limits have Windows tests of their own since). Left: the window's diff and the counts
+  stopping git at their time bound (`git.rs`, a 2 GiB sparse file: on Windows a real 2 GiB each run, too much for what it shows);
+  the supervisor's "a hung write or folder holds up no other agent" (`supervisor/tests.rs`); the terminal's busy-descendant end
+  and stop (`tests/terminal.rs`, `sh` and `setsid`). Not to be twinned: a process that ends its output before it exits (`git.rs`),
+  since no stand-in shipped with Windows does that (a PowerShell script and a C# program both keep the pipe open until they exit;
+  only Python's `os.close(1)` ends it early); the busy-program limit (`doctor.rs`), a Unix `ETXTBSY`. The whole `#![cfg(unix)]`
+  files, read 2026-12-24: `stop_request_wait.rs` (a signal pipe, and a child asked to stop between fork and exec; on Windows the
+  wait looks every 100 ms for the session's end, which no test can bring) and `stop_restore.rs` (`restore_terminal_on_stop` does
+  nothing on Windows) are Unix by nature; `private_worktrees.rs` and `local_stream_wait.rs` have their Windows cases since;
+  `host_updated.rs` and `git_config_cleanup.rs` are in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
+  Windows only with Git's `usr\bin` on PATH.
 - **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's
   time limit is counted on `agora_platform::awake`, on Windows `QueryUnbiasedInterruptTime`, which Microsoft documents as leaving
   out sleep and hibernation. Whether a laptop in Modern Standby (S0 low-power idle, the usual "sleep" of newer laptops) is left out
