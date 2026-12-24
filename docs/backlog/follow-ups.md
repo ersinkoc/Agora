@@ -16,6 +16,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Across their widths, `elementFromPoint` found no extension to 24 px. Two pixels above and below each centre line's
   ends hit surrounding non-button content. Check extra padding and neighbouring targets in both themes before resizing.
 
+- **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
+  times out of three alone; a whole run on another Windows machine was green. `agora-node/tests/skip_approval.rs`
+  (`an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick`) gives the slow agent 10 s to start; the whole test takes 7 to 8 s there
+  even alone. `agora-hub/src/server/replica/tests.rs` (`a_flush_is_held_only_once_its_whole_round_is_acknowledged`) waits 5 s for a flush whose
+  acknowledgements are sent for 1.5 s, and got `TimedOut`. Find what each waits for before making a wait longer.
+  The two port tests in `agora/tests/front_door.rs` (`two_first_starts_at_once_get_a_port_each`,
+  `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept`) can be red on a busy disk too: a hub that needs more than the 20 s
+  `agora` gives it was seen on blackview while another build ran.
 - **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532). Open Settings, Keyboard,
   focus Find a command or a key, type, then dismiss the keyboard. In a WebKit component test with a simulated
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
