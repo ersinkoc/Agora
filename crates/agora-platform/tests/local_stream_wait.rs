@@ -1,10 +1,9 @@
 //! `LocalStream::wait_writable` and `set_read_timeout_or_closed` (issue #830).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-#![cfg(unix)]
 
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use agora_platform::ReadTimeout;
 
@@ -34,6 +33,8 @@ fn an_idle_stream_is_writable_at_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Unix only: on Windows a pipe's writability is not polled; `wait_writable` answers at once and the send's write timeout bounds it.
+#[cfg(unix)]
 #[test]
 fn a_full_stream_waits_the_whole_time_given_and_not_less() {
     let (mut w, _r, dir, _l) = pair("full");
@@ -43,7 +44,7 @@ fn a_full_stream_waits_the_whole_time_given_and_not_less() {
     let chunk = vec![0u8; 64 << 10];
     while w.write(&chunk).is_ok() {}
     let want = Duration::from_millis(300);
-    let began = Instant::now();
+    let began = std::time::Instant::now();
     let writable = w.wait_writable(want).unwrap();
     let took = began.elapsed();
     assert!(!writable, "a full stream is not writable");

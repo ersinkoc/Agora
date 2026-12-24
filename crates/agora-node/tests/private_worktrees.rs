@@ -1,7 +1,7 @@
 //! t-5219 F2560: the agents' worktrees are copies of the person's projects, so the folder they are made in is the person's only. A
 //! missing one is made 0700, one an older version left open is closed before a worktree is put in it, and one that belongs to another
-//! user is refused before anything is made (`node.policy_denied`, rule `worktrees_not_owned`).
-#![cfg(unix)]
+//! user is refused before anything is made (`node.policy_denied`, rule `worktrees_not_owned`). On Windows the folder gets the
+//! owner's ACL alone, as it is made and when an older version left it open; a folder that cannot be closed is only logged there.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use agora_adapters::Manifest;
 use agora_core::NodeId;
@@ -9,7 +9,9 @@ use agora_node::supervisor::{
     NodeLimits, RestartPolicy, StartRequest, Supervisor, SupervisorConfig,
 };
 use agora_node::terminal::TerminalOptions;
+#[cfg(unix)]
 use agora_protocol::ErrorCode;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,10 +75,12 @@ fn request(checkout: &Path, worktrees: &Path, name: &str) -> StartRequest {
     }
 }
 
+#[cfg(unix)]
 fn mode(p: &Path) -> u32 {
     std::fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
+#[cfg(unix)]
 #[test]
 fn a_worktree_is_made_only_in_a_folder_that_is_the_persons_only() {
     let (root, checkout) = repo("own");
@@ -96,6 +100,7 @@ fn a_worktree_is_made_only_in_a_folder_that_is_the_persons_only() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_worktrees_folder_of_another_user_is_refused_before_anything_is_made() {
     // The filesystem root is another user's (root's) folder, unless the test runs as root: then there is no other user to use.
@@ -128,4 +133,97 @@ fn a_worktrees_folder_of_another_user_is_refused_before_anything_is_made() {
         String::from_utf8_lossy(&branches.stdout)
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The folder's access entries from its security descriptor (`icacls /save`, SDDL): each as (flags, account SID). SIDs, never names,
+/// so the test reads the same in every language of Windows. `WD` is Everyone; `ID` in the flags marks an inherited entry.
+#[cfg(windows)]
+fn entries(p: &Path) -> Vec<(String, String)> {
+    let saved = p.with_extension("acl");
+    let out = Command::new("icacls")
+        .arg(p)
+        .arg("/save")
+        .arg(&saved)
+        .arg("/q")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let bytes = std::fs::read(&saved).unwrap();
+    let _ = std::fs::remove_file(&saved);
+    let wide: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let text = String::from_utf16_lossy(&wide);
+    let sddl = text.lines().nth(1).unwrap_or_default();
+    let dacl = sddl.split_once("D:").map(|(_, d)| d).unwrap_or_default();
+    let dacl = dacl.split("S:").next().unwrap_or_default();
+    dacl.split('(')
+        .filter_map(|ace| ace.split(')').next())
+        .filter(|ace| !ace.is_empty())
+        .map(|ace| {
+            let fields: Vec<&str> = ace.split(';').collect();
+            let flags = fields.get(1).copied().unwrap_or_default().to_owned();
+            let sid = fields.last().copied().unwrap_or_default().to_owned();
+            (flags, sid)
+        })
+        .collect()
+}
+
+/// Whether Everyone is let in, and whether anything is inherited from the folder above.
+#[cfg(windows)]
+fn open_or_inherited(p: &Path) -> (bool, bool) {
+    let e = entries(p);
+    (
+        e.iter().any(|(_, sid)| sid == "WD" || sid == "S-1-1-0"),
+        e.iter().any(|(flags, _)| flags.contains("ID")),
+    )
+}
+
+/// Windows: a worktrees folder lets no other user in. One a start makes gets the owner's access alone, not what its parent passes on;
+/// one an older install left open (Everyone, inherited) is closed at the next start. Everyone stands in for another user.
+#[cfg(windows)]
+#[test]
+fn a_windows_worktrees_folder_lets_no_other_user_in() {
+    let (root, checkout) = repo("own-win");
+    // The test's own folder is opened to Everyone, so what is inherited from it shows.
+    let open = Command::new("icacls")
+        .arg(&root)
+        .args(["/grant", "*S-1-1-0:(OI)(CI)(M)"])
+        .output()
+        .unwrap();
+    assert!(open.status.success(), "{open:?}");
+    let mut sup = supervisor(&root);
+
+    let made = root.join("made").join("worktrees");
+    let _ = sup.start(&request(&checkout, &made, "a"), Instant::now());
+    assert!(made.is_dir(), "the start made the worktrees folder");
+    let made_entries = entries(&made);
+
+    let old = root.join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    let before = open_or_inherited(&old);
+    let _ = sup.start(&request(&checkout, &old, "b"), Instant::now());
+    let old_entries = entries(&old);
+    let after = open_or_inherited(&old);
+    let made_now = open_or_inherited(&made);
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(
+        before,
+        (true, true),
+        "the old folder was open and inherited"
+    );
+    assert_eq!(
+        made_now,
+        (false, false),
+        "a worktrees folder the node made: {made_entries:?}"
+    );
+    assert_eq!(
+        after,
+        (false, false),
+        "an open worktrees folder: {old_entries:?}"
+    );
 }
