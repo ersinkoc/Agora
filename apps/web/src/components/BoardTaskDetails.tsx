@@ -19,6 +19,7 @@ import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
+import { useWindowDraft } from './useWindowDraft';
 import { draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { StateAvatar } from './StateAvatar';
 import { restoreDialogFocus } from './kit/dialogFocus';
@@ -105,7 +106,7 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 // Like a room left in Team chat, these words live only in this window. Lock and sign-out clear them.
 type TaskDraft = { original: Draft; value: Draft; uncertain: boolean };
-type NoteDraft = { key: string; era: number; text: string; uncertain: boolean };
+type NoteDraft = { key: string; text: string; uncertain: boolean };
 // A later refusal cannot rule out an earlier save whose answer never came.
 const uncertainSave = (error: unknown) => boardEditError(error) === 'board-task-answer-lost' || mayHaveHappened(error);
 const taskDraftKey = (board: BoardModel, task?: BoardTaskModel, stage?: number) =>
@@ -136,8 +137,6 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   const changed = !!restored && !sameFields(restored.original, initial);
   const uncertain = useRef(restored?.uncertain ?? false);
   const forget = useRef(false);
-  const latest = useRef(draft);
-  latest.current = draft;
   const [problem, setProblem] = useState<BoardProblem>('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -146,16 +145,11 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   useEffect(() => { saving?.(pending); }, [saving, pending]);
   useEffect(() => () => saving?.(false), [saving]);
   const era = useRef(draftsCleared());
-  useEffect(() => {
-    keepDraft(key, undefined);
-    return () => {
-      const value = latest.current;
-      if (forget.current || era.current !== draftsCleared()) return;
-      if (!sameFields(value, initial) || value.dependsOn.length) {
-        keepDraft(key, { original: restored?.original ?? initial, value, uncertain: uncertain.current } satisfies TaskDraft);
-      }
-    };
-  }, [key, initial, restored]);
+  useEffect(() => { keepDraft(key, undefined); }, [key]);
+  useWindowDraft(key, () => {
+    if (forget.current || (sameFields(draft, initial) && !draft.dependsOn.length)) return;
+    return { key, value: { original: restored?.original ?? initial, value: draft, uncertain: uncertain.current } satisfies TaskDraft };
+  });
   useEffect(() => {
     genRef.current++;
     busy.current = false;
@@ -372,11 +366,11 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const busy = useRef(false);
   const note = useRef<NoteDraft | undefined>(undefined);
   const forgetNote = () => { note.current = undefined; setNoteRestored(false); };
-  useEffect(() => () => {
+  useWindowDraft(JSON.stringify([boardKey(board), task.taskId]), () => {
     const n = note.current;
-    if (n?.text && !busy.current && n.era === draftsCleared()) keepDraft(n.key, n);
     note.current = undefined;
-  }, [board.projectId, board.writer?.id, task.taskId]);
+    if (n?.text && !busy.current) return { key: n.key, value: n };
+  });
   const genRef = useRef(0);
   const intentLeft = useRef(intent);
   const read = api.read;
@@ -461,7 +455,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       const claim = task.status === 'claimed' && revision != null ? revision : 0;
       const key = JSON.stringify(['task-note', boardKey(board), taskId, target, String(claim)]);
       const saved = takeKeptDraft(key) as NoteDraft | undefined;
-      note.current = saved ?? { key, era: draftsCleared(), text: '', uncertain: false };
+      note.current = saved ?? { key, text: '', uncertain: false };
       setReason(note.current.text);
       setNoteRestored(!!saved);
       setConfirm({ kind: 'finish', target, revision: claim, status: task.status });
