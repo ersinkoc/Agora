@@ -32,9 +32,9 @@ curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
 
 The following example is from Linux. Your version and folder may differ.
 ```
-Downloading agora 0.3.63 for x86_64-unknown-linux-gnu
+Downloading agora X.Y.Z for x86_64-unknown-linux-gnu
 Checksum and release signature verified
-Installed /home/you/.local/bin/agora (Agora 0.3.63)
+Installed /home/you/.local/bin/agora (Agora X.Y.Z)
 Added /home/you/.local/bin to PATH in /home/you/.profile
 Next: run 'agora' to set this machine up (it asks whether to start agora when you log in).
 Open a new terminal (or run: export PATH="/home/you/.local/bin:$PATH") to use agora.
@@ -290,8 +290,8 @@ Some releases come first as previews, tagged `vX.Y.Z-preview.N`. They are signed
 pre-releases, never as the latest release. So the install scripts, `agora update` without a version and a hub's own check for new
 versions never pick one up by themselves.
 
-- **One machine, by hand.** Name the version: `agora update --version 0.3.87-preview.1`, or `install.sh --version 0.3.87-preview.1`.
-- **Machines that follow your hub.** Keep the preview on the hub with `agora hub releases add 0.3.87-preview.1 --channel preview`. A
+- **One machine, by hand.** Name the version: `agora update --version X.Y.Z-preview.1`, or `install.sh --version X.Y.Z-preview.1`.
+- **Machines that follow your hub.** Keep the preview on the hub with `agora hub releases add X.Y.Z-preview.1 --channel preview`. A
   machine whose policy file says `update.channel = preview` is offered it, and `update.auto = preview` takes it by itself. A machine on
   the stable channel (the default) is never offered a preview and never applies one.
 - **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`

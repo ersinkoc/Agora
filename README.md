@@ -177,7 +177,7 @@ and save the key as `~/.agora/release-key`. On a machine already set up they off
 (`agora service install`); on a new one `agora` asks that on its first run. They never stop or restart a running Agora. Options:
 `--version X.Y.Z`, `--dir DIR`, `--no-modify-path`, `--service`, `--no-service`, `--desktop`, `--no-desktop`, `--base-url URL`
 (`-Version`, `-Dir`, ... in PowerShell). To pass
-them through a pipe: `curl -fsSL .../install.sh | sh -s -- --version 0.3.87`.
+them through a pipe, replace `X.Y.Z` with the release you want: `curl -fsSL .../install.sh | sh -s -- --version X.Y.Z`.
 
 By hand: releases include the web app. Choose the binary for Linux (x64 or ARM64), macOS (Intel or Apple Silicon),
 or Windows (x64), and download its `.sha256` and `.sig` files. Save the repository's
@@ -226,8 +226,8 @@ code from it and enroll the local node.
 target/release/agora hub run --listen 127.0.0.1:7443
 
 target/release/agora hub code
-target/release/agora node enroll --hub wss://localhost:7443 --ca ~/.agora/hub/ca.pem --code XXXX-XXXX --id laptop
-target/release/agora node run --project /path/to/myproject
+target/release/agora wing enroll --hub wss://localhost:7443 --ca ~/.agora/hub/ca.pem --code XXXX-XXXX --id laptop
+target/release/agora wing run --project /path/to/myproject
 ```
 
 Open `https://localhost:7443/` and sign in with the separate one-time sign-in code printed by the hub.
