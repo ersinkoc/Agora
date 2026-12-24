@@ -31,6 +31,64 @@ mod app_tests {
         )
     }
 
+    #[test]
+    fn matching_agent_names_and_numbers_on_two_machines_are_distinct_before_acting() {
+        use crate::split::{agent_label, app_rows, decision_label};
+        use agora_protocol::v1::{AgentSnapshot, NodeSnapshot, Snapshot};
+        let mut s = Snapshot::default();
+        for n in [1, 6] {
+            let node = format!("node-{n}");
+            s.nodes.push(NodeSnapshot {
+                node_id: node.clone(),
+                online: true,
+                display_name: format!("東京統合検証機械-محطة-istanbul-integration-runner-{n}"),
+                ..Default::default()
+            });
+            s.agents.push(AgentSnapshot {
+                agent_id: format!("{node}/agent-1"),
+                node_id: node,
+                kind: "codex".into(),
+                running: true,
+                ..Default::default()
+            });
+        }
+        let ids = ["node-1/agent-1", "node-6/agent-1"];
+        assert_eq!(agent_label(&s, ids[0]), agent_label(&s, ids[1]));
+        for lang in ["en", "tr"] {
+            let catalog = in_words(lang);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let rows = app_rows(&s, 0, &t);
+            for w in [60, 80] {
+                let area = Rect::new(0, 0, w, 24);
+                let mut app = App::default();
+                app.settle_selection(&rows);
+                let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, w, &t);
+                for (i, id) in ids.iter().enumerate() {
+                    let visible = id.strip_prefix("node-").unwrap();
+                    assert!(lines[2 * i + 1].contains(visible), "{lang} {w}: {lines:?}");
+                    for key in [
+                        "tui-stop-confirm",
+                        "tui-forget-confirm",
+                        "tui-resume-confirm",
+                        "tui-again-confirm",
+                    ] {
+                        let label = decision_label(
+                            &s,
+                            id,
+                            matches!(key, "tui-resume-confirm" | "tui-again-confirm"),
+                        );
+                        assert!(label.contains(id) && label.contains(&s.nodes[i].display_name));
+                        let question = t(key, &[("agent", Arg::Str(label))]);
+                        assert!(dialog_fits(area, &[question]));
+                    }
+                }
+            }
+        }
+        s.agents.pop();
+        assert_eq!(decision_label(&s, ids[0], false), agent_label(&s, ids[0]));
+        assert_eq!(decision_label(&s, ids[0], true), "agent-1");
+    }
+
     fn rows() -> Vec<Row> {
         ["claude", "codex", "shell"]
             .iter()

@@ -987,10 +987,10 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     // ADR-0060: an agent that stopped with its machine comes back (u) or starts again in its folder (U).
                     PlainKey::Resume => {
                         if let Some(sn) = &snapshot {
-                            let local = selected
-                                .split_once('/')
-                                .map_or(selected.as_str(), |(_, l)| l);
-                            let agent = [("agent", Arg::Str(local.to_string()))];
+                            let agent = [(
+                                "agent",
+                                Arg::Str(agora_tui::split::decision_label(sn, &selected, true)),
+                            )];
                             notice = match resume_key(sn, &selected, k, &mut armed, Instant::now())
                             {
                                 ResumeKey::NotInterrupted => {
@@ -1025,7 +1025,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                             } else {
                                 let name = snapshot.as_ref().map_or_else(
                                     || selected.clone(),
-                                    |s| agora_tui::split::agent_label(s, &selected),
+                                    |s| agora_tui::split::decision_label(s, &selected, false),
                                 );
                                 let question = say
                                     .text(key!("tui-forget-confirm"), &[("agent", Arg::Str(name))]);
@@ -1048,7 +1048,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                             });
                             let name = snapshot.as_ref().map_or_else(
                                 || selected.clone(),
-                                |s| agora_tui::split::agent_label(s, &selected),
+                                |s| agora_tui::split::decision_label(s, &selected, false),
                             );
                             let question =
                                 say.text(key!("tui-stop-confirm"), &[("agent", Arg::Str(name))]);

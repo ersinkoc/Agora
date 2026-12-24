@@ -292,6 +292,9 @@ the same rules and refusals as above, never a panic), the reducer and the preset
 `crates/agora-tui/src/layout/testdata/web-layout.json` was written by the web's own reducer and serialiser, and a test reads it and
 writes it back as the same JSON; the file the Rust writer makes was also read back by the web's parser as the same layout.
 
+- **Agents with matching names.** When two rows would read the same across machines, their addresses come first in the tree and tabs.
+  A long shared machine prefix is shortened there. Stop, remove and request questions include the address and machine name when the
+  agent name is ambiguous. Resume and Start again also distinguish repeated local IDs.
 - **The tabs are the 1x1 layout.** Until you tile, the client is as before: the agents you open are tabs. A layout that is one tab
   group of agents is drawn as those tabs; any other layout is tiled.
 - **Drawing:** each pane on screen has a one-line bar (the agent's name or the panel's; a tab group's tabs as `1:name 2:name`; `!`

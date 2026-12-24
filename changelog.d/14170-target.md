@@ -1,0 +1,1 @@
+- In the terminal client, matching agents on different machines show their addresses before you type, stop, resume or answer a request.

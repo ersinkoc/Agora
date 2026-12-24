@@ -102,10 +102,10 @@ pub(super) fn command(
         }
         // ADR-0060: an agent that stopped with its machine comes back (u) or starts again in its folder (U).
         'u' | 'U' => {
-            let local = selected
-                .split_once('/')
-                .map_or(selected.as_str(), |(_, l)| l);
-            let agent = [("agent", Arg::Str(local.to_string()))];
+            let agent = [(
+                "agent",
+                Arg::Str(agora_tui::split::decision_label(&s, &selected, true)),
+            )];
             let byte = if k == 'u' { b'u' } else { b'U' };
             c.notice = match resume_key(&s, &selected, byte, &mut c.armed, Instant::now()) {
                 ResumeKey::NotInterrupted => say.text(key!("tui-resume-not-interrupted"), &[]),
@@ -123,7 +123,7 @@ pub(super) fn command(
             c.notice = if running {
                 say.text(key!("tui-forget-running"), &[])
             } else {
-                let name = agora_tui::split::agent_label(&s, &selected);
+                let name = agora_tui::split::decision_label(&s, &selected, false);
                 over_console(say, c, session, None, rx, |session, ask| {
                     let question =
                         say.text(key!("tui-forget-confirm"), &[("agent", Arg::Str(name))]);
@@ -146,7 +146,7 @@ pub(super) fn command(
                 .filter(|a| a.running && a.parent_agent_id == selected)
                 .count();
             let running = s.agents.iter().any(|a| a.agent_id == selected && a.running);
-            let name = agora_tui::split::agent_label(&s, &selected);
+            let name = agora_tui::split::decision_label(&s, &selected, false);
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
                 let question = say.text(key!("tui-stop-confirm"), &[("agent", Arg::Str(name))]);
                 if running && !confirmed(ask, &question, CONFIRM_WAIT) {

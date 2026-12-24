@@ -326,7 +326,7 @@ pub(super) fn request_text_lines(
     let mut lines = vec![say.text(key!("tui-attention"), &[])];
     lines.extend(lines_of(&plain(&format!(
         "{}: {}",
-        agora_tui::split::agent_label(s, &a.agent_id),
+        agora_tui::split::decision_label(s, &a.agent_id, false),
         a.action
     ))));
     if !a.detail.ends_with('…') {

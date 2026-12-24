@@ -375,11 +375,14 @@ const ACCENT_NAMES: [&str; 7] = ["amber", "teal", "violet", "rose", "slate", "sk
 /// An agent's name as the web window shows it, "kind · colour", the colour picked from its hub-wide id with the web's hash (31 times the
 /// previous value plus each UTF-16 unit, modulo 2^32), so both clients call the same agent the same thing.
 pub fn agent_name(agent_id: &str, kind: &str) -> String {
+    format!("{kind} · {}", accent_name(agent_id))
+}
+
+fn accent_name(agent_id: &str) -> &'static str {
     let h = agent_id
         .encode_utf16()
         .fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u32::from(u)));
-    let accent = ACCENT_NAMES[usize::try_from(h).unwrap_or(0) % ACCENT_NAMES.len()];
-    format!("{kind} · {accent}")
+    ACCENT_NAMES[usize::try_from(h).unwrap_or(0) % ACCENT_NAMES.len()]
 }
 
 /// ADR-0063: the tree as the app shell's rows: a heading per machine (online first, then by name), then its agents, helpers indented
@@ -393,6 +396,41 @@ pub fn agent_label(s: &Snapshot, agent_id: &str) -> String {
             || local(agent_id).to_string(),
             |a| agent_name(&a.agent_id, crate::render::shown_kind(a)),
         )
+}
+
+fn shown_name(a: &AgentSnapshot) -> (&str, &'static str) {
+    (crate::render::shown_kind(a), accent_name(&a.agent_id))
+}
+
+/// The name on a decision must identify one agent. A resume normally shows the local id;
+/// it can repeat on another machine even when the two agents have different colours.
+pub fn decision_label(s: &Snapshot, id: &str, resume: bool) -> String {
+    let Some(a) = s.agents.iter().find(|a| a.agent_id == id) else {
+        return plain(local(id));
+    };
+    let shown = shown_name(a);
+    let ambiguous = s.agents.iter().any(|other| {
+        other.agent_id != id
+            && ((resume && local(&other.agent_id) == local(id)) || shown_name(other) == shown)
+    });
+    if !ambiguous {
+        return if resume {
+            local(id).to_string()
+        } else {
+            agent_name(id, shown.0)
+        };
+    }
+    let machine = s
+        .nodes
+        .iter()
+        .find(|n| n.node_id == a.node_id)
+        .map_or("", name);
+    let mut label = format!("{} · {}", plain(id), agent_name(id, shown.0));
+    if !machine.is_empty() && machine != a.node_id {
+        label.push_str(" · ");
+        label.push_str(&plain(machine));
+    }
+    label
 }
 
 /// ADR-0123 decision 4: the model and the effort an agent runs with, worked out as the window's `modelAndEffort` does, from what it was
@@ -860,14 +898,50 @@ pub(crate) fn by_number(id: &str) -> (&str, u64, &str) {
 /// Agents that would read the same (dozens of `shell · rose` once there are many: eight accent names) get their number after the
 /// name, so every row says which agent it is.
 fn tell_apart(rows: &mut [crate::app::Row]) {
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for r in rows.iter().filter(|r| !r.header) {
-        *seen.entry(r.label.trim().to_string()).or_default() += 1;
+    // Keep the first row's index, not a second copy of its address. Machines may have a
+    // long common prefix. Omit only that shared part when it would hide the difference.
+    let mut seen = std::collections::HashMap::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, r)| !r.header) {
+        let (first, count, shared) = seen
+            .entry(row.label.trim().to_string())
+            .or_insert((i, 0usize, None));
+        *count += 1;
+        if *first == i {
+            continue;
+        }
+        fn machine(r: &crate::app::Row) -> &str {
+            r.id.split_once('/').map_or("", |(node, _)| node)
+        }
+        let a = machine(&rows[*first]);
+        let b = machine(row);
+        if a != b {
+            let end = a
+                .chars()
+                .zip(b.chars())
+                .take_while(|(l, r)| l == r)
+                .map(|(c, _)| c.len_utf8())
+                .sum::<usize>();
+            *shared = Some(end.min(shared.unwrap_or(end)));
+        }
     }
     for r in rows.iter_mut().filter(|r| !r.header) {
-        if seen.get(r.label.trim()).is_some_and(|n| *n > 1) {
-            let number = local(&r.id).trim_start_matches("agent-");
-            r.label = format!("{} {number}", r.label);
+        match seen.get(r.label.trim()) {
+            Some((_, _, Some(shared))) => {
+                let mut address = if *shared >= 5 {
+                    format!("…{}", plain(&r.id[*shared..]))
+                } else {
+                    plain(&r.id)
+                };
+                let name = r.label.trim_start();
+                let name = name.strip_prefix("↳ ").unwrap_or(name);
+                address.push(' ');
+                r.label.insert_str(r.label.len() - name.len(), &address);
+            }
+            Some((_, count, None)) if *count > 1 => {
+                r.label.push(' ');
+                r.label.push_str(local(&r.id).trim_start_matches("agent-"));
+            }
+            _ => {}
         }
     }
 }
@@ -1593,6 +1667,27 @@ mod tests {
             !rows[0].split_once('│').unwrap().1.contains("tui-attention"),
             "{rows:#?}"
         );
+    }
+
+    #[test]
+    fn addresses_follow_the_helper_mark_and_are_separated_from_unindented_names() {
+        let mut rows = app_rows(&snapshot(), 0, &text);
+        rows.retain(|r| !r.header);
+        let mut parent = rows[0].clone();
+        parent.label = " parent".into();
+        let mut a = rows[0].clone();
+        a.id = "east/agent-1".into();
+        let mut b = a.clone();
+        b.id = "west/agent-1".into();
+        for prefix in ["   ↳ ", ""] {
+            a.label = format!("{prefix}codex");
+            b.label.clone_from(&a.label);
+            let mut list = [parent.clone(), a.clone(), b.clone()];
+            tell_apart(&mut list);
+            assert_eq!(list[0], parent);
+            assert_eq!(list[1].label, format!("{prefix}east/agent-1 codex"));
+            assert_eq!(list[2].label, format!("{prefix}west/agent-1 codex"));
+        }
     }
 
     #[test]
