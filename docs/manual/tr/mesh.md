@@ -79,6 +79,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Giriş kutusuna veya talimata şu sabit bildirim eklenir.
   `[Agora] New messages are waiting in your inbox. Read them with the
   agora-mesh inbox tool.`
+  Dar bir terminalde daha kısa olanı yazılır: `[Agora] Read your agora-mesh inbox.`
   Mesajları `inbox` ile okuyun. Bildirim hiçbir mesajın metnini içermez. Kullanıcının başlattığı diğer ajanlarda yalnızca pencerede okunmamış mesaj sayısı görünür.
   Erişilebilir kalmak için `inbox_wait` çağrısını yineleyin.
   Eski Agora sürümleri sayıyı içeren bir satır yazardı. Enter tuşuna basılmadan kutuda kalmış eski bir satır sizin yerinize gönderilmez ve yeni satırları engeller.
@@ -129,6 +130,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 Terminal ajanı bir bildirimi kaçırırsa makinesinde `agora doctor` çalıştırın.
 Giriş kutusunun dolu olduğunu belirten uyarı, mevcut metin korunsun diye son bildirimi atlanan ajanları listeler.
 Bir şey göndermeden veya temizlemeden önce terminali açıp taslağı kontrol edin. Ajandan gelen kutusunu okumasını isteyin.
+İkinci bir uyarı, terminali kısa bildirim için bile dar olan ajanları listeler. Terminali en az 40 sütun genişliğe getirin.
 Makine günlüğü de atlanan bildirimleri kaydeder.
 
 ## Terminal ajanına ilerlemeyi kaydetmesini hatırlatma

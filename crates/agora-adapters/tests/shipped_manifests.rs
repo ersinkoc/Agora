@@ -14,6 +14,9 @@ const MESH_NOTICE: &str =
 const CURRENT_NOTICE: &str =
     "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 
+/// The node's notice for a one-line box that has no room for the one above.
+const SHORT_NOTICE: &str = "[Agora] Read your agora-mesh inbox.";
+
 /// What `typed_manual.screen` (cut from Claude Code's `permission.screen` capture) has in its input box.
 const MANUAL_TEXT: &str = "Use the Bash tool to run exactly: touch probe.txt";
 
@@ -676,10 +679,44 @@ fn codex_unframed_composer_does_not_confirm_two_prompt_rows() {
     let boxed = |text: &str| format!("› {text}");
     let notice = boxed(MESH_NOTICE);
     assert_eq!(inspect(&[&notice]), (true, Some(MESH_NOTICE.to_string())));
+    assert_eq!(
+        inspect(&[&boxed(SHORT_NOTICE)]),
+        (true, Some(SHORT_NOTICE.to_string()))
+    );
     let edited = MESH_NOTICE.replace("your inbox", "our inbox");
     assert_eq!(inspect(&[&boxed(&edited)]), (true, Some(edited)));
     assert!(!inspect(&[&notice, "› Other draft"]).0);
     assert!(!inspect(&[&notice, "  more text"]).0);
+}
+
+/// The short notice is typed where the long one has no room: codex's unframed box at 38 to 91 columns. No screen was captured there, so
+/// the captured box and status line are drawn at those widths: the status line in one row, as captured, is confirmed by the rules; cut
+/// or wrapped onto a second row, the box is still read as exactly the notice (the node's second way to its Enter, t-6321).
+#[test]
+fn codex_unframed_composer_reads_the_short_notice_in_a_narrow_pane() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("codex.toml")).unwrap()).unwrap();
+    let typed = Detector::typed(&manifest);
+    let input_box = manifest.input_box.as_deref().unwrap();
+    let inspect = |cols: u16, status: &str| {
+        let mut term = AlacrittyTerminal::new(Size { cols, rows: 24 });
+        term.feed(format!("\r\n› {SHORT_NOTICE}\r\n{status}").as_bytes());
+        (
+            typed.detect(&term).is_some(),
+            Detector::input_box(input_box, &term),
+        )
+    };
+    let read = Some(SHORT_NOTICE.to_string());
+    for cols in [38, 60, 80, 91] {
+        assert_eq!(
+            inspect(cols, "  GPT-6.2-Sol · /home/user"),
+            (true, read.clone()),
+            "{cols}"
+        );
+    }
+    let wrapped = "  GPT-6.2-Sol default ·\r\n  /home/user/a-folder";
+    assert_eq!(inspect(38, wrapped), (false, read), "two rows");
 }
 
 #[test]

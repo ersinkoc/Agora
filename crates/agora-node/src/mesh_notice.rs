@@ -361,6 +361,12 @@ fn text() -> String {
     )
 }
 
+/// The same notice for an input box that reads one line only and has no room for [`text`] now ([`crate::supervisor::Supervisor::box_room`]).
+/// Fixed too, so one left in a box is known again whatever width the next try finds.
+fn short_text() -> String {
+    format!("[{}] Read your agora-mesh inbox.", agora_core::brand::NAME)
+}
+
 /// One running agent as the supervision loop saw it, for [`Notices::tick`].
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -1685,13 +1691,28 @@ pub fn host_unknown_events(data_dir: &Path, now_ms: u64) -> Option<(usize, Strin
     found.map(|word| (count, word))
 }
 
-/// Recently observed occupied composers whose latest recorded wake attempt still found the box occupied.
+/// For `agora doctor`: the agents whose latest recorded wake attempt, within [`REPEAT`] before `now_ms`, found their input box
+/// already holding text, sorted.
 pub(crate) fn recent_occupied_boxes(data_dir: &Path, now_ms: u64) -> Vec<String> {
+    recent_skips(
+        data_dir,
+        now_ms,
+        " skipped reason=not_ready state=idle ready=no box=occupied",
+    )
+}
+
+/// [`recent_occupied_boxes`] for the agents whose box had no room even for the short notice ([`short_text`]).
+pub(crate) fn recent_narrow_boxes(data_dir: &Path, now_ms: u64) -> Vec<String> {
+    recent_skips(data_dir, now_ms, " skipped reason=narrow")
+}
+
+/// The agents whose latest recorded wake attempt within [`REPEAT`] before `now_ms` has a line that ends with `ending`, sorted.
+fn recent_skips(data_dir: &Path, now_ms: u64, ending: &str) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
         return Vec::new();
     };
     let since = now_ms.saturating_sub(u64::try_from(REPEAT.as_millis()).unwrap_or(u64::MAX));
-    let mut occupied = std::collections::BTreeSet::new();
+    let mut found = std::collections::BTreeSet::new();
     for line in text.lines() {
         let mut words = line.split(' ');
         let (Some(at), Some("mesh_notice"), Some(id), Some(count), Some(outcome)) = (
@@ -1710,16 +1731,16 @@ pub(crate) fn recent_occupied_boxes(data_dir: &Path, now_ms: u64) -> Vec<String>
         {
             continue;
         }
-        if line.ends_with(" skipped reason=not_ready state=idle ready=no box=occupied") {
-            occupied.insert(id.to_string());
+        if line.ends_with(ending) {
+            found.insert(id.to_string());
         } else if matches!(
             outcome,
             "skipped" | "typed" | "confirmed" | "sent" | "hook_context" | "hook_block"
         ) {
-            occupied.remove(id);
+            found.remove(id);
         }
     }
-    occupied.into_iter().collect()
+    found.into_iter().collect()
 }
 
 /// t-6331, for `agora doctor`: the agents standing by in their `Stop` hook now, read from the audit file in `data_dir`: those whose
@@ -2054,37 +2075,24 @@ fn terminal(
     // Ended however the rule ends, a panic included, so the agent is never left marked as having a notice typed into it.
     let (delivered, seen) = {
         let _typing = OnDrop(Some(|| lock().notice_end(&attempt.agent)));
-        match crate::spawn::deliver_by_rule_seen(sup, &attempt.agent, &attempt.text, true, || {}) {
-            (Ok(()), seen) => (Ok(Outcome::Typed), seen),
-            // t-2542: not ready because the box already holds exactly the notice (left by an earlier try): only its Enter, by the
-            // rule's own looks. Any other text in the box gets nothing.
-            (Err(StartupRefusal::NotReady), Some(c))
-                if c.state == Some(AgentState::Idle) && c.shows =>
-            {
-                let (confirmed, seen) =
-                    crate::spawn::confirm_by_rule_seen(sup, &attempt.agent, &attempt.text);
-                (confirmed.map(|()| Outcome::Confirmed), seen)
+        let short = short_text();
+        let type_in = |text: &str| {
+            let (typed, seen) =
+                crate::spawn::deliver_by_rule_seen(sup, &attempt.agent, text, true, || {});
+            (typed.map(|()| Outcome::Typed), seen)
+        };
+        // The box reads one line and has no room for the notice now: nothing was typed, and the short one is, by the same rule. That
+        // one measures again, and gets its Enter only while the box shows exactly it.
+        let (delivered, seen) = match type_in(&attempt.text) {
+            (Err(StartupRefusal::Narrow), _) => type_in(&short),
+            other => other,
+        };
+        match (delivered, seen) {
+            (Err(StartupRefusal::NotReady), Some(c)) if c.state == Some(AgentState::Idle) => {
+                confirm_left(sup, attempt, notices, [&attempt.text, &short])
+                    .unwrap_or((Err(StartupRefusal::NotReady), Some(c)))
             }
-            // t-6321: the box holds exactly the notice but the `[[typed]]` rules do not see it (a screen they do not know): its Enter
-            // all the same, by the box as `input_box` reads it, so one unconfirmed try never leaves the agent unreachable.
-            // Never within the quiet time after input reached the terminal (a person's key, checked again here for every try, not
-            // only a standby wake's), so a box someone is working in gets no Enter.
-            (Err(StartupRefusal::NotReady), Some(c))
-                if c.state == Some(AgentState::Idle)
-                    && lock()
-                        .terminal_last_input(&attempt.agent)
-                        .is_none_or(|at| at.elapsed() >= notices.quiet())
-                    && lock().inspect_input_box(&attempt.agent, |t| {
-                        crate::notice_box::is_own_notice(t, &attempt.text)
-                    }) == Some(true) =>
-            {
-                (
-                    crate::spawn::confirm_own_box(sup, &attempt.agent, &attempt.text)
-                        .map(|()| Outcome::Confirmed),
-                    Some(c),
-                )
-            }
-            (Err(refusal), seen) => (Err(refusal), seen),
+            other => other,
         }
     };
     // One look at the idle box supplies both the audit and the old counted notice's status (t-2555). Nothing in the box is entered.
@@ -2108,6 +2116,44 @@ fn terminal(
         Ok(outcome) => outcome,
         Err(refusal) => Outcome::Skipped(Skip::from_refusal(refusal, seen)),
     }
+}
+
+/// The Enter of a notice an earlier try left in the idle agent's box: whichever of `texts` (the node's own two notices; the pane may
+/// have had another width then) the box holds exactly. `None` when it holds neither: any other text in the box gets nothing.
+fn confirm_left(
+    sup: &Mutex<Supervisor>,
+    attempt: &Attempt,
+    notices: &Notices,
+    texts: [&str; 2],
+) -> Option<(Result<Outcome, StartupRefusal>, Option<ScreenCheck>)> {
+    let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
+    // t-2542: the `[[typed]]` rules see it there: only its Enter, by the rule's own looks.
+    let shown = texts.into_iter().find(|text| {
+        lock()
+            .screen_check(&attempt.agent, text)
+            .is_some_and(|c| c.state == Some(AgentState::Idle) && c.shows)
+    });
+    if let Some(text) = shown {
+        let (confirmed, seen) = crate::spawn::confirm_by_rule_seen(sup, &attempt.agent, text);
+        return Some((confirmed.map(|()| Outcome::Confirmed), seen));
+    }
+    // t-6321: the `[[typed]]` rules do not see it (a screen they do not know): its Enter all the same, by the box as `input_box` reads
+    // it, so one unconfirmed try never leaves the agent unreachable. Never within the quiet time after input reached the terminal (a
+    // person's key, checked again here for every try, not only a standby wake's), so a box someone is working in gets no Enter.
+    if lock()
+        .terminal_last_input(&attempt.agent)
+        .is_some_and(|at| at.elapsed() < notices.quiet())
+    {
+        return None;
+    }
+    let text = texts.into_iter().find(|text| {
+        lock().inspect_input_box(&attempt.agent, |t| {
+            crate::notice_box::is_own_notice(t, text)
+        }) == Some(true)
+    })?;
+    let seen = lock().screen_check(&attempt.agent, text);
+    let confirmed = crate::spawn::confirm_own_box(sup, &attempt.agent, text);
+    Some((confirmed.map(|()| Outcome::Confirmed), seen))
 }
 
 /// The structured path: the prompt, sent only between turns. The adapter is told it comes from the mesh (`INPUT_SOURCE_MESH`,

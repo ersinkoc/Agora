@@ -1084,6 +1084,10 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             occupied.join(", "),
         ));
     }
+    let narrow = crate::mesh_notice::recent_narrow_boxes(data_dir, now_ms);
+    if !narrow.is_empty() {
+        out.push(check("notice-box-narrow", Status::Warn, narrow.join(", ")));
+    }
     if policy.show_secret {
         out.push(check("show-secret", Status::Warn, "true"));
     }
@@ -3430,7 +3434,7 @@ mod tests {
     }
 
     #[test]
-    fn doctor_names_only_recent_occupied_boxes_without_a_later_wake() {
+    fn doctor_names_only_recent_occupied_and_narrow_boxes_without_a_later_wake() {
         let d = tmp("occupied-box");
         std::fs::write(
             d.join(crate::mesh_notice::AUDIT_FILE),
@@ -3440,6 +3444,10 @@ mod tests {
                 "390000 mesh_notice agent-woken count=1 skipped reason=not_ready state=idle ready=no box=occupied\n",
                 "391000 mesh_notice agent-woken count=1 typed\n",
                 "391000 mesh_notice agent-unknown count=1 skipped reason=not_ready state=idle ready=no\n",
+                "1000 mesh_notice agent-old-narrow count=1 skipped reason=narrow\n",
+                "390000 mesh_notice agent-narrow count=1 skipped reason=narrow\n",
+                "390000 mesh_notice agent-widened count=1 skipped reason=narrow\n",
+                "391000 mesh_notice agent-widened count=1 typed\n",
             ),
         )
         .unwrap();
@@ -3450,6 +3458,12 @@ mod tests {
         assert_eq!(
             (warning[0].status, warning[0].detail.as_str()),
             (Status::Warn, "agent-blocked")
+        );
+        let narrow = find(&c, "notice-box-narrow");
+        assert_eq!(narrow.len(), 1, "{c:?}");
+        assert_eq!(
+            (narrow[0].status, narrow[0].detail.as_str()),
+            (Status::Warn, "agent-narrow")
         );
         let _ = std::fs::remove_dir_all(&d);
     }

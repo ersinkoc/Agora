@@ -1518,6 +1518,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-resume-held", _) => key!("doctor-mesh-resume-held"),
         ("notice-left-in-box", _) => key!("doctor-notice-left-in-box"),
         ("notice-box-occupied", _) => key!("doctor-notice-box-occupied"),
+        ("notice-box-narrow", _) => key!("doctor-notice-box-narrow"),
         ("policy-problems", _) => key!("doctor-policy-problems"),
         ("hub-policy-problems", _) => key!("doctor-hub-policy-problems"),
         ("policy-unreadable", _) => key!("doctor-policy-unreadable"),

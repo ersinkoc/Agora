@@ -69,6 +69,8 @@ folder name; that is fixed in 32f4368a1.
    Note (t-2542, 2026-12-05, agent-191 by the maintainer's decide-by-recommendation rule): the text first carried the count
    (`N new message(s) are waiting…`); it carries none now, so a notice left unsent in a box equals every later one, and the rule of
    point 3 gives it its Enter (two looks showing exactly it in the box), where a changed count had left it stuck for good.
+   Note (t-14604, 2026-12-24, agent-317, agreed by the project leader agent-305): a box that reads one line only and has no room for this text gets a second fixed one, `[Agora] Read your
+   agora-mesh inbox.`, under the same rule; until then such an agent (Codex's box without its frame, in a pane under about 92 columns) got nothing.
 
 3. **Delivery uses the existing careful paths only.**
    - A structured agent (ACP or adapter) gets the notice as an ordinary prompt between turns, the same path as `AgentPrompt`.

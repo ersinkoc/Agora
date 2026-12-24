@@ -18,6 +18,7 @@ use agora_node::daemon::{Node, NodeConfig};
 use agora_node::mesh_notice::{Timing, AUDIT_FILE};
 use agora_node::supervisor::NodeLimits;
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+use agora_vt::Size;
 use serde_json::{json, Value};
 
 /// A message body that would answer a dialog, approve something or move the cursor if it were ever typed.
@@ -309,6 +310,18 @@ impl Env {
             .unwrap();
     }
 
+    /// Gives the agent's terminal `cols` columns, as a pane dragged to another width does.
+    fn resize(&self, agent: &str, cols: u16) {
+        self.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(agent))
+            .unwrap()
+            .resize(Size { cols, rows: 24 })
+            .unwrap();
+    }
+
     /// The live screen with every blank taken out, so a line the terminal wrapped reads as one.
     fn screen(&self, agent: &str) -> String {
         self.node()
@@ -416,6 +429,9 @@ fn squash(s: &str) -> String {
 /// The node's notice: fixed, with no count (t-2542), so one an earlier try left in a box is the same text.
 const NOTICE: &str =
     "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+
+/// The one for a one-line box that has no room for [`NOTICE`]: fixed too.
+const SHORT: &str = "[Agora] Read your agora-mesh inbox.";
 
 fn notice() -> String {
     squash(NOTICE)
@@ -782,23 +798,130 @@ fn a_persons_prompt_waits_for_the_notice_being_typed() {
     });
 }
 
-/// Review F2: a box that reads one line only, 80 columns wide, has no room for the notice: nothing is typed (it would wrap, never be
-/// seen whole and stay in the box unsent), and the try is recorded as skipped for that reason.
+/// A box that reads one line only, 80 columns wide, has no room for the notice, and one that wrapped would never be seen whole (review
+/// F2): the short notice is typed and entered in its place, once.
 #[test]
-fn a_one_line_box_too_narrow_for_the_notice_gets_nothing_typed() {
+fn a_one_line_box_too_narrow_for_the_notice_gets_the_short_one() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let env = Env::new("narrow", "");
+    let env = Env::new("short", HELPER_ONLY);
     let id = env.ready_terminal("tell-narrow");
     env.send(&id, &["hello"]);
-    env.wait("a try skipped as too narrow", || {
+    env.wait("the short notice recorded as typed", || {
         env.audit()
-            .contains(&format!("mesh_notice {id} count=1 skipped reason=narrow"))
+            .contains(&format!("mesh_notice {id} count=1 typed"))
     });
-    std::thread::sleep(Duration::from_secs(1));
+    let entered = format!("SUBMITTED:{}", squash(SHORT));
+    env.wait("the short notice entered", || {
+        env.screen(&id).contains(&entered)
+    });
+    let s = env.screen(&id);
+    assert_eq!(
+        s.matches("[Agora]").count(),
+        2,
+        "its echo and its line: {s}"
+    );
+    assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
+}
+
+/// Review F2: the short notice too is typed only where it fits: 38 columns hold it (the box's own two and one for the cursor), 37 do
+/// not. There nothing is typed, and the try is recorded as skipped for that reason; once the pane is wider, it comes.
+#[test]
+fn a_one_line_box_too_narrow_for_the_short_notice_gets_nothing_typed() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("narrow", HELPER_ONLY);
+    let id = env.ready_terminal("tell-narrow");
+    env.resize(&id, 37);
+    env.send(&id, &["hello"]);
+    env.wait("two tries skipped as too narrow", || {
+        env.audit()
+            .matches(&format!("mesh_notice {id} count=1 skipped reason=narrow"))
+            .count()
+            >= 2
+    });
     let s = env.screen(&id);
     assert!(s.ends_with("BOOT-FOOTER>") && !s.contains("[Agora]"), "{s}");
+    env.resize(&id, 38);
+    let entered = format!("SUBMITTED:{}", squash(SHORT));
+    env.wait("the short notice entered", || {
+        env.screen(&id).contains(&entered)
+    });
+}
+
+/// The short notice an earlier try left in the box is the node's own at any width: while a narrower pane cuts it into two rows it gets
+/// no Enter, and in a pane wide enough for the long one it gets its Enter, with nothing typed. So does one the `[[typed]]` rules do
+/// not see (t-6321).
+#[test]
+fn a_short_notice_left_in_the_box_gets_its_enter_once_it_is_seen_whole() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("short-left", HELPER_ONLY);
+    let entered = format!("SUBMITTED:{}", squash(SHORT));
+    let in_box = format!(">{}", squash(SHORT));
+    let id = env.ready_terminal("tell-narrow");
+    env.type_raw(&id, SHORT);
+    env.wait("the short notice in the box", || {
+        env.screen(&id).ends_with(&in_box)
+    });
+    env.resize(&id, 20);
+    env.send(&id, &["hello"]);
+    env.wait("two tries that leave it", || {
+        env.audit()
+            .matches(&format!(
+                "mesh_notice {id} count=1 skipped reason=not_ready"
+            ))
+            .count()
+            >= 2
+    });
+    let s = env.screen(&id);
+    assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
+    env.resize(&id, 120);
+    let foreign = env.ready_terminal("tell-foreign");
+    env.type_raw(&foreign, SHORT);
+    env.wait("the short notice in the other box", || {
+        env.screen(&foreign).ends_with(&in_box)
+    });
+    env.send_as("sender-2", &foreign, &["hello"]);
+    for agent in [&id, &foreign] {
+        env.wait("the short notice confirmed", || {
+            env.audit()
+                .contains(&format!("mesh_notice {agent} count=1 confirmed"))
+        });
+        env.wait("the short notice entered", || {
+            env.screen(agent).contains(&entered)
+        });
+        let s = env.screen(agent);
+        assert_eq!(s.matches("[Agora]").count(), 2, "nothing typed again: {s}");
+    }
+}
+
+/// A person's draft that only quotes the short notice is theirs: no Enter, nothing typed.
+#[test]
+fn a_draft_that_quotes_the_short_notice_gets_no_enter() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("short-quoted", HELPER_ONLY);
+    let id = env.ready_terminal("tell-narrow");
+    let draft = format!("{SHORT} why?");
+    env.type_raw(&id, &draft);
+    let in_box = format!(">{}", squash(&draft));
+    env.wait("the draft in the box", || {
+        env.screen(&id).ends_with(&in_box)
+    });
+    env.send(&id, &["hello"]);
+    env.wait("two skipped tries", || {
+        env.audit().matches("box=occupied").count() >= 2
+    });
+    let s = env.screen(&id);
+    assert!(
+        s.ends_with(&in_box) && !s.contains("SUBMITTED:[Agora]"),
+        "{s}"
+    );
 }
 
 /// Verification read, item 1 (ADR-0145's answers kept): a first prompt whose text was still waiting on the input line when the rule

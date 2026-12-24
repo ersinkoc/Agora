@@ -148,10 +148,13 @@ identities, bodies, subjects, references and paths stay in the inbox.
   typed: Enter follows when two looks show it there with an idle screen (`confirmed`, t-2542). Otherwise nothing is typed (a dialog
   on screen, other keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again a minute
   later at the earliest. A kind without those rules gets nothing typed. A kind
-  whose `input_box` reads one line only (its capture cannot match across a line break, asked of the compiled regex; Codex's and
-  WrongStack's) gets it only when the notice fits on the box's
-  line: the columns from the cursor in the empty box to the right edge, less the border drawn there and one column; in a narrower pane
-  nothing is typed (`skipped reason=narrow`), since a wrapped notice would never be seen whole and would stay in the box unsent.
+  whose `input_box` reads one line only (its capture cannot match across a line break, asked of the compiled regex; of the
+  shipped kinds only Codex's box without its frame) gets it only when the notice fits on the box's
+  line: the columns from the cursor in the empty box to the right edge, less the border drawn there and one column, measured at each
+  try. Where it does not fit, the short notice is typed in its place, by the same rule: `[Agora] Read your agora-mesh inbox.` (35
+  characters, so a pane of about 40 columns). Where that does not fit either, nothing is typed (`skipped reason=narrow`): a wrapped
+  notice would never be seen whole and would stay in the box unsent. Either text left in a box by an earlier try is the node's own at
+  any later width, and gets its Enter once the box shows exactly it.
 - A **run in host mode** (ADR-0190: its kind has `[host]` and the tool answered the probe, so the node launched it with the host's
   options) is never typed into. Its wake is one line on the mesh connection the host opened with `agora mesh stdio`, once that
   connection is initialized:
@@ -183,7 +186,7 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 |---|---|
 | `not_ready state=<s> ready=<yes\|no>` | The screen was not idle with the kind's empty box; nothing typed. `state` and `ready` are what the rule's last look saw (`state=none`: no rule matched). If an idle box visibly holds text, the audit adds `box=occupied`; its contents are left alone, including older notices that carried a count. |
 | `typed state=<s> shows=<yes\|no>` | Typed, but the box never showed exactly the notice under the `[[typed]]` rules: no Enter. The next try gives a box that holds exactly the node's own notice its Enter (`confirmed`), by the `[[typed]]` rules or else by the box as `input_box` reads it (t-6321: before, a screen the `[[typed]]` rules did not know left the notice in the box for good, every later try `not_ready`); any other text stays for the person. |
-| `narrow` | The box reads one line and the notice does not fit (above); nothing typed. |
+| `narrow` | The box reads one line and not even the short notice fits (above); nothing typed. |
 | `busy` | A person's prompt or the startup prompt was being typed into the agent; no look taken. |
 | `gone` | The agent or its terminal ended. |
 | `in_turn` | A structured agent not between turns. |
@@ -201,7 +204,8 @@ A box that shows something other than the kind's empty box is `not_ready`. Claud
 an empty box after a turn, which reads as a person's draft on the screen, so the node starts Claude Code with
 `promptSuggestionEnabled = false` in the run's settings file (its manifest's `[hooks] settings`, t-6321).
 
-`agora doctor` names agents whose latest wake attempt in the last five minutes recorded `box=occupied`.
+`agora doctor` names agents whose latest wake attempt in the last five minutes recorded `box=occupied` (`notice-box-occupied`) or
+`reason=narrow` (`notice-box-narrow`).
 Past 1 MiB the file is moved to `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
 
