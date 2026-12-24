@@ -68,6 +68,10 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 
 ## Set up a flow (frames 4, 4b)
 
+If the flow text differs from the version you opened, Escape, Cancel and clicking outside ask whether to discard the changes.
+**Keep editing** has focus. Escape in that question returns to the editor with the text intact.
+Starting the flow closes the editor on success.
+
 On a board with project specialists, the owner can pick a running agent by its specialty badge and inspect the brief under
 the selected agent. Where the writer offers specialist flows (ADR-0185), the badge selects the exact role and the agent's
 current run. The confirmation shows the role and its instructions. A changed assignment or restarted agent calls for a new

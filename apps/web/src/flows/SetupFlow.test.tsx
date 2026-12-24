@@ -59,6 +59,34 @@ describe('Set up a flow (t-6005)', () => {
     act(() => root.unmount());
   });
 
+  it('asks before Escape discards changed text, keeps editing on a second Escape and closes directly after undo', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const escape = () => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    try {
+      act(() => root.render(<SetupFlowButton source={fixedFlowSource('p', AT)} flowKey="p" label="Start" />));
+      await act(async () => { q<HTMLButtonElement>('[data-flow-setup-open]')!.click(); });
+      act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+      const field = q<HTMLTextAreaElement>('[data-flow-text]')!;
+      const original = field.value;
+      field.focus();
+      setText(field, original + '# unfinished');
+      escape();
+      const keep = q<HTMLButtonElement>('[data-danger] button');
+      expect(keep?.textContent).toBe('Keep editing');
+      await vi.waitFor(() => expect(document.activeElement).toBe(keep));
+      escape();
+      expect(q('[data-danger]')).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+      expect(field.value).toBe(original + '# unfinished');
+      setText(field, original);
+      escape();
+      expect(q('[data-flow-setup]')).toBeNull();
+      expect(q('[data-danger]')).toBeNull();
+    } finally { act(() => root.unmount()); }
+  });
+
   it('selects the running identity even if a retired agent with the same name is listed first', () => {
     const old = { node: 'n', agent: 'dev', name: 'Dev', machine: 'Studio', firstRun: '01'.repeat(16), running: false };
     const live = { ...old, firstRun: '02'.repeat(16), running: true };
