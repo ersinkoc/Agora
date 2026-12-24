@@ -106,6 +106,16 @@ pub(crate) fn rename_noreplace_at(
     Ok(())
 }
 
+pub(crate) fn open_file_identity(file: &std::fs::File) -> io::Result<crate::OpenFileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata()?;
+    Ok(crate::OpenFileIdentity(
+        m.dev(),
+        m.ino(),
+        Some((m.ctime(), m.ctime_nsec())),
+    ))
+}
+
 pub(crate) fn directory_identity(path: &std::path::Path) -> io::Result<crate::DirectoryIdentity> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(path)?;

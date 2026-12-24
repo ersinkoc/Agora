@@ -578,7 +578,11 @@ cannot open (no permission, held by a program) is left out of the text and named
 other files are answered as usual (t-13509). `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
 text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
 cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
-neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
+neither: no names, and a cut judged from the text's length. If the optional list of names fails, the text can still be returned without the list.
+An exception is a failure to prepare the private Git index or a resource limit during that read. The node reports a failed
+read so the window can offer a retry. It keeps Git's index refresh and lock in its own data folder for each diff,
+including the counts in `git.status`. A symbolic link in place of the index is refused.
+See [the index lock checks](../reviews/2026-12-24-git-index-lock.md).
 `git.status` has the same 25 s (t-5165). Its counts hash every changed tracked file, so when the time runs out it answers
 `node.timeout` (`node_id`), never counts git had not finished.
 `files.list` hides `.git`, and refuses a folder with more than 209,715 entries (`node.resource_limit`, `resource = response`, as an answer above the 1 MiB frame is: none that big could fit) without reading the rest; `files.read` refuses

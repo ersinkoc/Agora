@@ -611,6 +611,15 @@ pub(crate) fn file_info(
     Ok(info)
 }
 
+pub(crate) fn open_file_identity(file: &std::fs::File) -> io::Result<crate::OpenFileIdentity> {
+    let m = file_info(file)?;
+    Ok(crate::OpenFileIdentity(
+        u64::from(m.dwVolumeSerialNumber),
+        (u64::from(m.nFileIndexHigh) << 32) | u64::from(m.nFileIndexLow),
+        None,
+    ))
+}
+
 pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIdentity> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;

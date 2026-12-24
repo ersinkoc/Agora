@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An agent session's Git process can leave an empty index lock (win, t-14204).** On WHITE on 2026-12-24 at 06:23:15,
+  Windows Restart Manager identified the checkout's `.git/index.lock` owner as Git (69712), started by Git (19536),
+  under Claude Code (29448) and the terminal keeper (19584). Both Git processes had ended by 06:25 and the file
+  still blocked writes. The session reported no manual Git command then. No arguments or file contents were collected.
+  Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
+  separate processes. Never discard a lock on age alone.
+
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.

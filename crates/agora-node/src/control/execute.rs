@@ -1566,9 +1566,14 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let (mut diff, secret, timed_out) =
                 git::diff_until(&wt, path, ctx.show_secret, until).map_err(|e| e.to_protocol())?;
             // ADR-0071: every changed file of the same scope, so a client can say what the cut text leaves out. One more git process;
-            // when it fails the diff is still answered, with no names (as from an older node).
-            let (changed, paths_truncated) =
-                git::changed_paths_until(&wt, path, until).unwrap_or_default();
+            // An unavailable snapshot is a failed read, never an empty changes list. Other failures of the
+            // optional name listing still return the patch as on an older node.
+            let (changed, paths_truncated) = match git::changed_paths_until(&wt, path, until) {
+                Err(e @ (git::GitError::IndexCopy | git::GitError::NoRoom { .. })) => {
+                    return Err(e.to_protocol())
+                }
+                other => other.unwrap_or_default(),
+            };
             let diff_truncated = timed_out || diff.len() > MAX_DIFF_BYTES;
             if diff.len() > MAX_DIFF_BYTES {
                 let mut end = MAX_DIFF_BYTES;

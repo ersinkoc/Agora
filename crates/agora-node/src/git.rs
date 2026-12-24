@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
 mod checkpoint_fetch;
+mod diff_index;
 mod private_ref;
 mod ref_paths;
 #[cfg(test)]
@@ -24,6 +25,9 @@ pub(crate) use checkpoint_fetch::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitError {
+    /// The node could not make a private index for a diff (e.g. disk full or no access to the data
+    /// directory). Internal like other Git I/O failures: the window shows its failed read and Retry.
+    IndexCopy,
     NotARepository(PathBuf),
     /// Uncommitted changes block the operation.
     Dirty(PathBuf),
@@ -85,6 +89,9 @@ impl GitError {
             Self::NoRoom { files: false } => Error::new(ErrorCode::NodeResourceLimit)
                 .with("resource", "processes")
                 .with("limit", 0),
+            Self::IndexCopy => {
+                Error::new(ErrorCode::Internal).with("incident_id", "git.index_copy")
+            }
             Self::LinksMoved(_)
             | Self::Command { .. }
             | Self::Io(_)
@@ -950,6 +957,7 @@ const INDEX_COPY_PREFIX: &str = "git-index-";
 
 /// The process id in a name [`gitlinks`] gives its index copies, when `name` is exactly such a name.
 fn index_copy_pid(name: &str) -> Option<u32> {
+    let name = name.strip_suffix(".lock").unwrap_or(name);
     let (pid, n) = name.strip_prefix(INDEX_COPY_PREFIX)?.split_once('-')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if !digits(pid) || !digits(n) {
@@ -972,7 +980,15 @@ const INDEX_COPY_STALE: std::time::Duration = std::time::Duration::from_secs(60 
 /// process listing right now keeps its copy; a process the system cannot answer for counts as alive; a link, a folder or any other
 /// name is left alone. Returns how many were removed.
 pub fn sweep_index_copies(data: &Path) -> usize {
-    sweep_index_copies_at(data, std::time::SystemTime::now())
+    let now = std::time::SystemTime::now();
+    let mut n = sweep_index_copies_at(data, now);
+    let looks = data.join("git-looks");
+    if std::fs::symlink_metadata(&looks).is_ok_and(|m| m.is_dir() && !is_link(&m))
+        && agora_platform::ensure_private_dir(&looks).is_ok()
+    {
+        n += sweep_index_copies_at(&looks, now);
+    }
+    n
 }
 
 fn sweep_index_copies_at(data: &Path, now: std::time::SystemTime) -> usize {
@@ -1144,6 +1160,14 @@ impl GitCommand {
     }
 
     fn verify(&self) -> Result<(), GitError> {
+        debug_assert!(
+            !diff_index::is_diff(self.command.get_args())
+                || self
+                    .command
+                    .get_envs()
+                    .any(|(key, value)| key == "GIT_INDEX_FILE" && value.is_some()),
+            "a porcelain diff needs its private index"
+        );
         verify_pin(&self.pinned, &self.dir)
     }
 }
@@ -1247,10 +1271,16 @@ fn run_until(
     if until.is_none() {
         return run(command, args).map(Some);
     }
+    let index = diff_index::begin(&mut command, args, until)?;
     let mut child = command.args(args).spawn_piped()?;
     let (out, timed_out) = read_capped(&mut child, u64::MAX, until);
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     command.verify()?;
+    if !timed_out && status.success() {
+        if let Some(index) = index {
+            index.keep();
+        }
+    }
     if timed_out {
         Ok(None)
     } else if status.success() {
@@ -1264,8 +1294,12 @@ fn run_until(
 }
 
 fn run(mut command: GitCommand, args: &[&str]) -> Result<String, GitError> {
+    let index = diff_index::begin(&mut command, args, None)?;
     let out = command.args(args).output()?;
     if out.status.success() {
+        if let Some(index) = index {
+            index.keep();
+        }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         Err(GitError::Command {
@@ -1984,6 +2018,7 @@ pub fn ignored_untracked(worktree: &Path, name: &str) -> Result<bool, GitError> 
 pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<(), GitError> {
     // Before git removes it: the folder must still exist to be spelled canonically.
     let removing = agora_platform::canonicalize_plain(worktree);
+    let forgotten = made_dirs(worktree).map(|m| m.admin);
     if let Some(m) = made_dirs(worktree).filter(|m| removing.as_ref().is_ok_and(|r| *r == m.work)) {
         restore_git_file(&m.work, &m.admin);
         let safe_dir = |p: &Path| {
@@ -2010,6 +2045,9 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
     )?;
     if let Ok(work) = removing {
         made().retain(|m| m.work != work);
+    }
+    if let Some(admin) = forgotten {
+        diff_index::forget(&admin);
     }
     // Its agent's private temp folder goes with it.
     crate::sandbox::remove_agent_temp(worktree);
@@ -2378,9 +2416,15 @@ fn git_capped_until(
     until: Option<std::time::Instant>,
 ) -> Result<(String, bool), GitError> {
     let mut command = hardened(dir);
+    let index = diff_index::begin(&mut command, args, until)?;
     let mut child = command.args(args).spawn_piped()?;
     let (buf, timed_out, status) = finish_capped(&mut child, cap, until)?;
     command.verify()?;
+    if !timed_out && (buf.len() as u64) < cap && status.success() {
+        if let Some(index) = index {
+            index.keep();
+        }
+    }
     if timed_out || buf.len() as u64 >= cap || status.success() {
         Ok((capped_text(buf, cap), timed_out))
     } else {
@@ -2423,6 +2467,7 @@ fn git_capped_bytes_until(
     until: Option<std::time::Instant>,
 ) -> Result<(Vec<u8>, bool), GitError> {
     let mut command = hardened(dir);
+    let index = diff_index::begin(&mut command, args, until)?;
     let mut child = command.args(args).spawn_piped()?;
     let (buf, timed_out) = read_capped(&mut child, cap, until);
     // Stopped only when the cap or the time cut its output: a git that ended its output on its own is waited for, so its status says
@@ -2433,6 +2478,11 @@ fn git_capped_bytes_until(
     }
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     command.verify()?;
+    if !cut && status.success() {
+        if let Some(index) = index {
+            index.keep();
+        }
+    }
     if cut || status.success() {
         Ok((buf, cut))
     } else {
@@ -2758,18 +2808,22 @@ fn tracked_diff<T>(
 ) -> Result<(T, Vec<String>), GitError> {
     let failed = match run("HEAD", &[scope]) {
         Ok(out) => return Ok((out, Vec::new())),
+        Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
         Err(e) => e,
     };
     let mut base = "HEAD";
     if no_commit_yet(worktree) {
         base = empty_tree(worktree);
-        if let Ok(out) = run(base, &[scope]) {
-            return Ok((out, Vec::new()));
+        match run(base, &[scope]) {
+            Ok(out) => return Ok((out, Vec::new())),
+            Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
+            Err(_) => {}
         }
     }
     // Whatever stops the search (no time left, say), the diff's own error is the one to tell.
     let held = match unopened_changes(worktree, base, scope, until) {
         Ok(held) if !held.is_empty() && held.len() <= MAX_HELD_BACK => held,
+        Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
         _ => return Err(failed),
     };
     let without: Vec<String> = held
@@ -4626,6 +4680,296 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         r.commit("move");
         fs::remove_file(r.dir.join("moved.txt")).expect("remove");
         assert_eq!(check_shortstat(&r).deletions, 1);
+    }
+
+    // t-14204: diff can refresh a timestamp-only change even with GIT_OPTIONAL_LOCKS=0.
+    // Turning off diff.autoRefreshIndex alone would put both untouched files in the raw list.
+    #[test]
+    fn a_look_leaves_the_checkout_index_alone() {
+        use std::collections::BTreeMap;
+        use std::time::{Duration, SystemTime};
+        type Tree = BTreeMap<PathBuf, (SystemTime, Vec<u8>)>;
+        fn record(path: &Path, tree: &mut Tree) {
+            let meta = fs::symlink_metadata(path).expect("index fixture");
+            let bytes = if meta.is_file() {
+                fs::read(path).expect("index fixture")
+            } else {
+                Vec::new()
+            };
+            tree.insert(
+                path.to_owned(),
+                (meta.modified().expect("index fixture"), bytes),
+            );
+            if meta.is_dir() {
+                for entry in fs::read_dir(path).expect("index fixture") {
+                    record(&entry.expect("index fixture").path(), tree);
+                }
+            }
+        }
+        let r = Repo::new(None);
+        let data = r.extra_dir("look");
+        trusted_alternates::set_test_data(&data);
+        r.git(&["config", "diff.autoRefreshIndex", "true"]);
+        for name in ["b", "c"] {
+            fs::write(r.dir.join(name), "same\n").expect("index fixture");
+        }
+        fs::write(r.dir.join("bin"), [0, 1, 2]).expect("index fixture");
+        r.commit("four files");
+        for name in ["b", "c", "bin"] {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(r.dir.join(name))
+                .expect("index fixture")
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+                .expect("index fixture");
+        }
+        fs::write(r.dir.join("a.txt"), "one\ntwo\n").expect("index fixture");
+        let snapshot = || {
+            let mut tree = Tree::new();
+            record(&r.dir.join(".git"), &mut tree);
+            tree
+        };
+        let before = snapshot();
+        let s = status(&r.dir).expect("index fixture");
+        assert_eq!((s.files_changed, s.insertions, s.deletions), (1, 1, 0));
+        let (paths, cut) = changed_paths(&r.dir, None).expect("index fixture");
+        assert!(!cut);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].path, b"a.txt");
+        assert!(diff(&r.dir, None).expect("index fixture").contains("+two"));
+        let after = snapshot();
+        let changed: std::collections::BTreeSet<_> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|path| before.get(*path) != after.get(*path))
+            .collect();
+        assert!(changed.is_empty(), "changed paths: {changed:?}");
+    }
+
+    #[test]
+    fn a_look_uses_the_linked_checkout_index_and_keeps_real_changes() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("linked-index");
+        trusted_alternates::set_test_data(&data);
+        let other = r.wt("linked");
+        create_worktree(&r.dir, &other, "linked", None).expect("index fixture");
+        fs::write(other.join("new.txt"), b"new\n").expect("index fixture");
+        git(&other, &["add", "--", "new.txt"]).expect("index fixture");
+        let admin = match pin(&other) {
+            Pin::Dirs(admin, ..) => admin,
+            _ => panic!("missing linked checkout"),
+        };
+        let index = admin.join("index");
+        let before = fs::read(&index).expect("index fixture");
+        assert!(diff(&other, None).expect("index fixture").contains("+new"));
+        assert!(diff(&r.dir, None).expect("index fixture").is_empty());
+        assert_eq!(fs::read(&index).expect("index fixture"), before);
+        assert!(!admin.join("index.lock").exists());
+    }
+
+    #[test]
+    fn a_look_notices_a_replaced_index_with_the_same_length_and_time() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("same-tick");
+        trusted_alternates::set_test_data(&data);
+        let file = r.dir.join("a.txt");
+        let idx = r.dir.join(".git/index");
+        let stamp = || {
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+            fs::File::options()
+                .write(true)
+                .open(&idx)
+                .expect("index fixture")
+                .set_modified(time)
+                .expect("index fixture");
+            fs::metadata(&idx).expect("index fixture").len()
+        };
+        r.git(&["update-index", "--assume-unchanged", "a.txt"]);
+        let size = stamp();
+        fs::write(&file, b"two\n").expect("index fixture");
+        assert!(diff(&r.dir, None).expect("index fixture").is_empty());
+        r.git(&["update-index", "--no-assume-unchanged", "a.txt"]);
+        assert_eq!(stamp(), size);
+        assert!(diff(&r.dir, None).expect("index fixture").contains("+two"));
+        r.git(&["add", "--", "a.txt"]);
+        fs::write(&file, b"six\n").expect("index fixture");
+        assert!(diff(&r.dir, None).expect("index fixture").contains("+six"));
+        r.commit("six");
+        assert!(diff(&r.dir, None).expect("index fixture").is_empty());
+    }
+
+    #[test]
+    fn a_look_cannot_fall_back_to_the_real_index_on_a_copy_error() {
+        let r = Repo::new(None);
+        let file = r.dir.join("a.txt");
+        trusted_alternates::set_test_data(&file);
+        fs::write(&file, "edited").expect("index fixture");
+        assert!(changed_paths(&r.dir, None).is_err());
+        assert_eq!(
+            diff(&r.dir, None)
+                .expect_err("no snapshot")
+                .to_protocol()
+                .code,
+            ErrorCode::Internal
+        );
+    }
+
+    #[test]
+    fn a_look_that_does_not_finish_discards_its_lock_and_copy() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("aborted");
+        trusted_alternates::set_test_data(&data);
+        let private = {
+            let mut command = hardened(&r.dir);
+            let _guard = diff_index::begin(&mut command, &["diff"], None)
+                .expect("index fixture")
+                .expect("index fixture");
+            let private = command
+                .command
+                .get_envs()
+                .find_map(|(name, v)| (name == "GIT_INDEX_FILE").then_some(v).flatten())
+                .map(PathBuf::from)
+                .expect("index fixture");
+            assert!(private.starts_with(&data));
+            assert!(private.is_file());
+            fs::write(private.with_extension("lock"), b"").expect("index fixture");
+            let mut second = hardened(&r.dir);
+            let _other = diff_index::begin(&mut second, &["diff"], None).expect("parallel copy");
+            let second_file = second
+                .command
+                .get_envs()
+                .find_map(|(name, v)| (name == "GIT_INDEX_FILE").then_some(v).flatten())
+                .expect("second index");
+            assert_ne!(Path::new(second_file), private);
+            private
+        };
+        assert!(!private.exists() && !private.with_extension("lock").exists());
+        assert!(diff(&r.dir, None).expect("index fixture").is_empty());
+        assert!(!r.dir.join(".git/index.lock").exists());
+    }
+
+    #[test]
+    fn a_look_retries_an_index_replaced_during_the_copy() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("reread");
+        trusted_alternates::set_test_data(&data);
+        let dir = r.dir.clone();
+        fs::write(dir.join("new.txt"), "added\n").expect("new file");
+        diff_index::BEFORE_CHECK.with(|hook| {
+            hook.set(Some(Box::new(move || {
+                git(&dir, &["add", "--", "new.txt"]).expect("add during copy");
+            })))
+        });
+        assert!(diff(&r.dir, None).expect("retry").contains("+added"));
+    }
+
+    #[test]
+    fn a_look_does_not_create_a_new_split_base() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("whole-index");
+        trusted_alternates::set_test_data(&data);
+        r.git(&["config", "core.splitIndex", "true"]);
+        fs::File::options()
+            .write(true)
+            .open(r.dir.join("a.txt"))
+            .expect("file")
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .expect("touch");
+        assert!(diff(&r.dir, None).expect("look").is_empty());
+        assert!(!fs::read_dir(r.dir.join(".git"))
+            .expect("admin")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("sharedindex.")));
+    }
+
+    #[test]
+    fn a_look_at_a_split_index_only_keeps_the_shared_file_alive() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("split-data");
+        trusted_alternates::set_test_data(&data);
+        r.git(&["update-index", "--split-index"]);
+        let admin = r.dir.join(".git");
+        let index = admin.join("index");
+        let bytes = fs::read(&index).expect("split index");
+        let shared = fs::read_dir(&admin)
+            .expect("admin folder")
+            .filter_map(Result::ok)
+            .find(|e| e.file_name().to_string_lossy().starts_with("sharedindex."))
+            .expect("shared index")
+            .path();
+        let base = fs::read(&shared).expect("shared bytes");
+        fs::write(r.dir.join("a.txt"), "edited\n").expect("edit");
+        assert!(diff(&r.dir, None).expect("split").contains("+edited"));
+        assert_eq!(fs::read(&index).expect("split again"), bytes);
+        assert_eq!(fs::read(&shared).expect("shared again"), base);
+        assert!(!admin.join("index.lock").exists());
+    }
+
+    // Run by hand: the time between Git creating its lock and publishing the refresh varies by filesystem.
+    #[test]
+    #[ignore = "observes an actual Git refresh and interrupts that child"]
+    fn a_look_killed_while_git_holds_its_private_lock() {
+        let r = Repo::new(None);
+        let data = r.extra_dir("kill-data");
+        trusted_alternates::set_test_data(&data);
+        for n in 0..500 {
+            fs::write(r.dir.join(n.to_string()), b"same\n").expect("write fixture");
+        }
+        r.commit("files");
+        for n in 0..500 {
+            fs::File::options()
+                .write(true)
+                .open(r.dir.join(n.to_string()))
+                .expect("touch")
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+                .expect("mtime");
+        }
+        let index = r.dir.join(".git/index");
+        let before = fs::read(&index).expect("before");
+        let args = [
+            "diff",
+            "--raw",
+            "--numstat",
+            "-z",
+            "-M",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            "--relative",
+            "HEAD",
+            "--",
+            ".",
+        ];
+        let mut command = hardened(&r.dir);
+        let look = diff_index::begin(&mut command, &args, None).expect("index");
+        let copy = command
+            .command
+            .get_envs()
+            .find_map(|(name, v)| (name == "GIT_INDEX_FILE").then_some(v).flatten())
+            .map(PathBuf::from)
+            .expect("private index");
+        assert!(copy.starts_with(&data));
+        let lock = copy.with_extension("lock");
+        command.args(args).verify().expect("pin");
+        let (mut child, tree) =
+            agora_platform::spawn_bounded_child(&mut command.command).expect("git");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        while !lock.exists()
+            && std::time::Instant::now() < end
+            && child.try_wait().expect("wait").is_none()
+        {
+            std::thread::yield_now();
+        }
+        let observed = lock.exists();
+        agora_platform::kill_tree(&mut child, &tree);
+        let result = child.wait().expect("collect child");
+        assert!(observed && !result.success(), "missed the lock window");
+        drop(look);
+        assert!(!lock.exists() && !copy.exists());
+        assert_eq!(fs::read(&index).expect("unchanged"), before);
+        assert!(!index.with_extension("lock").exists());
+        assert!(diff(&r.dir, None).expect("next look").is_empty());
     }
 
     #[test]
@@ -6567,6 +6911,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let gone = [
             file(&format!("git-index-{dead}-0")),
             file(&format!("git-index-{dead}-17")),
+            file(&format!("git-index-{dead}-17.lock")),
         ];
         let kept = [
             file(&format!("git-index-{own}-3")),

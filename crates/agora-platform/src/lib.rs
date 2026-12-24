@@ -2612,6 +2612,27 @@ fn windows_text_within(path: &str, root: &str) -> bool {
         || (p.starts_with(&r) && p[r.len()..].starts_with('\\'))
 }
 
+/// Identity of an open file, including its change time where the filesystem reports it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OpenFileIdentity(u64, u64, Option<(i64, i64)>);
+
+/// Compare handles across a possible replacement by rename.
+pub fn open_file_identity(file: &std::fs::File) -> io::Result<OpenFileIdentity> {
+    #[cfg(unix)]
+    {
+        unix::open_file_identity(file)
+    }
+    #[cfg(windows)]
+    {
+        windows::open_file_identity(file)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = file;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Filesystem identity used to compare two observations of a directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryIdentity(u64, u128);
