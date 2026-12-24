@@ -4,6 +4,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -101,6 +104,7 @@ fn node(name: &str, policy: &str) -> (NodeProc, PathBuf, PathBuf) {
     for d in [&home.join("manifests"), &home.join("data"), &repo] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     // The agent writes its arguments, then the first line it reads (a prompt typed into its terminal), each to a file of its folder.

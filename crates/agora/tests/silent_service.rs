@@ -2,6 +2,9 @@
 //! stopped, since the advice to start one would bring a second, and no command waits for it without end.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -18,6 +21,7 @@ fn home(tag: &str) -> Home {
     let home = std::env::temp_dir().join(format!("agora-si-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join("data")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     std::fs::write(
         home.join("machine.toml"),
         "roles = [\"node\"]\nui = \"none\"\n",

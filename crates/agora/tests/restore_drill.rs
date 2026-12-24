@@ -3,6 +3,9 @@
 //! the machines coming back by themselves. It checks the recovery outcome at each hop and prints how long recovery took.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -127,6 +130,7 @@ fn wait_view(hub_dir: &Path, what: &str, within: Duration, ok: impl Fn(&View) ->
 fn machine(root: &Path, hub_dir: &Path, port: &str, id: &str) -> (PathBuf, Proc) {
     let home = root.join(id);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(root, &home.join("manifests"));
     let code_text = run(
         &home,
         &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
@@ -385,6 +389,7 @@ fn revoking_a_connected_machine_ends_its_connection_and_keeps_it_out() {
     // Another machine enrolls as `alpha`: the first one's certificate is revoked while its connection is open.
     let new_home = root.join("alpha-new");
     std::fs::create_dir_all(new_home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(root, &new_home.join("manifests"));
     let code_text = run(
         &new_home,
         &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],

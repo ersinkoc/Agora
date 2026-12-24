@@ -524,6 +524,7 @@ mod shared_board {
         git(&repo, &["commit", "-q", "-m", "init"]);
         let manifests = dir.join("manifests");
         std::fs::create_dir_all(&manifests).unwrap();
+        crate::fake_agent_bin::hide_installed_host(&dir, &manifests);
         let launch = serde_json::to_string(&vec![
             fake_agent().to_string_lossy().into_owned(),
             "--probe-directory".into(),

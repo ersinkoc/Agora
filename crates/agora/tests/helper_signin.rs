@@ -119,6 +119,7 @@ fn a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = home.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&root, &manifests);
     let fake = fake_agent();
     // A terminal agent that signs in on its screen (as `claude` or `codex` does), with a screen rule that reads that line, so the
     // node's detection looks at it too.

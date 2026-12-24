@@ -5,6 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -91,6 +94,7 @@ impl Env {
     fn new(name: &str) -> Self {
         let root = tmp(name);
         let (home, hub, fake) = (root.join("home"), root.join("hub"), root.join("fake"));
+        fake_agent_bin::hide_installed_host(&root, &home.join("manifests"));
         std::fs::create_dir_all(&hub).unwrap();
         std::fs::create_dir_all(fake.join("rules")).unwrap();
         std::fs::create_dir_all(fake.join("bin")).unwrap();

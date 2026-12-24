@@ -43,6 +43,7 @@ impl Rig {
         for dir in [&root.join("manifests"), &root.join("data"), &folder] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        fake_agent_bin::hide_installed_host(&root, &root.join("manifests"));
         let command = serde_json::to_string(&[
             fake_agent_bin::path().as_str(),
             "--adapter",

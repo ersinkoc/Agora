@@ -14,6 +14,44 @@ use prost::Message;
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
+#[test]
+fn fake_agent_rigs_shadow_every_built_in_host_kind() {
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = std::env::temp_dir().join(format!("agora-acp-host-guard-{}", std::process::id()));
+    let _clean = Clean(root.clone());
+    let blank = root.join("blank");
+    let guarded = root.join("manifests");
+    std::fs::create_dir_all(&blank).unwrap();
+    fake_agent_bin::hide_installed_host(&root, &guarded);
+    let shipped = agora_node::manifests::load(&blank).0;
+    let protected = agora_node::manifests::load(&guarded).0;
+    assert_eq!(protected.len(), shipped.len(), "the kind count changes");
+    let hosts: Vec<_> = shipped
+        .iter()
+        .filter(|kind| {
+            matches!(&kind.source, agora_node::manifests::Source::BuiltIn)
+                && kind.manifest.host.is_some()
+        })
+        .collect();
+    assert!(!hosts.is_empty(), "the guard has no host kind to check");
+    for kind in hosts {
+        let same = protected
+            .iter()
+            .find(|candidate| candidate.manifest.kind == kind.manifest.kind)
+            .unwrap();
+        assert!(
+            same.manifest.host.is_none(),
+            "{} can probe a person's installed program",
+            kind.manifest.kind
+        );
+    }
+}
+
 fn fake_agent() -> String {
     fake_agent_bin::path()
 }
@@ -72,6 +110,7 @@ fn an_acp_agent_runs_through_the_bridge_like_any_chat_agent() {
         format!("kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = {{ argv = [{:?}, \"--acp\"] }}\n", fake_agent()),
     )
     .unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let node = Node(
         Command::new(AGORA)
             .args(["node", "run", "--project"])
@@ -206,6 +245,7 @@ fn node_with_acp_before(
         std::fs::write(home.join("data/policy"), policy).unwrap();
     }
     before(&home);
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let mut cmd = Command::new(AGORA);
     cmd.args(["node", "run", "--project"])
         .arg(&repo)
@@ -851,7 +891,10 @@ fn a_prompt_queued_behind_a_turn_whose_agent_ends_keeps_its_words() {
         .iter()
         .any(|e| e.code == "adapter.queue_dropped" && e.text == "keep these words"));
     wait_ready(&home, &id);
+    drop(fresh);
+    drop(chat);
     drop(node);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// F519067, agent-305's review: a dispatched task's prompt and the person's own prompt wait behind the same turn, and the agent ends.
@@ -934,7 +977,9 @@ fn a_dispatched_prompt_dropped_with_its_agent_keeps_no_words_and_its_task_is_ope
         std::thread::sleep(Duration::from_millis(200));
     }
     drop(c);
+    drop(chat);
     drop(node);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A prompt during a turn waits behind it, at most 8; cancelling the turn ends it and leaves the agent alive (only a stop ends the

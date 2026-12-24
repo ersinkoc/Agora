@@ -196,6 +196,7 @@ fn start_node(
     socket: &Path,
 ) -> Proc {
     let home = root.join(id);
+    fake_agent_bin::hide_installed_host(root, &home.join("manifests"));
     let store = SqliteStore::open(&hub_dir.join("hub.db")).unwrap();
     let code = Enrollment::new(&store).create_code(now_ms()).unwrap();
     let output = agora(

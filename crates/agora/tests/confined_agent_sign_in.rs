@@ -82,6 +82,7 @@ fn env(tag: &str) -> Option<Env> {
     // the node's home is refused as `directory.protected`.
     let home = dir.join("node");
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     let fake = fake_agent_bin::path();
     for (kind, sign_in) in [
         ("acp-open", "agent"),

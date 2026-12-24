@@ -3,6 +3,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use agora_platform::{spawn, PtyConfig};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -173,6 +176,7 @@ fn repo(h: &Path) -> PathBuf {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     std::fs::create_dir_all(h.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(h, &h.join("manifests"));
     repo
 }
 

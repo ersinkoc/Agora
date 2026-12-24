@@ -4,6 +4,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -190,6 +193,7 @@ fn paste_across_reconnect(attempt: u8) -> bool {
     for d in [&home.join("manifests"), &hub_dir, &repo] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&root.0, &home.join("manifests"));
     for args in [
         &["init", "-q", "-b", "main"][..],
         &["commit", "-q", "--allow-empty", "-m", "init"],

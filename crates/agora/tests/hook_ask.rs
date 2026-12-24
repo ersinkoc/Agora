@@ -256,6 +256,7 @@ fn rig(tag: &str, cases: usize) -> Option<(Rig, Vec<Case>)> {
     let (home, repo) = (dir.join("h"), dir.join("demo"));
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     std::fs::create_dir_all(home.join("data")).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);

@@ -3,6 +3,9 @@
 //! machine ends up enrolled and connected. The refusal paths store nothing, and the number is found in exactly one place.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -503,6 +506,7 @@ fn the_owner_opens_a_machine_joins_the_numbers_match_and_the_node_connects() {
     if agora_platform::LOCAL_SOCKETS_SUPPORTED && agora_platform::PTY_SUPPORTED {
         let logs = root.join("node-logs");
         std::fs::create_dir_all(&logs).unwrap();
+        fake_agent_bin::hide_installed_host(&root, &machine.join("manifests"));
         let node = agora(&machine, &["node", "run"])
             .stdout(std::fs::File::create(logs.join("out.log")).unwrap())
             .stderr(std::fs::File::create(logs.join("err.log")).unwrap())

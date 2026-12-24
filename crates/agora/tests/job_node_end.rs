@@ -84,6 +84,7 @@ impl Rig {
         let _ = std::fs::remove_dir_all(&dir);
         let (home, repo) = (dir.join("home"), dir.join("demo"));
         std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
         std::fs::create_dir_all(home.join("data")).unwrap();
         std::fs::create_dir_all(home.join("r")).unwrap();
         std::fs::create_dir_all(&repo).unwrap();

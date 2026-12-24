@@ -72,6 +72,7 @@ impl Rig {
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
         let command = serde_json::to_string(&[fake_agent(), "--adapter".into()]).unwrap();
         std::fs::write(
             home.join("manifests/fake.toml"),

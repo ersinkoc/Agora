@@ -4,6 +4,9 @@
 //! real agent or account.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -93,6 +96,7 @@ fn an_account_is_held_only_by_the_agents_that_started_with_it() {
     }
     let manifests = home.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&root, &manifests);
     // A terminal kind that keeps its configuration in the folder `ACCT_HOME` names: what an account needs.
     std::fs::write(
         manifests.join("acct.toml"),

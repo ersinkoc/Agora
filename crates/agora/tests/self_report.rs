@@ -201,11 +201,29 @@ fn rig_in(
     script: &str,
     reporter: &str,
 ) -> Option<Rig> {
+    rig_in_with_user_home(
+        home, repo, dir, policy, program, hooks, script, reporter, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rig_in_with_user_home(
+    home: PathBuf,
+    repo: PathBuf,
+    dir: Option<short_socket::SocketDir>,
+    policy: &str,
+    program: String,
+    hooks: &str,
+    script: &str,
+    reporter: &str,
+    user_home: Option<&Path>,
+) -> Option<Rig> {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     // In the project, which a confined agent may read (the node's home is closed to it).
     let script_path = repo.join(".fake-script.toml");
     std::fs::write(&script_path, script).unwrap();
@@ -271,6 +289,7 @@ fn rig_in(
             .args(["node", "run", "--project"])
             .arg(&repo)
             .env("AGORA_HOME", &rig.home)
+            .envs(user_home.map(|path| ("HOME", path)))
             // t-10581 S4: a confined rig is confined on Windows too, where confinement is off unless this switch says otherwise
             // (`winconfine::enabled`); elsewhere the variable means nothing.
             .env(
@@ -318,7 +337,8 @@ fn primary_session_start_follows_clear_and_resume() {
     const CLEAR: &str = "aec7bbdd-26be-4762-8886-925d3d5683b1";
     const RESUME: &str = "a6ae181e-9116-41e6-bac5-31d76212322c";
     let test_dir = format!(".agora-selfrep-switch-{}", std::process::id());
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap()).join(&test_dir);
+    let user_home = std::env::temp_dir();
+    let home = user_home.join(&test_dir);
     let repo = home.join("demo");
     let store = home.join("sessions");
     let proceed = home.join("resume");
@@ -349,7 +369,18 @@ fn primary_session_start_follows_clear_and_resume() {
         q(&serde_json::json!({"source": "clear", "cwd": "/wrong-folder", "session_id": "d6cd4e62-b855-4096-ba28-3904c20e877b"}).to_string()),
         switch("clear", CLEAR), q(&proceed.to_string_lossy()), switch("resume", RESUME)
     );
-    let rig = rig_in(home, repo, None, "", fake_agent(), &hooks, &script, AGORA).unwrap();
+    let rig = rig_in_with_user_home(
+        home,
+        repo,
+        None,
+        "",
+        fake_agent(),
+        &hooks,
+        &script,
+        AGORA,
+        Some(&user_home),
+    )
+    .unwrap();
     let audit = rig.home.join("data/session-switches.log");
     std::fs::create_dir(&audit).unwrap();
     std::fs::write(&audit_attempt, "").unwrap();

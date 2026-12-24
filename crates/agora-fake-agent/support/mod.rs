@@ -24,6 +24,78 @@ pub fn path_buf() -> PathBuf {
     own_copy().to_path_buf()
 }
 
+/// A fake-agent rig has no reason to probe a coding tool installed by the person.
+/// The folder's entry replaces the built-in host kind but keeps its kind count.
+/// A rig with its own WrongStack fixture keeps that fixture instead.
+pub fn hide_installed_host(test_root: &Path, manifests: &Path) {
+    let root = fs::canonicalize(test_root).expect("test root");
+    let temp = fs::canonicalize(std::env::temp_dir()).expect("system temp folder");
+    let target_temp =
+        option_env!("CARGO_TARGET_TMPDIR").and_then(|path| fs::canonicalize(path).ok());
+    // The control-token test deliberately places a short node home directly under /tmp to prove that the node refuses a
+    // confined agent there. Its ct-* folder is still a test-owned root, even when this test run uses a private TMPDIR.
+    let control_token_temp = fs::canonicalize("/tmp").ok().is_some_and(|system_tmp| {
+        root.parent() == Some(system_tmp.as_path())
+            && root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("ct-"))
+    });
+    let update_temp = std::env::current_exe()
+        .expect("test program")
+        .parent()
+        .expect("test program folder")
+        .join("update-test-work");
+    let in_update_temp = fs::canonicalize(update_temp)
+        .is_ok_and(|folder| root != folder && root.starts_with(&folder));
+    assert!(
+        (root != temp && root.starts_with(&temp))
+            || target_temp
+                .as_ref()
+                .is_some_and(|dir| { root.as_path() != dir.as_path() && root.starts_with(dir) })
+            || control_token_temp
+            || in_update_temp,
+        "test root must be inside a temporary folder: {root:?}"
+    );
+    assert!(
+        manifests != test_root && manifests.starts_with(test_root),
+        "test manifests must be beneath the test root: {manifests:?}"
+    );
+    fs::create_dir_all(manifests).expect("test manifests folder");
+    let folder = fs::canonicalize(manifests).expect("test manifests folder");
+    assert!(
+        folder.starts_with(&root),
+        "test manifests must be inside the test root: {folder:?}"
+    );
+    let file = manifests.join("wrongstack.toml");
+    if file.exists() {
+        return;
+    }
+    let shipped = include_str!("../../../manifests/agents/wrongstack.toml");
+    let header: Vec<&str> = shipped
+        .lines()
+        .filter(|line| line.starts_with("version = ") || line.starts_with("min_engine = "))
+        .collect();
+    assert_eq!(header.len(), 2, "the built-in host kind's header");
+    fs::write(
+        file,
+        format!(
+            "kind = \"wrongstack\"\ndisplay_name = \"WrongStack\"\n{}\n{}\n[process]\nlaunch = [\"agora-test-no-real-agent-program\"]\n",
+            header[0], header[1]
+        ),
+    )
+    .expect("test host kind override");
+}
+
+/// Use at a fake node's `manifests_dir` field so a new rig cannot probe the person's installed host.
+pub fn guarded_manifests(manifests: PathBuf) -> PathBuf {
+    let root = manifests
+        .parent()
+        .expect("test manifests parent")
+        .to_path_buf();
+    hide_installed_host(&root, &manifests);
+    manifests
+}
+
 fn own_copy() -> &'static Path {
     static COPY: OnceLock<PathBuf> = OnceLock::new();
     COPY.get_or_init(|| {

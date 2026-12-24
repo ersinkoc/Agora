@@ -258,6 +258,7 @@ impl Machine {
         agora_node::device_trust::confirm(&trusted, &owner.id, &owner.public_key(), true).unwrap();
         let manifests = dir.join("manifests");
         std::fs::create_dir_all(&manifests).unwrap();
+        fake_agent_bin::hide_installed_host(&dir, &manifests);
         std::fs::write(
             manifests.join("ad.toml"),
             format!(

@@ -102,6 +102,7 @@ fn env_with(tag: &str, policy: Option<&str>, secret: Option<&str>) -> Option<Env
         format!("kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = {{ argv = [{:?}, \"--acp\"] }}\n", fake_agent()),
     )
     .unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &dir.join("manifests"));
     std::fs::create_dir_all(dir.join("data")).unwrap();
     if let Some(v) = secret {
         agora_node::credentials::SecretStore::in_data(&dir.join("data"))

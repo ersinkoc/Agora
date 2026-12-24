@@ -4,6 +4,9 @@
 
 #[path = "support/download.rs"]
 mod download;
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use download::Folder;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -2398,6 +2401,7 @@ fn a_host_without_the_files_or_with_a_wrong_signature_hands_over_to_the_next() {
 #[test]
 fn doctor_says_which_release_host_is_used_and_why() {
     let home = Folder::new();
+    fake_agent_bin::hide_installed_host(home.as_ref(), &home.as_ref().join("manifests"));
     let doctor = |env: Option<&str>| {
         let mut c = Command::new(AGORA);
         c.arg("doctor")

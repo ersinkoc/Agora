@@ -219,6 +219,7 @@ fn a_node_local_team_goes_to_the_hub_with_its_board_and_the_next_role_change_is_
     .unwrap();
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     // ADR-0158: the fake agent holds, and its relay carries the test's mesh connections from inside its own tree.
     std::fs::write(
         dir.join("up.toml"),
@@ -328,6 +329,7 @@ fn a_node_local_team_goes_to_the_hub_with_its_board_and_the_next_role_change_is_
     // beta joins the project and the hub turns Review on for it: the project is shared, and the hub's worker joins alpha's board.
     let bdir = tmp("beta");
     std::fs::create_dir_all(&bdir).unwrap();
+    fake_agent_bin::hide_installed_host(&bdir, &bdir.join("manifests"));
     let bcfg = NodeConfig {
         resume_all: false,
         node_id: "beta".into(),

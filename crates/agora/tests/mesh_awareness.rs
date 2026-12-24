@@ -208,6 +208,7 @@ fn agents_see_who_else_is_here_on_this_machine_and_on_others() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     let launch = serde_json::to_string(&vec![
         fake_agent().to_string_lossy().into_owned(),
         "--probe-directory".into(),

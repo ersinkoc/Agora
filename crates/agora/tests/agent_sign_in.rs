@@ -75,6 +75,7 @@ fn env(tag: &str) -> Option<Env> {
     let signed = dir.join("signed");
     std::fs::create_dir_all(&signed).unwrap();
     std::fs::create_dir_all(dir.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &dir.join("manifests"));
     let fake = fake_agent_bin::path();
     for (kind, extra) in [
         (

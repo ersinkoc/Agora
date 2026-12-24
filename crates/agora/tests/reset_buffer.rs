@@ -3,7 +3,10 @@
 //! was refused, and otherwise the buffer and its ack go aside byte for byte, the refused state is cleared, `agora doctor` names the
 //! set-aside, and a fresh buffer starts. The node's side of starting over (it numbers on from the hub's next number and announces what
 //! it runs) is `uplink`'s test `a_buffer_set_aside_after_a_refusal_starts_over_from_the_hubs_next_number`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 
 use std::fs;
 use std::path::PathBuf;
@@ -18,6 +21,7 @@ impl Home {
         let home = std::env::temp_dir().join(format!("agora-reset-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(home.join("data")).unwrap();
+        fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
         Self(home)
     }
 

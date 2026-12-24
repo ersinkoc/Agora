@@ -488,6 +488,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         .unwrap();
         let manifests = dir.join("manifests");
         std::fs::create_dir_all(&manifests).unwrap();
+        fake_agent_bin::hide_installed_host(&dir, &manifests);
         // Bracketed paste on, so a give's prompt can be pasted (or held); the agent then holds, its relay open.
         std::fs::write(
             dir.join("up.toml"),

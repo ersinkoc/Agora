@@ -54,6 +54,7 @@ fn setup_at(home: PathBuf) -> Setup {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     std::fs::write(
         home.join("manifests/shell.toml"),
         "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",

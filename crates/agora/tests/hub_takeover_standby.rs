@@ -7,6 +7,9 @@
 //! `PATH`, a fake Task Scheduler program, a scratch `HOME` and `XDG_CONFIG_HOME`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,6 +27,9 @@ impl Drop for Proc {
 }
 
 fn agora(home: &Path, args: &[&str]) -> Command {
+    if matches!(args, ["node", "run", ..]) {
+        fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
+    }
     let mut c = Command::new(AGORA);
     c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
     no_login_service(&mut c, home);
@@ -1253,6 +1259,7 @@ impl AutoRig {
         for d in [&hub_home, &laptop, &hub_dir] {
             std::fs::create_dir_all(d).unwrap();
         }
+        fake_agent_bin::hide_installed_host(&root, &laptop.join("manifests"));
         let port = free_port();
         let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
         std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();

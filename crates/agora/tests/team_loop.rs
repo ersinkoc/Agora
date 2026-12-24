@@ -103,6 +103,7 @@ fn a_leader_set_on_the_node_reaches_the_hubs_snapshot_and_a_restart_unbinds_its_
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     // The probe writes `probe-<pid>.json` once its program runs, so the test can tell a start that ran from one that failed at once.
     let launch = serde_json::to_string(&vec![
         fake_agent_bin::path_buf().to_string_lossy().into_owned(),

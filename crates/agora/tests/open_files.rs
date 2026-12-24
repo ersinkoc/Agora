@@ -3,6 +3,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use agora_platform::{
     offline_supported, raise_open_files, sandbox_supported, spawn, spawn_detached,
     spawn_through_step, start_piped_forked, start_piped_through_step, HeldProcess, HeldTerminal,
@@ -227,6 +230,7 @@ impl Rig {
         let home = scratch(tag);
         let repo = home.join("demo");
         std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
         std::fs::create_dir_all(home.join("said")).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
         for args in [

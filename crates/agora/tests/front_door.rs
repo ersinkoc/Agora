@@ -12,6 +12,13 @@ use std::time::{Duration, Instant};
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 fn agora(home: &Path, args: &[&str]) -> Command {
+    if matches!(
+        args,
+        ["up", ..] | ["node", "run", ..] | ["supervise", "node", ..]
+    ) || (args.is_empty() && home.join("machine.toml").exists())
+    {
+        fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
+    }
     let mut c = Command::new(AGORA);
     c.args(args)
         .env("AGORA_HOME", home)
@@ -258,6 +265,7 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let probe = home.join("probe-{pid}.json");
     std::fs::write(
         home.join("manifests/probe.toml"),
@@ -1207,6 +1215,7 @@ fn a_service_started_supervisor_finds_its_folder_and_writes_its_log() {
     let _down = Down(home.clone());
     // The environment names another folder: `--home` must win. Output goes nowhere: `--log` must write the log itself.
     let elsewhere = tmp("svc-elsewhere");
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let mut supervisor = agora(&elsewhere, &[])
         .args(["supervise", "node", "--home"])
         .arg(&home)
@@ -1396,6 +1405,7 @@ fn node_home_with_an_adapter_kind(tag: &str) -> (Tmp, PathBuf) {
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     std::fs::write(
         home.join("manifests/k.toml"),
         format!(
@@ -1586,6 +1596,7 @@ fn agora_down_keeps_a_kept_confined_agent_and_the_next_start_takes_back_its_perm
     assert!(out.status.success(), "icacls: {out:?}");
     // Two kinds that run until they are ended; only `boxed` is confined (a kind line raises the default, which is off).
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     for kind in ["held", "boxed"] {
         std::fs::write(
             home.join(format!("manifests/{kind}.toml")),
@@ -1747,6 +1758,7 @@ fn a_node_stopped_while_it_starts_ends_at_once() {
 fn a_node_started_ignoring_hangups_keeps_ignoring_them() {
     use std::os::unix::process::ExitStatusExt;
     let home = tmp("o2-nohup");
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let mut node = Command::new("sh")
         .args(["-c", "trap '' HUP; exec \"$0\" node run", AGORA])
         .env("AGORA_HOME", &home)

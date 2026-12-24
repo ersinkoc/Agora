@@ -56,7 +56,14 @@ impl Drop for Tmp {
 fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-dial-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
     Tmp(d)
+}
+
+/// Keep this NodeConfig's agent folder inside its test root and hide installed host kinds.
+fn protected_manifests(folder: PathBuf) -> PathBuf {
+    fake_agent_bin::hide_installed_host(folder.parent().expect("test root"), &folder);
+    folder
 }
 
 struct Hubside {
@@ -483,7 +490,7 @@ fn the_terminal_console_answers_an_approval_with_its_own_key_through_the_hub() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -610,7 +617,7 @@ fn a_machine_that_requires_signed_detail_takes_the_consoles_v2_answer_and_refuse
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -724,7 +731,7 @@ fn the_terminal_console_opens_an_agents_terminal_through_the_hub_types_into_it_a
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -823,7 +830,7 @@ fn the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_s
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -981,7 +988,7 @@ fn the_terminal_console_gives_a_machine_a_signed_grant_when_its_policy_asks_for_
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -1088,7 +1095,7 @@ fn the_terminal_console_learns_that_typing_was_refused_for_want_of_a_grant() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -1456,7 +1463,7 @@ fn a_signed_in_client_runs_a_command_on_a_node_through_the_hub() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -1577,7 +1584,7 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![repo.clone()],
         limits: Default::default(),
     };
@@ -1836,7 +1843,7 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -2035,7 +2042,7 @@ fn a_message_between_machines_is_recorded_by_both_and_one_to_a_stopped_machine_f
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -2222,7 +2229,7 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -2489,7 +2496,7 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
         socket: root.join("n.sock"),
         data_dir: root.join("data"),
         worktree_root: root.join("wt"),
-        manifests_dir: root.join("manifests"),
+        manifests_dir: protected_manifests(root.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -2568,7 +2575,7 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
         socket: beta_dir.join("c.sock"),
         data_dir: beta_dir.join("data"),
         worktree_root: beta_dir.join("wt"),
-        manifests_dir: beta_dir.join("manifests"),
+        manifests_dir: protected_manifests(beta_dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     })
@@ -2793,7 +2800,7 @@ fn two_idle_agents_on_two_machines_race_for_one_marked_task_and_one_takes_it() {
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -2996,7 +3003,7 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -3293,7 +3300,7 @@ fn a_task_handed_to_an_ended_agent_on_another_node_resumes_it() {
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: manifests,
+            manifests_dir: protected_manifests(manifests),
             projects: vec![],
             limits: Default::default(),
         };
@@ -3553,7 +3560,7 @@ command = [{:?}, "--adapter", "--relay-session"]
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: manifests,
+            manifests_dir: protected_manifests(manifests),
             projects: vec![],
             limits: Default::default(),
         };
@@ -3763,7 +3770,7 @@ fn an_agent_sees_every_machine_and_agent_of_its_hub_unless_people_or_its_machine
                 socket: dir.join("c.sock"),
                 data_dir: dir.join("data"),
                 worktree_root: dir.join("wt"),
-                manifests_dir: dir.join("manifests"),
+                manifests_dir: protected_manifests(dir.join("manifests")),
                 projects: vec![],
                 limits: Default::default(),
             };
@@ -3981,7 +3988,7 @@ fn a_command_the_policy_lists_needs_a_grant_signed_by_a_trusted_device_and_the_l
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -4227,7 +4234,7 @@ fn forgetting_an_agent_in_the_window_removes_its_conversation_and_resume_offer_o
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -4341,7 +4348,7 @@ fn the_terminal_console_picks_a_folder_on_a_machine_and_starts_an_agent_there() 
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![],
         limits: Default::default(),
     };
@@ -4511,7 +4518,7 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![pick.join("app"), pick.join("other")],
         limits: Default::default(),
     };
@@ -4809,7 +4816,7 @@ fn a_node_keeps_the_owners_hub_record_and_follows_it_to_another_address() {
         socket: dir.join("c.sock"),
         data_dir: data.clone(),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -4948,7 +4955,7 @@ status = ['sh', '-c', 'test -f "$RM_ACC_HOME/signed-in"']
         socket: dir.join("c.sock"),
         data_dir: data.clone(),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![],
         limits: Default::default(),
     };
@@ -5243,7 +5250,7 @@ status = ['sh', '-c', 'test -f "$RM_ACC_HOME/signed-in"']
         socket: dir.join("c.sock"),
         data_dir: data.clone(),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo.clone()],
         limits: Default::default(),
     };
@@ -5717,7 +5724,7 @@ flag = ["--mcp-config", "{config_file}"]
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![],
         limits: Default::default(),
     };
@@ -6094,7 +6101,7 @@ fn a_node_that_ran_before_it_was_enrolled_links_and_its_new_events_arrive() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -6176,7 +6183,7 @@ fn a_node_enrolled_again_under_another_name_links_and_keeps_the_old_log() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -6297,7 +6304,7 @@ fn a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_o
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -6433,7 +6440,7 @@ fn a_window_that_opens_after_agents_messaged_each_other_gets_the_message_in_its_
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: protected_manifests(dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -6674,7 +6681,7 @@ fn a_registry_kind_that_fetches_starts_only_when_a_device_signed_its_start() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -6890,7 +6897,7 @@ fn a_shared_lease_is_renewed_by_its_node_and_given_back_when_the_hub_sees_its_ag
             socket: dir.join("c.sock"),
             data_dir: dir.join("data"),
             worktree_root: dir.join("wt"),
-            manifests_dir: dir.join("manifests"),
+            manifests_dir: protected_manifests(dir.join("manifests")),
             projects: vec![],
             limits: Default::default(),
         };
@@ -7079,7 +7086,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
             socket: dir.join("c.sock"),
             data_dir: data,
             worktree_root: dir.join("wt"),
-            manifests_dir: manifests,
+            manifests_dir: protected_manifests(manifests),
             projects: vec![],
             limits: Default::default(),
         };
@@ -7651,7 +7658,7 @@ fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
         socket: root.join("c.sock"),
         data_dir: data.clone(),
         worktree_root: root.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -7948,7 +7955,7 @@ fn a_machine_uses_only_the_shared_items_a_device_it_trusts_signed() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -8131,7 +8138,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -8183,7 +8190,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         socket: desk_dir.join("c.sock"),
         data_dir: desk_dir.join("data"),
         worktree_root: desk_dir.join("wt"),
-        manifests_dir: desk_dir.join("manifests"),
+        manifests_dir: protected_manifests(desk_dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -8492,7 +8499,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -8544,7 +8551,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
         socket: desk_dir.join("c.sock"),
         data_dir: desk_dir.join("data"),
         worktree_root: desk_dir.join("wt"),
-        manifests_dir: desk_dir.join("manifests"),
+        manifests_dir: protected_manifests(desk_dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -8764,7 +8771,7 @@ status = ['/bin/sh', '-c', '''printf '%s' '{"loggedIn":true,"authMethod":"claude
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![],
         limits: Default::default(),
     };
@@ -8938,7 +8945,7 @@ fn a_member_sees_its_projects_worktrees_and_nothing_of_another_projects() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![pick.join("app"), pick.join("other")],
         limits: Default::default(),
     };
@@ -9198,7 +9205,7 @@ fn a_give_bound_to_a_local_review_board_is_compensated_there_and_refused_once_th
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -9419,7 +9426,7 @@ fn a_give_bound_to_a_local_review_board_is_compensated_there_and_refused_once_th
         socket: desk_dir.join("c.sock"),
         data_dir: desk_dir.join("data"),
         worktree_root: desk_dir.join("wt"),
-        manifests_dir: desk_dir.join("manifests"),
+        manifests_dir: protected_manifests(desk_dir.join("manifests")),
         projects: vec![],
         limits: Default::default(),
     };
@@ -9636,7 +9643,7 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo],
         limits: Default::default(),
     };
@@ -9646,7 +9653,7 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
         socket: desk_dir.join("c.sock"),
         data_dir: desk_data,
         worktree_root: desk_dir.join("wt"),
-        manifests_dir: desk_manifests,
+        manifests_dir: protected_manifests(desk_manifests),
         projects: vec![desk_repo],
         limits: Default::default(),
     };
@@ -10090,7 +10097,7 @@ fn a_leader_hands_a_task_held_on_one_machine_on_to_an_agent_of_a_third_through_t
             socket: d.join("c.sock"),
             data_dir: data,
             worktree_root: d.join("wt"),
-            manifests_dir: manifests,
+            manifests_dir: protected_manifests(manifests),
             projects: vec![project],
             limits: Default::default(),
         }
@@ -10529,7 +10536,7 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
         socket: dir.join("c.sock"),
         data_dir: data,
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: protected_manifests(manifests),
         projects: vec![repo, other],
         limits: Default::default(),
     };
@@ -10539,7 +10546,7 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
         socket: desk_dir.join("c.sock"),
         data_dir: desk_data,
         worktree_root: desk_dir.join("wt"),
-        manifests_dir: desk_manifests,
+        manifests_dir: protected_manifests(desk_manifests),
         projects: vec![desk_repo],
         limits: Default::default(),
     };
@@ -11166,7 +11173,7 @@ fn an_agent_starts_agents_on_another_machine_under_the_owners_start_grant() {
             socket: dir.join("c.sock"),
             data_dir: data,
             worktree_root: dir.join("wt"),
-            manifests_dir: manifests,
+            manifests_dir: protected_manifests(manifests),
             projects: vec![],
             limits: Default::default(),
         };

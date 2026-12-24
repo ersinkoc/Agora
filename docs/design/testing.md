@@ -12,6 +12,7 @@
   `CARGO_TARGET_DIR` (or the checkout) under `/tmp` they fail with `protected_path_reachable`, `control_token_reachable` or
   `agent.sandbox_unavailable`. Put an export's target folder elsewhere (e.g. under `~/.cache`);
   `crates/agora-node/tests/target_outside_tmp.rs` fails first and says so.
+  `scripts/check-test-agent-probes.sh` also puts its private HOME under `~/.cache` by default, outside `/tmp` and `/var/tmp`; set `AGORA_TEST_PROBE_BASE` to another short path outside those trees if needed.
 - **Integration:** in-process hub + multiple nodes + fake agents; scenarios: disconnect/replay, handoff,
   leases, approvals with signatures, update with live handoff.
 - **Web tests:** run `npm run gen` in `apps/web` before `npm test` or typecheck; the ignored `src/gen` files can

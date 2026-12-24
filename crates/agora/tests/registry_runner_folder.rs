@@ -162,6 +162,7 @@ fn a_registry_package_runner_starts_outside_the_project_and_keeps_the_owners_con
     std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
 
     std::fs::create_dir_all(dir.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &dir.join("manifests"));
     std::fs::create_dir_all(dir.join("data")).unwrap();
     let node = Node::start(&NodeConfig {
         resume_all: false,

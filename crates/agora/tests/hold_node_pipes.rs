@@ -82,6 +82,7 @@ impl Rig {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).expect("manifests");
+        fake_agent_bin::hide_installed_host(&root, &root.join("manifests"));
         std::fs::create_dir_all(root.join("data")).expect("data");
         let folder = root.join("work");
         std::fs::create_dir_all(&folder).expect("work");

@@ -4,6 +4,9 @@
 //! are refused, a real one is trusted); a revocation stops the device at once; `agora node untrust` does the same on the machine.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -436,6 +439,7 @@ fn the_hub_offers_devices_the_owner_decides_and_endorsements_and_revocations_are
     assert_eq!(trusted(&file), ["web-old"]);
 
     // ---- the node runs and links to the hub ----
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let cfg = agora_node::daemon::NodeConfig {
         resume_all: false,
         node_id: "laptop".into(),

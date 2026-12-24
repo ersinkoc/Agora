@@ -100,6 +100,7 @@ impl Rig {
         let sockets = dir.join("s");
         let relays = sockets.join("r");
         std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
         std::fs::create_dir_all(home.join("data")).unwrap();
         std::fs::create_dir_all(&relays).unwrap();
         // The agent's program in a folder of its own, which the confined agent is granted to read.

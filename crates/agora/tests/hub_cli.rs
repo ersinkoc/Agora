@@ -2,6 +2,9 @@
 //! agent in the hub's database. The Phase 3 flow from the command line (agents are plain `sh`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,6 +25,9 @@ impl Drop for Proc {
 }
 
 fn agora(home: &Path, args: &[&str]) -> Command {
+    if matches!(args, ["node", "run", ..]) {
+        fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
+    }
     let mut c = Command::new(AGORA);
     c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
     c
@@ -227,6 +233,7 @@ fn a_machine_enrolls_connects_and_its_agent_shows_up_in_the_hub() {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     std::fs::create_dir_all(node_home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&node_home, &node_home.join("manifests"));
     std::fs::write(
         node_home.join("manifests/shell.toml"),
         "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
@@ -1850,12 +1857,21 @@ fn agoras_folder_and_the_worktrees_are_the_persons_only() {
     }
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     let root = tmp("ph");
+    // Keep the node's home absent until it starts, while its manifests stay in this test's own folder.
+    let manifests = root.join("host-manifests");
+    fake_agent_bin::hide_installed_host(&root, &manifests);
     // Run under umask 022 as a login shell would have it, whatever the test runner's is.
     let under_022 = |home: &Path, args: &str| {
         let mut c = Command::new("sh");
+        let line = if args == "node run" {
+            "umask 022; exec \"$0\" node run --manifests \"$1\"".to_string()
+        } else {
+            format!("umask 022; exec \"$0\" {args}")
+        };
         c.arg("-c")
-            .arg(format!("umask 022; exec \"$0\" {args}"))
+            .arg(line)
             .arg(AGORA)
+            .arg(&manifests)
             .env("AGORA_HOME", home)
             .env("AGORA_LANG", "en")
             .stdout(Stdio::piped())
@@ -2436,7 +2452,6 @@ fn a_machine_that_has_not_come_back_after_the_hub_is_killed_is_shown_offline() {
         assert!(Instant::now() < end, "the node never came back online");
         std::thread::sleep(Duration::from_millis(200));
     }
-    let _ = std::fs::remove_dir_all(root);
 }
 
 /// `agora tui --hub-dir DIR` on the hub's machine, without `--hub` and without `machine.toml`: it dials the port the hub in that

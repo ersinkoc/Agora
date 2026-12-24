@@ -99,6 +99,7 @@ fn a_node_whose_program_was_replaced_still_starts_confined_agents() {
     for d in [&home.join("manifests"), &home.join("data"), &repo, &bin] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     // The agent says whether it runs confined (Landlock sets no-new-privileges) and in which user namespace, in a file of its folder.
@@ -189,6 +190,7 @@ fn an_offline_agent_started_through_the_step_makes_no_udp_socket() {
     for d in [&home.join("manifests"), &home.join("data"), &repo] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     std::fs::write(
@@ -264,6 +266,7 @@ fn a_node_starts_its_confined_adapters_through_the_step() {
     for d in [&home.join("manifests"), &home.join("data"), &repo, &bin] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let fake = std::fs::canonicalize(fake_agent_bin::path()).unwrap();
@@ -571,6 +574,7 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
     for d in [&home.join("manifests"), &home.join("data"), &repo, &outside] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     // The agent says whether it runs confined, who its parent is, its own pid, whether a write outside its folder went through, its
@@ -1424,6 +1428,7 @@ fn held_adapter_home(tag: &str, args: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
     for d in [&home.join("manifests"), &home.join("data"), &repo] {
         std::fs::create_dir_all(d).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let repo = std::fs::canonicalize(&repo).unwrap();
