@@ -44,6 +44,9 @@
   --color-risk: var(--diff-removed);
   --font-sans: var(--font-ui);
   --font-mono: var(--font-mono);
+  /* Use named sizes only. The default radius also makes rounded-s and rounded-l apply
+     start-side and left-side corners after our small and large radii (t-14125). */
+  --radius: initial;
   --radius-xs: var(--radius-xs);
   --radius-s: var(--radius-s);
   --radius-m: var(--radius-m);
@@ -195,8 +198,6 @@
   @keyframes menu-sheet-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
   .menu-row__key { @apply rounded-xs border border-line px-1 text-xs font-medium text-muted; font-family: inherit; line-height: 1.25rem; }
   /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
-  /* The radius is written out, not `rounded-s`: Tailwind also reads `rounded-s` as its logical-start utility and adds 0.25rem on the
-     start corners, so the card and the group had a smaller radius on one side and a band's corner let the list show through. */
   .ide-card { @apply my-0.5 items-start border border-edge bg-surface-1 px-2 py-1.5; border-radius: var(--radius-s); }
   .ide-card:hover { @apply border-edge-strong; }
   :root:not([data-layout='flat']) .ide-card:hover { @apply bg-surface-2; }

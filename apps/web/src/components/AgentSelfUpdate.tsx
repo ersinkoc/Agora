@@ -313,7 +313,7 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
               {lines.length > 0 && (
                 <div className="grid gap-1">
                   <p className="m-0 text-xs text-muted">{t('self-update-log')}</p>
-                  <pre className="self-update-log m-0 max-h-60 overflow-auto rounded border border-line p-2 text-xs" aria-live="polite">
+                  <pre className="self-update-log m-0 max-h-60 overflow-auto rounded-xs border border-line p-2 text-xs" aria-live="polite">
                     {lines.map((l) => <span key={l.seq} className={`block whitespace-pre-wrap break-words${l.stderr ? ' text-muted' : ''}`}>{visible(l.text)}{l.cut && ` ${t('self-update-log-cut')}`}</span>)}
                   </pre>
                 </div>

@@ -260,7 +260,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 }
 /* The interrupted row shares its width with a separate action. Keep its tap height and give the name room. */
 [data-phone-interrupted] .phone-row { gap: var(--space-2); padding-inline-end: var(--space-2); }
-[data-phone-resume] { padding-inline: var(--space-3); border-radius: var(--radius-s); }
+[data-phone-resume] { padding-inline: var(--space-3); }
 .phone-row:hover, .phone-row:active { background: var(--surface-2); }
 /* A closed agent reads quieter by its name in the secondary ink, not by fading the whole row (its words keep 4.5:1). */
 .phone-row--closed .phone-row__name { color: var(--muted); }

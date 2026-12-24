@@ -12,6 +12,7 @@
 // that matched, `<name>.actual.html` beside a difference, so a screen that fails now and then names what moved (follow-ups.md). Run
 // directly (PW_DIR=<dir with node_modules/playwright-core>), it uses this machine's fonts and Chromium, which differ from the container's
 // anywhere but by chance.
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -158,6 +159,29 @@ async function settle(page) {
   }
 }
 
+// t-14125: a token size must set all four corners. A chat bubble still has its smaller trailing corner.
+async function checkCorners(page) {
+  const radii = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.hidden = true;
+    probe.dir = 'ltr';
+    document.body.append(probe);
+    const corners = (classes) => {
+      probe.className = classes;
+      const s = getComputedStyle(probe);
+      return [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius];
+    };
+    const result = ['rounded-s', 'rounded-l', 'rounded-l rounded-ee-xs', 'rounded-xs'].map(corners);
+    probe.remove();
+    return result;
+  });
+  const [small, large, bubble, extraSmall] = radii;
+  for (const row of [small, large]) assert.deepEqual(row, Array(4).fill(row[0]));
+  assert.notEqual(small[0], large[0]);
+  assert.notEqual(large[0], extraSmall[0]);
+  assert.deepEqual(bubble, [large[0], large[0], extraSmall[0], large[0]]);
+}
+
 // A full-page capture lays the page out beyond the viewport, which resizes the window under it (innerHeight goes 900 → 1 → 900). Two
 // things then move, and whether the frame shows them depends on how busy the machine is:
 // - page script reacts: the attention dialog unmounts and remounts with its dwell restarted, and each chat log, seeing a scroll away from
@@ -213,6 +237,7 @@ for (const p of pages) {
       if (p.frameReady) await page.frameLocator(p.ready).locator(p.frameReady).waitFor();
       if (p.act) await p.act(page);
       await settle(page);
+      if (p.name === 'gallery') await checkCorners(page);
       // The page as it was drawn, for a difference that comes and goes: compared with the last matching run's, it says what moved.
       const html = await page.content();
       const shot = await capture(page, cdp);
