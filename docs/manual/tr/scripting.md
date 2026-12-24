@@ -133,6 +133,20 @@ agora manual files
 
 Bir ajana görev vermek ve sonucuna göre işlem yapmak için bu örneği kullanabilirsiniz.
 
+PowerShell’de çıkış kodu için `$LASTEXITCODE` kullanın. `$?` yalnızca komutun başarılı olup olmadığını gösterir.
+
+```powershell
+agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
+switch ($LASTEXITCODE) {
+    0 { "Tamamlandı." }
+    3 { "Ajanın size ihtiyacı var." }
+    5 { "30 dakikalık bekleme süresi doldu." }
+    default { "Yukarıdaki iletiye bakın." }
+}
+```
+
+Bash veya sh kullanıyorsanız bu örneği çalıştırın.
+
 ```sh
 agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
 case $? in

@@ -136,7 +136,21 @@ agora manual files
 
 ## Example
 
-Give an agent a task, and act on how it ended:
+Give an agent a task and check how it ended.
+
+In PowerShell use `$LASTEXITCODE` for the exit code. `$?` only tells you whether the command succeeded.
+
+```powershell
+agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
+switch ($LASTEXITCODE) {
+    0 { "Done." }
+    3 { "The agent needs you." }
+    5 { "The 30-minute wait ended." }
+    default { "See the message above." }
+}
+```
+
+In Bash or sh, use this form.
 
 ```sh
 agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
