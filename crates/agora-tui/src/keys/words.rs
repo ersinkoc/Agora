@@ -523,6 +523,7 @@ mod tests {
         // Lists and dialogs with keys of their own.
         "tui-reader-keys",
         "tui-folder-keys",
+        "tui-folder-keys-short",
         "tui-folder-projects-keys",
         "tui-files-keys",
         "tui-files-file-keys",

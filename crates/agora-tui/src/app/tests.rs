@@ -89,6 +89,149 @@ mod app_tests {
         assert_eq!(decision_label(&s, ids[0], true), "agent-1");
     }
 
+    #[test]
+    fn narrow_picker_keeps_both_ends_of_names_and_the_cancel_key() {
+        use crate::picker::{frame, Picker};
+        use agora_protocol::v1::{DirectoryEntries, DirectoryEntry};
+        for lang in ["en", "tr"] {
+            let catalog = in_words(lang);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            for cols in [60, 80] {
+                for stem in ["workstation-", "東京機械", "محطة الاختبار"] {
+                    let long = stem.repeat(12);
+                    let folder = DirectoryEntries {
+                        path: format!("/srv/{long}/here"),
+                        entries: ["east", "west"]
+                            .map(|end| DirectoryEntry {
+                                name: format!("/src/{long}/{end}"),
+                                ..Default::default()
+                            })
+                            .into(),
+                        ..Default::default()
+                    };
+                    for projects in [true, false] {
+                        let picker = Picker {
+                            machine: &format!("{long}-42"),
+                            folder: &folder,
+                            selected: 0,
+                            notice: "",
+                            projects,
+                            color: true,
+                            cols,
+                            rows: 24,
+                        };
+                        let mut vt = AlacrittyTerminal::new(Size { cols, rows: 24 });
+                        vt.feed(frame(&picker, &t).as_bytes());
+                        assert!(vt.line(0).contains("-42"), "{}", vt.line(0));
+                        if !projects {
+                            assert!(vt.line(1).ends_with("/here"), "{}", vt.line(1));
+                            assert!(vt.line(23).contains(if lang == "en" {
+                                "Space"
+                            } else {
+                                "Boşluk"
+                            }));
+                        }
+                        for (row, end) in [(3, "/east"), (4, "/west")] {
+                            let line = vt.line(row);
+                            assert!(line.contains("/src/") && line.ends_with(end), "{line}");
+                        }
+                        let keys = vt.line(23);
+                        for key in ["Enter", "m ", "Esc"] {
+                            assert!(keys.contains(key), "{keys}");
+                        }
+                        assert!(!keys.contains('…'), "{keys}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_rows_show_only_available_keys_in_a_narrow_tree() {
+        use crate::split::app_rows_with_signs;
+        use agora_protocol::v1::{AgentSnapshot, Snapshot};
+        let mut s = Snapshot::default();
+        for (i, (resumable, still_running)) in [(true, false), (false, false), (true, true)]
+            .into_iter()
+            .enumerate()
+        {
+            s.agents.push(AgentSnapshot {
+                agent_id: format!("mac/agent-{i}"),
+                interrupted: true,
+                resumable,
+                still_running,
+                ..Default::default()
+            });
+        }
+        let signs = crate::client::SessionSigns::from_reports(&s, &Default::default());
+        for lang in ["en", "tr"] {
+            let catalog = in_words(lang);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            for viewer in [false, true] {
+                let rows = app_rows_with_signs(&s, 0, &t, &signs, viewer);
+                let mut app = App {
+                    viewer,
+                    ..Default::default()
+                };
+                app.settle_selection(&rows);
+                for width in [60, 80] {
+                    let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, width, &t);
+                    for (i, line) in lines[..3].iter().enumerate() {
+                        let tree = line.split('│').next().unwrap();
+                        assert_eq!(tree.contains("u/U"), !viewer && i == 0, "{tree}");
+                        assert_eq!(tree.trim_end().ends_with('U'), !viewer && i < 2, "{tree}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stopped_rows_keep_the_machine_and_agent_numbers_before_the_keys() {
+        use agora_protocol::v1::{AgentSnapshot, NodeSnapshot, Snapshot};
+        for machines in [&[1, 67][..], &[1][..]] {
+            let mut s = Snapshot::default();
+            for n in machines {
+                let node = format!("node-{n}");
+                s.nodes.push(NodeSnapshot {
+                    node_id: node.clone(),
+                    online: true,
+                    ..Default::default()
+                });
+                for number in [1, 2, 8, 12] {
+                    s.agents.push(AgentSnapshot {
+                        node_id: node.clone(),
+                        agent_id: format!("{node}/agent-{number}"),
+                        kind: "codex".into(),
+                        interrupted: true,
+                        resumable: true,
+                        ..Default::default()
+                    });
+                }
+            }
+            for (lang, state) in [("en", "stopped u/U"), ("tr", "durdu u/U")] {
+                let catalog = in_words(lang);
+                let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+                let rows = crate::split::app_rows(&s, 0, &t);
+                let mut app = App::default();
+                app.settle_selection(&rows);
+                for width in [60, 80] {
+                    let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, width, &t);
+                    for (r, line) in rows.iter().zip(lines).filter(|(r, _)| !r.header) {
+                        let tree = line.split('│').next().unwrap();
+                        let id = r.id.strip_prefix("node-").unwrap();
+                        if machines.len() == 2 {
+                            assert!(tree.contains(id), "{id}: {tree}");
+                        } else if matches!(id, "1/agent-1" | "1/agent-8") {
+                            assert!(tree.contains(&id[2..]), "{id}: {tree}");
+                        }
+                        assert!(tree.contains(state), "{tree}");
+                    }
+                }
+            }
+        }
+    }
+
     fn rows() -> Vec<Row> {
         ["claude", "codex", "shell"]
             .iter()

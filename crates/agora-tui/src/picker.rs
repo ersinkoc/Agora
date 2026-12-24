@@ -266,6 +266,42 @@ fn fit(text: &str, width: usize) -> String {
     crate::app::clip_to(&clean, width)
 }
 
+/// Keep the root and the distinguishing end of a path or machine name.
+fn fit_name(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let clean = plain(&text.chars().filter(|c| !c.is_control()).collect::<String>());
+    // The terminal gives each letter a cell even when the rendered pair is a ligature
+    // (Arabic lam and alef). Count the same way so the final cell is never lost.
+    let cells = |c: char| crate::app::text_width(c.encode_utf8(&mut [0; 4]));
+    if clean.chars().map(cells).sum::<usize>() <= width {
+        return clean;
+    }
+    let mut end = clean.len();
+    let mut used = 0;
+    for (i, c) in clean.char_indices().rev() {
+        let w = cells(c);
+        if used + w > width / 2 {
+            break;
+        }
+        used += w;
+        end = i;
+    }
+    let mut out = String::new();
+    for c in clean.chars() {
+        let w = cells(c);
+        if used + w + 1 > width {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    out.push('…');
+    out.push_str(&clean[end..]);
+    out
+}
+
 pub fn frame(p: &Picker<'_>, t: Text<'_>) -> String {
     let (cols, rows) = (usize::from(p.cols.max(20)), usize::from(p.rows.max(6)));
     let (bold, dim, rev, reset) = if p.color {
@@ -273,23 +309,22 @@ pub fn frame(p: &Picker<'_>, t: Text<'_>) -> String {
     } else {
         ("", "", "", "")
     };
+    // The machine comes first in Turkish and last in English. Reserve the words around it.
+    let title = |machine| t(key!("tui-folder-title"), &[("machine", Arg::Str(machine))]);
+    let room = cols.saturating_sub(crate::app::text_width(&title(String::new())));
+    let heading = if room < 6 {
+        fit_name(p.machine, cols)
+    } else {
+        title(fit_name(p.machine, room))
+    };
     let mut lines = vec![
-        format!(
-            "{bold}{}{reset}",
-            fit(
-                &t(
-                    key!("tui-folder-title"),
-                    &[("machine", Arg::Str(p.machine.to_string()))]
-                ),
-                cols
-            )
-        ),
+        format!("{bold}{heading}{reset}"),
         format!(
             "{dim}{}{reset}",
             if p.projects {
                 fit(&t(key!("tui-folder-projects"), &[]), cols)
             } else {
-                fit(&p.folder.path, cols)
+                fit_name(&p.folder.path, cols)
             }
         ),
         String::new(),
@@ -316,7 +351,7 @@ pub fn frame(p: &Picker<'_>, t: Text<'_>) -> String {
         } else {
             String::new()
         };
-        let name = fit(&e.name, cols.saturating_sub(10));
+        let name = fit_name(&e.name, cols.saturating_sub(10));
         if i == p.selected {
             if p.color {
                 lines.push(format!("{rev} ▸ {name} {reset}{git}"));
@@ -341,7 +376,12 @@ pub fn frame(p: &Picker<'_>, t: Text<'_>) -> String {
     } else if p.projects {
         t(key!("tui-folder-projects-keys"), &[])
     } else {
-        t(key!("tui-folder-keys"), &[])
+        let keys = t(key!("tui-folder-keys"), &[]);
+        if crate::app::text_width(&keys) >= cols {
+            t(key!("tui-folder-keys-short"), &[])
+        } else {
+            keys
+        }
     };
     let mut out = String::from("\x1b[?25l\x1b[H\x1b[2J");
     for (r, l) in lines.iter().take(rows - 1).enumerate() {

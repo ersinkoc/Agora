@@ -912,7 +912,7 @@ pub(super) fn show_notice(say: &Say, c: &mut Console, text: String) {
     let rows = c
         .snapshot
         .as_ref()
-        .map(|s| app_rows_with_signs(s, now_ms(), &t, &c.signs))
+        .map(|s| app_rows_with_signs(s, now_ms(), &t, &c.signs, c.app.viewer))
         .unwrap_or_default();
     draw_console(say, c, &rows, None, None, None, window_area(), None, None);
 }

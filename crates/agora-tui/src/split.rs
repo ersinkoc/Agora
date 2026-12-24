@@ -744,6 +744,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
         now_ms,
         t,
         &SessionSigns::from_reports(s, &Default::default()),
+        false,
     )
 }
 
@@ -752,6 +753,7 @@ pub fn app_rows_with_signs(
     now_ms: u64,
     t: Text<'_>,
     signs: &SessionSigns,
+    viewer: bool,
 ) -> Vec<crate::app::Row> {
     let mut rows = Vec::new();
     let agent_row = |a: &AgentSnapshot, depth: usize| {
@@ -763,7 +765,20 @@ pub fn app_rows_with_signs(
         };
         let no_ask = crate::render::badge_with_session(a, t, " ", signs.shows(a));
         let unreachable = a.running && machine_offline(s, &a.node_id);
-        let state = state_text(s, a, t);
+        // The narrow tree cannot fit the inspector's full explanation. Only offer actions
+        // that are available, and never advertise a write to a viewer (ADR-0106).
+        let state = if !viewer && a.interrupted && !a.running && !a.still_running {
+            t(
+                if a.resumable {
+                    key!("tui-tree-resume")
+                } else {
+                    key!("tui-tree-again")
+                },
+                &[],
+            )
+        } else {
+            state_text(s, a, t)
+        };
         let asks = s.approvals.iter().any(|x| x.agent_id == a.agent_id);
         // The request its tab's keys answer (its first), never another agent's; ADR-0101: whether it offers an answer the agent remembers
         // (Alt+A answers so in its tab).
@@ -925,24 +940,23 @@ fn tell_apart(rows: &mut [crate::app::Row]) {
         }
     }
     for r in rows.iter_mut().filter(|r| !r.header) {
-        match seen.get(r.label.trim()) {
-            Some((_, _, Some(shared))) => {
-                let mut address = if *shared >= 5 {
-                    format!("…{}", plain(&r.id[*shared..]))
-                } else {
-                    plain(&r.id)
-                };
-                let name = r.label.trim_start();
-                let name = name.strip_prefix("↳ ").unwrap_or(name);
-                address.push(' ');
-                r.label.insert_str(r.label.len() - name.len(), &address);
-            }
+        let mut address = match seen.get(r.label.trim()) {
+            Some((_, _, Some(shared))) if *shared >= 5 => format!("…{}", plain(&r.id[*shared..])),
+            Some((_, _, Some(_))) => plain(&r.id),
+            // A stopped row needs its number before the name too: the resume hint
+            // leaves too little room for a number at the end.
+            Some((_, count, None)) if *count > 1 && !r.running => plain(local(&r.id)),
             Some((_, count, None)) if *count > 1 => {
                 r.label.push(' ');
                 r.label.push_str(local(&r.id).trim_start_matches("agent-"));
+                continue;
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let name = r.label.trim_start();
+        let name = name.strip_prefix("↳ ").unwrap_or(name);
+        address.push(' ');
+        r.label.insert_str(r.label.len() - name.len(), &address);
     }
 }
 
@@ -2205,7 +2219,7 @@ mod tests {
                 ),
             );
             let signs = SessionSigns::from_reports(&s, &configs);
-            let row = app_rows_with_signs(&s, 0, &text, &signs)
+            let row = app_rows_with_signs(&s, 0, &text, &signs, false)
                 .into_iter()
                 .find(|r| r.id == id)
                 .unwrap();

@@ -206,7 +206,7 @@ pub(super) fn console(
         let rows = c
             .snapshot
             .as_ref()
-            .map(|s| app_rows_with_signs(s, now_ms(), &text, &c.signs))
+            .map(|s| app_rows_with_signs(s, now_ms(), &text, &c.signs, c.app.viewer))
             .unwrap_or_default();
         if let Some(i) = rows.iter().position(|r| !r.header && r.id == c.selected) {
             c.app.selected = i;

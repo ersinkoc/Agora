@@ -135,7 +135,7 @@ impl Asker for Over<'_> {
             .c
             .snapshot
             .as_ref()
-            .map(|s| app_rows_with_signs(s, now_ms(), &text, &self.c.signs))
+            .map(|s| app_rows_with_signs(s, now_ms(), &text, &self.c.signs, self.c.app.viewer))
             .unwrap_or_default();
         let area = window_area();
         draw_console(
