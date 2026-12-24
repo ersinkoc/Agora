@@ -73,9 +73,12 @@ export const saysWhat = (a: ActivityV): boolean => !!(a.kind || a.path || a.tool
 
 /** A path shown in at most `max` characters: its end kept (the file name), "…" before it when cut here or by the node. */
 export function shortPath(path: string, cut: boolean, max: number): string {
-  if (!cut && path.length <= max) return path;
-  if (cut && path.length < max) return `…${path}`;
-  return `…${path.slice(-(max - 1)).replace(/^[^/\\]*[/\\]/, '')}`;
+  if (max <= 0) return '';
+  const chars = [...path];
+  if (!cut && chars.length <= max) return path;
+  if (cut && chars.length < max) return `…${path}`;
+  const tail = max > 1 ? chars.slice(-(max - 1)).join('') : '';
+  return `…${tail.replace(/^[^/\\]*[/\\]/, '')}`;
 }
 
 /** The Fluent message and its arguments that word a line (`activity-*` in web.ftl): a call by its kind and path, an adapter's tool by
@@ -86,6 +89,8 @@ export function activityWords(a: ActivityV, max: number): { id: string; args: Re
     return path ? { id: `activity-${a.kind}`, args: { path } } : { id: `activity-${a.kind}-none`, args: {} };
   }
   if (a.tool) return { id: 'activity-tool', args: { tool: a.cut && !a.step ? `${a.tool}…` : a.tool } };
-  const step = a.step.length > max ? `${a.step.slice(0, max - 1).trimEnd()}…` : a.cut ? `${a.step}…` : a.step;
+  const stepChars = [...a.step];
+  const step = max <= 0 ? '' : stepChars.length > max ? `${stepChars.slice(0, max - 1).join('').trimEnd()}…`
+    : a.cut ? `${a.step}…` : a.step;
   return { id: 'activity-step', args: { step } };
 }

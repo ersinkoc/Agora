@@ -1,0 +1,1 @@
+- An agent's activity line no longer shows a broken character where a long path or step was cut in the middle of an emoji.

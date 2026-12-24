@@ -88,6 +88,17 @@ describe('ADR-0161 activity lines', () => {
     expect(shortPath('1234567890a', true, 12)).toBe('…1234567890a');
   });
 
+  it('never splits a surrogate pair when cutting a path or step', () => {
+    const path = 'src/ab/🙂' + 'a'.repeat(32);
+    const cutPath = shortPath(path, false, 34);
+    expect(cutPath).toBe('…🙂' + 'a'.repeat(32));
+    expect([...cutPath].length).toBeLessThanOrEqual(34);
+    const step = 'a'.repeat(32) + '🙂more';
+    const cutStep = activityWords({ path: '', tool: '', step, cut: false, sinceMs: 0 }, 34).args.step ?? '';
+    expect(cutStep).toBe('a'.repeat(32) + '🙂…');
+    expect([...cutStep].length).toBeLessThanOrEqual(34);
+  });
+
   it('words a call, a tool and a step', () => {
     expect(activityWords({ kind: 'edit', path: 'src/auth.rs', tool: '', step: '', cut: false, sinceMs: 0 }, 40)).toEqual({ id: 'activity-edit', args: { path: 'src/auth.rs' } });
     expect(activityWords({ kind: 'run', path: '', tool: '', step: '', cut: false, sinceMs: 0 }, 40)).toEqual({ id: 'activity-run-none', args: {} });
