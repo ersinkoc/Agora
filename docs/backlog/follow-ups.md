@@ -680,6 +680,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Show why a Windows start or restart test timed out** (t-14570). On WHITE the four `front_door` cases for supervisor restart,
+  a restart waiting when the service stops or is killed, and taking back permissions can fail under load. The first three can
+  lose the exit code and both output streams from `taskkill /F`. A separate call on a disposable process took over 40 seconds
+  or returned “Call cancelled”. The permissions test timed out waiting for the next start even without the CLI patch.
+  Include the exit code, output and elapsed time on failure, and report which condition the fixed wait did not see.
+
 - **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's
   time limit is counted on `agora_platform::awake`, on Windows `QueryUnbiasedInterruptTime`, which Microsoft documents as leaving
   out sleep and hibernation. Whether a laptop in Modern Standby (S0 low-power idle, the usual "sleep" of newer laptops) is left out
