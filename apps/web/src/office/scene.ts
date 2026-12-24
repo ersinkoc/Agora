@@ -31,6 +31,7 @@ import { keyZoom, zoomedDistance } from './cameraKeys';
 import { benchAgents, benchLayout } from './bench';
 import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 export { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT };
 // t-4340: two tags of the floor never come closer than LABEL_GAP (px): stacked 2 px apart, an offline tag (it has no border) read as
@@ -238,6 +239,7 @@ export class OfficeScene {
   private width = 1;
   private height = 1;
   private resize: ResizeObserver;
+  private stopFonts: () => void;
   private intersection: IntersectionObserver;
   private theme: MutationObserver;
   private buildings: readonly OfficeBuilding[] = [];
@@ -330,6 +332,8 @@ export class OfficeScene {
     this.scene.add(this.ambient, this.sun, this.sun.target, this.fill, this.rim, this.model, this.recallTrail.mesh);
 
     this.resize = new ResizeObserver(this.resizeToHost);
+    // The tags' sizes are kept, and a font that arrives late changes them.
+    this.stopFonts = onFontsLoaded(() => { this.labelSizes = new WeakMap(); this.invalidate(); });
     this.resize.observe(host);
     this.intersection = new IntersectionObserver(([entry]) => {
       this.sceneVisible = !!entry?.isIntersecting;
@@ -1810,6 +1814,7 @@ export class OfficeScene {
     this.floorPulse.clear();
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
+    this.stopFonts();
     this.intersection.disconnect();
     this.theme.disconnect();
     this.reduced.removeEventListener('change', this.motionChanged);
