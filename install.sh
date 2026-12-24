@@ -164,7 +164,7 @@ install_main() {
         url="$base/download/v$version/$name"
     fi
     say "Downloading $BIN $version for $target"
-    fetch "$url" "$tmp/$name" || die "download failed: $url"
+    fetch "$url" "$tmp/$name" 2> "$tmp/fetch.err" || download_failed "$tmp/fetch.err" "download failed: $url" "there is no $BIN $version for $target at $base"
     fetch "$url.sha256" "$tmp/$name.sha256" || die "download failed: $url.sha256"
 
     want=$(awk '{print tolower($1); exit}' "$tmp/$name.sha256")
@@ -528,6 +528,29 @@ fetch() {
     fi
 }
 
+# Ends a download that failed in one sentence, with the tool's own lines (the file `$1`) beneath it: that the release host could not be
+# reached; `$3`, when it is given and the host says there is no such file; else `$2`.
+download_failed() {
+    why="$2"
+    if have curl; then
+        # No address, no connection, no answer in time, an answer cut off.
+        if grep -qE '^curl: \((5|6|7|28|52|56)\)' "$1" 2> /dev/null; then why=""; fi
+        if [ -n "$3" ] && grep -q 'returned error: 404' "$1" 2> /dev/null; then why="$3"; fi
+    else
+        # 4 is wget's own code for a network failure.
+        if [ "$(cat "$tmp/wget.code" 2> /dev/null)" = 4 ]; then why=""; fi
+        if [ -n "$3" ] && [ "${hop_status:-}" = 404 ]; then why="$3"; fi
+    fi
+    if [ -z "$why" ]; then
+        host=${base#https://}
+        host=${host%%/*}
+        why="could not reach ${host##*@}: check this computer's internet connection, then run this again (nothing was installed)"
+    fi
+    printf 'error: %s\n' "$why" >&2
+    if [ -s "$1" ]; then awk '!seen[$0]++' "$1" >&2; fi
+    exit 1
+}
+
 # wget follows a redirect to an address that is not https (its --https-only counts only for recursive downloads), so here each redirect is
 # read and followed by hand: https only, at most 5. Writes the file to `$2` (without one it only asks) and prints the last address.
 wget_https() {
@@ -544,6 +567,7 @@ wget_https() {
         else
             LC_ALL=C wget -q -S --max-redirect=0 --tries=3 --timeout=60 --spider "$hop_url" 2> "$tmp/wget.log" || hop_code=$?
         fi
+        echo "$hop_code" > "$tmp/wget.code"
         # The last answer's status, and the address it names if it names one.
         hop_status=$(tr -d '\r' < "$tmp/wget.log" | awk '/^ *HTTP\// { code = $2 } END { print code }')
         hop_next=$(tr -d '\r' < "$tmp/wget.log" | awk 'tolower($1) == "location:" { to = $2 } END { print to }')
@@ -625,7 +649,7 @@ pick_base() {
     base=${bases# }
     base=${base%% *}
     # What curl said about each address is shown only now that none answered (an address that has no release yet is passed by quietly).
-    [ -n "$version" ] || { [ ! -s "$tmp/latest.err" ] || cat "$tmp/latest.err" >&2; die "could not find the newest release at $base/latest"; }
+    [ -n "$version" ] || download_failed "$tmp/latest.err" "could not find the newest release at $base/latest" ""
 }
 
 # Whether the signed manifest of release `$2` at address `$1` checks out under the release key (from 0.3.50 every release has one).

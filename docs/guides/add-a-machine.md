@@ -295,7 +295,7 @@ not, wait until it connects again. `agora hub record` shows the list in force, a
 
 | You see | Do |
 | --- | --- |
-| `Error pair.closed: This Agora is not open for new machines right now.` | Open it again (step 2): it stays open 10 minutes and closes after one machine joined |
+| `Error pair.closed: This Agora is not open for new machines right now. On the machine that runs it, run ...` | Open it again (step 2): it stays open 10 minutes and closes after one machine joined |
 | `Error pair.expired` or nobody approved in time | Run `agora pair status` on your Agora's machine. If joining is closed, run `agora pair open` there. Run `agora join` again on the new machine and compare the new numbers. |
 | `agora join` finds no Agora | Give the address: `agora join 192.168.2.111:7443` (the address and port of your Agora's machine) |
 | `agora join` hangs at `Connecting to ...` or cannot connect | Run `agora status` on the first machine. Check that the hub is running and that its address and port match what you typed. If it listens only on this computer, see step 1. Then check the network and firewall. |

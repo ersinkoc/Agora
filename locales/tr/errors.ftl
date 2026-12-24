@@ -311,7 +311,7 @@ adapter-no_answer = { $call ->
         [session] { $kind }, harekete geçmeden önce sorup sormadığını { $waited_ms } ms içinde bildirmedi ve bu makine yalnızca soran ajanlara izin veriyor; bu yüzden ona hiçbir şey gönderilmedi.
        *[prompt] { $kind } isteğinizi { $waited_ms } ms içinde onaylamadı. Biraz bekleyin; bir şey olmazsa yeniden gönderin.
     }
-pair-closed = Bu Agora şu anda yeni makine kabul etmiyor.
+pair-closed = Bu Agora şu anda yeni makine kabul etmiyor. Onu çalıştıran makinede `agora pair open` çalıştırın, sonra yeniden deneyin.
 pair-limit = Çok fazla eşleştirme denemesi. { $seconds } saniye sonra yeniden deneyin.
 pair-expired = Eşleştirme çok uzun sürdü ve iptal edildi. Yeni bir eşleştirme isteği başlatın.
 pair-mismatch = Eşleştirme doğrulanamadı ve iptal edildi.

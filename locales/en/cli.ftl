@@ -1229,6 +1229,7 @@ frontdoor-running = Agora is running on this machine. It keeps running when you 
 frontdoor-web-failed = Could not sign the browser in: { $reason }. Run `agora web` again; `agora status` shows whether Agora is running.
 frontdoor-web-opened = Opened Agora in your browser, signed in.
 frontdoor-web-url = Open this address in your browser to sign in (it works once, for 10 minutes; if it expired, run `agora web` again): { $url }
+frontdoor-web-certificate = Your browser may warn about the certificate: Agora made its own for this computer. Go past the warning only for { $address }
 frontdoor-desktop-opened = Opened the Agora app ({ $app }) on your Agora at { $hub }. If it shows its connect screen, check your Agora’s certificate fingerprint there: it must be { $fingerprint }. Press Connect if it is. An app that already has an Agora saved opens that one instead.
 frontdoor-desktop-failed = Could not start the Agora app ({ $app }): { $reason }. Opening Agora in your browser instead.
 frontdoor-desktop-missing = The Agora app is not installed on this machine. Get it for your system from { $url } (the installer beside each release). Opening Agora in your browser instead.

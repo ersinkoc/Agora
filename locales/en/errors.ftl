@@ -303,7 +303,7 @@ adapter-no_answer = { $call ->
         [session] { $kind } did not say within { $waited_ms } ms whether it asks before it acts, and this machine allows only agents that ask, so nothing was sent to it.
        *[prompt] { $kind } did not confirm your request within { $waited_ms } ms. Wait a moment, and send it again only if nothing happens.
     }
-pair-closed = This Agora is not open for new machines right now.
+pair-closed = This Agora is not open for new machines right now. On the machine that runs it, run `agora pair open`, then try again.
 pair-limit = Too many pairing attempts. Try again in { $seconds } seconds.
 pair-expired = The pairing took too long and was cancelled. Start a new pairing request.
 pair-mismatch = The pairing did not check out and was cancelled.

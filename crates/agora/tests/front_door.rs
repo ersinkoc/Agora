@@ -802,6 +802,12 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
         next.clone()
     };
     assert!(said.contains(&format!("https://{host}/#code=")), "{said}");
+    // The person is told of the browser's certificate warning, for this address only.
+    assert!(
+        said.contains("warn about the certificate")
+            && said.contains(&format!("only for https://{host}/")),
+        "{said}"
+    );
 
     // Login services have separate supervisors, so the node can still be running when the hub restarts.
     let node = lock_pid(&home, "node").unwrap();

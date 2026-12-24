@@ -1170,6 +1170,7 @@ frontdoor-running = Agora bu makinede çalışıyor. Bu pencereyi kapatsanız da
 frontdoor-web-failed = Tarayıcıda oturum açılamadı: { $reason }. `agora web` komutunu yeniden çalıştırın; `agora status` Agora'nın çalışıp çalışmadığını gösterir.
 frontdoor-web-opened = Agora tarayıcınızda, oturum açılmış olarak açıldı.
 frontdoor-web-url = Oturum açmak için bu adresi tarayıcınızda açın (bir kez, 10 dakika geçerli; süresi dolduysa `agora web` komutunu yeniden çalıştırın): { $url }
+frontdoor-web-certificate = Tarayıcınız sertifika için uyarabilir: Agora bu bilgisayar için kendi sertifikasını oluşturdu. Uyarıyı yalnızca şu adres için geçin: { $address }
 frontdoor-desktop-opened = Agora uygulaması ({ $app }) { $hub } adresindeki Agora'da açıldı. Bağlanma ekranını gösterirse oradaki Agora sertifikası parmak izi { $fingerprint } olmalıdır. Öyleyse Bağlan'a basın. Kayıtlı bir Agora'yı olan uygulama onu açar.
 frontdoor-desktop-failed = Agora uygulaması ({ $app }) başlatılamadı: { $reason }. Agora bunun yerine tarayıcınızda açılıyor.
 frontdoor-desktop-missing = Agora uygulaması bu makinede kurulu değil. Sisteminize uygun olanı { $url } adresinden alın (her sürümün yanındaki kurulum dosyası). Agora bunun yerine tarayıcınızda açılıyor.

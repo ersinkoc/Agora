@@ -1024,6 +1024,14 @@ fn open(say: &Say, home: &Path, m: &Machine, ui: Ui) -> ExitCode {
             } else {
                 say.out(key!("frontdoor-web-url"), &[("url", url.into())]);
             }
+            // The page is served with Agora's own certificate, so the first thing the person sees is the browser's warning.
+            say.out(
+                key!("frontdoor-web-certificate"),
+                &[(
+                    "address",
+                    format!("https://{}/", own_hub_authority(listen)).into(),
+                )],
+            );
             ExitCode::SUCCESS
         }
     }

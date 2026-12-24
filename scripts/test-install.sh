@@ -59,7 +59,7 @@ if [ "\$effective" = 1 ] && [ -f "$T/no-second-release" ]; then case "\$url" in 
 if [ "\$effective" = 1 ]; then echo "https://github.com/ersinkoc/Agora/releases/tag/v\$(cat "$T/latest")"; exit 0; fi
 tag=\$(basename "\$(dirname "\$url")")
 f="$T/host/\$tag/\$(basename "\$url")"
-[ -f "\$f" ] || exit 22
+[ -f "\$f" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
 cp "\$f" "\$out"
 CURL
 chmod 755 "$T/fake/curl"
@@ -476,6 +476,41 @@ else
     failures=$((failures + 1))
 fi
 
+case_held() { # what it says, whether it held (0 or not)
+    if [ "$2" = 0 ]; then echo "ok   $1"; else
+        echo "FAIL $1"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+}
+
+# A download that fails says why in one sentence, with curl's own line beneath it.
+said_why() { # the case, the exit code, the words wanted in the first error line, curl's own words wanted in a later line
+    first=$(grep -n -m1 '^error: ' "$T/out")
+    held=1
+    case "$2/$first" in
+        0/*) ;;
+        */*"$3"*) if tail -n "+$((${first%%:*} + 1))" "$T/out" | grep -qF "$4"; then held=0; fi ;;
+    esac
+    case_held "$1" "$held"
+}
+code=$(install "" --version 9.9.9)
+said_why "a version that does not exist is said to be missing" "$code" "there is no agora 9.9.9 for $target" "error: 404"
+mv "$T/fake/curl" "$T/fake/curl-works"
+printf '#!/bin/sh\necho "curl: (6) Could not resolve host: github.com" >&2\nexit 6\n' > "$T/fake/curl"
+chmod 755 "$T/fake/curl"
+code=$(install "")
+said_why "no network, the newest release: the person is told to check the connection" "$code" "could not reach github.com: check" "curl: (6)"
+held=1
+[ "$(grep -c 'curl: (6)' "$T/out")" != 1 ] || held=0
+case_held "no network: curl's line is shown once, though two addresses were asked" "$held"
+code=$(install "" --version 0.3.51)
+said_why "no network, a named version: the same" "$code" "could not reach github.com: check" "curl: (6)"
+printf '#!/bin/sh\necho "curl: (60) SSL certificate problem" >&2\nexit 60\n' > "$T/fake/curl"
+code=$(install "" --version 0.3.51)
+said_why "any other failure keeps its own words" "$code" "download failed: https://" "curl: (60)"
+mv -f "$T/fake/curl-works" "$T/fake/curl"
+
 # F518978, F518979: the startup files. The installer's own functions without its last line (the call), so that each system's rules run
 # on every system.
 sed '$d' "$T/install.sh" > "$T/functions.sh"
@@ -489,13 +524,6 @@ startup() {
         if add_to_path "$HOME/.local/bin"; then echo 0 >&3; else echo 1 >&3; fi' 3>&1 > "$T/out" 2>&1
 }
 has_line() { grep -qF '# added by the agora installer' "$T/home/$1" 2> /dev/null; }
-startup_case() { # what it says, whether it held (0 or not)
-    if [ "$2" = 0 ]; then echo "ok   $1"; else
-        echo "FAIL $1"
-        sed 's/^/     /' "$T/out"
-        failures=$((failures + 1))
-    fi
-}
 # A login bash reads only the first of these three that is there: a new ~/.bash_profile would hide the person's own.
 for own in .profile .bash_login .bash_profile; do
     rm -rf "${T:?}/home"
@@ -503,7 +531,7 @@ for own in .profile .bash_login .bash_profile; do
     echo 'export T_OWN=kept' > "$T/home/$own"
     code=$(startup Darwin /bin/bash)
     [ "$code" = 0 ] && has_line "$own" && { [ "$own" = .bash_profile ] || [ ! -e "$T/home/.bash_profile" ]; }
-    startup_case "macOS, bash: a person's own ~/$own is the one a login shell still reads" $?
+    case_held "macOS, bash: a person's own ~/$own is the one a login shell still reads" $?
 done
 if [ -x /bin/bash ]; then
     rm -rf "${T:?}/home"
@@ -513,32 +541,32 @@ if [ -x /bin/bash ]; then
     # shellcheck disable=SC2016 # expanded by the login shell
     said=$(HOME="$T/home" PATH=/usr/bin:/bin /bin/bash -lc 'echo "$T_OWN $PATH"' 2> /dev/null)
     case "$said" in "kept "*"$T/home/.local/bin"*) held=0 ;; *) held=1 ;; esac
-    startup_case "macOS, bash: a login shell has the person's settings and the folder" "$held"
+    case_held "macOS, bash: a login shell has the person's settings and the folder" "$held"
 fi
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
 code=$(startup Darwin /bin/bash)
 [ "$code" = 0 ] && has_line .bash_profile && has_line .bashrc
-startup_case "macOS, bash: with none of the three, ~/.bash_profile is made" $?
+case_held "macOS, bash: with none of the three, ~/.bash_profile is made" $?
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
 code=$(startup Linux /bin/bash)
 [ "$code" = 0 ] && has_line .bashrc && has_line .profile && [ ! -e "$T/home/.bash_profile" ]
-startup_case "Linux, bash: ~/.bashrc and ~/.profile, as before" $?
+case_held "Linux, bash: ~/.bashrc and ~/.profile, as before" $?
 echo '# mine' > "$T/home/.bash_profile"
 code=$(startup Linux /bin/bash)
 [ "$code" = 0 ] && has_line .bash_profile
-startup_case "Linux, bash: a ~/.bash_profile that is there, which a login shell reads instead of ~/.profile, has the line too" $?
+case_held "Linux, bash: a ~/.bash_profile that is there, which a login shell reads instead of ~/.profile, has the line too" $?
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
 code=$(startup Darwin /bin/zsh)
 [ "$code" = 0 ] && has_line .zshrc && has_line .profile && [ "$(find "$T/home" -type f | wc -l | tr -d ' ')" = 2 ]
-startup_case "zsh: ~/.zshrc and ~/.profile, as before" $?
+case_held "zsh: ~/.zshrc and ~/.profile, as before" $?
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
 code=$(startup Linux /usr/bin/fish)
 [ "$code" = 0 ] && has_line .config/fish/conf.d/agora.fish && has_line .profile
-startup_case "fish: its own file and ~/.profile, as before" $?
+case_held "fish: its own file and ~/.profile, as before" $?
 # A folder in the file's place cannot be written by anyone, root included.
 for blocked in .zshrc .profile; do
     rm -rf "${T:?}/home"
@@ -547,14 +575,14 @@ for blocked in .zshrc .profile; do
     want=0; [ "$blocked" = .profile ] || want=1
     [ "$code" = "$want" ] && ! grep -q "^Added .*/$blocked\$" "$T/out" && grep -qF "$T/home/$blocked could not be written" "$T/out" \
         && grep -qF '# added by the agora installer' "$T/out" && ! grep -qi 'is a directory' "$T/out"
-    startup_case "a ~/$blocked that cannot be written is named with the line to add, not said to be done" $?
+    case_held "a ~/$blocked that cannot be written is named with the line to add, not said to be done" $?
 done
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
 : > "$T/home/.config"
 code=$(startup Linux /usr/bin/fish)
 [ "$code" = 1 ] && ! grep -q "^Added .*agora.fish" "$T/out" && grep -qF 'agora.fish could not be written' "$T/out"
-startup_case "fish: a folder that cannot be made is not said to be done" $?
+case_held "fish: a folder that cannot be made is not said to be done" $?
 
 # What an earlier installer left: a ~/.bash_profile with its line alone, beside the person's own ~/.profile. A whole install, run by a
 # login bash that has the folder on PATH already, mends it once and leaves any other ~/.bash_profile as it is.
@@ -573,22 +601,22 @@ cp "$T/home/.profile" "$T/profile-before"
 again
 first=$?
 grep -q '^Mended ' "$T/out" && [ "$first" = 0 ]
-startup_case "a ~/.bash_profile an earlier installer made reads the ~/.profile it hid, and the script says so" $?
+case_held "a ~/.bash_profile an earlier installer made reads the ~/.profile it hid, and the script says so" $?
 cp "$T/home/.bash_profile" "$T/mended"
 again && cmp -s "$T/mended" "$T/home/.bash_profile" && cmp -s "$T/profile-before" "$T/home/.profile" && ! grep -q '^Mended ' "$T/out"
-startup_case "a second install mends nothing twice, and the person's file is untouched" $?
+case_held "a second install mends nothing twice, and the person's file is untouched" $?
 if [ -x /bin/bash ]; then
     # shellcheck disable=SC2016 # expanded by the login shell
     said=$(HOME="$T/home" PATH=/usr/bin:/bin /bin/bash -lc 'echo "$T_OWN $PATH"' 2> /dev/null)
     times=$(echo "${said#* }" | tr ':' '\n' | grep -cxF "$T/home/.local/bin")
     held=1
     [ "${said%% *}" != kept ] || [ "$times" != 1 ] || held=0
-    startup_case "the mended login shell has the person's settings, and the folder on PATH once" "$held"
+    case_held "the mended login shell has the person's settings, and the folder on PATH once" "$held"
 fi
 printf '%s\nexport T_MORE=1\n' "$path_line" > "$T/home/.bash_profile"
 cp "$T/home/.bash_profile" "$T/mended"
 again && cmp -s "$T/mended" "$T/home/.bash_profile"
-startup_case "a ~/.bash_profile with a line of the person's own is left as it is" $?
+case_held "a ~/.bash_profile with a line of the person's own is left as it is" $?
 # A folder that cannot be used is refused before anything is asked of the release host, and nothing is made.
 rm -rf "${T:?}/home"
 mkdir -p "$T/home"
@@ -597,7 +625,7 @@ mkdir -p "$T/home"
 PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" sh "$T/install.sh" --dir "$T/home/file/bin" --no-desktop > "$T/out" 2>&1
 code=$?
 [ "$code" != 0 ] && [ ! -s "$T/urls" ] && grep -q 'cannot be used' "$T/out"
-startup_case "a folder that cannot be used is refused before the download" $?
+case_held "a folder that cannot be used is refused before the download" $?
 
 # A folder that cannot be used is said in plain words before anything is installed, not left to a bare "mkdir: ..." of the tool.
 publish 0.3.51 0.3.51
