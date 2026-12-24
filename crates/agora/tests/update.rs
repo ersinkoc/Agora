@@ -2496,6 +2496,45 @@ fn a_forged_claim_of_a_newer_release_leaves_a_program_that_is_up_to_date_up_to_d
     );
 }
 
+/// `--check --version`: the running version is said to be here already, without asking any address; another one is offered with the
+/// command that installs exactly it, not the newest.
+#[test]
+fn update_check_of_a_named_version_says_what_is_true_of_that_version() {
+    let Some(s) = scratch() else { return };
+    let current = env!("CARGO_PKG_VERSION");
+    let gone = "http://127.0.0.1:1/releases/download";
+    for named in [current.to_string(), format!("v{current}")] {
+        let out = s.update(gone, &["--check", "--version", &named]);
+        assert!(out.status.success(), "{named}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!("This is already Agora {current}.")
+        );
+    }
+    for other in ["9.9.9", "0.0.2"] {
+        let files = host_files(
+            &s.dir,
+            &s.key,
+            "/a",
+            other,
+            s.triple,
+            &s.name,
+            &s.new_program,
+        );
+        let port = serve_moved(files, "9.9.99", "/none", "/a");
+        let host = format!("http://127.0.0.1:{port}/a/releases/download");
+        let out = s.update(&host, &["--check", "--version", other]);
+        assert!(out.status.success(), "{other}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!(
+                "Agora {other} is available (this is {current}). Run \"agora update --version {other}\" to install it."
+            )
+        );
+    }
+    assert!(s.untouched());
+}
+
 /// A machine with no pinned key file asks under the built-in release key, as `agora update` does: `--check` against a host whose
 /// signed list another key signed does not announce its release, and fails for what it is (a signature).
 #[test]

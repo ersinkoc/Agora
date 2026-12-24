@@ -996,6 +996,11 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    // `--check --version` with the running version: there is nothing to look for, so no address is asked.
+    if o.check && wanted == current {
+        say.out(key!("cli-update-same"), &[("version", current.into())]);
+        return ExitCode::SUCCESS;
+    }
     // An older version than this one is installed only when it was asked for by name (`--version`), and the command says so.
     if !o.check && o.version.is_some() && newer(current, &wanted) {
         say.out(
@@ -1131,8 +1136,14 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             .unwrap_or((key!("cli-update-failed"), String::new())));
     };
     if o.check && fetched.is_ok() {
+        // A plain `agora update` installs the newest release, not the one named here, so the command names it too.
+        let available = if o.version.is_some() {
+            key!("cli-update-available-named")
+        } else {
+            key!("cli-update-available")
+        };
         say.out(
-            key!("cli-update-available"),
+            available,
             &[("version", wanted.into()), ("current", current.into())],
         );
         return ExitCode::SUCCESS;
