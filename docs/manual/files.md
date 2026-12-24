@@ -57,11 +57,17 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `run/` | the lock, socket, key and process files of the local service and the agent keeper while they run |
 | `tui-device.p8` | this machine's terminal-client device key, which signs what you confirm there. Keep it private |
 
+One exception to leaving these files alone: on a machine that only joined another Agora, you may remove old program copies under `hub/releases/`. Keep that folder on the machine running your Agora.
+
 `agora node run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
 the Agora folder. An enrolled node started with `--data` prints the link folder at startup. To run
 a separate node, set a separate `AGORA_HOME`. If it needs a hub connection, enroll it under a distinct node ID.
 
+If `agora join` or re-enrollment says the local service is already running, run `agora down`, then `agora`, to use the new connection.
+
 Secrets never go in a file you write: `agora node secret set NAME` reads the value from standard input and keeps it on this machine.
+
+For backup files made on Linux or macOS with 0.3.95 or older, run `chmod 600 FILE` if you keep them, so other users of that computer cannot read them.
 
 ## When your Agora refuses an update from this machine
 
@@ -80,6 +86,8 @@ machine, run `agora hub fingerprint` and compare the entire SHA-256 fingerprint 
 If they differ, stop and check the address and certificate. When they match, select
 **The fingerprints match** if shown and choose **Connect**. Repeat the check if the certificate changes.
 
+The desktop app has its own update. Updating the service does not update the app; use the desktop installer for the new version.
+
 ## Kept by the web window, not in the folder
 
 The web window keeps these in the browser. Each can be exported to a file and imported again; the file is the format of its topic.
@@ -90,6 +98,12 @@ The web window keeps these in the browser. Each can be exported to a file and im
 | layouts | `layout.json` | `agora manual layouts` |
 | keybindings | `keybindings.json` | `agora manual keys` |
 | plugins | a package file | `agora manual plugins` |
+
+The saved conversation of a chat agent that ended can still be read after its machine restarts the service.
+
+A message that could not be sent after you queued it stays in the conversation as **Not sent**. Choose **Send again** to return its words to the message box.
+
+The same browser tab keeps unsent chat words and images through a page reload, including one for an update. These drafts are not exported with the files above. Waiting images share a 1.5 MiB allowance across drafts; when an image cannot be kept, the update notice warns before reloading or names the affected chat. Signing in as another person or to another hub clears saved drafts. Terminal settings and cleared agents also update at once in another window of the same browser.
 
 ## Example
 

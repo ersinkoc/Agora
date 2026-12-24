@@ -50,6 +50,7 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | `link/` | Makinenin `agora join` veya `agora node enroll` ile aldığı Agora bağlantı sertifikası |
 | `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |
 | `hub/ca.pem` | Agora’nızın sertifika yetkilisinin herkese açık sertifikası. Konumunu `agora hub ca path` ile bulun. `hub/ca.key` özel anahtarını bu makinede tutun. |
+| `hub/releases/` | Diğer makineler için programlar yalnızca merkezi çalıştıran makinede tutulur. Yalnızca başka bir merkeze bağlanmış makinede buradaki eski kopyalar silinebilir. |
 | `hub/backups/` | `agora hub backup` veritabanı kopyasını burada saklar. Varsayılan olarak otomatik alınan son yedi kopya tutulur. Ayrı anahtar dosyaları kopyaya girmez. Otomatik temizliğin dokunmayacağı bir kopya için `agora hub backup FILE` kullanın ve Agora'nın `hub-<zaman damgası>.db` biçiminden farklı bir ad seçin. |
 | `logs/hub.log`, `logs/node.log` | Günlükler. Agora’nın kendi satırları UTC saatiyle başlar (`2026-12-24T06:52:03Z`). Başlangıçta 5 MiB’ı aşan dosyanın adına `.1` eklenir. |
 | `worktrees/` | Ajanlar için oluşturulan Git çalışma ağaçları (`agora agent start KIND --worktree`) |
@@ -63,7 +64,11 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 Kayıtlı bir yerel hizmet `--data` ile başlatıldığında bağlantı klasörünü yazdırır. Ayrı bir yerel hizmet çalıştırmak için farklı bir `AGORA_HOME` belirleyin.
 Agora’ya bağlanması gerekiyorsa farklı bir hizmet kimliğiyle kaydedin.
 
+`agora join` veya yeniden kayıt, yerel hizmetin zaten çalıştığını söylüyorsa yeni bağlantıyı kullanmak için `agora down`, ardından `agora` çalıştırın.
+
 Gizli değerleri yazdığınız dosyalara koymayın. `agora node secret set NAME` değeri standart girdiden okur ve bu makinede saklar.
+
+Linux veya macOS üzerinde 0.3.95 ya da daha eski bir sürümle alınmış yedek dosyalarını saklıyorsanız diğer kullanıcıların bunları okuyamaması için `chmod 600 FILE` çalıştırın.
 
 ## Agora bu makinenin güncellemesini reddettiğinde
 
@@ -81,6 +86,8 @@ Uygulamada Agora’nızın adresini ve bağlantı noktasını girin. **Bu adrest
 SHA-256 parmak izinin tamamını uygulamadakiyle karşılaştırın. Fark varsa durun ve adresle sertifikayı kontrol edin.
 Eşleşiyorlarsa, görünüyorsa **Parmak izleri eşleşiyor** kutusunu işaretleyin ve **Bağlan** düğmesini kullanın. Sertifika değiştiğinde kontrolü yineleyin.
 
+Masaüstü uygulaması ayrı güncellenir. Yerel hizmeti güncellemek uygulamayı güncellemez; yeni sürüm için masaüstü yükleyicisini kullanın.
+
 ## Web penceresinin tarayıcıda sakladıkları
 
 Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda açıklanan biçimde dosyaya aktarabilir ve tekrar içe alabilirsiniz.
@@ -91,6 +98,12 @@ Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda
 | Yerleşimler | `layout.json` | `agora manual layouts` |
 | Kısayollar | `keybindings.json` | `agora manual keys` |
 | Eklentiler | Paket dosyası | `agora manual plugins` |
+
+Bitmiş bir sohbet ajanının kayıtlı konuşmasını, makinesindeki hizmet yeniden başladıktan sonra da okuyabilirsiniz.
+
+Sıraya aldığınız bir mesaj gönderilemezse konuşmada **Gönderilmedi** olarak kalır. **Yeniden gönder** ile metnini mesaj kutusuna geri alın.
+
+Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
 
 ## Örnek
 

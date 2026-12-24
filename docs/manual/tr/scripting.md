@@ -3,7 +3,7 @@
 Agora her makinede bir **yerel hizmet** çalıştırır. Bu hizmet klasörlerde **ajanları** (kodlama araçlarını) başlatır ve çalışır durumda tutar.
 Buradaki komutlar makinenizdeki yerel hizmete Agora klasöründeki (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `node.sock` denetim soketinden ulaşır.
 Bu seçeneği destekleyen komutlarda `--socket PATH` kullanabilirsiniz. Örneğin `agora agent list --socket PATH` komutunu çalıştırabilirsiniz.
-`agora status` makinede yapılandırılmış hizmetleri denetler.
+`agora status` makinede yapılandırılmış hizmetleri denetler. `wing` aynı programı çalıştırır; `wing run`, `agora wing run` komutudur. Güncellemeden sonra `wing` komutu yoksa terminalde bir kez daha `agora update` çalıştırın.
 
 Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Sınırlı ajanlar bu soketi açamaz.
 Agora içindeki bir ajan diğer ajanlarla Mesh araçları üzerinden konuşur. Ayrıntılar için `agora manual mesh` komutunu çalıştırın.
@@ -15,6 +15,8 @@ aktarınca bozuluyorsa aynı PowerShell oturumunda `[Console]::OutputEncoding = 
 yeniden deneyin. Agora UTF-8 yazar. PowerShell, 857 ve 1254 kod sayfalarında bu çıktıyı farklı bir kodlamayla okuyabilir.
 Windows PowerShell 5.1’de `agora status` çıktısını `> out.txt` ile dosyaya yazmak da bundan etkilenir.
 
+Önceden eklenen bir makinede hizmet, oturum açtığınızda kendiliğinden başlamayabilir. Kendiliğinden başlamasını istiyorsanız `agora status` veya `agora doctor` ile kontrol edin; kurulum eksikse o makinede `agora service install` çalıştırın.
+
 ## Mevcut hizmetler ve ajanlar
 
 ```sh
@@ -25,6 +27,7 @@ agora agent list
 
 - `agora status` bu makinede `agora` ile kurulan Agora’nın ve yerel hizmetin çalışıp çalışmadığını gösterir.
   Olağan adresinde elle başlattığınız Agora’yı ve bu makinedeki olağan klasöründe başlattığınız yerel hizmeti de algılayabilir.
+  Hem makinenin gerçekten bağlı olduğu Agora adresini hem de ayarlı adresi belirtir; değiştirmek için yeniden başlatma gerekiyorsa bunu söyler.
 - `agora agent kinds` yerel hizmetin başlatabildiği her tür için `KIND<TAB>NAME<TAB>FOUND` biçiminde bir satır yazdırır. FOUND, `installed` veya `missing` olur.
   Dördüncü bir sütun gelebilir: ajanı ilk başlatmada indirilen kurulu bir türde `downloads` (bu makinede yalnızca `npx` gibi bir paket
   çalıştırıcı vardır), eksik bir türde ise programın bulunduğu, `PATH` dışındaki klasör.
@@ -64,7 +67,14 @@ agora agent resume agent-1 --again
   yardımcıları korumak için bu son adımı atlar. Bu durumda yalnız o ajana ait bir yardımcı da açık kalabilir.
   Paylaşılan yardımcıları ajanın kapsamı dışında, ayrı bir birimde çalıştırın. Windows'ta iş nesnesindeki tüm süreçler
   her durumda sonlandırılır. macOS'ta Linux'a özgü bu ek temizlik adımı yoktur.
+  Hizmet zorla kapatıldığında ajan hâlâ çalışıyorsa Durdur, elle sonlandıracağınız süreci adlandırabilir.
 - `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz. Kendinizin durdurduğu bir ajanı da, makine onu tuttuğu sürece (14 gün) geri getirir.
+
+Yerel hizmet yeniden başladıktan sonra, üst ajanı çalışmadığı için geri dönemeyen bir yardımcı ajan aynı üst ajanı bekler. Üst ajan yeniden başlamadan sonraki bir saat içinde başlatılır veya sürdürülürse yerel hizmet yardımcıyı geçerli sürdürme ilkesiyle bir kez daha dener.
+
+Makinedeki tüm terminaller kullanılıyorsa yeni ajan başlatma komutu bunu bildirir. Bir terminali boşaltın veya başka bir programın bitmesini bekleyin; macOS genelinde en fazla 511 terminal açılabilir.
+
+Yerel hizmet çalıştığı hâlde yanıt vermiyorsa komutlar en fazla 15 saniye bekleyip bunu bildirir. `agora down` hizmeti durduramazsa elle sonlandırılacak süreci adlandırır.
 
 `prompt --wait` ve `wait` komutlarının çıkış kodları aşağıdadır.
 

@@ -54,8 +54,10 @@ In Team chat's **To** menu, the role and status appear as text beside the name, 
 - If the connection drops while you answer an approval request, check the request after reconnection.
   Answer again only if it is still pending.
 - A direct Team chat post can have an uncertain result. Check the conversation before sending again.
-  A project room post can reach just the connected machines. Check how many agents the window reports.
+  A project room post can reach just the connected machines. Check the reported count and which agents missed it, with the reason.
   To hold a message for an offline machine, use the broadcast command below and check the waiting count.
+
+If a machine disconnects before answering a command, the action may already have happened. Check its state before repeating the command. If the machine was offline before you sent it, nothing was done.
 
 ## Message everyone
 

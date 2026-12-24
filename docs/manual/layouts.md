@@ -12,6 +12,8 @@ file, so a layout made in one opens in the other.
 - **Web window:** the person chooses **Import…** in the **Layout** menu of the title bar and pastes the file or picks it. **Export**
   there downloads `layout.json`, the same format.
 
+If an imported file is not a layout, the window names the first invalid field or says when the file is nested too deeply.
+
 ## Format, version 1
 
 ```

@@ -3,7 +3,7 @@
 Agora runs a **node** on each machine. The node starts **agents** (coding tools) in folders and keeps them running. The commands
 here talk to the node on this machine through its control socket: `node.sock` in the Agora folder (`$AGORA_HOME`, else `~/.agora`).
 Use `--socket PATH` on commands that list it, such as `agora agent list --socket PATH`.
-`agora status` checks the machine's configured services.
+`agora status` checks the machine's configured services. The `wing` command runs the same program; `wing run` is `agora wing run`. If `wing` is missing after an update, type `agora update` once more in a terminal.
 
 Only the person's own user can use the control socket, from their own shell. A confined agent cannot open it. An agent that runs
 inside Agora talks to other agents through the mesh tools instead: see `agora manual mesh`.
@@ -15,6 +15,8 @@ run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in that Power
 Agora writes UTF-8. On code pages 857 and 1254 PowerShell can read it as another encoding.
 This also affects `agora status` redirected with `> out.txt` in Windows PowerShell 5.1.
 
+A machine added earlier may not start its service when you log in. If you want it to start by itself, check `agora status` or `agora doctor` and run `agora service install` on that machine when they say setup is needed.
+
 ## What is there
 
 ```sh
@@ -25,6 +27,7 @@ agora agent list
 
 - `agora status` says whether the hub and the node that `agora` set up on this machine are running.
   It can also detect a hub you started by hand at the usual address or a node you started in this machine's usual folder.
+  It names both the hub address the machine is connected to and the one it is set up to use, and says when a restart is needed to switch.
 - `agora agent kinds` prints one line per kind this node can start: `KIND<TAB>NAME<TAB>FOUND`, where FOUND is `installed` or
   `missing`. A fourth column may follow: `downloads` for an installed kind whose agent is downloaded at its first start (only the
   package runner, such as `npx`, is on this machine), or for a missing kind the folder off the `PATH` that holds its program.
@@ -66,8 +69,15 @@ agora agent resume agent-1 --again
   skip this last step to keep helpers serving other clients alive. A detached helper used only by the stopped agent
   can also remain. Run shared helpers outside the agent's scope in their own unit. Windows always ends the whole job.
   macOS has no Linux scope cleanup step.
+  If the service was killed and an agent is still running, Stop can name the process for you to end.
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
+
+After the local service restarts, a helper agent that could not come back because its parent was not running waits for that same parent. If the parent starts or resumes within an hour of the restart, the service tries the helper once more under the current resume policy.
+
+If a machine has used all its terminals, starting another agent says so. Free a terminal or wait for another program to end; macOS allows 511 terminals in all.
+
+When the local service is running but does not answer, commands wait up to 15 seconds and say so. If `agora down` cannot stop it, the command names the process to end by hand.
 
 Exit codes of `prompt --wait` and `wait`:
 

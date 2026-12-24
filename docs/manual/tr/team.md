@@ -59,8 +59,10 @@ Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede 
   Yalnızca hâlâ yanıt bekliyorsa yeniden yanıtlayın.
 - Ekip sohbetinde tek bir ajana gönderdiğiniz mesajın ulaşıp ulaşmadığı belirsiz kalabilir.
   Tekrar göndermeden önce konuşmayı kontrol edin. Proje odasına yazdığınız mesaj yalnızca bağlı makinelere ulaşabilir.
-  Pencerenin bildirdiği ajan sayısına bakın. Çevrimdışı bir makine için mesajı bekletmek istiyorsanız aşağıdaki
+  Bildirilen ajan sayısına, mesajı almayan ajanlara ve nedenlerine bakın. Çevrimdışı bir makine için mesajı bekletmek istiyorsanız aşağıdaki
   komutu kullanın ve kaç makinenin beklendiğini kontrol edin.
+
+Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Makine komutu göndermeden önce çevrimdışıysa hiçbir işlem yapılmamıştır.
 
 ## Herkese mesaj gönderme
 

@@ -17,6 +17,8 @@ If **This board's saved copy could not be read** appears above **Tasks**, the sh
 Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.
 Keep that file. **Start a new board…** starts an empty board after the download has been checked.
 
+Is your project only on one machine, without Review and without a team? Then its agents can forget the task cards when that machine’s service restarts, though the window still shows them. Note the open cards before you update or restart. A board with Review, or one adopted for a team, is saved on that machine; a shared project's board is kept by the hub.
+
 ## What moves a task
 
 | Column | Mesh status | How a task gets there |

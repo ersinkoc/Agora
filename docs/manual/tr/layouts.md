@@ -12,6 +12,8 @@ Web penceresi ve terminal istemcisi aynı dosyayı okuyup yazabildiğinden birin
 - **Web penceresinde** başlık çubuğunun **Yerleşim** menüsünde **İçe aktar…** seçeneğiyle dosyanın içeriğini yapıştırın veya dosyayı seçin.
   Aynı menüdeki **Dışa aktar** aynı biçimdeki `layout.json` dosyasını indirir.
 
+İçe aktarılan dosya yerleşim değilse pencere ilk hatalı alanı veya dosyanın fazla derin iç içe olduğunu belirtir.
+
 ## Dosya biçimi, sürüm 1
 
 ```

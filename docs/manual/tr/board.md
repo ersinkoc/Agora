@@ -18,6 +18,8 @@ sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerin
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
 İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni pano başlat…** ile boş bir pano açabilirsiniz.
 
+Projeniz yalnızca bir makinede mi, İnceleme ve ekip olmadan mı çalışıyor? O makinenin hizmeti yeniden başladığında ajanlar görev kartlarını unutabilir; pencere kartları göstermeyi sürdürür. Güncellemeden veya yeniden başlatmadan önce açık kartları not edin. İnceleme açık olan veya ekip için benimsenen görev listesi o makinede saklanır; paylaşılan projenin görev listesi Agora’nın çalıştığı makinede tutulur.
+
 ## Görevlerin sütunlar arasında ilerlemesi
 
 | Sütun | Mesh durumu | Görev bu sütuna nasıl gelir |
