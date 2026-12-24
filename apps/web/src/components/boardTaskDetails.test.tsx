@@ -625,3 +625,21 @@ it.each(['en', 'tr'] as const)('says to wait before reading a rate-limited task 
   expect(alert?.textContent).toContain(t('refused-rate'));
   expect(alert?.textContent).toContain(t('refused-try-again'));
 });
+
+it('returns from Details to the card control that opened the keyboard menu', async () => {
+  const read = async () => ({ detail: '', history: [] });
+  act(() => root.render(<BoardEditContext.Provider value={{ read }}>
+    <BoardColumns board={board([task('t-1')])} /><ContextMenuHost />
+  </BoardEditContext.Provider>));
+  const title = host.querySelector<HTMLButtonElement>('[data-task-select]')!;
+  act(() => {
+    title.focus();
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+  });
+  const details = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent?.startsWith('Details'));
+  expect(details).toBeDefined();
+  await act(async () => details!.click());
+  const close = document.querySelector<HTMLButtonElement>('[data-board-task-dialog] [aria-label="Close"]')!;
+  await act(async () => close.click());
+  await vi.waitFor(() => expect(document.activeElement === title).toBe(true));
+});

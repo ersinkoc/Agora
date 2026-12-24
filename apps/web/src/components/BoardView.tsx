@@ -228,8 +228,14 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       if (card.current) onMove(move, target, card.current);
     } }] : [];
   });
+  const detailsItem = (open: (trigger: HTMLElement) => void): MenuItem => {
+    // Capture the control before the menu takes focus. The card itself is a non-focusable list item.
+    const item = card.current;
+    const trigger = item?.querySelector<HTMLElement>(':focus') ?? item?.querySelector<HTMLElement>('[data-task-select]') ?? item;
+    return { label: t('board-task-details'), run: () => { if (trigger) open(trigger); } };
+  };
   const menuItems = (): MenuItem[] => [
-    ...(onDetails ? [{ label: t('board-task-details'), run: () => onDetails(card.current as HTMLElement) }] : []),
+    ...(onDetails ? [detailsItem(onDetails)] : []),
     ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => { agentMenu.open?.(context.agentId as string); onNavigate?.(); } }] : []),
     ...(context && !context.anchor ? CONTEXT_ACTIONS.filter(action => navigate[action] && canOpenTaskContext(context, action)).map(action => ({
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
