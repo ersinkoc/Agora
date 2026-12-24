@@ -17,6 +17,10 @@ step and says what the host cannot run; the by-hand CI covers macOS, Windows and
 checkout someone works in: it reinstalls `node_modules` and rebuilds `dist`, and it refuses a working tree with changes unless
 `LOCAL_CI_FORCE=1`.
 
+Start `ci.yml` on `main` the day before a release, not on its day, and again when much has landed since. A push runs only the checks of
+what it touches, so most of the browser scripts, the check of the manual's site and the runners' own settings are met there first: on
+2026-12-24 five of its steps were red after 123 commits whose own checks were green, two of them faults a person could meet.
+
 The Linux web CI job runs `scripts/e2e-browser.mjs` and `scripts/e2e-hub-restart.mjs` in Chromium
 against a temporary hub and nodes. The scenarios cover signing in, typing in a terminal, approving an
 agent request, and reconnecting after a hub outage. They use shells and the fake agent.
