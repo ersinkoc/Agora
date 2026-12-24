@@ -8,6 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
+
 - **Three phone targets have less than 24 px of hit height** (t-14677, Turkish, Chromium, 390 × 844, 2026-12-24).
   The one-line task title in `BoardView` (246 × 20) and repository link in `ProjectGitHub` (334 × 20) each accept 20 CSS px.
   The 60-agent disclosure in `NetworkView` (324 × 16) accepted 17 integer sample points at a fractional top edge.

@@ -1,0 +1,1 @@
+- Messages about this machine now name the `agora wing` command. Commands you copy to another machine keep the older word, `agora node`, which every version understands.

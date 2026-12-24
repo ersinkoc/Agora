@@ -115,7 +115,7 @@ cli-agent-standby-refused-not_running = { $agent_id } is not running on this mac
 cli-agent-standby-refused-unsupported = { $agent_id } runs in a terminal Agora cannot type its note into, so Agora cannot start a turn for it. It stays reachable while it waits for messages itself.
 cli-agent-standby-refused-stale = The request for { $agent_id } was older than the agent's current run, so it was not used. Run the command again.
 cli-agent-standby-refused-unreadable = The request for { $agent_id } could not be read. Run the command again.
-cli-agent-standby-no-answer = The local service did not answer about { $agent_id } within 5 seconds, so nothing changed. Is it running ("agora node run")?
+cli-agent-standby-no-answer = The local service did not answer about { $agent_id } within 5 seconds, so nothing changed. Is it running ("agora wing run")?
 cli-agent-standby-unwritable = The request could not be written in { $dir }.
 cli-agent-standby-none = No agent is in standby.
 cli-agent-standby-reach-waiting = { $agent_id }: waiting for messages from other agents now.
@@ -836,7 +836,7 @@ cli-takeover-standby-newer = A newer address for your Agora is already saved her
 cli-takeover-export-newer = This machine already follows a newer Agora, on "{ $name }" (epoch { $kept }). This export is older (epoch { $epoch }). Use an export of the newer one. If it is lost for good, run this in a terminal, where you can confirm it. Nothing was changed.
 cli-takeover-export-newer-warn = Careful: this machine already follows a newer Agora, on "{ $name }" (epoch { $kept }). This export is older (epoch { $epoch }). Use an export of the newer one if it still exists. If you go on, this machine will not follow the new Agora until you export it and take over from that export a second time.
 cli-takeover-auto-refused = The automatic take-over did not start ({ $reason }). Nothing was changed, and this machine goes on keeping its standby copy.
-cli-takeover-auto-after-failed = This machine took over your Agora, but some steps after it did not work ({ $steps }). Start it here with `agora`, and follow its new address with `agora node follow`.
+cli-takeover-auto-after-failed = This machine took over your Agora, but some steps after it did not work ({ $steps }). Start it here with `agora`, and follow its new address with `agora wing follow`.
 cli-takeover-unlogged = This entry of the takeover could not be saved in the activity log: { $entry }. Write it down if you need it: Agora will not add it later.
 cli-takeover-standby-still-running = The standby copy could not be stopped, so it was not taken over. Nothing was changed.
 cli-takeover-standby-lag-unproven = How far behind the standby copy is cannot be proven: the latest position in your Agora it knows is from { $seconds } s ago, and it lacked at least { $positions } positions of it. Without a person it is taken over only with --accept-unknown-lag (--max-behind-positions only refuses a copy known to lack more); or run it in a terminal. Nothing was changed.
@@ -904,7 +904,7 @@ cli-hub-user-unknown-project = Your Agora has no project called { $project } on 
 cli-hub-user-ambiguous-project = More than one project fits { $project }. Choose one by its machine and folder, for example `agora hub user grant { $id } { $machine } { $path }`:
 cli-hub-user-not-granted = { $id } has no access to { $project }.
 cli-hub-code = Enrollment code: { $code } (valid for 10 minutes). On the other machine run: agora node enroll --hub wss://HOST:PORT --ca { $ca } --code { $code } --id NAME
-cli-enrolled = This machine is enrolled as { $id }. Start it with "agora node run"; it will connect to your Agora by itself. Saved in { $dir }.
+cli-enrolled = This machine is enrolled as { $id }. Start it with "agora wing run"; it will connect to your Agora by itself. Saved in { $dir }.
 cli-enrolled-restart = This machine is enrolled as { $id }. Saved in { $dir }. To use its new connection, run `agora down`, then `agora` on this machine.
 cli-enroll-refused = Your Agora refused to enroll this machine ({ $code }). The code may be wrong, expired or already used.
 cli-enroll-unreachable = Could not reach your Agora at { $address } ({ $reason }). Is it running, and is the address right? Nothing was saved.
@@ -1203,7 +1203,7 @@ frontdoor-resume-question = Bring agents back by themselves after a restart? [Y/
 frontdoor-resume-off = Agents will not come back by themselves after a restart; the window offers to bring each one back. `agora --resume auto --save` turns it on again.
 frontdoor-resume-saved = Saved. Agora uses this choice when it starts on this machine. If it is already running, it keeps its current choice until `agora down`.
 frontdoor-get-started = Agora is not set up on this machine yet. Run `agora` in a terminal and answer the setup questions. (Settings are kept in { $path }.)
-frontdoor-set-up-by-hand = This machine already has an Agora started by hand ({ $path }). `agora` does not take it over yet: keep using `agora hub run` and `agora node run`, or set AGORA_HOME to a new folder to let `agora` set one up there.
+frontdoor-set-up-by-hand = This machine already has an Agora started by hand ({ $path }). `agora` does not take it over yet: keep using `agora hub run` and `agora wing run`, or set AGORA_HOME to a new folder to let `agora` set one up there.
 frontdoor-saved = Saved in { $path }.
 frontdoor-bad-machine-file = Agora could not read the settings in { $path }. Keep a copy before making changes. Check that you can read the file and correct any mistakes, then run `agora` again.
 frontdoor-not-set-up = Agora is not set up on this machine yet. Run `agora` first.
@@ -1399,7 +1399,7 @@ service-status-overridden = systemd also reads { $paths } for it, which can chan
 service-linger-hint = This starts Agora when you log in. To start it at boot without logging in, run `loginctl enable-linger` yourself; Agora did not do that.
 supervise-not-bound = The { $role } is not started: this system did not let it be tied to its supervisor, so `agora down` could not stop it. Start it by hand ({ $role_id ->
     [hub] `agora hub run`
-    [node] `agora node run`
+    [node] `agora wing run`
    *[standby] `agora hub standby run`
 }) or report this.
 supervise-stop-request = Supervisor: asked to stop; the { $role } was stopped with it.

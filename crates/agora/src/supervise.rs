@@ -1172,7 +1172,7 @@ mod tests {
             let say = Say(agora_i18n::Catalog::for_locale(locale));
             for (role, command) in [
                 (Role::Hub, "agora hub run"),
-                (Role::Node, "agora node run"),
+                (Role::Node, "agora wing run"),
                 (Role::Standby, "agora hub standby run"),
             ] {
                 let hint = text(&say, role, &RestartRule::default(), &Event::NotBound);

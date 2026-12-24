@@ -115,7 +115,7 @@ cli-agent-standby-refused-not_running = { $agent_id } bu makinede çalışmıyor
 cli-agent-standby-refused-unsupported = { $agent_id }, Agora'nın notunu yazamadığı bir terminalde çalışıyor, bu yüzden Agora onun için bir tur başlatamaz. Mesajları kendisi beklerken ulaşılabilir kalır.
 cli-agent-standby-refused-stale = { $agent_id } için istek, ajanın şu anki çalışmasından eski olduğu için kullanılmadı. Komutu yeniden çalıştırın.
 cli-agent-standby-refused-unreadable = { $agent_id } için istek okunamadı. Komutu yeniden çalıştırın.
-cli-agent-standby-no-answer = Yerel hizmet { $agent_id } için 5 saniye içinde yanıt vermedi, hiçbir şey değişmedi. Çalışıyor mu ("agora node run")?
+cli-agent-standby-no-answer = Yerel hizmet { $agent_id } için 5 saniye içinde yanıt vermedi, hiçbir şey değişmedi. Çalışıyor mu ("agora wing run")?
 cli-agent-standby-unwritable = İstek { $dir } içine yazılamadı.
 cli-agent-standby-none = Beklemede olan ajan yok.
 cli-agent-standby-reach-waiting = { $agent_id }: şu anda diğer ajanlardan gelen mesajları bekliyor.
@@ -780,7 +780,7 @@ cli-takeover-standby-newer = Agora'nız için daha yeni bir adres zaten kayıtl�
 cli-takeover-export-newer = Bu makine zaten daha yeni bir Agora'yı izliyor: "{ $name }" (dönem { $kept }). Bu dışa aktarma daha eski (dönem { $epoch }). Yeni olanın dışa aktarmasını kullanın. Yenisi tümüyle kaybolduysa bu komutu onaylayabileceğiniz bir terminalde çalıştırın. Hiçbir şey değiştirilmedi.
 cli-takeover-export-newer-warn = Dikkat: bu makine zaten daha yeni bir Agora'yı izliyor: "{ $name }" (dönem { $kept }). Bu dışa aktarma daha eski (dönem { $epoch }). Hâlâ varsa yeni olanın dışa aktarmasını kullanın. Devam ederseniz bu makine yeni Agora'yı, siz onu dışa aktarıp o dosyadan ikinci kez devralana kadar izlemez.
 cli-takeover-auto-refused = Otomatik devralma başlamadı ({ $reason }). Hiçbir şey değiştirilmedi; bu makine yedek kopyasını tutmaya devam ediyor.
-cli-takeover-auto-after-failed = Bu makine Agora'nızı devraldı, ancak sonraki bazı adımlar çalışmadı ({ $steps }). Burada `agora` ile başlatın ve yeni adresini `agora node follow` ile izleyin.
+cli-takeover-auto-after-failed = Bu makine Agora'nızı devraldı, ancak sonraki bazı adımlar çalışmadı ({ $steps }). Burada `agora` ile başlatın ve yeni adresini `agora wing follow` ile izleyin.
 cli-takeover-unlogged = Devrin şu kaydı etkinlik günlüğüne yazılamadı: { $entry }. Gerekiyorsa kendiniz not edin: Agora bu kaydı daha sonra eklemeyecek.
 cli-takeover-standby-still-running = Yedek kopya durdurulamadı, bu yüzden devralınmadı. Hiçbir şey değiştirilmedi.
 cli-takeover-standby-lag-unproven = Yedek kopyanın ne kadar geride olduğu kanıtlanamıyor: bildiği en son Agora konumu { $seconds } sn önce öğrenildi ve kopyada bu konuma göre en az { $positions } konum eksikti. Bir kişi onaylamadan yalnızca --accept-unknown-lag ile devralınır (--max-behind-positions yalnızca daha fazla eksiği olduğu bilinen bir kopyayı reddeder); ya da komutu bir terminalde çalıştırın. Hiçbir şey değiştirilmedi.
@@ -848,7 +848,7 @@ cli-hub-user-unknown-project = Bu Agora { $machine } üzerinde { $project } adı
 cli-hub-user-ambiguous-project = { $project } birden fazla projeye uyuyor. Makinesi ve klasörüyle birini seçin, örneğin `agora hub user grant { $id } { $machine } { $path }`:
 cli-hub-user-not-granted = { $id } kullanıcısının { $project } projesine erişimi yok.
 cli-hub-code = Kayıt kodu: { $code } (10 dakika geçerli). Diğer makinede şunu çalıştırın: agora node enroll --hub wss://ADRES:PORT --ca { $ca } --code { $code } --id AD
-cli-enrolled = Bu makine { $id } adıyla kaydedildi. "agora node run" ile başlatın; Agora'ya kendiliğinden bağlanır. Kayıt yeri: { $dir }.
+cli-enrolled = Bu makine { $id } adıyla kaydedildi. "agora wing run" ile başlatın; Agora'ya kendiliğinden bağlanır. Kayıt yeri: { $dir }.
 cli-enrolled-restart = Bu makine { $id } adıyla kaydedildi. Kayıt yeri: { $dir }. Yeni bağlantıyı kullanmak için bu makinede önce `agora down`, ardından `agora` çalıştırın.
 cli-enroll-refused = Agora bu makineyi kaydetmeyi reddetti ({ $code }). Kod yanlış, süresi dolmuş veya zaten kullanılmış olabilir.
 cli-enroll-unreachable = { $address } adresindeki Agora'nıza ulaşılamadı ({ $reason }). Çalışıyor mu, adres doğru mu? Hiçbir şey kaydedilmedi.
@@ -1144,7 +1144,7 @@ frontdoor-resume-question = Yeniden başlatmadan sonra ajanlar kendiliğinden ge
 frontdoor-resume-off = Ajanlar yeniden başlatmadan sonra kendiliğinden geri gelmeyecek; pencere her birini geri getirmeyi önerir. `agora --resume auto --save` bunu yeniden açar.
 frontdoor-resume-saved = Kaydedildi. Agora bu makinede başlarken bu seçimi kullanır. Şu an çalışıyorsa `agora down` yapılana kadar mevcut seçimi korur.
 frontdoor-get-started = Agora bu makinede henüz kurulmadı. Bir terminalde `agora` çalıştırıp kurulum sorularını yanıtlayın. (Ayarlar { $path } dosyasında tutulur.)
-frontdoor-set-up-by-hand = Bu makinede elle başlatılmış bir Agora zaten var ({ $path }). `agora` onu henüz devralmıyor: `agora hub run` ve `agora node run` ile devam edin ya da `agora` yeni bir kurulum yapsın diye AGORA_HOME değişkenini yeni bir klasöre yöneltin.
+frontdoor-set-up-by-hand = Bu makinede elle başlatılmış bir Agora zaten var ({ $path }). `agora` onu henüz devralmıyor: `agora hub run` ve `agora wing run` ile devam edin ya da `agora` yeni bir kurulum yapsın diye AGORA_HOME değişkenini yeni bir klasöre yöneltin.
 frontdoor-saved = { $path } dosyasına kaydedildi.
 frontdoor-bad-machine-file = Agora, { $path } içindeki ayarları okuyamadı. Değişiklik yapmadan önce bir kopyasını saklayın. Dosyayı okuyabildiğinizi kontrol edin, varsa hataları düzeltin ve `agora` komutunu yeniden çalıştırın.
 frontdoor-not-set-up = Agora bu makinede henüz kurulmadı. Önce `agora` çalıştırın.
@@ -1331,7 +1331,7 @@ service-status-overridden = systemd bunun için ayrıca { $paths } dosyalarını
 service-linger-hint = Bu, Agora'yı oturum açtığınızda başlatır. Oturum açmadan, makine açılınca başlaması için `loginctl enable-linger` komutunu kendiniz çalıştırın; Agora bunu yapmadı.
 supervise-not-bound = { $role } başlatılmıyor: bu sistem onun gözeticisine bağlanmasına izin vermedi, bu yüzden `agora down` onu durduramazdı. Elle başlatın ({ $role_id ->
     [hub] `agora hub run`
-    [node] `agora node run`
+    [node] `agora wing run`
    *[standby] `agora hub standby run`
 }) ya da bunu bildirin.
 supervise-stop-request = Gözetici: durdurulması istendi; { $role } de onunla birlikte durduruldu.
