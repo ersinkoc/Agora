@@ -1501,6 +1501,7 @@ auto-takeover-off-title = Otomatik devralma kapatılsın mı?
 auto-takeover-off-body = Makineler o zaman yalnızca siz elle yaptığınızda devralır. Her biri iznini ve kopyasını korur.
 auto-takeover-off-confirm = Kapat
 auto-takeover-cancel = Vazgeç
+auto-takeover-unanswered = Yanıt gelmedi. Değişiklik uygulanmış olabilir. Yeniden denemeden önce Makineler’de Otomatik devralma ayarını kontrol edin.
 auto-takeover-failed = Değiştirilmedi. Yeniden deneyin.
 auto-takeover-failed-standby = Değiştirilmedi: listedeki bir makine bu Agora başladığından beri kopyasını bağlamadı ya da eski bir sürüm çalıştırıyor. Güncel görününce yeniden deneyin.
 auto-takeover-failed-windows = Değiştirilmedi: bir Windows makinesi şimdilik yalnızca oy verebilir.

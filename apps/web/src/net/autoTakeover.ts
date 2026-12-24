@@ -9,6 +9,7 @@ import type { agora } from '../gen/agora.js';
 import type { Device } from './approval';
 import { signHubRecord, type HubRecord } from './hubRecord';
 import type { CommandBody } from './live';
+import { answerLost } from './requestKey';
 import type { MachineModel } from './view';
 
 export const AUTO_TAKEOVER_CAPABILITY = 'hub.auto_takeover.v1';
@@ -72,7 +73,7 @@ export function autoTakeoverFailureKey(code: string | undefined, field?: string)
 }
 
 /** What the owner's window can do: set the list for `days` from now, or take it off (`null`); resolves to `undefined` when the hub
- * took it, else the words for its refusal. */
+ * took it, else the words for a refusal or a missing answer. */
 export interface AutoTakeoverAccess { set(list: readonly Listed[] | null, days: number): Promise<string | undefined> }
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
@@ -83,16 +84,20 @@ export function autoTakeoverAccess(command: Command, device: Device, hubNode: ()
     async set(list, days) {
       const node = hubNode();
       if (list && !node) return 'auto-takeover-failed-hub';
+      let publishing = false;
       try {
         const ok = await command('', { hubRecordDraft: {} });
         const draft = ok.hubRecordDraft?.record;
         if (!draft) return 'auto-takeover-failed';
         const at = now();
         const record = await signHubRecord(device, withList(draft, node ?? '', list, at + days * DAY_MS), at);
+        publishing = true;
         await command('', { hubRecordPublish: { record } });
         return undefined;
       } catch (e) {
-        const err = e as { code?: string; params?: Record<string, unknown> };
+        const err = (e ?? {}) as { code?: string; unanswered?: boolean; params?: Record<string, unknown> };
+        // The draft changes nothing. After publish the owner's snapshot or HubRecordPublished updates the strip.
+        if (publishing && answerLost(err)) return 'auto-takeover-unanswered';
         const field = err.params?.field;
         return autoTakeoverFailureKey(err.code, typeof field === 'string' ? field : undefined);
       }

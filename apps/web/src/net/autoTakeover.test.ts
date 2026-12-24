@@ -88,6 +88,26 @@ describe('automatic take-over (ADR-0086 Amendment E)', () => {
     expect(sent.length).toBe(before);
   });
 
+  it.each([true, false])('does not claim a lost publish failed or send it again (off=%s)', async (off) => {
+    const me = await thisDevice(memoryStore());
+    const asked: string[] = [];
+    let loseDraft = false;
+    const command = async (_node: string, body: Record<string, unknown>) => {
+      asked.push(...Object.keys(body));
+      if (body.hubRecordDraft && !loseDraft) {
+        return { hubRecordDraft: { record: { groupId: 'g', epoch: 1, serial: 2, hubName: 'b', addresses: ['a:1'], caFingerprint: FP } } };
+      }
+      throw off ? new CommandError('node.timeout') : new CommandError('node.offline', {}, true);
+    };
+    const access = autoTakeoverAccess(command as never, me, () => 'hub', () => NOW);
+    const list = off ? null : [{ nodeId: 'a', candidate: true }, { nodeId: 'b', candidate: false }];
+    expect(await access.set(list, 7)).toBe('auto-takeover-unanswered');
+    expect(asked).toEqual(['hubRecordDraft', 'hubRecordPublish']);
+    loseDraft = true;
+    expect(await access.set(list, 7)).toBe('auto-takeover-failed');
+    expect(asked).toEqual(['hubRecordDraft', 'hubRecordPublish', 'hubRecordDraft']);
+  });
+
   it('names each refusal', () => {
     expect(autoTakeoverFailureKey('hub.record_invalid', 'takeover_member_windows')).toBe('auto-takeover-failed-windows');
     expect(autoTakeoverFailureKey('hub.record_invalid', 'takeover_members')).toBe('auto-takeover-failed-members');

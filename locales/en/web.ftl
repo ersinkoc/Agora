@@ -1575,6 +1575,7 @@ auto-takeover-off-title = Turn off automatic take-over?
 auto-takeover-off-body = Machines then take over only when you do it by hand. Each one keeps its permission and its copy.
 auto-takeover-off-confirm = Turn off
 auto-takeover-cancel = Cancel
+auto-takeover-unanswered = No answer came back. The change may have taken effect. Check Automatic take-over in Machines before trying again.
 auto-takeover-failed = It was not changed. Try again.
 auto-takeover-failed-standby = It was not changed: a machine on the list has not connected its copy since this Agora started, or runs an older version. Try again once it shows as up to date.
 auto-takeover-failed-windows = It was not changed: a Windows machine can only vote for now.
