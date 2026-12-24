@@ -11,9 +11,10 @@ export CHROME=/path/to/chrome
 node scripts/update-rehearsal.mjs --from 0.3.96 --from 0.3.97 --to /path/to/the/candidate/agora
 ```
 
-Linux and macOS. It needs Git, Node.js 24, Python 3, `ssh-keygen`, Chromium or Chrome and, for a published version, `gh`; Linux also
-Bubblewrap. A run takes about two and a half minutes; several `--from` run side by side on Linux and one after another on macOS. It
-exits with 1 when one check is false or a run did not reach its end, and then keeps its folder (logs and pictures) and prints where.
+Linux, macOS and Windows. It needs Git, Node.js 24, `ssh-keygen`, Chromium or Chrome and, for a published version, `gh`; Linux and macOS
+also Python 3, Linux also Bubblewrap. A run takes about two and a half minutes, on Windows about four and a half; several `--from` run side
+by side on Linux and one after another on macOS and Windows. It exits with 1 when one check is false or a run did not reach its end, and
+then keeps its folder (logs and pictures) and prints where.
 
 | Option | What it does |
 | --- | --- |
@@ -24,7 +25,7 @@ exits with 1 when one check is false or a run did not reach its end, and then ke
 | `--keep` | Keeps the folder after a good run too |
 
 `--events` and `--copied-program` are for Linux. `AGORA_FAKE_AGENT` names another fake agent. On Linux `TMPDIR` says where the folder
-goes; keep it short, socket paths are limited. On macOS it is `~/.agr-…`.
+goes; keep it short, socket paths are limited. On macOS it is `~/.agr-…`, on Windows a folder in `%TEMP%`.
 
 ## What it runs
 
@@ -32,8 +33,11 @@ On Linux everything is inside a sandbox with its own processes, network and home
 account and no real hub, and what it started ends with it. macOS has no such sandbox: there every Agora program runs under a Seatbelt
 profile that denies `launchctl`, the keychain, the clipboard, `~/.agora`, writes to `~/Library` and `/Applications`, and every network
 address outside the machine; its home is a scratch folder with a free port, and at the end the processes whose command names that folder
-are ended by their numbers. Two machines, `desk` (hub and node) and `lin` (node), run under `agora supervise` and restart
-as their systemd units do it: SIGTERM, then a new start. Ten fake agents work on them: two chats on `desk`, one in the middle of a turn,
+are ended by their numbers. Windows has no fence at all: each machine gets a home, a user folder and a port of its own by its environment,
+what is left at the end is ended the same way, and the run fails when the person's own Agora processes are not the same as before it. Two
+machines, `desk` (hub and node) and `lin` (node), run under `agora supervise` and restart
+as their systemd units do it: SIGTERM, then a new start. On Windows they are restarted as a person does it, `agora down` and then `agora`,
+which restarts `desk`'s hub and node together. Ten fake agents work on them: two chats on `desk`, one in the middle of a turn,
 three agents with mesh tools, and a terminal that prints ten lines a second; on `lin` a chat, two with mesh tools and the same terminal. A
 browser window stays open and is never reloaded.
 
@@ -65,7 +69,8 @@ the window was away for 17.7 s.
 
 ## What it does not show
 
-- Windows: its session rehearses there.
+- Windows: the start at sign-in, the desktop app, the hub's restart without its node, and the second name `wing`, which `agora update` makes in a
+  terminal only.
 - launchd, the macOS question about the local network after a new program, and confined agents on macOS.
 - systemd itself, and the root step of a machine whose services run a root-owned copy: the protected updater, its path unit and the
   AppArmor profile need root and change the machine. `--copied-program` only replaces the copy, without root, and says so in the result.

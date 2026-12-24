@@ -4,6 +4,8 @@
 // macOS has no such sandbox. There every Agora program runs under a Seatbelt profile (`fence`): no launchctl, no `security`, no `open`,
 // no clipboard, nothing written to ~/Library, /Applications or this repository, ~/.agora not even read, no network but this machine.
 // Its home is a scratch folder, and at the end the processes whose command names that folder are ended, by their numbers.
+// Windows has neither. There each machine gets a home, a user folder and a port of its own by its environment, the update is done as a
+// person does it (`agora update`, `agora down`, `agora`), and the person's own Agora processes must be the same after the run as before.
 //
 //   cargo build -p agora-fake-agent
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chromium> \
@@ -27,7 +29,7 @@
 // line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
 // `agora doctor`, `agora agent list`.
 //
-// What it does not show: Windows; systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
+// What it does not show: systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
 // the way the printed `install` line does); real agents and accounts.
 import { execFileSync, spawn } from 'node:child_process';
@@ -48,14 +50,18 @@ while True:
     open(sys.argv[1] + '.t', 'w').write(str(n)); os.replace(sys.argv[1] + '.t', sys.argv[1]); time.sleep(.1)
 `;
 const self = fileURLToPath(import.meta.url);
-const MAC = process.platform === 'darwin';
+const MAC = process.platform === 'darwin', WIN = process.platform === 'win32', LINUX = process.platform === 'linux';
+const EXE = WIN ? '.exe' : '';
+// Windows takes both slashes; one kind lets a path be found in a command.
+const slashes = (p) => (WIN ? p.replaceAll('\\', '/') : p);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TARGET = { 'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'darwin-x64': 'x86_64-apple-darwin', 'darwin-arm64': 'aarch64-apple-darwin' }[`${process.platform}-${process.arch}`];
-const FILE = `agora-${TARGET}`;
+const TARGET = { 'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'darwin-x64': 'x86_64-apple-darwin', 'darwin-arm64': 'aarch64-apple-darwin', 'win32-x64': 'x86_64-pc-windows-msvc' }[`${process.platform}-${process.arch}`];
+const FILE = `agora-${TARGET}${EXE}`;
+const KEYGEN = [`${process.env.ProgramFiles}/Git/usr/bin/ssh-keygen.exe`].find((f) => WIN && fs.existsSync(f)) ?? 'ssh-keygen';
 const sha256 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const readable = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 // What each system does in its own way. `processes`: every process as its number, its start and its command. `inTerminal`: a line run
-// with a terminal of its own. `fence`: the command that keeps a program away from the person's own things (Linux: the sandbox does).
+// with a terminal of its own (Windows: without one). `fence`: the command that keeps a program away from the person's own things (Linux: the sandbox does).
 const OS = {
   linux: {
     processes: () => fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).map((pid) => ({ pid: +pid, start: readable(`/proc/${pid}/stat`).split(' ')[21], command: readable(`/proc/${pid}/cmdline`).replaceAll('\0', ' ') })),
@@ -69,7 +75,18 @@ const OS = {
     inTerminal: (line) => ['/usr/bin/script', ['-q', '/dev/null', '/bin/sh', '-c', line]],
     fence: (P, cmd, args) => ['/usr/bin/sandbox-exec', ['-f', `${P}/fence.sb`, cmd, ...args]],
   },
+  win32: {
+    // The program's own path stands before its command: a command may leave it out. Without quotes and with one kind of slash.
+    processes: () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Console]::OutputEncoding = [Text.Encoding]::UTF8; ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | ForEach-Object {,@($_.ProcessId,[string]$_.CreationDate.Ticks,[string]$_.ExecutablePath,[string]$_.CommandLine)})"], { windowsHide: true, maxBuffer: 1 << 26 }).toString())
+      .map(([pid, start, program, command]) => ({ pid, start, command: slashes(`${program} ${command}`).replaceAll('"', '') })),
+    fence: (_, cmd, args) => [cmd, args],
+  },
 }[process.platform];
+// The program in a terminal: Python for Linux and macOS, Node.js on Windows, where Python may be the Store's stand-in.
+const TICKER = WIN ? { file: 'tick.mjs', by: [slashes(process.execPath)], text: "import fs from 'node:fs'; let n = 0; const f = process.argv[2];\nsetInterval(() => { console.log('tick', ++n); fs.writeFileSync(`${f}.t`, String(n)); fs.renameSync(`${f}.t`, f); }, 100);\n" }
+  : { file: 'tick.py', by: ['/usr/bin/python3', '-u'], text: TICK };
+// The person's own Agora: its services and keepers, by number and start. Its short commands come and go.
+const personal = (work) => OS.processes().filter((p) => /\/(agora|wing)(\.exe)? .*\b(hub|node|hold|supervise)\b/.test(p.command) && !p.command.includes(`${work}/`)).map((p) => `${p.pid}:${p.start}`).sort().join(' ');
 const fenceProfile = (home, root) => `(version 1)
 (allow default)
 (deny file-write* (subpath "/Applications") ${[`${home}/Library`, `${home}/.local`, root].map((d) => `(subpath ${JSON.stringify(d)})`).join(' ')})
@@ -79,7 +96,7 @@ const fenceProfile = (home, root) => `(version 1)
 (deny network-outbound (remote ip "*:*"))
 (allow network-outbound (remote ip "localhost:*"))
 `;
-const versionOf = (program) => /(\d+\.\d+\.\d+)/.exec(execFileSync(program, ['--version']).toString())[1];
+const versionOf = (program) => /(\d+\.\d+\.\d+)/.exec(execFileSync(program, ['--version'], { windowsHide: true }).toString())[1];
 
 if (process.argv[2] === '--inside') await inside(JSON.parse(process.argv[3]));
 else await outside(process.argv.slice(2));
@@ -99,23 +116,23 @@ async function outside(argv) {
     else if (argv[i] === '--keep') keep = true;
     else usage(`unknown: ${argv[i]}`);
   }
-  if (!OS || !TARGET) usage('this rehearsal runs on Linux and macOS (x86_64 or arm64) only');
-  if (MAC && (events || copied)) usage('--events and --copied-program are for Linux');
+  if (!OS || !TARGET) usage('this rehearsal runs on Linux and macOS (x86_64 or arm64) and Windows (x86_64) only');
+  if (!LINUX && (events || copied)) usage('--events and --copied-program are for Linux');
   if (!(from.length || mixed.length) || !to) usage('--to, and --from or --mixed, are needed');
   const root = path.resolve(path.dirname(self), '..');
-  const fake = path.resolve(process.env.AGORA_FAKE_AGENT ?? path.join(root, 'target/debug/agora-fake-agent'));
+  const fake = path.resolve(process.env.AGORA_FAKE_AGENT ?? path.join(root, `target/debug/agora-fake-agent${EXE}`));
   const pw = path.resolve(process.env.PW_DIR ?? path.join(root, 'apps/web'));
-  const chrome = path.resolve(process.env.CHROME ?? (MAC ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : path.join(homedir(), '.cache/ms-playwright/chromium-1248/chrome-linux64/chrome')));
+  const chrome = path.resolve(process.env.CHROME ?? (WIN ? `${process.env.ProgramFiles}/Google/Chrome/Application/chrome.exe` : MAC ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : path.join(homedir(), '.cache/ms-playwright/chromium-1248/chrome-linux64/chrome')));
   for (const [f, what] of [[fake, 'the fake agent: cargo build -p agora-fake-agent, or AGORA_FAKE_AGENT'], [path.join(pw, 'node_modules/playwright-core'), 'PW_DIR'], [chrome, 'CHROME']]) if (!fs.existsSync(f)) usage(`missing ${f} (${what})`);
-  if (!MAC) try { execFileSync('bwrap', ['--version'], { stdio: 'ignore' }); } catch { usage('bwrap (bubblewrap) is not installed'); }
+  if (LINUX) try { execFileSync('bwrap', ['--version'], { stdio: 'ignore' }); } catch { usage('bwrap (bubblewrap) is not installed'); }
 
   // macOS's own temporary folder is too long a path for the sockets of a home inside it.
-  const work = fs.mkdtempSync(MAC ? path.join(homedir(), '.agr-') : path.join(tmpdir(), 'agora-rehearsal-'));
+  const work = fs.mkdtempSync(MAC ? path.join(homedir(), '.agr-') : path.join(tmpdir(), WIN ? 'agr-' : 'agora-rehearsal-'));
   const programs = path.join(work, 'p'); fs.mkdirSync(path.join(programs, 'rel'), { recursive: true });
-  fs.copyFileSync(fake, path.join(programs, 'agora-fake-agent')); fs.chmodSync(path.join(programs, 'agora-fake-agent'), 0o755);
-  fs.writeFileSync(path.join(programs, 'tick.py'), TICK);
+  fs.copyFileSync(fake, path.join(programs, `agora-fake-agent${EXE}`)); fs.chmodSync(path.join(programs, `agora-fake-agent${EXE}`), 0o755);
+  fs.writeFileSync(path.join(programs, TICKER.file), TICKER.text);
   const signers = path.join(root, 'docs/security/release-key.pub');
-  const verify = (dir, file, namespace) => execFileSync('ssh-keygen', ['-Y', 'verify', '-f', signers, '-I', 'agora-release', '-n', namespace, '-s', path.join(dir, `${file}.sig`)], { input: fs.readFileSync(path.join(dir, file)), stdio: ['pipe', 'ignore', 'inherit'] });
+  const verify = (dir, file, namespace) => execFileSync(KEYGEN, ['-Y', 'verify', '-f', signers, '-I', 'agora-release', '-n', namespace, '-s', path.join(dir, `${file}.sig`)], { input: fs.readFileSync(path.join(dir, file)), stdio: ['pipe', 'ignore', 'inherit'] });
   const fetched = new Map();
   const get = (what) => {
     if (fetched.has(what)) return fetched.get(what);
@@ -134,31 +151,34 @@ async function outside(argv) {
     fetched.set(what, got); return got;
   };
   let failed = false, signed;
-  const onMac = async (r) => {
+  // macOS and Windows: no sandbox, one run after another.
+  const apart = async (r) => {
     const P = path.join(r.w, 'p'), home = path.join(r.w, 'home'), tmp = path.join(r.w, 't'); fs.mkdirSync(r.w); fs.cpSync(programs, P, { recursive: true }); for (const d of [home, tmp]) fs.mkdirSync(d);
-    fs.writeFileSync(path.join(P, 'fence.sb'), fenceProfile(homedir(), root));
+    if (MAC) fs.writeFileSync(path.join(P, 'fence.sb'), fenceProfile(homedir(), root));
+    const theirs = WIN && personal(slashes(r.w));
     const port = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => ok(p)); }); });
-    const out = fs.openSync(r.log, 'w'), env = { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C.UTF-8', TMPDIR: tmp };
+    const out = fs.openSync(r.log, 'w'), env = WIN ? { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(AGORA_|CLAUDE)/i.test(k))), TMP: tmp, TEMP: tmp } : { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C.UTF-8', TMPDIR: tmp };
     const code = await new Promise((done) => {
-      const c = spawn(process.execPath, ['--no-warnings', self, '--inside', JSON.stringify({ ...r, W: r.w, P, pw, port, chrome })], { env, cwd: r.w, stdio: ['ignore', out, out] });
-      const t = setTimeout(() => { c.kill('SIGKILL'); done(124); }, 700_000); c.on('error', () => done(1)); c.on('close', (n) => { clearTimeout(t); done(n ?? 1); });
+      const c = spawn(process.execPath, ['--no-warnings', self, '--inside', JSON.stringify({ ...r, W: slashes(r.w), P: slashes(P), pw, port, chrome })], { env, cwd: r.w, windowsHide: true, stdio: ['ignore', out, out] });
+      const t = setTimeout(() => { c.kill('SIGKILL'); done(124); }, WIN ? 1_200_000 : 700_000); c.on('error', () => done(1)); c.on('close', (n) => { clearTimeout(t); done(n ?? 1); });
     });
     // What the run started and is still there, by the run's own folder in its command, never by a program's name.
-    const left = () => OS.processes().filter((p) => p.command.includes(`${r.w}/`) && p.pid !== process.pid);
+    const left = () => OS.processes().filter((p) => p.command.includes(`${slashes(r.w)}/`) && p.pid !== process.pid);
     for (let n = 0; n < 5 && left().length; n++) { for (const p of left()) { try { process.kill(p.pid, n < 2 ? 'SIGTERM' : 'SIGKILL'); } catch { /* it ended meanwhile */ } } await sleep(1000); }
     if (left().length) { console.error('still running:', left()); return 1; }
+    if (WIN && personal(slashes(r.w)) !== theirs) { console.error(`the person's own Agora processes changed: ${theirs} / ${personal(slashes(r.w))}`); return 1; }
     return code;
   };
   try {
     const next = get(to); const nextVersion = versionOf(next.program); const rel = path.join(programs, 'rel');
-    fs.copyFileSync(next.program, path.join(programs, 'new')); fs.chmodSync(path.join(programs, 'new'), 0o755);
+    fs.copyFileSync(next.program, path.join(programs, `new${EXE}`)); fs.chmodSync(path.join(programs, `new${EXE}`), 0o755);
     if (next.published) for (const f of fs.readdirSync(next.dir)) fs.copyFileSync(path.join(next.dir, f), path.join(rel, f));
     else {
       // A program built here has no published signature: a test key signs it, pinned in each scratch home in place of the program's own.
-      const key = path.join(work, 'key'); execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'rehearsal', '-f', key]);
+      const key = path.join(work, 'key'); execFileSync(KEYGEN, ['-q', '-t', 'ed25519', '-N', '', '-C', 'rehearsal', '-f', key]);
       signed = (dir, program, version, age) => {
         const p = path.join(dir, FILE), m = path.join(dir, 'agora-manifest.json'); fs.copyFileSync(program, p);
-        const sign = (f, namespace) => execFileSync('ssh-keygen', ['-Y', 'sign', '-q', '-f', key, '-n', namespace, f], { stdio: 'ignore' });
+        const sign = (f, namespace) => execFileSync(KEYGEN, ['-Y', 'sign', '-q', '-f', key, '-n', namespace, f], { stdio: 'ignore' });
         fs.writeFileSync(`${p}.sha256`, `${sha256(p)}  ${FILE}\n`); sign(p, 'file');
         fs.writeFileSync(m, `${JSON.stringify({ format: 1, version, channel: 'stable', published_ms: Date.now() - age, targets: [{ target: TARGET, file: FILE, size: fs.statSync(p).size, sha256: sha256(p) }] })}\n`); sign(m, 'agora-release-manifest');
       };
@@ -167,15 +187,15 @@ async function outside(argv) {
     }
     const runs = [...from.map((what) => [what]), ...mixed].map((pair, i) => {
       const [desk, lin = desk] = pair.map((what, j) => {
-        const { program } = get(what), name = `old-${i}-${j}`; fs.copyFileSync(program, path.join(programs, name)); fs.chmodSync(path.join(programs, name), 0o755);
+        const { program } = get(what), name = `old-${i}-${j}`; fs.copyFileSync(program, path.join(programs, name + EXE)); fs.chmodSync(path.join(programs, name + EXE), 0o755);
         // The old release by its name, for the way back: as published, or signed with the run's key when the homes pin that one.
         const old = path.join(programs, `rel-${name}`); fs.mkdirSync(old); const { dir } = get(what);
         if (signed) signed(old, program, versionOf(program), 86_400_000); else if (dir) for (const f of fs.readdirSync(dir)) fs.copyFileSync(path.join(dir, f), path.join(old, f));
-        return { program: `${MAC ? path.join(work, `w${i}`, 'p') : '/p'}/${name}`, version: versionOf(program) };
+        return { program: `${LINUX ? '/p' : slashes(path.join(work, `w${i}`, 'p'))}/${name}${EXE}`, version: versionOf(program) };
       });
       return { old: desk.version, next: nextVersion, program: desk.program, other: pair[1] && lin, events, copied, back: !!fs.readdirSync(path.join(programs, `rel-old-${i}-0`)).length, W: '/w', P: '/p', pw: '/pw', port: 7443, w: path.join(work, `w${i}`), log: path.join(work, `run-${i}.log`) };
     });
-    const codes = []; if (MAC) for (const r of runs) codes.push(await onMac(r)); // one after another: the machine is shared
+    const codes = []; if (!LINUX) for (const r of runs) codes.push(await apart(r)); // one after another: the machine is shared
     else codes.push(...await Promise.all(runs.map((r) => new Promise((done) => {
       fs.mkdirSync(r.w); const out = fs.openSync(r.log, 'w');
       // The limit grows with the data: a million events take about half a minute to write and to read back.
@@ -196,13 +216,14 @@ async function outside(argv) {
     });
   } catch (e) { failed = true; console.error(e.stack ?? e); }
   if (failed || keep) console.log(`\nkept: ${work} (run-*.log, w*/*.png)`);
-  else fs.rmSync(work, { recursive: true, force: true });
+  else fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exit(failed ? 1 : 0);
 }
 
 // ---- inside the sandbox: /p the programs, /w the scratch folder ----
 
 async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events, copied, back, chrome, pw, W, P, port }) {
+  const { scratchHomeEnv } = WIN ? await import('./scratch-home.mjs') : {};
   const PORT = port, PROJECT = '6f0d8c1e-2a59-4a7e-9d3a-0c1d2e3f4a5b';
   let bad = 0;
   const check = (what, ok, more = '') => { if (!ok) bad++; console.log(`${ok ? 'TRUE ' : 'FALSE'} ${what}${ok ? '' : `  << ${String(more).slice(0, 900).replace(/\n/g, ' | ')}`}`); return ok; };
@@ -214,39 +235,40 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     const u = decodeURIComponent(new URL(q.url, 'http://h').pathname);
     if (u === '/latest') return r.writeHead(302, { location: `/tag/v${NEW}` }).end();
     if (u.startsWith('/tag/')) return r.writeHead(200).end('ok');
-    const f = `${P}/${u.includes(`v${OLD}/`) ? `rel-${path.basename(OLD_PROGRAM)}` : 'rel'}/${path.basename(u)}`;
+    const f = `${P}/${u.includes(`v${OLD}/`) ? `rel-${path.basename(OLD_PROGRAM, EXE)}` : 'rel'}/${path.basename(u)}`;
     if (!fs.existsSync(f)) return r.writeHead(404).end();
     return r.writeHead(200, { 'content-length': fs.statSync(f).size }).end(fs.readFileSync(f));
   });
   await new Promise((ok) => releases.listen(0, '127.0.0.1', ok));
 
   const run = (cmd, args, env, ms = 60000) => new Promise((done) => {
-    const c = spawn(...OS.fence(P, cmd, args), { env, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '';
+    const c = spawn(...OS.fence(P, cmd, args), { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '';
     c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
     const t = setTimeout(() => { out += '\n[TIMED OUT]'; c.kill('SIGKILL'); }, ms);
-    c.on('close', (code) => { clearTimeout(t); done({ code, out: out.trim() }); });
+    // On Windows a service that a command starts may keep its output open after it ended.
+    c.on(WIN ? 'exit' : 'close', async (code) => { clearTimeout(t); if (WIN) await sleep(150); done({ code, out: out.trim() }); });
   });
   const machine = (id, roles, copy = false, program = OLD_PROGRAM) => {
-    const home = `${W}/${id}`, prog = `${home}/prog/agora`, service = copy ? `${W}/step-${id}/agora` : prog, proj = `${W}/p-${id}`, user = `${W}/u-${id}`;
+    const home = `${W}/${id}`, prog = `${home}/prog/agora${EXE}`, service = copy ? `${W}/step-${id}/agora` : prog, proj = `${W}/p-${id}`, user = `${W}/u-${id}`;
     for (const d of [`${home}/manifests`, `${home}/data`, `${home}/hub`, path.dirname(prog), path.dirname(service), proj, user]) fs.mkdirSync(d, { recursive: true });
     for (const p of new Set([prog, service])) { fs.copyFileSync(program, p); fs.chmodSync(p, 0o755); }
     if (fs.existsSync(`${P}/release-key`)) for (const d of [home, `${home}/hub`]) fs.copyFileSync(`${P}/release-key`, `${d}/release-key`);
-    const env = { PATH: `${path.dirname(prog)}:/usr/bin:/bin`, HOME: user, USER: 'rehearsal', AGORA_HOME: home, AGORA_LANG: 'en', LANG: 'C.UTF-8', TMPDIR: MAC ? `${W}/t` : '/tmp', HOSTNAME: id, AGORA_NO_BROWSER: '1',
+    const env = { ...(WIN ? { ...process.env, ...scratchHomeEnv(user), LOCALAPPDATA: path.join(user, 'l'), APPDATA: path.join(user, 'r') } : { PATH: `${path.dirname(prog)}:/usr/bin:/bin`, HOME: user, TMPDIR: MAC ? `${W}/t` : '/tmp' }), USER: 'rehearsal', AGORA_HOME: home, AGORA_LANG: 'en', LANG: 'C.UTF-8', HOSTNAME: id, AGORA_NO_BROWSER: '1',
       AGORA_RELEASE_URL: `http://127.0.0.1:${releases.address().port}`, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
     fs.writeFileSync(`${proj}/.agent-project.json`, `${JSON.stringify({ project_id: PROJECT })}\n`);
-    for (const a of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
+    for (const a of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const kind = (k, s) => fs.writeFileSync(`${home}/manifests/${k}.toml`, `kind = "${k}"\ndisplay_name = "Rehearsal ${k}"\nversion = "1"\nmin_engine = 1\n${s}\n`);
     fs.writeFileSync(`${W}/up.toml`, '[[frame]]\ntext = "up\\n"\ndelay_ms = 6000000\n');
-    kind('peer', `[process]\nlaunch = ["${P}/agora-fake-agent", "--script", "${W}/up.toml", "--relay"]\n[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]`);
-    kind('chat', `[adapter]\ncommand = ["${P}/agora-fake-agent", "--adapter"]`);
-    kind('turns', `[adapter]\ncommand = ["${P}/agora-fake-agent", "--adapter", "--turns"]`); // a prompt behind its turn waits at the node
-    kind('tick', `[process]\nlaunch = ["/usr/bin/python3", "-u", "${P}/tick.py", "${W}/tick-${id}"]`);
-    fs.writeFileSync(`${home}/machine.toml`, `roles = ${roles}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"]\nresume = "auto"\n`);
+    kind('peer', `[process]\nlaunch = ["${P}/agora-fake-agent${EXE}", "--script", "${W}/up.toml", "--relay"]\n[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]`);
+    kind('chat', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter"]`);
+    kind('turns', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter", "--turns"]`); // a prompt behind its turn waits at the node
+    kind('tick', `[process]\nlaunch = ${JSON.stringify([...TICKER.by, `${P}/${TICKER.file}`, `${W}/tick-${id}`])}`);
+    const conf = (r) => fs.writeFileSync(`${home}/machine.toml`, `roles = ${r}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"]\nresume = "auto"\n`); conf(roles);
     const m = { id, home, proj, env, service, program, services: {} };
     m.agora = (...a) => run(prog, a, env);
     m.typed = async (...a) => { const r = await m.agora(...a); console.log(`\n[${id}] $ agora ${a.join(' ')}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
     // As a person types it: with a terminal, which `agora update` asks for before it makes `wing`.
-    m.inTerminal = async (line) => { const r = await run(...OS.inTerminal(line), env); console.log(`\n[${id}, in a terminal] $ ${line}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
+    m.inTerminal = async (line) => { const r = WIN ? await m.agora(...line.split(' ').slice(1)) : await run(...OS.inTerminal(line), env); console.log(`\n[${id}, ${WIN ? 'without' : 'in'} a terminal] $ ${line}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
     m.up = (role) => {
       const log = fs.openSync(`${W}/${id}-${role}.log`, 'a');
       const c = spawn(...OS.fence(P, service, ['supervise', role]), { env, detached: true, stdio: ['ignore', log, log] });
@@ -254,16 +276,22 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     };
     // systemd's restart with KillMode=process: SIGTERM to the supervisor, its end, a new start.
     m.stop = async (role) => { m.services[role].c.kill('SIGTERM'); await m.services[role].gone; };
-    m.restart = async (role) => { await m.stop(role); m.up(role); };
+    m.restart = async (role) => { await m.stop(role); await m.up(role); };
+    // Windows: `agora` starts the roles its machine.toml names, `agora down` ends them all, so a restart of one restarts both.
+    if (WIN) {
+      const on = new Set();
+      m.up = (role) => { on.add(role); conf(JSON.stringify([...on])); return m.typed('--ui', 'none'); };
+      m.stop = () => m.typed('down');
+    }
     m.runs = (role, v, since = 0) => until(() => read(`${home}/run/${role}.version`).includes(v) && fs.statSync(`${home}/run/${role}.version`).mtimeMs >= since, 120, 50);
     m.start = async (k) => { const r = await m.agora('agent', 'start', k, '--cwd', proj); const a = /agent-\d+/.exec(r.out)?.[0]; if (!a) console.log('did not start', id, k, r.out); return a; };
     return m;
   };
   // Each fake agent as "pid:start time", so a new process with an old pid counts as new.
-  const agents = () => OS.processes().filter((x) => x.command.startsWith(`${P}/agora-fake-agent`) || (x.command.includes(` -u ${P}/tick.py`) && !x.command.includes('/agora '))).map((x) => `${x.pid}:${x.start}`).sort().join(',');
+  const agents = () => OS.processes().filter((x) => x.command.startsWith(`${P}/agora-fake-agent`) || (x.command.includes(` ${P}/${TICKER.file} `) && !x.command.includes(`/agora${EXE} `))).map((x) => `${x.pid}:${x.start}`).sort().join(',');
   // One MCP client on an agent's socket, by the program that agent was started with, as a running agent keeps it over an update.
   const client = (m, a, program = m.program) => {
-    const c = spawn(...OS.fence(P, program, ['mesh', 'stdio', '--socket', `${m.home}/r/${a}.sock`]), { env: { ...m.env, AGORA_HOME: `${W}/none` }, stdio: ['pipe', 'pipe', 'ignore'] });
+    const c = spawn(...OS.fence(P, program, ['mesh', 'stdio', '--socket', `${m.home}/r/${a}.sock`]), { env: { ...m.env, AGORA_HOME: `${W}/none` }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '', n = 1; c.stdout.on('data', (d) => { out += d; });
     const send = (x) => c.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...x })}\n`);
     send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'rehearsal', version: '1' } } }); send({ method: 'notifications/initialized' });
@@ -274,6 +302,8 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     };
     return { end: () => c.kill(), call };
   };
+  // A service's log by its machine and role; on Windows Agora keeps it itself.
+  const logOf = (f) => { const [id, role] = f.split('-'), file = WIN ? `${W}/${id}/logs/${role}.log` : `${W}/${f}.log`; if (!read(file)) throw new Error(`no log ${file}`); return read(file); };
   const listening = () => new Promise((ok) => { const s = net.connect(PORT, '127.0.0.1'); s.once('connect', () => { s.destroy(); ok(true); }); s.once('error', () => ok(false)); });
   const gaps = []; let watching = true;
   (async () => { let since = 0; while (watching) { const up = await listening(); if (!up && !since) since = Date.now(); if (up && since) { gaps.push(Date.now() - since); since = 0; } await sleep(20); } })();
@@ -354,11 +384,11 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     };
     const update = async (m) => {
       // `agora update` takes a newer version only: a candidate that still carries the old number is put in place by hand.
-      if (OLD !== NEW) { const u = await m.typed('update'); check(`${m.id}: agora update takes ${NEW}`, u.code === 0 && sha256(`${m.home}/prog/agora`) === sha256(`${P}/new`), u.out); }
-      else { console.log(`NOTE  ${m.id}: both versions say ${NEW}, so the program was put in place without \`agora update\``); put(`${m.home}/prog/agora`); }
-      if (m.service !== `${m.home}/prog/agora`) { console.log(`NOTE  ${m.id}: its service runs a copy of the program, replaced here without root and without the protected updater`); put(m.service); }
+      if (OLD !== NEW) { const u = await m.typed('update'); check(`${m.id}: agora update takes ${NEW}`, u.code === 0 && sha256(`${m.home}/prog/agora${EXE}`) === sha256(`${P}/new${EXE}`), u.out); }
+      else { console.log(`NOTE  ${m.id}: both versions say ${NEW}, so the program was put in place without \`agora update\``); put(`${m.home}/prog/agora${EXE}`); }
+      if (m.service !== `${m.home}/prog/agora${EXE}`) { console.log(`NOTE  ${m.id}: its service runs a copy of the program, replaced here without root and without the protected updater`); put(m.service); }
     };
-    const put = (to) => { fs.copyFileSync(`${P}/new`, `${to}.next`); fs.chmodSync(`${to}.next`, 0o755); fs.renameSync(`${to}.next`, to); };
+    const put = (to) => { fs.copyFileSync(`${P}/new${EXE}`, `${to}.next`); fs.chmodSync(`${to}.next`, 0o755); if (WIN) fs.renameSync(to, `${to}.was`); /* a running program can be moved, not replaced */ fs.renameSync(`${to}.next`, to); };
     let was = '';
     const node = async (m, name, version = NEW) => {
       const at = Date.now(); await m.restart('node'); await until(async () => (await m.agora('agent', 'list')).out.includes('running'), 60, 50);
@@ -395,7 +425,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       for (const m of [desk, lin]) { const u = await m.typed('update', '--check'); const v = m === desk ? OLD : other.version; check(`${name}: ${m.id}'s update check knows ${v} and ${NEW}`, u.code === 0 && u.out.includes(NEW) && (v === NEW || u.out.includes(v)), u.out); }
       await page.evaluate(() => { location.hash = '#/machines'; }); await sleep(2500); await page.screenshot({ path: `${W}/machines.png` });
       const machines = await page.locator('main').innerText(); console.log(`NOTE  Machines: ${machines.replace(/\s+/g, ' ').slice(0, 700)}`);
-      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`${W}/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
+      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
 
     const updated = async () => {
@@ -427,13 +457,13 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       // An agent started with the new version waits over the next restart of its node without an error (docs/specs/mesh-tools.md).
       a.fresh = await desk.start('peer'); await sleep(1500);
       const from = client(desk, a.p1); await from.call('send_message', { to: a.fresh, body: 'first' }); from.end(); // a wait goes on only from a message it names
-      const third = await hold(desk, 'fresh', `${P}/new`);
+      const third = await hold(desk, 'fresh', `${P}/new${EXE}`);
       await node(desk, 'the next restart'); await wake(third, a.fresh, 'the next restart', true);
       // The update after this one is done by the new version's own `agora update`: here it takes its own version again, asked for by name.
       if (OLD !== NEW) {
-        const prog = `${lin.home}/prog/agora`, wing = `${lin.home}/prog/wing`; const u = await lin.inTerminal(`agora update --version ${NEW}`);
-        check(`the new version's own agora update takes ${NEW}`, u.code === 0 && sha256(prog) === sha256(`${P}/new`), u.out);
-        if (newer(NEW, '0.3.98')) { const w = await lin.inTerminal('wing --version'); check('it makes the second name, `wing`, and that runs', w.code === 0 && w.out.includes(NEW) && fs.realpathSync(wing) === fs.realpathSync(prog), w.out); }
+        const prog = `${lin.home}/prog/agora${EXE}`, wing = `${lin.home}/prog/wing`; const u = await lin.inTerminal(`agora update --version ${NEW}`);
+        check(`the new version's own agora update takes ${NEW}`, u.code === 0 && sha256(prog) === sha256(`${P}/new${EXE}`), u.out);
+        if (WIN) console.log('NOTE  the second name, `wing`, is made in a terminal only: not looked at here'); else if (newer(NEW, '0.3.98')) { const w = await lin.inTerminal('wing --version'); check('it makes the second name, `wing`, and that runs', w.code === 0 && w.out.includes(NEW) && fs.realpathSync(wing) === fs.realpathSync(prog), w.out); }
         const again = await lin.inTerminal('agora update'); check('agora update on the newest version says so', again.code === 0 && again.out.includes(NEW), again.out);
         // An agent that is stopped while it does not answer takes some seconds to end, and the node goes meanwhile (t-14149): it stays stopped.
         const slow = await lin.start('chat'); await sleep(1500); await lin.agora('agent', 'prompt', slow, 'hold:BUSY'); await sleep(1500);
@@ -442,7 +472,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
         await look('after its own update');
       }
       await more(unread, kept, book);
-      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`${W}/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
+      for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
     // Every row of every table of the hub's and both nodes' databases, as text. A table of over 100,000 rows is not held: it is its number
     // of rows, its last row's number and one hash over its rows in their order, up to the last row that `kept` names.
@@ -489,11 +519,11 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
         same('the settings are as before', Object.keys(kept).filter((k) => /:(user_)?settings$/.test(k)), 1);
       };
       const post = async (name, version) => {
-        for (const [k, m] of [['q', desk], ['lq', lin]]) { const c = client(m, a[k], `${m.home}/prog/agora`); const i = await c.call('inbox', {}); const role = i.indexOf('"team"'), at = i.indexOf(`unread-${k}.`);
+        for (const [k, m] of [['q', desk], ['lq', lin]]) { const c = client(m, a[k], `${m.home}/prog/agora${EXE}`); const i = await c.call('inbox', {}); const role = i.indexOf('"team"'), at = i.indexOf(`unread-${k}.`);
           if (hides(version)) console.log(`KNOWN ${name}: ${version} loses an unread message behind a role notice at its start; ${m.id}'s ${k}: ${at < 0 ? 'lost, as known' : 'there'}`);
           else check(`${name}: the message left unread for ${m.id}'s ${k} is in its inbox, behind the role notice`, role >= 0 && role < at, i);
           c.end(); }
-        const c = client(desk, a.p1, `${desk.home}/prog/agora`); const l = await c.call('task_list', {}); check(`${name}: the card is on the board`, l.includes('rehearsal-card'), l); const w = await c.call('workspace_status', {}); check(`${name}: the lease is held`, w.includes('src/held.txt'), w); c.end(); };
+        const c = client(desk, a.p1, `${desk.home}/prog/agora${EXE}`); const l = await c.call('task_list', {}); check(`${name}: the card is on the board`, l.includes('rehearsal-card'), l); const w = await c.call('workspace_status', {}); check(`${name}: the lease is held`, w.includes('src/held.txt'), w); c.end(); };
       await post('after the update', NEW); await compare('after the update'); grown('after the update', NEW);
       // As a person without a login service does it: `agora down`, then `agora`.
       console.log('\n######## desk: agora down, then agora'); const procs = agents();
@@ -502,10 +532,10 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       await byHand(desk, 'by hand', NEW); check('by hand: the same agent processes', agents() === procs, `${procs} / ${agents()}`); await messages('by hand'); await look('by hand');
       if (!back || OLD === NEW) return console.log('NOTE  the way back is left out: the old version has no release of its own to ask for');
       console.log(`\n######## back to ${OLD}`);
-      for (const m of [lin, desk]) { const u = await m.typed('update', '--version', OLD); check(`back: ${m.id}: agora update --version ${OLD} is taken`, u.code === 0 && sha256(`${m.home}/prog/agora`) === sha256(OLD_PROGRAM), u.out); await byHand(m, `back`, OLD); }
+      for (const m of [lin, desk]) { const u = await m.typed('update', '--version', OLD); check(`back: ${m.id}: agora update --version ${OLD} is taken`, u.code === 0 && sha256(`${m.home}/prog/agora${EXE}`) === sha256(OLD_PROGRAM), u.out); await byHand(m, `back`, OLD); }
       check('back: the same agent processes', agents() === procs, `${procs} / ${agents()}`);
       await messages('back'); await look('back'); await post('back', OLD); await compare('back'); grown('back', OLD);
-      { const n = await desk.start('peer'); check('back: the old version starts a new agent', !!n); await sleep(1500); const c = client(desk, a.p1, `${desk.home}/prog/agora`), d = client(desk, n, `${desk.home}/prog/agora`); await c.call('send_message', { to: n, body: 'mail-old.' }); check('back: and it gets a message', !!await until(async () => (await d.call('inbox', {})).includes('mail-old.'), 15, 400)); c.end(); d.end(); }
+      { const n = await desk.start('peer'); check('back: the old version starts a new agent', !!n); await sleep(1500); const c = client(desk, a.p1, `${desk.home}/prog/agora${EXE}`), d = client(desk, n, `${desk.home}/prog/agora${EXE}`); await c.call('send_message', { to: n, body: 'mail-old.' }); check('back: and it gets a message', !!await until(async () => (await d.call('inbox', {})).includes('mail-old.'), 15, 400)); c.end(); d.end(); }
       await desk.typed('status'); await desk.typed('doctor'); await lin.typed('status');
       console.log(`NOTE  the agents after going back:\n${(await desk.agora('agent', 'list')).out}\n${(await lin.agora('agent', 'list')).out}`);
     };

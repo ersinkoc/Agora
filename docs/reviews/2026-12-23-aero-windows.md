@@ -112,6 +112,23 @@ The same way, the build with t-14068, terminals of the "other" kind, no hub. The
 - So an agent in a worktree or project of its own each is the case that goes over the budget on Windows, with or without plain terminals.
 - WHITE's agents (t-13076) shared one folder, so this fixed part is in its figures once and does not explain why they grow from 1 to 14 agents.
 
+### After t-14105
+
+A folder whose agents all rest is read every 15 s instead of 5. The same way, eight quiet agents of the "other" kind, no hub, a build without and one
+with the change side by side, two passes of 60 s:
+
+| Folders | CPU %, before → after (both passes) | All, before → after | `agora-git`, before → after |
+| --- | --- | ---: | ---: |
+| **8 agents in 8 folders** | 1.85, 1.92 → 1.67, 1.12 | 71.1 → 41.2 | 47.3 → 19.1 |
+| 8 agents in one folder | 1.30, 1.01 → 0.86, 0.99 | 34.6 → 27.4 | 11.1 → 4.0 |
+
+- The `agora-git` column is the change. The CPU column is rough: its two passes differ by a third. **Eight folders are still over the 1 % budget** here.
+- A file written by another program beside a resting agent (40 edits at random times): seen after 4.2 s before and 11.4 s after (median), 6.2 s
+  and 16.9 s at the longest.
+- macOS, measured by agent-36 with eight folders of 200 files: `git` starts 192 → 64 a minute, `git` and the node together about 2.9 % → 1.4 % of
+  one core.
+- Not measured: a real agent, and a window that is open.
+
 ## Key → echo: the console, not Agora
 
 The console alone (ConPTY and `cmd`, `conpty_echo_latency`, no Agora in between), with a fixed pause between an echo and the next key:
