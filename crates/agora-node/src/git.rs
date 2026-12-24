@@ -3904,6 +3904,9 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                         "user.email=t@example.com",
                         "-c",
                         "commit.gpgsign=false",
+                        // A commit would start Git's upkeep in the background, which writes to `.git` while a test compares it.
+                        "-c",
+                        "maintenance.auto=false",
                     ],
                     args,
                 ]
