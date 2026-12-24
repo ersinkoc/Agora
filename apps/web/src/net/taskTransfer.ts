@@ -82,14 +82,18 @@ export function transferRequest(projectId: string, taskId: string, writer: strin
 /** What a refused hand-on says, as a locale key and its arguments. */
 export function handOnError(error: unknown): { key: string; args?: Record<string, string> } {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
-  // The hub names the target machine's missing capability; an older hub, or a board that takes no hand-on, names the transfer's own.
-  // `task.transfer.target.v1` is the target machine's (step 2e): a machine of 0.3.57 lacks it.
-  const capability = params?.capability;
-  if (code === 'protocol.capability_missing' && capability
-    && (capability === TASK_TRANSFER_TARGET_CAPABILITY || !capability.startsWith('task.transfer'))) {
-    return { key: 'handon-machine-old' };
+  if (code === 'protocol.capability_missing') {
+    const capability = params?.capability;
+    // The agent's terminal program takes no paste: its machine is as new as it can be, so it says what Give says.
+    if (capability === 'terminal.bracketed_paste') return { key: 'give-refused-paste' };
+    // The hub names the first of these the target's machine lacks (a machine of 0.3.57 lacks `task.transfer.target.v1`, step 2e): only then
+    // does an update help.
+    if ((TRANSFER_TARGET_CAPABILITIES as readonly string[]).includes(capability ?? '')) return { key: 'handon-machine-old' };
+    // An older hub, or a board that takes no hand-on, names the transfer's own, or nothing.
+    if (!capability || capability.startsWith('task.transfer')) return { key: 'handon-not-yet' };
+    // Any other: this window cannot say why, so it promises nothing an update would do.
+    return { key: 'handon-machine-cannot' };
   }
-  if (code === 'protocol.capability_missing') return { key: 'handon-not-yet' };
   // t-13602: the task keeps each hand-on's receipt, durable before its answer, and the confirmation keeps the hand-on's id, so the same
   // request sent again moves the task at most once: each says so, in words true for what happened.
   if (code === 'node.timeout') return { key: 'handon-machine-silent', args: { machine: params?.node_id || 'none' } };

@@ -89,8 +89,15 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('task.dispatch_limited')).toEqual({ key: 'give-refused-limited', args: { limit: '8' } });
     // An older hub names the transfer's own capability; the hub of S8b names what the target's machine lacks.
     expect(e('protocol.capability_missing', { capability: 'task.transfer.v1' }).key).toBe('handon-not-yet');
-    expect(e('protocol.capability_missing', { capability: 'task.dispatch_ref.v1' }).key).toBe('handon-machine-old');
-    expect(e('protocol.capability_missing', { capability: 'task.transfer.target.v1' }).key).toBe('handon-machine-old');
+    expect(e('protocol.capability_missing').key).toBe('handon-not-yet');
+    for (const capability of ['task.transfer.target.v1', 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1']) {
+      expect(e('protocol.capability_missing', { capability }).key).toBe('handon-machine-old');
+    }
+    // An agent whose terminal program takes no paste is no old machine (seen with hub and machines on one version, 2026-12-24): what Give
+    // says of it. A capability this window does not know promises nothing an update would do.
+    expect(e('protocol.capability_missing', { capability: 'terminal.bracketed_paste' })).toEqual({ key: 'give-refused-paste' });
+    expect(e('protocol.capability_missing', { capability: 'something.new.v9' })).toEqual({ key: 'handon-machine-cannot' });
+    expect(t('handon-machine-cannot')).toBe('That machine could not take the task. Nothing was changed.');
     expect(e('node.timeout', { node_id: 'desk' })).toEqual({ key: 'handon-machine-silent', args: { machine: 'desk' } });
     // t-13602: not connected is not "did not answer in time"; a lost link says to hand on again, as the same request.
     expect(e('node.offline', { node_id: 'desk' })).toEqual({ key: 'handon-machine-offline', args: { machine: 'desk' } });

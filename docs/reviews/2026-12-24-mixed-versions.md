@@ -58,5 +58,23 @@ No log had a panic. The first column is how a machine left on 0.3.96 stands besi
 **Found, not a matter of versions:** closing a chat that does not answer takes up to 6 seconds. When its node restarts within that time, the
 close is lost. With a new node the agent went on working; with 0.3.96 it ended and was brought back (`resume = "auto"`).
 
-Not run: a full inbox, an update that the window sends to an older machine (the hub kept no release here), a page left open while its hub is
-updated (the ordinary rehearsal has that), macOS and Windows, real agents.
+Not run here: a full inbox, an update that the window sends to an older machine and a page left open while its hub is updated (both below, on
+macOS), Windows, real agents.
+
+## Machines that stay on different versions
+
+The same day on macOS: hub 0.3.100 (a train of the changes after 0.3.99) with nodes 0.3.96, 0.3.98 and 0.3.99; hubs 0.3.98 and 0.3.99 with
+a node 0.3.100; and a 0.3.98 window left open, not reloaded, while its hub was updated. Fake agents, a headless Chromium window; every step
+also ran on a machine of the hub's own version.
+
+Work went on in every pair: starting, prompting, the three answers to a permission, closing, a terminal, changed files and their diff,
+giving a card, handing one on at its checkpoint, messages, leases and the board between agents, and a helper on the other machine. The window
+updated the three older nodes one after the other in 3 seconds, and their agents kept running. The window left open says that Agora was
+updated and to reload; the Map, not loaded before, says so in its own place.
+
+One thing goes wrong without a clear word. When the target machine's Git does not answer in time during **Hand on**, a node 0.3.100 answers
+`task.checkpoint_unchecked`, which a window of 0.3.98 or 0.3.99 does not know: it says "The board could not complete this request." Nothing
+has moved. A hub of 0.3.98 with an old node says a sentence with a hole there instead ("does not have yet"). It is rare, and the new page
+says it right, so it stays: update the hub and reload.
+
+Not run: a full inbox, a terminal agent's permission hook, a hand-on by a leader, real agents, WebKit.
