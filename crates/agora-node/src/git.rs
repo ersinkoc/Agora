@@ -6519,7 +6519,13 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let mut stuck = false;
         for _ in 0..12 {
             std::thread::sleep(std::time::Duration::from_millis(250));
-            let now = done.load(Ordering::Relaxed);
+            // A wait on a FIFO never ends; a loaded machine can let the checker stand still for longer than one look.
+            let patience = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut now = done.load(Ordering::Relaxed);
+            while now == last && std::time::Instant::now() < patience {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                now = done.load(Ordering::Relaxed);
+            }
             if now == last {
                 stuck = true;
                 break;
