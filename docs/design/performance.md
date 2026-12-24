@@ -1762,6 +1762,22 @@ everything gzip, assets kept for a year). Its hub's certificate is self-signed, 
 certificate error, so a second load cannot be measured there either. A timing script that needs the product's numbers starts the
 hub without `--web`, on a binary whose window is embedded, and a second load needs a certificate the browser trusts.
 
+### An hour in one window: nothing gathers (2026-12-24, macOS)
+
+One window, four agents that stay (three chats, one shell), scratch hub and node, headless Chrome and WebKit. Each round visits two
+chats, the shell, the 3D Office and the Map, and ends in the first chat: 240 rounds with nothing new arriving, then 240 with a prompt and
+300 lines of terminal output each. Counted every 20 rounds after a forced collection. This adds the Map and a fixed set of agents to the
+[four sessions of 22 December](../reviews/2026-12-22-window-long-session.md).
+
+- Quiet, round 20 to 240, both engines: elements, `window` and `document` listeners, timers and observers stay the same. Each round makes
+  one WebGL context and none stays live. Chrome's DOM nodes and listeners stay at 880 and 343. Its heap goes from 23.1 to 26.2 MB, which
+  is 6 kB a round after round 80.
+- Work: elements grow with the chat, by about 12 a round, and stop at 2 818 from round 180 on, where the chat shows no more. Chrome's heap goes from
+  26.3 to 27.7 MB and is flat from round 80 on (27.2 to 28.4 MB).
+- What grows in the quiet rounds is the code Chrome compiles. Between two heap snapshots 120 visits apart the heap grew by 1.3 MB, and
+  machine code and bytecode alone by 1.6 MB; the window's own objects grew by about 10 kB.
+- Not measured: WebKit's heap; a window that stays open for days; more than four agents.
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
