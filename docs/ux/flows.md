@@ -73,6 +73,11 @@ Browsing unedited built-in templates from another built-in template closes witho
 **Keep editing** has focus. Escape in that question returns to the editor with the text intact.
 Starting the flow closes the editor on success.
 
+The editor reads the text with `flowRead.ts`. The writer and the node read the signed bytes again with `agora_core::flow::parse`.
+Both refuse invalid inputs such as a format of `1e400`, an impossible date or a leap second. The TOML readers can give
+different reasons. Matching the messages would add about 110 lines to the window without changing which flows it accepts.
+For shared boards the window applies enable events in hub log order. It relies on that order when two flows are enabled.
+
 On a board with project specialists, the owner can pick a running agent by its specialty badge and inspect the brief under
 the selected agent. Where the writer offers specialist flows (ADR-0185), the badge selects the exact role and the agent's
 current run. The confirmation shows the role and its instructions. A changed assignment or restarted agent calls for a new

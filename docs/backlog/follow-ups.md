@@ -30,12 +30,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
   separate processes. Never discard a lock on age alone.
 
-- **Defer early module hints for a returning phone** (2026-12-24). On a signed-in 390 × 844 phone in Chromium at 4× CPU
-  slowdown, 300 ms latency and 1.6 Mbit/s, the first agent row accepted a tap at a median 7,316 ms cold and 911 ms warm
-  (seven runs, embedded build). Hinting 30 modules after the theme script in the test browser brought cold starts to 6,866 ms
-  (five runs), but the entry itself finished at 4,407 ms instead of 2,063 ms. Revisit if cold starts are frequent. Keep the
-  sign-in screen fast, including in safe mode and when storage is unavailable.
-
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
@@ -118,8 +112,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
-- **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
-  not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
 - **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
   agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
   refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by
@@ -194,8 +186,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A "Continue one" of a conversation Claude Code moved in place, picked by its launch id, shows only the turns before the move**
   (t-12337, t-12392). The agent's own resume follows the move and its Chat view and last reply read the moved file, but the session
   list offers the launch id's file, which ends at the move; another agent that continues it gets the conversation up to there.
-- **The agent card's back side lacks three actions the design listed** (t-11470, deferred by the maintainer, "not now"): Move to
-  another project, the agent's own preview, and setting its colour. The back side has the rest; these wait for his go.
 - **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,
   agent-249's read). The six blocked rules give way to "· esc to interrupt" or a whole prompt box (a rule, the `❯` row, a rule) in
   the bottom 12 non-empty rows, and a real question draws neither, but a dialog short enough to leave quoted text of either above it
@@ -287,18 +277,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`widthCache.test.ts` pins them), and a document's terminals of one font share the widths. Any other character is measured alone the
   first time it is drawn, which forces the page's style (5 to 10 ms while other panes redraw). Propose a batch measure or a shared cache to
   xterm.js (its own FIXME in `WidthCache.ts`), and drop ours when a release has it.
-- **Web bundle: two more cuts, both decided against for now** (t-7222, **decision**). (a) Take the Gallery and Catalog pages (`#/gallery`,
-  `#/catalog`) out of release builds, 14.3 kB: the Docker visual regression builds from them, so it needs a second build mode. (b) Replace
-  `Event.encode` in `net/view.ts` `holdEarly` with the frame's real length, about 9 kB: it changes that bound. Not worth it, measured on
-  157c11783: `create` (287 B), `oak.webp` again (13 kB, visible grain), unused CSS (about 3 kB), unused locale keys (about 3.5 kB a language);
-  lazy loading frees nothing, since `check-web-size` counts every file. The limit can be raised when a feature needs it.
-- **Web bundle: the sign-in entry is over its budget, counted with what it imports** (2026-12-23, **waits for the maintainer**).
-  `scripts/check-web-size.mjs` measures the entry as its one file: 199,774 of 207,000 gzip on dfa45df57. The bundler splits seven chunks
-  out of it that the sign-in screen loads too (React's runtime, the English words, the icons and four more), 217,068 bytes in all, and
-  the check counts them with the window (763,803 of 776,000, of which 746,509 are the window's own). The sum, 963,577, is within the
-  session's 987,000. A check that counts the entry with its chunks, with the sign-in and window budgets moved to 220,000 and 767,000
-  (sum unchanged), waits for the maintainer's word; until then a change of the chunk graph moves bytes between the two budgets
-  unseen (moving the gallery out of the window was measured that day: +2.3 kB in all, read as the window 113 % full; dropped).
+- **Count the sign-in screen's imports with its entry?** (2026-12-24, **waits for the maintainer**). On tree
+  `0279fdd0f4d6`, `scripts/check-web-size.mjs` counts 203,334 gzip bytes for the entry and 766,353 for the window.
+  Run its `imported` walk from the entry too. All seven imports (17,102 bytes) already count toward the window.
+  Counting them once on the sign-in side gives 220,436 and 749,251 bytes. The proposed 220,000 and 767,000 split
+  would miss by 436 bytes at sign-in. The session still fits at 969,687 of 987,000 bytes. Keep the current check
+  until the maintainer decides how to count shared files and divide the same total.
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
   `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and
@@ -509,8 +493,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   manifest without that line in the node's manifests folder, one message to a real agent of each arrives whole; then the line goes. A
   Claude Code text over 800 code units goes in one write in any case: a capture of its box after one character and then a long text
   would show whether the placeholder rule can take it.
-- **A role preset does not check the shared guide's version** (ADR-0155 point 11, `teamStart.ts`, `guide.ts`). The Team tab says when the
-  shared `agora-mesh` guide is another release's; starting from a preset does not. Build it with owner-made presets, which the ADR defers.
 - **The desktop window's first frames aren't measured on Linux and Windows** (t-12496, 2026-12-21). On macOS the window was white for
   about 35 ms at each start on a dark system (9 of 9 starts), after about 50 ms of the system's grey; it now has its first screen's
   colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
@@ -583,9 +565,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   after ten minutes. How often: in blackview's `mesh-notices.log` (12-04 to 12-24) at most 76 of 1,670 agents told still had the item
   unread at their next line more than ten minutes later (busy ones among them). A second line after a longer time would end it; it
   changes ADR-0147's one notice for each newest item, so an amendment first.
-- **The window words some invalid flows differently from the node** (2026-12-24, three changes left out on purpose). For a number like
-  `1e400`, a date that does not exist or a leap second both refuse the flow, only the reason differs; matching it took about 110 lines
-  in a window near its size limit. Also left out: a rule for an enable that arrives late, which the hub's ordered log never sends.
 
 ## Windows (**win**)
 
@@ -725,16 +704,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
   that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38
   whole runs on two Linux machines. If it recurs, the line before the error says whether the page answered and drew (`docs/design/testing.md`).
-- A person who clicked through a certificate warning may have to reload the window after Chromium's network process died: with such an
-  exception its WebSocket did not come back in Chrome 159 on macOS (t-12839, `docs/design/testing.md`). Rare; nothing is built for it.
-- `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier
-  form of the script (the layout seeded, a reload, `[data-layout-root]`, then the card), in 1 of 12 runs. Its output kept only
-  `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,
-  and the card comes from the first round after the agent is registered. The form that goes through More ⋯ passed 23 of 23 at a 45 s
-  wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
-  as no-one's for its whole life (`ListenerScan::forget_unowned`). The current script passed all 18 checks in one Linux
-  Chromium run on two CPUs with node logging (t-13417, 74 s). If it fails again, keep the node log (`AGORA_E2E_LOGS`)
-  before widening the wait.
 - The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
   The caller was not recorded. On blackview (t-13417), four concurrent copies of the whole file on three CPUs
   passed 56/56 each (224 checks, one test thread per copy). That gives only four trials per caller.
@@ -742,8 +711,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- `scripts/e2e-team-chat-reload.mjs` failed once (2026-12-07, "no relay socket for agent-1" after 15 s, beside other cargo runs) and
-  passed in every run looked at since. If it shows again, print the fake agent's stderr and the node log before widening the wait.
 - WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
   Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
   Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean

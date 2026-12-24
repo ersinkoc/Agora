@@ -51,7 +51,14 @@ After such a death an open window does not reconnect in every setup (t-12839; ma
 certificate exception these scripts use, each new WebSocket ended in "opening handshake was canceled" for the 25 s watched, while `fetch`
 worked; loading any page heals it. Over plain `http://localhost` the same signed-in window was back by itself within 0.5 s, 6 of 6, so
 the exception belongs to it. On Linux with Chromium 156 it came back with the exception too. Not tried: a certificate the browser
-trusts, a hidden window, a headed one.
+trusts, a hidden window, a headed one. If the socket stays down after a certificate exception, reload the window.
+
+Two older timeouts (t-15178, tree `0279fdd0f4d6`) did not recur in three Linux Chromium runs each.
+
+- `e2e-preview-notice` now opens Preview through More. The one timeout was in the old test that seeded a layout and
+  reloaded it. Keep the node log with `AGORA_E2E_LOGS` if a suggestion goes missing. The first wait is 45 seconds.
+- `e2e-team-chat-reload` found both agents and showed the message once after each of two reloads in every run.
+  If the relay socket is missing again, capture the fake agent's stderr and node log before changing the 15-second wait.
 
 A tab reloaded many times (t-13114): the documents of the loads before stay until Chromium's first big clean-up. `e2e-card-fit` reloaded one
 tab 39 times and kept 113 documents and 360 MB, and that clean-up came during the last design: it cut the load under way, which then never

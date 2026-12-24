@@ -299,6 +299,10 @@ running with a known run on a connected machine, and then **Give it the role** (
 change as **Give a role**, tied to its current run. **×** forgets the start. A pending start disappears after ten minutes, when its
 agent closes, or as soon as the agent has a role.
 
+Check the guide in **Team** before starting from a role preset. The bundled preset in `teamStart.ts` names the role in
+the first message without checking the shared guide's version. Pinning that version goes with owner-made role presets,
+deferred in ADR-0155.
+
 **Agora guide** (ADR-0155 point 11), for the owner with a device key: whether this project's agents get the guide
 (`docs/skills/agora-mesh/SKILL.md`, shared with agents as `agora-mesh`) at their next start. When it is not shared, shared for another
 project only, or shared with another release's text, **Share the Agora guide** (**Update the Agora guide**) shares this release's text

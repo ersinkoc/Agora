@@ -33,7 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 42 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A, B and C) |
-| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office's chunk ≤ 221 kB gzip, the whole app ≤ 1.76 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
+| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office's chunk ≤ 221 kB gzip, the whole app ≤ 1.86 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -1928,6 +1928,20 @@ same commit.
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
 | The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,860,000 (1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+
+**Where to look first (2026-12-24, t-15178).** On tree `0279fdd0f4d6` the window's 37 chunks take 766,353 of
+776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
+Loading a feature on demand can save startup work. Its files still count toward the embedded limit.
+
+Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
+the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
+keeps. Using the incoming frame length instead would measure different bytes.
+
+**First tap after returning on a phone (2026-12-24).** On a signed-in 390 × 844 Chromium page with 4× CPU slowdown,
+300 ms latency and 1.6 Mbit/s, the first agent row took a median 7,316 ms to accept a tap cold and 911 ms warm
+(seven runs of the embedded build). Hinting 30 modules after the theme script in the test browser brought the cold
+median to 6,866 ms (five runs) but delayed the entry from 2,063 to 4,407 ms. Leave those hints out unless frequent
+cold starts justify another trial. Check sign-in in safe mode and with storage unavailable too.
 
 **After the frame and Nightfall cleanup (t-12428).** The build on d206f6d7a measured 1,788,361 embedded bytes. Removing five
 unused groups of CSS brought it to 1,788,018 bytes. Adding 5 % to that measurement gives 1,877,419 bytes. The existing limit of

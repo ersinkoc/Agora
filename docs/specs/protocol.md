@@ -2001,11 +2001,14 @@ nothing published changed.
   for a loopback one. The hub relays the answer and never logs or stores it. Until the hub step checks the person who started the
   agent, the hub takes it from the unscoped owner only.
 - **`BrowserSeen`** (`Event` 144, capability `browser.seen.v1`: `agent_id`, `browser_id`, `kind`
-  `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none or not yet seen to listen, `allow_origins`: the value of its `--remote-allow-origins`, empty when the flag is absent, as an older node says; a browser refuses a DevTools WebSocket whose `Origin` is not on it, so a window offers View only for `*`; an exact origin waits until the `Origin` a forward sends is measured) and **`BrowserGone`** (`Event` 145: `agent_id`,
+  `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none or not yet seen to listen, `allow_origins`: the value of its `--remote-allow-origins`, empty when the flag is absent, as an older node says; a browser refuses a DevTools WebSocket whose `Origin` is not on it, so a window offers View only for a Chromium browser with a DevTools port and `*` as a whole item in the list) and **`BrowserGone`** (`Event` 145: `agent_id`,
   `browser_id`): a browser's root process appeared in an agent's tree, and ended. The node tells it from the program's name and
   arguments only, never its environment. These events reach the same people as an offer. The hub keeps no view of them, so the node says
   each browser still running again with the same `browser_id` every 5 minutes (a stored event each time: 288 a day for one browser, at
   most 4 per agent); a receiver replaces what it holds by `browser_id`.
+  **View** opens the page served by the browser's own listener. The forward carries the preview's origin, including a port
+  assigned when Preview opens, or the desktop app's local mirror origin. A browser launched earlier cannot predict that port.
+  The window never suggests widening the list. A wildcard lets any page the person visits drive that browser.
 - **`BrowserClose`** (`CommandRequest` 235: `agent_id`, `browser_id`; only to a node that agreed `browser.seen.v1`), answered by an
   empty `CommandOk`. The node ends that browser's process tree after checking it is still in that agent's tree with the same start
   time. It never stops the agent. The person's action: the hub never sends one on its own, and until the hub step it takes the
