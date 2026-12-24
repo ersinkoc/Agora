@@ -24,7 +24,7 @@ import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey
 import { isTimeOfDayMode, resolveTimeOfDay, TIME_OF_DAY_STORAGE_KEY, type TimeOfDayMode } from './timeOfDay';
 import { planTour, type TourStop } from './tour';
 import { trafficKeys, unseenCount } from './trafficModel';
-import { CHANGE_FEED_LIMIT, CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { CHANGE_FEED_LIMIT, CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, withRequestHistory, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
@@ -280,7 +280,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   // Approvals in `changes` are kept as history after they are answered; only the requests pending now suppress a duplicate state row.
   const pendingAgents = useMemo(() => new Set(approvals.map((approval) => approval.agentId)), [approvals]);
   const previousSnapshot = useRef<OfficeSnapshot | undefined>(undefined);
-  const [changes, setChanges] = useState<OfficeChange[]>(() => seedChanges(snapshot, Date.now()));
+  const [feed, setChanges] = useState<OfficeChange[]>(() => seedChanges(snapshot, Date.now()));
+  const changes = useMemo(() => withRequestHistory(feed, approvals), [feed, approvals]);
   useEffect(() => {
     if (!previousSnapshot.current) { previousSnapshot.current = snapshot; return; }
     const fresh = diffChanges(previousSnapshot.current, snapshot, Date.now());

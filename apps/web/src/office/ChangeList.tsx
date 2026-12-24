@@ -36,6 +36,7 @@ export function ChangeList({ changes, names, locations, now, onVisit, doing, lim
         const when = change.undated ? undefined : changeAgo(change.atMs, now);
         const state = change.state ?? 'unknown';
         const icon = change.kind === 'task' ? <Icon name="board" /> : change.kind === 'message' ? <Icon name="chat" />
+          : change.earlier ? <Icon name="history" />
           // t-4478: a state's mark in that state's colour (Working blue, ADR-0102), as on every other surface.
           : <span className={`state state--${change.kind === 'approval' ? 'needs-you' : state}`} data-change-mark=""><Mark state={change.kind === 'approval' ? 'needs-you' : state} /></span>;
         const main = change.kind === 'task'
@@ -44,7 +45,7 @@ export function ChangeList({ changes, names, locations, now, onVisit, doing, lim
             ? <MessageRoute from={visible(change.from ?? '')} to={visible(change.to ?? '')} />
             : <span dir="auto">{visible(name || t('state-unknown'))}</span>;
         const what = change.kind === 'task' ? [name, t(`office-task-${change.status ?? 'open'}`)]
-          : change.kind === 'approval' ? [t('state-needs-you')]
+          : change.kind === 'approval' ? [t(change.earlier ? 'office-asked-earlier' : 'state-needs-you')]
             : change.kind === 'state' ? [change.agentId && doing ? visible(doing(change.agentId, state) ?? '') : undefined] : [];
         // t-5498: one line. A state's word is its mark's (said to a screen reader, and shown when the agent's line says nothing); a
         // message's words are in the row's title and read out, not drawn. The time stays whole at the line's end.

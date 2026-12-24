@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
+import { withRequestHistory } from './changes';
 import { ChangeList, MessageRoute, routeNameParts } from './ChangeList';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,4 +60,21 @@ describe('a state row in "Just now"', () => {
     expect([...host.querySelectorAll('[data-change-mark]')].map((x) => x.className)).toEqual(['state state--working', 'state state--idle']);
     act(() => root.unmount());
   });
+});
+
+it('distinguishes an earlier request from another one still pending for the same agent', () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const changes = withRequestHistory([
+    { key: 'approval:m/new', kind: 'approval' as const, agentId: 'm/a', atMs: 200 },
+    { key: 'approval:m/old', kind: 'approval' as const, agentId: 'm/a', atMs: 100 },
+  ], [{ id: 'm/new' }]);
+  try {
+    act(() => root.render(<ChangeList changes={changes} names={new Map([['m/a', 'Amber']])} locations={new Map()} now={300} onVisit={() => {}} />));
+    const rows = [...host.querySelectorAll('.office-row')];
+    expect(rows.map(row => row.getAttribute('title'))).toEqual(['Amber · Needs you · just now', 'Amber · Asked earlier · just now']);
+    expect(rows[0]?.querySelector('.state--needs-you')).not.toBeNull();
+    expect(rows[1]?.querySelector('.state--needs-you')).toBeNull();
+  } finally { act(() => root.unmount()); }
 });

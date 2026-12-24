@@ -4358,6 +4358,7 @@ office-needs-open-sidebar = Sizi bekleyenleri kenar çubuğunda aç
 office-answer-for = { $name } isteğini yanıtla
 office-board = Proje görevleri
 office-recent = Son mesajlar
+office-asked-earlier = Daha önce sordu
 office-just-now = Az önce
 # t-2949: how long ago a change was, under a minute (never "0 sec").
 office-changed-now = az önce

@@ -874,7 +874,8 @@ listed, after an hour, or when dismissed; the leader gives again. Screens: `docs
   Needs you is one line that names who waits (one agent: its name and what its first request asks, "claude · amber wants to run a
   command"; more: "2 agents wait: …" with the first three names and how many more) and opens the sidebar on Needs you, with no rows, Answer or card (a card open there closes);
   closing the sidebar brings the rows back. That line is no copy of the banner. In the Office a state's mark keeps its state's colour
-  (Working blue in Just now and on the building tags; [dark](screens/office-needs-sidebar-1280-dark.png), [light](screens/office-needs-sidebar-1280-light.png)). Anything no list shows keeps it: another project's request while the Office
+  (Working blue in Just now and on the building tags; [dark](screens/office-needs-sidebar-1280-dark.png), [light](screens/office-needs-sidebar-1280-light.png)). In Just now, a request that left the pending list has a muted history icon and says “Asked earlier”. Only a pending request
+  keeps its Needs you mark, even if the same agent has asked again. Anything no list shows keeps it: another project's request while the Office
   shows one project, or a machine asking to join. It comes back when the list closes. Nothing about a request is stored anywhere; only
   the two choices of This device are.
 - **One floating request at a time.** Away from Home and My machines, requests to join share the same slot as attention and address

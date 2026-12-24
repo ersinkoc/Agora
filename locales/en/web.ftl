@@ -4619,6 +4619,7 @@ office-needs-open-sidebar = Open Needs you in the sidebar
 office-answer-for = Answer { $name }'s request
 office-board = Project board
 office-recent = Recent messages
+office-asked-earlier = Asked earlier
 office-just-now = Just now
 # t-2949: how long ago a change was, under a minute (never "0 sec").
 office-changed-now = just now

@@ -19,6 +19,7 @@ export interface OfficeChange {
   title?: string;
   status?: BoardTaskModel['status'];
   action?: string;
+  earlier?: boolean;
   /** A message: who wrote it, to whom, and its first line (untrusted text, shown through `visible`). */
   from?: string;
   to?: string;
@@ -37,6 +38,14 @@ export interface OfficeSnapshot {
 
 export const CHANGE_WINDOW_MS = 15 * 60_000;
 export const CHANGE_FEED_LIMIT = 12;
+
+const approvalKey = (id: string) => `approval:${id}`;
+
+// Leaving the pending list can also mean expiry. Only the exact request, not another by the same agent, is current.
+export function withRequestHistory(feed: readonly OfficeChange[], approvals: readonly Pick<ApprovalModel, 'id'>[]): OfficeChange[] {
+  const pending = new Set(approvals.map(approval => approvalKey(approval.id)));
+  return feed.map(change => change.kind === 'approval' && !pending.has(change.key) ? { ...change, earlier: true } : change);
+}
 
 const taskKey = (board: BoardModel, task: BoardTaskModel) => `${board.projectId}/${task.id}`;
 
@@ -100,7 +109,7 @@ export function seedChanges(snapshot: OfficeSnapshot, now: number, windowMs = CH
   for (const [id, approval] of snapshot.approvals) {
     const at = askedAt(snapshot, approval);
     const atMs = at !== undefined && at <= now ? at : 0;
-    out.push({ key: `approval:${id}`, kind: 'approval', atMs, ...(atMs ? {} : { undated: true }), agentId: approval.agentId, action: approval.action });
+    out.push({ key: approvalKey(id), kind: 'approval', atMs, ...(atMs ? {} : { undated: true }), agentId: approval.agentId, action: approval.action });
   }
   return newest(out, limit);
 }
@@ -123,7 +132,7 @@ export function diffChanges(previous: OfficeSnapshot, next: OfficeSnapshot, atMs
   }
   for (const [id, approval] of next.approvals) {
     if (!previous.approvals.has(id)) {
-      out.push({ key: `approval:${id}`, kind: 'approval', atMs: Math.min(askedAt(next, approval) ?? atMs, atMs), agentId: approval.agentId,
+      out.push({ key: approvalKey(id), kind: 'approval', atMs: Math.min(askedAt(next, approval) ?? atMs, atMs), agentId: approval.agentId,
         action: approval.action });
     }
   }
