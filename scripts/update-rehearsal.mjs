@@ -188,6 +188,8 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     const m = { id, home, proj, env, service, program, services: {} };
     m.agora = (...a) => run(prog, a, env);
     m.typed = async (...a) => { const r = await m.agora(...a); console.log(`\n[${id}] $ agora ${a.join(' ')}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
+    // As a person types it: with a terminal, which `agora update` asks for before it makes `wing`.
+    m.inTerminal = async (line) => { const r = await run('/usr/bin/script', ['-qec', line, '/dev/null'], env); console.log(`\n[${id}, in a terminal] $ ${line}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
     m.up = (role) => {
       const log = fs.openSync(`/w/${id}-${role}.log`, 'a');
       const c = spawn(service, ['supervise', role], { env, detached: true, stdio: ['ignore', log, log] });
@@ -365,6 +367,18 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       const from = client(desk, a.p1); await from.call('send_message', { to: a.fresh, body: 'first' }); from.end(); // a wait goes on only from a message it names
       const third = await hold(desk, 'fresh', '/p/new');
       await node(desk, 'the next restart'); await wake(third, a.fresh, 'the next restart', true);
+      // The update after this one is done by the new version's own `agora update`: here it takes its own version again, asked for by name.
+      if (OLD !== NEW) {
+        const prog = `${lin.home}/prog/agora`, wing = `${lin.home}/prog/wing`; const u = await lin.inTerminal(`agora update --version ${NEW}`);
+        check(`the new version's own agora update takes ${NEW}`, u.code === 0 && sha256(prog) === sha256('/p/new'), u.out);
+        if (newer(NEW, '0.3.98')) { const w = await lin.inTerminal('wing --version'); check('it makes the second name, `wing`, and that runs', w.code === 0 && w.out.includes(NEW) && fs.realpathSync(wing) === fs.realpathSync(prog), w.out); }
+        const again = await lin.inTerminal('agora update'); check('agora update on the newest version says so', again.code === 0 && again.out.includes(NEW), again.out);
+        // An agent that is stopped while it does not answer takes some seconds to end, and the node goes meanwhile (t-14149): it stays stopped.
+        const slow = await lin.start('chat'); await sleep(1500); await lin.agora('agent', 'prompt', slow, 'hold:BUSY'); await sleep(1500);
+        const stop = lin.agora('agent', 'stop', slow); await sleep(700); await node(lin, 'after its own update'); const said = await stop;
+        const left = (await lin.agora('agent', 'list')).out.split('\n').filter((l) => l.startsWith(`${slow}\t`)).join(); check(`an agent whose stop the restart cut short stays stopped (the stop said: ${said.out.split('\n')[0]})`, !!slow && !/\t(running|interrupted)\b/.test(left), left);
+        await look('after its own update');
+      }
       for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`/w/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
     if (other) await sideBySide(); else await updated();

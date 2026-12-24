@@ -42,7 +42,10 @@ The order is the one for real machines: the hub, then the node beside it, while 
 - `agora status` and `agora doctor` end well.
 
 At the end the turn that ran over the update finishes and a chat answers a new prompt. Then `desk`'s node restarts once more: an agent
-started with the new version holds a mesh wait over it and must get the message itself, not an error (from 0.3.99 on). The times the
+started with the new version holds a mesh wait over it and must get the message itself, not an error (from 0.3.99 on). Last,
+`lin` runs the new version's own `agora update` in a terminal, for its own version by name: the next update depends on it, and from
+0.3.99 on it makes `wing`. Its node then restarts while a stop of an agent that does not answer is under way: the agent must stay
+stopped. The times the
 window, the hub's port and each node were away are printed; they are measurements, not checks. On blackview, 0.3.97 to 0.3.98
 (2026-12-23): the window was without a connection for about half a second with an almost empty hub. With 8,000,000 events (759 MB) the hub
 read its log again and its port was closed for 5.1 s. That is one thread's processor time: in a second run, when the processor was busy,
