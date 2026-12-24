@@ -48,7 +48,7 @@ import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
-import { parentPath, restartDigest, signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
+import { parentPath, restartDigest, signDirectory, signWorkspacesClean, STOP_LEFT_IT, type DirectoryInfo, type DirectoryListing } from './net/directory';
 import { CloneBoard, signFolderCreate, signRepoClone, type FolderActions } from './net/repoClone';
 import { demoFolderActions, withFolderActions } from './demoClone';
 import { canCleanSelected, outcomesOf, selectedFolders, workspacesOf } from './net/workspaces';
@@ -693,7 +693,11 @@ export function App() {
       const authorization = await signDirectory(device, agent.machineId, 'resume', local, '', '', newSession);
       await api.command(agent.machineId, { agentResume: { agentId: local, newSession, authorization } });
       return undefined;
-    } catch (e) { return refusalCode(e, 'AgentResume') ?? 'internal'; }
+    } catch (e) {
+      const code = refusalCode(e, 'AgentResume') ?? 'internal';
+      // Its Stop refused: the process runs under another program name, and ending it is up to the person (directory.ts).
+      return action === 'stop' && code === 'agent.still_running' ? STOP_LEFT_IT : code;
+    }
   }, [api, device]);
   // Ends a running agent (`AgentStop`, as `agora agent stop` does) for exactly the agent it is given; undefined when it was sent, else the error
   // code. The node may ask for a grant first (the dialog then repeats this command once it is allowed); the agent then lands in the closed list.

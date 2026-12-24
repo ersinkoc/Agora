@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { directoryMessage, resumeReasonKey, signDirectory } from './directory';
+import { directoryMessage, resumeReasonKey, signDirectory, STOP_LEFT_IT } from './directory';
 import { thisDevice } from './approval';
 import { applyEvent, emptyView, fromSnapshot, tiles } from './view';
 import { agora } from '../gen/agora.js';
@@ -44,6 +44,8 @@ it('names why a resume did not happen in words of its own', () => {
   expect(resumeReasonKey('agent.folder_changed')).toBe('resume-failed-folder');
   expect(resumeReasonKey('agent.parent_not_running')).toBe('resume-failed-parent');
   expect(resumeReasonKey('agent.still_running')).toBe('resume-failed-still-running');
+  // Its Stop did not end it: "Stop it first" would send the person round in a circle.
+  expect(resumeReasonKey(STOP_LEFT_IT)).toBe('resume-failed-not-ended');
   expect(resumeReasonKey('something.new')).toBe('resume-failed');
 });
 

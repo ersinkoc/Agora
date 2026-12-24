@@ -138,10 +138,12 @@ export function directoryReasonKey(code: string | undefined): string {
     default: return 'start-directory-failed';
   }
 }
-// ADR-0060: why a Resume or Start again did not happen, as one of the web's own texts.
 /** A window-side reason, never sent by a node: a resume refused as offline while this window had lost its own link (t-14000). */
 export const HUB_UNREACHABLE = 'window.hub_unreachable';
+/** A Stop answered `agent.still_running`: the process of an agent from before the restart was not ended (its program has another name now). */
+export const STOP_LEFT_IT = 'agent.still_running.stop';
 
+// ADR-0060: why a Resume or Start again did not happen, as one of the web's own texts.
 export function resumeReasonKey(code: string): string {
   switch (code) {
     case 'agent.folder_changed': return 'resume-failed-folder';
@@ -149,6 +151,7 @@ export function resumeReasonKey(code: string): string {
     case 'agent.session_missing': return 'resume-failed-session';
     case 'agent.not_interrupted': return 'resume-failed-gone';
     case 'agent.still_running': return 'resume-failed-still-running';
+    case STOP_LEFT_IT: return 'resume-failed-not-ended';
     case 'approval.signature_invalid': return 'approval-not-trusted';
     case 'approval.expired': return 'approval-clock-off';
     case 'protocol.capability_missing': return 'resume-failed-unsupported';

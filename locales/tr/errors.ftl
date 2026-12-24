@@ -154,7 +154,10 @@ agent-not_interrupted = { $agent_id } ne durduruldu ne de yarıda kaldı; ya da 
 agent-session_missing = { $agent_id } kendi oturumuna devam edemiyor. Bunun yerine yeniden başlatın.
 agent-folder_changed = { $agent_id } ajanının klasörü artık yok veya başka bir projeye ait. Yeniden başlatmadan önce klasörü kontrol edin ({ $path }).
 # t-935: changed with the English text; needs a native read.
-agent-still_running = { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor. Önce durdurun, sonra devam ettirin.
+agent-still_running = { $reason ->
+        [renamed] { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor: { $pid } numaralı işlem, ama Agora'nın yazdığından başka bir program adıyla. Agora bu yüzden onu sonlandırmıyor. O makinede { $pid } numaralı işlemi siz sonlandırın, sonra ajanı devam ettirin.
+       *[other] { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor. Önce durdurun, sonra devam ettirin.
+    }
 agent-parent_not_running = { $agent_id } ajanını { $parent_agent_id } başlattı. Önce o ajanı devam ettirin.
 approval-expired = { $approval_id } isteğinin süresi doldu. İşleme hâlâ ihtiyacınız varsa yeniden isteyin.
 approval-signature_invalid = { $approval_id } isteğine verilen yanıt doğrulanamadı.

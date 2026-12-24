@@ -1864,6 +1864,7 @@ resume-failed-session = Its conversation cannot be continued. Use Start again.
 resume-failed-gone = That machine no longer offers it.
 resume-failed-unsupported = That machine cannot resume agents yet. Update it.
 resume-failed-still-running = Its process from before the restart is still running. Stop it first.
+resume-failed-not-ended = Agora did not end its process, which runs under another program name now. End it on that machine yourself, then resume.
 resume-failed-offline = That machine is offline. Try again when it is connected.
 resume-failed-forbidden = This device is limited to other projects on this machine, so it cannot start this agent.
 resume-failed-role = Your role does not let you start this agent again. Ask the owner.

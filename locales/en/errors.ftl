@@ -152,7 +152,10 @@ node-online = { $node_id } is connected. Only a machine that is offline can be f
 agent-not_interrupted = { $agent_id } was not stopped or interrupted, or it is no longer offered to restart. Check the agent list before starting a new one.
 agent-session_missing = { $agent_id } cannot continue its own session. Start it again instead.
 agent-folder_changed = The folder for { $agent_id } is gone or belongs to another project. Check the folder before starting again ({ $path }).
-agent-still_running = { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.
+agent-still_running = { $reason ->
+        [renamed] { $agent_id } is still running from before Agora restarted on its machine, as process { $pid }, under another program name than Agora wrote down. Agora does not end it for that reason. End process { $pid } on that machine yourself, then resume the agent.
+       *[other] { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.
+    }
 agent-parent_not_running = { $agent_id } was started by { $parent_agent_id }. Resume that agent first.
 approval-expired = Request { $approval_id } has expired. If you still need the action, request it again.
 approval-signature_invalid = Could not verify the answer (request: { $approval_id }).

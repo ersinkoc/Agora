@@ -238,6 +238,13 @@ impl Drop for Env {
     }
 }
 
+/// A text parameter as an answer carries it.
+fn said(text: &str) -> v1::ParamValue {
+    v1::ParamValue {
+        value: Some(v1::param_value::Value::Str(text.into())),
+    }
+}
+
 fn ids(l: &[v1::AgentInterrupted]) -> Vec<&str> {
     l.iter().map(|i| i.agent_id.as_str()).collect()
 }
@@ -343,6 +350,131 @@ fn an_agent_that_outlived_a_crashed_node_is_listed_as_still_running_and_not_as_a
     let l = e.list();
     assert!(running(&l, &probe), "{l:?}");
     assert!(l.interrupted.is_empty(), "{l:?}");
+}
+
+/// The program an agent runs as may have another name than the one the ledger wrote down (a launcher that handed over since). It is
+/// the same process by its number and start time: listed as still running and never doubled by a Resume. Stop does not end it
+/// (ADR-0060), says so with its number, and never forgets it while it runs. Before, it was listed as gone, a Resume started a second one
+/// beside it, and Stop answered that it was done.
+#[test]
+fn an_agent_under_another_name_than_recorded_stays_listed_until_its_process_is_gone() {
+    if !supported() || agora_platform::process_identity(std::process::id()).is_err() {
+        return;
+    }
+    let mut e = Env::new("renamed");
+    let probe = e.launch("probe");
+    e.wait("the probe's process and session in the ledger", |e| {
+        e.node()
+            .ledger
+            .get(&probe)
+            .is_some_and(|x| x.process().is_some() && !x.session_id.is_empty())
+    });
+    let old = e.node().ledger.get(&probe).unwrap().process().unwrap();
+    e.survivors.push(old.clone());
+    e.node.take().unwrap().crash();
+    {
+        let ledger = agora_node::ledger::Ledger::open(&e.root.join("data"), 1).unwrap();
+        let recorded = agora_platform::ProcessIdentity {
+            name: "launcher".into(),
+            ..old.clone()
+        };
+        assert!(ledger.set_process(&probe, Some(recorded), 1, 2));
+        ledger.flush_all().unwrap();
+    }
+    e.start();
+    let refused = |c: Cmd| e.client().call(c).unwrap().unwrap_err();
+    let stop = || {
+        Cmd::AgentStop(v1::AgentStop {
+            agent_id: probe.clone(),
+            stop_helpers: false,
+        })
+    };
+    // Stop first: what it answers, and that the agent is still there after it.
+    let answer = refused(stop());
+    assert_eq!(answer.code, "agent.still_running");
+    assert_eq!(answer.params["reason"], said("renamed"));
+    assert_eq!(answer.params["pid"], said(&old.pid.to_string()));
+    let l = e.list();
+    assert_eq!(ids(&l.interrupted), [probe.as_str()]);
+    assert!(l.interrupted[0].still_running, "{l:?}");
+    let answer = refused(Cmd::AgentResume(v1::AgentResume {
+        agent_id: probe.clone(),
+        ..Default::default()
+    }));
+    assert_eq!(answer.code, "agent.still_running");
+    assert!(agora_platform::process_still_running(&old), "not ended");
+    // Ended on the machine: the stop has nothing left to do, and the agent can be resumed.
+    assert!(agora_platform::kill_process_if_same(&old).unwrap());
+    e.wait("the old process to end", |_| {
+        !agora_platform::process_still_running(&old)
+    });
+    e.stop(&probe);
+    assert!(!e.list().interrupted[0].still_running);
+    e.resume(&probe, false);
+}
+
+/// Stop with helpers when one of them cannot be ended: the others that outlived the node are ended all the same, whichever comes
+/// first, and the refusal names the one that runs on. Before, the first refusal left every helper after it running.
+#[test]
+fn a_helper_that_cannot_be_ended_keeps_no_other_running() {
+    if !supported() || agora_platform::process_identity(std::process::id()).is_err() {
+        return;
+    }
+    let mut e = Env::new("renamed-helper");
+    let all: Vec<String> = (0..4).map(|_| e.launch("probe")).collect();
+    let mut old = Vec::new();
+    for id in &all {
+        e.wait("an agent's process in the ledger", |e| {
+            e.node()
+                .ledger
+                .get(id)
+                .is_some_and(|x| x.process().is_some())
+        });
+        old.push(e.node().ledger.get(id).unwrap().process().unwrap());
+    }
+    e.survivors.extend(old.clone());
+    e.node.take().unwrap().crash();
+    // The first is the parent of the other three; the middle one of those runs under another name than recorded.
+    let file = e
+        .root
+        .join("data/sessions")
+        .join(agora_node::ledger::LEDGER_FILE);
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for x in v["entries"].as_array_mut().unwrap() {
+        if x["agent_id"] != all[0].as_str() {
+            x["parent_agent_id"] = all[0].as_str().into();
+        }
+    }
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    {
+        let ledger = agora_node::ledger::Ledger::open(&e.root.join("data"), 1).unwrap();
+        let recorded = agora_platform::ProcessIdentity {
+            name: "launcher".into(),
+            ..old[2].clone()
+        };
+        assert!(ledger.set_process(&all[2], Some(recorded), 1, 2));
+        ledger.flush_all().unwrap();
+    }
+    e.start();
+    let answer = e
+        .client()
+        .call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: all[0].clone(),
+            stop_helpers: true,
+        }))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(answer.code, "agent.still_running");
+    assert_eq!(answer.params["agent_id"], said(&all[2]));
+    e.wait("the others to end", |_| {
+        [0, 1, 3]
+            .iter()
+            .all(|&i| !agora_platform::process_still_running(&old[i]))
+    });
+    assert!(agora_platform::process_still_running(&old[2]));
+    let l = e.list();
+    let still: Vec<bool> = l.interrupted.iter().map(|i| i.still_running).collect();
+    assert_eq!(still, [false, false, true, false], "{l:?}");
 }
 
 /// t-6465 (a t-6088 follow-up): a node killed (`kill -9`) right after it answered a terminal agent's start, before its supervision tick

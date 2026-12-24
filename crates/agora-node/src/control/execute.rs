@@ -1101,8 +1101,9 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 // Also when its old process has ended since it was announced still running: the stop then signals nothing and
                 // only says it is interrupted without a process, so Resume and Start again are offered again.
                 if ledger.get(&a.agent_id).is_some_and(|e| e.interrupted()) {
-                    stop_survivor(ctx, ledger, &a.agent_id)?;
-                    // Its helpers that outlived the node too, and theirs, when asked (ADR-0057).
+                    let mut answer = stop_survivor(ctx, ledger, &a.agent_id);
+                    // Its helpers that outlived the node too, and theirs, when asked (ADR-0057). One that cannot be ended keeps none
+                    // of the others running: the first refusal is the answer once each was tried.
                     if a.stop_helpers {
                         let mut todo = vec![a.agent_id.clone()];
                         let mut seen = std::collections::HashSet::new();
@@ -1110,14 +1111,15 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                             for h in ledger.interrupted() {
                                 if h.parent_agent_id == parent && seen.insert(h.agent_id.clone()) {
                                     if h.process().is_some() {
-                                        stop_survivor(ctx, ledger, &h.agent_id)?;
+                                        answer =
+                                            answer.and(stop_survivor(ctx, ledger, &h.agent_id));
                                     }
                                     todo.push(h.agent_id);
                                 }
                             }
                         }
                     }
-                    return Ok(ok_empty());
+                    return answer.map(|()| ok_empty());
                 }
             }
             // t-6413 (ADR-0167 Amendment B decisions 2 and 3): an agent the supervisor no longer holds (after a node's restart) but
@@ -1829,15 +1831,25 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
 
 /// ADR-0060: ends the process of an interrupted agent that outlived the node (only when it is still the recorded process: one that has
 /// ended, or a pid now used by another process, is not signalled), forgets it, and says the agent is interrupted again, now without
-/// `still_running`.
+/// `still_running`. While it runs it is never forgotten: under another program name than the recorded one it is not ended (ADR-0060) and
+/// the stop is refused with its number, so the person can end it on the machine.
 pub(super) fn stop_survivor(
     ctx: &ControlContext,
     ledger: &crate::ledger::Ledger,
     agent_id: &str,
 ) -> Result<(), Error> {
     if let Some(p) = ledger.get(agent_id).and_then(|e| e.process()) {
-        agora_platform::kill_process_if_same(&p)
-            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "unassigned"))?;
+        let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "unassigned");
+        if !agora_platform::kill_process_if_same(&p).map_err(internal)?
+            && crate::spawn_record::runs_as(&p, &agora_platform::process_identity)
+                .map_err(internal)?
+                .is_some()
+        {
+            return Err(Error::new(ErrorCode::AgentStillRunning)
+                .with("agent_id", agent_id)
+                .with("reason", "renamed")
+                .with("pid", p.pid.to_string().as_str()));
+        }
     }
     ledger.set_process(agent_id, None, 0, crate::daemon::now_ms());
     if let (Some(ev), Some(e)) = (&ctx.events, ledger.get(agent_id)) {

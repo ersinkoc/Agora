@@ -413,7 +413,7 @@ pub fn spawned_as(
 
 /// Whether the process `recorded` names runs now ([`same_process`]): as it is now, `None` once it is surely gone (its number has no
 /// process, or another one), an error when the system does not say, as [`crate::ledger::Entry::process_gone`] judges it.
-fn runs_as(
+pub(crate) fn runs_as(
     recorded: &ProcessIdentity,
     identity: &impl Fn(u32) -> io::Result<ProcessIdentity>,
 ) -> io::Result<Option<ProcessIdentity>> {

@@ -1783,6 +1783,7 @@ resume-failed-session = Konuşması sürdürülemiyor. Yeniden başlat'ı kullan
 resume-failed-gone = O makine artık bunu sunmuyor.
 resume-failed-unsupported = O makine henüz ajanları devam ettiremiyor. Güncelleyin.
 resume-failed-still-running = Yeniden başlamadan önceki işlemi hâlâ çalışıyor. Önce durdurun.
+resume-failed-not-ended = Agora işlemini sonlandırmadı; işlem artık başka bir program adıyla çalışıyor. O makinede siz sonlandırın, sonra devam ettirin.
 resume-failed-offline = Makine çevrimdışı. Bağlandığında yeniden deneyin.
 resume-failed-forbidden = Bu cihaz bu makinede başka projelerle sınırlı, bu yüzden bu ajanı başlatamaz.
 resume-failed-role = Rolünüz bu ajanı yeniden başlatmanıza izin vermiyor. Sahibine sorun.

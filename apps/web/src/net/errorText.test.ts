@@ -27,6 +27,18 @@ it.each(['en', 'tr'])('renders every documented error in %s, even when Activity 
   }
 });
 
+// ADR-0060: a machine of an earlier version sends no `reason`, and its Resume none either: the plain words, whole.
+it.each([['en', 'Stop it first', '4711'], ['tr', 'Önce durdurun', '4711']])('says what to do about an agent still running, with and without a reason (%s)', async (language, plain, pid) => {
+  setLanguage(language);
+  await languageReady();
+  const old = errorText('agent.still_running', { agent_id: 'agent-2' });
+  expect(old).toContain(plain);
+  expect(old).toContain('agent-2');
+  const renamed = errorText('agent.still_running', { agent_id: 'agent-2', reason: 'renamed', pid });
+  expect(renamed).toContain(pid);
+  expect(renamed).not.toContain(plain);
+});
+
 it('declines incomplete sentences, including a missing value in the middle', () => {
   setLanguage('en');
   expect(errorText('pair.limit')).toBeUndefined();

@@ -438,6 +438,33 @@ mod tests {
         assert_eq!(c.render("after", &[]).as_deref(), Some("x"));
     }
 
+    /// ADR-0060: a node of an earlier version sends `agent.still_running` without `reason`.
+    #[test]
+    fn an_agent_still_running_is_said_with_and_without_a_reason() {
+        for (c, plain) in [
+            (Catalog::english(), "Stop it first"),
+            (Catalog::turkish(), "Önce durdurun"),
+        ] {
+            let old = c.render("agent-still_running", &[("agent_id", "agent-2".into())]);
+            let old = old.unwrap();
+            assert!(old.contains(plain) && old.contains("agent-2"), "{old}");
+            let renamed = c
+                .render(
+                    "agent-still_running",
+                    &[
+                        ("agent_id", "agent-2".into()),
+                        ("reason", "renamed".into()),
+                        ("pid", "4711".into()),
+                    ],
+                )
+                .unwrap();
+            assert!(
+                renamed.contains("4711") && !renamed.contains(plain),
+                "{renamed}"
+            );
+        }
+    }
+
     #[test]
     fn string_selectors_and_defaults() {
         let c = cat("s = { $state ->\n    [done] Finished\n   *[other] Running\n}\n");

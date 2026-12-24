@@ -1124,12 +1124,16 @@ impl Entry {
     }
 
     /// ADR-0060: its process outlived the node that started it (a node killed with `kill -9`: terminal agents lead their own
-    /// process group and do not die with it) and still runs: the same pid with the same start time.
+    /// process group and do not die with it) and still runs: the same pid with the same start time. Not its name, which a launcher that
+    /// hands over to the agent's program changes after it was written down.
     pub fn still_running(&self) -> bool {
         self.interrupted()
-            && self
-                .process()
-                .is_some_and(|p| agora_platform::process_still_running(&p))
+            && self.process().is_some_and(|p| {
+                matches!(
+                    crate::spawn_record::runs_as(&p, &agora_platform::process_identity),
+                    Ok(Some(_))
+                )
+            })
     }
 
     /// Whether the process it ran as is surely gone: no process has its number, or another one does. `false` when the ledger knows no
