@@ -13,6 +13,9 @@
   `agent.sandbox_unavailable`. Put an export's target folder elsewhere (e.g. under `~/.cache`);
   `crates/agora-node/tests/target_outside_tmp.rs` fails first and says so.
   `scripts/check-test-agent-probes.sh` also puts its private HOME under `~/.cache` by default, outside `/tmp` and `/var/tmp`; set `AGORA_TEST_PROBE_BASE` to another short path outside those trees if needed.
+- **No installed tool in a test node:** a node asks its host kinds' programs for their version when it starts, so a test that starts one
+  calls `fake_agent_bin::hide_installed_host` (or `guarded_manifests`) first. `scripts/check-test-agent-probes.sh --text`, which
+  `scripts/check-docs.sh` runs, names a test file that starts a node without it.
 - **Integration:** in-process hub + multiple nodes + fake agents; scenarios: disconnect/replay, handoff,
   leases, approvals with signatures, update with live handoff.
 - **Web tests:** run `npm run gen` in `apps/web` before `npm test` or typecheck; the ignored `src/gen` files can

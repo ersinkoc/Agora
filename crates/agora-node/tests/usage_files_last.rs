@@ -2,8 +2,11 @@
 //! one last time after the agent ended. The agent is a plain shell that writes one line and quits at once.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/session.rs"]
 mod session;
+
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -51,6 +54,7 @@ fn what_an_agent_wrote_just_before_it_exited_is_still_reported() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     let out = home.join("logs/p/last.jsonl");
     std::fs::write(
         manifests.join("lastsh.toml"),

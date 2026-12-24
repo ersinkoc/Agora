@@ -98,6 +98,7 @@ impl Rig {
         for d in ["home/manifests", "home/data", "demo", "s/r", "bin", "out"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
+        fake_agent_bin::hide_installed_host(&dir, &home.join("manifests"));
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["commit", "-q", "--allow-empty", "-m", "init"][..],

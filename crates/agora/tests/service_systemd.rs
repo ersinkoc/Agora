@@ -4,6 +4,9 @@
 //! session bus address names nothing, in case a real one were found).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -354,6 +357,7 @@ fn service_install_status_remove_drive_a_user_unit_through_systemctl() {
     );
     let toml = s.home().join("machine.toml");
     std::fs::rename(&toml, s.base.join("machine.toml.aside")).unwrap();
+    fake_agent_bin::hide_installed_host(&s.base, &s.home().join("manifests"));
     let ended = Command::new(&words[0])
         .args(&words[1..])
         .env_clear()

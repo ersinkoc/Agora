@@ -2,8 +2,11 @@
 //! agent is a shell that writes a session file in WrongStack's shape (a usage line that names its folder, then messages) and stays.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/session.rs"]
 mod session;
+
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -48,6 +51,7 @@ fn a_running_agents_last_reply_is_read_from_its_own_session_file() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     let out = home.join("logs/p/session.jsonl");
     // The session: a usage line naming the folder (it binds the file to this run), the person's question, the agent's first words, a
     // tool result sent as the person's, and the agent's answer. Written once, then the agent stays.

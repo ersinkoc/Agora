@@ -265,6 +265,7 @@ fn a_board_refused_for_its_roles_joins_once_they_are_cleared_and_keeps_its_tasks
         .unwrap();
         let manifests = home.join("manifests");
         std::fs::create_dir_all(&manifests).unwrap();
+        fake_agent_bin::hide_installed_host(&home, &manifests);
         std::fs::write(
             manifests.join("probe.toml"),
             format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),

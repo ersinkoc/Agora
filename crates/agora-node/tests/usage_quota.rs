@@ -3,8 +3,11 @@
 //! A file of another directory never counts. The agent is a plain shell; the file is written by the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/session.rs"]
 mod session;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -95,6 +98,7 @@ fn a_running_agents_plan_limits_reach_the_event_log_as_numbers_only() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     std::fs::write(
         manifests.join("quotash.toml"),
         r#"

@@ -1,7 +1,10 @@
 //! `agora service` on macOS against a fake launchd (debug builds take `AGORA_LAUNCHCTL` and `AGORA_LAUNCH_AGENTS`): this Mac's own
 //! LaunchAgents and launchd are never reached.
 #![cfg(target_os = "macos")] // LaunchAgents exist only on macOS
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -41,6 +44,7 @@ impl Scratch {
                 "roles = [\"node\"]\nui = \"none\"\n",
             )
             .unwrap();
+            fake_agent_bin::hide_installed_host(&s.0, &s.0.join(home).join("manifests"));
         }
         s
     }

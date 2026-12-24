@@ -159,6 +159,7 @@ fn a_host_s_new_conversation_is_followed_and_nothing_else_is() {
     std::fs::write(&script, steps.concat()).unwrap();
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     std::fs::write(
         manifests.join("hosted.toml"),
         format!(

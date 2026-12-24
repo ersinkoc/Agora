@@ -4,8 +4,11 @@
 //! within five minutes. The agents are plain shells; never a real tool or account.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/session.rs"]
 mod session;
+
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -106,6 +109,7 @@ fn a_kinds_usage_command_reaches_the_event_log_as_numbers_only_once_for_the_kind
     .unwrap();
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     std::fs::write(
         manifests.join("quotacmd.toml"),
         format!(

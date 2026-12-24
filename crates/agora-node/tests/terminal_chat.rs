@@ -114,6 +114,7 @@ fn a_terminal_agents_conversation_streams_from_its_session_file() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
+    fake_agent_bin::hide_installed_host(&dir, &manifests);
     let claude = include_str!("../../../manifests/agents/claude-code.toml");
     let sample = include_str!("fixtures/chat-claude.jsonl");
     setup(&dir, &home, "ccsh", claude, sample, true);

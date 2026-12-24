@@ -334,6 +334,7 @@ impl Drill {
     fn add_node(&mut self, id: &str) {
         let home = self.root.join(id);
         std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
         self.enroll(&home, id);
         let project = format!("{id}-repo");
         let repo = self.root.join(&project);

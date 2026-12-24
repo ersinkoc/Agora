@@ -34,11 +34,15 @@ pub fn hide_installed_host(test_root: &Path, manifests: &Path) {
         option_env!("CARGO_TARGET_TMPDIR").and_then(|path| fs::canonicalize(path).ok());
     // The control-token test deliberately places a short node home directly under /tmp to prove that the node refuses a
     // confined agent there. Its ct-* folder is still a test-owned root, even when this test run uses a private TMPDIR.
-    let control_token_temp = fs::canonicalize("/tmp").ok().is_some_and(|system_tmp| {
+    // Two macOS tests put theirs there because a node's socket needs a short path.
+    let short_temp = fs::canonicalize("/tmp").ok().is_some_and(|system_tmp| {
         root.parent() == Some(system_tmp.as_path())
-            && root
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("ct-"))
+            && root.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                ["ct-", "agora-gsi-", "agsvc-"]
+                    .iter()
+                    .any(|own| name.starts_with(own))
+            })
     });
     let update_temp = std::env::current_exe()
         .expect("test program")
@@ -52,7 +56,7 @@ pub fn hide_installed_host(test_root: &Path, manifests: &Path) {
             || target_temp
                 .as_ref()
                 .is_some_and(|dir| { root.as_path() != dir.as_path() && root.starts_with(dir) })
-            || control_token_temp
+            || short_temp
             || in_update_temp,
         "test root must be inside a temporary folder: {root:?}"
     );

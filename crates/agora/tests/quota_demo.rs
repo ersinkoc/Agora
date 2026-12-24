@@ -222,6 +222,7 @@ fn write_kind(home: &Path, minutes: u32) {
     let launch =
         serde_json::to_string(&[fake.as_str(), "--script", &script, "--relay-config"]).unwrap();
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
     std::fs::write(
         home.join(format!("manifests/{KIND}.toml")),
         format!(

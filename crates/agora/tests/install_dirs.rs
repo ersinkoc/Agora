@@ -77,6 +77,7 @@ fn a_program_in_its_installers_folder_is_installed_and_starts() {
     std::fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink(fake_agent_bin::path(), bin.join(PROGRAM)).unwrap();
     std::fs::create_dir_all(home.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     let script = home.join("tool.script.toml");
     std::fs::write(&script, "[[frame]]\ntext = \"ready\"\ndelay_ms = 120000\n").unwrap();
     let head = "version = \"1\"\nmin_engine = 13\ninstall_dirs = [\"~/.tool/bin\"]\n";

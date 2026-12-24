@@ -62,6 +62,7 @@ fn a_mac_without_the_command_line_tools_is_never_asked_for_them() {
     for dir in [home.join("manifests"), root.join("user"), repo.clone()] {
         std::fs::create_dir_all(dir).unwrap();
     }
+    fake_agent_bin::hide_installed_host(&root, &home.join("manifests"));
     for args in [
         &["init", "-q", "-b", "main"][..],
         &[
