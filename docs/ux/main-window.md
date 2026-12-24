@@ -1071,6 +1071,10 @@ See `experience.md`. Command palette, attention flow, and fleet view are part of
 
 One window: **Machine**, then **Working folder** (a known folder in one click, or a typed path), then **Agent** and options. Choosing the folder shows the resolved folder, branch and the rule that nothing is changed before anything starts.
 
+Private changes to a system prompt stay in memory if you switch choices before starting. Choose the same machine,
+folder, agent kind, Helper and prompt version, then **Continue editing**. No draft selects a prompt on its own.
+Turning off **Edit for this agent only**, locking, signing out or reloading the window forgets the edit.
+
 A known folder its machine cannot open (moved or deleted, t-6195, #1269) is never filled in: the window looks at the folder it would fill
 in on its machine first, as **Browse** does, and fills in the next known folder instead. A folder the machine reported missing at its
 start is skipped without a look. Such a folder is listed last under the known folders, marked **Not found**. **Browse** on a path that

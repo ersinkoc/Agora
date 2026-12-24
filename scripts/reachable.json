@@ -6,6 +6,7 @@
   "empty": [
     {"id": "home.empty-overview", "steps": [{"place": "Home"}], "expect": "[data-home-queue] [data-overview] :text-is('No agents running')"},
     {"id": "agents.empty-start", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog]"},
+    {"id": "agents.private-draft", "steps": [{"hash":"#/device/shared"},{"click":"#settings-shared button:text-is('Add')"},{"fill":"#settings-shared input[id$='-name']","text":"draft-check"},{"click":"#settings-shared :text-is('System prompt')"},{"fill":"#settings-shared input[id$='-description']","text":"Draft check"},{"fill":"#settings-shared textarea[id$='-instructions']","text":"Check the labels"},{"click":"#settings-shared button[type=submit]"},{"place":"Agents"},{"click":"main [data-layout-root] .kit-empty__action button"},{"fill":".start-path input","folder":true},{"click":".start-path button"},{"click":"button[data-kind=prompt-agent]"},{"prompt":"draft-check"},{"click":"[data-start-column=how] label:has-text('Edit for this agent only') input"},{"fill":"[data-start-column=how] textarea","text":"My unfinished edit"},{"prompt":""},{"prompt":"draft-check"}], "expect": "[data-prompt-draft] button"},
     {"id": "agents.start-folder-choice", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog] [data-start-columns]"}
   ],
   "desktop": [

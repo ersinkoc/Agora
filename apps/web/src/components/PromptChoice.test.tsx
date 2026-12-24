@@ -118,3 +118,45 @@ it('shows scoped system prompts when projectId differs by case or .git suffix', 
   expect(host.textContent).toContain('prompt-a');
   await act(() => root.unmount());
 });
+
+it('only restores a private edit when requested for the same helper and revision', async () => {
+  const item = { name: 'review', kind: 'system_prompt', hash: 'original',
+    scope: { projectId: 'p', kinds: ['cli'] }, systemPrompt: { description: 'Review', text: 'Read the diff' } };
+  const source = { list: async () => [item] } as unknown as SharedSource;
+  function Form({ scope }: { scope: string }) {
+    const [value, change] = useState<PromptSelection>();
+    return <PromptChoice source={source} project="p" kind="cli" draftScope={scope} value={value} change={change} disabled={false} />;
+  }
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const open = async (scope: string) => {
+    await act(async () => root.render(<Form key={scope} scope={scope} />));
+    const select = host.querySelector('select')!;
+    expect(select.value).toBe('');
+    await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('textarea')).toBeNull();
+  };
+  await open('a');
+  act(() => host.querySelector('input')!.click());
+  const field = host.querySelector('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My private edit');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await open('b');
+  expect(host.querySelector('[data-prompt-draft]')).toBeNull();
+  item.hash = 'another';
+  await open('a');
+  expect(host.querySelector('[data-prompt-draft]')).toBeNull();
+  item.hash = 'original';
+  await open('b');
+  await open('a');
+  expect(host.querySelector('[data-prompt-draft]')).not.toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[data-prompt-draft] button')!.click());
+  expect(host.querySelector('textarea')?.value).toBe('My private edit');
+  act(() => host.querySelector('input')!.click());
+  await open('b');
+  await open('a');
+  expect(host.querySelector('[data-prompt-draft]')).toBeNull();
+  act(() => root.unmount());
+});

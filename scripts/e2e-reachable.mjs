@@ -26,6 +26,8 @@ try {
   // ADR-0197 (t-12005): the owner turned jobs on (uncapped: the rows are about the window, not this machine's memory caps), so a
   // machine's Jobs, a job's Output and an agent's jobs line can be reached.
   stack = await startStack({ groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
+    // A scratch terminal kind that accepts a private system prompt. The draft check never starts it.
+    'prompt.toml': 'kind = "prompt-agent"\ndisplay_name = "Prompt agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[resume]\nargv = ["sh", "{session_id}"]\n[sessions]\nglob = "{home}/scratch/*.jsonl"\nid = "sessionId"\ncwd = "cwd"\nlaunch_args = true\nappend_system_prompt = true\n',
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
     'session.toml': `kind = "session-agent"\ndisplay_name = "Session agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp', '--start-bypass'])} }\n`,
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n[[launch.setting]]\nid = "effort"\nlabel = "setting-effort"\nargs = ["--effort", "{value}"]\nvalues = ["low", "high"]\n`,
@@ -88,7 +90,8 @@ try {
         decodeURIComponent(href.slice('#/projects/'.length)));
       await page.reload();
     }
-    else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.text ?? '');
+    else if (s.prompt !== undefined) await page.locator('[data-start-column=how] select:has(option[value=draft-check])').selectOption(s.prompt);
+    else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
     await page.waitForTimeout(150);
   };

@@ -461,7 +461,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   const chosenKind = Array.isArray(kinds) ? kinds.find((k) => k.kind === kind) : undefined;
   const [pickedPrompt, setPickedPrompt] = useState<{key: string; value: PromptSelection}>();
   const promptKey = prompts && chosenKind?.systemPrompt && info && !forTask && !separate && !resuming
-    ? JSON.stringify([node, kind, info.projectId, info.path]) : '';
+    ? JSON.stringify([node, kind, info.projectId, info.path, ready?.id, ready?.role]) : '';
   useEffect(() => { setPickedPrompt(undefined); }, [promptKey]);
   const prompt = promptKey && pickedPrompt?.key === promptKey ? pickedPrompt.value : undefined;
   const go = async () => {
@@ -713,7 +713,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
                 onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} />
             </div>}
             {startable && kindTakesAccounts && loadAccounts && <AccountPick rows={accounts} value={account} onChange={setAccount} onRefresh={loadAccountRows} disabled={busy} />}
-            {prompts && promptKey && <PromptChoice key={JSON.stringify([promptKey, ready?.role])} role={ready?.role} source={prompts} project={info.projectId} kind={kind} value={prompt}
+            {prompts && promptKey && <PromptChoice key={promptKey} draftScope={promptKey} role={ready?.role} source={prompts} project={info.projectId} kind={kind} value={prompt}
               change={value => setPickedPrompt(value ? {key: promptKey, value} : undefined)} disabled={busy} />}
             {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
             {offered.length > 0 && <div className="start-section grid gap-2">
