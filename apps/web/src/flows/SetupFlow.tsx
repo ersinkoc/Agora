@@ -9,6 +9,7 @@ import { restoreDialogFocus, type DialogReturnFocus } from '../components/kit/di
 import { Icon } from '../components/Icon';
 import { useDiscardChanges } from '../components/kit/useDiscardChanges';
 import { Button, Callout, SegmentedControl } from '../components/kit';
+import { onFontsLoaded } from '../design/fontsLoaded';
 import { t } from '../i18n';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { hubNow } from '../net/hubClock';
@@ -354,7 +355,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     dialogEl.addEventListener('scroll', update, { passive: true });
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update);
     observer?.observe(dialogEl);
-    return () => { dialogEl.removeEventListener('scroll', update); observer?.disconnect(); };
+    // Wrapping can change the scroll height while the dialog stays at its maximum height.
+    const stopFonts = onFontsLoaded(update);
+    return () => { stopFonts(); dialogEl.removeEventListener('scroll', update); observer?.disconnect(); };
   }, [dialogEl, flow?.steps.length, editing, confirmReset]);
   const team = source.team?.(flowKey);
   const specialties = useAssignmentLabels(flowKey);

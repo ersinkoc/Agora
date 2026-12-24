@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LinkChip } from '../components/LinkChip';
 import { PromptBox } from '../components/PromptBox';
 import { TeamChat } from '../components/TeamChat';
+import { fixedFlowSource } from '../flows/flowDemo';
+import { SetupFlowDialog } from '../flows/SetupFlow';
 import { setLanguage } from '../i18n';
 import { ChipStrip } from '../layout/ChipStrip';
 import { MenuList } from '../layout/Menu';
@@ -56,6 +58,17 @@ afterEach(() => {
 const agent: AgentTileModel = { id: 'n/a', name: 'a', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', terminal: false };
 
 describe('a font that arrives late', () => {
+  it('shows More steps below when another line wraps inside a fixed flow dialog', async () => {
+    // At 900 × 1430 the last 1 px became 20 px after Inter loaded, without a resize.
+    measured(Element.prototype, 'clientHeight', (el) => el.hasAttribute('data-flow-setup') ? 1396 : 0);
+    measured(Element.prototype, 'scrollHeight', (el) => el.hasAttribute('data-flow-setup') ? (late ? 1397 : 1416) : 0);
+    const source = fixedFlowSource('p', 1000);
+    draw(<SetupFlowDialog source={source} flowKey="p" current={source.flow('p')} onClose={() => {}} />);
+    expect(document.querySelector('[data-flow-scroll-cue]')).toBeNull();
+    await arrive();
+    expect(document.querySelector('[data-flow-scroll-cue]')).not.toBeNull();
+  });
+
   it('gives a chip of an agent\'s header its place back', async () => {
     measured(HTMLElement.prototype, 'offsetWidth', (el) => (el.dataset.chipSlot ? (late ? 60 : 40) : 0));
     measured(Element.prototype, 'clientWidth', (el) => (el.dataset?.chipStrip !== undefined ? 90 : 0));
