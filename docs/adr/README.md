@@ -224,5 +224,5 @@ Date: YYYY-MM-DD
 | 0205 | A machine's restart says why an agent did not come back | Accepted |
 | 0206 | Tell the window which board can read a task | Proposed |
 | 0208 | A new board task is made once, however often its request is sent | Proposed |
-| 0209 | A conversation started in a plain folder goes on after the folder becomes a repository | Proposed |
+| 0209 | A conversation started in a plain folder goes on after the folder becomes a repository | Accepted |
 | 0210 | A person pauses all agents before a restart, and they go on afterwards | Proposed |

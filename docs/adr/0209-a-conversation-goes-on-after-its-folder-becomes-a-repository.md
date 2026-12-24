@@ -1,5 +1,5 @@
 # 0209. A conversation started in a plain folder goes on after the folder becomes a repository
-Status: Proposed
+Status: Accepted 2026-12-24 (the maintainer, in agent-305's window: "Evet, sürsün")
 Date: 2026-12-23
 
 Proposed by agent-304 for card t-13830 (found while measuring t-13820; agent-305 asked for it). Nothing of it is built before the
