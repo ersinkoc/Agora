@@ -501,6 +501,70 @@ fn machine_at(home: &Path, addr: &str) {
 }
 
 #[test]
+fn setup_guidance_confirms_a_saved_address_even_when_the_port_is_taken() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let busy = loopback_listener();
+    let addr = busy.local_addr().unwrap().to_string();
+    for lang in ["en", "tr"] {
+        let home = tmp(&format!("saved-busy-{lang}"));
+        machine_at(&home, &format!("127.0.0.1:{}", free_port()));
+        let _down = Down(home.clone());
+        let reply = agora(&home, &["--listen", &addr])
+            .env("AGORA_LANG", lang)
+            .output()
+            .unwrap();
+        assert_eq!(reply.status.code(), Some(1), "{reply:?}");
+        let saved = std::fs::read_to_string(home.join("machine.toml")).unwrap();
+        assert!(saved.contains(&addr));
+        let out = String::from_utf8_lossy(&reply.stdout);
+        let err = String::from_utf8_lossy(&reply.stderr);
+        assert!(out.contains(&addr) && !out.contains("agora down"), "{out}");
+        assert!(err.contains(&addr) && err.contains("--listen"), "{err}");
+    }
+}
+
+#[test]
+fn setup_guidance_only_suggests_a_restart_for_an_address_not_in_use_yet() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    for lang in ["en", "tr"] {
+        let home = tmp(&format!("listen-hint-{lang}"));
+        let reserved = loopback_listener();
+        let other = reserved.local_addr().unwrap().to_string();
+        let addr = format!("127.0.0.1:{}", free_port());
+        std::fs::write(
+            home.join("machine.toml"),
+            format!(
+                "roles = [\"hub\"]\nui = \"none\"\nhub_listen = \"{other}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
+                toml_string(&home.join("hub").to_string_lossy()),
+            ),
+        ).unwrap();
+        let _down = Down(home.clone());
+        let change = |address: &str| {
+            let result = agora(&home, &["--listen", address])
+                .env("AGORA_LANG", lang)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}{}", logs(&home));
+            let out = String::from_utf8(result.stdout).unwrap();
+            assert!(out.contains(address), "{out}");
+            out.lines()
+                .filter(|line| line.contains(address))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let started = change(&addr);
+        assert!(!started.contains("agora down"), "{started}");
+        drop(reserved);
+        let pending = change(&other);
+        assert!(pending.contains("agora down"), "{pending}");
+    }
+}
+
+#[test]
 fn status_distinguishes_a_hub_that_stepped_down_from_a_running_process() {
     use agora_hub::store::{EventStore, SqliteStore};
     let home = tmp("stepped-down");

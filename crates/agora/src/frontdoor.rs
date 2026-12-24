@@ -414,6 +414,17 @@ fn ask(
     ui: Ui,
     resume: Option<bool>,
 ) -> Result<Option<Machine>, ExitCode> {
+    // First run only. The probe leaves no settings behind. Saving still handles a later failure.
+    if home.is_file() {
+        say.err(
+            key!("frontdoor-home-file"),
+            &[("path", home.display().to_string().into())],
+        );
+        return Err(ExitCode::from(1));
+    }
+    if let Some(code) = crate::storagecheck::say_if_unwritable(say, home) {
+        return Err(ExitCode::from(code));
+    }
     let _ = writeln!(out, "{}", say.text(key!("frontdoor-welcome"), &[]));
     let _ = writeln!(out, "{}", say.text(key!("frontdoor-choice-here"), &[]));
     let _ = writeln!(out, "{}", say.text(key!("frontdoor-choice-alone"), &[]));
@@ -547,6 +558,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     };
     let h = home();
     let mut first_run = false;
+    let mut listen_changed = false;
     // F519301: a machine that joined has settings before its first `agora`, so its first run is the one that answers the resume question.
     let mut unanswered = false;
     let m = match load(&h) {
@@ -559,10 +571,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
             {
                 m.hub_listen.clone_from(l);
                 changed = true;
-                say.out(
-                    key!("frontdoor-listen-saved"),
-                    &[("addr", l.clone().into())],
-                );
+                listen_changed = true;
             }
             if let Some(u) = ui.filter(|u| o.save && *u != m.ui) {
                 m.ui = u;
@@ -589,6 +598,12 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
                 if let Err(e) = save(&h, &m) {
                     return start_failed(say, &h, &e);
                 }
+            }
+            if listen_changed {
+                say.out(
+                    key!("frontdoor-listen-saved"),
+                    &[("addr", m.hub_listen.as_str().into())],
+                );
             }
             if resume_saved {
                 // A node running now (and its supervisor, for a restart after a crash) keeps what it started with.
@@ -653,6 +668,15 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     };
     if let Err(code) = up(say, &h, &m, resume) {
         return code;
+    }
+    // The same invocation starts a stopped service. Only a listener still at its old address needs a restart.
+    if listen_changed {
+        let addr = [("addr", m.hub_listen.as_str().into())];
+        match running_hub_listener(&h, &m) {
+            Some(bound) if Some(bound) == m.hub_listen.parse().ok() => {}
+            Some(_) if m.port() != Some(0) => say.out(key!("frontdoor-listen-restart"), &addr),
+            _ => say.out(key!("frontdoor-listen-check"), &addr),
+        }
     }
     // ADR-0062 item 6: the end of the first run asks once whether to start Agora at login. Always a question, never automatic; a no
     // (or no answer) leaves it to `agora service install`.
@@ -4050,6 +4074,43 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(m.node_projects, std::slice::from_ref(&repo));
+    }
+
+    #[test]
+    fn setup_guidance_cancellation_leaves_the_missing_home_absent() {
+        let root = tmp("cancel-setup");
+        let home = root.join("missing");
+        let mut input: &[u8] = b"";
+        let mut out = Vec::new();
+        let reply = ask(&say(), &mut input, &mut out, &home, &root, Ui::None, None);
+        assert!(matches!(reply, Err(code) if code == ExitCode::from(2)));
+        assert!(!out.is_empty());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn setup_guidance_does_not_ask_for_settings_that_cannot_be_saved() {
+        let home = tmp("not-a-folder");
+        let file = home.join("not-a-folder");
+        std::fs::write(&file, "keep").unwrap();
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let answers = b"2\nn\n";
+            let mut input = &answers[..];
+            let mut out = Vec::new();
+            let result = ask(
+                &Say(catalog),
+                &mut input,
+                &mut out,
+                &file,
+                &home,
+                Ui::None,
+                None,
+            );
+            assert!(matches!(result, Err(code) if code == ExitCode::from(1)));
+            assert_eq!(input, answers);
+            assert!(out.is_empty());
+            assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+        }
     }
 
     #[test]

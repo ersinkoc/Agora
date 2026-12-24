@@ -1,0 +1,1 @@
+- Setup checks whether it can save your settings before asking its first question. Changing the listening address when starting the program no longer suggests an extra restart.
