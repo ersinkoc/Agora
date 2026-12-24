@@ -52,6 +52,8 @@ try {
       }
       let hash = projectId ? s.hash.replace('{project}', encodeURIComponent(projectId)) : s.hash;
       if (machineId) hash = hash.replace('{machine}', encodeURIComponent(machineId));
+      // place.map.3d remembers Office. Start the flat map directly so software WebGL cannot delay this separate check.
+      if (s.flatMap) await page.evaluate(() => localStorage.setItem('agora.map.view', 'map'));
       await page.evaluate((h) => { window.location.hash = h; }, hash);
     } else if (s.place) await goPlace(page, s.place);
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
