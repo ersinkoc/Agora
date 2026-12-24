@@ -1,1 +1,0 @@
-- If a machine’s reply cannot be read, the window stops waiting and tells you to check whether the action finished. Before, it waited without end.

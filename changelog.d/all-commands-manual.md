@@ -1,1 +1,0 @@
-- The manual now lists every command in English and Turkish, with its effect and what to check before changing saved data.

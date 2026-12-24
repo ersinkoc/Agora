@@ -1,1 +1,0 @@
-- **Waiting messages survive a restart after a role change or task handoff.** If an agent's role changed or its task was handed to another agent, that notice and later unread messages disappeared when this machine next restarted, including during an update. They now remain in the agent's inbox.

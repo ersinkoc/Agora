@@ -1,1 +1,0 @@
-- Turkish: machine status said “Makine uzakta” and the update action said “Şimdi bak”; they now say “Makine çevrim dışı” and “Güncellemeleri denetle”, with clearer labels in Settings and Usage.

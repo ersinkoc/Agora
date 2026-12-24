@@ -1,1 +1,0 @@
-- In the Agents list, a project’s counts fold into one when there is too little room, even if the font loads late or reduced motion is enabled.

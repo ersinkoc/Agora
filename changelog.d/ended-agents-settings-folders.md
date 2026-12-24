@@ -1,1 +1,0 @@
-- When an agent started in a project folder is forgotten, Agora removes its extra settings folder from Agora’s home on this machine. Before, that folder stayed behind.

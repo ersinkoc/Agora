@@ -1,1 +1,0 @@
-- On phones, Helper names wrap with their separators.

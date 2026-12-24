@@ -1,1 +1,0 @@
-- On phones, the stray line under Agents is gone.

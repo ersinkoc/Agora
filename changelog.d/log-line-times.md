@@ -1,1 +1,0 @@
-- New lines in `hub.log` and `node.log` start with their time (UTC); earlier lines remain as they were. On Linux and macOS, when a machine’s Agora stops, it closes its connection first, so `hub.log` no longer records an error that looks like a broken connection.

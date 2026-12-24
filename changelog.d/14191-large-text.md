@@ -1,1 +1,0 @@
-- With large browser text, machine checkboxes stay separate from the refusal option, long action labels wrap and tall prompts scroll. The details panel stays in its own column on a wide screen.

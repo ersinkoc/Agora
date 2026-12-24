@@ -1,1 +1,0 @@
-- When showing changes, the local service now reads a private copy of the Git index. Interrupting that read no longer leaves a lock that blocks commits in your project.

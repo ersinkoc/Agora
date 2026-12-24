@@ -1,1 +1,0 @@
-- Team chat keeps room names and timestamps apart in long lists. On a phone, the empty list explains where messages will appear, and Send stays clear of the home indicator while the keyboard is open.

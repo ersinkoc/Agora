@@ -1,1 +1,0 @@
-- Return to the same Helper form in Settings to finish an unsaved first message in this window.

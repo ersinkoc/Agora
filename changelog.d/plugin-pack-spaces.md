@@ -1,1 +1,0 @@
-- The plugin packing example works when the folder name contains spaces.

@@ -1,1 +1,0 @@
-- On Windows, the installer gives you a command you can paste when the program is outside your PATH. It explains how to retry a missing version or a failed connection, and keeps the installed program usable if it cannot update PATH.

@@ -1,1 +1,0 @@
-- The GitHub tab now offers Try again when it cannot read the project while connected.

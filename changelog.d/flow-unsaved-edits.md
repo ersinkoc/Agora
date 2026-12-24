@@ -1,1 +1,0 @@
-- Closing flow setup now asks before discarding changes to the flow text.

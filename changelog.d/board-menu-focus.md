@@ -1,1 +1,0 @@
-- Closing Details from a task’s shortcut menu used to return focus to the board. It now returns to the control on that card.

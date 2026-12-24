@@ -1,1 +1,0 @@
-- Holding Enter, Space or Escape as a dialog closed could send repeated keys to the terminal. The repeats now stay in the dialog until you release the key.

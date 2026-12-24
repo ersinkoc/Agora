@@ -1,1 +1,0 @@
-- A message sent to a Codex or WrongStack agent is no longer typed into a dialog that opens just after its empty input box. Agora checks that the input box is ready before sending the rest; if the screen changes at the last moment, it stops typing for every agent kind. Before, each letter could act as a key in the dialog.

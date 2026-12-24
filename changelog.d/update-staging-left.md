@@ -1,1 +1,0 @@
-- An update from the window no longer leaves its downloaded program behind (about 40 MB). The next start also removes one left by an earlier update.

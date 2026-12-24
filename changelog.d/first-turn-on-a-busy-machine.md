@@ -1,1 +1,0 @@
-- **An agent you started stands by for messages after its first turn even when the machine was busy.** Before, if Agora took more than a second to note the end of that turn, a message to the idle agent waited for a slower terminal notice or its next turn.

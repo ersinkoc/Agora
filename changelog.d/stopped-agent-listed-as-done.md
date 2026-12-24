@@ -1,1 +1,0 @@
-- `agora agent list` no longer shows a stopped agent as working when its machine restarted Agora while the agent was being closed.

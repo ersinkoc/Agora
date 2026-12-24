@@ -1,1 +1,0 @@
-- Tab and Shift+Tab now leave a menu in the same order as they leave its button. Tab used to start again at the top of the window.

@@ -1,1 +1,0 @@
-- GitHub comments, private instructions and preview notes are easier to see as text boxes.

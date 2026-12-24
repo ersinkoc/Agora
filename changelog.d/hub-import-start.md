@@ -1,1 +1,0 @@
-- After `agora hub import`, the command shows how to start the imported folder.

@@ -1,1 +1,0 @@
-- On a phone, you can scroll to the task form buttons while the keyboard is open.
