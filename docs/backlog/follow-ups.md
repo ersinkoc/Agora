@@ -13,7 +13,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
   times out of three alone; a whole run on another Windows machine was green. `agora-node/tests/skip_approval.rs`
   (`an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick`) gives the slow agent 10 s to start; the whole test takes 7 to 8 s there
-  even alone. `agora-hub/src/server/replica/tests.rs` (`a_flush_is_held_only_once_its_whole_round_is_acknowledged`) waits 5 s for a flush whose
+  even alone. It also missed the start in t-13262. Check the thread's start and connection times and its result on failure.
+  Keep the 1.5 s bound on the other agent's reply.
+  `agora-hub/src/server/replica/tests.rs` (`a_flush_is_held_only_once_its_whole_round_is_acknowledged`) waits 5 s for a flush whose
   acknowledgements are sent for 1.5 s, and got `TimedOut`. Find what each waits for before making a wait longer.
   The two port tests in `agora/tests/front_door.rs` (`two_first_starts_at_once_get_a_port_each`,
   `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept`) can be red on a busy disk too: a hub that needs more than the 20 s
@@ -172,11 +174,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Start and remove on a login service that macOS loaded itself at login: not tried** (t-13285, agent-36). Agora now knows such a job
   as its own (`path = (submitted by smd.<pid>)`), so `agora service remove` reaches `launchctl bootout` and a start `kickstart`. Only a
   real login makes such a job; try both on a test account's own entry after logging out and in.
-- **Check both Git outputs if an unreadable path appears deleted again** (t-13036, F517860). With long paths disabled on
-  Windows, Git exited successfully for a 357-character path the node could read. The patch said `deleted file mode` and the
-  raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated
-  folder. With no names the web client reads the patch alone and does not show `paths_truncated`. Look for a second reproducer
-  before changing how Changes handles read warnings.
 - **Which id Claude Code's hooks report after it moves a running conversation in place is not measured** (t-12337, agent-249).
   The node keeps the held (launch) id for the live run, so if the hooks name the new file's id instead, decision 6 refuses them.
   A person would see the agent's card stuck on a stale state (hook states stop, only the screen speaks) and its stand mail stop,
@@ -387,10 +384,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   proof against the agent's own reader (a person's run, or a reader the agent's makers publish). Not a stricter node rule without that
   proof (agent-204, 2026-12-09): one could refuse legitimate nested values. Record: `docs/reviews/2026-12-09-evidence-audit-shared-items.md`.
 
-- **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, WHITE, 2026-12-08, unexplained). The saved
-  hub did not answer, a scratch hub was up, and `hub.json` became the scratch one. Ten watched starts since did not repeat it. At the
-  next sighting read `connect.log` (apps/desktop/README.md): its `connected` line says which process saved the hub and why (`submit`,
-  `saved`, `other`).
+- **The desktop app twice changed `hub.json` without a click on Connect** (t-4246, WHITE). A scratch hub replaced the
+  unreachable saved hub. Ten starts did not repeat it. If it recurs, check the `connected` line in
+  [connect.log](../../apps/desktop/README.md) for the process and cause.
 
 - **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558). It asks by IPv4 broadcast and the
   IPv6 group; nothing holds the members' addresses, so one on another network (a VPS, a VPN) counts as not answering. On a Mac a process
@@ -420,9 +416,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The direct terminal path** (M3.8, ADR-0023, t-6740): measure a key's echo with window and node on one machine and the hub across a WAN
   (`browser-harness.mjs`'s remote mode) once such a machine is free. Built only if the echo passes 16 ms, expected beyond about 7 ms of
   round trip.
-- **Real clicks on the desktop app's links** (t-2886, **human**, release checklist). Every row passed with the page's own clicks on all
-  three systems. Left for a person: on Linux L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md) and B1/B2; on
-  Windows B2 with the fixed page and B1 in the dark theme.
+- **Desktop links need real clicks** (t-2886, **human**). Linux needs [L1–L4](../reviews/2026-12-04-desktop-links-checklist.md)
+  and [B1/B2](../reviews/2026-12-05-desktop-linux.md). Windows needs B1 in the dark theme and B2 on the fixed page.
+  B1 opens the saved hub in the browser. A second press within a second (B2) should neither open it again nor show an error.
 - **Pane moves and a file drop with a real mouse on macOS** (t-3078, **human**). In the desktop app: a pane's name to another's edge and
   middle, a tab's × click, and a Finder file on a Shell pasting its quoted path. The page part passes in Chrome and WebKit
   (`scripts/e2e-pane-move.mjs`).
@@ -493,11 +489,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   manifest without that line in the node's manifests folder, one message to a real agent of each arrives whole; then the line goes. A
   Claude Code text over 800 code units goes in one write in any case: a capture of its box after one character and then a long text
   would show whether the placeholder rule can take it.
-- **The desktop window's first frames aren't measured on Linux and Windows** (t-12496, 2026-12-21). On macOS the window was white for
-  about 35 ms at each start on a dark system (9 of 9 starts), after about 50 ms of the system's grey; it now has its first screen's
-  colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
-  tao 0.37.2) the same call colours the window and the webview under it on both, before the window is shown; nobody has looked yet.
-  The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
+- **Check the first frame of the desktop window on Linux and Windows** (t-12496). On a dark system, look for a white
+  flash before the page appears. The colour set in `ground.rs` fixed it on macOS (16/16 starts). The other two systems
+  still need a measurement.
 - **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
   `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
   its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
@@ -586,29 +580,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   nothing on Windows) are Unix by nature; `private_worktrees.rs` and `local_stream_wait.rs` have their Windows cases since;
   `host_updated.rs` and `git_config_cleanup.rs` are in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
   Windows only with Git's `usr\bin` on PATH.
-- **Whether a Modern Standby's low-power idle counts as sleep for the time awake is not measured** (t-14364). A job's and a check's
-  time limit is counted on `agora_platform::awake`, on Windows `QueryUnbiasedInterruptTime`, which Microsoft documents as leaving
-  out sleep and hibernation. Whether a laptop in Modern Standby (S0 low-power idle, the usual "sleep" of newer laptops) is left out
-  too, reports disagree. If it is not, a long Modern Standby still counts toward a job's limit, as before the change. A person can
-  see it on their own laptop: run `powercfg /a` (it names "Standby (S0 Low Power Idle)" when the laptop has it), start a job with a
-  time limit of one hour that runs longer (for example a test suite), close the lid for two hours, open it, and look whether the job
-  was ended as timed out.
+- **Does Modern Standby count toward a job or check's time limit?** (t-14364). Windows uses `QueryUnbiasedInterruptTime`.
+  On a laptop where `powercfg /a` lists S0 low-power idle as available (WHITE lacks it), start a long job with a one-hour
+  limit and close the lid for two hours. Does it time out on wake? Ordinary sleep and hibernation do not count.
 
-- **An agent that exits 0 by itself just before a session end is recorded as finished and not offered** (t-13371). A clean exit
-  (code 0) is a finished agent; one the node sees before it hears of the log off or shutdown is recorded ended (`end "self"`) and
-  is neither offered to Resume nor brought back by `resume = "auto"`. Shown on Windows with the order set by the test
-  (`a_windows_session_end_heard_after_an_agent_ended_cleanly`, ignored); since t-13371 the node asks Windows to be told first
-  (shutdown level 0x3FF), which the documented order should make rare, but that order was not seen at a real log off, and what
-  Claude Code and Codex exit with when Windows closes their console is not measured (the default handler's 0xC000013A is a crash,
-  restarted and not ended).
-- **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
-  2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
-  machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
-  and did not come back idle. The node's own reconnect after a hub restart (t-4638: this machine's URLs dialled together,
-  `TOGETHER_AT_MOST` 16) is back in a median of 1.4 s, worst 1.9-2.1 s over 37 reconnects, against a median of 1.6 s and worst
-  2.9 s before. A round over 3 s on WHITE now means a loaded machine; look at what else ran before changing the redial waits.
-  The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
-  link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
+- **An agent that exits 0 before Windows tells the node of sign-out is not offered to Resume** ([F518467](../reviews/2026-12-22-windows-machine-restart.md), t-13371).
+  The ignored test forces that order. With permission, check the order and exit codes at a real sign-out on AERO (see #1231).
 
 - **Node.js and Bun agents cannot spawn when confined** (ADR-0105). libuv makes the child's pipes with NULL security attributes
   (`src/win/pipe.c`); its issue 5464 and fix 5467 are still open (looked 2026-12-24, newest release 1.53.0). Done when a Node.js and a Bun
@@ -622,11 +599,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - a folder on a data volume's default ACL is refused with `label_failed` until the person runs `agora confinement prepare-folder`;
   - an ended confined agent says only "Finished", with no reason; Codex's sign-in menu is read as Idle.
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
-- **Performance budget missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
-  200 ms on 2026-11-25. It needs a reboot to measure again, with the person's yes. Warm, the start is 111–204 ms on 0.3.86 (median 140;
-  [the split](../design/performance.md#windows-11-again-on-0386-t-10809-2026-12-18): git about 45 ms, built-in manifests 7–17 ms after
-  t-10809). Keystroke → echo is met there since (p95 9.0–9.4 ms; conhost's paint throttle no longer shows). Option, not a task: a
-  bundled conhost (OpenConsole.exe) would need its own measurement and an ADR.
+- **Windows 11 cold start exceeds the ADR-0022 budget.** After a boot the node took 2,760 ms against 200 ms (2026-11-25).
+  [Warm starts](../design/performance.md#windows-11-again-on-0386-t-10809-2026-12-18) took 111–204 ms on 0.3.86.
+  Measure the first start after a boot again with the person's permission.
 
 ## Previews (ADR-0088)
 
@@ -650,8 +625,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A second run timed out seeding a job with `job_submit`. The same tree at normal I/O priority reached 220/220.
   Check readiness of the view, peer and job service separately before changing any timeout.
 
-- **A busy terminal may delay input to a second terminal on Windows** (`flooding_terminal_does_not_delay_input_to_another`, 3.372 s once).
-  WHITE, 2026-12-24: 8 alone and 16 in fours, at most 216 µs to write and 126 ms to see the echo. Cause unknown. Keep the 2 s limit.
+- **A busy terminal may delay input to a second terminal on Windows** (`flooding_terminal_does_not_delay_input_to_another`).
+  Echo took 3.372 s and 6.156 s (t-13262). On WHITE, 8 runs alone and 16 in fours took at most 216 µs to write and 126 ms
+  to see the echo (2026-12-24). Keep the 2 s limit. If it recurs, time the write and the echo separately.
 
 - **The 10 s wait for four launches in `resume_fork.rs`** timed out on 0.3.96, not reproduced in 14 runs on WHITE (2026-12-24).
   In 13 timed runs (1–4 at once), the wait took 1,643–2,834 ms, ticks together 293–600 ms and each shell script 86–462 ms. Keep the limit.
@@ -660,14 +636,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
   150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
   Alone it passed 10/10. Record the gaps if it recurs. The control does not prove the scheduling of the original failure.
-- **Two Windows timeouts under load** (t-13262, 2026-12-23). In the combined adapter and
-  node run, `skip_approval.rs` did not see the slow agent within 10 seconds, and
-  `terminal.rs` took 6.156 seconds to echo input beside a flood (limit 2 seconds).
-  Neither failure returned in five runs of each file alone (140/140 and 90/90), or in one
-  more beside `workspace_cleanup` (28/28 and 18/18). The cause is unknown. The first
-  test now records when the thread started and connected. If the agent is missing again,
-  check whether the start is still pending or returned a refusal, another result or a panic.
-  Keep the 1.5-second bound for the other agent's reply.
 - **`pair_cli` on macOS, 2026-12-23.** Once in the full suite beside two Vitest workers,
   `a_terminal_that_falls_behind_never_closes_a_round_opened_again_in_a_window` saw no terminal output in 60 s waiting for
   "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone
