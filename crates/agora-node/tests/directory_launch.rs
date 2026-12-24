@@ -714,6 +714,66 @@ fn directory_diff_cannot_show_tracked_or_untracked_changes_in_the_parent_checkou
     );
 }
 
+/// ADR-0209: the recorded project is still the plain folder, but the confined
+/// program works in the repository there now, outside the node's protected home.
+#[test]
+fn a_confined_resume_uses_the_repository_in_the_selected_folder() {
+    if !supported() || !agora_platform::sandbox_supported() {
+        return;
+    }
+    let mut e = Env::new("confined-git");
+    let repo =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("resume-git-{}", std::process::id()));
+    remove_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    // An unborn repository prevents a surrounding source checkout from naming this folder.
+    git(&repo, &["init", "-q"]);
+    e.restart(|root|{
+        let program = serde_json::to_string(&fake()).unwrap();
+        std::fs::write(root.join("manifests/continuing.toml"), format!(
+            "kind = \"continuing\"\ndisplay_name = \"Continuing\"\nversion = \"1\"\nmin_engine = 2\n\
+             [process]\nlaunch = [{program}, \"--probe-directory\", \"started.json\"]\n\
+             [resume]\nargv = [{program}, \"--probe-directory\", \".git/resumed.json\", \"--resume\", \"{{session_id}}\"]\n\
+             [session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n"
+        )).unwrap();
+    });
+    let mut c = e.client();
+    let info = inspect(&mut c, &repo, false);
+    assert!(agora_core::ProjectId::is_directory(&info.project_id));
+    let id = launch(&mut c, &info, "continuing", false).agent_id;
+    drop(c);
+    e.restart(|_| {
+        git(&repo, &["commit", "--allow-empty", "-qm", "first"]);
+    });
+    let node = e.node.as_ref().unwrap();
+    node.supervisor
+        .lock()
+        .unwrap()
+        .set_sandbox(agora_node::sandbox::SandboxPolicy {
+            level: agora_node::sandbox::Level::Worktree,
+            ..Default::default()
+        });
+    e.client()
+        .call(Cmd::AgentResume(v1::AgentResume {
+            agent_id: id.clone(),
+            new_session: false,
+            authorization: None,
+        }))
+        .unwrap()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    while !repo.join(".git/resumed.json").is_file() {
+        assert!(
+            Instant::now() < until,
+            "the probe did not write in the new repository"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(node.ledger.get(&id).unwrap().project_id, info.project_id);
+    drop(e);
+    remove_all(&repo);
+}
+
 #[test]
 fn confined_selected_subfolders_cannot_write_to_the_parent_checkout() {
     if !supported() || !agora_platform::sandbox_supported() {

@@ -652,7 +652,7 @@ kept as stored (F2420), so the folded board stays usable. A member's grant is st
 spelling. A node compares a confirmed
 folder binding, a resumed agent's recorded project, a signed launch's project and a device's `device.<id>.projects` with the
 folder's id after folding both, so an id that differs only by this fold is the same project (no `directory.identity_changed`,
-no `agent.folder_changed`); any other change still needs `accept_identity_change`.
+no `agent.folder_changed`); a new launch still needs `accept_identity_change` for any other change. A continuation can keep its recorded project under ADR-0209.
 ADR-0189: the same fold names a repository in the table of known moves (`agora_core::KNOWN_MOVES`, compiled in) where it lives
 now: `github.com/ersinkoc/agora#<root>` is read as `github.com/agorawing/agora#<root>` everywhere the case fold applies, and a
 statement the owner signed under the former id (a team grant, a flow, a start grant, a shared item's scope, a GitHub action) is
@@ -1109,8 +1109,14 @@ All additions; nothing published changed.
   a new session of the same kind in the same folder and forgets the old session id. A person's `AgentResume` also takes an ended agent the ledger still keeps (stopped on request or ended by itself, ADR-0060
   Amendment C); the node's own resumes do not. Refusals: `agent.not_interrupted` (not held as
   interrupted or ended), `agent.folder_changed` (the folder is gone, or a directory agent's folder now has another project identity,
-  ADR-0052), `agent.parent_not_running` (a helper is resumed only while the agent that started it runs; its grants and approvals are
-  not restored), and the same node policy and limits as a start (`agent.sandbox_unavailable`, `node.resource_limit`, ...). Over the
+  ADR-0052, except for the continuations below), `agent.parent_not_running` (a helper is resumed only while the agent that started it runs; its grants and approvals are
+  not restored), and the same node policy and limits as a start (`agent.sandbox_unavailable`, `node.resource_limit`, ...). ADR-0209 allows two changes on a continuation:
+  the selected folder itself became a Git repository at the same canonical path (a repository above it does not count), or
+  a repository without a remote gained one with the same root commit, including a registered checkout or its managed worktree.
+  The project stays the one recorded at launch. This includes automatic resume, resume for mail and a fork that
+  the node makes to continue a native session. It excludes Start again and a new launch that picks a conversation.
+  An unreadable project file returns `protocol.invalid_message` with `field = resume_identity`. A resource shortage returns
+  `node.resource_limit`. After correcting the problem the person can retry. Over the
   hub it is signed like `agent.launch`, with the same `DirectoryAuthorization` and message:
   `directory-action-v1\0node\0resume\0agent_id\0\0\0new_session\00\0nonce\0expires_at_ms` (operation `resume`, the agent's
   local id in the `path` field, kind and project empty, `option` the `new_session` flag, `identity_change` `0`); a hub cannot resume

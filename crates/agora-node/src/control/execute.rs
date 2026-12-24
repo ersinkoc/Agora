@@ -1946,6 +1946,46 @@ pub(crate) fn resume_agent_as(
     resume_agent_who(ctx, agent_id, new_session, carry_on, by)
 }
 
+/// ADR-0209: a remote added to the recorded root. Reconstruct the old id, never
+/// the new remote's project, for both registered checkouts and selected folders.
+fn before_remote(recorded: &str, current: &agora_core::ProjectId) -> Option<agora_core::ProjectId> {
+    current.remote()?;
+    let old = agora_core::ProjectId::new(None, current.root_commit()).ok()?;
+    (old.to_string() == recorded).then_some(old)
+}
+
+/// A folder key proves only this path on this node. HeldFolder guards it during the resume,
+/// not against a replacement at the same path before the node opened it.
+fn continuing_project(
+    node: &str,
+    recorded: &str,
+    info: &v1::DirectoryInfo,
+    current: &agora_core::ProjectId,
+) -> Option<agora_core::ProjectId> {
+    use agora_core::ProjectId;
+    if info.portable || info.git_root.is_empty() || current.root_commit().is_empty() {
+        return None;
+    }
+    if !ProjectId::is_directory(recorded) {
+        return before_remote(recorded, current);
+    }
+    let git_dir = std::fs::symlink_metadata(Path::new(&info.path).join(".git")).ok()?;
+    if info.git_root != info.path || !git_dir.is_dir() || agora_platform::is_reparse_point(&git_dir)
+    {
+        return None;
+    }
+    let old = ProjectId::directory(node, &info.path);
+    (old.to_string() == recorded).then_some(old)
+}
+
+fn resume_identity_error(e: Error) -> Error {
+    if e.code == ErrorCode::NodeResourceLimit {
+        e
+    } else {
+        invalid("resume_identity")
+    }
+}
+
 fn resume_agent_who(
     ctx: &ControlContext,
     agent_id: &str,
@@ -2016,8 +2056,7 @@ fn resume_agent_who(
             new_session = true;
         }
     }
-    // The folder must still be the one the agent worked in: there, a directory, with the same project identity (ADR-0052), and for a
-    // selected folder the same canonical path and no unconfirmed change of its identity.
+    // ADR-0052 and ADR-0209: the same canonical folder and the recorded project, even when the folder gained Git.
     // F1021: a selected folder is held from before it is checked, and the agent is resumed in the held folder: one that the path no
     // longer leads to after the check (it, or a folder above it, moved or swapped for a link) is refused.
     let held = entry
@@ -2025,21 +2064,48 @@ fn resume_agent_who(
         .then(|| agora_platform::HeldFolder::open(&folder));
     let project = if entry.directory {
         let (info, project) = crate::directory::inspect(&entry.folder, &ctx.node_id, false)
-            .map_err(|_| folder_changed())?;
-        let confirmed = ctx
-            .directories
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .previous(&info)
-            .is_empty();
-        // ADR-0115: an agent recorded before this node folded its project's id resumes in the same project.
-        if info.path != entry.folder
-            || !agora_core::same_project(&info.project_id, &entry.project_id)
-            || !confirmed
+            .map_err(|e| {
+                if e.code == ErrorCode::NodeResourceLimit
+                    || e.params.get("field") == Some(&"directory.metadata".into())
+                {
+                    resume_identity_error(e)
+                } else {
+                    folder_changed()
+                }
+            })?;
+        if info.path != entry.folder {
+            return Err(folder_changed());
+        }
+        // A refused Git link or pointer must not look like the plain folder
+        // the session started in. An unreadable .git directory is unchanged.
+        if !new_session
+            && info.git_root.is_empty()
+            && !info.portable
+            && std::fs::symlink_metadata(folder.join(".git")).is_ok_and(|m| {
+                m.is_symlink()
+                    || agora_platform::is_reparse_point(&m)
+                    || (m.is_file() && git::checkout_root(&folder).is_none())
+            })
         {
             return Err(folder_changed());
         }
-        project
+        let previous = ctx
+            .directories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .previous(&info);
+        // ADR-0115 keeps folded spellings. Only a continuation may retain its old
+        // project across a Git transition, including a fork made by the node on resume.
+        if previous.is_empty() && agora_core::same_project(&info.project_id, &entry.project_id) {
+            project
+        } else if !new_session {
+            // The owner may have confirmed another agent's project here since.
+            // This continuation never overwrites that binding.
+            continuing_project(&ctx.node_id, &entry.project_id, &info, &project)
+                .ok_or_else(folder_changed)?
+        } else {
+            return Err(folder_changed());
+        }
     } else {
         let checkout = git::discover_checkout(&folder).map_err(|e| match e {
             git::GitError::NoRoom { .. } => e.to_protocol(),
@@ -2047,13 +2113,17 @@ fn resume_agent_who(
         })?;
         // ADR-0052 Amendment A (option A): a run recorded under the checkout's id (before) or its `.agent-project.json` id (since)
         // resumes in that recorded project. The file in an agent's worktree can only name the project the run already has.
-        let file = crate::directory::checkout_project(&checkout);
         if agora_core::same_project(&checkout.project.to_string(), &entry.project_id) {
             checkout.project
-        } else if agora_core::same_project(&file.to_string(), &entry.project_id) {
-            file
         } else {
-            return Err(folder_changed());
+            match crate::directory::read_portable(&checkout.root).map_err(resume_identity_error)? {
+                Some(file) if agora_core::same_project(&file.to_string(), &entry.project_id) => {
+                    file
+                }
+                None if !new_session => before_remote(&entry.project_id, &checkout.project)
+                    .ok_or_else(folder_changed)?,
+                _ => return Err(folder_changed()),
+            }
         }
     };
     let checked = held

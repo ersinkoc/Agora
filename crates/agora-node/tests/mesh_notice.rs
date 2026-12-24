@@ -5,6 +5,7 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+mod resume_git;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2006,6 +2007,40 @@ fn wait_long(what: &str, f: &dyn Fn() -> bool) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// ADR-0209: the notice continues the session in the project in which its sender knew it.
+#[test]
+fn mail_continues_the_same_project_after_a_first_commit() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::for_resume("mail-git");
+    let manifest = env.root.join("manifests/once.toml");
+    let mut text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("min_engine = 1", "min_engine = 2");
+    let launch = text
+        .lines()
+        .find_map(|s| s.strip_prefix("launch = "))
+        .unwrap();
+    let mut args: Vec<String> = serde_json::from_str(launch).unwrap();
+    args.extend(["--session-id".into(), "{session_id}".into()]);
+    let launch = serde_json::to_string(&args).unwrap();
+    text.push_str(&format!("\n[resume]\nargv = {launch}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n"));
+    std::fs::write(&manifest, text).unwrap();
+    restart(&mut env);
+    let id = dormant_once(&env);
+    let before = env.node().ledger.get(&id).unwrap();
+    assert!(!before.session_id.is_empty());
+    resume_git::first_commit(&env.folder);
+    let reply = send_answer(&env, "sender-git", &id);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    wait_long("mail resume", &|| resume_lines(&env, &id, " resumed ") == 1);
+    let after = env.node().ledger.get(&id).unwrap();
+    assert_eq!(after.project_id, before.project_id);
+    assert_eq!(after.session_id, before.session_id);
+    assert!(env.audit().contains("fresh=0"));
 }
 
 /// t-6413 (F2650, ADR-0167 Amendment B point 5): at most three resumes for mail per agent an hour, a node's restart or not. After three,

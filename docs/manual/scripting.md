@@ -73,6 +73,10 @@ agora agent resume agent-1 --again
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
 
+If you make the folder a Git repository, you can still resume the conversation. The same applies when you add the first
+remote to a repository with the same root commit. The agent stays in its original project. A new agent in the same folder
+uses the repository's project. If the root commit or an existing remote changes, start a new agent there.
+
 After the local service restarts, a helper agent that could not come back because its parent was not running waits for that same parent. If the parent starts or resumes within an hour of the restart, the service tries the helper once more under the current resume policy.
 
 If a machine has used all its terminals, starting another agent says so. Free a terminal or wait for another program to end; macOS allows 511 terminals in all.

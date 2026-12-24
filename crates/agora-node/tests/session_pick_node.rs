@@ -10,6 +10,7 @@
 mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
+mod resume_git;
 #[path = "short_socket/mod.rs"]
 mod short_socket;
 use agora_node::{
@@ -297,6 +298,22 @@ fn param(e: &v1::ErrorInfo, key: &str) -> String {
         Some(v1::param_value::Value::Str(s)) => s.clone(),
         other => panic!("{other:?}"),
     }
+}
+
+// ADR-0209: a new launch that picks a conversation is not a resume of an agent.
+#[test]
+fn picking_a_conversation_after_a_first_commit_requires_the_current_project() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("pick-git");
+    let info = e.inspect();
+    e.conversation("pick-git", SID, &info.path);
+    resume_git::first_commit(std::path::Path::new(&info.path));
+    let err = e.launch(&info, SID).unwrap_err();
+    assert_eq!(err.code, "protocol.invalid_message");
+    assert_eq!(param(&err, "field"), "directory.project_id");
+    assert!(e.reports().is_empty());
 }
 
 #[test]

@@ -5,7 +5,11 @@ auth-forbidden = Bunu yapmaya izniniz yok ({ $action }). Bu Agora'nın sahibi er
 auth-device_revoked = Bu cihaz ({ $device_id }) kaldırıldı ve artık bağlanamaz. Cihazlarınızı incelemek için oturum açtığınız başka bir cihazı kullanın.
 protocol-unsupported_generation = Bu sürüm uyumlu değil: sunulan { $offered }, desteklenen { $supported }. Her iki makinede de Agora'yı güncelleyip yeniden deneyin.
 protocol-capability_missing = Karşı taraf { $capability } özelliğini desteklemiyor. Her iki makinede de Agora'yı güncelleyip yeniden deneyin.
-protocol-invalid_message = İstek geçerli değildi (alan: { $field }).
+protocol-invalid_message =
+    { $field ->
+        [resume_identity] Bu makine .agent-project.json dosyasını okuyamadı. Dosyayı kontrol edip konuşmayı sürdürmeyi yeniden deneyin.
+       *[other] İstek geçerli değildi (alan: { $field }).
+    }
 protocol-producer_mismatch = { $node_id } makinesi başka bir adla ({ $producer_id }) kaydedilmiş olaylar gönderdi. Agora'nız bunları reddetti.
 node-offline = { $node_id } makinesi bağlı değil. Makinenin açık ve ağa bağlı olduğunu, Agora'nın da o makinede çalıştığını kontrol edip yeniden deneyin.
 node-unknown = Agora'nız { $node_id } makinesini tanımıyor.

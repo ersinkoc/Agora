@@ -70,6 +70,10 @@ agora agent resume agent-1 --again
   Hizmet zorla kapatıldığında ajan hâlâ çalışıyorsa Durdur, elle sonlandıracağınız süreci adlandırabilir.
 - `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz. Kendinizin durdurduğu bir ajanı da, makine onu tuttuğu sürece (14 gün) geri getirir.
 
+Klasörü Git deposuna dönüştürseniz de konuşmayı sürdürebilirsiniz. Aynı kök commit’e sahip bir depoya ilk uzak adresi
+eklediğinizde de konuşma sürer. Ajan ilk projesinde kalır. Aynı klasörde yeni bir ajan başlatırsanız deponun projesini
+kullanır. Kök commit veya mevcut uzak adres değişirse o klasörde yeni bir ajan başlatın.
+
 Yerel hizmet yeniden başladıktan sonra, üst ajanı çalışmadığı için geri dönemeyen bir yardımcı ajan aynı üst ajanı bekler. Üst ajan yeniden başlamadan sonraki bir saat içinde başlatılır veya sürdürülürse yerel hizmet yardımcıyı geçerli sürdürme ilkesiyle bir kez daha dener.
 
 Makinedeki tüm terminaller kullanılıyorsa yeni ajan başlatma komutu bunu bildirir. Bir terminali boşaltın veya başka bir programın bitmesini bekleyin; macOS genelinde en fazla 511 terminal açılabilir.

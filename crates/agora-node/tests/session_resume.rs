@@ -4,12 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+mod resume_git;
 use agora_node::{
     control::Client,
     daemon::{Node, NodeConfig},
     supervisor::NodeLimits,
 };
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+use resume_git::{first_commit, git_in};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
@@ -349,6 +351,10 @@ impl Env {
     }
 
     fn start(&mut self) {
+        self.start_with_projects(vec![]);
+    }
+
+    fn start_with_projects(&mut self, projects: Vec<PathBuf>) {
         self.doing("stopping the node");
         self.node = None;
         self.doing("starting the node");
@@ -360,7 +366,7 @@ impl Env {
                 data_dir: self.root.join("data"),
                 worktree_root: self.root.join("worktrees"),
                 manifests_dir: fake_agent_bin::guarded_manifests(self.root.join("manifests")),
-                projects: vec![],
+                projects,
                 limits: NodeLimits::default(),
             })
             .unwrap(),
@@ -660,6 +666,292 @@ fn args(report: &serde_json::Value) -> Vec<String> {
         .iter()
         .map(|a| a.as_str().unwrap().to_string())
         .collect()
+}
+
+fn add_origin(folder: &Path) {
+    git_in(
+        folder,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/team/project.git",
+        ],
+    );
+}
+
+#[test]
+fn a_conversation_keeps_its_project_as_the_folder_becomes_a_repository() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("gains-git");
+    let id = e.launch("probe");
+    let project = e.node().ledger.get(&id).unwrap().project_id;
+    assert!(agora_core::ProjectId::is_directory(&project));
+    let session = e.session(&id);
+    assert!(!session.is_empty());
+    for stage in 0..4 {
+        e.node = None;
+        match stage {
+            1 => git_in(&e.folder(), &["init", "-q"]),
+            2 => git_in(&e.folder(), &["commit", "--allow-empty", "-qm", "first"]),
+            3 => add_origin(&e.folder()),
+            _ => {}
+        }
+        e.start();
+        if stage >= 2 {
+            assert_eq!(e.resume(&id, true).unwrap_err(), "agent.folder_changed");
+        }
+        assert_eq!(e.resume(&id, false).unwrap().agent_id, id);
+        e.wait("the probe is back", |e| e.running(&id));
+        let entry = e.node().ledger.get(&id).unwrap();
+        assert_eq!(entry.project_id, project);
+        assert_eq!(entry.session_id, session);
+    }
+}
+
+#[test]
+fn a_repository_gaining_a_remote_keeps_its_original_project_on_auto_resume() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("gains-origin");
+    first_commit(&e.folder());
+    let id = e.launch("probe");
+    let project = e.node().ledger.get(&id).unwrap().project_id;
+    assert!(project.starts_with('#'));
+    e.node = None;
+    add_origin(&e.folder());
+    e.resume_all = true;
+    e.start();
+    assert!(e.running(&id));
+    assert_eq!(e.node().ledger.get(&id).unwrap().project_id, project);
+}
+
+#[test]
+fn a_broken_identity_can_be_repaired_but_a_different_identity_is_refused() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("repair-id");
+    let id = e.launch("probe");
+    let path = e.folder().join(".agent-project.json");
+    e.node = None;
+    first_commit(&e.folder());
+    std::fs::write(&path, "{").unwrap();
+    e.start();
+    assert_eq!(
+        e.resume(&id, false).unwrap_err(),
+        "protocol.invalid_message"
+    );
+    std::fs::write(
+        &path,
+        r#"{"project_id":"12345678-1234-4234-8234-123456789abc"}"#,
+    )
+    .unwrap();
+    assert_eq!(e.resume(&id, false).unwrap_err(), "agent.folder_changed");
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(e.resume(&id, false).unwrap().agent_id, id);
+}
+
+#[test]
+fn a_new_remote_or_root_cannot_replace_the_recorded_one() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("other-git");
+    first_commit(&e.folder());
+    add_origin(&e.folder());
+    let id = e.launch("probe");
+    e.node = None;
+    git_in(
+        &e.folder(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.org/team/other.git",
+        ],
+    );
+    e.start();
+    assert_eq!(e.resume(&id, false).unwrap_err(), "agent.folder_changed");
+    git_in(
+        &e.folder(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.org/team/project.git",
+        ],
+    );
+    git_in(
+        &e.folder(),
+        &[
+            "commit",
+            "--amend",
+            "--allow-empty",
+            "-qm",
+            "different root",
+        ],
+    );
+    assert_eq!(e.resume(&id, false).unwrap_err(), "agent.folder_changed");
+}
+
+#[test]
+fn a_git_file_leading_elsewhere_is_not_the_plain_folder() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("other-git-dir");
+    let id = e.launch("probe");
+    e.node = None;
+    let other = e.root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    first_commit(&other);
+    std::fs::write(
+        e.folder().join(".git"),
+        format!("gitdir: {}\n", other.join(".git").display()),
+    )
+    .unwrap();
+    e.start();
+    assert_eq!(e.resume(&id, false).unwrap_err(), "agent.folder_changed");
+    assert_eq!(e.resume(&id, true).unwrap().agent_id, id);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_git_data_is_not_the_plain_folder() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("linked-dot-git");
+    let id = e.launch("probe");
+    e.node = None;
+    let other = e.root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    first_commit(&other);
+    std::os::unix::fs::symlink(other.join(".git"), e.folder().join(".git")).unwrap();
+    e.start();
+    assert_eq!(e.resume(&id, false).unwrap_err(), "agent.folder_changed");
+}
+
+#[test]
+fn an_unreadable_git_directory_does_not_change_the_plain_folder() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("not-a-repo");
+    std::fs::create_dir(e.folder().join(".git")).unwrap();
+    let id = e.launch("probe");
+    let project = e.node().ledger.get(&id).unwrap().project_id;
+    e.start();
+    assert_eq!(e.resume(&id, false).unwrap().agent_id, id);
+    assert_eq!(e.node().ledger.get(&id).unwrap().project_id, project);
+}
+
+#[test]
+fn both_conversations_keep_their_project_after_the_owner_accepts_the_checkout() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("two-bindings");
+    let a = e.launch("probe");
+    let first = e.node().ledger.get(&a).unwrap().project_id;
+    first_commit(&e.folder());
+    let mut c = e.client();
+    let Some(Ok_::DirectoryInfo(info)) = c
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: e.folder().to_string_lossy().into_owned(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("no directory")
+    };
+    assert_eq!(info.previous_project_id, first);
+    let second = info.project_id;
+    let Some(Ok_::AgentLaunch(started)) = c
+        .call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: info.path,
+            project_id: second.clone(),
+            kind: "probe".into(),
+            accept_identity_change: true,
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("no launch")
+    };
+    drop(c);
+    let bindings = e
+        .root
+        .join("worktrees")
+        .join(agora_node::directory::BINDINGS_FILE);
+    let before = std::fs::read(&bindings).unwrap();
+    e.node = None;
+    add_origin(&e.folder());
+    e.start();
+    for (id, project) in [(a, first), (started.agent_id, second)] {
+        assert_eq!(e.resume(&id, false).unwrap().agent_id, id);
+        assert_eq!(e.node().ledger.get(&id).unwrap().project_id, project);
+        assert_eq!(std::fs::read(&bindings).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_registered_checkout_and_its_managed_worktree_keep_their_project_after_a_remote_is_added() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("registered-remote");
+    first_commit(&e.folder());
+    e.start_with_projects(vec![e.folder()]);
+    let direct = e.launch("probe");
+    let Some(Ok_::AgentStart(work)) = e
+        .client()
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "probe".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("no worktree")
+    };
+    let managed = e.node().ledger.get(&work.agent_id).unwrap();
+    let project = managed.project_id;
+    assert!(!managed.directory && project.starts_with('#'));
+    e.node = None;
+    // Model an older checkout record and a fresh node with no in-memory worktree cache.
+    let ledger = e.root.join("data/sessions/ledger.json");
+    let mut records: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+    let entry = records["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["agent_id"] == direct)
+        .unwrap();
+    entry["directory"] = false.into();
+    std::fs::write(&ledger, serde_json::to_vec(&records).unwrap()).unwrap();
+    agora_node::git::forget_made_worktree(Path::new(&managed.folder));
+    add_origin(&e.folder());
+    e.start_with_projects(vec![e.folder()]);
+    for id in [direct, work.agent_id] {
+        let rec = e.node().ledger.get(&id).unwrap();
+        assert!(!rec.directory);
+        let now = agora_node::git::discover_checkout(Path::new(&rec.folder)).unwrap();
+        assert!(now.project.remote().is_some(), "{now:?}");
+        assert_eq!(e.resume(&id, true).unwrap_err(), "agent.folder_changed");
+        assert_eq!(e.resume(&id, false).unwrap().agent_id, id);
+        assert_eq!(e.node().ledger.get(&id).unwrap().project_id, project);
+    }
 }
 
 #[test]
@@ -1820,7 +2112,14 @@ fn a_forked_resume_continues_under_the_nodes_id_and_falls_back_while_it_was_neve
     // A turn, then a restart: the third id has the conversation now, and is the one resumed.
     turn(&e);
     e.wait("the third conversation", |_| conversation(&third).is_file());
+    // ADR-0209: this fork continues the conversation even after the first commit.
+    let entry = e.node().ledger.get(&id).unwrap();
+    first_commit(&e.folder());
     let (from, fourth) = resumed(&mut e);
+    assert_eq!(
+        e.node().ledger.get(&id).unwrap().project_id,
+        entry.project_id
+    );
     assert_eq!(from, third);
     assert!(fourth != third && fourth != first);
 }

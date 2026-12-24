@@ -6,7 +6,11 @@ auth-forbidden = You are not allowed to do this ({ $action }). The owner of this
 auth-device_revoked = This device ({ $device_id }) has been removed and can no longer connect. Use another signed-in device to review your devices.
 protocol-unsupported_generation = This version is not compatible: offered { $offered }, supported { $supported }. Update Agora on both machines, then try again.
 protocol-capability_missing = The other side does not support { $capability }. Update Agora on both machines, then try again.
-protocol-invalid_message = The request was not valid (field: { $field }).
+protocol-invalid_message =
+    { $field ->
+        [resume_identity] This machine could not read .agent-project.json. Check the file and try resuming again.
+       *[other] The request was not valid (field: { $field }).
+    }
 protocol-producer_mismatch = Machine { $node_id } sent events recorded under another name ({ $producer_id }). Your Agora rejected them.
 node-offline = Machine { $node_id } is not connected. Check that it is on, connected to the network and running Agora, then try again.
 node-unknown = Your Agora does not know the machine { $node_id }.
