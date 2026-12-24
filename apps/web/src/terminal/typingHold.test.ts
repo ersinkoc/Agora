@@ -222,6 +222,27 @@ describe('the typing hold', () => {
     expect(h.state().holding).toBe(false);
   });
 
+  it('a post-Allow cut from an overflowing pre-Allow refusal also drops later keys typed while Allow waits', () => {
+    const sent: string[] = [];
+    const waiting: ((refused: boolean) => void)[] = [];
+    const send = (bytes: Uint8Array, answered: (refused: boolean) => void) => {
+      sent.push(dec(bytes));
+      waiting.push(answered);
+    };
+    const h = new TypingHold(send);
+    h.type(enc('x'));
+    h.type(new Uint8Array(MAX_HELD_BYTES).fill(0x41));
+    h.type(enc('y'));
+    waiting.shift()?.(true); // x refused: the hold starts; the big key and y are still on their way
+    h.release();
+    h.type(enc('c')); // typed after Allow while it drains, beside x
+    waiting.shift()?.(true); // the big key is refused late: it and c (typed after it) do not fit and are dropped
+    h.type(enc('d')); // typed after c was dropped: it must be dropped with c, not released in its place
+    sent.length = 0;
+    waiting.shift()?.(false); // y accepted: Allow releases what it kept
+    expect(sent).toEqual(['x']);
+  });
+
   it('tells its listeners only when what it shows changes', () => {
     const { send, answer } = machine();
     const h = new TypingHold(send);

@@ -95,8 +95,15 @@ export class TypingHold {
     let keptBytes = 0;
     for (const [index, item] of this.items.entries()) {
       if (keptBytes + item.bytes.length > MAX_HELD_BYTES) {
-        if (this.draining && item.seq > this.settled) this.afterCutAt = item.seq;
-        else this.cutAt = item.seq;
+        // Everything from here on is dropped: each group's cut moves to its own first dropped key, so a
+        // pre-Allow cut cannot hide that a post-Allow key was also dropped and let a later one through.
+        for (const dropped of this.items.slice(index)) {
+          if (this.draining && dropped.seq > this.settled) {
+            this.afterCutAt = Math.min(this.afterCutAt ?? dropped.seq, dropped.seq);
+          } else {
+            this.cutAt = Math.min(this.cutAt ?? dropped.seq, dropped.seq);
+          }
+        }
         this.items.length = index;
         this.bytes = keptBytes;
         break;

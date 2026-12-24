@@ -1,0 +1,1 @@
+- When you type more into a terminal than can be kept while its owner is asked for permission, what you typed after the part that was dropped is no longer sent on its own.
