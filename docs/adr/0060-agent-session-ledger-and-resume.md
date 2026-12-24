@@ -169,6 +169,20 @@ ended agent is that, not a second button.
 A person's stop ends the agent and, by default on Linux, what is left in the agent's own scope after two seconds (helpers that left its process
 group), as ADR-0079's note says. What the ledger records for the stop, and what resume and restart do, are unchanged.
 
+## Note (2026-12-24, t-14149): a stop is written down before the node waits for the agent to end
+
+A chat that does not answer takes up to 6 seconds to end. The ledger learned of the stop only after that, so a node that ended within
+those seconds left an agent that went on working, or that `resume = "auto"` brought back. The stop is now in the ledger first
+(`stop_asked`). The next node does not take the agent up or bring it back. It has the holder end an agent that the holder kept, which
+knows its own child whatever its program is called now, and ends any other process only if it still is the recorded one under its
+recorded name. Then it says the agent stopped. A process outside the holder that runs under another name is left and stays listed as
+still running, as this ADR says.
+
+Stopping an agent whose process outlived its node leaves the same mark. Until the next node start both Resume and Start again are
+offered, as before. After it the agent is a stopped one: Resume, and Start again where the machine offers it (Amendment C). An older
+node ignores the mark and does as before. This carries out Amendment C's rule that a stop is a no to anything automatic; no decision
+changes.
+
 ## Amendment D (Proposed, 2026-12-22, t-13332): an agent whose last state could not be written is not brought back by itself
 
 Proposed by gmktec-ubuntu/agent-69 for the project leader. Nothing of it is built; it waits for the maintainer's decision.

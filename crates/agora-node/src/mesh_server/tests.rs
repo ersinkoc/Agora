@@ -7689,6 +7689,7 @@ mod server_tests {
             ("e1", 5, "p", Some(&living)), // runs on
             ("f1", 6, "p", None),          // no process known
             ("g1", 7, "p", Some(&dead)),   // never in the mesh
+            ("h1", 8, "p", Some(&dead)),   // was being stopped (t-14149)
         ];
         {
             let ledger = crate::ledger::Ledger::open(&data, 1_000).unwrap();
@@ -7720,24 +7721,30 @@ mod server_tests {
                 ..Default::default()
             };
             ledger.observe(&Body::AgentExited(end), 1_100);
-            ledger.flush().unwrap();
+            ledger.ask_stop(&["h1"], 1_200);
         }
         // The second start finds the same agents interrupted, and has nothing to add.
         for now in [2_000, 3_000] {
             let ledger = crate::ledger::Ledger::open(&data, now).unwrap();
+            let stopped = ledger.stops_left();
+            for e in &stopped {
+                ledger.end_stop_left(&e.agent_id, now);
+            }
+            assert_eq!(stopped.len(), usize::from(now == 2_000));
             assert_eq!(ledger.interrupted().len(), 6);
             let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
             server.open_inboxes(&data).unwrap();
             server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
             server.bind_handoff_run(&AgentId::new("a1"), "p", Some([1; 16]));
             server.register(notice_info("a1")).unwrap();
-            server.say_gone_while_away(&ledger, "n", &["a1"]);
+            server.say_gone_while_away(&ledger, "n", &["a1"], &stopped);
             server.sweep_inboxes(&ledger);
             let left: Vec<String> = presence_said(&server, "a1")
                 .into_iter()
                 .filter(|x| x.contains(" left "))
                 .collect();
-            assert_eq!(left, ["fixture b1 left this project (stopped)"], "{now}");
+            let said = ["b1", "h1"].map(|id| format!("fixture {id} left this project (stopped)"));
+            assert_eq!(left, said, "{now}");
             server.flush_inboxes();
         }
     }

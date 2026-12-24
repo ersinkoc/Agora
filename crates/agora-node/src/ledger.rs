@@ -128,6 +128,10 @@ pub struct Entry {
     /// grant's end, the node's own policy), or empty (not ended, or an entry from before this was kept). Only `self` may ever be
     /// resumed for mail.
     pub end: String,
+    /// t-14149: a stop of this run was asked for ([`Ledger::ask_stop`]), written before the node waits for its process to end. A node
+    /// that ended within that wait left it: the next one never takes such a run up nor brings it back, and records the end that was
+    /// asked for ([`Ledger::stops_left`]). Cleared by the end and by a new run; absent in an older entry, and an older node ignores it.
+    pub stop_asked: bool,
     /// When the node found it interrupted; 0 while it runs or after it ended.
     pub interrupted_at_ms: u64,
     /// The agent's top process (its terminal's program, or its adapter) while it runs: pid, process group and start time
@@ -743,6 +747,10 @@ impl Entry {
                 o.insert("resume_permission_reason".into(), json!(reason));
             }
         }
+        // t-14149: only while a stop that was asked for is not done, for the same reason.
+        if let (true, Some(o)) = (self.stop_asked, v.as_object_mut()) {
+            o.insert("stop_asked".into(), json!(true));
+        }
         // t-6322: only for an ended run, and only for a start that said its run, for the same reason (the file's budget).
         if let (false, Some(o)) = (self.end.is_empty(), v.as_object_mut()) {
             o.insert("end".into(), json!(self.end));
@@ -857,6 +865,7 @@ impl Entry {
             parent_agent_id: field(v, "parent_agent_id"),
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
+            stop_asked: flag(v, "stop_asked"),
             start_grant_id: field(v, "start_grant_id"),
             start_grant_project: field(v, "start_grant_project"),
             parent_run: v
@@ -2178,6 +2187,52 @@ impl Ledger {
         true
     }
 
+    /// t-14149: a stop of these agents was asked for, and is on disk when this returns: called before the node waits for their
+    /// processes to end (an adapter that does not answer takes up to 6 s). Ended ones are left as they are.
+    pub fn ask_stop(&self, agents: &[&str], now_ms: u64) {
+        {
+            let mut st = self.st();
+            for id in agents {
+                if let Some(e) = st
+                    .entries
+                    .get_mut(*id)
+                    .filter(|e| !e.ended && !e.stop_asked)
+                {
+                    e.stop_asked = true;
+                    e.updated_at_ms = now_ms;
+                    st.dirty = true;
+                }
+            }
+        }
+        // One that cannot be written is tried again by the tick; the stop goes on.
+        let _ = self.flush();
+    }
+
+    /// t-14149: the agents an earlier node was asked to stop and did not see end.
+    pub fn stops_left(&self) -> Vec<Entry> {
+        let mut left = self.interrupted();
+        left.retain(|e| e.stop_asked);
+        left
+    }
+
+    /// t-14149: the process of one of [`Self::stops_left`] is gone: it ended because that was asked for.
+    pub fn end_stop_left(&self, agent_id: &str, now_ms: u64) {
+        {
+            let mut st = self.st();
+            let Some(e) = st.entries.get_mut(agent_id).filter(|e| !e.ended) else {
+                return;
+            };
+            e.ended = true;
+            e.end = END_REQUEST.to_string();
+            e.stop_asked = false;
+            e.interrupted_at_ms = 0;
+            e.clear_process();
+            e.updated_at_ms = now_ms;
+            st.dirty = true;
+        }
+        let _ = self.flush();
+    }
+
     /// t-6413 (ADR-0167 Amendment B decisions 2 and 3): the owner said no to this ended agent after its end (a person's stop, or
     /// `agora agent standby ID off`): its end is recorded as asked for ([`END_REQUEST`]), so it is never kept dormant again, never
     /// restored at a node's start and never resumed for mail. Only an ended entry changes; `true` when one did.
@@ -2614,6 +2669,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if new_run {
                 e.session_mismatch = false;
             }
+            if !a.same_process {
+                e.stop_asked = false;
+            }
             // t-9709: a new run never keeps the earlier run's adapter session, also in an entry from before (no `adapter_run`): until
             // this run's own is written, a node that takes it up finds none and ends it rather than giving it another run's. Kept only
             // for the same process, or a start that names the entry's own run (agent-246: one with no run, or one that does not read,
@@ -2819,12 +2877,13 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             Some(e) if !e.ended => {
                 e.ended = true;
                 // t-11462 (ADR-0167 Amendment C point 1): a plain shell has no agent to read mail, so its end is never its own.
-                e.end = if e.kind == crate::manifests::SHELL_KIND {
+                e.end = if e.kind == crate::manifests::SHELL_KIND || e.stop_asked {
                     END_REQUEST
                 } else {
                     end_of(x.exit_code)
                 }
                 .to_string();
+                e.stop_asked = false;
                 e.interrupted_at_ms = 0;
                 e.clear_process();
                 e.updated_at_ms = now;
@@ -2986,6 +3045,55 @@ mod tests {
             state: state as i32,
             reported: false,
         })
+    }
+
+    /// t-14149: a stop that was asked for is on disk before the agent's process ended. The next node finds it, records the end that was
+    /// asked for, and a new run of the agent starts without it. An ended agent is not marked.
+    #[test]
+    fn a_stop_that_was_asked_for_is_kept_until_the_end_or_a_new_run() {
+        let dir = temp("stop-asked");
+        let l = Ledger::open(&dir, 1).unwrap();
+        for id in ["agent-1", "agent-2", "agent-3", "agent-4"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-3".into(),
+                ..Default::default()
+            }),
+            2,
+        );
+        l.ask_stop(&["agent-1", "agent-2", "agent-3", "agent-9"], 3);
+        // The node ends here, without a flush of its own.
+        drop(l);
+
+        let l = Ledger::open(&dir, 4).unwrap();
+        let ids = |l: &Ledger| -> Vec<String> {
+            l.stops_left().into_iter().map(|e| e.agent_id).collect()
+        };
+        assert_eq!(ids(&l), ["agent-1", "agent-2"]);
+        l.end_stop_left("agent-1", 5);
+        l.observe(&started("agent-2", "/wt/a", ""), 5);
+        drop(l);
+
+        let l = Ledger::open(&dir, 6).unwrap();
+        assert!(ids(&l).is_empty());
+        let one = l.get("agent-1").unwrap();
+        assert_eq!((one.ended, one.end.as_str()), (true, END_REQUEST));
+        assert_eq!(l.get("agent-3").unwrap().end, END_SELF);
+        assert!(l.get("agent-2").unwrap().interrupted());
+        assert!(l.get("agent-4").unwrap().interrupted());
+        // An end that comes while the stop is on its way was asked for, whatever its code.
+        l.ask_stop(&["agent-4"], 7);
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-4".into(),
+                ..Default::default()
+            }),
+            8,
+        );
+        let four = l.get("agent-4").unwrap();
+        assert_eq!((four.end.as_str(), four.stop_asked), (END_REQUEST, false));
     }
 
     /// t-6413 (F2650): the resumes for mail of the last hour are kept, at most three per agent, through a restart of the node, and

@@ -3975,13 +3975,19 @@ impl MeshServer {
     /// that ran when the node went and ended since was said gone to nobody, so the agents of its project that go on are told now. Only
     /// one whose run was in the mesh (its inbox file is there; the sweep takes it, so it is said once), and only when its recorded
     /// process is gone: an agent whose keeper was silent at this start (t-13472) runs on, and one with no process recorded may.
+    /// `stopped`: those whose stop this start finished (t-14149); the ledger has them as ended by now, and their processes are gone.
     pub(crate) fn say_gone_while_away(
         &self,
         ledger: &crate::ledger::Ledger,
         node: &str,
         running: &[&str],
+        stopped: &[crate::ledger::Entry],
     ) {
-        for e in ledger.interrupted() {
+        let gone = ledger
+            .interrupted()
+            .into_iter()
+            .filter(crate::ledger::Entry::process_gone);
+        for e in gone.chain(stopped.iter().cloned()) {
             let was_in_mesh = e.run.is_some_and(|run| {
                 self.inbox_store
                     .lock()
@@ -3989,7 +3995,7 @@ impl MeshServer {
                     .as_ref()
                     .is_some_and(|s| s.knows(&run))
             });
-            if running.contains(&e.agent_id.as_str()) || !was_in_mesh || !e.process_gone() {
+            if running.contains(&e.agent_id.as_str()) || !was_in_mesh {
                 continue;
             }
             let info = AgentInfo {

@@ -1134,6 +1134,15 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 }
             }
             let (events, ending) = stopped_now.map_err(sup_err)?;
+            // t-14149: on disk before the wait below, so a node that ends meanwhile leaves the stop to the next one. The helpers too: one
+            // that cannot be stopped below keeps the mark, and the next start ends it, as the person asked.
+            if let Some(ledger) = &ctx.ledger {
+                let asked: Vec<&str> = std::iter::once(&id)
+                    .chain(&helpers)
+                    .map(AgentId::as_str)
+                    .collect();
+                ledger.ask_stop(&asked, crate::daemon::now_ms());
+            }
             ending.finish();
             let mut stopped = vec![(id, events)];
             for h in helpers {
@@ -1852,6 +1861,8 @@ pub(super) fn stop_survivor(
         }
     }
     ledger.set_process(agent_id, None, 0, crate::daemon::now_ms());
+    // t-14149: the node does not bring back by itself what a person stopped, neither now nor at its next start; Resume stays offered.
+    ledger.ask_stop(&[agent_id], crate::daemon::now_ms());
     if let (Some(ev), Some(e)) = (&ctx.events, ledger.get(agent_id)) {
         let resumable = ctx.sup().offers_resume(&e);
         ev.agent_interrupted(&e, resumable);

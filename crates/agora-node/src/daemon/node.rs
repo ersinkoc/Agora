@@ -503,6 +503,8 @@ impl Node {
                 }
             }));
         }
+        // t-14149: before anything below calls them interrupted.
+        let stopped = super::workers::finish_stops_left(&ledger);
         // #932: only an agent just taken up has a session to show again; every other kept session is an earlier process's (also when
         // there is no holder to attach to).
         {
@@ -521,7 +523,7 @@ impl Node {
             let running: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             mesh.restore_dormants(&ledger, &cfg.node_id, &running);
             // F518769: who ran when the node went and does not now is said gone to those that do.
-            mesh.say_gone_while_away(&ledger, &cfg.node_id, &running);
+            mesh.say_gone_while_away(&ledger, &cfg.node_id, &running, &stopped);
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
@@ -604,6 +606,16 @@ impl Node {
         // ADR-0060: what was running when the node last stopped, offered again (Resume, or Start again in the same folder).
         for e in ledger.interrupted() {
             events.agent_interrupted(&e, sup.offers_resume(&e));
+        }
+        // t-14149: what a person had stopped is said stopped, as the node that was asked would have said.
+        for e in &stopped {
+            events.record_exit(
+                &AgentId::new(&e.agent_id),
+                crate::ledger::STOPPED_ON_REQUEST,
+                sup.adapter_kind(&e.kind) == Some(false),
+                sup.resumable(&e.kind),
+                false,
+            );
         }
         mesh.record_local_board_events(true, |bodies| events.record_local_board_bodies(bodies));
         let known_checkouts: Vec<(String, PathBuf)> = projects
@@ -848,7 +860,7 @@ impl Node {
         }
         // F519170 (t-13857): an agent this start found interrupted is not taken up, so its conversation was not read, and what waited
         // in it for the person (an open question, a prompt in the queue) waits for nothing now: ended, so the window's pages say so.
-        for e in ledger.interrupted() {
+        for e in ledger.interrupted().into_iter().chain(stopped) {
             chat.close_waiting(&agora_core::AgentId::new(e.agent_id), now_ms());
         }
         let git_wake = Arc::new(crate::nudge::Nudge::default());

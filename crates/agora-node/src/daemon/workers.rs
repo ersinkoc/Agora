@@ -554,6 +554,10 @@ pub(super) fn resume_round(
         let Some(id) = waiting.pop_front() else {
             return;
         };
+        // t-14149: stopped by a person while it waited for its turn here.
+        if ledger.get(&id).is_some_and(|e| e.stop_asked) {
+            continue;
+        }
         // ADR-0060 Amendment A: an agent that was working gets its kind's one "carry on" message with its resume, if the owner's policy
         // allows it and it has not had one for this interruption; the message itself comes from the kind's manifest.
         let carry = carry_on && ledger.wants_continue(&id);
@@ -585,6 +589,39 @@ pub(super) fn resume_round(
             }
         }
     }
+}
+
+/// t-14149: finishes the stops an earlier node was asked for and did not see through (it ended while an agent's process took its time):
+/// that process is ended, if it still is the recorded one, and the ledger says the agent was stopped. Returns those, for the events. The
+/// holder has ended its own by now, whatever their programs are called ([`take_up_held`]: it knows its children), so their processes are
+/// gone here. Any other whose process runs under another name is never ended (ADR-0060) and never hidden: it stays interrupted, listed
+/// as still running.
+pub(super) fn finish_stops_left(ledger: &crate::ledger::Ledger) -> Vec<crate::ledger::Entry> {
+    let mut done = Vec::new();
+    for e in ledger.stops_left() {
+        let runs_on = e.process().is_some_and(|p| {
+            !matches!(agora_platform::kill_process_if_same(&p), Ok(true))
+                && !matches!(
+                    crate::spawn_record::runs_as(&p, &agora_platform::process_identity),
+                    Ok(None)
+                )
+        });
+        // Operational log, not UI text.
+        if runs_on {
+            crate::log_line!(
+                "start: {}: its stop could not be finished, its process still runs",
+                e.agent_id
+            );
+            continue;
+        }
+        crate::log_line!(
+            "start: {}: stopped, as asked before the restart",
+            e.agent_id
+        );
+        ledger.end_stop_left(&e.agent_id, now_ms());
+        done.push(e);
+    }
+    done
 }
 
 /// t-13898: `helper`, refused because its parent does not run, waits for that parent ([`crate::parked_helpers`]).
@@ -637,6 +674,7 @@ pub(super) fn still_wanted(
         .filter(|id| {
             ledger.get(id).is_some_and(|e| {
                 e.interrupted()
+                    && !e.stop_asked
                     && !e.session_id.is_empty()
                     && auto_wanted(resume, resume_all, &e, structured)
                     && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
@@ -2366,7 +2404,10 @@ pub(super) fn take_up_held(
                 )
             });
         let adoptable =
-            entry.filter(|e| running && (theirs || recorded.is_some()) && e.interrupted());
+            // t-14149: one a stop was asked for is ended, not taken up.
+            entry.filter(|e| {
+                running && (theirs || recorded.is_some()) && e.interrupted() && !e.stop_asked
+            });
         let Some(entry) = adoptable else {
             ended.push(h);
             continue;
@@ -2514,8 +2555,14 @@ pub(super) fn take_up_held(
         let held_run = agora_platform::process_identity(p.info.pid)
             .ok()
             .and_then(|now| crate::supervisor::held_run_of(&now));
-        let adoptable = entry
-            .filter(|e| running && theirs && e.interrupted() && session_of_this_run(e, held_run));
+        // t-14149: one a stop was asked for is ended, not taken up.
+        let adoptable = entry.filter(|e| {
+            running
+                && theirs
+                && e.interrupted()
+                && !e.stop_asked
+                && session_of_this_run(e, held_run)
+        });
         // A pipe agent this node does not take up is ended through the holder, like a terminal: an agent nobody reads is one nobody
         // answers.
         let gone = |id: &str| crate::holder_link::HeldPipe {
