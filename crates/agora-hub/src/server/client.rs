@@ -758,6 +758,9 @@ fn fitted_window_snapshot(
                     .map(|i| i.folder.clone())
                     .unwrap_or_default(),
                 still_running: a.interrupted.as_ref().is_some_and(|i| i.still_running),
+                // ADR-0205: the view keeps them with a later step (t-15218).
+                not_brought_back: String::new(),
+                not_brought_back_code: String::new(),
                 launch_options: a.launch_options.clone(),
                 skips_permissions: a.skips_permissions,
                 resume_permission_reason: a.resume_permission_reason.clone(),

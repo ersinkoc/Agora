@@ -4708,6 +4708,8 @@ pub(crate) mod tests {
                 still_running: false,
                 parent_node_id: String::new(),
                 parent_node_agent_id: String::new(),
+                not_brought_back: String::new(),
+                not_brought_back_code: String::new(),
             })
         };
         let mut v = View::default();

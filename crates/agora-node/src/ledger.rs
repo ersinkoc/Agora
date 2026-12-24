@@ -1156,6 +1156,9 @@ impl Entry {
             still_running: self.still_running(),
             parent_node_id: self.parent_node_id.clone(),
             parent_node_agent_id: self.parent_node_agent_id.clone(),
+            // ADR-0205: said by the node's start, not from the entry (a later step of t-15218).
+            not_brought_back: String::new(),
+            not_brought_back_code: String::new(),
         }
     }
 

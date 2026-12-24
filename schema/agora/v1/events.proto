@@ -612,6 +612,11 @@ message AgentInterrupted {
   // ADR-0119 decision 10: as in `AgentStarted`.
   string parent_node_id = 11;
   string parent_node_agent_id = 12;
+  // ADR-0205: why the node did not bring it back by itself at this start: `not_covered`, `no_session`, `cooldown`, `over_limit` or
+  // `refused`. Empty: not said (an older node, or an agent that still waits for its turn); a word a reader does not know is read as empty.
+  string not_brought_back = 13;
+  // With `refused`: the refusal's error code, never its parameters.
+  string not_brought_back_code = 14;
 }
 
 message AgentForgotten {

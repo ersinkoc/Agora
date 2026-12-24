@@ -233,6 +233,9 @@ message AgentSnapshot {
   // ADR-0197 (t-11275): the agent's latest `AgentResources` while it runs; unset when none was sent (an older node, one that does not
   // offer `agent.resources.v1`) and cleared when it stops.
   AgentResources resources = 70;
+  // ADR-0205: the latest `AgentInterrupted.not_brought_back` and its code, cleared with `interrupted` by the next `AgentStarted`.
+  string not_brought_back = 72;
+  string not_brought_back_code = 73;
 }
 
 message TerminalSnapshot {

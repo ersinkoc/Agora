@@ -1,10 +1,12 @@
 # 0205. A machine's restart says why an agent did not come back
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
+Accepted: 2026-12-24, the maintainer, in agent-305's window (relayed by agent-305), the schema fields included; the reason is shown on
+every row.
 
 Proposed by agent-169 for card t-13506 (F518740; agent-305 read the case and asked for it, and read this text). It adds four optional
 fields to the schema: two to the published event `AgentInterrupted` and the same two to `AgentSnapshot`, which a window gets when it
-opens or reconnects. It needs the maintainer's OK (AGENTS.md, the protocol rule). Nothing of it is built before that.
+opens or reconnects. It needed the maintainer's OK (AGENTS.md, the protocol rule).
 
 ## Context
 
@@ -51,6 +53,9 @@ nothing about the node's own bring-back. What is left is the reason the node alr
      stopped. A node test races a Resume against the reason and checks the order.
    - The repeated event changes nothing else: the same `started_at_ms` and `interrupted_at_ms` as the first, no second attention notice,
      no new line in the activity list, and the agent's "New" marks unmoved. The hub reads it as an update of the interruption it holds.
+   - Build note (t-15218, agreed with agent-305): the node already says an `AgentInterrupted` for each interrupted agent at its start, and
+     every reason but `refused` is known from the ledger and the policy alone. So the choice of who comes back is made before that first
+     event and those four go out in it; only `refused` needs the repeated event. The same agents are brought back as before.
    - A hub that has forgotten the agent (ADR-0108) keeps it forgotten: the reason does not bring a forgotten agent back to the list.
 3. What each side shows:
    - A new window shows the reason under the agent's row and in its pane, in words (the list below), with what helps.

@@ -1,0 +1,11 @@
+{
+  "agentId": "agent-7",
+  "kind": "fake",
+  "projectId": "p1",
+  "folder": "/w/app",
+  "resumable": true,
+  "startedAtMs": "1000",
+  "interruptedAtMs": "2000",
+  "lastState": "AGENT_STATE_IDLE",
+  "notBroughtBack": "not_covered"
+}

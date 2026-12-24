@@ -1,0 +1,12 @@
+{
+  "agentId": "agent-7",
+  "nodeId": "laptop",
+  "kind": "fake",
+  "state": "AGENT_STATE_DONE",
+  "interrupted": true,
+  "resumable": true,
+  "interruptedAtMs": "2000",
+  "folder": "/w/app",
+  "notBroughtBack": "refused",
+  "notBroughtBackCode": "agent.folder_changed"
+}
