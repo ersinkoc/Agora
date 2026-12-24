@@ -556,6 +556,10 @@ pub(crate) fn spawn_detached_strict(
 
 /// The body of [`spawn_detached`] and [`spawn_detached_strict`]: `fallback` says whether a refused breakaway starts the process inside
 /// the job instead.
+///
+/// A known limit (t-582 W5): the two files stay inheritable for the one `CreateProcessW` call, and a child the standard library starts on
+/// another thread in that moment inherits the log too (with detached starts back to back about 90 % did, `w5_inheritable_window`). Only
+/// one lock around every start, or a broker parent, would close it: worth it only if Agora starts processes from many threads at once.
 fn spawn_detached_with(
     cmd: &std::process::Command,
     log: &std::fs::File,

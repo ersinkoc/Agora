@@ -41,14 +41,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
   The last key preceded reload by 4.6–9.2 ms in ten trials and 2006–2011.1 ms in ten. If it recurs, check the agent
   and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
-- **The workspace status poll starts Git twice even when nothing changed** (read 2026-12-24 on e75ba1941, not built). Every 5 s
-  (`GIT_POLL`, `crates/agora-node/src/daemon/mod.rs`) the node asks each running agent's folder for its status, idle or not: one
-  `git config` for the repository's filters and one `git status`, a third (`git diff --shortstat`) when tracked files changed. With
-  10 agents in 3 projects at rest that is about 72 starts a minute in shared folders, 240 with a worktree per agent. A cache of the
-  filter answer across rounds was turned down: keyed on a config file's size and time, an agent could write a config of the same
-  size, set the old time back and run its own filter at leisure, where today it must hit the moment between the question and the
-  command; includes add to it. Polling quiet folders less often (t-14105, waits for the maintainer) gives most of the gain without
-  that question: own worktrees at rest 240 → 80 a minute.
 - **A full inbox has no words of its own** (t-14036, **decision**: a new error code). A post refused because the receiver's inbox has no
   room says `mesh.rate_limited` ("too many messages"), so the sender waits a minute for something that a minute does not change.
 - **A kept chat agent's queued prompts end with the node that held them** (F519067, run in `hold_node_pipes.rs`
@@ -60,10 +52,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`board.local_review`) the task is open again and its prompt is never sent (`hold_node_pipes.rs`
   `a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart`); whether a shared board's claim stays with the kept agent
   that never saw the prompt was not run (that rig has no hub).
-- **A helper's account is not in the session ledger until the first supervision pass** (t-13860, read in the code, 2026-12-24). A person's start
-  writes it with the start; a start by an agent (`spawn.rs`) and a resume leave it to the pass (`record_running`). A node that ends in between
-  leaves a new helper's account not known: `agora node account remove` then treats it as possibly any account (the safe side), and a later
-  resume chooses by the kind, not by the account it ran with. A field in `HeldTerminalStart` beside the grant's project would close it.
 - **One plan account on two machines splits into two Usage cards at each reset** (t-13705, run in `usageKnownDay.test.ts`, not
   built). A fold by readings (ADR-0156 Amendment A) lasts only while both machines hold a fresh reading of a shared window, so right
   after the window resets the card separates until both report again. Read in t-13705's follow-up (agent-169, not built): the window keeps
@@ -119,10 +107,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
   which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window
   needs an ADR and approval for an additive schema change so the standby can report a reason code and the time it checked.
-- **A forced stop during file-by-file publication may need a fresh destination** (t-13685). Preparation and the
-  confirmation question leave the destination free for a retry. Where the destination already exists or the filesystem
-  lacks exclusive rename, a kill during the final writes can leave files there. Keep those files and check for a completed
-  replacement before retrying with a fresh `--hub-dir`. See [the publication order](../design/hub-takeover.md).
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
   team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card that the machine lost at a
   restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment
@@ -211,9 +195,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A "Continue one" of a conversation Claude Code moved in place, picked by its launch id, shows only the turns before the move**
   (t-12337, t-12392). The agent's own resume follows the move and its Chat view and last reply read the moved file, but the session
   list offers the launch id's file, which ends at the move; another agent that continues it gets the conversation up to there.
-- **A moved conversation Claude Code refuses to resume is retried until the restart limit** (t-12337, agent-249's S3). The node never
-  falls back to the launch id, as that would silently lose the turns since the move; a person sees a resume failing as for any
-  refused id. If it happens, a fallback that asks the person first would be the place to change it.
 - **The agent card's back side lacks three actions the design listed** (t-11470, deferred by the maintainer, "not now"): Move to
   another project, the agent's own preview, and setting its colour. The back side has the rest; these wait for his go.
 - **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,
@@ -245,11 +226,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Check terminal scrolling on an iPhone and an Android phone** (t-12031). In WrongStack, drag down for earlier messages and up
   for newer ones. Check that a tap or sideways drag does not scroll and that a long press still selects text. The desktop browser
   tests simulate touch events and cannot check native selection on a phone.
-- **A quiet terminal can reopen blank after a node crash** (t-13213, ADR-0079 decision 4). After a forced stop following 1.2 MiB
-  of output, none of 20 Mac runs showed the earlier rows within 15 seconds. The holder starts reading after the old node exits.
-  It cannot replay output the old node already read. A clean stop hands over the screen. A full-screen program can redraw on
-  resize, and new output still arrives. Do not send a key to force a redraw. A past frame in a live pane could mislead someone
-  about the current prompt. Revisit a labelled read-only view or a waiting message only with reliable crash and run identity.
 - **On Windows a program that sets only focus reporting loses its focus events after an unclean take-up** (a known limit, harmless;
   t-12031, t-12310 fixed Linux and macOS). ConPTY's capture (t-12320, WHITE): it sends its own `?1004h` first, passes a program's
   `?1004h` on, never its `?1004l`, and drops our focus reports while the program has 1004 off. If it is ever reported as a real
@@ -469,13 +445,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a token. The window is a leader that ended with its whole group, its PID then given to a new process that leads a group of its own,
   all between the check and the signal; the system does not give a PID out again while a group by that number lives, so a surviving
   member closes it. Left as is.
-- **A process a node killed mid-start may outlive it unrecorded, in one instant, on macOS and on Linux without the start step** (t-6088,
-  t-10976). Every terminal spawn is written down before it is answered, and the next start adopts or ends it. Linux's start step runs
-  nothing before the row is written, and Windows' own starts end with the node. Left: a node's own start on macOS (and a Linux test build
-  without the step), about 0.1 ms between the spawn's return and the row's write. Closing it needs a gate in the fork's `pre_exec`: the
-  child sends its pid on a second pipe and waits until the row is written. More unsafe code than the instant calls for now (agent-249).
-  Refused: finding such a process by a marker in its environment, which reads every other program's secrets at each start (possible on
-  macOS, t-10984).
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-6088, t-10623): its AgentLaunch, and a terminal
   helper an agent starts, about 3 ms; every other start, resume, restart and stop runs without it. Moving them would carry the picked
   conversation, a reused id and a prompt's room to the put-back. Measure again if such launches become frequent (an agent starting helpers
@@ -625,10 +594,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`confinement`) and the run pauses until that agent is started again and the owner enables the flow once more (seen in the update
   rehearsal, 2026-12-24). Nothing is lost, but the window says only "The flow is paused", never why.
 
-- **Confined agents share `/dev/shm` where the system refuses user namespaces** (ADR-0151): stock Ubuntu 24.04 and later without `sudo
-  agora confinement enable-namespaces`, a kernel switch or a zero limit. There `sandbox.write = /dev/pts` also opens every terminal of the
-  user. `agora doctor` and the machine's card say so, with the fix. Nothing to build; the step is the person's.
-
 - **A full disk reaches an agent as "the board cannot be reached" (2026-12-24).** On a board its own machine keeps
   (`board.local_review`), `task_create` answers `board.unavailable` while the disk is full, so the agent waits for a link that is not
   the matter. Seen with 0.3.99 in a sandbox. A reason of its own needs an error code, so an ADR.
@@ -707,11 +672,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2.9 s before. A round over 3 s on WHITE now means a loaded machine; look at what else ran before changing the redial waits.
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
-
-- **A child started at the same moment can inherit a detached start's log** (t-582 W5, low; `winproc.rs`, `spawn_detached_with`). The
-  files stay inheritable for the one `CreateProcessW` call, and std's own starts do not wait for it: with detached starts back to back
-  about 90% of the other children held the log (`w5_inheritable_window`, again 2026-12-19). Only one lock around every start, or a
-  broker parent, would close it. Worth it only if Agora starts processes from many threads at once.
 
 - **A confined Windows agent's npm package: what still walks the whole tree** (ADR-0050 Amendment F). An npm update that replaces the
   package walks it once more at the next start, and a tree whose permissions the user may not change, or that holds or lies in a write
@@ -901,8 +861,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
   places. Neither state asks anything of the person.
   Proposed (t-13973): an idle agent's ring is drawn as its lower half only. Waits for the maintainer.
-- **The first look at the devices' limits after a start does not tell an unreadable file from an empty one** (t-13471, read, not
-  seen): `DeviceLimits` compares later looks only. The standing grants and shared items do tell (F518622).
 - **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
   published 0.3.95, reproduced in private scratch homes). It reports success and keeps the previous database beside the restored
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore

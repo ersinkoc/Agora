@@ -202,7 +202,9 @@ pub(crate) fn hardened(dir: &Path) -> GitCommand {
 
 /// The filter drivers to blank for one repository, asked right before each command. An agent that can write the config could still
 /// add one between the question and the command; [`plain_hardened`] pins a node-made worktree's Git folders so that, where the shared
-/// config is read-only to agents (macOS, Windows), there is no config it can write (T8b).
+/// config is read-only to agents (macOS, Windows), there is no config it can write (T8b). Never kept from one round to the next: keyed on
+/// a config file's size and time, an agent could write one of the same size, set the old time back and run its own filter at leisure;
+/// includes add to it.
 #[derive(Debug, PartialEq, Eq)]
 enum Filters {
     Blank(Vec<String>),

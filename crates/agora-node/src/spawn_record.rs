@@ -13,7 +13,9 @@
 //! t-10976: on Linux a node's own terminal start goes through the start step, and its process is written down (and on disk) before the
 //! step gets its plan, so before the agent's program runs ([`agora_platform::SpawnedHook`]): a node killed in between leaves a step that
 //! ends with nothing run. Elsewhere (macOS; Linux without the step) the row is written once the spawn returns, and a kill between that
-//! return and the write (well under a millisecond) leaves one unrecorded. A start through the holder needs neither: a take-up ends a
+//! return and the write (well under a millisecond) leaves one unrecorded. Closing that would need a gate in the fork's `pre_exec` (the
+//! child waits until its row is written), more unsafe code than the moment calls for; finding such a process by a marker in its
+//! environment was refused, since that reads every other program's secrets at each start. A start through the holder needs neither: a take-up ends a
 //! held terminal it cannot adopt. Windows' own starts end with the node (its job object).
 //!
 //! One private file in the node's data folder, at most [`MAX_ROWS`] rows, written whole on each change (changes made during a write are
