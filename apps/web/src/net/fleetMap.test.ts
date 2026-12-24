@@ -66,11 +66,17 @@ describe('the fleet map', () => {
     expect(along([{ x: 0, y: 0 }, { x: 10, y: 0 }], 2)).toEqual({ x: 10, y: 0 });
   });
 
-  it('lays out 100 agents quickly', () => {
+  it('lays out 100 agents once each by machine and by project', () => {
     const ms = Array.from({ length: 10 }, (_, i) => machine(`m${i}`));
     const as = Array.from({ length: 100 }, (_, i) => agent(`m${i % 10}/a${i}`));
     const projects = as.map((agent, index) => ({ ...agent, projectId: `p${index % 10}`, project: `Project ${index % 10}` }));
     for (const [grouping, fleet] of [['machines', as], ['projects', projects]] as const) {
+      const map = fleetMap(ms, fleet, grouping);
+      expect(map.groups).toHaveLength(10);
+      expect(map.agents.map((a) => a.id).sort()).toEqual(fleet.map((a) => a.id).sort());
+
+      // scripts/local-ci.sh repeats this file alone with the original per-layout budget.
+      if (process.env.AGORA_WEB_TIMING !== '1') continue;
       const at = performance.now();
       for (let i = 0; i < 50; i++) fleetMap(ms, fleet, grouping);
       expect((performance.now() - at) / 50).toBeLessThan(4);

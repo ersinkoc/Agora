@@ -79,13 +79,38 @@ describe('agent markdown', () => {
   // Audit F2080: what an agent writes reaches `blocks` whole (a reply joins its chunks, up to the node's 256 KiB). A heading, a fence and a
   // table's separator row with a long run of spaces before one stray character each took seconds (the heading's time grew with the cube of
   // its length) and froze the window.
-  it('reads a long line of spaces in linear time, and still reads headings, fences and tables as before', () => {
-    const spaces = (n: number) => ' '.repeat(n);
-    for (const line of [`# a${spaces(2000)}b`, `\`\`\`${spaces(48_000)}!`, `| a |\n|-${spaces(48_000)}x|`]) {
+  it('reads a long line of spaces without quadratic growth', () => {
+    // F2080: eight times as many spaces cost about 8x for a scan and 64x for quadratic backtracking.
+    // Warm both sizes and alternate them. A median keeps a single scheduling pause out of the comparison.
+    const cases = [
+      { size: 2000, line: (s: string) => `# a${s}b`, kind: 'heading' },
+      { size: 48_000, line: (s: string) => `\`\`\`${s}!`, kind: 'p' },
+      { size: 48_000, line: (s: string) => `| a |\n|-${s}x|`, kind: 'table' },
+    ];
+    const sample = (text: string) => {
       const start = performance.now();
-      blocks(line);
-      expect(performance.now() - start, line.slice(0, 12)).toBeLessThan(200);
+      for (let i = 0; i < 4; i++) blocks(text);
+      return performance.now() - start;
+    };
+    for (const { size, line, kind } of cases) {
+      const small = line(' '.repeat(size / 8));
+      const large = line(' '.repeat(size));
+      const start = performance.now();
+      const parsed = blocks(large);
+      if (process.env.AGORA_WEB_TIMING === '1') expect(performance.now() - start, kind).toBeLessThan(200);
+      expect(parsed.map((b) => b.kind)).toEqual([kind]);
+      sample(small);
+      sample(large);
+      const ratios = Array.from({ length: 5 }, () => {
+        const baseline = sample(small);
+        return sample(large) / baseline;
+      });
+      expect(ratios.sort((a, b) => a - b)[2], kind).toBeLessThan(32);
     }
+  });
+
+  it('still reads headings, fences and tables as before', () => {
+    const spaces = (n: number) => ' '.repeat(n);
     expect(blocks(`# a${spaces(2000)}b`)).toEqual([{ kind: 'heading', inlines: [{ kind: 'text', text: `a${spaces(2000)}b` }] }]);
     expect(blocks('  ## Done ##  ')).toEqual([{ kind: 'heading', inlines: [{ kind: 'text', text: 'Done' }] }]);
     // A closing run of `#` needs a space before it (CommonMark): `# C#` is the heading "C#".
