@@ -115,10 +115,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
-- **A theme import timing test fails under load** (F518974's run on WHITE, 2026-12-23). In a whole vitest run with three workers,
-  `src/themes/import/convert.test.ts` "reads deep nesting, alias bombs and long lines in time that grows with the input" (an itermcolors
-  file) took 20.6 ms at n and 450.8 ms at 4n, a ratio of 21.9 against 9; green run alone. t-14102's way for the fleet map and Markdown
-  tests (the strict limit kept for `scripts/local-ci.sh web-timing`, run alone) would fit it too.
 - **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
 - **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
@@ -662,9 +658,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
-- **ADR-0130 channel notices, the rest**: a channel offered from older Team chat than the window's last 50 messages is
-  pending. (Agents read their project's notices with `project_notices` since 760118c38, ADR-0130 Amendment C; the recipient for
-  an accepted leader-assigned task was decided, 13 (a), and built in t-6239.)
+- **ADR-0130 channel notices, the rest**: a channel used only in Team chat older than the window's recent messages cannot be chosen
+  for a board's notices (the saved one is always offered, `BoardNotices.tsx`). Choosing one needs either a field where a person types a
+  `#name` (a new control, so the maintainer's) or the hub's list of a project's channels (a schema change). (Agents read their
+  project's notices with `project_notices` since 760118c38, ADR-0130 Amendment C; the recipient for an accepted leader-assigned task
+  was decided, 13 (a), and built in t-6239.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
@@ -725,10 +723,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
   tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
   defers.
-- **ADR-0155 slice 3: an older window keeps a handed-over project's team twice** (t-2931 slice 3d-2, agora-ac's P3, 2026-12-06). When
-  a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
-  `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
-  turns `Promoted` (apps/web `team.ts`, gmktec/agent-22). A window without the flag keeps the node's stale team until it reconnects.
 - **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
   2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
   another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.

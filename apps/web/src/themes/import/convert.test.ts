@@ -353,6 +353,11 @@ describe('bounded and hostile input', () => {
   // - A backstop: no input may take 10 s. Every input is cut at MAX_FILE_BYTES (256 KiB), where quadratic work costs minutes, while the
   //   slowest case takes about 0.1 s alone and well under 1 s at a load average of 23 on 12 cores.
   const GROWTH_LIMIT = 9;
+  // In a whole parallel run beside other builds, the iTerm2 reader's case (jsdom's DOMParser) once read 21.9 at 4n while linear alone:
+  // there a ratio cannot tell loaded linear work from quadratic, so the strict limit runs where nothing else does,
+  // `scripts/local-ci.sh web-timing` (AGORA_WEB_TIMING=1, as t-14102 did for the layout and Markdown limits), and a parallel run holds
+  // only work far worse than that (32) and the 10 s backstop.
+  const LOADED_GROWTH_LIMIT = 32;
   const growth = (run: (n: number) => void, n: number) => {
     const sample = (k: number, reps: number) => {
       const t0 = performance.now();
@@ -393,7 +398,8 @@ describe('bounded and hostile input', () => {
       const label = `${name} ${JSON.stringify(make(1).slice(0, 30))}`;
       let r: Converted | undefined;
       const { ratio, small, large } = growth((k) => { r = convertTheme(make(k), name); }, n);
-      if (small >= 5) expect(ratio, `${label}: ${small.toFixed(1)} ms at n, ${large.toFixed(1)} ms at 4n`).toBeLessThan(GROWTH_LIMIT);
+      const limit = process.env.AGORA_WEB_TIMING === '1' ? GROWTH_LIMIT : LOADED_GROWTH_LIMIT;
+      if (small >= 5) expect(ratio, `${label}: ${small.toFixed(1)} ms at n, ${large.toFixed(1)} ms at 4n`).toBeLessThan(limit);
       expect(large, label).toBeLessThan(10_000);
       const made = r;
       if (made?.ok) expect(() => readTheme(made.file)).not.toThrow();

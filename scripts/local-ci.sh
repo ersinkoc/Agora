@@ -74,8 +74,8 @@ step web-gen sh -c 'cd apps/web && npm run gen'
 step web-wire sh -c "cd apps/web && node -e \"import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})\""
 step web-typecheck sh -c 'cd apps/web && npm run typecheck'
 step web-test sh -c 'cd apps/web && npm test'
-# Keep the layout and Markdown wall-clock budgets away from the parallel test workers (t-14102).
-step web-timing sh -c 'cd apps/web && AGORA_WEB_TIMING=1 npm test -- --no-file-parallelism src/net/fleetMap.test.ts src/net/markdown.test.ts'
+# Keep the layout and Markdown wall-clock budgets and the theme reader's strict growth limit away from the parallel test workers (t-14102).
+step web-timing sh -c 'cd apps/web && AGORA_WEB_TIMING=1 npm test -- --no-file-parallelism src/net/fleetMap.test.ts src/net/markdown.test.ts src/themes/import/convert.test.ts'
 step web-build sh -c 'cd apps/web && npm run build'
 
 # 2. The docs job.
