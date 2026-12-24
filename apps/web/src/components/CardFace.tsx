@@ -198,7 +198,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     </span>;
   };
   return <>
-    {side && <span className="card-spine" title={visible(side)}>{visible(side)}</span>}
+    {side && <span className="card-spine" data-rail={rail} title={visible(side)}>{visible(side)}</span>}
     {logo !== 'none' && <StateAvatar agent={a} role={role} needsYou={needs} size={logo === 'large' ? 'l' : 's'} say />}
     <span className="card-copy" data-spacing={layout.spacing} data-density={layout.density}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}

@@ -127,10 +127,9 @@
 .card-spine {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
-  /* t-10761: the rail runs the card's whole height and may make a short card taller, so a word such as "Claude Code" or "Needs you"
-     is never cut; only a name longer than 7rem is. */
-  align-self: stretch;
+  /* Let the rail make a short card taller. Cap names, but always show the full status. */
   max-height: 7rem;
+  align-self: stretch;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--text-12);
@@ -139,6 +138,7 @@
   background: var(--surface-2);
   border-radius: var(--radius-xs);
 }
+.card-spine[data-rail=state] { max-height: 12rem; white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; }
 .card-copy { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0,1fr); }
 .card-line { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-12); min-height: 1.125rem; }
 .card-line:empty { display: none; }

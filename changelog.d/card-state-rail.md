@@ -1,0 +1,1 @@
+- Agent cards with a vertical status label now show the full offline message in Turkish.

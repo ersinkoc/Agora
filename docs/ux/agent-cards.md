@@ -20,6 +20,7 @@ done. The flip stays the default, being his own idea; the design reader's in-pla
   The editor is `components/CardThemes.tsx` (Settings, Appearance, Agent card designs).
 - **One face renders them.** `CardFace` draws the same card in the Agents list, Home's tiles and the editor's preview; the CSS is
   `components/cardThemes.css` and uses tokens only (`--signal` from the state, `--paper` from the fill).
+  A vertical state label can make the card taller, up to 12rem, then wraps. Other rails are limited to 7rem.
 - **A theme reaches a card only through colour and shape tokens.** ADR-0113's theme file (`agora-theme: 2`) can set the `cards` region
   (surface, text, line), `radius-*`, `density` (normal, compact, roomy), `state-display`, `shadow` and `motion`. It cannot say what a card
   looks like (its frame, fill, rail, how the agent's own colour reaches it). Those are the person's card design, and no theme can carry a
