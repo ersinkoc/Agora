@@ -94,7 +94,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Handle interrupted installer and release scratch files** (t-13756). The shell installer uses an exit trap and
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
-  Do not scan shared temporary storage. Also clean the temporary block in `scripts/fold-changelog.sh` on early exit.
+  Do not scan shared temporary storage.
 - **Who may read an ended chat agent's conversation after its node restarted** (t-13973). A limited device and a grant for one project
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a

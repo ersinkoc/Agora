@@ -16,6 +16,8 @@ while IFS= read -r f; do frags+=("$f"); done < <(
 [ "${#frags[@]}" -gt 0 ] || { echo "changelog.d: nothing to fold"; exit 0; }
 grep -q '^## Next$' CHANGELOG.md || { echo "CHANGELOG.md has no '## Next'"; exit 1; }
 block=$(mktemp)
+# A run that stops on the way (a full disk, Ctrl-C) leaves neither scratch file behind.
+trap 'rm -f "$block" CHANGELOG.md.new' EXIT
 for f in "${frags[@]}"; do sed -e '$a\' "$f" >> "$block"; done
 # Insert after the "## Next" line and its blank line; drop a "_Nothing yet._" placeholder.
 awk -v block="$block" '
@@ -24,6 +26,5 @@ awk -v block="$block" '
   { print }
 ' CHANGELOG.md > CHANGELOG.md.new
 mv CHANGELOG.md.new CHANGELOG.md
-rm -f "$block"
 git rm -q "${frags[@]}"
 echo "folded ${#frags[@]} fragment(s) into CHANGELOG.md"
