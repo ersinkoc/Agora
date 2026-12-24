@@ -38,10 +38,12 @@ fn wait<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// The process whose id `file` holds, once it holds one.
-fn named(file: &Path) -> Option<ProcessIdentity> {
+/// The process whose id `file` holds, once it holds one and runs the program `runs`: a shell writes the id of what it starts before that
+/// runs its program, and an identity taken then has the shell's name, so the same process reads as ended a moment later.
+fn named(file: &Path, runs: &str) -> Option<ProcessIdentity> {
     let pid = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
-    agora_platform::process_identity(pid).ok()
+    let id = agora_platform::process_identity(pid).ok()?;
+    (runs.is_empty() || id.name == runs).then_some(id)
 }
 
 struct Rig {
@@ -266,7 +268,15 @@ fn a_job_ends_with_its_node(
     let names = ["job", "plain", "own", "stubborn"];
     let started: Vec<ProcessIdentity> = names
         .iter()
-        .map(|n| wait(n, || named(&rig.dir.join(n))))
+        .map(|n| {
+            // The two that start a program after their id is written.
+            let runs = if matches!(*n, "plain" | "own") {
+                "sleep"
+            } else {
+                ""
+            };
+            wait(n, || named(&rig.dir.join(n), runs))
+        })
         .collect();
     rig.left.extend(started.iter().cloned());
     assert_eq!(started[1].group, started[0].pid);
