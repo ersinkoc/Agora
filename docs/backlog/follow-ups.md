@@ -34,8 +34,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that never saw the prompt was not run (that rig has no hub).
 - **One plan account on two machines splits into two Usage cards at each reset** (t-13705, run in `usageKnownDay.test.ts`, not
   built). A fold by readings (ADR-0156 Amendment A) lasts only while both machines hold a fresh reading of a shared window, so right
-  after the window resets the card separates until both report again. A way, to decide first: keep a fold made by readings for one
-  window's length after the reset while no reading contradicts it (docs/reviews/2026-12-23-usage-and-history.md, "Seen").
+  after the window resets the card separates until both report again. Read in t-13705's follow-up (agent-169, not built): the window keeps
+  one reading per machine, tool and window, the latest (`view.ts` quota table, and the hub's snapshot likewise). While neither machine
+  has reported since the reset, both old readings are still there and show purely that the pair agreed. But once one reports first, its
+  old reading is gone, and nothing in the data tells one account from two that reset at the same instant. So keeping the fold through
+  that needs memory (lost on a reload), and keeping it only in the first case would show one card, then two, then one again. The clean
+  way is a mark of the account from the machine (an opaque per-account value next to the reading): schema, for the maintainer.
 - **A spawn-record row whose process cannot be read stays over many starts** (t-14062). A row whose number now belongs to a process the
   node may not read (seen as possible on Windows: a process of another user) is kept for the next start, and again there. A row written
   in another boot is surely gone, but nothing tells the node the present boot cheaply on Windows and macOS (`ProcessIdentity.boot` is
@@ -99,6 +103,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
+- **A theme import timing test fails under load** (F518974's run on WHITE, 2026-12-23). In a whole vitest run with three workers,
+  `src/themes/import/convert.test.ts` "reads deep nesting, alias bombs and long lines in time that grows with the input" (an itermcolors
+  file) took 20.6 ms at n and 450.8 ms at 4n, a ratio of 21.9 against 9; green run alone. t-14102's way for the fleet map and Markdown
+  tests (the strict limit kept for `scripts/local-ci.sh web-timing`, run alone) would fit it too.
 - **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
 - **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
@@ -1097,5 +1105,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
-- **The web window does not name the field a layout is refused for** (F518974, t-13879): it says "this is not a layout" for a misspelt
-  panel or direction; the terminal client names the first one (`root.children[1].panel`).

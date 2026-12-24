@@ -394,3 +394,16 @@ describe('the theme editor and packs', () => {
     expect(themeStore.state().user).toEqual([]);
   });
 });
+
+describe("a pack's layout that is not a layout (F518974)", () => {
+  const withLayout = (root: unknown) => ({ 'agora-pack': 1, name: 'One', layouts: [{ name: 'L', layout: { version: 1, root } }] });
+  it('names the field at fault, as the import does', () => {
+    expect(refused(withLayout({ type: 'split', direction: 'row', children: [{ type: 'pane', panel: 'changes' }, { type: 'pane' }] })))
+      .toContainEqual({ code: 'layout', index: 0, error: 'invalid', field: 'root.children[1].panel' });
+  });
+  it("says a bad panel's name once: the strict line, not the field again", () => {
+    const issues = refused(withLayout({ type: 'pane', panel: '' }));
+    expect(issues.filter((i) => i.code === 'layout-panel')).toHaveLength(1);
+    expect(issues.filter((i) => i.code === 'layout')).toHaveLength(0);
+  });
+});

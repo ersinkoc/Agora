@@ -40,7 +40,7 @@ export function packIssueText(i: PackIssue): string {
     case 'layout-twice': return t('pack-error-layout-twice', { n: n(i.index), name: i.name });
     case 'layout-field': return t('pack-error-layout-field', { n: n(i.index), field: i.field });
     case 'layout-panel': return t('pack-error-layout-panel', { n: n(i.index), panel: i.panel });
-    case 'layout': return t('pack-in-layout', { n: n(i.index), text: layoutErrorText(i.error) });
+    case 'layout': return t('pack-in-layout', { n: n(i.index), text: layoutErrorText(i.error, i.field) });
     case 'keys': return t('pack-in-keys', { text: keyIssueText(i.issue) });
     case 'more': return t('pack-error-more', { count: i.count });
     default: return t(`pack-error-${i.code}`);

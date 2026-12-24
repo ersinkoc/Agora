@@ -11,7 +11,9 @@ import { Menu, type MenuItem } from './Menu';
 import { MAX_NAME, type Named, deleteNamed, renameNamed, saveNamed, savedLayouts } from './store';
 import { type LayoutError, MAX_DEPTH, MAX_LAYOUT_BYTES, MAX_PANES, deserialiseLayout, serialiseLayout } from './tree';
 
-export const errorText = (e: LayoutError) => t(`layout-error-${e}`, { max: e === 'too-deep' ? MAX_DEPTH : e === 'too-big' ? MAX_LAYOUT_BYTES / 1024 : MAX_PANES });
+// F518974: a file that is not a layout names its first field at fault, as the terminal client does (`field` from parseLayout).
+export const errorText = (e: LayoutError, field?: string) => e === 'invalid' && field ? t('layout-error-field', { field })
+  : t(`layout-error-${e}`, { max: e === 'too-deep' ? MAX_DEPTH : e === 'too-big' ? MAX_LAYOUT_BYTES / 1024 : MAX_PANES });
 
 // The layout menu in the title bar: presets, maximize/restore, saved layouts, export/import, reset.
 export interface LayoutMenuProps {
@@ -147,11 +149,12 @@ function ListDialog({ onApply, onClose }: { onApply: (l: Named) => void; onClose
 function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').Layout) => void; onClose: () => void }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<LayoutError | undefined>();
+  const [field, setField] = useState<string>();
   const readGen = useRef(0);
   useEffect(() => () => { readGen.current++; }, []);
   const submit = () => {
     const parsed = deserialiseLayout(text);
-    if (parsed.ok) onImport(parsed.layout); else setError(parsed.error);
+    if (parsed.ok) onImport(parsed.layout); else { setError(parsed.error); setField(parsed.field); }
   };
   return (
     <Shell title={t('layout-import-title')} onClose={onClose}>
@@ -172,7 +175,7 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
           void f.text().then((s) => { if (readGen.current === gen) setText(s); }).catch(() => { if (readGen.current === gen) setError('json'); });
         }} />
       </label>
-      {error && <p id="layout-import-error" role="alert" className="m-0 text-danger">{errorText(error)}</p>}
+      {error && <p id="layout-import-error" role="alert" className="m-0 text-danger">{errorText(error, field)}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className="button" onClick={onClose}>{t('layout-cancel')}</button>
         <button type="button" className="button button--primary" disabled={!text.trim()} onClick={submit}>{t('layout-import-do')}</button>

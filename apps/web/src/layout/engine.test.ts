@@ -395,13 +395,38 @@ describe('serialising and validating', () => {
       expect(deserialiseLayout(serialiseLayout(l))).toEqual({ ok: true, layout: l });
     }
   });
-  it('refuses what is not JSON or not a layout', () => {
+  // F518974: the terminal client's table (crates/agora-tui/src/layout/tree.rs `refuses_what_is_not_json_or_not_a_layout`), value → the
+  // field both clients name; empty: not an object at all, the old sentence. Keep the two tables one.
+  it('refuses what is not JSON or not a layout, naming the first field at fault as the terminal client does', () => {
     expect(deserialiseLayout('{')).toEqual({ ok: false, error: 'json' });
-    for (const v of [null, [], 3, {}, { version: 1 }, { version: 1, root: { type: 'box' } }, { version: 0, root: { type: 'pane', panel: 'x' } }, { version: '1', root: {} },
-      { version: 1, root: { type: 'split', direction: 'diagonal', children: [] } }, { version: 1, root: { type: 'pane' } },
-      { version: 1, root: { type: 'tabs', children: [{ type: 'split', direction: 'row', children: [{ type: 'pane', panel: 'a' }, { type: 'pane', panel: 'b' }] }] } }]) {
-      expect(parseLayout(v), JSON.stringify(v)).toEqual({ ok: false, error: 'invalid' });
+    const table: [unknown, string][] = [
+      [null, ''], [[], ''], [3, ''],
+      [{}, 'version'],
+      [{ version: 1 }, 'root'],
+      [{ version: 1, root: 3 }, 'root'],
+      [{ version: 1, root: { type: 'box' } }, 'root.type'],
+      [{ version: 0, root: { type: 'pane', panel: 'x' } }, 'version'],
+      [{ version: '1', root: {} }, 'version'],
+      [{ version: 1.5, root: { type: 'pane', panel: 'x' } }, 'version'],
+      [{ version: 1, root: { type: 'split', direction: 'down', children: [] } }, 'root.direction'],
+      [{ version: 1, root: { type: 'pane', pannel: 'x' } }, 'root.panel'],
+      [{ version: 1, root: { type: 'pane', panel: '' } }, 'root.panel'],
+      [{ version: 1, root: { type: 'pane', panel: 'x'.repeat(65) } }, 'root.panel'],
+      [{ version: 1, root: { type: 'tabs', children: [{ type: 'split', direction: 'row', children: [{ type: 'pane', panel: 'a' }, { type: 'pane', panel: 'b' }] }] } }, 'root.children[0].type'],
+      [{ version: 1, root: { type: 'tabs' } }, 'root.children'],
+      [{ version: 1, root: { type: 'split', direction: 'row', children: [
+        { type: 'pane', panel: 'a' },
+        { type: 'split', direction: 'column', children: [{ type: 'pane', panel: 'b' }, { type: 'pane' }] }] } }, 'root.children[1].children[1].panel'],
+      [{ version: 1, root: { type: 'split', direction: 'row', children: [7] } }, 'root.children[0]'],
+    ];
+    for (const [v, field] of table) {
+      expect(parseLayout(v), JSON.stringify(v)).toEqual(field ? { ok: false, error: 'invalid', field } : { ok: false, error: 'invalid' });
     }
+  });
+  it('says a file far too deep is so, never a long path (F518974)', () => {
+    let node: unknown = { type: 'pane', panel: 'x' };
+    for (let i = 0; i < 30; i++) node = { type: 'split', direction: 'row', children: [node] };
+    expect(parseLayout({ version: 1, root: node })).toEqual({ ok: false, error: 'too-deep' });
   });
   it('refuses a layout from a newer version', () => {
     expect(parseLayout({ version: 2, root: { type: 'pane', panel: 'terminal' } })).toEqual({ ok: false, error: 'newer' });

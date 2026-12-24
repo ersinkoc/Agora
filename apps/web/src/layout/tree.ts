@@ -22,7 +22,9 @@ export type LayoutNode = Pane | Tabs | Split;
 export interface Layout { version: typeof LAYOUT_VERSION; root: LayoutNode }
 
 export type LayoutError = 'json' | 'invalid' | 'newer' | 'too-deep' | 'too-many' | 'too-big';
-export type Parsed = { ok: true; layout: Layout } | { ok: false; error: LayoutError };
+/** `field` (F518974): for `invalid`, the first field at fault as the terminal client names it (`root.children[1].panel`), only the format's
+ *  names and numbers, never the file's text; absent when the file is not an object at all. */
+export type Parsed = { ok: true; layout: Layout } | { ok: false; error: LayoutError; field?: string };
 
 export const emptyPane = (id = 'p1'): Pane => ({ type: 'pane', id, panel: 'empty' });
 export const defaultLayout = (): Layout => ({ version: LAYOUT_VERSION, root: emptyPane() });
@@ -61,7 +63,15 @@ export function freshId(node: LayoutNode, taken: ReadonlySet<string> = new Set()
   return `p${n}`;
 }
 
-class Invalid extends Error {}
+// Why a node is refused: the field at fault seen from that node (crates/agora-tui/src/layout/tree.rs `Refused`, the same words and order
+// of checks, so both clients name the same field for the same file), or past the recursion guard, where a path would be all depth.
+class Invalid extends Error { constructor(readonly field: string) { super(field); } }
+class Deep extends Error {}
+const under = (prefix: string, field: string) => `${prefix}${field ? '.' : ''}${field}`;
+// The same refusal, seen from the node that holds this one as its child `i`.
+function inChild<T>(i: number, read: () => T): T {
+  try { return read(); } catch (e) { throw e instanceof Invalid ? new Invalid(under(`children[${i}]`, e.field)) : e; }
+}
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function readBind(v: unknown): Bind | undefined {
@@ -72,7 +82,7 @@ function readBind(v: unknown): Bind | undefined {
 }
 
 function readPane(v: Record<string, unknown>): Pane {
-  if (typeof v.panel !== 'string' || v.panel.length === 0 || v.panel.length > MAX_ID) throw new Invalid();
+  if (typeof v.panel !== 'string' || v.panel.length === 0 || v.panel.length > MAX_ID) throw new Invalid('panel');
   const bind = readBind(v.bind);
   return { type: 'pane', id: typeof v.id === 'string' && v.id.length > 0 && v.id.length <= MAX_ID ? v.id : '', panel: v.panel, ...(bind ? { bind } : {}) };
 }
@@ -98,16 +108,16 @@ export function normaliseRatios(ratios: readonly number[], n: number): number[] 
 
 // Reads untrusted JSON into a node. `undefined` means the node held nothing (an empty split or tab group): it is dropped.
 function readNode(v: unknown, depth: number): LayoutNode | undefined {
-  if (!isObject(v)) throw new Invalid();
-  if (depth > MAX_DEPTH * 4) throw new Invalid(); // guards the recursion; the real depth rule runs after normalising
+  if (!isObject(v)) throw new Invalid('');
+  if (depth > MAX_DEPTH * 4) throw new Deep(); // guards the recursion; the real depth rule runs after normalising
   if (v.type === 'pane') return readPane(v);
   if (v.type === 'tabs') {
-    if (!Array.isArray(v.children)) throw new Invalid();
+    if (!Array.isArray(v.children)) throw new Invalid('children');
     const children: Pane[] = [];
-    for (const c of v.children) {
-      const n = readNode(c, depth + 1);
+    for (const [i, c] of (v.children as unknown[]).entries()) {
+      const n = inChild(i, () => readNode(c, depth + 1));
       if (!n) continue;
-      if (n.type === 'split') throw new Invalid(); // a tab holds one pane, never a split
+      if (n.type === 'split') throw new Invalid(under(`children[${i}]`, 'type')); // a tab holds one pane, never a split
       children.push(...panesOf(n));
     }
     if (children.length === 0) return undefined;
@@ -115,21 +125,21 @@ function readNode(v: unknown, depth: number): LayoutNode | undefined {
     return { type: 'tabs', active, children };
   }
   if (v.type === 'split') {
-    if (v.direction !== 'row' && v.direction !== 'column') throw new Invalid();
-    if (!Array.isArray(v.children)) throw new Invalid();
+    if (v.direction !== 'row' && v.direction !== 'column') throw new Invalid('direction');
+    if (!Array.isArray(v.children)) throw new Invalid('children');
     const raw = Array.isArray(v.ratios) ? v.ratios : [];
     const children: LayoutNode[] = [];
     const ratios: number[] = [];
     const usable = raw.length === v.children.length && raw.every((r) => typeof r === 'number' && Number.isFinite(r) && r > 0);
     v.children.forEach((c: unknown, i: number) => {
-      const n = readNode(c, depth + 1);
+      const n = inChild(i, () => readNode(c, depth + 1));
       if (!n) return;
       children.push(n);
       ratios.push(usable ? (raw[i] as number) : 1);
     });
     return normalise({ type: 'split', direction: v.direction, ratios, children });
   }
-  throw new Invalid();
+  throw new Invalid('type');
 }
 
 // The tree's canonical form: no split with fewer than two children, no split inside a split of the same direction, ratios that
@@ -172,10 +182,13 @@ function fixIds(node: LayoutNode): LayoutNode {
 // The one door from untrusted data (storage, an imported file) into a layout. Never throws.
 export function parseLayout(value: unknown): Parsed {
   if (!isObject(value)) return { ok: false, error: 'invalid' };
-  if (typeof value.version !== 'number' || !Number.isInteger(value.version) || value.version < 1) return { ok: false, error: 'invalid' };
+  if (typeof value.version !== 'number' || !Number.isInteger(value.version) || value.version < 1) return { ok: false, error: 'invalid', field: 'version' };
   if (value.version > LAYOUT_VERSION) return { ok: false, error: 'newer' };
   let root: LayoutNode | undefined;
-  try { root = readNode(value.root, 1); } catch { return { ok: false, error: 'invalid' }; }
+  try { root = readNode(value.root, 1); } catch (e) {
+    if (e instanceof Deep) return { ok: false, error: 'too-deep' };
+    return { ok: false, error: 'invalid', field: under('root', e instanceof Invalid ? e.field : '') };
+  }
   root = root ?? emptyPane();
   if (panesOf(root).length > MAX_PANES) return { ok: false, error: 'too-many' };
   if (depthOf(root) > MAX_DEPTH) return { ok: false, error: 'too-deep' };

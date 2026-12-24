@@ -34,7 +34,7 @@ export type PackIssue =
   | { code: 'layout-twice'; index: number; name: string }
   | { code: 'layout-field'; index: number; field: string }
   | { code: 'layout-panel'; index: number; panel: string }
-  | { code: 'layout'; index: number; error: LayoutError }
+  | { code: 'layout'; index: number; error: LayoutError; field?: string }
   | { code: 'keys'; issue: KeyIssue }
   | { code: 'more'; count: number };
 
@@ -129,8 +129,11 @@ export function readPack(value: unknown): ReadPack {
       const before = issues.length;
       strictLayout(v.layout, index, issues);
       const p = parseLayout(v.layout);
-      if (!p.ok) issues.push({ code: 'layout', index, error: p.error });
-      else if (n !== undefined && issues.length === before) layouts.push({ name: n, layout: p.layout });
+      // F518974: one fault, one line: a panel's name the strict walk already called wrong is not said again by its field.
+      if (!p.ok) {
+        const said = p.field?.endsWith('.panel') && issues.slice(before).some((x) => x.code === 'layout-panel');
+        if (!said) issues.push({ code: 'layout', index, error: p.error, ...(p.field ? { field: p.field } : {}) });
+      } else if (n !== undefined && issues.length === before) layouts.push({ name: n, layout: p.layout });
     });
   }
 

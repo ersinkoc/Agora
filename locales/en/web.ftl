@@ -2158,6 +2158,8 @@ layout-import-file = Or choose a file
 layout-import-do = Import
 layout-error-json = This is not valid JSON.
 layout-error-invalid = This is not a layout this window can read.
+# F518974: the first field at fault, as the terminal client names it (`root.children[1].panel`): the format's names, never the file's text.
+layout-error-field = “{ $field }” is missing or not valid in a layout.
 layout-error-newer = This layout was made by a newer version. Update to use it.
 layout-error-too-deep = This layout is nested too deeply (at most { $max } levels).
 layout-error-too-many = This layout has too many panes (at most { $max }).

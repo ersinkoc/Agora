@@ -2060,6 +2060,7 @@ layout-import-file = Ya da bir dosya seçin
 layout-import-do = İçe aktar
 layout-error-json = Bu geçerli bir JSON değil.
 layout-error-invalid = Bu, bu pencerenin okuyabileceği bir yerleşim değil.
+layout-error-field = “{ $field }” eksik ya da yerleşim için geçersiz.
 layout-error-newer = Bu yerleşim daha yeni bir sürümle yapılmış. Kullanmak için güncelleyin.
 layout-error-too-deep = Bu yerleşim çok derin iç içe (en çok { $max } düzey).
 layout-error-too-many = Bu yerleşimde çok fazla bölme var (en çok { $max }).
