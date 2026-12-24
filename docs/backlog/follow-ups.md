@@ -824,10 +824,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
   150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
   Alone it passed 10/10. Record the gaps if it recurs. The control does not prove the scheduling of the original failure.
-- **The phone sheet's Forward test failed once under load** (WHITE, 2026-12-23, t-13718). In the whole four-worker vitest run on
-  `8e62281cd` with t-13718, `src/components/agentSheet.test.tsx` "keeps Forward onto the entry of a sheet that closed on its own
-  where it was" saw `onEntry()` true at line 146 after `settled()`. It passed 3 of 3 alone and 3 of 3 beside reachable; t-13718
-  does not touch the sheet. `settled()` waits a fixed number of turns; waiting for the entry's own state would not depend on load.
 - **Two Windows timeouts under load** (t-13262, 2026-12-23). In the combined adapter and
   node run, `skip_approval.rs` did not see the slow agent within 10 seconds, and
   `terminal.rs` took 6.156 seconds to echo input beside a flood (limit 2 seconds).

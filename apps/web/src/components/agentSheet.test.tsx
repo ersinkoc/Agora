@@ -141,12 +141,22 @@ describe("the phone's agent sheet", () => {
     await settled();
     open(() => {});
     await settled();
+    expect(onEntry()).toBe(true);
+    const closed = popped();
     act(() => root.render(<Window />));
-    await settled();
+    await act(() => closed);
     expect(onEntry()).toBe(false);
-    history.forward();
-    await settled();
-    await settled();
+
+    // Waiting only for the list could pass before Forward even ran. Observe the sheet entry and the step back from it.
+    const entries: boolean[] = [];
+    const record = () => { entries.push(onEntry()); };
+    window.addEventListener('popstate', record);
+    try {
+      history.forward();
+      await vi.waitFor(() => expect(entries).toEqual([true, false]));
+    } finally {
+      window.removeEventListener('popstate', record);
+    }
     expect(location.hash).toBe('#/own-list');
     expect(onEntry()).toBe(false);
   });
