@@ -635,6 +635,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agora confinement enable-namespaces`, a kernel switch or a zero limit. There `sandbox.write = /dev/pts` also opens every terminal of the
   user. `agora doctor` and the machine's card say so, with the fix. Nothing to build; the step is the person's.
 
+- **A full disk reaches an agent as "the board cannot be reached" (2026-12-24).** On a board its own machine keeps
+  (`board.local_review`), `task_create` answers `board.unavailable` while the disk is full, so the agent waits for a link that is not
+  the matter. Seen with 0.3.99 in a sandbox. A reason of its own needs an error code, so an ADR.
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
   `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,
