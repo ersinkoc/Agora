@@ -1,0 +1,1 @@
+- On the phone, screen readers can now identify the open conversation or terminal by name.

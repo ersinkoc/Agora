@@ -32,6 +32,13 @@ describe('the phone top bar above a conversation (M6)', () => {
     expect(titleState({ ...agent, terminal: false, closed: true })).not.toBeNull();
   });
 
+  it('names the open group for the conversation or terminal', () => {
+    draw({ ...agent, terminal: false });
+    expect(host.querySelector('.phone-pane[role="group"]')?.getAttribute('aria-label')).toBe('Conversation');
+    draw({ ...agent, terminal: true });
+    expect(host.querySelector('.phone-pane[role="group"]')?.getAttribute('aria-label')).toBe('Terminal');
+  });
+
   it('draws no chat bar above the log', () => {
     draw({ ...agent, terminal: false });
     expect(host.querySelector('[role=log]')).not.toBeNull();
