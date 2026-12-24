@@ -1,0 +1,1 @@
+- `agora open-url --help` now shows how to use the command. `agora wing status --help` shows the same help as `agora status --help`.

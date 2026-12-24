@@ -488,7 +488,7 @@ fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
         "AGORA_FAKE_OPEN_LOG = {}\n{DIRECT_HOOKS}",
         serde_json::to_string(&log.display().to_string()).unwrap()
     );
-    let script = "[[frame]]\ntext = \"Opening\"\nopen_url = \"https://auth.example.com/authorize?state=QSECRET7\"\ndelay_ms = 300\n\
+    let script = "[[frame]]\ntext = \"Opening\"\nopen_url = \"https://auth.example.com/authorize/--help?state=QSECRET7\"\ndelay_ms = 300\n\
 [[frame]]\ntext = \"Opening again\"\nopen_url = \"ftp://files.example.com/x\"\ndelay_ms = 120000\n";
     let Some(rig) = rig_with("open", &hooks, script) else {
         return;
@@ -513,7 +513,7 @@ fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
     while !kept(b"auth.example.com") && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(kept(b"auth.example.com") && kept(b"/authorize"));
+    assert!(kept(b"auth.example.com") && kept(b"/authorize/--help"));
     assert!(!kept(b"QSECRET7"), "the query reached the event buffer");
     assert!(!kept(b"files.example.com"), "a refused address was offered");
 }

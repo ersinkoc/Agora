@@ -310,10 +310,14 @@ fn close_command(typed: &str, name: &str) -> bool {
     }
 }
 
+fn help_switch(word: &str) -> bool {
+    matches!(word, "--help" | "-h")
+}
+
 /// `agora COMMAND --help` (or `-h`) asks for that command's usage. Not for text typed to an agent (`agent prompt ID TEXT`).
 fn wants_command_help(args: &[String]) -> bool {
     args.len() >= 2
-        && matches!(args.last().map(String::as_str), Some("--help" | "-h"))
+        && args.last().is_some_and(|word| help_switch(word))
         && !(args[0] == "agent" && args[1] == "prompt")
 }
 
@@ -909,7 +913,15 @@ fn main() -> ExitCode {
     }
     // ADR-0196 (B): run by a program inside an agent with the address as it was given, so before the parsing of flags.
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("open-url")) {
-        return openurlcmd::open_url(&say, std::env::args_os().skip(2));
+        // Only a single help switch goes through normal command help. Keep every other address as OS data.
+        let mut rest = std::env::args_os().skip(2);
+        if rest.len() != 1
+            || !rest
+                .next()
+                .is_some_and(|a| a.to_str().is_some_and(help_switch))
+        {
+            return openurlcmd::open_url(&say, std::env::args_os().skip(2));
+        }
     }
     // ADR-0188 (S3): started by the second name `wing`, `wing run` is `agora wing run`, and the help says `wing`.
     let wing = started_as_wing();
@@ -932,7 +944,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if wants_command_help(&args) {
-        say.help(&args[..args.len() - 1], wing);
+        let asked = &args[..args.len() - 1];
+        // The status alias is the top-level command, not the status of an account or a typing grant.
+        if matches!(asked, [a, b] if a == "wing" && b == "status") {
+            say.help(&["status".into()], wing);
+        } else {
+            say.help(asked, wing);
+        }
         return ExitCode::SUCCESS;
     }
     let Some((words, opts)) = split(&args) else {

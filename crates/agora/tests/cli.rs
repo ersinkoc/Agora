@@ -16,6 +16,32 @@ mod short_socket;
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
+#[test]
+fn help_for_the_address_command_and_the_status_alias_is_local() {
+    for lang in ["en", "tr"] {
+        let run = |args: &[&str]| {
+            Command::new(AGORA)
+                .env_clear()
+                .env("AGORA_LANG", lang)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        let status = run(&["status", "--help"]);
+        assert!(status.status.success());
+        for flag in ["--help", "-h"] {
+            let open = run(&["open-url", flag]);
+            assert!(open.status.success(), "{open:?}");
+            assert!(String::from_utf8_lossy(&open.stdout).contains("agora open-url "));
+            assert!(open.stderr.is_empty());
+            let alias = run(&["wing", "status", flag]);
+            assert!(alias.status.success());
+            assert_eq!(alias.stdout, status.stdout);
+        }
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .arg("-C")
