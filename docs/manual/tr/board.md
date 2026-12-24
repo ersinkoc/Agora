@@ -14,9 +14,9 @@ Değişiklikler, GitHub ve Proje ayarları'dır; projede olmayan sekme gösteril
 sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerini belirler. Projenin yanındaki liste **Tüm projeler** ile başlar;
 **Tümü** ve **Benim** (kendi ajanlarınızdan birinin çalıştığı projeler) çipleri listeyi daraltır.
 
-**Görevler** üzerinde **Bu panonun kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
+**Görevler** üzerinde **Bu görev listesinin kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
-İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni pano başlat…** ile boş bir pano açabilirsiniz.
+İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni görev listesi başlat…** ile boş bir pano açabilirsiniz.
 
 Projeniz yalnızca bir makinede mi, İnceleme ve ekip olmadan mı çalışıyor? O makinenin hizmeti yeniden başladığında ajanlar görev kartlarını unutabilir; pencere kartları göstermeyi sürdürür. Güncellemeden veya yeniden başlatmadan önce açık kartları not edin. İnceleme açık olan veya ekip için benimsenen görev listesi o makinede saklanır; paylaşılan projenin görev listesi Agora’nın çalıştığı makinede tutulur.
 

@@ -6,7 +6,7 @@ GitHub’a veya izleyen makineye ulaşılamadığında son başarılı sonuç du
 İzleyen makineye erişimi olan proje sahibi veya üyesi **Şimdi kontrol et** seçeneğini kullanabilir.
 Makine istekleri birleştirir ve GitHub’ın istek sınırına uyar. Pencere kapalıyken de beş dakikada bir kontrol yapılır.
 
-Projenin paylaşılan görev panosu varsa proje sahibi bir pull request veya issue üzerinde **Görev panosuna ekle** seçeneğini kullanabilir.
+Projenin paylaşılan görev panosu varsa proje sahibi bir pull request veya issue üzerinde **Görev listesine ekle** seçeneğini kullanabilir.
 **Görevler** sekmesi açılır ve **Bekleyen** sütununda öğeye bağlı bir görev oluşturulur. İncelemeyi atamak için kartta **Bir ajana ver** seçeneğini kullanın.
 Aynı öğe için ikinci bir istekte var olan etkin görev kullanılır. Ajan inceleme raporuna türü belirtilmiş bir işlem önerisi ekleyebilir.
 Pencere açıkken yeni önerileri görmek için **GitHub** sekmesinde **Taslakları yenile** seçeneğini kullanın. Taslakta önerinin hangi inceleme görevinden geldiği görünür.

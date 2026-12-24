@@ -113,7 +113,7 @@ Mesajları tek tek görmek için **Trafik** bölümünü kullanın.
 İlk başarılı okumadan sonraki kontrollerde görülen yeni veya güncellenmiş pull request ve issue’lar GitHub’dan depoyu izleyen makineye gider.
 Önceki liste tam değilse ilk kez görülen bir öğe daha önce de var olmuş olabilir. Bu durumda harita yalnızca bildiği öğelerdeki doğrulanmış değişiklikleri duyurur.
 GitHub binasında çevrimiçi bir çalışma alanı seçip yerel commit geçmişini okuyabilirsiniz. Yerel commit’in bulunması uzak depoya gönderildiğini kanıtlamaz.
-**Görev panosuna ekle** seçeneği varsa ilgili pull request veya issue için inceleme görevi açar.
+**Görev listesine ekle** seçeneği varsa ilgili pull request veya issue için inceleme görevi açar.
 Harita kabul edilen görevi gösterir ve kampüsteki panoya teslimini izler. Atamaya devam etmek için **Proje görevlerini aç** seçeneğini kullanın.
 **İşlem taslağı oluştur** seçeneği varsa proje sahibi binadan özel bir GitHub işlem taslağı kaydedebilir.
 Taslak ayrı bir karar verilene kadar kuyrukta kalır. Bağlantı ayarları ve kontrol sıklığı için `agora manual github` komutuna bakın.
