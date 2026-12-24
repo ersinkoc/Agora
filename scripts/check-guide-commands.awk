@@ -21,7 +21,7 @@ function check(example,    words,n,i,cmd,word,line,depth) {
     n = split(example, words, /[[:space:]]+/)
     # ADR-0188: `agora node` is the earlier name of `agora wing` and always works; the usage page lists the latter.
     if (words[1] == "node") words[1] = "wing"
-    cmd = words[1] ~ /^-/ ? "" : words[1]
+    cmd = words[1] ~ /^[-[]/ ? "" : words[1]
     if (!(cmd in help)) { error_at(example, cmd); return }
     if (cmd ~ /^(hub|wing|agent|task|project|mesh|terminal)$/ && n >= 2 && words[2] !~ /^-/) {
         if (!((cmd " " words[2]) in help)) { error_at(example, words[2]); return }
@@ -36,6 +36,8 @@ function check(example,    words,n,i,cmd,word,line,depth) {
         (cmd == "agent" && words[2] == "source") || (cmd == "quota" && words[2] == "group")) depth = 3
     for (i = 1; i <= n; i++) {
         word = words[i]
+        # Optional arguments keep their brackets in usage tables; check the flag inside.
+        gsub(/^\[+|\]+$/, "", word)
         if (word == "--help" || (word == "--version" && i == 1)) continue
         if (word !~ /^--/ && (i == 1 || i > depth || word !~ /^[a-z][a-z0-9_-]*$/)) continue
         sub(/=.*/, "", word)
