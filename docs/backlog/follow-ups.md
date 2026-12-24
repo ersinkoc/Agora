@@ -920,6 +920,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **Some tests of `agora` ask the machine's own login services; no result depends on it today** (t-14144, macOS, 2026-12-24, with slot 12's
+  changes in). Seven test programs start `agora` without a stand-in and read the real launchd: `front_door`, `update`, `pair_cli`,
+  `silent_service`, `helper_signin`, `account_remove` and `pair_window`. All 96 programs of the package gave the same 1264 passed, 0 failed
+  with nothing registered and with all three login services registered, running and starting another folder. Not tried: a service turned
+  off, or one that starts the test's own folder. They only read, but a new test there can come to depend on the developer's machine: give it
+  `AGORA_LAUNCHCTL` and `AGORA_LAUNCH_AGENTS`, as `hub_takeover_standby.rs` does. The same programs reach `systemctl --user` from `PATH` on
+  Linux and `schtasks` on Windows (stand-in: `AGORA_SCHTASKS`): read from the code, not measured (**win**, Linux).
 - **A busy terminal may delay input to a second terminal on Windows** (WHITE, 2026-12-23).
   In the four-thread node suite on tree `6175937ca` (`488ff6992` with the five changes through t-13884),
   `flooding_terminal_does_not_delay_input_to_another` in `terminal.rs` took 3.372 s to see the echo in the
