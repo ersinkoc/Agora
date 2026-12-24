@@ -558,10 +558,11 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     };
     let h = home();
     let mut first_run = false;
+    let mut port_named = false;
     let mut listen_changed = false;
     // F519301: a machine that joined has settings before its first `agora`, so its first run is the one that answers the resume question.
     let mut unanswered = false;
-    let m = match load(&h) {
+    let mut m = match load(&h) {
         Some(mut m) => {
             unanswered = m.resume.is_none();
             let mut changed = false;
@@ -650,6 +651,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
                 Ok(Some(mut m)) => {
                     if let Some(l) = listen.filter(|_| m.has("hub")) {
                         m.hub_listen = l;
+                        port_named = true;
                     }
                     if let Err(e) = save(&h, &m) {
                         return start_failed(say, &h, &e);
@@ -666,7 +668,12 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
             }
         }
     };
-    if let Err(code) = up(say, &h, &m, resume) {
+    let started = if first_run && !port_named {
+        first_up(say, &h, &mut m, resume)
+    } else {
+        up(say, &h, &m, resume)
+    };
+    if let Err(code) = started {
         return code;
     }
     // The same invocation starts a stopped service. Only a listener still at its old address needs a restart.
@@ -1433,7 +1440,7 @@ fn supervisor_command(
 }
 
 /// An expired or not-yet-valid certificate can be our own, including when the clock is off.
-fn manual_hub_error(err: &std::io::Error) -> Option<bool> {
+fn refused_answerer(err: &std::io::Error) -> Answerer {
     use tokio_rustls::rustls::{CertificateError as Cert, Error};
     match err.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
         Some(Error::InvalidCertificate(
@@ -1441,8 +1448,12 @@ fn manual_hub_error(err: &std::io::Error) -> Option<bool> {
             | Cert::ExpiredContext { .. }
             | Cert::NotValidYet
             | Cert::NotValidYetContext { .. },
-        )) => None,
-        _ => Some(false),
+        )) => Answerer::Unknown,
+        Some(Error::InvalidCertificate(
+            Cert::NotValidForName | Cert::NotValidForNameContext { .. },
+        )) => Answerer::OwnOtherName,
+        Some(_) => Answerer::Other,
+        None => Answerer::Silent,
     }
 }
 
@@ -1450,17 +1461,54 @@ fn manual_hub_error(err: &std::io::Error) -> Option<bool> {
 /// outlives it. Check the server against this home's CA without sending a client identity or
 /// application data. None means a local problem prevented the check, so keep the usual startup path.
 fn manual_hub(m: &Machine) -> Option<bool> {
+    let listen = m.hub_listen.parse().ok()?;
+    let addr = m.local_addr()?;
+    addr.parse::<SocketAddr>().ok()?;
+    if crate::hubcli::own_hub_addr(&m.hub_dir).as_ref() != Some(&addr) {
+        return Some(false);
+    }
+    match who_answers(m, listen) {
+        Answerer::Own => Some(true),
+        Answerer::OwnOtherName | Answerer::Other | Answerer::Silent => Some(false),
+        Answerer::NoCa | Answerer::Unknown => None,
+    }
+}
+
+/// Who answers at the address this machine's hub listens on (or should), by the certificate shown there and this home's CA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answerer {
+    /// This home's hub.
+    Own,
+    /// A certificate of this home's CA for another name.
+    OwnOtherName,
+    /// Another home's hub, or another program.
+    Other,
+    /// It took the connection and said nothing for three seconds, or closed it: another program, or a hub that starts or ends.
+    Silent,
+    /// This home has no CA yet: its hub makes one before it listens.
+    NoCa,
+    /// A local problem kept it from being checked (or a certificate out of its time, which can be our own).
+    Unknown,
+}
+
+fn who_answers(m: &Machine, listen: SocketAddr) -> Answerer {
+    if !m.hub_dir.join("ca.pem").exists() {
+        return Answerer::NoCa;
+    }
+    check_answerer(m, listen).unwrap_or(Answerer::Unknown)
+}
+
+/// The check of [`who_answers`], without sending a client identity or application data. `None`: it could not be made.
+fn check_answerer(m: &Machine, listen: SocketAddr) -> Option<Answerer> {
     use std::sync::Arc;
     use tokio_rustls::rustls::{
         self,
         pki_types::{pem::PemObject, CertificateDer, ServerName},
     };
 
-    let listen: SocketAddr = m.hub_listen.parse().ok()?;
-    let addr: SocketAddr = m.local_addr()?.parse().ok()?;
-    if crate::hubcli::own_hub_addr(&m.hub_dir) != m.local_addr() {
-        return Some(false);
-    }
+    let addr: SocketAddr = crate::hubcli::local_dial_addr(&listen.to_string())?
+        .parse()
+        .ok()?;
     let pem = std::fs::read(m.hub_dir.join("ca.pem")).ok()?;
     let mut roots = rustls::RootCertStore::empty();
     for cert in CertificateDer::pem_slice_iter(&pem) {
@@ -1494,13 +1542,13 @@ fn manual_hub(m: &Machine) -> Option<bool> {
                 let check = async {
                     let tcp = tokio::net::TcpStream::connect(addr).await.ok()?;
                     match connector.connect(name, tcp).await {
-                        Ok(_) => Some(true),
-                        Err(e) => manual_hub_error(&e),
+                        Ok(_) => Some(Answerer::Own),
+                        Err(e) => Some(refused_answerer(&e)),
                     }
                 };
                 tokio::time::timeout(Duration::from_secs(3), check)
                     .await
-                    .unwrap_or(Some(false))
+                    .unwrap_or(Some(Answerer::Silent))
             })
         })
         .ok()?
@@ -1545,6 +1593,62 @@ pub(crate) fn ensure(
     role: Role,
     resume: Option<bool>,
 ) -> Result<(), ExitCode> {
+    bring_up(say, home, m, role, resume).map_err(|e| e.said(say, m))
+}
+
+/// Why [`bring_up`] did not bring a role up.
+enum NotUp {
+    /// The hub's address is in use by another home's hub or another program. Not said yet.
+    AddressTaken,
+    /// Already said to the person.
+    Said(ExitCode),
+}
+
+impl From<ExitCode> for NotUp {
+    fn from(code: ExitCode) -> NotUp {
+        NotUp::Said(code)
+    }
+}
+
+impl NotUp {
+    /// Says what was not said yet; the exit code.
+    fn said(self, say: &Say, m: &Machine) -> ExitCode {
+        match self {
+            NotUp::AddressTaken => {
+                say.err(
+                    key!("frontdoor-address-busy"),
+                    &[("addr", m.hub_listen.clone().into())],
+                );
+                ExitCode::from(1)
+            }
+            NotUp::Said(code) => code,
+        }
+    }
+}
+
+/// Ends the supervisor this process has just started, and its role with it, without a word.
+fn end_own_start(lock: &Path) {
+    let Some(l) = read_lock(lock) else {
+        return;
+    };
+    let _ = agora_platform::terminate_if_started(l.pid, l.start);
+    let end = Instant::now() + Duration::from_secs(10);
+    while l.alive() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !l.alive() {
+        let _ = remove_lock_of(lock, &l);
+    }
+}
+
+/// [`ensure`], leaving it to the caller to say that the hub's address is taken.
+fn bring_up(
+    say: &Say,
+    home: &Path,
+    m: &Machine,
+    role: Role,
+    resume: Option<bool>,
+) -> Result<(), NotUp> {
     let lock = role.lock(home);
     let log = role.log(home);
     let unheld = holder(home, role).is_none();
@@ -1552,11 +1656,7 @@ pub(crate) fn ensure(
         unheld && role_answers(home, m, role) && !ends_after_its_supervisor(home, m, role);
     if answers && role == Role::Hub && manual_hub(m) == Some(false) && holder(home, role).is_none()
     {
-        say.err(
-            key!("frontdoor-address-busy"),
-            &[("addr", m.hub_listen.clone().into())],
-        );
-        return Err(ExitCode::from(1));
+        return Err(NotUp::AddressTaken);
     }
     let mut started_here = false;
     if unheld && !answers {
@@ -1606,10 +1706,10 @@ pub(crate) fn ensure(
                         key!("supervise-log-link"),
                         &[("log", log.display().to_string().into())],
                     );
-                    return Err(ExitCode::from(1));
+                    return Err(ExitCode::from(1).into());
                 }
                 if crate::storagecheck::say_error(say, home, &e) {
-                    return Err(ExitCode::from(1));
+                    return Err(ExitCode::from(1).into());
                 }
                 say.err(
                     key!("frontdoor-not-ready"),
@@ -1619,7 +1719,7 @@ pub(crate) fn ensure(
                         ("log", log.display().to_string().into()),
                     ],
                 );
-                return Err(failed(say, &e.to_string()));
+                return Err(failed(say, &e.to_string()).into());
             }
         }
     }
@@ -1627,19 +1727,47 @@ pub(crate) fn ensure(
     // The standby answers nothing: it is up once its supervisor holds the lock.
     let ready =
         || role_answers(home, m, role) || (role == Role::Standby && holder(home, role).is_some());
-    while !ready() {
+    let mut silent = false;
+    loop {
+        // A process that ended will not answer: said now instead of at the end of the wait. Seen before the look at the address, never
+        // after it: this start's hub ends when another one took the port, and that one answers from then on. (On Windows a look at a port
+        // nobody listens on takes half a second, long enough for both to happen in it.)
+        let ended = read_lock(&lock).is_some_and(|l| !l.alive());
+        if ready() {
+            // Something answers at the hub's address; whose it is, its certificate says. Two homes started in the same second can have
+            // chosen one port: only one of their hubs gets it, and the other home must not take that one for its own.
+            // Looked at where this home's hub listens now, which is not the saved address while a new one waits for the next start.
+            let listen = own_hub_listener(home, m).filter(|_| role == Role::Hub);
+            match listen.map(|l| who_answers(m, l)) {
+                Some(Answerer::Other) => {
+                    if started_here {
+                        end_own_start(&lock);
+                    }
+                    return Err(NotUp::AddressTaken);
+                }
+                // The hub started here has ended, and something is there all the same: another's, however slow its answer.
+                Some(Answerer::Silent | Answerer::NoCa) if ended && started_here => {
+                    end_own_start(&lock);
+                    return Err(NotUp::AddressTaken);
+                }
+                // One that ran before this start is up, as slow as a loaded machine may make its answer; only one started here is waited for.
+                Some(Answerer::Silent) if !started_here && silent => break,
+                Some(Answerer::Silent) => silent = true,
+                Some(Answerer::NoCa) if running_hub_listener(home, m).is_some() => break,
+                Some(Answerer::NoCa) => {}
+                _ => break,
+            }
+        }
         // One found here that waits for free space (a service's) goes on by itself: said at once.
         if !started_here {
             if let Some(l) = holder(home, role).filter(|l| waits_for_space(home, m, role, l)) {
                 waiting_space_line(say, role, l.pid);
-                return Err(ExitCode::from(1));
+                return Err(ExitCode::from(1).into());
             }
         }
-        // A process that ended will not answer: say so now instead of at the end of the wait.
-        let ended = read_lock(&lock).is_some_and(|l| !l.alive());
         // One found here that was just ending (its supervisor killed a moment ago) is no failed start: it is started now.
         if ended && !started_here {
-            return ensure(say, home, m, role, resume);
+            return bring_up(say, home, m, role, resume);
         }
         if ended || Instant::now() > end {
             say.err(
@@ -1650,7 +1778,7 @@ pub(crate) fn ensure(
                     ("log", log.display().to_string().into()),
                 ],
             );
-            return Err(ExitCode::from(1));
+            return Err(ExitCode::from(1).into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1667,7 +1795,7 @@ pub(crate) fn ensure(
                     ("log", log.display().to_string().into()),
                 ],
             );
-            return Err(ExitCode::from(1));
+            return Err(ExitCode::from(1).into());
         }
     }
     Ok(())
@@ -1677,14 +1805,8 @@ pub(crate) fn ensure(
 /// shows up at the hub.
 /// `resume`: `agora --resume ask|auto` for this run, passed to the node's supervisor (only a node started now uses it).
 fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), ExitCode> {
-    // t-5219 F2560: Agora's folder is made (or closed) as the person's only before anything is put in it.
-    crate::private_home(home);
-    for d in ["logs", "run"] {
-        std::fs::create_dir_all(home.join(d)).map_err(|e| start_failed(say, home, &e))?;
-    }
+    prepare(say, home, m)?;
     if m.has("hub") {
-        // ADR-0067: the hub is never started on a public address without the screen password; said here, in words, instead of in a log.
-        crate::remotecmd::check_listen(say, &m.hub_dir, &m.hub_listen)?;
         ensure(say, home, m, Role::Hub, None)?;
     }
     if m.has("node") {
@@ -1700,6 +1822,53 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
     // Optional: a standby that does not start is said (by `ensure`) and never keeps the window from opening.
     if m.has("standby") && crate::hubcli::link_dir().join("node-id").exists() {
         let _ = ensure(say, home, m, Role::Standby, None);
+    }
+    Ok(())
+}
+
+/// [`up`] at the end of a first run, whose port was chosen by looking (`free_port`): one that somebody else took before the hub listened
+/// is replaced by the next free one, in `m` and in its file. Only here: nobody has been given the address yet.
+fn first_up(say: &Say, home: &Path, m: &mut Machine, resume: Option<bool>) -> Result<(), ExitCode> {
+    let mut chosen = m.clone();
+    if chosen.has("hub") {
+        prepare(say, home, &chosen)?;
+        let mut left = FIRST_PORTS;
+        loop {
+            match bring_up(say, home, &chosen, Role::Hub, None) {
+                Ok(()) => break,
+                Err(NotUp::AddressTaken) if left > 0 => {
+                    left -= 1;
+                    let next = chosen.hub_listen.parse::<SocketAddr>().ok().and_then(|a| {
+                        let port = free_port(a.ip(), a.port().checked_add(1)?)?;
+                        Some(SocketAddr::new(a.ip(), port))
+                    });
+                    let Some(next) = next else {
+                        return Err(NotUp::AddressTaken.said(say, &chosen));
+                    };
+                    chosen.hub_listen = next.to_string();
+                    save(home, &chosen).map_err(|e| start_failed(say, home, &e))?;
+                }
+                Err(e) => return Err(e.said(say, &chosen)),
+            }
+        }
+    }
+    *m = chosen;
+    up(say, home, m, resume)
+}
+
+/// How many times a first run goes on to another port.
+const FIRST_PORTS: usize = 10;
+
+/// Agora's folders, and the check of the hub's address, before anything is started.
+fn prepare(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
+    // t-5219 F2560: Agora's folder is made (or closed) as the person's only before anything is put in it.
+    crate::private_home(home);
+    for d in ["logs", "run"] {
+        std::fs::create_dir_all(home.join(d)).map_err(|e| start_failed(say, home, &e))?;
+    }
+    if m.has("hub") {
+        // ADR-0067: the hub is never started on a public address without the screen password; said here, in words, instead of in a log.
+        crate::remotecmd::check_listen(say, &m.hub_dir, &m.hub_listen)?;
     }
     Ok(())
 }
@@ -2835,10 +3004,15 @@ mod tests {
     fn a_certificate_time_error_does_not_identify_a_different_hub() {
         use tokio_rustls::rustls::{CertificateError as Cert, Error};
         let check =
-            |reason| manual_hub_error(&std::io::Error::other(Error::InvalidCertificate(reason)));
-        assert_eq!(check(Cert::Expired), None);
-        assert_eq!(check(Cert::NotValidYet), None);
-        assert_eq!(check(Cert::UnknownIssuer), Some(false));
+            |reason| refused_answerer(&std::io::Error::other(Error::InvalidCertificate(reason)));
+        assert_eq!(check(Cert::Expired), Answerer::Unknown);
+        assert_eq!(check(Cert::NotValidYet), Answerer::Unknown);
+        assert_eq!(check(Cert::NotValidForName), Answerer::OwnOtherName);
+        assert_eq!(check(Cert::UnknownIssuer), Answerer::Other);
+        assert_eq!(check(Cert::BadSignature), Answerer::Other);
+        // A connection that was closed says nothing about whose it is: this home's own hub ends one too when it stops.
+        let closed = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert_eq!(refused_answerer(&closed), Answerer::Silent);
     }
     use agora_i18n::Catalog;
 

@@ -16,9 +16,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Across their widths, `elementFromPoint` found no extension to 24 px. Two pixels above and below each centre line's
   ends hit surrounding non-button content. Check extra padding and neighbouring targets in both themes before resizing.
 
-- **Two first starts in the same second can choose one port** (mac, 2026-12-24). Two new homes on one machine both wrote
-  `127.0.0.1:7445` as their address; the second said "invalid peer certificate: BadSignature", the library's own words. Its next start was
-  fine, and a port that is taken later is named in plain words. Expected: the later one takes the next port, or says the port is in use.
 - **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532). Open Settings, Keyboard,
   focus Find a command or a key, type, then dismiss the keyboard. In a WebKit component test with a simulated
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate

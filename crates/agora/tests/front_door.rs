@@ -634,6 +634,180 @@ fn an_occupied_port_is_not_a_running_hub() {
     assert!(status.contains("Agora service is running"), "{status}");
 }
 
+/// A first `agora` in a terminal of its own: started, and what it has printed so far.
+struct FirstStart {
+    pty: Box<dyn agora_platform::Pty>,
+    seen: String,
+}
+
+impl FirstStart {
+    fn new(home: &Path) -> FirstStart {
+        fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
+        // `--ui none`: no browser. The questions are answered below; the last one (start at login) always with a no.
+        let mut cfg = agora_platform::PtyConfig::new(
+            [AGORA, "--ui", "none", "--resume", "ask"]
+                .map(String::from)
+                .to_vec(),
+        );
+        cfg.cwd = Some(home.to_path_buf());
+        cfg.env = vec![
+            ("AGORA_HOME".into(), home.to_string_lossy().into_owned()),
+            ("AGORA_LANG".into(), "en".into()),
+        ];
+        FirstStart {
+            pty: agora_platform::spawn(&cfg).unwrap(),
+            seen: String::new(),
+        }
+    }
+
+    fn read(&mut self) {
+        while let Ok(b) = self.pty.output().recv_timeout(Duration::from_millis(50)) {
+            self.seen.push_str(&String::from_utf8_lossy(&b));
+        }
+    }
+
+    /// Reads until one of `words` was printed or the program ended.
+    fn until(&mut self, words: &[&str]) {
+        let end = Instant::now() + Duration::from_secs(90);
+        loop {
+            self.read();
+            if words.iter().any(|w| self.seen.contains(w))
+                || matches!(self.pty.try_wait(), Ok(Some(_)))
+            {
+                self.read();
+                return;
+            }
+            assert!(Instant::now() < end, "{words:?} never came:\n{}", self.seen);
+        }
+    }
+}
+
+impl Drop for FirstStart {
+    fn drop(&mut self) {
+        let _ = self.pty.kill();
+    }
+}
+
+/// [`wait_for`] without its 200 ms steps, for a moment that passes quickly.
+fn wait_soon(mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f() {
+        assert!(Instant::now() < end, "timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn saved_address(home: &Path) -> String {
+    let text = std::fs::read_to_string(home.join("machine.toml")).unwrap();
+    let line = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("hub_listen = "))
+        .unwrap();
+    line.trim_matches('"').to_string()
+}
+
+/// Two homes set up in the same second look for a free port before either hub listens, so both find the same one. The one that does not
+/// get it goes on to the next; it never takes the other's hub for its own.
+#[test]
+fn two_first_starts_at_once_get_a_port_each() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let homes = [tmp("first-a"), tmp("first-b")];
+    let _down = homes.each_ref().map(|h| Down(h.to_path_buf()));
+    let mut starts = homes.each_ref().map(|h| FirstStart::new(h));
+    for s in &mut starts {
+        s.until(&["press Enter:"]);
+    }
+    // The second one looks when the first has chosen and saved its port, and its hub, just being started, does not listen yet. (Looking in
+    // the very same moment, each could see the other's try and go round it.)
+    starts[0].pty.write_input(b"2\r").unwrap();
+    wait_soon(|| homes[0].join("machine.toml").exists());
+    starts[1].pty.write_input(b"2\r").unwrap();
+    for s in &mut starts {
+        s.until(&["when you log in? [Y/n]", "is running on this machine"]);
+        if s.seen.contains("when you log in? [Y/n]") {
+            s.pty.write_input(b"n\r").unwrap();
+            s.until(&["is running on this machine"]);
+        }
+    }
+    let [a, b] = homes.each_ref().map(|h| saved_address(h));
+    let said = format!(
+        "{a}:\n{}\n{b}:\n{}\n{}{}",
+        starts[0].seen,
+        starts[1].seen,
+        logs(&homes[0]),
+        logs(&homes[1])
+    );
+    assert_ne!(a, b, "{said}");
+    for (home, addr) in homes.iter().zip([&a, &b]) {
+        let port = addr.rsplit_once(':').unwrap().1;
+        assert!(!said.contains("BadSignature"), "{said}");
+        wait_for_link(home, &format!("wss://localhost:{port}"));
+    }
+}
+
+/// A saved address is never changed by itself. Two homes that saved the same one and start in the same moment: one gets it, the other
+/// says in Agora's words that it is in use, and stays as it was.
+#[test]
+fn a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let homes = [tmp("same-a"), tmp("same-b")];
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _down = homes.each_ref().map(|h| {
+        machine_at(h, &addr);
+        Down(h.to_path_buf())
+    });
+    let ran = std::thread::scope(|s| {
+        homes
+            .each_ref()
+            .map(|h| s.spawn(|| run(h, &[])))
+            .map(|t| t.join().unwrap())
+    });
+    let said = format!("{ran:?}{}{}", logs(&homes[0]), logs(&homes[1]));
+    let lost = usize::from(ran[0].0 == 0);
+    assert_eq!((ran[1 - lost].0, ran[lost].0), (0, 1), "{said}");
+    let (home, err) = (&homes[lost], &ran[lost].2);
+    assert!(
+        err.contains(&addr) && err.contains("agora --listen"),
+        "{said}"
+    );
+    assert!(!err.contains("BadSignature"), "{said}");
+    assert_eq!(saved_address(home), addr);
+    assert!(!home.join("link/node-id").exists());
+    assert!(!home.join("run/hub.lock").exists(), "{said}");
+}
+
+/// A hub that runs already and is slow to answer (a loaded machine) is up: `agora` does not say that it did not start.
+#[test]
+fn a_running_hub_that_is_slow_to_answer_is_not_a_failed_start() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("slow");
+    // It takes connections (the system does, for a listener) and never says a word.
+    let listener = loopback_listener();
+    let addr = listener.local_addr().unwrap().to_string();
+    // The hub's lock names a live process, this test's own; never `agora down` here, which would end it.
+    let me = std::process::id();
+    let start = agora_platform::process_start_time(me).unwrap();
+    std::fs::create_dir_all(home.join("run")).unwrap();
+    std::fs::write(home.join("run/hub.lock"), format!("{me} {start} test\n")).unwrap();
+    previous_hub(&home, &addr);
+    let machine = std::fs::read_to_string(home.join("machine.toml")).unwrap();
+    std::fs::write(
+        home.join("machine.toml"),
+        machine.replace("[\"hub\", \"node\"]", "[\"hub\"]"),
+    )
+    .unwrap();
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Agora is running on this machine"), "{out}");
+    assert!(!err.contains("did not start"), "{err}");
+}
+
 #[test]
 fn a_hub_started_by_hand_in_this_home_can_still_take_its_node() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
