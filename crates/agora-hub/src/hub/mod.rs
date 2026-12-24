@@ -698,9 +698,8 @@ pub struct Hub {
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
     /// ADR-0171 (t-5890 step 2b): the clones followed for the window sessions that asked for them (memory only).
     clone_watch: crate::clone_watch::CloneWatch,
-    /// ADR-0088 Amendment A point 7: who started an agent from a window (`AgentLaunch`, the node's answer naming the agent), by
-    /// `node/agent`, newest last, at most [`STARTERS`]. Memory only: after a hub restart a suggestion goes to the owner alone again.
-    starters: Mutex<std::collections::VecDeque<(String, String)>>,
+    /// Held while a record of who started an agent is written ([`Hub::note_starter`]); the records are in the store.
+    starters: Mutex<()>,
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
     pub(crate) clipboard: crate::clipboard::Clipboard,
@@ -946,35 +945,116 @@ fn preview_validity(store: Arc<SqliteStore>) -> crate::preview_net::Validity {
 
 /// Agents whose starter the hub remembers ([`Hub::note_starter`]).
 const STARTERS: usize = 4096;
+/// ADR-0088 Amendment A point 7: one setting for each agent a person started from a window, `<prefix><node>/<agent>`.
+pub(crate) const STARTER_PREFIX: &str = "agent_starter.";
+
+/// A starter's record: the person (`user`), and a number that grows with each record (`n`), so the oldest one is known.
+fn starter_record(record: &[u8]) -> Option<(String, u64)> {
+    let v: serde_json::Value = serde_json::from_slice(record).ok()?;
+    let user = v.get("user")?.as_str().filter(|u| !u.is_empty())?;
+    Some((user.to_string(), v.get("n")?.as_u64()?))
+}
+
+/// The person who sent an `AgentLaunch`, as they were when it was sent. A name given again after its person was removed is another person,
+/// so the row's time goes with the id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Starter {
+    user: String,
+    /// When their row was made (`users.created_ms`); 0 for the owner, who has none.
+    since: i64,
+}
 
 impl Hub {
-    /// ADR-0088 Amendment A point 7: `user` started `agent` on `node` from a window (the node's answer to their `AgentLaunch`).
-    pub fn note_starter(&self, node: &str, agent: &str, user: &str) {
-        if agent.is_empty() || user.is_empty() {
+    /// Who `user` is now, for [`Self::note_starter`]. `None` for someone who is not here (any more).
+    pub fn starter(&self, user: &str) -> Option<Starter> {
+        let since = if user == "owner" {
+            0
+        } else {
+            let conn = self.store.lock().ok()?;
+            conn.query_row("SELECT created_ms FROM users WHERE id = ?1", [user], |r| {
+                r.get(0)
+            })
+            .ok()?
+        };
+        Some(Starter {
+            user: user.to_string(),
+            since,
+        })
+    }
+
+    /// ADR-0088 Amendment A point 7: `user` started `agent` on `node` from a window (the node's answer to their `AgentLaunch`). Kept in
+    /// the store, so a restarted hub still knows; at most [`STARTERS`], the oldest one makes room.
+    /// An answer that comes after the person was removed writes nothing.
+    pub fn note_starter(&self, node: &str, agent: &str, user: &Starter) {
+        if agent.is_empty() {
             return;
         }
-        let key = format!("{node}/{agent}");
-        let mut s = self.starters.lock().unwrap_or_else(|e| e.into_inner());
-        s.retain(|(k, _)| *k != key);
-        if s.len() >= STARTERS {
-            s.pop_front();
+        let key = format!("{STARTER_PREFIX}{node}/{agent}");
+        let _one = self.starters.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(e) = self.keep_starter(&key, user, STARTERS) {
+            // Operational log, not UI text: the agent's suggestions go to the owner alone.
+            crate::log_line!("who started {node}/{agent} is not kept: {e}");
         }
-        s.push_back((key, user.to_string()));
+    }
+
+    /// One record, the oldest ones past `limit` gone.
+    pub(crate) fn keep_starter(
+        &self,
+        key: &str,
+        by: &Starter,
+        limit: usize,
+    ) -> Result<(), StoreError> {
+        let mut kept: Vec<(u64, String)> = self
+            .store
+            .settings_with_prefix_keyed(STARTER_PREFIX)?
+            .into_iter()
+            .filter(|(k, _)| k != key)
+            .map(|(k, v)| (starter_record(&v).map_or(0, |(_, n)| n), k))
+            .collect();
+        kept.sort_unstable();
+        let n = kept.last().map_or(0, |(n, _)| n.saturating_add(1));
+        let record = serde_json::json!({ "user": by.user, "n": n }).to_string();
+        // One statement, so a person removed meanwhile (`Users::remove`) is either still here, and the record goes with them, or gone.
+        let written = self.store.lock()?.execute(
+            "INSERT INTO settings (key, value)
+             SELECT ?1, ?2 WHERE ?3 = 'owner' OR EXISTS (SELECT 1 FROM users WHERE id = ?3 AND created_ms = ?4)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, record.as_bytes(), by.user, by.since],
+        )?;
+        if written == 0 {
+            // Nor is whoever started an earlier agent of this id its starter.
+            return self.store.remove_setting(key);
+        }
+        for (_, old) in kept.iter().take((kept.len() + 1).saturating_sub(limit)) {
+            self.store.remove_setting(old)?;
+        }
+        Ok(())
     }
 
     /// Who started `agent` on `node` from a window, if the hub saw it ([`Self::note_starter`]).
     pub fn started_by(&self, node: &str, agent: &str) -> Option<String> {
-        let key = format!("{node}/{agent}");
-        let s = self.starters.lock().unwrap_or_else(|e| e.into_inner());
-        s.iter().find(|(k, _)| *k == key).map(|(_, u)| u.clone())
+        let record = self
+            .store
+            .setting(&format!("{STARTER_PREFIX}{node}/{agent}"))
+            .ok()??;
+        starter_record(&record).map(|(user, _)| user)
     }
 
     /// Forgets the starters of the agents (`node/agent`) `gone` names: a forgotten agent's id, or every agent of a forgotten machine.
     pub(crate) fn forget_starters(&self, gone: impl Fn(&str) -> bool) {
-        self.starters
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(k, _)| !gone(k));
+        let _one = self.starters.lock().unwrap_or_else(|e| e.into_inner());
+        let forgotten = self
+            .store
+            .settings_with_prefix_keyed(STARTER_PREFIX)
+            .and_then(|kept| {
+                kept.iter()
+                    .filter(|(k, _)| k.strip_prefix(STARTER_PREFIX).is_some_and(&gone))
+                    .try_for_each(|(k, _)| self.store.remove_setting(k))
+            });
+        if let Err(e) = forgotten {
+            // Operational log, not UI text.
+            crate::log_line!("a forgotten agent's starter stays: {e}");
+        }
     }
 
     /// Opens the hub on a store, rebuilding the view from the log. See [`Hub::open_at`].
@@ -1026,7 +1106,7 @@ impl Hub {
             statement_answers: Arc::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             clone_watch: crate::clone_watch::CloneWatch::default(),
-            starters: Mutex::new(std::collections::VecDeque::new()),
+            starters: Mutex::new(()),
             clipboard: crate::clipboard::Clipboard::default(),
             settings_writes: crate::dispatch::WriteRates::new(
                 crate::dispatch::MAX_SETTINGS_WRITES,

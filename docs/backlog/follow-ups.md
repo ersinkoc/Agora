@@ -903,8 +903,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - If members ever get preview commands (today `command_allowed` refuses every `Preview*` command to a member), the node's
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
-  (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
-  the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).
+  (point 7; an agent started on the node itself or by another agent has no starter but the owner).
 - **A machine's link on Windows keeps the kernel's whole send buffer, 64 KiB there** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
   Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
   (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is

@@ -228,6 +228,12 @@ impl<'a> Users<'a> {
                 .map_err(db)?;
             tx.execute("DELETE FROM user_settings_tags WHERE user_id = ?1", [id])
                 .map_err(db)?;
+            // ADR-0088 Amendment A point 7: and that they started an agent, so a later person of this name is not told of its ports.
+            tx.execute(
+                "DELETE FROM settings WHERE key GLOB ?1 AND CASE WHEN json_valid(CAST(value AS TEXT)) THEN json_extract(CAST(value AS TEXT), '$.user') END = ?2",
+                params![format!("{}*", crate::hub::STARTER_PREFIX), id],
+            )
+            .map_err(db)?;
             let n = tx
                 .execute("DELETE FROM users WHERE id = ?1", [id])
                 .map_err(db)?;

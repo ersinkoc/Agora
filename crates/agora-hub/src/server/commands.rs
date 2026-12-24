@@ -25,7 +25,7 @@ pub(super) struct Inflight {
     /// ADR-0130 Amendment B: the reference this dispatch carries, settled by the node's answer (or its absence).
     pub(super) dispatch_ref: Option<Vec<u8>>,
     /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
-    pub(super) starter: Option<String>,
+    pub(super) starter: Option<crate::hub::Starter>,
     /// ADR-0171 (t-5890 step 2b): the window session that sent this `RepoClone`, which follows the clone once the node answers it.
     pub(super) clone_session: Option<u64>,
     /// ADR-0156 slice 2 (t-2870): the quota group word this command states, recorded once the machine answers it ok.
@@ -1326,7 +1326,8 @@ where
                 }),
             dispatch_ref: dispatch_ref.clone(),
             starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
-                .then(|| who.user.clone()),
+                .then(|| hub.starter(&who.user))
+                .flatten(),
             clone_session: matches!(req.command, Some(command_request::Command::RepoClone(_)))
                 .then_some(clone_session),
             quota_word: req.command.as_ref().and_then(crate::quota_words::Word::of),

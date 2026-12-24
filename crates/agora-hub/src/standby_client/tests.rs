@@ -1231,6 +1231,28 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
     assert_eq!((last(&copy, "n1"), last(&copy, "n2")), (Some(9), Some(1)));
 }
 
+/// Who started an agent is in the settings the feed carries, so a hub that opens on the copy still knows it (ADR-0088 Amendment A
+/// point 7).
+#[test]
+fn a_hub_on_the_copy_knows_who_started_an_agent() {
+    let dir = Scratch::new("starter-copy");
+    let mut copy = copy_in(&dir.0.join("c"));
+    let first =
+        crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+    crate::users::Users::new(first.store())
+        .add("eda", crate::users::Role::Member, 1)
+        .unwrap();
+    first.note_starter("n", "agent-1", &first.starter("eda").unwrap());
+    let f = crate::replica::read_table(&first.store().lock().unwrap(), "settings").unwrap();
+    let mut t = settings_table(&copy, f.rows, f.digest, true);
+    t.columns = f.columns;
+    assert_eq!(copy.table(t).unwrap(), Ok(true));
+    drop(copy);
+    let file = dir.0.join("c").join(crate::standby_copy::COPY_FILE);
+    let second = crate::hub::Hub::open(crate::store::SqliteStore::open(&file).unwrap()).unwrap();
+    assert_eq!(second.started_by("n", "agent-1").as_deref(), Some("eda"));
+}
+
 /// A round counts as applied (the acknowledgement's `feed_seq`) only once its last frame (`round_last`) is committed: not after its
 /// first table while the others are on their way; at once for a round of one table; and after its tail when a tail ends it (agent-113's
 /// review of t-947 4d-1: a security change must not complete with its row still on the way).

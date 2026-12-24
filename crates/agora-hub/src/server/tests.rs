@@ -6236,6 +6236,20 @@ mod preview_suggestion_tests {
         }
     }
 
+    /// `user`, made a member of the hub if they are not one yet.
+    fn person(hub: &Hub, user: &str) -> crate::hub::Starter {
+        hub.starter(user).unwrap_or_else(|| {
+            crate::users::Users::new(hub.store())
+                .add(user, crate::users::Role::Member, 1)
+                .unwrap();
+            hub.starter(user).unwrap()
+        })
+    }
+
+    fn starts(hub: &Hub, node: &str, agent: &str, user: &str) {
+        hub.note_starter(node, agent, &person(hub, user));
+    }
+
     /// ADR-0088 Amendment A point 7: a suggestion goes to the owner and to the person who started the agent from a window, no one else;
     /// one the node noticed itself (no agent) to the owner only.
     #[test]
@@ -6244,7 +6258,7 @@ mod preview_suggestion_tests {
         let e = suggested("n", "agent-7");
         assert!(commands::preview_visible(&hub, &e, true, "owner"));
         assert!(!commands::preview_visible(&hub, &e, false, "eda"));
-        hub.note_starter("n", "agent-7", "eda");
+        starts(&hub, "n", "agent-7", "eda");
         assert!(commands::preview_visible(&hub, &e, false, "eda"));
         assert!(!commands::preview_visible(&hub, &e, false, "ali"));
         // The same agent id on another machine is another agent.
@@ -6261,7 +6275,7 @@ mod preview_suggestion_tests {
             "eda"
         ));
         // A later start of the same id is its starter's.
-        hub.note_starter("n", "agent-7", "ali");
+        starts(&hub, "n", "agent-7", "ali");
         assert!(commands::preview_visible(&hub, &e, false, "ali"));
         assert!(!commands::preview_visible(&hub, &e, false, "eda"));
     }
@@ -6284,7 +6298,7 @@ mod preview_suggestion_tests {
         let e = gone("n", "agent-7");
         assert!(commands::preview_visible(&hub, &e, true, "owner"));
         assert!(!commands::preview_visible(&hub, &e, false, "eda"));
-        hub.note_starter("n", "agent-7", "eda");
+        starts(&hub, "n", "agent-7", "eda");
         for (event, user, owner, want) in [
             (&e, "eda", false, true),
             (&e, "ali", false, false),
@@ -6304,9 +6318,9 @@ mod preview_suggestion_tests {
     #[test]
     fn a_forgotten_agent_or_machine_forgets_its_starters() {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
-        hub.note_starter("n", "agent-1", "eda");
-        hub.note_starter("n", "agent-2", "eda");
-        hub.note_starter("m", "agent-1", "ali");
+        starts(&hub, "n", "agent-1", "eda");
+        starts(&hub, "n", "agent-2", "eda");
+        starts(&hub, "m", "agent-1", "ali");
         hub.forget_starters(|k| k == "n/agent-1");
         assert_eq!(hub.started_by("n", "agent-1"), None);
         assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("eda"));
@@ -6315,22 +6329,84 @@ mod preview_suggestion_tests {
         assert_eq!(hub.started_by("m", "agent-1").as_deref(), Some("ali"));
     }
 
+    /// A restarted hub still tells the person who started an agent of its ports; a removed person's record goes with them, so a later
+    /// person of the same name does not get them.
+    #[test]
+    fn a_restarted_hub_knows_who_started_an_agent_and_a_removed_person_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("agora-starters-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = || Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let hub = open();
+        let eda = crate::users::Users::new(hub.store())
+            .add("eda", crate::users::Role::Member, 1)
+            .unwrap();
+        assert_eq!(eda.id, "eda");
+        starts(&hub, "n", "agent-1", "eda");
+        starts(&hub, "n", "agent-2", "ali");
+        drop(hub);
+        let hub = open();
+        assert_eq!(hub.started_by("n", "agent-1").as_deref(), Some("eda"));
+        let e = suggested("n", "agent-1");
+        assert!(commands::preview_visible(&hub, &e, false, "eda"));
+        assert!(!commands::preview_visible(&hub, &e, false, "ali"));
+        assert!(crate::users::Users::new(hub.store()).remove("eda").unwrap());
+        assert_eq!(hub.started_by("n", "agent-1"), None);
+        assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("ali"));
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The answer to a start can come after its person was removed: it writes nothing, so a later person of that name, added after the
+    /// answer or before it, is not told of the agent's ports.
+    #[test]
+    fn a_late_answer_does_not_give_a_removed_persons_agent_to_the_next_of_that_name() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let users = crate::users::Users::new(hub.store());
+        let add = |at| users.add("eda", crate::users::Role::Member, at).unwrap().id;
+        assert_eq!(add(1), "eda");
+        starts(&hub, "n", "agent-3", "ali");
+        let first = hub.starter("eda").unwrap();
+        assert!(users.remove("eda").unwrap());
+        hub.note_starter("n", "agent-1", &first);
+        hub.note_starter("n", "agent-3", &first);
+        assert_eq!(add(2), "eda", "the name is given again");
+        assert_eq!(hub.started_by("n", "agent-1"), None);
+        assert_eq!(
+            hub.started_by("n", "agent-3"),
+            None,
+            "nor the earlier one's"
+        );
+        hub.note_starter("n", "agent-2", &first);
+        assert_eq!(hub.started_by("n", "agent-2"), None);
+        starts(&hub, "n", "agent-2", "eda");
+        assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("eda"));
+    }
+
     #[test]
     fn the_hub_remembers_a_bounded_number_of_starters() {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
-        for i in 0..5000 {
-            hub.note_starter("n", &format!("agent-{i}"), "eda");
+        let prefix = crate::hub::STARTER_PREFIX;
+        let (eda, ali) = (person(&hub, "eda"), person(&hub, "ali"));
+        for i in 0..12 {
+            hub.keep_starter(&format!("{prefix}n/agent-{i}"), &eda, 10)
+                .unwrap();
         }
         assert_eq!(
-            hub.started_by("n", "agent-0"),
+            hub.started_by("n", "agent-1"),
             None,
-            "the oldest is forgotten"
+            "the oldest are forgotten"
         );
-        assert_eq!(hub.started_by("n", "agent-4999").as_deref(), Some("eda"));
-        hub.note_starter("n", "", "eda");
-        hub.note_starter("n", "agent-x", "");
+        assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("eda"));
+        assert_eq!(hub.started_by("n", "agent-11").as_deref(), Some("eda"));
+        // One started again takes no second place.
+        hub.keep_starter(&format!("{prefix}n/agent-2"), &ali, 10)
+            .unwrap();
+        assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("ali"));
+        assert_eq!(hub.started_by("n", "agent-3").as_deref(), Some("eda"));
+        starts(&hub, "n", "", "eda");
+        assert_eq!(hub.starter(""), None);
         assert_eq!(hub.started_by("n", ""), None);
-        assert_eq!(hub.started_by("n", "agent-x"), None);
     }
 }
 
@@ -8307,7 +8383,7 @@ mod clone_progress_tests {
             &hub,
             vec![
                 item("clone", rx_clone, Some(inbox.key()), None),
-                item("launch", rx_launch, None, Some("owner".into())),
+                item("launch", rx_launch, None, hub.starter("owner")),
             ],
         )
         .await;
