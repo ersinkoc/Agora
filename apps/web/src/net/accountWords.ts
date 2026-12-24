@@ -6,6 +6,7 @@
 // The value, format 1 (JSON, words in key order so the same words give the same bytes on every device):
 //   { "agora-accounts": 1, "words": { "<key>": { "tool", "machines": [...], "state": "one"|"apart"|"none", "at" } } }
 // `none` is a mark that a word was taken back at `at`, so the other devices drop it too instead of bringing it back.
+import { tabList } from './tabList';
 import { useMemo, useSyncExternalStore } from 'react';
 import { type AccountWord, wordKey } from './quotaTwins';
 import { type Raw, isObject, mergeByTime } from './settingsSync';
@@ -100,7 +101,10 @@ export function withoutApart(entries: AccountEntries, tool: string, machine: str
   return next;
 }
 
+export const accountsTab = tabList(KEY);
 let current: AccountEntries | undefined;
+let frozen = false;
+let extra: Raw | undefined;
 let version = 0;
 const listeners = new Set<() => void>();
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -109,19 +113,29 @@ function storage(): Storage | undefined {
 }
 function load(kv: Pick<Storage, 'getItem'> | undefined = storage()): AccountEntries {
   if (current) return current;
-  let raw: string | null | undefined;
-  try { raw = kv?.getItem(KEY); } catch { raw = undefined; }
-  const r = readAccounts(raw ?? '');
+  const r = readAccounts(accountsTab.read(kv) ?? '');
+  frozen = !r.ok;
+  extra = r.ok ? r.remote.extra : undefined;
   current = r.ok ? r.remote.words : new Map();
   return current;
 }
+export function latestAccounts(kv: Pick<Storage, 'getItem'> | undefined = storage()): AccountEntries {
+  const held = load(kv);
+  const raw = accountsTab.changed(kv);
+  if (raw === undefined) return held;
+  const r = readAccounts(raw ?? '');
+  if (!r.ok) { frozen = true; return held; }
+  extra = r.remote.extra;
+  current = mergeAccounts(held, r.remote);
+  version++;
+  for (const l of listeners) l();
+  return current;
+}
+
 function save(next: Map<string, AccountEntry>, kv: Pick<Storage, 'setItem' | 'removeItem'> | undefined) {
   current = trimAccounts(next);
   version++;
-  try {
-    if (current.size === 0) kv?.removeItem(KEY);
-    else kv?.setItem(KEY, JSON.stringify(accountsValue(current)));
-  } catch { /* holds for this visit */ }
+  if (!frozen) accountsTab.write(kv, current.size || extra ? JSON.stringify(accountsValue(current, extra)) : null);
   for (const l of listeners) l();
 }
 
@@ -131,12 +145,12 @@ export const subscribeAccounts = (cb: () => void) => { listeners.add(cb); return
 
 /** The owner says `state` about `machines` of `tool` (the buttons of a folded card). */
 export function setAccountWord(tool: string, machines: readonly string[], state: AccountState, kv: KV | undefined = storage(), now = Date.now()) {
-  save(withWord(load(kv), tool, machines, state, now), kv);
+  save(withWord(latestAccounts(kv), tool, machines, state, now), kv);
 }
 
 /** "Allow merging again" on a machine kept apart: its own "not the same account" words are taken back, no other word. */
 export function allowMerging(tool: string, machine: string, kv: KV | undefined = storage(), now = Date.now()) {
-  save(withoutApart(load(kv), tool, machine, now), kv);
+  save(withoutApart(latestAccounts(kv), tool, machine, now), kv);
 }
 
 /** The owner's words, for a view built from them; changes whenever a word does (a click, a sync). */
@@ -146,4 +160,4 @@ export function useAccountWords(): AccountWord[] {
 }
 
 // For tests: forget what this visit held.
-export const resetAccounts = () => { current = undefined; version++; };
+export const resetAccounts = () => { current = undefined; frozen = false; extra = undefined; version++; };

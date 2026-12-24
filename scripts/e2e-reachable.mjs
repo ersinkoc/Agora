@@ -93,6 +93,19 @@ try {
     }
     else if (s.prompt !== undefined) await page.locator('[data-start-column=how] select:has(option[value=draft-check])').selectOption(s.prompt);
     // Exercise the same stale-bundle path as a missing stylesheet, without replacing the hub.
+    else if (s.renameInOtherWindow) {
+      const row = '[data-agent-row="laptop/agent-1"]';
+      await page.locator(row).first().waitFor();
+      const other = await page.context().newPage();
+      try {
+        await other.goto(origin + '/#/agents');
+        await other.locator(row).first().press('F2');
+        const field = other.locator('[data-agent-naming="laptop/agent-1"] input').first();
+        await field.fill(s.renameInOtherWindow);
+        await field.press('Enter');
+        await page.locator(row + ' [data-agent-name]').filter({ hasText: s.renameInOtherWindow }).first().waitFor();
+      } finally { await other.close(); }
+    }
     else if (s.interruptedPost) {
       await page.evaluate(() => {
         const key = 'agora.reloadDrafts.v1';

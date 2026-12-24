@@ -8,6 +8,7 @@
 // `at` is when the entry last changed (ms), so two devices take the newer of two. `"removed": true` is a mark that the person took the
 // project out of their list at `at`, so the removal reaches the other devices instead of the project coming back from them. Every entry
 // is checked again on read, as a name typed in the list is; unknown fields are kept as they were.
+import { tabList } from './tabList';
 import { useSyncExternalStore } from 'react';
 import { plainText } from './agentKinds';
 import { hasHidden } from './hidden';
@@ -135,6 +136,7 @@ export function mergeProjectLists(local: ProjectList, remote: ProjectList, limit
 // ---- this browser's copy ------------------------------------------------------------------------------------------------------------
 
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export const projectsTab = tabList(STORAGE_KEY);
 let current: ReadList | undefined;
 const listeners = new Set<() => void>();
 
@@ -144,9 +146,7 @@ function storage(): Storage | undefined {
 
 function load(kv: Pick<Storage, 'getItem'> | undefined = storage()): ReadList {
   if (current) return current;
-  let raw: string | null | undefined;
-  try { raw = kv?.getItem(STORAGE_KEY); } catch { raw = undefined; }
-  const read = readProjectList(raw);
+  const read = readProjectList(projectsTab.read(kv));
   // A newer format written by a newer window in this browser is left alone: this window keeps its own list for the visit only.
   current = read.ok ? read.list : { projects: new Map() };
   frozen = !read.ok;
@@ -154,19 +154,25 @@ function load(kv: Pick<Storage, 'getItem'> | undefined = storage()): ReadList {
 }
 let frozen = false;
 
+function latestProjects(kv: Pick<Storage, 'getItem'> | undefined = storage()): ReadList {
+  const held = load(kv);
+  const raw = projectsTab.changed(kv);
+  if (raw === undefined) return held;
+  const r = readProjectList(raw);
+  if (!r.ok) { frozen = true; return held; }
+  current = { ...held, ...r.list, projects: mergeProjectLists(held.projects, r.list.projects) };
+  for (const l of listeners) l();
+  return current;
+}
+
 function save(next: Map<string, ProjectEntry>, kv: KV | undefined) {
   current = { projects: trimProjectList(next), ...(current?.extra ? { extra: current.extra } : {}) };
-  if (!frozen) {
-    try {
-      if (current.projects.size === 0 && !current.extra) kv?.removeItem(STORAGE_KEY);
-      else kv?.setItem(STORAGE_KEY, JSON.stringify(projectListValue(current.projects, current.extra)));
-    } catch { /* holds for this visit */ }
-  }
+  if (!frozen) projectsTab.write(kv, current.projects.size || current.extra ? JSON.stringify(projectListValue(current.projects, current.extra)) : null);
   for (const l of listeners) l();
 }
 
 /** The person's list as this browser keeps it, marks included. */
-export const projectListSnapshot = (kv?: Pick<Storage, 'getItem'>): ProjectList => load(kv ?? storage()).projects;
+export const projectListSnapshot = (kv?: Pick<Storage, 'getItem'>): ProjectList => latestProjects(kv ?? storage()).projects;
 
 /**
  * Adds a project (or adds a folder to one already in the list), as the person chose it on a machine: `id` is the machine's answer for
@@ -176,7 +182,7 @@ export const projectListSnapshot = (kv?: Pick<Storage, 'getItem'>): ProjectList 
 export function addProject(id: string, name: string, folder: ProjectFolderRef, pin?: boolean, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id) || !pathOk(folder.path) || !folder.node) return;
   id = foldProjectId(id);
-  const projects = load(kv).projects;
+  const projects = latestProjects(kv).projects;
   const had = projects.get(id);
   const kept = had && !had.removed ? had : undefined;
   const folders = [folder, ...(kept?.folders ?? []).filter((f) => f.node !== folder.node || f.path !== folder.path)].slice(0, MAX_FOLDERS);
@@ -189,7 +195,7 @@ export function addProject(id: string, name: string, folder: ProjectFolderRef, p
 export function removeProject(id: string, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
   id = foldProjectId(id);
-  const projects = load(kv).projects;
+  const projects = latestProjects(kv).projects;
   const had = projects.get(id);
   if (had?.removed) return;
   const next = new Map(projects);
@@ -201,7 +207,7 @@ export function removeProject(id: string, kv: KV | undefined = storage(), now = 
 export function pinProject(id: string, pinned: boolean, name = '', kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
   id = foldProjectId(id);
-  const projects = load(kv).projects;
+  const projects = latestProjects(kv).projects;
   const had = projects.get(id);
   if (had && !had.removed && had.pinned === pinned) return;
   const kept = had && !had.removed ? had : undefined;
@@ -214,7 +220,7 @@ export function pinProject(id: string, pinned: boolean, name = '', kv: KV | unde
 export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: KV | undefined = storage(), now = Date.now(), name = '') {
   if (!idOk(id)) return;
   id = foldProjectId(id);
-  const next = new Map(load(kv).projects);
+  const next = new Map(latestProjects(kv).projects);
   if (entry && !entry.removed) next.set(id, { ...entry, at: now });
   // An Undo of a project that was only shown because an agent runs in it puts it in the list (t-5494): an entry newer than the mark.
   // Leaving no entry would not undo it once the mark reached the hub, whose copy would come back with the next sync. Its name stays
@@ -232,7 +238,7 @@ export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: 
 export function putBackProject(id: string, name: string, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
   id = foldProjectId(id);
-  const projects = load(kv).projects;
+  const projects = latestProjects(kv).projects;
   const had = projects.get(id);
   if (had && !had.removed) return;
   const next = new Map(projects);

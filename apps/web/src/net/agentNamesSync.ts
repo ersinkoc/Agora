@@ -10,7 +10,7 @@
 // time is believed only up to the hub's now plus five minutes. A value of a newer format is neither read nor written over. A value with
 // another person's tag (two people signing in to one browser in turn) replaces what this browser holds, and nothing of this browser's
 // goes into it. An older hub, which refuses the key or the command, leaves the names in this browser, as before.
-import { MAX_AGENT_KEY, type Entry, type Names, agentNamesSnapshot, applyAgentNames, cleanAgentName, subscribeAgentNames, trimAgentNames } from './agentNames';
+import { MAX_AGENT_KEY, type Entry, type Names, latestNames, namesTab, applyAgentNames, cleanAgentName, subscribeAgentNames, trimAgentNames } from './agentNames';
 import { SAFE } from '../plugins/safe';
 import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, isOlderForKey, mergeByTime } from './settingsSync';
 
@@ -88,12 +88,13 @@ function storage(): KV | undefined {
 }
 // Safe mode (ADR-0114) never syncs.
 export const agentNamesSync: AgentNamesSync = createAgentNamesSync({
-  store: { snapshot: agentNamesSnapshot, apply: (n) => applyAgentNames(n), subscribe: subscribeAgentNames },
+  store: { snapshot: latestNames, apply: (n) => applyAgentNames(n), subscribe: subscribeAgentNames },
   kv: SAFE ? undefined : storage(),
   safe: SAFE,
 });
 
 /** Another tab of this browser signing in as someone else stops this window's syncing at once. */
 export function initAgentNamesSync() {
+  namesTab.watch(agentNamesSync, latestNames);
   window.addEventListener('storage', (e) => { if (e.key === null || e.key === TAG_KEY) agentNamesSync.tagChanged(); });
 }

@@ -3,7 +3,7 @@
 // later `at` wins, the hub's on a tie; a newer format is left alone; another person's value replaces this browser's; an older hub, which
 // refuses the key, leaves the list in this browser and says nothing (ADR-0157 decision 6).
 import { SAFE } from '../plugins/safe';
-import { type ProjectEntry, type ProjectList, applyProjectList, mergeProjectLists, projectListSnapshot, projectListValue, readProjectList, subscribeProjectList } from './projectList';
+import { type ProjectEntry, type ProjectList, applyProjectList, mergeProjectLists, projectListSnapshot, projectsTab, projectListValue, readProjectList, subscribeProjectList } from './projectList';
 import { type KeyedCodec, type SyncEnv, createKeyedSync } from './settingsSync';
 
 export const SETTINGS_KEY = 'projects';
@@ -42,5 +42,6 @@ export const projectsSync: ProjectsSync = createProjectsSync({
 
 /** Another tab of this browser signing in as someone else stops this window's syncing at once. */
 export function initProjectsSync() {
+  projectsTab.watch(projectsSync, projectListSnapshot);
   window.addEventListener('storage', (e) => { if (e.key === null || e.key === TAG_KEY) projectsSync.tagChanged(); });
 }

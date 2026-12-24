@@ -1,3 +1,4 @@
+import { tabList, type TabOwner } from './tabList';
 import { stampFrameColour } from './frameColourAt';
 import { useSyncExternalStore } from 'react';
 
@@ -113,20 +114,32 @@ const MAX_CHOSEN = 256;
  */
 export function choiceStore<T>(key: string, parse: (text: string | null | undefined) => T) {
   const storage = (): Storage | undefined => { try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; } };
-  let value: T = parse((() => { try { return storage()?.getItem(key); } catch { return null; } })());
+  const tab = tabList(key);
+  let value = parse(tab.read(storage()));
   const listeners = new Set<() => void>();
+  // Head view and folded groups are device-only. They have no sync engine to watch the key.
+  let watched = false;
   const subscribe = (l: () => void) => {
     listeners.add(l);
-    // Another tab of this window chose one.
-    const onStorage = (e: StorageEvent) => { if (e.key === key) { value = parse(e.newValue); l(); } };
-    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    const onStorage = (e: StorageEvent) => { if (!watched && e.key === key) { value = parse(e.newValue); l(); } };
+    if (typeof window !== 'undefined' && !watched) window.addEventListener('storage', onStorage);
     return () => { listeners.delete(l); if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage); };
+  };
+  const latest = () => {
+    const raw = tab.changed(storage());
+    if (raw !== undefined) {
+      value = parse(raw);
+      for (const l of listeners) l();
+    }
+    return value;
   };
   return {
     get: (): T => value,
+    latest,
+    watch: (owner: TabOwner) => { watched = true; tab.watch(owner, latest); },
     set(next: T): void {
       value = next;
-      try { storage()?.setItem(key, JSON.stringify(next)); } catch { /* holds for this visit */ }
+      tab.write(storage(), JSON.stringify(next));
       for (const l of listeners) l();
     },
     use: (): T => useSyncExternalStore(subscribe, () => value, () => value),
@@ -135,16 +148,17 @@ export function choiceStore<T>(key: string, parse: (text: string | null | undefi
 }
 
 const machineStore = choiceStore(MACHINE_COLOURS_KEY, parseMachineColours);
+export const watchMachineColours = machineStore.watch;
 const chosen = (): MachineColours => machineStore.get();
 
 /** Chooses a machine's colour on this device (every choice is kept; see choiceStore). */
 export function chooseMachineColour(machineId: string, colour: MachineColour): void {
   stampFrameColour('machines', machineId);
-  machineStore.set({ v: 1, machines: { ...machineStore.get().machines, [machineId]: colour } });
+  machineStore.set({ v: 1, machines: { ...machineStore.latest().machines, [machineId]: colour } });
 }
 
 /** The machine colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */
-export const machineColourChoices = (): Readonly<Record<string, MachineColour>> => machineStore.get().machines;
+export const machineColourChoices = (): Readonly<Record<string, MachineColour>> => machineStore.latest().machines;
 export const setMachineColourChoices = (machines: Record<string, MachineColour>): void => machineStore.set({ v: 1, machines });
 export const subscribeMachineColours = machineStore.subscribe;
 

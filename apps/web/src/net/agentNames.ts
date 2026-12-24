@@ -7,6 +7,7 @@
 // The value, format 1 (JSON): { "v": 1, "names": { "<node>/<agent>": { "name", "at" } } }. `at` is when it was set (ms), so two devices
 // take the newer of two; an empty `name` is a mark that the name was cleared (or the agent forgotten) at `at`, so the clearing reaches
 // the other devices instead of the name coming back from them. The oldest entries, marks included, go first past `MAX_AGENT_NAMES`.
+import { tabList } from './tabList';
 import { useSyncExternalStore } from 'react';
 import { plainText } from './agentKinds';
 
@@ -22,6 +23,7 @@ export const MAX_AGENT_KEY = 64 + 1 + 256;
 export interface Entry { name: string; at: number }
 export type Names = ReadonlyMap<string, Entry>;
 
+export const namesTab = tabList(KEY);
 let current: Names | undefined;
 let version = 0;
 
@@ -56,19 +58,27 @@ const trim = trimAgentNames;
 
 function load(kv: Pick<Storage, 'getItem'> | undefined = storage()): Names {
   if (current) return current;
-  let raw: unknown;
-  try { raw = kv?.getItem(KEY); } catch { raw = undefined; }
-  current = parseAgentNames(raw);
+  current = parseAgentNames(namesTab.read(kv));
+  return current;
+}
+
+export function latestNames(kv: Pick<Storage, 'getItem'> | undefined = storage()): Names {
+  const held = load(kv);
+  const raw = namesTab.changed(kv);
+  if (raw === undefined) return held;
+  // Keep the names store independent of the hub sync engine. At equal times the stored name wins.
+  const next = new Map(held);
+  for (const [id, entry] of parseAgentNames(raw)) if (entry.at >= (held.get(id)?.at ?? 0)) next.set(id, entry);
+  current = trim(next);
+  version++;
+  for (const l of listeners) l();
   return current;
 }
 
 function save(next: Map<string, Entry>, kv: Pick<Storage, 'setItem' | 'removeItem'> | undefined) {
   current = trim(next);
   version++;
-  try {
-    if (current.size === 0) kv?.removeItem(KEY);
-    else kv?.setItem(KEY, JSON.stringify({ v: 1, names: Object.fromEntries(current) }));
-  } catch { /* holds for this visit */ }
+  namesTab.write(kv, current.size ? JSON.stringify({ v: 1, names: Object.fromEntries(current) }) : null);
   for (const l of listeners) l();
 }
 
@@ -78,7 +88,7 @@ export const agentNameOf = (id: string): string | undefined => load().get(id)?.n
 /** Names an agent; an empty or blank name gives it back its automatic one (and leaves a mark, so the other devices clear it too). */
 export function setAgentName(id: string, raw: string, kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage(), now = Date.now()) {
   const name = cleanAgentName(raw);
-  const next = new Map(load(kv));
+  const next = new Map(latestNames(kv));
   const had = next.get(id);
   // Every set refreshes `at`, including a repeat of the same word or clear: `at` is when it was set, and an older remote entry
   // must not win. An agent with no name and no mark has nothing to repeat.
@@ -90,7 +100,7 @@ export function setAgentName(id: string, raw: string, kv: Pick<Storage, 'getItem
 
 /** Forgets the names of agents that were removed from the list (a mark each, so the other devices forget them too). */
 export function forgetAgentNames(ids: readonly string[], kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage(), now = Date.now()) {
-  const names = load(kv);
+  const names = latestNames(kv);
   if (!ids.some((id) => names.get(id)?.name)) return;
   const next = new Map(names);
   for (const id of ids) if (next.get(id)?.name) { next.delete(id); next.set(id, { name: '', at: now }); }

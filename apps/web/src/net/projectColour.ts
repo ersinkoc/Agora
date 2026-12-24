@@ -16,6 +16,7 @@ export function parseProjectColours(text: string | null | undefined): ProjectCol
 }
 
 const store = choiceStore(PROJECT_COLOURS_KEY, parseProjectColours);
+export const watchProjectColours = store.watch;
 
 /**
  * The colours of the projects a window knows: the chosen ones first, then the others in code point order, each its hash colour or the
@@ -60,11 +61,11 @@ export function useProjectColourOf(agents: readonly { projectId?: string }[]): (
 export function chooseProjectColour(projectId: string, colour: MachineColour): void {
   const id = foldProjectId(projectId);
   stampFrameColour('projects', id);
-  store.set({ v: 1, projects: { ...store.get().projects, [id]: colour } });
+  store.set({ v: 1, projects: { ...store.latest().projects, [id]: colour } });
 }
 
 /** The project colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */
-export const projectColourChoices = (): Readonly<Record<string, MachineColour>> => store.get().projects;
+export const projectColourChoices = (): Readonly<Record<string, MachineColour>> => store.latest().projects;
 export const setProjectColourChoices = (projects: Record<string, MachineColour>): void => store.set({ v: 1, projects });
 export const subscribeProjectColours = store.subscribe;
 

@@ -2,11 +2,18 @@
 // themselves stay where they were (`agora.machineColours.v1`, `agora.projectColours.v1`); this is the time of each one, in ms, so two
 // devices can take the newer. An id that has a time here and no colour in its store is a **removal mark**: the person went back to the
 // default colour at that time, and the other devices should too. A choice made before this version has no time and counts as 1.
+import type { TabOwner } from './tabList';
 export const FRAME_COLOUR_AT_KEY = 'agora.frameColours.at.v1';
 export type FrameKind = 'machines' | 'projects';
 export interface FrameColourAt { v: 1; machines: Record<string, number>; projects: Record<string, number> }
 
-const storage = (): Storage | undefined => { try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; } };
+let owner: TabOwner | undefined;
+export const watchColourTimes = (sync: TabOwner) => { owner = sync; };
+const storage = (): Storage | undefined => {
+  owner?.tagChanged();
+  if (owner?.status() === 'paused') return;
+  try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; }
+};
 const times = (): Record<string, number> => Object.create(null) as Record<string, number>;
 const empty = (): FrameColourAt => ({ v: 1, machines: times(), projects: times() });
 

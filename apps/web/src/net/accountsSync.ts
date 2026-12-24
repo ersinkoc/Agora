@@ -3,7 +3,7 @@
 // wins, the hub's on a tie; a newer format is left alone; another person's value replaces this browser's; an older hub, which refuses the
 // key, leaves the words in this browser and says nothing.
 import { SAFE } from '../plugins/safe';
-import { type AccountEntry, accountsSnapshot, accountsValue, applyAccounts, mergeAccounts, readAccounts, subscribeAccounts } from './accountWords';
+import { type AccountEntry, latestAccounts, accountsTab, accountsValue, applyAccounts, mergeAccounts, readAccounts, subscribeAccounts } from './accountWords';
 import { type KeyedCodec, type SyncEnv, createKeyedSync } from './settingsSync';
 
 export const SETTINGS_KEY = 'usage_accounts';
@@ -35,12 +35,13 @@ function storage(): KV | undefined {
 }
 // Safe mode (ADR-0114) never syncs.
 export const accountsSync: AccountsSync = createAccountsSync({
-  store: { snapshot: accountsSnapshot, apply: (items) => applyAccounts(items), subscribe: subscribeAccounts },
+  store: { snapshot: latestAccounts, apply: (items) => applyAccounts(items), subscribe: subscribeAccounts },
   kv: SAFE ? undefined : storage(),
   safe: SAFE,
 });
 
 /** Another tab of this browser signing in as someone else stops this window's syncing at once. */
 export function initAccountsSync() {
+  accountsTab.watch(accountsSync, latestAccounts);
   window.addEventListener('storage', (e) => { if (e.key === null || e.key === TAG_KEY) accountsSync.tagChanged(); });
 }

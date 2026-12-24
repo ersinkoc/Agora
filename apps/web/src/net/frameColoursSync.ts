@@ -11,10 +11,10 @@
 // Inside, one list serves both maps: a machine `m` is the id `m:<id>`, a project `p` is `p:<id>`.
 import { SAFE } from '../plugins/safe';
 import { themeSync } from '../themes/sync';
-import { type FrameColourAt, type FrameKind, frameColourTimes, setFrameColourTimes } from './frameColourAt';
-import { MACHINE_COLOURS, type MachineColour, byCodePoint, machineColourChoices, setMachineColourChoices, subscribeMachineColours } from './machineColour';
+import { type FrameColourAt, type FrameKind, frameColourTimes, setFrameColourTimes, watchColourTimes } from './frameColourAt';
+import { MACHINE_COLOURS, type MachineColour, byCodePoint, machineColourChoices, setMachineColourChoices, subscribeMachineColours, watchMachineColours } from './machineColour';
 import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, mergeByTime } from './settingsSync';
-import { projectColourChoices, setProjectColourChoices, subscribeProjectColours } from './projectColour';
+import { projectColourChoices, setProjectColourChoices, subscribeProjectColours, watchProjectColours } from './projectColour';
 import { foldProjectEntries, foldProjectId } from './projectIds';
 
 export const SETTINGS_KEY = 'frame_colours';
@@ -175,5 +175,8 @@ export function attachFrameColours(ask: Ask, hasHub = !!ask): void { lastAsk = a
 
 /** Another tab of this browser signing in as someone else stops this window's syncing at once. */
 export function initFrameColoursSync() {
+  watchColourTimes(frameColoursSync);
+  watchMachineColours(frameColoursSync);
+  watchProjectColours(frameColoursSync);
   window.addEventListener('storage', (e) => { if (e.key === null || e.key === TAG_KEY) frameColoursSync.tagChanged(); });
 }

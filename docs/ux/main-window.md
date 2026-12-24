@@ -372,6 +372,9 @@ person's: kept in this browser (`net/agentNames.ts`) and, through the hub, the s
 `net/agentNamesSync.ts`: the phone shows it at its next read, when it signs in, comes back into view or its link comes back; a cleared
 name is cleared there too). The hub keeps it as the person's own opaque value and never reads it, so machines, other agents and the
 terminal client keep the automatic name; an older hub keeps nothing and the name stays in this browser. Screens: `docs/ux/screens/agent-rename-{hover,field}-{dark,light}.png`;
+Other windows in the same browser pick up a rename on the storage event. Before editing a name, an account grouping, a project
+or a frame colour, the window reads the latest stored list so an edit elsewhere survives even if that event has yet to arrive.
+
 `scripts/e2e-agent-rename.mjs` checks it in a real browser.
 
 ## My machines
