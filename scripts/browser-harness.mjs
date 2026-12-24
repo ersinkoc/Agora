@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { assertScratchHome, scratchHomeEnv } from './scratch-home.mjs';
 import { guardInstalledAgentManifests } from './test-manifest-guard.mjs';
 import { nameNetworkDeath } from './e2e-network.mjs';
+import { tellTimeouts } from './e2e-timeout.mjs';
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
 export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -289,6 +290,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await chooseFrame(context);
     }
     const page = await context.newPage();
+    tellTimeouts(page);
     const errors = [];
     collectPageErrors(page, errors, webkit);
     page.on('console', m => { if (m.type() === 'error') console.log(m.text()); });

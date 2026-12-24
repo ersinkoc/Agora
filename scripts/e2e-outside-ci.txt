@@ -7,6 +7,8 @@ helper e2e-frame.mjs the window's places, frames and panes, for browser-harness.
 helper e2e-network.mjs tells a dead Chromium network process from a broken page, for browser-harness.mjs, e2e-engine.mjs and the scripts that load most
 helper test-manifest-guard.mjs keeps browser-harness.mjs test nodes from probing an installed coding program while preserving a script's own fixture
 by-hand e2e-network-process.mjs the check of e2e-network.mjs itself: it kills its own browser's network process; run it when that helper changes
+helper e2e-timeout.mjs says whether the page still answered and drew when a click timed out, for browser-harness.mjs
+by-hand e2e-timeout-check.mjs the check of e2e-timeout.mjs itself, on a page kept busy on purpose; run it when that helper changes
 by-hand e2e-node-update.mjs a drill of updating machines from their hub: it needs AGORA_NEW_BINARY, a second build whose workspace version is raised two patches
 by-hand e2e-update-everything.mjs a drill of "Update everything": it needs AGORA_NEW_BINARY, a second build raised two patches (and on Windows its -hubless twin), as node-update does
 by-hand e2e-phone-link.mjs waits for its CI step: the Mac that wrote it may not push workflow files (t-13424)

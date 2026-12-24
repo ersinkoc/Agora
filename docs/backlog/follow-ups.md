@@ -1023,6 +1023,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-13417, `a9633d3dc`) passed all six checks without a network retry in 184 s (39 designs and 40 previews in
   English, Turkish and English with forced colours). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
+- **One click of `e2e-board-view.mjs` got no answer for 12 s in CI, cause unknown** (run 51499857285, 2026-12-24, line 190: "Projects" in
+  the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
+  that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38
+  whole runs on two Linux machines. If it recurs, the line before the error says whether the page answered and drew (`docs/design/testing.md`).
 - A person who clicked through a certificate warning may have to reload the window after Chromium's network process died: with such an
   exception its WebSocket did not come back in Chrome 159 on macOS (t-12839, `docs/design/testing.md`). Rare; nothing is built for it.
 - `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier

@@ -58,6 +58,12 @@ of ours. A script that loads the window dozens of times opens a new tab now and 
 `e2e-network.mjs` its page (`silent`): a page that does not even answer `1`, while the server does, is opened anew once in a run with a
 `note:`; a page that answers is judged by what it shows, the first time.
 
+An action that times out (t-14235): when a click, a fill or another action has waited five seconds or more in vain, `browser-harness.mjs`
+prints one line before the error: whether the page still answers, whether it draws a frame, the machine's load, and where it kept a picture.
+"does not answer" is a page kept busy, a fault to look for in the window, or a browser that hangs; "answers but draws no frame" points at
+the browser or the machine.
+Nothing runs in the page before that, so no measurement changes.
+
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
 `note axe` for a person to look at. It reads axe-core from PW_DIR beside playwright-core, says SKIP where it is missing, and fails there
