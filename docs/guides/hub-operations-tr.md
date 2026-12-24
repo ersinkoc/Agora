@@ -1,7 +1,7 @@
 # Hub'ı yedekleme ve yönetme
 
 Komutları hub'ın çalıştığı makinede sahibi olarak kullanın. Önce `agora status` ile hizmetleri
-kontrol edin. Özel hub klasöründe her komuta aynı `--hub-dir DIR` seçeneğini ekleyin. FILE ve DIR
+kontrol edin. Özel hub klasöründe her `agora hub` komutuna aynı `--hub-dir DIR` seçeneğini ekleyin. FILE ve DIR
 yerine kendi yollarınızı yazın; boşluk içeren yolları tırnak içine alın. Windows PowerShell'de
 gerçek klasörü `machine.toml` içindeki `hub_dir` gösterir. Varsayılan klasör için
 [ayar klasörünü bulun](install.md#find-your-settings-in-powershell).
@@ -22,6 +22,13 @@ agora hub ca path --hub-dir $hubDir
 
 PowerShell `$hubDir` değerini boşluk içerse de tek argüman olarak iletir. Yolu doğrudan yazarsanız
 tırnak kullanın: `agora hub ca path --hub-dir 'D:\Team files\hub'`.
+
+## Hub'ı güncelleme
+
+Önce aşağıdaki ilk adımla yedek alın. Hub makinesinde `agora update --check` ile sürümü kontrol edin.
+Güncellemek için önce bu makinede, sonra bağlı makinelerde `agora update` çalıştırın.
+`agora --version` kurulu sürümü, `agora status` çalışan sürümleri gösterir. Eski sürüm çalışıyorsa
+hizmetleri [yeniden başlatın](install.md#every-day) ve `agora status` ile tekrar kontrol edin.
 
 ## Aynı makinede eski veritabanına dönme
 
@@ -52,6 +59,29 @@ verilerini içerir; gizli tutun. Eski hub'ı durdurun. Hedefte hub durmuşken
 yetkilisinin özel anahtarını içermez. Mevcut makinelerin güveni korunacaksa ilk başlatmadan önce
 [sertifika taşıma yönergelerini](../design/backup-restore.md) izleyin. Yeni sertifika yetkilisinde
 [makineleri yeniden katın](add-a-machine.md).
+
+**Kurulumdan önce içe aktarırsanız** varsayılan hub klasöründe bile `agora` veritabanına dokunmaz.
+Hub'ı elle başlattığınızı varsayar. `agora hub run --listen ADRES:PORT --hub-dir DIR` çalıştırın.
+İçe aktardığınız klasörü ve makinelerin erişebileceği bir adresi kullanın. Terminali açık tutun.
+İkinci terminalde `agora hub machines --hub-dir DIR` ile kontrol edin. İçe aktarma `machine.toml` oluşturmaz.
+
+**Yeni makinede kendi sertifika yetkilisiyle normal `agora` komutunu kullanmak için önce kurulum yapın.**
+
+1. `agora` çalıştırın, 1'i seçin ve yalnızca bu bilgisayardan bağlantı kabul edin. `agora status` ile kontrol edin.
+   Yeni hub'ı `agora hub backup FILE` ile dışa aktarma dosyasından farklı bir dosyaya yedekleyin. `agora down`
+   çalıştırıp iki hizmetin de durduğunu kontrol edin.
+2. Hedef klasörü tekrar kontrol edin. Yalnızca bu yeni kurulumda `agora hub import EXPORT --hub-dir DIR --replace`
+   çalıştırın. EXPORT dışa aktardığınız dosya, DIR yeni kurulumun hub klasörüdür. Komut yeni veritabanını kenara
+   alır ve bu bilgisayarın sertifika yetkilisini korur.
+3. `agora` çalıştırın. Makine 20 saniye içinde bağlanamazsa `agora status` ile kontrol edin. Hub çalışıyor ama
+   yerel hizmet bağlı değilse `agora hub machines` ile taşınan makine adlarını doğrulayın. Yerel hizmet hâlâ
+   içe aktarmadan önceki bağlantıyı kullanıyor olabilir.
+4. Yerel hizmet bağlıysa bu adımı atlayın. Hub makineyi reddettiyse sahibine danışın.
+   İçe aktarma öncesindeki bağlantıyı değiştirmek için `agora pair open` çalıştırın. **Aynı bilgisayarda** başka bir
+   terminalde `agora join 127.0.0.1:7443 --id YENI-AD --replace` çalıştırın. `agora status` çıktısındaki portu
+   ve kullanılmayan bir makine kimliğini yazın. Onaylamadan önce [sayıları karşılaştırın](add-a-machine.md#4-compare-the-number-and-approve).
+   Ardından `agora down`, `agora` ve `agora status` çalıştırın. Yerel hizmetin bağlandığını doğrulayın.
+   Diğer makineleri yeniden katmadan önce [ağ adresini ayarlayın](add-a-machine.md#1-let-your-agoras-machine-listen-on-your-network).
 
 ## Hub makinesi kaybolduğunda yedekten kurtarma
 

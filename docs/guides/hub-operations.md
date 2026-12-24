@@ -23,6 +23,13 @@ agora hub ca path --hub-dir $hubDir
 PowerShell passes `$hubDir` as one argument even when it contains spaces. For a literal path, use quotes,
 for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
 
+## Update the hub
+
+Make a backup as in step 1 below. Run `agora update --check` on the hub machine. To update, run `agora update`
+on that machine first, then on the connected machines. `agora --version` shows the installed version.
+`agora status` shows the versions still running. If a service still runs the old version,
+[restart it](install.md#every-day) and check `agora status` again.
+
 ## Restore an earlier database on the same machine
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
@@ -53,6 +60,27 @@ hub stopped, run `agora hub import FILE --hub-dir DIR` into a fresh hub folder.
 The export leaves out the certificate authority's private key. Before the first start, follow the
 [certificate transfer instructions](../design/backup-restore.md) if you need to preserve the existing
 machines' trust. With a new certificate authority, plan to [join the machines again](add-a-machine.md).
+
+**If you import before setup**, even into the default hub folder, `agora` leaves the database alone.
+It treats the hub as one you started by hand. Run `agora hub run --listen ADDRESS:PORT --hub-dir DIR`
+with the imported folder and an address your machines can reach. Keep that terminal open. In a second terminal,
+check `agora hub machines --hub-dir DIR`. Importing does not create `machine.toml`.
+
+**To use plain `agora` on a new machine with its own certificate authority**, set it up **before** importing.
+
+1. Run `agora`, choose 1 and start on this computer only. Check `agora status`. Back up this new hub with
+   `agora hub backup FILE`, using a different file from the export. Run `agora down` and check that both services stopped.
+2. Check the destination folder again. Only on this new setup, run `agora hub import EXPORT --hub-dir DIR --replace`
+   with the export and this setup's hub folder. This sets the new database aside and keeps this computer's certificate authority.
+3. Run `agora`. If it reports that the machine did not connect within 20 seconds, check `agora status`.
+   If the imported hub is running but its own local service is disconnected, verify the imported machine names with
+   `agora hub machines`. The local service can still have the link it got before import.
+4. If the local service is already connected, skip this step. If the hub refused this machine, check with the owner.
+   To replace a pre-import link on this new computer, run `agora pair open`. In another terminal on the **same computer**,
+   run `agora join 127.0.0.1:7443 --id NEW-NAME --replace` using the port shown by `agora status` and an unused machine ID.
+   [Compare the numbers](add-a-machine.md#4-compare-the-number-and-approve) before approving. Then run `agora down`,
+   `agora` and `agora status`. Check that the local service is connected. [Set the network address](add-a-machine.md#1-let-your-agoras-machine-listen-on-your-network)
+   before joining other machines again.
 
 ## Recover from a database backup after losing the hub's computer
 
