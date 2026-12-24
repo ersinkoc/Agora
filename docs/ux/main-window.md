@@ -177,7 +177,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   agent cards are dimmed like the list; a request card and the counts are not. An ended agent keeps when it ended. Back live, every age
   returns at once (t-5483).
 - **Agora was updated** (t-5444, t-5959): after the window reconnects it checks whether the hub still has the web bundle it loaded.
-  A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
+  A missing bundle shows **Reload** at the right of the desktop status line, leaving the project controls uncovered and the
+  terminal the same size. The full sentence remains the accessible name. On a phone, in a window without a status line and
+  when a draft needs attention before reloading, the full notice appears below the top bar.
+  The notice stays until closed or reloaded, and is hidden
   while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing a task draft,
   a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.
   Escape keeps the draft. These edits stay in memory only. The browser’s own reload does not ask.

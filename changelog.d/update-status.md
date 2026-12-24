@@ -1,0 +1,1 @@
+- The desktop update notice now fits in the status bar so it leaves project actions accessible.

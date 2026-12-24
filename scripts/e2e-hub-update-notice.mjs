@@ -45,6 +45,13 @@ for (const [theme, language, title, action] of [
     // The language's messages are in before the hub goes: a language chosen while the hub is away, whose chunk the next build renames,
     // leaves the window in English (t-6517), which is not what this checks.
     await page.waitForFunction((lang) => document.documentElement.lang === lang, language, { timeout: 10000 });
+    // start opens a standalone agent. Keep that draft check and watch the desktop alongside it.
+    const desktop = await page.context().newPage();
+    await desktop.goto(origin + '/#/projects');
+    await desktop.locator('.shell-status').waitFor();
+    await desktop.waitForFunction(lang => document.documentElement.lang === lang, language);
+    const heights = () => desktop.locator('.shell-status, .shell-main').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().height));
+    const before = await heights();
     const missing = page.waitForResponse(r => r.url() === origin + entry && r.request().method() === 'HEAD', { timeout: 30000 });
     await stack.stopHub();
     stack.startHub(updatedWeb);
@@ -52,6 +59,12 @@ for (const [theme, language, title, action] of [
     await notice.waitFor({ timeout: 30000 });
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await notice.count(), 1);
+    assert.equal(await page.locator('.window-notices [data-updated-reload]').count(), 1);
+    const status = desktop.locator('.shell-status [data-updated-notice]');
+    await status.locator('[data-updated-reload]').waitFor({ timeout: 30000 });
+    assert.equal(await status.getAttribute('aria-label'), title);
+    assert.deepEqual(await heights(), before);
+    await desktop.close();
     assert.ok((await notice.textContent()).includes(title));
     assert.equal(await notice.getAttribute('role'), 'status');
     assert.equal(await composer.inputValue(), text);

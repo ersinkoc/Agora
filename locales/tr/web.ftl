@@ -4241,6 +4241,7 @@ needs-asked-ago = { $time } önce sordu
 
 # t-5444
 app-updated = Agora güncellendi. Devam etmek için yeniden yükleyin.
+app-updated-short = Agora güncellendi
 app-updated-reload = Yeniden yükle
 app-updated-close = Kapat
 file-saved = { $name } kaydedildi. Klasör: { $folder }.

@@ -1,4 +1,5 @@
-import { Component, lazy, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
 import { useDiscardChanges } from './kit/useDiscardChanges';
@@ -108,6 +109,22 @@ export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onC
   // tabindex: both buttons carry one, so Tab (from Reload to Close) works there without the setting.
   const box = useRef<HTMLDivElement>(null);
   useCommands({ 'notice.focus': inline ? undefined : { run: () => box.current?.querySelector<HTMLButtonElement>('[data-updated-reload]')?.focus() } });
+  // The notice can outlive the shell (phone, standalone agent, gallery). Check only while
+  // showing it, after React has attached the current window. Never resize terminal panes.
+  const [bar, setBar] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const next = inline || left || problem ? null : document.querySelector<HTMLElement>('.shell > [data-region="status-line"]');
+    if (next !== bar) setBar(next);
+  });
+  if (bar) return createPortal(
+    <div ref={box} role="status" aria-live="polite" aria-label={t('app-updated')} data-updated-notice="" className="shell-update">
+      <Icon name="download" className="size-4 shrink-0 text-accent" />
+      <span className="sr-only">{t('app-updated')}</span>
+      <span aria-hidden className="truncate" title={t('app-updated')}>{t('app-updated-short')}</span>
+      <button type="button" data-updated-reload="" tabIndex={0} onClick={reload}>{t('app-updated-reload')}</button>
+      <button type="button" tabIndex={0} aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
+      {question}
+    </div>, bar);
   return (
     <div ref={box} role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}${left ? ' updated-notice--stacked' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />

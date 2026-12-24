@@ -4442,6 +4442,7 @@ needs-asked-ago = asked { $time } ago
 
 # t-5444: a window left open while its hub was updated could not load a part of itself (a terminal, the Office). Never reloads by itself.
 app-updated = Agora was updated. Reload to continue.
+app-updated-short = Agora was updated
 app-updated-reload = Reload
 app-updated-close = Close
 file-saved = Saved { $name } in { $folder }.

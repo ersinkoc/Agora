@@ -40,6 +40,25 @@ const part = (Lazy: ReturnType<typeof lazyPart>) => (
   </>
 );
 
+it('uses the desktop status line while present, with the full accessible name, and keeps Close across a resize', () => {
+  const draw = (desktop: boolean) => act(() => root.render(<>
+    {desktop && <div className="shell"><footer data-region="status-line" /></div>}
+    <div className="window-notices"><UpdatedNotice /></div>
+  </>));
+  act(() => appUpdated.mark());
+  draw(true);
+  const bar = document.querySelector('footer [data-updated-notice]')!;
+  expect(bar.getAttribute('aria-label')).toBe('Agora was updated. Reload to continue.');
+  expect(bar.querySelector('[data-updated-reload]')?.textContent).toBe('Reload');
+  expect(toasts()).toHaveLength(1);
+  draw(false);
+  expect(document.querySelector('.window-notices [data-updated-notice]')).not.toBeNull();
+  draw(true);
+  act(() => document.querySelector<HTMLButtonElement>('footer [aria-label="Close"]')!.click());
+  draw(false);
+  expect(toasts()).toHaveLength(0);
+});
+
 it('asks on Reload for a task draft left after the notice appeared, keeping the draft on Escape', async () => {
   const key = JSON.stringify(['task-editor', 'board', 't-1']);
   act(() => root.render(<UpdatedToast onClose={() => {}} />));
