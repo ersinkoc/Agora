@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use agora_protocol::flow::{message_of, shape, FlowShape, ISSUE_WINDOW_MS, MAX_FLOW_MS};
 use agora_protocol::v1::{self, command_ok, command_request, event, flow_role_binding};
 use prost::Message;
-use prost_reflect::{DescriptorPool, DynamicMessage};
+use prost_reflect::{DescriptorPool, DynamicMessage, Kind};
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/fixtures/flow")
@@ -105,9 +105,12 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.stop.json",
             "agora.v1.CommandRequest.task_dispatch_flow_give.json",
             "agora.v1.Event.flow_changed.json",
+            "agora.v1.Event.task_changed_flow_paused_why.json",
             "agora.v1.Event.task_changed_flow_run.json",
             "agora.v1.Event.task_history_flow_step.json",
+            "agora.v1.LocalTaskBoardRow.flow_paused_why.json",
             "agora.v1.LocalTaskBoardRow.with_flow_run.json",
+            "agora.v1.TaskSnapshot.flow_paused_why.json",
             "agora.v1.TaskSnapshot.with_flow_run.json",
         ]
     );
@@ -287,6 +290,49 @@ fn the_commands_answers_and_events_read_as_the_flow_arms() {
         .expect("older")
         .flow_run
         .is_none());
+}
+
+/// ADR-0169 Amendment E decision 6: a paused run says why in `TaskFlowRun.paused_why` (7), on all three cards that carry a run; a run
+/// from before the field has none.
+#[test]
+fn a_paused_flow_run_says_why_and_an_older_one_says_nothing() {
+    let task =
+        v1::TaskSnapshot::decode(fixture("agora.v1.TaskSnapshot.flow_paused_why.bin").as_slice())
+            .expect("task");
+    let row = v1::LocalTaskBoardRow::decode(
+        fixture("agora.v1.LocalTaskBoardRow.flow_paused_why.bin").as_slice(),
+    )
+    .expect("row");
+    let event =
+        v1::Event::decode(fixture("agora.v1.Event.task_changed_flow_paused_why.bin").as_slice())
+            .expect("event");
+    let Some(v1::event::Body::TaskChanged(changed)) = event.body else {
+        panic!("not a TaskChanged");
+    };
+    for (run, why) in [
+        (task.flow_run, "confinement"),
+        (row.flow_run, "lost"),
+        (changed.flow_run, "checks"),
+    ] {
+        let run = run.expect("flow run");
+        assert_eq!(
+            (run.state, run.paused_why.as_str()),
+            (v1::TaskFlowRunState::Paused as i32, why)
+        );
+    }
+    let field = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET)
+        .expect("descriptor set")
+        .get_message_by_name("agora.v1.TaskFlowRun")
+        .and_then(|m| m.get_field_by_name("paused_why"))
+        .expect("paused_why");
+    assert_eq!((field.number(), field.kind()), (7, Kind::String));
+    // The run published before the field: nothing is said of a cause.
+    let before =
+        v1::TaskSnapshot::decode(fixture("agora.v1.TaskSnapshot.with_flow_run.bin").as_slice())
+            .expect("task")
+            .flow_run
+            .expect("flow run");
+    assert!(before.paused_why.is_empty());
 }
 
 /// ADR-0169 Amendment A (t-6269 schema step): a shared project's flow give rides in `TaskDispatch.flow_give` (10) and a flow's step is a

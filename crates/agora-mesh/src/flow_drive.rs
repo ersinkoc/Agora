@@ -171,6 +171,8 @@ impl FlowRuntime {
             loop_count: run.map_or(0, |r| r.loop_count),
             last_note: run.map(card_note).unwrap_or_default(),
             state: state as i32,
+            // ADR-0169 Amendment E decision 6: not stated yet (the schema step).
+            paused_why: String::new(),
         }
     }
 }

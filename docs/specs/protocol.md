@@ -4773,11 +4773,17 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
+  `paused_why` (7, ADR-0169 Amendment E) says why, only while `state` is `PAUSED`, as one stable word and never as text for a person:
+  `tasks`, `steps`, `checks` (that part of the budget is spent), `expired`, `lost` (a check's answer will not come), `stopped`,
+  `inconsistent`, `refused`, and for a check the machine refused, its reason: `confinement`, `checkout` or `start`. The run's writer
+  states it: the node on its own board, the hub on a shared one. Empty or a word the reader does not know: the cause is not known, and
+  a window says only that the flow is paused, so there is no capability for it. No writer fills it yet (the schema step).
 - **`LocalTaskBoardRow.flow_run`** (12, `TaskFlowRun`, t-6003 S3b-3c): the same for a card of a machine's own board, filled by its node
   for the task a flow has in hand and the review task it made for it; the hub carries it into that card's `TaskSnapshot.flow_run`, and a
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
   `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then, after a blank
-  line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
+  line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. `paused_why` is the node's word. A row from
+  an older node has none.
 - **`TaskChanged.flow_run`** (7, `TaskFlowRun`, ADR-0169 Amendment A): the same for a card of a shared project's board, as the hub's
   flow stands after the change, for the task the flow has in hand and the review task it made for it. Set by the hub only; a node's
   `TaskChanged` never carries it, and a client takes it only from the hub's. Absent when the card is in no flow, so an older hub's
@@ -4787,7 +4793,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   differs (absent included, for a card that left the run), is such a restatement: it moves the card's run only, never its claim
   revision (a checkpoint, a transfer or a handoff held to it stays). A field `TaskChanged` gains later is compared too. The hub reads what it last
   stated from its view, so a restart states nothing again. A scoped window that sees the card gets it whole; `last_note` is untrusted
-  and drawn as plain text.
+  and drawn as plain text. `paused_why` is the hub's word and part of what is compared, so a cause that changes states the card again.
 - **A shared project's flow** (ADR-0169 Amendment A, t-6269 schema step; the hub runs it from the S3d build steps):
   - **`flow.shared.v1`**: a node takes part in a shared project's flow, which the hub runs. It keeps the owner's statement the hub relays
     (`FlowEnable` and `FlowStop` for that project, vouched by its own trusted devices, never below the team version it keeps), checks a

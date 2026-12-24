@@ -596,10 +596,10 @@ beside, and the limit of 8, before signing, with the writer's own checks behind 
 2. Refuse overlapping flows (recommended), or let the board's order decide?
 3. The schema above (one signed field and its v2 domain, `flow.many.v1`, `Subscribe.many_flows`, `flow.overlap`)?
 
-## Amendment E (Proposed): a flow's checks go on after the node starts again
+## Amendment E (Accepted): a flow's checks go on after the node starts again
 
-Status: Proposed 2026-12-24 by blackview/agent-304 at the project leader's request. Not built. It needs the maintainer's yes, and
-for decision 6 the yes to one schema field.
+Status: Accepted 2026-12-24 (the maintainer, in agent-305's window), with the schema field of decision 6. Proposed the same day by
+blackview/agent-304 at the project leader's request. Being built (t-15282).
 
 ### What happens today
 
@@ -631,6 +631,9 @@ ledger names the level each run was started with, and a job of a run taken up fr
 6. **The window says why a run is paused.** Today no message carries the cause, so the window can only say that the flow is paused. The
    run's writer states it as one stable word, and the window has the sentence for it, with what to do. The word is kept with the run's
    stored state, optional, so a record of an older version reads as today.
+   Build note (2026-12-24, the project leader): a node or hub of an older release refuses a stored run that holds a field it does not
+   know, which would set a whole board aside or stop the flow after going back a release. So a refused check's reason is kept beside the
+   stored run, bound to that one pause; where it is missing or belongs to another pause, the word is `refused`.
 
 ### Security
 
@@ -644,7 +647,7 @@ a confined agent cannot write the ledger, on each system that confines.
 The run is paused and waits for the owner. The update order says it beforehand: a flow that is running pauses at its next check; start its
 agent again, then enable the flow again. Decision 6 is worth building whether or not decisions 1 to 5 are accepted.
 
-### Schema (for the maintainer's OK)
+### Schema (accepted with the amendment)
 
 One additive field in `TaskFlowRun` (`flow.proto`):
 
@@ -670,6 +673,6 @@ says today. So no capability is needed.
 - **Run the check in the narrower of all levels when the level is not known.** Then a check that needs the network or a folder fails for
   a reason nobody sees, and a red check moves the card back.
 
-**Questions for the maintainer.**
+**Questions for the maintainer** (both answered yes, 2026-12-24).
 1. May a flow's check read the level from the session ledger, as a job does (recommended)?
 2. May `TaskFlowRun` get `paused_why`, so that the window says why a run is paused (recommended)?

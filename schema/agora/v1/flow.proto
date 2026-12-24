@@ -215,6 +215,9 @@ message TaskFlowRun {
   uint32 loop_count = 4; // How many times the task went back along a loop edge in this run.
   string last_note = 5; // The last edge's note, at most 1 KiB; the flow's text (and a check's tail when the edge asks), untrusted.
   TaskFlowRunState state = 6;
+  // ADR-0169 Amendment E decision 6. The words: tasks, steps, checks, expired, lost, stopped, inconsistent, refused, and for a check the
+  // node refused its reason: confinement, checkout, start. A reader that does not know the word says only that the flow is paused.
+  string paused_why = 7; // Only while PAUSED: a stable word, never text for a person. Empty or unknown: the cause is not known.
 }
 
 // ADR-0169 Amendment A decision 2 (t-6269, capability flow.shared.v1): the flow's give of a shared project's task (`TaskDispatch.flow_give`),

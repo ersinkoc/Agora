@@ -3134,6 +3134,7 @@ mod local_board_snapshot_tests {
             loop_count: 1,
             last_note: "The tests failed.".into(),
             state: v1::TaskFlowRunState::Running as i32,
+            paused_why: String::new(),
         };
         view.apply(&v1::Event {
             producer_id: "a".into(),
