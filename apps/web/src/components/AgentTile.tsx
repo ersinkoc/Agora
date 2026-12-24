@@ -56,7 +56,7 @@ function activity(a: AgentTileModel, ctx: TileContext): string {
   if (ctx.ask && a.state === 'needs-you' && !a.closed) return t('fleet-tile-asks', { what: ctx.ask });
   if (a.activity && a.state === 'working' && !a.closed) return activityText(a.activity);
   if (line && !a.closed) return line;
-  if (a.interrupted) return t('fleet-tile-stopped');
+  if (a.interrupted) return t(a.interrupted.reasonKey ?? 'fleet-tile-stopped');
   // The badge already says it ended with an error; the line adds what the badge does not: the exit code.
   if (endedWithError(a)) { const code = shownExitCode(a); return code === undefined ? '' : t('fleet-exit-code', { code }); }
   return line;
@@ -108,15 +108,18 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   const facts = useId();
   const free = showsNoAsk(agent);
   const said = unseen ? `${stateWord}, ${t('finished-unseen')}` : stateWord;
+  const reason = agent.interrupted?.reasonKey;
   if (!context) {
     return (
       <button
         type="button"
+        aria-describedby={reason ? facts : undefined}
         className={`tile tile--${failed ? 'failed' : agent.state}`}
         onClick={() => onOpen?.(agent.id)} {...menu}
         aria-label={`${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}`}
       >
         <Head agent={agent} failed={failed} />
+        {reason && <span id={facts} className="muted">{t(reason)}</span>}
         <RunsInsideChip agent={agent} nested />
         <NoAskBadge agent={agent} nested />
         <AsksLessChip agent={agent} nested />
@@ -208,12 +211,13 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   return (
     <button
       type="button"
+      aria-describedby={reason ? facts : undefined}
       className={`tile tile--compact tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
       onClick={() => onOpen?.(agent.id)} {...menu}
       aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
     >
       <Head agent={agent} failed={failed} number={context.number} />
-      {line ? <span className="tile__activity" dir="auto">{visible(line)}</span> : null}
+      {line ? <span id={reason ? facts : undefined} className="tile__activity" dir="auto">{visible(line)}</span> : null}
       <span className="tile__foot">
         <RunsInsideChip agent={agent} nested />
         <NoAskBadge agent={agent} nested />

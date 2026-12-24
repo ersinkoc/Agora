@@ -36,6 +36,7 @@ import { agentNameOf } from './agentNames';
 import { deviceLabel } from './devices';
 import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
+import { resumeReasonKey } from './directory';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
@@ -348,7 +349,31 @@ export function modelAndEffort(a: Pick<AgentV, 'session' | 'launchSettings' | 'u
   // (Claude Code's /model) shows; the launch setting is the model until the first report.
   return { model: current || a.usageModel || setting('model') || '', effort: effort || setting('effort') };
 }
-export interface InterruptedV { resumable: boolean; atMs: number; folder: string; stillRunning?: boolean }
+export interface InterruptedV { resumable: boolean; atMs: number; folder: string; stillRunning?: boolean; reasonKey?: string }
+
+// ADR-0205: only known reasons select a local message. Older machines say nothing.
+function interruptionReason(b: { notBroughtBack?: string | null; notBroughtBackCode?: string | null }): string | undefined {
+  switch (b.notBroughtBack) {
+    case 'not_covered': return 'interrupted-not-covered';
+    case 'no_session': return 'interrupted-no-session';
+    case 'cooldown': return 'interrupted-cooldown';
+    case 'over_limit': return 'interrupted-over-limit';
+    case 'refused': {
+      // Only a machine's own explanations apply here. No person pressed Resume or signed a request.
+      const code = b.notBroughtBackCode;
+      switch (code) {
+        case 'agent.folder_changed':
+        case 'agent.parent_not_running':
+        case 'agent.session_missing':
+        case 'agent.still_running':
+        case 'agent.not_interrupted':
+          return resumeReasonKey(code);
+        default: return 'interrupted-refused';
+      }
+    }
+    default: return undefined;
+  }
+}
 
 function resumePermissionReason(value: string | null | undefined): ResumePermissionReason | undefined {
   if (value === 'policy_forbids' || value === 'restore_disabled' || value === 'option_unavailable') return value;
@@ -686,7 +711,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       tokens: num(a.inputTokens) + num(a.outputTokens),
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
       ...(!a.running && !a.interrupted && a.restartable ? { restartable: { resumable: !!a.resumable } } : {}),
-      ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
+      ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning, reasonKey: interruptionReason(a) }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.skipsPermissions ? undefined : resumePermissionReason(a.resumePermissionReason),
       ...confinementFields(a.confinement, a.confinementOnRestart),
@@ -1429,7 +1454,15 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const b = e.agentInterrupted;
       const key = q(b.agentId);
       if (!v.agents.has(key) && v.forgottenAgents?.has(key)) break; // the hub keeps it forgotten (ADR-0053)
-      const a: AgentV = v.agents.get(key) ?? {
+      const previous = v.agents.get(key);
+      // A refused automatic resume is a second report about the same stop. It cannot stop a later run.
+      if (previous && b.notBroughtBack === 'refused') {
+        if (previous.interrupted && previous.interrupted.atMs === num(b.interruptedAtMs)) {
+          previous.interrupted = { ...previous.interrupted, reasonKey: interruptionReason(b) };
+        }
+        break;
+      }
+      const a: AgentV = previous ?? {
         nodeId: producer, worktreeId: q(''), kind: b.kind ?? '', state: 4, reported: false, running: false, sinceMs: 0, tokens: 0,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
       };
@@ -1443,7 +1476,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       a.resources = undefined;
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.resumed = undefined;
-      a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };
+      a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning, reasonKey: interruptionReason(b) };
       a.restartable = undefined;
       if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; // F1421: ended, as the hub drops them
       v.agents.set(key, a);
@@ -1811,7 +1844,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.running && agentJobs(v, id, a.nodeId) ? { jobs: agentJobs(v, id, a.nodeId) } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
-      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
+      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, reasonKey: a.interrupted.reasonKey, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.resumePermissionReason,
       ...(a.confinement ? { confinement: a.confinement } : {}),

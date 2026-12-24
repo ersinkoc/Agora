@@ -427,6 +427,7 @@ function InterruptedRow({ agent: a, onOpen, resume, resuming, error }: { agent: 
         {t(action === 'resume' ? 'action-resume' : 'action-start-again')}
       </button>}
     </div>
+    {a.interrupted?.reasonKey && <p className="m-0 px-3 pb-2 text-caption text-muted wrap-anywhere" data-interruption-reason="">{t(a.interrupted.reasonKey)}</p>}
     {error && <p role="alert" className="m-0 px-1 text-caption text-danger">{t(resumeReasonKey(error))}</p>}
   </li>;
 }

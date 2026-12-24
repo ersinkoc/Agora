@@ -146,6 +146,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
         {agent.closed && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-2 empty:hidden" data-ended-actions="">
+          {agent.interrupted?.reasonKey && <p className="m-0 basis-full text-caption text-muted" data-interruption-reason="">{t(agent.interrupted.reasonKey)}</p>}
           <EndedActions agent={agent} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id}
             resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} />
         </div>}

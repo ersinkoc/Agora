@@ -60,3 +60,48 @@ it('marks an interrupted agent of a chat kind, as far as the window knows its ki
   expect(b?.interrupted).toEqual({ resumable: true, stillRunning: false, chatResume: false });
   expect(tiles(v)[0]?.interrupted).toEqual({ resumable: true, stillRunning: false });
 });
+
+it('reads the same restart reason from the first interruption and from a later snapshot', () => {
+  for (const [notBroughtBack, reasonKey] of [
+    ['not_covered', 'interrupted-not-covered'], ['cooldown', 'interrupted-cooldown'],
+    ['over_limit', 'interrupted-over-limit'], ['no_session', 'interrupted-no-session'],
+    ['refused', 'resume-failed-folder'], ['unknown', undefined], ['', undefined],
+  ] as const) {
+    const fields = { kind: 'codex', interruptedAtMs: 42, notBroughtBack, notBroughtBackCode: 'agent.folder_changed' };
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: { agentId: 'a', ...fields } });
+    const snap = fromSnapshot(agora.v1.Snapshot.create({ agents: [{ agentId: 'n/a', nodeId: 'n', interrupted: true, ...fields }] }));
+    for (const view of [v, snap]) expect(tiles(view)[0]?.interrupted?.reasonKey).toBe(reasonKey);
+  }
+});
+
+it('a refusal updates only the same interruption, never a later start or a forgotten agent', () => {
+  const v = emptyView();
+  const stopped = { agentId: 'a', interruptedAtMs: 42, kind: 'codex', resumable: true, folder: '/work' };
+  const refusal = { producerId: 'n', body: 'agentInterrupted' as const,
+    agentInterrupted: { ...stopped, notBroughtBack: 'refused', notBroughtBackCode: 'agent.parent_not_running' } };
+  applyEvent(v, 1, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: stopped });
+  const first = tiles(v)[0]!;
+  applyEvent(v, 2, refusal);
+  expect(tiles(v)[0]).toEqual({ ...first, interrupted: { ...first.interrupted, reasonKey: 'resume-failed-parent' } });
+  applyEvent(v, 3, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'a', nodeId: 'n', kind: 'codex' } });
+  applyEvent(v, 4, refusal);
+  expect(tiles(v)[0]?.closed).toBe(false);
+  expect(tiles(v)[0]?.interrupted).toBeUndefined();
+  applyEvent(v, 5, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: { ...stopped, interruptedAtMs: 55 } });
+  applyEvent(v, 6, refusal);
+  expect(tiles(v)[0]?.interrupted?.reasonKey).toBeUndefined();
+  applyEvent(v, 7, { body: 'agentForgotten', agentForgotten: { agentId: 'n/a' } });
+  applyEvent(v, 8, refusal);
+  expect(tiles(v)).toHaveLength(0);
+});
+
+it('does not blame the viewer for an automatic attempt or guess which resource ran out', () => {
+  // A full disk travels as node.resource_limit without the resource parameter.
+  for (const code of ['auth.forbidden', 'role', 'approval.signature_invalid', 'approval.expired', 'node.resource_limit', 'unknown', '']) {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'n', body: 'agentInterrupted',
+      agentInterrupted: { agentId: 'a', notBroughtBack: 'refused', notBroughtBackCode: code } });
+    expect(tiles(v)[0]?.interrupted?.reasonKey, code).toBe('interrupted-refused');
+  }
+});

@@ -107,3 +107,23 @@ describe('an ended agent its machine still keeps', () => {
     }
   });
 });
+
+it('shows the reason in the list and the pane, keeping the existing actions', () => {
+  const a = { ...stopped, interrupted: { resumable: true, reasonKey: 'interrupted-over-limit' } };
+  act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={[a]} machines={machines} open={[]} current=""
+    projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} onResume={noop} />));
+  expect(host.textContent).toContain('More agents waited');
+  act(() => root.render(<ClosedSummary agent={a} now={Date.now()} onDismiss={noop} onResume={noop} />));
+  expect(host.textContent).toContain('More agents waited');
+  expect(host.textContent).toContain('Resume');
+  expect(host.querySelector('[role=alert]')).toBeNull();
+});
+
+it('explains a missing session once and only names Start again when offered', () => {
+  const agent = { ...stopped, interrupted: { resumable: false, reasonKey: 'interrupted-no-session' } };
+  for (const onResume of [noop, undefined]) {
+    act(() => root.render(<ClosedSummary agent={agent} now={Date.now()} onDismiss={noop} onResume={onResume} />));
+    expect(host.textContent?.match(/conversation cannot be continued/g)).toHaveLength(1);
+    expect(host.textContent?.includes('Start again')).toBe(!!onResume);
+  }
+});

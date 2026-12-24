@@ -97,3 +97,10 @@ it("its row leaves the state to the heading: no pill or chevron to see, the whol
   expect(other.querySelector('.kit-pill')).not.toBeNull();
   expect(other.lastElementChild?.tagName).toBe('svg');
 });
+
+it('shows why each agent is waiting without adding an alert or requiring a Resume button', () => {
+  draw([stopped(1, { reasonKey: 'interrupted-cooldown' }), stopped(2, { reasonKey: 'resume-failed-folder' })]);
+  expect(group()?.textContent).toContain('shortly before');
+  expect(group()?.textContent).toContain('another project');
+  expect(group()?.querySelector('[role=alert]')).toBeNull();
+});

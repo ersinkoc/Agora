@@ -1765,6 +1765,11 @@ interrupted-section-short = Durdu
 interrupted-hint = Bunlar makine durduğunda çalışıyordu.
 interrupted-note = Makinesi durduğunda çalışıyordu. Devam Et, konuşmasını aynı klasörde sürdürür.
 interrupted-note-plain = Makinesi durduğunda çalışıyordu.
+interrupted-not-covered = Bu makine bu türdeki veya bu klasördeki ajanları otomatik olarak yeniden başlatmıyor.
+interrupted-cooldown = Makine bu ajanı kısa süre önce yeniden başlattı. Bu kez sizi bekliyor.
+interrupted-over-limit = Bekleyen ajan sayısı makinenin aynı anda yeniden başlatabileceği sayıyı aştı. Bu ajan sizi bekliyor.
+interrupted-refused = Makine bu ajanı yeniden başlatmayı denedi ancak başaramadı.
+interrupted-no-session = Bu ajanın konuşması sürdürülemiyor.
 interrupted-note-new = Makinesi durduğunda çalışıyordu. Konuşması sürdürülemiyor; Yeniden başlat aynı klasörde yeni bir konuşma açar.
 # needs a native read
 interrupted-note-chat = Makinesi durduğunda çalışıyordu. Devam Et, onu aynı klasörde yeniden başlatır ve ajandan konuşmasını yüklemesini ister; yükleyemeyen bir ajan yeni bir konuşma başlatır.

@@ -166,6 +166,7 @@
     {"id": "phone.disconnected.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone__main:has([data-phone-chat]) .phone-link button"}
   ],
   "phoneRestart": [
+    {"id": "phone.interrupted-note", "steps": [{"hash": "#/"}, {"click": "[data-phone-interrupted] .phone-row"}], "expect": ".phone [data-interruption-note]", "wait": 60000},
     {"id": "phone.interrupted-resume", "steps": [{"hash": "#/"}], "expect": "[data-phone-interrupted] [data-phone-resume]", "wait": 60000}
   ],
   "desktopRestart": [

@@ -117,7 +117,7 @@ export interface AgentTileModel {
   // `stillRunning`: its process from before the restart still runs; it must be stopped before it can be resumed.
   // `chatResume`: its kind runs as a chat agent (ACP, or an adapter process), whose Resume continues the conversation only when the
   // agent can load it; a terminal kind with a resume command always continues it. Unset when this window does not know the kind.
-  interrupted?: { resumable: boolean; stillRunning?: boolean; chatResume?: boolean };
+  interrupted?: { resumable: boolean; stillRunning?: boolean; chatResume?: boolean; reasonKey?: string };
   // ADR-0060 Amendment C: it ended (a person stopped it, or it ended by itself) and its machine still keeps it: Resume brings it back
   // under the same name in the same folder, continuing its own conversation when `resumable` (otherwise the machine offers no Resume).
   restartable?: { resumable: boolean };

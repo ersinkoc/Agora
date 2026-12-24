@@ -1848,6 +1848,11 @@ interrupted-hint = These were running when the machine stopped.
 interrupted-note = It was running when its machine stopped. Resume continues its conversation in the same folder.
 # t-13964: the same where this view offers no Resume (the phone).
 interrupted-note-plain = It was running when its machine stopped.
+interrupted-not-covered = This machine does not bring this kind of agent, or agents in this folder, back by itself.
+interrupted-cooldown = It was already brought back shortly before, so this time it waits for you.
+interrupted-over-limit = More agents waited than the machine brings back at once. This one waits for you.
+interrupted-refused = The machine tried to bring this agent back but could not.
+interrupted-no-session = Its conversation cannot be continued.
 interrupted-note-new = It was running when its machine stopped. Its conversation cannot be continued; Start again opens a new one in the same folder.
 interrupted-note-chat = It was running when its machine stopped. Resume starts it again in the same folder and asks the agent to load its conversation; an agent that cannot starts a new one.
 interrupted-state = Stopped with its machine
