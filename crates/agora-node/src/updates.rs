@@ -302,7 +302,8 @@ pub fn auto_words(
 
 /// `<data>/update-failed`: the releases that failed here (`version sha256` per line), never applied again.
 pub const FAILED_FILE: &str = "update-failed";
-/// `<data>/update-staging`: each update's own private folder, under it; what an earlier update left (a crash) is removed first.
+/// `<data>/update-staging`: each update's own private folder, under it; removed at the next
+/// start ([`clear_staging`]) and before the next update.
 pub const STAGING_DIR: &str = "update-staging";
 
 /// The step that puts a fetched and checked release in place and restarts into it (the supervisor's part, ADR-0019 Amendment A
@@ -1129,8 +1130,10 @@ impl Updates {
     }
 
     /// Says how the update the previous node handed over went (`done` or `put_back`, [`previous_outcome`]), once this node is up on
-    /// the machine; the event waits in the buffer until the hub is reached.
+    /// the machine; the event waits in the buffer until the hub is reached. What that update fetched goes with it
+    /// ([`clear_staging`]).
     pub fn report_previous(&self) {
+        clear_staging(&self.data_dir);
         if let Some((version, stage, by_policy)) = previous_outcome(&self.data_dir, &self.current) {
             progress(
                 self.events.as_deref(),
@@ -1473,6 +1476,22 @@ fn progress(
                 by_policy,
             },
         )]);
+    }
+}
+
+/// Removes the release file an earlier update fetched (`<data>/update-staging`, some 40 MB): the update's end hands over to the next
+/// node and cannot remove it itself. Only at a node's start, before it takes an update ([`Updates::set_apply`] comes after). Nothing
+/// else reads the folder then: a second node does not get this data folder (`data.lock`); an update runs on a thread of the node that
+/// fetched it, so it ended with that node, also in a crash; the supervisor reads the two files beside the program; `agora update` and
+/// the protected copy's root step have folders of their own. Three files take part in an update, and only the first goes here:
+/// - the fetched file in this folder, copied beside the program as `<program>.new` and checked again there;
+/// - `<program>.new`, renamed over the program;
+/// - `<program>.previous`, the copy of the program before, which the way back needs: it is beside the program, never in this folder.
+fn clear_staging(data_dir: &Path) {
+    if let Err(e) = std::fs::remove_dir_all(data_dir.join(STAGING_DIR)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            crate::log_line!("update: the fetched file of an earlier update stays: {e}");
+        }
     }
 }
 
@@ -2905,7 +2924,11 @@ mod tests {
             Some(Arc::clone(&sink)),
         )
         .with_versions(VERSION, TARGET, true);
+        // What was fetched is still there when the program that fetched it hands over, and goes with the next start.
+        let staged = home.join("data").join(STAGING_DIR);
+        assert_eq!(std::fs::read_dir(&staged).unwrap().count(), 1);
         next.report_previous();
+        assert!(!staged.exists());
         let last = sink
             .events_after(0)
             .into_iter()
