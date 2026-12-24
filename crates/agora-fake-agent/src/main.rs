@@ -47,6 +47,19 @@ fn main() -> ExitCode {
         return code;
     }
     // ADR-0190 slice 5: the host protocol's probe, a host run (`--from-agora`), a host's child, and a stand-in mesh bridge.
+    // host_updated: the test replaces a copy of this program at the same path.
+    // The probe arguments stay fixed across builds, as they do in a real manifest.
+    if rest == ["--probe-by-build"] {
+        let delay = std::env::current_exe()
+            .and_then(|exe| std::fs::read_to_string(exe.with_extension("delay-ms")))
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok());
+        let Some(ms) = delay.filter(|ms| *ms <= 30_000) else {
+            return ExitCode::from(2);
+        };
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        return agora_fake_agent::host::probe();
+    }
     if agora_fake_agent::host::probe_asked(&rest) {
         return agora_fake_agent::host::probe();
     }

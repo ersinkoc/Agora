@@ -572,10 +572,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agents), while headless browser checks ran beside the build; the same tree was green on AERO. Not repeated alone, so whether it
   is load or the kill itself (t-14570 added the details a failed `taskkill` gives) is not known; keep the limit until it is.
 
-- **Two Unix-only test files have Windows cases left** (read 2026-12-24). `agora-node/tests/host_updated.rs` (a tool that updated
-  itself starts in host mode): the stand-in is a `sh` script whose probe answer waits 0.7 s or 8 s per build, and
-  `agora-fake-agent` can only answer at once or hang 30 s, so a Windows form needs a per-build delay in the fake host first.
-  `agora-node/tests/git_config_cleanup.rs` (a launch's own Git configuration goes with its launch): on Windows that file exists only
+- **Windows test for `agora-node/tests/git_config_cleanup.rs`** (a launch's own Git configuration goes with its launch): on Windows that file exists only
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a
   person's machine, and matters the day confinement is on by default.
 - **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel, the two
@@ -588,7 +585,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   files, read 2026-12-24: `stop_request_wait.rs` (a signal pipe, and a child asked to stop between fork and exec; on Windows the
   wait looks every 100 ms for the session's end, which no test can bring) and `stop_restore.rs` (`restore_terminal_on_stop` does
   nothing on Windows) are Unix by nature; `private_worktrees.rs` and `local_stream_wait.rs` have their Windows cases since;
-  `host_updated.rs` and `git_config_cleanup.rs` are in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
+  `git_config_cleanup.rs` is in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
   Windows only with Git's `usr\bin` on PATH.
 - **Does Modern Standby count toward a job or check's time limit?** (t-14364). Windows uses `QueryUnbiasedInterruptTime`.
   On a laptop where `powercfg /a` lists S0 low-power idle as available (WHITE lacks it), start a long job with a one-hour
