@@ -343,6 +343,8 @@ impl<'a> Devices<'a> {
                     revoked_ms: to_u64(row.get(7)?),
                     signed_at_ms: to_u64(row.get(8)?),
                     registration_signature: row.get(9)?,
+                    sign_ins: None,
+                    same_sign_in: Vec::new(),
                 })
             })
             .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())

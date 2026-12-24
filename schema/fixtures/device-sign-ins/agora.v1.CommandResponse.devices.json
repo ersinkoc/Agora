@@ -1,0 +1,12 @@
+{
+  "requestId": "r-1",
+  "ok": {
+    "deviceList": {
+      "devices": [
+        { "deviceId": "phone", "name": "Phone", "publicKey": "AQID", "createdMs": "1000", "lastUsedMs": "2000", "userId": "owner", "signIns": 2, "sameSignIn": ["phone-new"] },
+        { "deviceId": "desk", "name": "Desk", "publicKey": "AQID", "createdMs": "1000", "lastUsedMs": "2000", "userId": "owner", "signIns": 0 },
+        { "deviceId": "old-hub", "name": "Tablet", "publicKey": "AQID", "createdMs": "1000", "lastUsedMs": "2000", "userId": "owner" }
+      ]
+    }
+  }
+}

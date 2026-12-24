@@ -40,6 +40,9 @@ The question needs to know, per device, whether a sign-in is paired with it, and
 does not do it. That is one appended field on `DeviceInfo` (the number of live sign-ins) and one on the answer to `DeviceRevoke`, so it is
 a schema change and needs the maintainer's OK. Without it the hub can still do decisions 1 to 3, and the question keeps F518661's words.
 
+*Accepted with it (2026-12-24, the maintainer):* a third field, `DeviceInfo.same_sign_in`, the ids of the person's other devices on those
+sign-ins, so the question can name them.
+
 ## Consequences
 
 - A lost phone is out with one action. A phone removed by mistake has to sign in again and be approved with a new key.

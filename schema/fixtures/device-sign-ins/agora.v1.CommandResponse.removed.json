@@ -1,0 +1,4 @@
+{
+  "requestId": "r-2",
+  "ok": { "deviceRevoke": { "endedSignIns": 2 } }
+}

@@ -481,6 +481,7 @@ message CommandOk {
     OpenUrlTaken open_url_taken = 112; // ADR-0196: the full address of an agent's offer.
     JobTailReadResult job_tail = 113; // ADR-0197: the tail of a job's output.
     AgentAttachResult agent_attach = 114; // ADR-0199: an image chunk taken; the last one carries the file.
+    DeviceRevokeResult device_revoke = 118; // ADR-0203: how many sign-ins the removal ended, 0 included.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }

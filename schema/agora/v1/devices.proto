@@ -46,6 +46,12 @@ message DeviceInfo {
   // The registration's proof of possession (`DeviceRegister.signed_at_ms` and `signature`), for the node to verify.
   uint64 signed_at_ms = 10;
   bytes registration_signature = 11;
+  // ADR-0203: how many live sign-ins of its person registered this device, the one that asks not counted: removing the device ends them.
+  // Set in a hub's answer to a signed-in client. Absent from an older hub, which ends none, and in a list sent to a node.
+  optional uint32 sign_ins = 12;
+  // ADR-0203: the ids of the same person's other devices, not removed, that the sign-ins counted in `sign_ins` registered too (a browser
+  // that started again with a new key has two): removing this device signs those browsers out as well. Set as `sign_ins` is.
+  repeated string same_sign_in = 13;
 }
 
 // client -> hub, answered by the hub with `DeviceListResult`: the caller's own devices. A node may send it too, on a connection made
@@ -92,6 +98,12 @@ message DeviceRevocation {
 // client -> hub: carry this revocation to every machine. hub -> node: the same message.
 message DeviceRevoke {
   DeviceRevocation revocation = 1;
+}
+
+// hub -> client, the answer to `DeviceRevoke` (ADR-0203): the revocation is kept, and these sign-ins of the person ended with it. An
+// older hub answers `Empty` and ends none.
+message DeviceRevokeResult {
+  uint32 ended_sign_ins = 1;
 }
 
 // client -> hub, answered by the hub: this device of the caller's asks to be approved by another device of theirs. The hub marks it

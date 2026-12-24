@@ -1442,7 +1442,9 @@ or when a device it already trusts signs an **endorsement** of it. The hub only 
   updates the name and the time it was last used. At most 64 devices per person that are not revoked (`node.resource_limit`
   `{resource: devices}`); `agora hub devices forget ID` deletes a revoked one from the list (its revocations stay).
 - **Listing.** `DeviceList` (request field 89) answers `DeviceListResult` (`CommandOk` field 22) with the caller's own devices
-  (`DeviceInfo`: id, name, key, `created_ms`, `last_used_ms`, `user_id`, `approval_asked_ms`, `endorsed_by[]`, `revoked_ms`). A node
+  (`DeviceInfo`: id, name, key, `created_ms`, `last_used_ms`, `user_id`, `approval_asked_ms`, `endorsed_by[]`, `revoked_ms`, and for a
+  window, ADR-0203, `sign_ins`, the person's live sign-ins that registered it without the one that asks, and `same_sign_in[]`, their
+  other devices those sign-ins registered: neither from an older hub nor in a list sent to a node). A node
   asks too, on a TLS connection made with its certificate whose first frame is that `CommandRequest` (stream 2, kind 0, before any
   `Hello`): the hub answers once with every registered device and closes it, so the node's own connection is not replaced. Nothing
   else is answered on such a connection (`protocol.invalid_message`); without a certificate it is refused like anything but
@@ -1485,8 +1487,9 @@ or when a device it already trusts signs an **endorsement** of it. The hub only 
   refused. The hub carries an endorsement only to machines the device's person may act on, a revocation to every machine. It then
   trusts the device until `expires_at_ms` (never
   longer than its endorser's own trust there), and each use of the device on that node renews it to 90 days from the use.
-- **Revocation.** `DeviceRevoke { revocation }` (request field 91): both devices must be the caller's; the hub keeps it and sends it to
-  every node with `device.trust`, now and whenever one connects. Signed bytes:
+- **Revocation.** `DeviceRevoke { revocation }` (request field 91; answered with `DeviceRevokeResult { ended_sign_ins }`, result field
+  118, 0 included; an older hub answers `Empty`, and an older window takes the new answer as done): both devices must
+  be the caller's; the hub keeps it and sends it to every node with `device.trust`, now and whenever one connects. Signed bytes:
 
   ```
   "agora-device-revoke-v1" 0x00 F(device_id) F(issued_at_ms) F(revoker_device_id)
