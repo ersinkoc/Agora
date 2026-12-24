@@ -61,7 +61,7 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
   const ended = state === 'sent' ? outcome : undefined;
   return (
     <section role="dialog" aria-labelledby={`sign-in-${key}`} data-sign-in={key}
-      className={`${inline ? 'w-full max-w-[26rem] ' : 'fixed bottom-4 end-4 z-40 w-[min(26rem,calc(100vw-2rem))] '}grid gap-3 rounded-m border border-line bg-surface-1 p-4 shadow-card`}>
+      className={`${inline ? 'w-full max-w-[26rem] ' : 'fixed bottom-4 end-4 z-40 max-h-[calc(100dvh-2rem)] overflow-auto grid-cols-1 wrap-anywhere w-[min(26rem,calc(100vw-2rem))] '}grid gap-3 rounded-m border border-line bg-surface-1 p-4 shadow-card`}>
       <div className="flex items-start gap-2">
         <Icon name="key" className="mt-0.5 size-4 text-accent" />
         <h2 id={`sign-in-${key}`} className="m-0 flex-1 text-sm font-semibold tracking-normal text-ink normal-case">
@@ -86,16 +86,16 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
           <p className="m-0 text-xs text-muted">{t('sign-in-explain')}</p>
           <ul className="m-0 grid list-none gap-2 p-0">
             {request.methods.map((m) => (
-              <li key={m.id} className="flex items-center gap-3 rounded-s border border-line px-3 py-2">
-                <span className="grid min-w-0 flex-1">
-                  <span className="truncate text-[0.8125rem] font-medium text-ink">{plainText(m.name, 60)}</span>
+              <li key={m.id} className="flex max-[21rem]:flex-wrap items-center gap-3 rounded-s border border-line px-3 py-2">
+                <span className="grid min-w-0 flex-1 max-[21rem]:basis-[7rem]">
+                  <span className="truncate max-[21rem]:whitespace-normal max-[21rem]:wrap-anywhere text-[0.8125rem] font-medium text-ink">{plainText(m.name, 60)}</span>
                   {m.description && <span className="text-xs text-muted">{plainText(m.description, 120)}</span>}
                   {isTerminalMethod(m) && <span className="text-xs text-muted" data-sign-in-runs>
                     {t(m.envNames.length ? 'sign-in-terminal-runs-vars' : 'sign-in-terminal-runs', {
                       args: plainText(m.args.join(' '), 120), vars: plainText(m.envNames.join(', '), 120),
                     })}</span>}
                 </span>
-                <Button variant="primary" disabled={state === 'busy'} onClick={() => void choose(m)}>{t('sign-in-action')}</Button>
+                <Button variant="primary" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere pointer-coarse:min-h-11" disabled={state === 'busy'} onClick={() => void choose(m)}>{t('sign-in-action')}</Button>
               </li>
             ))}
           </ul>

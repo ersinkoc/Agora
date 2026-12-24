@@ -103,7 +103,7 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
   const id = `typing-restore-${machine}`;
   return (
     <section role="dialog" aria-labelledby={id} data-typing-restore={machine} onMouseDown={(e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); }}
-      className="fixed bottom-4 end-4 z-40 grid w-[min(26rem,calc(100vw-2rem))] gap-3 rounded-m border border-line bg-surface-1 p-4 shadow-card">
+      className="fixed bottom-4 end-4 z-40 grid max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-auto wrap-anywhere w-[min(26rem,calc(100vw-2rem))] gap-3 rounded-m border border-line bg-surface-1 p-4 shadow-card">
       <div className="flex items-start gap-2">
         <Icon name="keyboard" className="mt-0.5 size-4 text-accent" />
         <h2 id={id} className="m-0 flex-1 text-sm font-semibold tracking-normal text-ink normal-case">{t('typing-restore-title', { machine: name })}</h2>
@@ -113,7 +113,7 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
         {rows.map((g) => <li key={`${g.scope} ${g.commands.join(',')} ${g.expiresAtMs}`}>{row(g)}</li>)}
       </ul>
       {failed && <p role="alert" className="m-0 text-[0.8125rem] text-danger">{t(failed)}</p>}
-      <div className="flex justify-end gap-2">
+      <div className="dialog-actions flex flex-wrap justify-end gap-2">
         <Button disabled={busy} onClick={onLater}>{t('typing-bar-later')}</Button>
         <Button variant="primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-restore-allow')}</Button>
       </div>
