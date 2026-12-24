@@ -828,6 +828,27 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   model call, asked for with `clientCapabilities.session.tokenUsage`, and `cumulativeUsage` on `usage_update`
   (`docs/rfds/token-usage.mdx` there). Read those once they are in the published schema; not the prompt answer's field.
 
+- **A saved agent name can outlive its conversation controls** (t-14458, Windows, 0.3.99 candidate).
+  After the local service set aside an unreadable agent list, an ended chat stayed visible in the open window.
+  The same page after reload, a fresh browser and a second restart all said “This agent's conversation could not
+  be read from its machine. Try again”. Both **Resume** and **Start again** stayed enabled. **Start again** said
+  “Could not start again. Check the machine and conversation in Start an agent.” **Resume** first asked for trust
+  on a fresh device. At the terminal, both `agora agent resume ID` and the same command with `--again` gave
+  `agent.not_interrupted` (exit 1). Explain which actions are available when the local record is missing.
+- **A missing working folder is reported as a missing project** (t-14458, Windows, 0.3.99 candidate).
+  With a local service running, `agora project init --cwd gone` after removing an empty `gone` folder and
+  `agora agent start KIND --cwd gone` both reported `project.not_found` (exit 1). A file instead of a folder gave
+  `protocol.invalid_message` with `directory.path`. Name the path and say to choose an existing folder. Keep the
+  missing project message for `--project`.
+- **A command with a bad duration can leave the person guessing** (t-14458, Windows, 0.3.99 candidate).
+  `agora agent wait agent-1 --timeout 2m` and `agora workspaces clean --older-than 3years --dry-run` both gave
+  general usage (exit 2). Name the option and show a valid example such as `--timeout 120` or `--older-than 7d`.
+  A prompt with `--timeout` but no `--wait` could say which option it needs.
+- **Some command errors name no next step** (t-14458, Windows, 0.3.99 candidate). For an unknown agent ID, point
+  to `agora agent list` on that machine. For an unknown launch setting, say to check the kind's settings.
+  A check against a missing local release folder says the newest release was not found. Identify the folder to
+  check without printing any credentials or query from a release URL.
+
 ## Windows (**win**)
 
 - **An agent that exits 0 by itself just before a session end is recorded as finished and not offered** (t-13371). A clean exit
