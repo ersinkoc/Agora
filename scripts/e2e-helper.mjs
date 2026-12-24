@@ -123,7 +123,8 @@ try {
   await shoot('start-own');
   await startWindow.getByRole('button', { name: 'Start', exact: true }).click();
   await page.waitForURL(/#\/agent\//, { timeout: 90000 });
-  await page.getByText('Helper is ready', { exact: true }).first().waitFor({ timeout: 60000 });
+  // The agent's own words start its bubble; 300 ms later its answer to the prompt goes on in the same one, so the text is not matched whole.
+  await page.getByText(/^Helper is ready/).first().waitFor({ timeout: 60000 });
 
   // 4. The board: a task, its filter and grouping (ADR-0096 step 3), then "Give to an agent" offers Helper first.
   await page.goto(`${origin}/#/`);
