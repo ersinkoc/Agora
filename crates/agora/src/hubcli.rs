@@ -1184,7 +1184,7 @@ fn keep_certificates_fresh(state: &Arc<ServerState>, leaf: &Arc<agora_hub::leaf:
                     )),
                     None => wait,
                 };
-                std::thread::sleep(wait);
+                agora_node::steady_clock::pause(wait);
             }
         });
 }

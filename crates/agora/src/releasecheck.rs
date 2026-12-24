@@ -12,8 +12,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use agora_core::steady_clock::LongWait;
 use agora_hub::releases::{self, known_dir, prune_known, ADDED_FILE};
 use agora_node::doctor::{Check, Status};
 use agora_node::release;
@@ -419,13 +420,30 @@ fn jitter_ms() -> u64 {
 }
 
 /// When the first check after a start is due: [`EVERY_MS`] after the last one, and never sooner than [`FIRST_FLOOR_MS`] and a random
-/// part of [`JITTER_MS`] from now.
+/// part of [`JITTER_MS`] from now. A last one still to come was written while the clock read ahead: it counts as now (t-14148).
 fn first_due(last_ms: u64, now_ms: u64, jitter_ms: u64) -> u64 {
+    let last_ms = last_ms.min(now_ms);
     let soonest = now_ms + FIRST_FLOOR_MS + jitter_ms;
     if last_ms == 0 {
         return soonest;
     }
     (last_ms + EVERY_MS + jitter_ms).max(soonest)
+}
+
+/// How long after a check that reached no release host the next one comes, and up to as long again at random (t-14148): a check soon after
+/// a wake may come before the network does.
+const AGAIN_MS: u64 = 10 * 60 * 1000;
+/// How many such checks in a row, before the next waits [`EVERY_MS`] again.
+const AGAIN_MOST: u32 = 3;
+
+/// The wait after a check that ended as `reached` says; `missed` counts the ones in a row that reached nothing.
+fn next_wait(reached: bool, missed: &mut u32, jitter_ms: u64) -> u64 {
+    if reached || *missed >= AGAIN_MOST {
+        *missed = 0;
+        return EVERY_MS + jitter_ms;
+    }
+    *missed += 1;
+    AGAIN_MS + jitter_ms % AGAIN_MS
 }
 
 /// The hub's check, for as long as it runs: `hub_dir` is its folder, `hosts` the release hosts.
@@ -445,11 +463,15 @@ pub(crate) async fn watch(
     // The owner's "Check now" counts from the last check, or from this start when there was none.
     let mut last_done = if last == 0 { start } else { last.min(start) };
     check.checked(last_done);
-    let mut due = first_due(last, start, jitter_ms());
+    // Both clocks: a machine that slept past the next check does it soon after its wake.
+    let wait_from = |now: u64, ms| LongWait::new(Duration::from_millis(ms), now, Instant::now());
+    let mut due = wait_from(start, first_due(last, start, jitter_ms()) - start);
     // The release the hub's own keeping failed on last (t-6746), kept across checks.
     let guard = Arc::new(std::sync::Mutex::new(AutoGuard::default()));
+    let mut missed = 0;
     loop {
-        let wait = Duration::from_millis(due.saturating_sub(now_ms()));
+        let mut reached = true;
+        let wait = due.rest(now_ms(), Instant::now()).unwrap_or_default();
         let woken = tokio::time::timeout(wait, check.woken().notified())
             .await
             .is_ok();
@@ -458,7 +480,7 @@ pub(crate) async fn watch(
         if woken && now.saturating_sub(last_done) < releases::REFRESH_AFTER_MS {
             continue;
         }
-        if !woken && now < due {
+        if !woken && due.rest(now, Instant::now()).is_some() {
             continue;
         }
         // Read at each check: `off` means no request at all, the owner's included.
@@ -499,6 +521,7 @@ pub(crate) async fn watch(
             })
             .await;
             if let Ok((o, kept)) = outcome {
+                reached = o != Outcome::Unreachable;
                 // No person's words here: the outcome's name for the hub's log.
                 eprintln!("agora hub: release check: {o:?}");
                 if let Some(k) = kept {
@@ -517,7 +540,7 @@ pub(crate) async fn watch(
             last_done = now_ms();
         }
         check.checked(last_done);
-        due = last_done + EVERY_MS + jitter_ms();
+        due = wait_from(last_done, next_wait(reached, &mut missed, jitter_ms()));
     }
 }
 
@@ -650,9 +673,30 @@ mod tests {
             first_due(now - 3_600_000, now, 5),
             now - 3_600_000 + EVERY_MS + 5
         );
+        // Written while the clock read a year ahead, and set right since: a check within a day, not in a year (t-14148).
+        let ahead = now + 365 * 24 * 3_600_000;
+        assert!(first_due(ahead, now, 5) <= now + EVERY_MS + 5);
         // Checked long ago, or a moment ago and restarted: the floor and the random part from now.
         assert_eq!(first_due(1, now, 5), now + FIRST_FLOOR_MS + 5);
         assert!(first_due(now - 1, now, 0) >= now + FIRST_FLOOR_MS);
+    }
+
+    /// t-14148: three more tries soon after a check that reached nothing, then six hours again; one that reached a host ends the count.
+    #[test]
+    fn a_check_that_reached_no_host_comes_again_soon() {
+        let mut missed = 0;
+        let mut waits = |reached: &[bool]| -> Vec<u64> {
+            reached
+                .iter()
+                .map(|r| next_wait(*r, &mut missed, JITTER_MS - 1) / 60_000)
+                .collect()
+        };
+        assert_eq!(waits(&[true, true]), [389, 389]);
+        assert_eq!(
+            waits(&[false, false, false, false, false]),
+            [19, 19, 19, 389, 19]
+        );
+        assert_eq!(waits(&[true, false]), [389, 19]);
     }
 
     /// A feed of fixed files.

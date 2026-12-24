@@ -386,7 +386,9 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   manifest naming another version than the one asked for.
 - **The check never runs right after a start.** The first one is due 6 h after the last (kept in `releases/known/checked-ms`), and never
   sooner than 10 minutes and a random part of 30 from the start, so a hub restarted in a loop, or started for a short test, does not ask
-  the host; the owner's "Check now" counts from the last check or from the start. `off` means no request at all, the owner's included.
+  the host; the owner's "Check now" counts from the last check or from the start. The six hours count the time the machine slept, and a
+  check that reached no release host is tried again up to three times, 10 to 20 minutes apart (t-14148). `off` means no request at all,
+  the owner's included.
 - C1 and C2 built (t-5509 slice 2a, 2026-12-10): the check, `known/` and `available`. The hub offers no new capability yet:
   `hub.releases.check.v1` comes with `ReleaseKeep` (slice 2b), so a window shows `available` from then on.
 - **`ReleaseKeep` (C3 step 1, slice 2b).** Only a version in `available`, never another by name; one kept already is answered as kept

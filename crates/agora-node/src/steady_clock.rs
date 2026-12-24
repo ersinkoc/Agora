@@ -4,10 +4,19 @@
 
 use std::time::{Duration, Instant};
 
-use agora_core::steady_clock::SteadyClock;
+use agora_core::steady_clock::{LongWait, SteadyClock};
 
 /// How often [`AgedSweep::due`] looks.
 pub const LOOK_EVERY: Duration = Duration::from_secs(2 * 60);
+
+/// Sleeps `wait`, the time the machine is asleep counted too ([`LongWait`], t-14148). For the waits of hours between two looks at
+/// something, never for a limit.
+pub fn pause(wait: Duration) {
+    let long = LongWait::new(wait, crate::grants::now_ms(), Instant::now());
+    while let Some(rest) = long.rest(crate::grants::now_ms(), Instant::now()) {
+        std::thread::sleep(rest);
+    }
+}
 
 /// When a clean-up is due, and whether it may go by age.
 #[derive(Debug, Default)]

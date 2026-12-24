@@ -951,7 +951,7 @@ impl Updates {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-                    std::thread::sleep(u.agent_list_round(now) + offset);
+                    crate::steady_clock::pause(u.agent_list_round(now) + offset);
                 }
             });
     }
@@ -1107,7 +1107,7 @@ impl Updates {
                         }
                         AutoNext::In(d) => {
                             jittered = false;
-                            std::thread::sleep(d);
+                            crate::steady_clock::pause(d);
                         }
                     }
                 }

@@ -39,11 +39,85 @@ impl SteadyClock {
     }
 }
 
+/// The longest one sleep of a [`LongWait`]: how late after a wake a wait that ended meanwhile is noticed, at most.
+pub const WAIT_LOOK: Duration = Duration::from_secs(5 * 60);
+
+/// t-14148: a wait of hours ("look every six hours") that also counts the time the machine slept. A sleep by the monotonic clock alone
+/// stands still then, so a laptop used for an hour a day would look once in six days. It ends by the clock that ran further: a wall clock
+/// set forward ends it early, one set back leaves it to the monotonic clock.
+#[derive(Debug, Clone, Copy)]
+pub struct LongWait {
+    end: Instant,
+    end_ms: u64,
+}
+
+impl LongWait {
+    /// A wait of `wait` from now, given as both clocks (as [`SteadyClock::look_at`]).
+    pub fn new(wait: Duration, wall_ms: u64, at: Instant) -> Self {
+        let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        Self {
+            end: at + wait,
+            end_ms: wall_ms.saturating_add(ms),
+        }
+    }
+
+    /// How long to sleep before the next look, at most [`WAIT_LOOK`]; `None` when the wait is over.
+    pub fn rest(&self, wall_ms: u64, at: Instant) -> Option<Duration> {
+        let awake = self.end.saturating_duration_since(at);
+        let wall = Duration::from_millis(self.end_ms.saturating_sub(wall_ms));
+        let rest = awake.min(wall).min(WAIT_LOOK);
+        (!rest.is_zero()).then_some(rest)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const DAY: u64 = 24 * 3_600_000;
+
+    /// The hours of a wait of six hours, awake and on the wall, on a machine awake for `awake` and then asleep for `asleep`, again and
+    /// again, its wall clock moved by `off_ms` after the start.
+    fn six_hours(awake: Duration, asleep: Duration, off_ms: i64) -> (f64, f64) {
+        let (start, wall) = (Instant::now(), 1_000 * DAY);
+        let w = LongWait::new(Duration::from_secs(6 * 3600), wall, start);
+        let (mut up, mut slept) = (Duration::ZERO, Duration::ZERO);
+        let mut next_sleep = awake;
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        while let Some(rest) = w.rest(
+            (wall + ms(up + slept)).saturating_add_signed(off_ms),
+            start + up,
+        ) {
+            up += rest;
+            while up >= next_sleep {
+                next_sleep += awake;
+                slept += asleep;
+            }
+        }
+        (
+            up.as_secs_f64() / 3600.0,
+            (up + slept).as_secs_f64() / 3600.0,
+        )
+    }
+
+    #[test]
+    fn a_wait_of_hours_counts_the_hours_asleep() {
+        const HOUR: Duration = Duration::from_secs(3600);
+        // Never asleep: six hours, and no longer look than the bound keeps it from ending on time.
+        assert_eq!(six_hours(HOUR * 1000, Duration::ZERO, 0), (6.0, 6.0));
+        // An hour awake a day: over within minutes of the next morning's wake, not after six days.
+        let (up, all) = six_hours(HOUR, HOUR * 23, 0);
+        assert!(up <= 1.2 && all <= 24.2, "{up} h awake, {all} h in all");
+        // The wall clock set back by a day, or far ahead when the wait began: the monotonic clock ends it on time.
+        let day = 24 * 3_600_000_i64;
+        assert_eq!(six_hours(HOUR * 1000, Duration::ZERO, -day), (6.0, 6.0));
+        assert_eq!(
+            six_hours(HOUR * 1000, Duration::ZERO, -300 * day),
+            (6.0, 6.0)
+        );
+        // Set forward past the end: one look early.
+        assert_eq!(six_hours(HOUR * 1000, Duration::ZERO, day), (0.0, 0.0));
+    }
 
     /// Looks given as (monotonic hours since the first, how far the wall clock is off in ms).
     fn looks(of: &[(f64, i64)]) -> Vec<bool> {
