@@ -482,6 +482,49 @@ fn an_open_wait_goes_on_over_a_restart_of_the_node() {
     assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
 }
 
+/// Sets how many files process `pid` may have open from now on (the soft limit only); what it has open stays. `false` without `prlimit(1)`.
+#[cfg(target_os = "linux")]
+fn files_allowed(pid: u32, most: u64) -> bool {
+    Command::new("prlimit")
+        .args(["--pid", &pid.to_string(), &format!("--nofile={most}:")])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A bridge that has no open file left cannot send on a live connection. A wait is not kept for the next one then: nothing would ask
+/// it again while this one lives, and the agent would wait without end.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wait_the_bridge_cannot_send_on_a_live_connection_is_answered_at_once() {
+    let path = socket("nofile");
+    let node = FakeNode::start(&path, Mode::Quiet);
+    let mut client = Client::start(&path);
+    client.initialize();
+    let pid = client.child.id();
+    if !files_allowed(pid, 3) {
+        eprintln!("skipped: no prlimit(1) to lower the bridge's open-files limit");
+        return;
+    }
+    let wait = json!({"name": "inbox_wait", "arguments": {"since": "m-41", "timeout_s": 300}});
+    let id = client.request("tools/call", wait.clone());
+    let a = client
+        .answer(Duration::from_secs(5))
+        .expect("the wait gets an answer");
+    assert_eq!(a["id"], id, "{a}");
+    assert!(unavailable(&a), "{a}");
+    assert!(node.seen.waits.lock().unwrap().is_empty());
+
+    // With files again the same connection serves on, and a new wait reaches the node.
+    assert!(files_allowed(pid, 256));
+    let a = client.call("echo", Duration::from_secs(5));
+    assert_eq!(a["result"]["connection"], 1, "{a}");
+    client.request("tools/call", wait);
+    wait_for("the node holds the wait", || {
+        node.seen.waits.lock().unwrap().len() == 1
+    });
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
 /// What answers at the path and does not take the session gets no wait, and the wait gets the error at once.
 #[test]
 fn a_peer_that_refuses_the_handshake_ends_the_open_waits() {

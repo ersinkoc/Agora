@@ -92,7 +92,8 @@ one that comes while there is no connection, and sends it again once the node to
 arguments, with `timeout_s` set to the time left (which the node raises to 5 s as always). The call only reads, and message numbers never
 go back over a restart, so nothing is lost and nothing comes twice. It ends once: with the node's answer; with nothing when the client
 cancels it; with `[]` when its own time runs out while there is no connection; with `mesh.unavailable` after 60 s without one, or at
-once when what answers at the path refuses the handshake. The bridge keeps at most 8 waits, each of at most 1000 bytes. A wait without
+once when what answers at the path refuses the handshake, or when there is a connection but the bridge has no open file left to send on
+it. The bridge keeps at most 8 waits, each of at most 1000 bytes. A wait without
 `since`, one inside a batch and every other tool get `mesh.unavailable` at once, as below: a call that changes something is never sent
 twice, since its first sending may have been carried out. A line sent into the agent's terminal before the bridge is connected again
 does not end the wait (a wait begun after the input waits as before). An agent keeps the bridge it was started with, so one started

@@ -8,7 +8,8 @@
 //!   when the cancellation goes out, and gets no answer;
 //! - but keeps an open `inbox_wait` that names the message it waits after (`since`), and one that arrives while disconnected, and
 //!   sends it again on the new connection with the time it has left, so an agent that waits for mail sees one wait and no error. An
-//!   empty list, as at any timeout, when its time runs out first; `mesh.unavailable` after [`HELD_FOR`] without a connection;
+//!   empty list, as at any timeout, when its time runs out first; `mesh.unavailable` after [`HELD_FOR`] without a connection, and at
+//!   once when the connection lives but the bridge has no open file left to write to it;
 //! - answers other requests that arrive while disconnected with `mesh.unavailable`, at once (a batch's as a batch only where the conversation has
 //!   batches, #981), and a line that is not JSON or not a valid request with the JSON-RPC error the node would send (#984);
 //! - reconnects to the SAME socket path with bounded exponential backoff, without closing its stdout or exiting, so the client's
@@ -636,7 +637,10 @@ fn to_node(shared: &Shared, line: &[u8]) {
             tracked = true;
         }
         let mut kept = false;
-        if let (Some(ms), Some(m @ Message::Request { id, .. })) = (wait_ms, &msg) {
+        // A live connection the bridge cannot write to (no open file left for the copy) asks a kept wait again only when it ends, which
+        // may be never: such a wait is answered below like any other call.
+        let sendable = writer.is_some() || link.stream.is_none();
+        if let (Some(ms), Some(m @ Message::Request { id, .. }), true) = (wait_ms, &msg, sendable) {
             let id = id.to_string();
             if link.waits.len() < MAX_HELD || link.waits.contains_key(&id) {
                 let now = Instant::now();
