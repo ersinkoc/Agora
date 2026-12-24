@@ -1,0 +1,1 @@
+- On touch screens, Try again is easier to tap when an ended chat cannot be read.

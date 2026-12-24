@@ -168,6 +168,7 @@
     {"id": "phone.interrupted-resume", "steps": [{"hash": "#/"}], "expect": "[data-phone-interrupted] [data-phone-resume]", "wait": 60000}
   ],
   "desktopRestart": [
+    {"id": "agent.ended-chat.empty", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-chat-empty-line]", "wait": 60000},
     {"id": "agent.full-page-resume", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-ended-actions] button:has-text('Resume'), [data-ended-actions] button:has-text('Start again')", "wait": 60000}
   ],
   "phone": [

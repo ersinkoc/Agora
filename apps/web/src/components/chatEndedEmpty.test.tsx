@@ -134,6 +134,7 @@ describe("an ended agent's conversation, read from its machine when its first an
     await r.refuse();
     const again = host.querySelector<HTMLButtonElement>('[data-ended-retry]');
     expect(again?.textContent).toBe('Try again');
+    expect(again?.classList.contains('pointer-coarse:min-h-11')).toBe(true);
     act(() => again!.click());
     await flush();
     expect(r.asks).toEqual([0, 0]);

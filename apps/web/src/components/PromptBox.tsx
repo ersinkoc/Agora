@@ -878,7 +878,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
                 {agent.closed && machineAway ? t('terminal-past-away', { name: isolated(agent.machine) })
                 // An ended agent's conversation is being read, or could not be: never "Nothing said yet." before that is known (F519065).
                 : reading ? t('chat-older-loading')
-                : agent.closed && source && (recovered === 'failed' || unread) ? <>{t('chat-ended-unread')} <button type="button" className="link" onClick={readAgain} data-ended-retry="">{t('changes-retry')}</button></>
+                : agent.closed && source && (recovered === 'failed' || unread) ? <>{t('chat-ended-unread')} <button type="button" className="link pointer-coarse:min-h-11" onClick={readAgain} data-ended-retry="">{t('changes-retry')}</button></>
                 : t(source ? (send && !agent.closed ? 'chat-empty' : 'chat-empty-watching') : (send && !agent.closed ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
