@@ -76,6 +76,10 @@ kullanır. Kök commit veya mevcut uzak adres değişirse o klasörde yeni bir a
 
 Yerel hizmet yeniden başladıktan sonra, üst ajanı çalışmadığı için geri dönemeyen bir yardımcı ajan aynı üst ajanı bekler. Üst ajan yeniden başlamadan sonraki bir saat içinde başlatılır veya sürdürülürse yerel hizmet yardımcıyı geçerli sürdürme ilkesiyle bir kez daha dener.
 
+Makine yeniden başladığında bir ajan geri dönmediyse penceredeki satırına bakın. Makine nedenini bildiriyorsa orada
+başlatma girişiminin başarısız olduğunu, sürdürülecek bir konuşma kalmadığını ya da kararın size bırakıldığını
+görebilirsiniz. **Devam Et** konuşmayı sürdürür. **Yeniden başlat** aynı klasörde yeni bir konuşma açar.
+
 Makinedeki tüm terminaller kullanılıyorsa yeni ajan başlatma komutu bunu bildirir. Bir terminali boşaltın veya başka bir programın bitmesini bekleyin; macOS genelinde en fazla 511 terminal açılabilir.
 
 Yerel hizmet çalıştığı hâlde yanıt vermiyorsa komutlar en fazla 15 saniye bekleyip bunu bildirir. `agora down` hizmeti durduramazsa elle sonlandırılacak süreci adlandırır.

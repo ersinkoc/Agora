@@ -101,6 +101,16 @@ Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda
 
 Bitmiş bir sohbet ajanının kayıtlı konuşmasını, makinesindeki hizmet yeniden başladıktan sonra da okuyabilirsiniz.
 
+Sona eren bir terminal ajanının son ekranı ve son satırları hâlâ saklanıyorsa bunları **Son çıktı** ile okuyabilirsiniz.
+Bu ekrana yazamazsınız. Makine en son biten 16 ajanın çıktısını en fazla 24 saat bellekte tutar. Toplam 8 MiB sınırına
+ulaşılırsa eski çıktılar daha erken silinebilir. Ajanı yeniden başlattığınızda, kaldırdığınızda veya o makinede Agora’yı
+yeniden başlattığınızda çıktı silinir.
+
+Başka bir cihazı kaldırmak için **Ayarlar → Cihazlar ve güven** bölümünü açın. Onaylamadan önce kaç oturumun kapanacağına
+ve bu oturumları başka hangi cihazların kullandığına bakın. Bu pencerenin oturumu açık kalır. Makineleriniz kaldırılan
+cihazdan gelen yanıtları artık kabul etmez. Kaldırdıktan sonra kapatılan oturum sayısına bakın. Sayı sıfırsa veya
+görünmüyorsa **Oturum ve kilit** bölümünden eski oturumları kontrol edip kapatın.
+
 Sıraya aldığınız bir mesaj gönderilemezse konuşmada **Gönderilmedi** olarak kalır. **Yeniden gönder** ile metnini mesaj kutusuna geri alın.
 
 Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.

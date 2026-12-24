@@ -100,6 +100,15 @@ The web window keeps these in the browser. Each can be exported to a file and im
 
 The saved conversation of a chat agent that ended can still be read after its machine restarts the service.
 
+For a terminal agent that has ended, **Last output** shows its last screen and recent lines when available. They are
+read-only. The machine keeps them in memory for up to 24 hours for the last 16 agents to finish, up to 8 MiB in total.
+Older output can disappear sooner. Starting the agent again, removing it or restarting Agora on that machine clears it.
+
+To remove another device, open **Settings → Devices and trust**. Before you confirm, check how many sign-ins will end
+and which other devices share them. This window stays signed in. Your machines stop accepting answers from the removed
+device. Check the count shown after removal. If it is zero or missing, open **Sign-in and lock** to check for older
+sign-ins and end them there.
+
 A message that could not be sent after you queued it stays in the conversation as **Not sent**. Choose **Send again** to return its words to the message box.
 
 The same browser tab keeps unsent chat words and images through a page reload, including one for an update. These drafts are not exported with the files above. Waiting images share a 1.5 MiB allowance across drafts; when an image cannot be kept, the update notice warns before reloading or names the affected chat. Signing in as another person or to another hub clears saved drafts. Terminal settings and cleared agents also update at once in another window of the same browser.

@@ -79,6 +79,10 @@ uses the repository's project. If the root commit or an existing remote changes,
 
 After the local service restarts, a helper agent that could not come back because its parent was not running waits for that same parent. If the parent starts or resumes within an hour of the restart, the service tries the helper once more under the current resume policy.
 
+If an agent did not come back after a restart, look at its row in the window. When the machine gives a reason, you can
+see whether it tried and failed, had no conversation to continue or left the choice to you. **Resume** continues the
+conversation. **Start again** opens a new one in the same folder.
+
 If a machine has used all its terminals, starting another agent says so. Free a terminal or wait for another program to end; macOS allows 511 terminals in all.
 
 When the local service is running but does not answer, commands wait up to 15 seconds and say so. If `agora down` cannot stop it, the command names the process to end by hand.
