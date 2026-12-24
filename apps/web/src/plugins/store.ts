@@ -108,7 +108,19 @@ export function createPluginStore(env: PluginStoreEnv) {
       grant: g, state: grantState(manifest, g), granted: granted(manifest, g),
     });
   };
-  const persist = (plugins: readonly LoadedPlugin[]) => write(env.kv, DEV_KEY, plugins.length ? plugins.map((p) => ({ text: p.text })) : undefined);
+  // The development plugins this browser keeps: what is stored now, so another window's plugins stay (F519015's shape), and only
+  // those whose manifest still reads (one that does not is skipped at start, so it holds no place); undefined when nothing is stored.
+  const storedDevs = (): unknown[] | undefined => {
+    const list = read(env.kv, DEV_KEY);
+    return Array.isArray(list) ? list.filter((k) => manifestOf((k as { text?: unknown })?.text) !== undefined) : undefined;
+  };
+  const storedOthers = (id: string) => storedDevs()?.filter((k) => manifestOf((k as { text?: unknown })?.text)?.id !== id);
+  // Keeps one development plugin onto what is stored now, in its place when it is there; this window's own list when nothing is stored.
+  const keepDev = (id: string, text: string, own: readonly LoadedPlugin[]) => {
+    const kept = storedDevs() ?? own.map((p) => ({ text: p.text }));
+    const at = kept.findIndex((k) => manifestOf((k as { text?: unknown })?.text)?.id === id);
+    return write(env.kv, DEV_KEY, at < 0 ? [...kept, { text }] : kept.map((k, i) => (i === at ? { text } : k)));
+  };
   const devOf = (id: string) => devs.find((x) => x.plugin.manifest.id === id);
   const hubOf = (id: string) => (devOf(id) ? undefined : hubs.find((x) => x.plugin.manifest.id === id));
   const encode = (s: string) => new TextEncoder().encode(s);
@@ -153,12 +165,12 @@ export function createPluginStore(env: PluginStoreEnv) {
     install(plugin: CheckedPlugin, text: string, allow: readonly Capability[]): 'kept' | 'visit' | 'full' {
       const id = plugin.manifest.id;
       const others = devs.filter((p) => p.plugin.manifest.id !== id);
-      if (others.length >= MAX_DEV_PLUGINS) return 'full';
+      if (others.length >= MAX_DEV_PLUGINS || (storedOthers(id)?.length ?? 0) >= MAX_DEV_PLUGINS) return 'full';
       activeTouched?.add(id);
       const g = grant(plugin.manifest, allow);
       const kept = write(env.kv, GRANTS_KEY, { ...grants(), [id]: g });
       const plugins = [...others, entry(plugin, text, g)];
-      const stored = persist(plugins);
+      const stored = keepDev(id, text, plugins);
       set(plugins);
       return kept && stored ? 'kept' : 'visit';
     },
@@ -266,7 +278,7 @@ export function createPluginStore(env: PluginStoreEnv) {
       const p = devOf(plugin.manifest.id);
       if (safe || !p) return false;
       const plugins = devs.map((x) => (x === p ? entry(plugin, text, p.grant) : x));
-      persist(plugins);
+      keepDev(plugin.manifest.id, text, plugins);
       set(plugins);
       return true;
     },

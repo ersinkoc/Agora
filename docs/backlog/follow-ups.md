@@ -47,6 +47,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Shared items and jobs still compare a process's name** (t-14062). `shared_items.rs` takes a kept server whose program changed its
   name in place for ended (`process_still_running`), so a second instance may start beside it; `jobs/left.rs` and `jobs/run.rs` read the
   name moments before they compare it, a narrow race. Waits for [ADR-0060 Amendment E](../adr/0060-agent-session-ledger-and-resume.md).
+- **A synced list written whole by a window shows another window's change only after the next sync** (F519015's shape, read on
+  663a6c014). `net/agentNames.ts`, `net/accountWords.ts`, `net/projectList.ts` and `net/frameColourAt.ts` keep the copy a window loaded
+  and write it whole: a name, account word, project or frame colour changed in another window of the same browser leaves this browser's
+  storage until the hub sync merges it back by its time. Nothing is lost, it is late, and the other window shows it only then. Reading
+  what is stored before writing, as `net/dismissed.ts` does now, would make it at once.
 - **A future cold hub replay may outgrow startup waits** (t-13904). The [synthetic year review](../reviews/2026-12-23-a-year-of-data.md#the-first-restart-after-an-update) measured 8,000,012 events in a release build: 5.59–5.65 s with cached pages and 6.764 s after verified cache eviction, below the 20 s front-door and 60 s supervisor waits. Again on 2026-12-23 with the published 0.3.98 on blackview (t-14062, 8,000,000 events, 759 MB): 5.2–5.4 s, of which 4.9 s are one thread's user time; dropping the file from the cache added 0.2 s, builds at nice 19 next to nothing. It is slow when no processor is free: 17.1 s sharing one core with two busy programs of normal priority, and 16.8 s in one [update rehearsal](../fordevs/update-rehearsal.md) whose hub ran at nice 10. Look again when a release cold start exceeds 15 s. A local progress marker cannot prove that a standby will not take over.
   - Profiled on 2026-12-24 (t-14091, [figures](../design/performance.md#where-a-whole-replay-spends-its-time-t-14091-2026-12-24)): the
     copies the read made are gone, 19% less processor time. Tried or read and left out, so not again without something new: read,

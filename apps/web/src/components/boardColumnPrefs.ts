@@ -79,7 +79,10 @@ export function useLanePrefs(board: string): [BoardPrefs, (lane: string, pref: L
   useEffect(() => { setPrefs(loadLanePrefs(board)); }, [board]);
   const set = useCallback((lane: string, pref: LanePref | undefined) => {
     setPrefs((current) => {
-      const next: Record<string, LanePref> = { ...current };
+      // From what is stored now, so another window's choice on another lane of this board is kept (F519015's shape); this window's
+      // own copy only when nothing is stored for the board (a refused storage, or a board not changed before).
+      const stored = loadAll().boards;
+      const next: Record<string, LanePref> = { ...(board in stored ? stored[board] : current) };
       if (pref && (pref.fold !== undefined || pref.width !== undefined)) next[lane] = pref; else delete next[lane];
       saveLanePrefs(board, next);
       return next;

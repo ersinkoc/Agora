@@ -22,11 +22,18 @@ type Host = {
 };
 
 function readIds(key: string): string[] {
+  return storedIds(key) ?? [];
+}
+
+// What another window of this browser may have changed meanwhile: a mute or a move starts from what is stored now, never from the copy
+// this window loaded (F519015's shape). Undefined when the storage cannot be read: then this window's own copy, as also while this
+// window's own writes are not being kept (a full or refused storage), so its earlier choices hold for the visit.
+function storedIds(key: string): string[] | undefined {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(stored) ? stored.filter((v): v is string => typeof v === 'string') : [];
   } catch {
-    return [];
+    return undefined;
   }
 }
 
@@ -41,6 +48,9 @@ export function createPresentation(now = Date.now, muted = new Set(readIds(MUTE_
   const noticeRates = new Map<string, Rate>();
   let host: Host | undefined;
   let snapshot: Snapshot = { status: new Map(), muted, order };
+  // Whether this window's last write of each was kept: while not, the next choice starts from this window's own copy.
+  let mutesKept = true;
+  let orderKept = true;
   let waiting: PluginNotice[] = [];
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const set = (next: Snapshot) => { snapshot = next; for (const listener of listeners) listener(); };
@@ -151,19 +161,19 @@ export function createPresentation(now = Date.now, muted = new Set(readIds(MUTE_
     sync,
     dismiss: next,
     move(ids: readonly string[], id: string, offset: -1 | 1) {
-      const current = presentationOrder(ids, snapshot.order, (item) => item);
+      const current = presentationOrder(ids, (orderKept ? storedIds(ORDER_KEY) : undefined) ?? snapshot.order, (item) => item);
       const from = current.indexOf(id);
       const to = from + offset;
       if (from < 0 || to < 0 || to >= current.length) return;
       [current[from], current[to]] = [current[to]!, current[from]!];
-      try { localStorage.setItem(ORDER_KEY, JSON.stringify(current)); } catch { /* the choice works for this window */ }
+      try { localStorage.setItem(ORDER_KEY, JSON.stringify(current)); orderKept = true; } catch { orderKept = false; /* the choice works for this window */ }
       set({ ...snapshot, order: current });
     },
     mute(id: string, on: boolean) {
-      const nextMuted = new Set(snapshot.muted);
+      const nextMuted = new Set((mutesKept ? storedIds(MUTE_KEY) : undefined) ?? snapshot.muted);
       if (on) nextMuted.add(id);
       else nextMuted.delete(id);
-      try { localStorage.setItem(MUTE_KEY, JSON.stringify([...nextMuted])); } catch { /* the choice works for this window */ }
+      try { localStorage.setItem(MUTE_KEY, JSON.stringify([...nextMuted])); mutesKept = true; } catch { mutesKept = false; /* the choice works for this window */ }
       set({ ...snapshot, muted: nextMuted });
       if (on) {
         waiting = waiting.filter((notice) => notice.id !== id);

@@ -141,6 +141,7 @@ const STORES: Record<string, string> = {
   'net/installing.ts:items': 'forgotten',
   'net/lastReply.ts:asking': 'forgotten',
   'net/layout.ts:current': 'this browser’s preference',
+  'net/layout.ts:base': 'what this window last read from or wrote to this browser’s preference (F519015)',
   'net/machineHealth.ts:CRITICAL': 'constant',
   'net/needsPanel.ts:some': 'this tab’s UI state',
   'net/needsPanel.ts:all': 'this tab’s UI state',
