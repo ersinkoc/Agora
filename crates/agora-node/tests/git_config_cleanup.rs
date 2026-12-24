@@ -8,6 +8,8 @@
 mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "private_home/mod.rs"]
+mod private_home;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -39,6 +41,8 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 fn home() -> &'static PathBuf {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
     HOME.get_or_init(|| {
+        // First, so rustup keeps the real toolchains and old home folders are removed.
+        private_home::init();
         // Under the target folder, never under `/tmp`: the sandbox opens `/tmp`, and a folder an agent may write gets no file.
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("gccleanup-home-{}", std::process::id()));

@@ -5,6 +5,18 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
+
+/// The names of the home folders tests make under the target folder, each followed by the process id.
+const HOME_PREFIXES: [&str; 4] = [
+    "test-home-",
+    "gitcfg-home-",
+    "gccleanup-home-",
+    "adskills-home-",
+];
+
+/// A home folder this old belongs to a run that is over: no test process lives nearly as long.
+const LEFT_OVER_AFTER: Duration = Duration::from_secs(3 * 60 * 60);
 
 static REAL_HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -16,6 +28,8 @@ pub fn init() -> &'static PathBuf {
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute()),
         );
+        keep_rustup_home();
+        remove_left_over_homes(Path::new(env!("CARGO_TARGET_TMPDIR")));
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("test-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
@@ -30,4 +44,41 @@ pub fn init() -> &'static PathBuf {
 /// outside every folder a confined agent may read or write, for what must lie there (`short_socket`).
 pub fn real_home() -> Option<&'static Path> {
     REAL_HOME.get().and_then(|h| h.as_deref())
+}
+
+/// Keeps rustup on the developer's toolchains. `cargo test` sets `RUSTUP_HOME`, but a test program started directly has none, and
+/// rustup would then install a whole toolchain (over 1 GB) into every test's home folder.
+fn keep_rustup_home() {
+    if std::env::var_os("RUSTUP_HOME").is_some() {
+        return;
+    }
+    if let Some(dir) = real_home()
+        .map(|h| h.join(".rustup"))
+        .filter(|d| d.is_dir())
+    {
+        std::env::set_var("RUSTUP_HOME", dir);
+    }
+}
+
+/// Removes the home folders earlier runs left: a test process cannot remove its own at its end, as its tests share it.
+fn remove_left_over_homes(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_home = name.to_str().is_some_and(|n| {
+            HOME_PREFIXES.iter().any(|p| {
+                n.strip_prefix(p)
+                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            })
+        });
+        let is_old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > LEFT_OVER_AFTER));
+        if is_home && is_old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
