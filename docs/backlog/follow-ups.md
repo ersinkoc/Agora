@@ -153,6 +153,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
+- **The hub keeps freed memory in many allocator pools** (t-14134, Linux, 0.3.98 and main alike; benchmark first). After an hour of fast
+  everyday use the hub had gone from 24 to about 60 MB and still crept up; with `MALLOC_ARENA_MAX=1` the same use stays at 18.8 MB, so
+  nothing it holds grows ([figures](../reviews/2026-12-24-does-anything-grow.md)). Returning unused pages, as the node does, helped only in
+  part. Next: the hub with the default pools, with 2 and with 1, under many windows and much terminal output at once, p95 and p99 of the
+  delay beside the memory. Only if a cap costs nothing measurable, set it.
+- **The mesh settings of ended agents are never removed** (t-14134). An agent started in the project's own folder leaves
+  `worktrees/.sessions/<name>/.agora-mcp.json` (about 200 bytes) in the node's home for good; a node that starts many agents gathers one
+  small folder for each. A way: remove it when the agent is forgotten or its record ages out, not at its end (Resume writes its own).
 - **Wake the supervisor on events where possible** (t-13360). At 40 idle agents the loop used 21–24%
   of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
   exits and preserve the deadlines for retries, approvals and restarts. Compare the
