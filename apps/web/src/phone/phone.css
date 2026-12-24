@@ -121,6 +121,8 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 /* t-4361: Agents is the window's agent list. The phone shows its rows and group heads without their hover actions (rename, close, +, ⋯):
    an agent's own screen has them, and they took a third of every row on a touch screen. Board is a project's tasks with its pick. */
 .phone-agents { display: flex; flex-direction: column; min-height: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
+/* The embedded list is the whole page. There is no pane below it to separate. */
+.phone-agents [data-region='sidebar'] { border-bottom-width: 0; }
 /* t-11470 (the maintainer, 2026-12-20): the rows keep only More, as a finger-size button; it opens the card's actions as a bottom sheet. */
 .phone-agents [data-group-actions] { display: none; }
 .phone-agents [data-agent-actions] { position: static; opacity: 1; background: transparent; margin: 0; }

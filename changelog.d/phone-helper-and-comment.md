@@ -1,0 +1,1 @@
+- GitHub comments, private instructions and preview notes are easier to see as text boxes. On phones, Helper names wrap with their separators and the stray line under Agents is gone.

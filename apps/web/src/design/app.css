@@ -132,7 +132,7 @@
   /* A section title: sentence case at the strong step (visual-language.md type roles), never a small uppercase label. */
   h2 { @apply font-semibold text-ink; font-size: var(--text-strong); line-height: var(--tw-leading, var(--text-xs--line-height)); }
   button { @apply cursor-pointer; }
-  input, select { @apply rounded-s border border-input-line bg-input px-3 py-2 text-input-ink; font: inherit; }
+  input, select, .kit-textarea { @apply rounded-s border border-input-line bg-input px-3 py-2 text-input-ink; font: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 

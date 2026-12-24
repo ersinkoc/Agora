@@ -59,7 +59,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
     <h2 id={title}>{t('preview-review-title')}</h2>
     {!review && <p className="muted">{t('preview-review-stale')}</p>}
     <label htmlFor={field}>{t('preview-review-instruction')}</label>
-    <textarea id={field} ref={textarea} value={instruction} maxLength={MAX_INSTRUCTION} rows={2}
+    <textarea className="kit-textarea min-w-0" id={field} ref={textarea} value={instruction} maxLength={MAX_INSTRUCTION} rows={2}
       onChange={(event) => { setCopy(undefined); session.update({ instruction: event.target.value }); }} />
     {review && <>
       <p className="preview-review-selected">{t('preview-review-element')} <code>{review.element.tag}</code>
@@ -72,7 +72,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
         {t('preview-review-include')}
       </label>}
       <label htmlFor={`${field}-context`}>{t('preview-review-exact')}</label>
-      <textarea id={`${field}-context`} className="preview-review-context" readOnly rows={6} value={reviewedText} />
+      <textarea id={`${field}-context`} className="kit-textarea min-w-0 preview-review-context" readOnly rows={6} value={reviewedText} />
     </>}
     <PreviewFeedbackDelivery agents={agents} machines={machines} feedback={feedback} source={source} text={reviewedText}
       session={session} stillReviewed={() => !!target && isCurrent(target)} />

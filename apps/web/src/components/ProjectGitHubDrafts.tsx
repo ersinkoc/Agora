@@ -115,7 +115,7 @@ function Editor({ scope, target, busy: writing, ready, onCancel, onSave, operati
     </div>}
     {hasText && <label className="grid gap-1 text-sm">
       {t('github-action-text')}
-      <textarea className="min-h-24 resize-y p-2" rows={4} dir="auto" value={text} required={requiresText} disabled={busy}
+      <textarea className="kit-textarea min-h-24 min-w-0 resize-y" rows={4} dir="auto" value={text} required={requiresText} disabled={busy}
         onChange={event => setText(event.target.value)} />
     </label>}
     {tooLong && <p className="m-0 text-xs text-danger" role="alert">{t('github-action-text-too-long')}</p>}

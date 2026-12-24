@@ -105,7 +105,7 @@ export function PromptChoice({ source, project, kind, value, change, disabled, r
         {t('prompt-role-suggest', { role: t(`team-role-${role}`) })}
       </label>}
       {saveFailed && <span role="alert">{t('prompt-suggest-failed')}</span>}
-      {value.edit !== undefined && <textarea aria-label={t('shared-instructions')} disabled={disabled} rows={5} value={value.edit}
+      {value.edit !== undefined && <textarea className="kit-textarea min-w-0" aria-label={t('shared-instructions')} disabled={disabled} rows={5} value={value.edit}
         onChange={e => change({item: value.item, edit: e.target.value})} />}
       <span className="text-muted">{t('prompt-snapshot')}</span>
     </>}

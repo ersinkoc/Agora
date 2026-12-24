@@ -180,7 +180,6 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
   const add = (from?: ReadyPreset) => setEditing({ copyOf: from?.id, draft: from ? draftOf(from, newPresetId(state.presets), cleanName(t('ready-copy-name', { name: readyName(from) }))) : { id: newPresetId(state.presets), name: '', kinds: [], folder: 'project', model: '', effort: '', instruction: '' } });
   const current = editing?.before && state.presets.find(p => p.id === editing.before?.id);
   const labels = useLabels(known);
-  const kindNames = (p: ReadyPreset) => p.kinds.map((k) => labels.get(k) ?? k).join(' → ');
   const suggested = state.presets.find((p) => p.bundled)?.kinds ?? [];
   return (
     <SettingsCard id="helper" icon="plus" title={t('ready-settings-title')} description={t('ready-settings-desc')}
@@ -190,10 +189,10 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
           <li key={p.id} className="set-item" data-ready-preset={p.id}>
             <span className="set-item__main">
               <span className="set-item__name"><bdi>{readyName(p)}</bdi>{p.bundled && <> <Tag>{t('ready-built-in')}</Tag></>}</span>
-              <span className="set-item__meta">
-                <span dir="auto">{kindNames(p)}</span>
-                <span>{t(p.folder === 'workspace' ? 'ready-folder-workspace' : 'ready-folder-project')}</span>
-                {p.settings.length > 0 && <span dir="ltr">{p.settings.map(([k, v]) => `${k}: ${v}`).join(', ')}</span>}
+              <span className="flex min-w-0 flex-wrap gap-x-1.5 text-caption text-muted">
+                {p.kinds.map((k, i) => <span key={k} className="wrap-anywhere">{i > 0 && ' → '}<bdi>{labels.get(k) ?? k}</bdi></span>)}
+                <span>· {t(p.folder === 'workspace' ? 'ready-folder-workspace' : 'ready-folder-project')}</span>
+                {p.settings.length > 0 && <span className="wrap-anywhere" dir="ltr">· {p.settings.map(([k, v]) => `${k}: ${v}`).join(', ')}</span>}
               </span>
             </span>
             <span className="set-item__end">
