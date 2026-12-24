@@ -108,7 +108,7 @@ html:has(.phone) body { overscroll-behavior: none; }
 .page-frame--phone { display: flex; flex-direction: column; }
 /* A machine's distinguishing suffix must remain visible after opening Manage. */
 .page-frame--phone:has([data-machine-head]) .phone-title { white-space: normal; overflow-wrap: anywhere; }
-.page-frame--phone > main { flex: 1 0 auto; width: 100%; align-content: start; }
+.page-frame--phone > main, .page-frame--phone > .contents > main { flex: 1 0 auto; width: 100%; align-content: start; }
 /* Home: "Show N more" under its first three request cards, and a low disk as one quiet line under the agents. */
 .phone-more { display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--space-1); color: var(--accent); font-size: var(--text-14); text-decoration: none; }
 /* t-11613: "Show N more" unfolds Home's request cards in place; a button, as wide as the cards. */

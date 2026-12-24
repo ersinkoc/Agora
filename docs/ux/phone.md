@@ -92,6 +92,7 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    under the title bar (it no longer pushes the buttons off a 390 px screen); that row is the one banner for the link, and the bar adds only the reason next to its disabled buttons.
 3. The bottom bar (t-4269; ADR-0024 Amendment C, S7a, t-11055) holds five of the six places, the one shown marked. The sixth,
    Settings, is the gear in Home's header. Every place of the bar has no Back: the bar is its way back.
+   The same five links stay mounted when the page changes, so keyboard focus stays on the link you chose.
    - **Home** (`#/`), with the Needs you count. This is the bar's one count, its attention badge; the other places carry none, so the
      amber number is the only one there (ADR-0024 Amendment C principle 4, agent-272's read). Needs you is Home's own list. More,
      opened from any place's ⋯, marks no place of the bar and goes **Back to Home**.

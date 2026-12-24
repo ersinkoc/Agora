@@ -10,7 +10,7 @@ import { SegmentedControl } from '../components/kit/SegmentedControl';
 import { PublicNames, PublicReach } from '../components/SignedIn';
 import { shownState } from '../components/StateBadge';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
-import { Suspense, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, createContext, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
@@ -110,17 +110,17 @@ type Resolve = (approval: ApprovalModel, approved: boolean, choice?: StartChoice
 
 // The visible part of the page: with the touch keyboard open it is shorter than the window (iOS does not resize the page), and the
 // bars must stay on screen above the keyboard.
-function useVisibleHeight(): { height?: number; top?: number } {
+function useVisibleHeight(enabled = true): { height?: number; top?: number } {
   const [box, setBox] = useState<{ height?: number; top?: number }>({});
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return;
+    if (!enabled || !vv) return;
     const on = () => setBox({ height: vv.height, top: vv.offsetTop });
     on();
     vv.addEventListener('resize', on);
     vv.addEventListener('scroll', on);
     return () => { vv.removeEventListener('resize', on); vv.removeEventListener('scroll', on); };
-  }, []);
+  }, [enabled]);
   return box;
 }
 
@@ -129,17 +129,38 @@ function useVisibleHeight(): { height?: number; top?: number } {
 // controls (`deep`: the app's drag script leaves buttons, links and focusable chips to their own clicks). A browser has no such script.
 const topDrag = (): { 'data-tauri-drag-region'?: 'deep' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': 'deep' } : {});
 
-// The phone window: a bar at the top, the screen, and (on the list) a bar at the bottom, inside the safe area.
+// A place change replaces the page, while the five links stay mounted in their original Tab order.
+export const InPhonePlaces = createContext(false);
+
+export function PhonePlaces({ current, needs, children }: { current?: PhoneTab | 'more'; needs: number; children: ReactNode }) {
+  // Keep the frame even without a bar. A chat room and its list share state, as do the phone and wide Machines pages.
+  const machines = current === 'machines';
+  const { height, top } = useVisibleHeight(!!current && !machines);
+  return <InPhonePlaces.Provider value={!!current}>
+    <div className={!current ? 'contents' : machines ? 'page-frame min-h-screen bg-surface-0 page-frame--phone' : 'phone'}
+      style={current && !machines && height ? { height, top } : undefined}>
+      {children}
+      {current && <div className={machines ? 'page-frame__phonenav' : 'phone__foot'}>
+        <nav className="phone__bottom" aria-label={t('phone-nav')}>
+          <PhoneBar current={current === 'more' ? undefined : current} needs={needs} />
+        </nav>
+      </div>}
+    </div>
+  </InPhonePlaces.Provider>;
+}
+
 function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
-  const { height, top: offset } = useVisibleHeight();
+  const inPlaces = useContext(InPhonePlaces);
+  const { height, top: offset } = useVisibleHeight(!inPlaces);
+  // Only an agent screen has a dock. It has no place bar and keeps its own footer.
   return (
-    <div className="phone" style={height ? { height, top: offset } : undefined}>
+    <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
       <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
       <main className="phone__main" aria-label={label}><PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
         {children}</main>
-      {(dock || bottom) && <div className="phone__foot">
+      {!inPlaces && (dock || bottom) && <div className="phone__foot">
         {dock}
         {bottom && <nav className="phone__bottom" aria-label={t('phone-nav')}>{bottom}</nav>}
       </div>}

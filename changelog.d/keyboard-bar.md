@@ -1,0 +1,1 @@
+- On a phone with a keyboard, moving between places keeps focus on the link you chose in the bottom bar. It used to go back to the top of the page.

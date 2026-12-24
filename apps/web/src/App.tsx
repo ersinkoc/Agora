@@ -167,8 +167,7 @@ import { presetsSync } from './net/presetsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
-import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
-import { PageBarContext } from './pages/PageFrame';
+import { PhoneAgent, PhonePlaces, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneScreen, type Trail } from './phone/nav';
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
@@ -1827,6 +1826,10 @@ export function App() {
   // S3: in the window `#/machines…` is the Machines place's address; the Machines page is the phone's.
   const machinesPage = isMachinesHash(hash) && !shellDrawn && !phoneOffice;
   const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !machinesPage && !phoneDetails && !phonePreview && !phoneOffice;
+  const phonePlace = !phone ? undefined : machinesPage ? 'machines'
+    : phoneDetails === 'board' ? 'projects'
+    : phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined ? 'chat'
+    : showsHome ? (screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home') : undefined;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, machinesPage);
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
@@ -2148,8 +2151,7 @@ export function App() {
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
-    {/* S7a (t-11055): on a phone, Machines is a place of the bottom bar, so its page draws the bar. */}
-    <PageBarContext.Provider value={phone && isMachinesHash(hash) ? <PhoneBar current="machines" needs={phoneNeeds} /> : undefined}>
+    <PhonePlaces current={phonePlace} needs={phoneNeeds}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
@@ -2159,7 +2161,7 @@ export function App() {
           {...(screenNow.kind === 'details' && screenNow.page !== undefined ? { page: screenNow.page } : {})} approvals={approvalsNow}
           heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
           // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
-          bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />
+          bottom={phonePlace === 'projects' || phonePlace === 'chat'} />
         : phoneOffice ? <PhoneOffice key={phoneFlatMap ? 'flat' : 'office'} flat={phoneFlatMap} onBack={() => go(phoneFlatMap ? trail.current.mapFrom ?? '#/machines' : backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : shownDemoMachines, approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
@@ -2193,6 +2195,7 @@ export function App() {
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost}
           updateAllAgents={agentUpdates && machinesProps.live && <UpdateAllAgentsButton machines={machinesProps.machines.filter((m) => m.online)} updates={agentUpdates} />}
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
+    </PhonePlaces>
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <div className="window-notices">
@@ -2255,7 +2258,6 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
-    </PageBarContext.Provider>
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>
