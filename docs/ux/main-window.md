@@ -207,6 +207,10 @@ a board writer, choose a leader or give an agent a built-in role first. **Projec
 the machine keeps the team. Shared boards can offer it from the start. Choose a badge, a name, a base role and
 instructions. Leadership remains unique. The picker on each card lists running members whose base role matches.
 Remove an existing assignment before moving that agent to another specialty. An assignment ends with the run.
+Unsent edits stay in this window when you leave Team. Return to the same project and machine to continue. If the
+specialty changed or disappeared, copy your instructions before choosing Undo. Undo shows the latest version if
+available. Cancel, Lock, sign-out or reloading the window forgets the draft.
+While Save is waiting for a reply, the instructions stay available to copy. If the save is refused, editing resumes.
 Editing or removing a specialty clears its assignments. Change the base role only after removing the assignment.
 
 The owner can reuse the brief at [agent start in a flow](flows.md). Assigning a specialty does not type into a

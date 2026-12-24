@@ -6721,6 +6721,10 @@ terminal-past-newer = Newer
 terminal-past-older = Older
 
 specialists-title = Project specialists
+specialists-saving = Saving…
+specialists-draft = Your draft is still here in this window.
+specialists-draft-changed = This specialist changed or was removed. Copy your instructions before choosing Undo.
+specialists-draft-uncertain = This may already be saved. Check the team before saving again.
 specialists-add = New specialist
 specialists-help = Choose a base role and write the instructions. Assign the role to a running agent. This grants no extra permissions and sends nothing to the terminal.
 specialists-instructions = Responsibilities, limits and expected result

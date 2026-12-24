@@ -133,6 +133,7 @@
     {"id": "agent.chat-send-again", "steps": [{"hash": "#/agent/laptop%2Fagent-5"}, {"fill": "form textarea", "text": "slow-crash"}, {"click": "form [data-send]"}, {"fill": "form textarea", "text": "send me again"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-send-again]", "wait": 30000}
   ],
   "tablet": [
+    {"id": "project.specialist.draft-undo", "steps": [{"hash": "#/projects/{project}/team"}, {"click": "[data-specialists] button:has-text('New specialist')"}, {"fill": "[data-specialists] textarea", "text": "Check the labels"}, {"hash": "#/projects/{project}/tasks"}, {"click": "main [data-project-view='team']"}], "expect": "[data-specialist-draft] button"},
     {"id": "project.task.draft-undo", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-board-add-task]"}, {"fill": "[data-board-task-dialog] textarea", "text": "Keep this unfinished task"}, {"key": "Escape"}, {"click": "[data-board-add-task]"}], "expect": "[data-task-draft] button"},
     {"id": "layout.machines-update", "steps": [{"hash": "#/machines"}], "expect": ".shell-main-head [data-update-all-agents]"},
     {"id": "layout.tablet-actions", "steps": [{"hash": "#/agents"}, {"click": "[data-agent-more]"}, {"click": "[data-agent-back] .tablet-agent-menu button"}], "expect": "[role=menu]"},

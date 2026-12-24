@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { clearReloadDrafts } from '../net/reloadDrafts';
 import { WIRE_ROLE } from '../net/team';
 import { setLanguage } from '../i18n';
 import type { CommandBody } from '../net/live';
@@ -9,6 +10,7 @@ import { RoleBrief } from './RoleBrief';
 import Specialists from './Specialists';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterEach(() => clearReloadDrafts());
 const definition = { name: 'Design', icon: 'palette', instructions: 'Check keyboard access', base: WIRE_ROLE.developer,
   role: { id: 2, revision: 2 } };
 const data = { projectId: 'p', teamVersion: 3, definitions: [definition] };
@@ -213,4 +215,79 @@ it('asks in the window before a saved brief is shortened (t-13191)', async () =>
   expect(change.mock.calls[0]![0].length).toBeLessThan(9000);
   act(() => root.unmount());
   host.remove();
+});
+
+it('keeps edited instructions across leaving and a newer revision, without sending the old role', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let current = data;
+  const send = vi.fn(async (_: { node: string; body: CommandBody }) => ({ specialistCatalogue: current }));
+  const show = (node = 'draft-node') => act(async () => root.render(
+    <Specialists project="p" node={node} version={String(current.teamVersion)} send={send} rows={[]} />,
+  ));
+  const text = () => host.querySelector('textarea');
+  await show();
+  act(() => button(host, 'Edit').click());
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text(), 'My instructions');
+    text()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await show('another-node');
+  expect(text()).toBeNull();
+  await show();
+  expect(text()?.value).toBe('My instructions');
+  current = { ...data, teamVersion: 4, definitions: [{ ...definition, role: { id: 2, revision: 3 }, instructions: 'Latest' }] };
+  await show();
+  expect(text()?.value).toBe('My instructions');
+  expect(button(host, 'Save').disabled).toBe(true);
+  act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(asked()).toBeNull();
+  expect(send.mock.calls.every(([r]) => r.body.specialistRequest?.read)).toBe(true);
+  act(() => button(host, 'Undo').click());
+  expect(text()?.value).toBe('Latest');
+  expect(button(host, 'Save').disabled).toBe(false);
+  act(() => button(host, 'Cancel').click());
+  act(() => root.unmount());
+});
+
+it.each(['new version', 'left', 'returned'])('keeps only an unanswered specialist until the late reply (%s)', async where => {
+  setLanguage('en');
+  for (const success of [false, true]) {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    let teamVersion = 3;
+    let answer!: () => void;
+    const send = vi.fn(async ({ body }: { body: CommandBody }) => {
+      if (!body.specialistRequest?.read) await new Promise<void>((resolve, reject) => {
+        answer = () => success ? resolve() : reject({ code: 'auth.forbidden' });
+      });
+      return { specialistCatalogue: { ...data, teamVersion } };
+    });
+    const show = () => act(async () => root.render(<Specialists project="p" node="late" version={String(teamVersion)} send={send} rows={[]} />));
+    await show();
+    act(() => button(host, 'New specialist').click());
+    act(() => {
+      for (const [el, value] of [[host.querySelector('input')!, 'Test'], [host.querySelector('textarea')!, 'Original words']] as const) {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    if (where !== 'new version') act(() => root.render(null));
+    teamVersion++;
+    if (where !== 'left') {
+      await show();
+      expect(host.textContent).toContain('Original words');
+      expect(host.textContent).toContain('Saving…');
+      expect(host.querySelector('form')).toBeNull();
+    }
+    await act(async () => answer());
+    if (where === 'left') await show();
+    expect(host.querySelector('textarea')?.value).toBe(success ? undefined : 'Original words');
+    expect(host.textContent).not.toContain('may already be saved');
+    expect(send.mock.calls.filter(([r]) => r.body.specialistRequest?.create)).toHaveLength(1);
+    if (!success) act(() => button(host, 'Cancel').click());
+    act(() => root.unmount());
+  }
 });

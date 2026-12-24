@@ -6302,6 +6302,10 @@ terminal-past-newer = Daha yeni
 terminal-past-older = Daha eski
 
 specialists-title = Proje uzmanlıkları
+specialists-saving = Kaydediliyor…
+specialists-draft = Taslağınız bu pencerede duruyor.
+specialists-draft-changed = Bu uzmanlık değişti veya kaldırıldı. Geri al’ı seçmeden önce talimatlarınızı kopyalayın.
+specialists-draft-uncertain = Kaydedilmiş olabilir. Yeniden kaydetmeden önce ekibi kontrol edin.
 specialists-add = Yeni uzmanlık
 specialists-help = Temel rolü seçip talimatları yazın. Rolü çalışan bir ajana atayın. Bu işlem ek izin vermez ve terminale hiçbir şey göndermez.
 specialists-instructions = Sorumluluklar, sınırlar ve beklenen sonuç
