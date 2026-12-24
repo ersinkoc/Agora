@@ -113,3 +113,30 @@ preview connections without the cap (`AGORA_SHAPE_UNSENT=0`) and 276 ms / 1.131 
 it does nothing there is not yet known (`docs/backlog/follow-ups.md`). One candidate is that macOS uses the option only to report the
 socket writable later, while a write that does not wait for that still fills the send buffer; others are `SO_SNDBUF` or the test's
 shaper on macOS. Until then the gain is measured on Linux only.
+
+## Build note: why macOS shows no effect, and what else was tried (2026-12-19)
+
+macOS uses the option only to report a socket writable, and a tokio write fills the send buffer (about 280 KiB) anyway. Measured from the
+Mac to blackview over Tailscale (5.6 ms round trip, direct on the LAN; t-10912) with a small sender and receiver: a preview stream under a
+256 KiB credit window, a keystroke every 50 ms between its chunks, echoed at once. Keystroke round trip p50 / p95, and preview MB/s:
+
+| Sender (Mac) | Reader unlimited | Reader 10 Mbit/s |
+| --- | --- | --- |
+| as built (`TCP_NOTSENT_LOWAT` 16 KiB, same as none) | 6.9 / 10.5 ms, 32 MB/s | 144 / 164 ms, 1.27 MB/s |
+| `SO_SNDBUF` 16 KiB | 5.7 / 8.2 ms, **2.8 MB/s** | 26 / 40 ms, 1.26 MB/s |
+| `SO_SNDBUF` 64 KiB | 6.3 / 8.7 ms, 9.7 MB/s | 93 / 106 ms, 1.27 MB/s |
+| `SO_NWRITE` pacing at 16 KiB | 4.9 / 7.6 ms, **2.9 MB/s** | 31 / 43 ms, 1.25 MB/s |
+| `SO_NWRITE` pacing at 64 KiB | 5.8 / 8.9 ms, 9.8 MB/s | 121 / 153 ms, 1.27 MB/s |
+
+A fixed 16 KiB fixes the slow link and costs nine tenths of the throughput of a fast link with a few ms of round trip. Pacing at 16 KiB plus
+the delivered rate times the round trip seen before the preview did better on the fast link (6.5-8.9 MB/s) but was unstable on the slow one
+(p50 22-119 ms between runs). Nothing was built. The two scripts were not kept in the repository.
+
+## Build note: Windows (2026-12-19)
+
+Windows has no `TCP_NOTSENT_LOWAT`. On WHITE (t-11029, release build of `preview_priority`'s shaped test at 10 Mbit/s and 20 ms each way, two
+runs each) the hub's socket keeps a 64 KiB send buffer and the same ideal send backlog, and a command's p95 is 199-202 ms with one preview
+connection and 254-559 ms with six. A fixed `SO_SNDBUF` of 16 or 32 KiB gives 182-187 ms (one outlier of 514 ms), and loopback throughput
+did not change measurably (146-248 MB/s). Nothing was built: `SO_SNDBUF` also bounds the bytes in flight and turns off Windows' own growth
+of the buffer (256 KiB on loopback), which caps a long fast link. The shaper needs `timeBeginPeriod(1)` there: without it the test ran at
+0.53 MB/s, not 1.25.

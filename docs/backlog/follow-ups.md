@@ -318,25 +318,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   refused as busy until an administrator starts `agora-root-step.service` or the machine restarts (doctor says so). Letting the
   account withdraw a claimed submission once the applying phase has expired would need an Amendment B change and a root-side read
   of the pending record; decide before building it.
-- **xterm still measures an uncommon character once per font in a document** (t-10970, 2026-12-19). `apps/web/src/terminal/widthCache.ts` fills each
-  terminal's width cache in one layout for 254 common characters and variants through xterm 6.0.0's private fields (`widthCache.test.ts` pins them).
-  Any other character is still measured alone the first time a terminal with that font draws it in the document, which forces the page's style (5 to 10 ms while
-  other panes redraw). Upstream, a batch measure or one cache shared by a page's terminals (xterm's own FIXME in `WidthCache.ts`) would
-  cover every character and let `widthCache.ts` go; propose it to xterm.js, and drop ours when an xterm release has it.
-  Since t-12075 the terminals of a page that share a font take the widths the first one measured (a page-wide map keyed by the
-  font, sizes, weights, spacing and pixel ratio; nothing kept or copied while the fonts load). Since t-12085 the map is one per
-  document, and a character outside the 254 is measured alone once a document (by the first terminal of its font that draws it): the
-  others of that font take its width, and a refill measures it with the 254 in one layout. That first lone measure stays; upstream's batch
-  measure would remove it.
-- **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
-  The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
-  goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;
-  `screens.tsx` Gallery, `gallery/CatalogGallery.tsx`) out of release builds, 14.3 kB embedded and window gzip; the Docker visual
-  regression builds from them, so a release-only exclusion needs a second build mode in `scripts/screenshots-*`; (b) replace
-  `Event.encode` in `net/view.ts` `holdEarly` (the early-held byte bound that mirrors the hub's) with the frame's real length, about 9 kB,
-  but it changes that bound. Lazy-loading frees nothing: `check-web-size` counts every file of dist. Also measured and not worth it:
-  dropping `create` (287 B), re-encoding `oak.webp` (13 kB, visible grain), unused CSS (about 3 kB), unused locale keys (about
-  3.5 kB a language; most keys are built from a prefix). The limit can be raised when a feature needs it.
+- **xterm still measures an uncommon character once per font in a document** (t-10970, t-12075, t-12085).
+  `apps/web/src/terminal/widthCache.ts` measures 254 common characters and variants in one layout, through xterm 6.0.0's private fields
+  (`widthCache.test.ts` pins them), and a document's terminals of one font share the widths. Any other character is measured alone the
+  first time it is drawn, which forces the page's style (5 to 10 ms while other panes redraw). Propose a batch measure or a shared cache to
+  xterm.js (its own FIXME in `WidthCache.ts`), and drop ours when a release has it.
+- **Web bundle: two more cuts, both decided against for now** (t-7222, **decision**). (a) Take the Gallery and Catalog pages (`#/gallery`,
+  `#/catalog`) out of release builds, 14.3 kB: the Docker visual regression builds from them, so it needs a second build mode. (b) Replace
+  `Event.encode` in `net/view.ts` `holdEarly` with the frame's real length, about 9 kB: it changes that bound. Not worth it, measured on
+  157c11783: `create` (287 B), `oak.webp` again (13 kB, visible grain), unused CSS (about 3 kB), unused locale keys (about 3.5 kB a language);
+  lazy loading frees nothing, since `check-web-size` counts every file. The limit can be raised when a feature needs it.
 - **Web bundle: the sign-in entry is over its budget, counted with what it imports** (2026-12-23, **waits for the maintainer**).
   `scripts/check-web-size.mjs` measures the entry as its one file: 199,774 of 207,000 gzip on dfa45df57. The bundler splits seven chunks
   out of it that the sign-in screen loads too (React's runtime, the English words, the icons and four more), 217,068 bytes in all, and
@@ -453,18 +444,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   next sighting read `connect.log` (apps/desktop/README.md): its `connected` line says which process saved the hub and why (`submit`,
   `saved`, `other`).
 
-- **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558 S6a, agent-226, 2026-12-10;
-  agent-224's answer 1). A candidate asks as `AGORA-FIND1` finds hubs: IPv4 broadcast and the IPv6 group. Nothing holds the members'
-  addresses, so a member on another network (a VPS, a machine on a VPN) never gets the request and counts as not answering. A way:
-  the hub tells each standby the other members' addresses as it sees their replication connections, kept with the copy, and the
-  candidate also sends to those (a schema message, so an ADR note and the maintainer's OK).
-  - **It may reach nobody on the LAN either (t-10660, macOS 27.2.1, 2026-12-18):** the request goes out as the limited broadcast
-    (255.255.255.255) and, per address, the network's directed broadcast ([targets](../../crates/agora/src/joincmd.rs#L107-L124)). On a Mac a
-    process without the Local Network permission, such as a node or hub run by launchd, is refused the limited broadcast (`No route to host`,
-    OS error 65) with any socket binding, `IP_BOUND_IF` included, while the directed broadcast of a LAN address gets through. A machine whose only
-    IPv4 address is a Tailscale `/32` has no directed broadcast either: its request reaches no member on the LAN, they count as not answering,
-    and the person sees a round that finds only the machine's own vote (no majority, so no takeover) although the others are up. No fix yet: a
-    way is to send to the members' known addresses (as above) when the broadcast paths give nothing.
+- **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558). It asks by IPv4 broadcast and the
+  IPv6 group; nothing holds the members' addresses, so one on another network (a VPS, a VPN) counts as not answering. On a Mac a process
+  without the Local Network permission (a node run by launchd) is refused the limited broadcast (OS error 65, t-10660) while a LAN
+  address's directed broadcast gets through; a machine whose only IPv4 address is a Tailscale `/32` has none, reaches nobody and finds
+  only its own vote. A way: the hub tells each standby the others' addresses as it sees their replication connections, kept with the copy,
+  and the candidate also sends to those (a schema message: an ADR note and the maintainer's OK).
 - **Remove `agora hub takeover --accept-unknown-lag`**, its audit row and its words, once the oldest supported hub offers
   `hub.replica.head.v1` (ADR-0086 Amendment D item 5). Until then a copy kept against an older hub needs it.
   Check: the oldest release the update path still accepts.
@@ -483,37 +468,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a token. The window is a leader that ended with its whole group, its PID then given to a new process that leads a group of its own,
   all between the check and the signal; the system does not give a PID out again while a group by that number lives, so a surviving
   member closes it. Left as is.
-- **A process a node killed mid-start may outlive it unrecorded, in one instant, on macOS and on Linux without the start step**
-  (t-6088, narrowed by t-6465 and t-10976, 2026-12-19). Every terminal spawn is written down before it is answered (`spawn_record`), and
-  the next start adopts or ends what it names. On Linux the node's own starts go through the start step, which runs nothing before the
-  node wrote the row and sent its plan, so there is no such instant; Windows' own starts end with the node (its job object), and a
-  start through the holder is ended at take-up when it cannot be adopted. Left: a node's own start on macOS, and on Linux without the
-  step (a test build), where a kill between the spawn's return and the row's write (about 0.1 ms since t-10976's write without syncs)
-  leaves one unrecorded. Closing it there means a gate in the fork's `pre_exec`: `std`'s spawn returns only once the child ran its
-  program, so the child would send its own pid on a second pipe to a gate thread, which writes the row and lets it go on. That is more
-  unsafe code than the instant calls for now (agent-249, 2026-12-19); an environment scan was refused (it reads unrelated programs'
-  secrets, and the marker is inherited).
-  Measured on macOS (t-10984, 2026-12-19): `KERN_PROCARGS2` reads the argument and environment block of every one of the user's own
-  processes (604 of 604 here), so the scan would work, but a plain byte match for the marker also hits shells whose command line holds the
-  text (it has to read the environment part only), and it reads every other program's secrets at each node start: still refused
-  (agent-249, the leader). The fork-path gate above stays the way, if the instant is ever to be closed.
-- **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, t-10623, 2026-12-18). Every
-  adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
-  or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts
-  still spawn under it (about 3 ms); moving them would carry the start's picked conversation (`next_session`, `refuse_held`), a reused
-  id and a prompt's room to the put-back, which the numbers do not call for now. A launch in a separate worktree makes that worktree
-  without the lock since t-10623 (it held the lock 27–28 ms, now 4 ms;
-  [numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
-  Re-measure if a terminal agent's launch becomes frequent (an agent starting helpers in a loop). Since t-10623 a helper in a separate
-  worktree becomes visible about 25 ms later after its asker's `MAX_HELPERS` check (made before the lock, as before), so a burst of
-  such starts from one asker may pass that limit by a little more than before (agent-42's read); count starting helpers there if it
-  shows.
-  On a slow disk (2026-12-23, gmktec, release build of e88880fa8, a scratch node with one agent, four starts from the command line,
-  `agora agent list` asked all the time, since it takes the lock): with 300 ms for every `fsync` a start took 1.3–2.0 s and the list never
-  more than 6 ms, so the lock is not held over a sync. With 300 ms for every write, create and rename too, the list waited once in each
-  start, 1.8–2.7 s (two runs, the longest 2.7 s in both). By the calls seen, not by a stack: the start's own lines in `events.log` (four a
-  start) and the endpoint's lock file. A plain write waits like that only when the kernel holds writers back. Not measured: a start
-  in a separate worktree and a helper an agent starts.
+- **A process a node killed mid-start may outlive it unrecorded, in one instant, on macOS and on Linux without the start step** (t-6088,
+  t-10976). Every terminal spawn is written down before it is answered, and the next start adopts or ends it. Linux's start step runs
+  nothing before the row is written, and Windows' own starts end with the node. Left: a node's own start on macOS (and a Linux test build
+  without the step), about 0.1 ms between the spawn's return and the row's write. Closing it needs a gate in the fork's `pre_exec`: the
+  child sends its pid on a second pipe and waits until the row is written. More unsafe code than the instant calls for now (agent-249).
+  Refused: finding such a process by a marker in its environment, which reads every other program's secrets at each start (possible on
+  macOS, t-10984).
+- **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-6088, t-10623): its AgentLaunch, and a terminal
+  helper an agent starts, about 3 ms; every other start, resume, restart and stop runs without it. Moving them would carry the picked
+  conversation, a reused id and a prompt's room to the put-back. Measure again if such launches become frequent (an agent starting helpers
+  in a loop). A helper in a separate worktree shows about 25 ms after its asker's `MAX_HELPERS` check, so a burst may pass that limit by a
+  little; count starting helpers there if it shows.
+  On a slow disk (gmktec, 2026-12-23, e88880fa8) the lock is not held over a sync: with 300 ms for every `fsync` a list never waited more
+  than 6 ms. With 300 ms for every write, create and rename too, it waited once in each start, up to 2.7 s; by the calls seen, for the
+  start's lines in `events.log` and the endpoint's lock file. Not measured: a start in a separate worktree, and a helper's.
 - **Hub delivery to many windows: what is left** (t-803, t-4538, t-5189; numbers in [performance.md](../design/performance.md)):
   - **A slow window can be far behind before it is dropped.** Up to 5.3 MB wait in the kernel's buffers (Linux): 13 to 21 s at 256 KiB/s,
     minutes when it is only a little too slow. The
@@ -544,16 +513,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `viewerDidAuthor` being true for entries the App installation wrote, on the review's `createdAt` against the node's clock, and on
   `body` holding the exact bytes sent. The fake GitHub assumes all three. Check them once with a real App installation: lose a
   comment's and a review's response, then Check on GitHub. A wrong assumption only leaves the action unknown.
-- **A lost GitHub comment can be matched to an old one whose attempt was pruned** (t-5261 round 2, 2026-12-09, held: no proof).
-  Check on GitHub takes a comment as the attempt's when it was written no earlier than the issue's `updatedAt` at preparation
-  (inclusive, as ADR-0143's note says). It skips comments that another attempt in the journal holds. A delivered attempt leaves the
-  journal after 30 days, or sooner when the journal needs room (F2580), and its comment is then held by no one. Suppose a new attempt
-  has byte-identical text, its response was lost, and it never landed. If the item has been quiet since the old comment, the new
-  attempt would be taken as delivered with the old comment's id. That contradicts the ADR's "the one way to misattribute is another
-  writer". It happens only if GitHub sets the issue's `updatedAt` equal to that comment's `createdAt`. That cannot be checked
-  without the real service (see "GitHub receipts against the real service"). There are two fixes:
-  - keep the provider ids of pruned attempts as claimed for as long as a check may read them back (a change to persisted data);
-  - make the comment rule strict (`createdAt` after `updatedAt`). This changes the ADR's text, so it needs the maintainer.
+- **A lost GitHub comment can be matched to an old one whose attempt was pruned** (t-5261, held: no proof). Check on GitHub takes a comment
+  written no earlier than the issue's `updatedAt` at preparation, and skips those another attempt in the journal holds. A delivered attempt
+  leaves the journal after 30 days, or sooner for room (F2580). A new attempt with byte-identical text that never landed would then be
+  taken as delivered by the old comment, if GitHub gives the issue that comment's time exactly, which only the real service can show (see
+  "GitHub receipts against the real service"). Either keep a pruned attempt's provider id claimed (persisted data changes), or make the
+  rule strict, which changes ADR-0143's text and needs the maintainer.
 - **Input behind other panes' output** (ADR-0022, `scripts/perf-panes.mjs` with `PERF_SPLIT`; all runs and what was tried in
   [performance.md](../design/performance.md)). With five panes of one window flooding, a key's echo in a sixth missed the 16 ms budget in
   every run: p50 24 to 39 ms, p95 45 to 83 ms, and 47 to 70 / 119 to 127 on a loaded gmktec. On the Mac the wire was not the cost, the
@@ -753,38 +718,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Before members get preview commands:** `PreviewList` and `PreviewClose { all }` on the node answer for every forward, so they must
   filter by the signing device first. Today `command_allowed` refuses every preview command to a member (review of 7f16c518).
-- **A machine's link on Windows keeps the kernel's whole send buffer, 64 KiB there** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
-  Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
-  (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
-  the ideal-send-backlog notification; measure it on WHITE before building anything.
-  Measured on WHITE (t-11029, 2026-12-19, release build of `preview_priority`'s shaped test at 10 Mbit/s and 20 ms each way, with
-  `timeBeginPeriod(1)` so that the shaper keeps its rate; two runs each): the hub's socket starts with a 64 KiB send buffer and its
-  ideal send backlog stays at 64 KiB on that link, so a command p95 is 199–202 ms with one preview connection and 254–559 ms with six.
-  A fixed `SO_SNDBUF` of 16 or 32 KiB gives 182–187 ms for both (one 16 KiB run had a 514 ms outlier), and loopback throughput did
-  not change measurably (146–248 MB/s either way). So Windows already holds about what Linux holds after the cap (122 ms), and a fixed
-  buffer would save some 15 ms. Nothing is built: unlike `TCP_NOTSENT_LOWAT`, `SO_SNDBUF` also bounds the bytes in flight and turns off
-  Windows' own send-buffer growth (its ideal backlog reached 256 KiB on loopback), which caps a long fast link at the buffer per round
-  trip. Without the 1 ms timer the test's shaper ran at 0.53 MB/s, not 1.25, on Windows: use it for any further Windows run.
-- **macOS: `TCP_NOTSENT_LOWAT` has no effect, and no replacement beat doing nothing (measured 2026-12-19 on a real path, t-10912)**
-  ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)): the option only gates when the socket reports itself writable,
-  and a tokio write fills the send buffer (about 280 KiB) anyway. Measured from the Mac to blackview over Tailscale (5.6 ms round
-  trip, direct on the LAN) with a stdlib sender and receiver: a preview stream under a 256 KiB credit window, a keystroke every 50 ms
-  between its chunks, echoed at once; the far reader unlimited or limited to 10 Mbit/s. Keystroke round trip p50 / p95, preview MB/s:
-
-  | Sender (Mac) | Reader unlimited | Reader 10 Mbit/s |
-  | --- | --- | --- |
-  | as built (`TCP_NOTSENT_LOWAT` 16 KiB, same as none) | 6.9 / 10.5 ms, 32 MB/s | 144 / 164 ms, 1.27 MB/s |
-  | `SO_SNDBUF` 16 KiB | 5.7 / 8.2 ms, **2.8 MB/s** | 26 / 40 ms, 1.26 MB/s |
-  | `SO_SNDBUF` 64 KiB | 6.3 / 8.7 ms, 9.7 MB/s | 93 / 106 ms, 1.27 MB/s |
-  | `SO_NWRITE` pacing at 16 KiB | 4.9 / 7.6 ms, **2.9 MB/s** | 31 / 43 ms, 1.25 MB/s |
-  | `SO_NWRITE` pacing at 64 KiB | 5.8 / 8.9 ms, 9.8 MB/s | 121 / 153 ms, 1.27 MB/s |
-
-  A fixed 16 KiB (either way) fixes the slow link and costs nine tenths of the throughput of a link that is fast with a few ms of
-  round trip (a window of 16 KiB per 5.6 ms is 2.9 MB/s): there is no fixed value that is right for both. A pacing limit of 16 KiB
-  plus the delivered rate times the round trip seen before the preview started tracked the fast link better (6.5-8.9 MB/s) but was
-  unstable on the slow one (p50 22-119 ms between runs). Nothing here is a clear winner over the built state, so nothing was built:
-  a keystroke on a Mac sender waits behind a preview only while the far link is slow. The scripts are two small stdlib files kept in
-  the author's scratch folder; rerun them before reopening this.
+- **A machine's link on Windows and macOS keeps more unsent in the kernel than on Linux**
+  ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md), its build notes of 2026-12-19 have the numbers). Behind a preview on
+  a slow link a keystroke waits about 200 ms on Windows, whose send buffer is 64 KiB, and about 150 ms from a Mac, against 122 ms on Linux.
+  Nothing tried beat the built state: a fixed small buffer also caps a fast link. Reopen only with a limit that follows the link's rate and
+  is steady on a slow one.
 - **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
   and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
