@@ -149,7 +149,9 @@ export function heldFiles(boards: readonly BoardModel[], agent: { id: string; pr
 // Match agora-core's NFC normalization and per-character lease folding (docs/specs/mesh-tools.md), as the view's lease key does.
 const leasePathKey = (p: string): string => {
   const normalized = p.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '').normalize('NFC');
-  return Array.from(normalized, (c) => Array.from(c.toUpperCase(), (upper) => upper.toLowerCase()).join('')).join('');
+  const folded = Array.from(normalized, (c) => Array.from(c.toUpperCase(), (upper) => upper.toLowerCase()).join('')).join('');
+  // `fold_path`'s last step: a lower-case sharp s (and so ẞ after its upper/lower pass) folds to `ss`.
+  return folded.replace(/ß/g, 'ss');
 };
 
 /** The lease that covers `path`: one on the path itself or on a folder above it (a lease on a folder covers everything below it). */

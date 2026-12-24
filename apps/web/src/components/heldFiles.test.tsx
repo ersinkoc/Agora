@@ -62,6 +62,14 @@ describe('files another agent holds', () => {
     expect(holderOf('Docs/Cafex/main.rs', held)).toBeUndefined();
   });
 
+  it('folds Straße, STRASSE and STRAẞE to one lease path, as agora-core fold_path does', () => {
+    const held: HeldFile[] = [{ path: 'Straße/main.rs', holder: 'other', untilMs: 1 }];
+    for (const path of ['Straße/main.rs', 'STRASSE/main.rs', 'STRAẞE/main.rs', 'straße/main.rs']) {
+      expect(holderOf(path, held)?.holder, path).toBe('other');
+    }
+    expect(holderOf('STRAẞE/OTHER.rs', held), 'a sibling file stays outside the folder lease').toBeUndefined();
+  });
+
   it('takes the leases of the agent\'s project, without the agent\'s own', () => {
     const board = (projectId: string, leases: BoardModel['leases']): BoardModel => ({ projectId, project: projectId, folders: [], tasks: [], leases });
     const boards = [

@@ -1,0 +1,1 @@
+- Files shows that another agent holds a file also when its folder is written once with "ß" and once with "ss", as Agora itself treats them.
