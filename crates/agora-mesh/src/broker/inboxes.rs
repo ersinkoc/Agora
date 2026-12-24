@@ -39,6 +39,7 @@ impl Inboxes {
 
     /// Puts `m` at the end of `agent`'s ordinary inbox, the oldest item dropped past `capacity`.
     pub(super) fn push(&mut self, agent: &AgentId, m: Message, capacity: usize) {
+        debug_assert!(INBOX_KINDS.contains(&m.kind), "{} is not listed", m.kind);
         self.let_in(agent, |all| {
             let inbox = all.ordinary.entry(agent.clone()).or_default();
             inbox.push_back(m);
@@ -68,6 +69,7 @@ impl Inboxes {
 
     /// The durable item `number` is written: its hold ends and `agent` may read it.
     pub(super) fn publish(&mut self, agent: &AgentId, number: u64, m: Message) {
+        debug_assert!(INBOX_KINDS.contains(&m.kind), "{} is not listed", m.kind);
         self.let_in(agent, |all| {
             all.end_hold(agent, number);
             all.durable

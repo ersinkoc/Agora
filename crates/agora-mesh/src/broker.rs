@@ -477,6 +477,30 @@ pub const REASON_HOST_RESTARTED: &str = "host_restarted";
 /// t-13437: why a run's mail only waits unread: its terminal's screen has been blank for a while, so nothing is typed into it.
 pub const REASON_SCREEN_BLANK: &str = "screen_blank";
 
+/// Every kind an inbox item can have. The broker files no other ([`inboxes`] checks it in debug builds), and the node's durable copy of an
+/// inbox reads its kinds from here: one it does not know would read back as a plain message.
+pub const INBOX_KINDS: [&str; 14] = [
+    "message",
+    "ask",
+    "reply",
+    "handoff",
+    "delivery_failed",
+    // ADR-0175 decision 6 (t-6332): the notice that a sender's items wait unread, or that its recipient is gone.
+    "delivery_waiting",
+    "delivery_outcome",
+    "presence",
+    // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
+    "quota_changed",
+    // ADR-0169 (t-6003): a flow's `message` step.
+    "flow",
+    job_notices::KIND,
+    // ADR-0155 decision 6: the agent's role or binding changed.
+    "team",
+    // ADR-0156 slice 3 (t-3205): its task was handed on at its checkpoint.
+    "task",
+    "task_accepted",
+];
+
 const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
 
 /// ADR-0175 decision 6 (t-6332): how long a direct item waits unread before its sender is told, once ([`Mesh::overdue`]).

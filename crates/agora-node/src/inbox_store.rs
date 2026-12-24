@@ -18,7 +18,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use agora_core::AgentId;
-use agora_mesh::broker::{BroadcastMark, Message, Provenance, RemoteId, TaskAcceptance};
+use agora_mesh::broker::{
+    BroadcastMark, Message, Provenance, RemoteId, TaskAcceptance, INBOX_KINDS,
+};
 use serde_json::{json, Value};
 
 /// The header of an inbox file: `AGINBOX` and the format version.
@@ -38,26 +40,13 @@ fn number(id: &str) -> Option<u64> {
     id.strip_prefix("m-")?.parse().ok()
 }
 
-/// The kinds an ordinary inbox item can have, as the broker names them (`&'static str`).
-fn kind(word: &str) -> Option<&'static str> {
-    [
-        "message",
-        "ask",
-        "reply",
-        "handoff",
-        "delivery_failed",
-        // ADR-0175 decision 6 (t-6332): the notice that a sender's items wait unread.
-        "delivery_waiting",
-        "delivery_outcome",
-        "presence",
-        // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
-        "quota_changed",
-        // ADR-0169 (t-6003): a flow's `message` step.
-        "flow",
-        "job_done",
-    ]
-    .into_iter()
-    .find(|k| *k == word)
+/// The kind an item was filed under. One this program does not know (a newer version wrote the file, and the machine went back) reads as a
+/// plain message from the same sender: an item is never lost, nor what stands behind it, for a word.
+fn kind(word: &str) -> &'static str {
+    INBOX_KINDS
+        .into_iter()
+        .find(|k| *k == word)
+        .unwrap_or("message")
 }
 
 pub(crate) fn encode(m: &Message) -> Vec<u8> {
@@ -144,7 +133,7 @@ fn decode(bytes: &[u8]) -> Option<Message> {
             Some(Value::Null) | None => None,
             Some(r) => Some(r.as_str()?.to_string()),
         },
-        kind: kind(v.get("kind")?.as_str()?)?,
+        kind: kind(v.get("kind")?.as_str()?),
         task_acceptance,
         remote,
         // ADR-0147 Amendment B: kept only when it is a post id (32 lowercase hex characters); any other value is dropped, not refused.
@@ -623,6 +612,51 @@ mod tests {
                 (w, items)
             })
             .collect()
+    }
+
+    /// A restart dropped an unread notice of a changed role and, with it, every message after it: the reader did not know its kind.
+    #[test]
+    fn every_kind_the_broker_files_is_read_back_and_hides_nothing_after_it() {
+        for word in INBOX_KINDS {
+            let mut bytes = MAGIC.to_vec();
+            let mut notice = message(1, "a notice");
+            notice.kind = word;
+            bytes.extend(encode(&notice));
+            bytes.extend(encode(&message(2, "after it")));
+            let (got, good) = read_records(&bytes);
+            let got: Vec<_> = got.iter().map(|m| (m.kind, m.body.as_str())).collect();
+            assert_eq!(got, [(word, "a notice"), ("message", "after it")]);
+            assert_eq!(good, bytes.len(), "{word}");
+        }
+    }
+
+    /// The program of an older version reads a newer one's file after going back: a kind it does not know is a plain message to it.
+    #[test]
+    fn a_kind_of_a_newer_version_reads_as_a_message() {
+        let mut bytes = MAGIC.to_vec();
+        let mut newer = message(1, "from later");
+        newer.kind = "not_known_here";
+        bytes.extend(encode(&newer));
+        bytes.extend(encode(&message(2, "after it")));
+        let (got, good) = read_records(&bytes);
+        let got: Vec<_> = got.iter().map(|m| (m.kind, m.body.as_str())).collect();
+        assert_eq!(got, [("message", "from later"), ("message", "after it")]);
+        assert_eq!(good, bytes.len());
+        // Whose word it is stays as it was filed.
+        let (first, _) = read_records(&bytes);
+        assert_eq!(first[0].provenance, newer.provenance);
+        assert_eq!(first[0].remote, newer.remote);
+        // A record without a kind, or with one that is no word, is broken as before: reading ends there.
+        for broken in [r#""kind":7"#, r#""not_kind":"message""#] {
+            let text = String::from_utf8(encode(&message(1, "x"))[4..].to_vec()).unwrap();
+            let text = text.replace(r#""kind":"message""#, broken);
+            let mut bytes = MAGIC.to_vec();
+            bytes.extend(u32::try_from(text.len()).unwrap().to_be_bytes());
+            bytes.extend(text.as_bytes());
+            bytes.extend(encode(&message(2, "after it")));
+            let (got, good) = read_records(&bytes);
+            assert!(got.is_empty() && good == MAGIC.len(), "{broken}: {good}");
+        }
     }
 
     #[test]

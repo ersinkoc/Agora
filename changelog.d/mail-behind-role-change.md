@@ -1,0 +1,1 @@
+- **Waiting messages survive a restart behind a role change.** When an agent's role in its project changed, or its task was handed on to another agent, that notice and every unread message after it were lost the next time the local service restarted, an update included. They now stay in its inbox.

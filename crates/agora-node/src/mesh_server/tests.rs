@@ -8836,6 +8836,63 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A message waiting unread behind the notice of a changed role, or of a task handed on, is in the inbox after a node restart, the
+    /// notice before it and both with their numbers. The kept file was read only up to such a notice.
+    #[test]
+    fn mail_behind_a_role_or_task_notice_survives_a_node_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-behind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join(crate::ledger::LEDGER_DIR)).unwrap();
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let start = || {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            assert!(server.reserve_ids(&data));
+            server.bind_handoff_run(&a, "p", Some([6u8; 16]));
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server
+        };
+        let held = |server: &MeshServer| -> Vec<(String, &'static str, String)> {
+            let m = server.mesh.lock().unwrap();
+            m.ordinary_after(&a, 0)
+                .into_iter()
+                .filter(|x| x.kind != "presence")
+                .map(|x| (x.id, x.kind, x.body))
+                .collect()
+        };
+        let mut before = Vec::new();
+        for kind in ["team", "task"] {
+            let server = start();
+            assert_eq!(held(&server), before, "before the {kind} notice");
+            {
+                let mut m = server.mesh.lock().unwrap();
+                let told = match kind {
+                    "team" => m.team_notice(&a, now_ms()),
+                    _ => m.task_moved_notice(&a, "t-1", now_ms()),
+                };
+                assert!(told, "the {kind} notice is filed");
+                let body = format!("behind the {kind} notice");
+                m.send_message(&b, "a1", &body, &[], None, now_ms())
+                    .unwrap();
+            }
+            before = held(&server);
+            server.flush_inboxes();
+        }
+        let server = start();
+        assert_eq!(held(&server), before);
+        let kinds: Vec<_> = before.iter().map(|x| x.1).collect();
+        assert_eq!(kinds, ["team", "message", "task", "message"]);
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_read_mark_survives_a_node_restart_and_a_new_run() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
