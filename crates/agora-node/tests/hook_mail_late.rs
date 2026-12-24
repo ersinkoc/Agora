@@ -154,7 +154,7 @@ fn a_verdict_answered_after_the_hooks_budget_is_neither_kept_nor_given() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })
@@ -268,7 +268,7 @@ fn a_standing_reports_verdict_given_past_a_second_is_kept_and_given() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })
@@ -363,7 +363,7 @@ fn a_standing_run_is_idle_and_its_reach_waiting_until_the_stand_ends() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })
@@ -496,7 +496,7 @@ fn a_screen_working_while_the_run_stands_is_no_turn_until_the_stand_ends() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })

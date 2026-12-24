@@ -49,7 +49,7 @@ fn a_stopping_adapter_is_not_resumed_and_stays_running_in_the_ledger_until_its_p
         socket: home.join("node.sock"),
         data_dir: home.join("data"),
         worktree_root: home.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: Vec::new(),
         limits: NodeLimits::default(),
     })
@@ -224,7 +224,7 @@ fn a_stop_during_a_resume_waits_for_it_and_the_ledger_ends_the_agent_after_its_p
         socket: home.join("node.sock"),
         data_dir: home.join("data"),
         worktree_root: home.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: Vec::new(),
         limits: NodeLimits::default(),
     };
@@ -359,7 +359,7 @@ fn a_crashed_adapter_is_restarted_by_the_nodes_loop_without_holding_the_lock() {
         socket: home.join("node.sock"),
         data_dir: home.join("data"),
         worktree_root: home.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: Vec::new(),
         limits: NodeLimits::default(),
     })
@@ -474,7 +474,7 @@ fn an_adapter_launched_in_a_folder_holds_no_lock_through_its_handshake() {
         socket: home.join("node.sock"),
         data_dir: home.join("data"),
         worktree_root: home.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: Vec::new(),
         limits: NodeLimits::default(),
     })

@@ -2327,6 +2327,15 @@ mod tests {
         d
     }
 
+    fn run_fixture(inputs: &Inputs) -> Vec<Check> {
+        let root = inputs
+            .manifests_dir
+            .parent()
+            .expect("test manifests parent");
+        crate::supervisor::fake_agent_bin::hide_installed_host(root, &inputs.manifests_dir);
+        run(inputs)
+    }
+
     fn find<'a>(c: &'a [Check], id: &str) -> Vec<&'a Check> {
         c.iter().filter(|c| c.id == id).collect()
     }
@@ -2369,7 +2378,7 @@ mod tests {
     #[test]
     fn healthy_machine_with_no_node_running() {
         let d = tmp("healthy");
-        let checks = run(&Inputs {
+        let checks = run_fixture(&Inputs {
             data_dir: d.join("data"),
             socket: d.join("nope.sock"),
             manifests_dir: d.join("manifests"),
@@ -2387,7 +2396,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(d.join("data/runner").join(n)).unwrap();
         }
-        let again = run(&Inputs {
+        let again = run_fixture(&Inputs {
             data_dir: d.join("data"),
             socket: d.join("nope.sock"),
             manifests_dir: d.join("manifests"),
@@ -2543,7 +2552,7 @@ mod tests {
             "policy-restart"
         );
         // `run` says it too.
-        let checks = run(&Inputs {
+        let checks = run_fixture(&Inputs {
             data_dir: d.clone(),
             socket: d.join("nope.sock"),
             manifests_dir: d.join("manifests"),
@@ -2578,13 +2587,13 @@ mod tests {
             "sandbox = worktree\n",
         )
         .unwrap();
-        assert!(offline(&run(&inputs)).is_empty());
+        assert!(offline(&run_fixture(&inputs)).is_empty());
         std::fs::write(
             data.join(crate::daemon::POLICY_FILE),
             "sandbox = worktree-offline\n",
         )
         .unwrap();
-        let got = offline(&run(&inputs));
+        let got = offline(&run_fixture(&inputs));
         use agora_platform::OfflineConfinement as O;
         let want = match (
             agora_platform::sandbox_supported(),
@@ -2619,13 +2628,13 @@ mod tests {
         };
         // Not confined: nothing is said about what confinement does.
         std::fs::write(data.join(crate::daemon::POLICY_FILE), "sandbox = off\n").unwrap();
-        assert!(ids(&run(&inputs)).is_empty());
+        assert!(ids(&run_fixture(&inputs)).is_empty());
         std::fs::write(
             data.join(crate::daemon::POLICY_FILE),
             "sandbox = worktree\nsandbox.pass_env = DOCKER_HOST\n",
         )
         .unwrap();
-        let got = ids(&run(&inputs));
+        let got = ids(&run_fixture(&inputs));
         let restriction = match agora_platform::socket_confinement() {
             agora_platform::SocketConfinement::Full if std::env::consts::OS == "windows" => {
                 "sockets-token"
@@ -2654,7 +2663,7 @@ mod tests {
             "sandbox = worktree\nsandbox.sockets = //./pipe/docker_engine, ~/x.sock\n",
         )
         .unwrap();
-        let got = ids(&run(&inputs));
+        let got = ids(&run_fixture(&inputs));
         let ignored = got.iter().find(|c| c.0 == "sockets-pipes-ignored");
         if std::env::consts::OS == "windows" {
             let detail = &ignored.expect("the pipe is named").1;
@@ -2683,10 +2692,10 @@ mod tests {
         };
         let file = data.join(crate::daemon::POLICY_FILE);
         std::fs::write(&file, "sandbox = off\n").unwrap();
-        assert!(find(&run(&inputs), "policy-unreadable").is_empty());
+        assert!(find(&run_fixture(&inputs), "policy-unreadable").is_empty());
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir_all(&file).unwrap();
-        let checks = run(&inputs);
+        let checks = run_fixture(&inputs);
         let c = find(&checks, "policy-unreadable");
         assert_eq!(c.len(), 1, "{checks:?}");
         assert_eq!(
@@ -2724,7 +2733,7 @@ mod tests {
             manifests_dir: dir.join("manifests"),
             agora_home: none_home(),
         };
-        let named: Vec<(String, Status)> = run(&inputs)
+        let named: Vec<(String, Status)> = run_fixture(&inputs)
             .into_iter()
             .filter(|c| c.id == "policy-write-terminals")
             .map(|c| (c.detail, c.status))
@@ -2762,7 +2771,7 @@ mod tests {
             manifests_dir: dir.join("manifests"),
             agora_home: none_home(),
         };
-        let checks = run(&inputs);
+        let checks = run_fixture(&inputs);
         let found = |id: &str| -> Vec<String> {
             checks
                 .iter()
@@ -2788,7 +2797,9 @@ mod tests {
             "sandbox = off\nsandbox.read = relative/dir\n",
         )
         .unwrap();
-        assert!(!run(&inputs).iter().any(|c| c.id.starts_with("policy-path")));
+        assert!(!run_fixture(&inputs)
+            .iter()
+            .any(|c| c.id.starts_with("policy-path")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

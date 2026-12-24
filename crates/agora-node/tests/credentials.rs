@@ -660,7 +660,7 @@ fn the_value_is_in_no_file_of_the_node() {
         socket: sockets.socket("node.sock"),
         data_dir: s.data(),
         worktree_root: s.root.join("worktrees"),
-        manifests_dir: s.root.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(s.root.join("manifests")),
         projects: vec![s.repo.clone()],
         limits: NodeLimits::default(),
     })

@@ -3,6 +3,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -84,7 +87,7 @@ fn node(e: &Env) -> Node {
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("wt"),
-        manifests_dir: e.dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(e.dir.join("manifests")),
         projects: vec![e.repo.clone()],
         limits: Default::default(),
     })

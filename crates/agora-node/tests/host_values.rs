@@ -223,7 +223,7 @@ fn a_version_2_host_s_own_values_reach_the_window_and_nothing_else_does() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })

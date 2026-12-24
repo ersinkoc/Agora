@@ -82,7 +82,7 @@ impl Env {
                 socket: self.root.join("n.sock"),
                 data_dir: self.root.join("data"),
                 worktree_root: self.root.join("worktrees"),
-                manifests_dir: self.root.join("manifests"),
+                manifests_dir: fake_agent_bin::guarded_manifests(self.root.join("manifests")),
                 projects: vec![self.root.join("repo")],
                 limits: NodeLimits::default(),
             })

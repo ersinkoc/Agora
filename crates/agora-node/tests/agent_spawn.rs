@@ -120,7 +120,7 @@ impl Env {
             socket: root.join("n.sock"),
             data_dir: root.join("data"),
             worktree_root: root.join("worktrees"),
-            manifests_dir: root.join("manifests"),
+            manifests_dir: fake_agent_bin::guarded_manifests(root.join("manifests")),
             projects: vec![],
             limits: NodeLimits::default(),
         })
@@ -147,7 +147,7 @@ impl Env {
                 socket: self.root.join("n.sock"),
                 data_dir: self.root.join("data"),
                 worktree_root: self.root.join("worktrees"),
-                manifests_dir: self.root.join("manifests"),
+                manifests_dir: fake_agent_bin::guarded_manifests(self.root.join("manifests")),
                 projects: vec![],
                 limits: NodeLimits::default(),
             })

@@ -181,7 +181,7 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })

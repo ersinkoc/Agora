@@ -3,6 +3,9 @@
 //! `AGORA_PROBE_SOCKET` set (`confined_probe_child`), so no other program is needed.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 #[path = "private_home/mod.rs"]
 mod private_home;
 #[path = "short_socket/mod.rs"]
@@ -136,7 +139,7 @@ fn config(root: &Path) -> NodeConfig {
         socket: root.join("node.sock"),
         data_dir: root.join("data"),
         worktree_root: root.join("worktrees"),
-        manifests_dir: root.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(root.join("manifests")),
         projects: vec![root.join("proj")],
         limits: NodeLimits::default(),
     }

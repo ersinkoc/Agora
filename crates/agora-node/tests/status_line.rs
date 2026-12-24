@@ -4,6 +4,9 @@
 //! inside the tree that reaches the event log is `report_peer.rs`'s.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -122,7 +125,7 @@ fn a_status_line_report_reaches_the_event_log_with_the_agents_kind_and_numbers_o
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })

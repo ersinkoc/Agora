@@ -171,7 +171,7 @@ fn reports_are_taken_only_from_inside_the_agents_own_process_tree() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })
@@ -304,7 +304,7 @@ fn a_report_sent_before_its_starts_put_back_waits_for_it_and_is_taken() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![repo],
         limits: NodeLimits::default(),
     })

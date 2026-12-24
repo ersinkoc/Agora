@@ -2372,7 +2372,7 @@ mod shutdown_inbox {
             socket: home.join("node.sock"),
             data_dir: home.join("data"),
             worktree_root: home.join("worktrees"),
-            manifests_dir: manifests,
+            manifests_dir: super::fake_agent_bin::guarded_manifests(manifests),
             projects: Vec::new(),
             limits: NodeLimits::default(),
         })

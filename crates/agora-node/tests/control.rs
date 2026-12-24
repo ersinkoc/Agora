@@ -127,7 +127,7 @@ fn node(e: &Env, limits: NodeLimits) -> Node {
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("worktrees"),
-        manifests_dir: e.dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(e.dir.join("manifests")),
         projects: vec![e.repo.clone()],
         limits,
     })
@@ -218,7 +218,7 @@ fn a_project_folder_that_is_not_a_checkout_does_not_stop_the_node() {
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("worktrees"),
-        manifests_dir: e.dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(e.dir.join("manifests")),
         projects: vec![gone.clone(), e.repo.clone(), unborn.clone()],
         limits: NodeLimits::default(),
     })
@@ -1699,21 +1699,26 @@ fn agent_kinds_lists_what_this_node_can_start() {
 }
 
 #[test]
-fn a_node_with_an_empty_manifests_folder_offers_and_starts_every_built_in_kind_and_a_folder_file_overrides_one(
-) {
+fn a_node_with_built_in_manifests_offers_and_starts_every_kind_and_a_folder_file_overrides_one() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
     let e = env("builtin");
     let empty = e.dir.join("empty-manifests");
     std::fs::create_dir_all(&empty).unwrap();
+    assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+    let without_files = agora_node::manifests::load(&empty).0;
+    assert!(without_files.iter().any(|kind| {
+        kind.manifest.kind == "wrongstack"
+            && matches!(&kind.source, agora_node::manifests::Source::BuiltIn)
+    }));
     let n = Node::start(&NodeConfig {
         resume_all: false,
         node_id: "node-test".into(),
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("worktrees"),
-        manifests_dir: empty.clone(),
+        manifests_dir: fake_agent_bin::guarded_manifests(empty.clone()),
         projects: vec![e.repo.clone()],
         limits: NodeLimits::default(),
     })
@@ -1753,10 +1758,10 @@ fn a_node_with_an_empty_manifests_folder_offers_and_starts_every_built_in_kind_a
     );
     assert_eq!(listed["shell"], "Shell");
     assert!(listed.keys().filter(|k| k.starts_with("registry-")).count() >= 40);
-    // With no file at all, the user's shell starts.
+    // With no shell file, the user's shell starts.
     let started = c.call(start_cmd("shell"));
     assert!(started.is_ok(), "{started:?}");
-    // What the node looks for is the program's name, for the "not installed" line.
+    // The node's kind list still names the program it would start for an unmodified built-in kind.
     let programs: std::collections::BTreeMap<_, _> = n
         .supervisor
         .lock()
@@ -1765,17 +1770,22 @@ fn a_node_with_an_empty_manifests_folder_offers_and_starts_every_built_in_kind_a
         .into_iter()
         .map(|k| (k.kind, k.program))
         .collect();
-    assert_eq!(programs["wrongstack"], "wstack");
+    assert_eq!(programs["codex"], "codex");
+    // The shipped kind still names its own program. The test fixture keeps that installed program out of this node.
+    let shipped_wrongstack =
+        agora_adapters::Manifest::parse(include_str!("../../../manifests/agents/wrongstack.toml"))
+            .unwrap();
+    assert_eq!(shipped_wrongstack.process.launch[0], "wstack");
     // A folder file of the same kind wins, a broken one leaves the built-in kind in place; both without a restart.
     std::fs::write(
         empty.join("codex.toml"),
         "kind = \"codex\"\ndisplay_name = \"Codex here\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
     )
     .unwrap();
-    std::fs::write(empty.join("wrongstack.toml"), "kind = \"wrongstack\"\n[").unwrap();
+    std::fs::write(empty.join("shell.toml"), "kind = \"shell\"\n[").unwrap();
     let listed = kinds(&mut c);
     assert_eq!(listed["codex"], "Codex here");
-    assert_eq!(listed["wrongstack"], "WrongStack");
+    assert_eq!(listed["shell"], "Shell");
     let started = c.call(start_cmd("codex"));
     assert!(started.is_ok(), "{started:?}");
     drop(n);

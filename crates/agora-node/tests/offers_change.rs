@@ -3,6 +3,9 @@
 //! Driven by a fake hub over plain WebSocket.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,7 +46,7 @@ fn node(e: &Env) -> Node {
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("wt"),
-        manifests_dir: e.dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(e.dir.join("manifests")),
         projects: vec![e.dir.join("project")],
         limits: Default::default(),
     })

@@ -76,7 +76,7 @@ fn start_node(dir: &Path, repo: &Path, data: &Path, id: &str) -> Node {
         socket: dir.join("c.sock"),
         data_dir: data.to_path_buf(),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(dir.join("manifests")),
         projects: vec![repo.to_path_buf()],
         limits: NodeLimits {
             max_agents: Some(32),

@@ -4193,7 +4193,9 @@ mod rest_tests {
             socket: root.join("n.sock"),
             data_dir: root.join("data"),
             worktree_root: root.join("worktrees"),
-            manifests_dir: root.join("manifests"),
+            manifests_dir: crate::supervisor::fake_agent_bin::guarded_manifests(
+                root.join("manifests"),
+            ),
             projects: vec![],
             limits: Default::default(),
         })

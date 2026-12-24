@@ -104,7 +104,7 @@ fn two_confined_nodes_keep_generated_git_config_in_their_own_roots() {
             socket: sockets.socket("n.sock"),
             data_dir,
             worktree_root: worktree_root.clone(),
-            manifests_dir,
+            manifests_dir: fake_agent_bin::guarded_manifests(manifests_dir),
             projects: vec![checkout.clone()],
             limits: NodeLimits::default(),
             resume_all: false,

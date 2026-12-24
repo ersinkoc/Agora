@@ -126,7 +126,7 @@ fn node(e: &Env, resume_all: bool) -> Node {
         socket: e.dir.join("c.sock"),
         data_dir: e.dir.join("data"),
         worktree_root: e.dir.join("worktrees"),
-        manifests_dir: e.dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(e.dir.join("manifests")),
         projects: vec![e.repo.clone()],
         limits: NodeLimits::default(),
     })

@@ -1271,7 +1271,7 @@ fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("wt"),
-        manifests_dir: manifests,
+        manifests_dir: crate::supervisor::fake_agent_bin::guarded_manifests(manifests),
         projects: vec![],
         limits: Default::default(),
     };

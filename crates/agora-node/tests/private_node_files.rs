@@ -4,6 +4,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -24,7 +27,7 @@ fn start(dir: &Path) -> Node {
         socket: dir.join("c.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: manifests,
+        manifests_dir: fake_agent_bin::guarded_manifests(manifests),
         projects: vec![],
         limits: NodeLimits::default(),
     })
@@ -99,7 +102,7 @@ fn a_killed_runs_index_copy_is_removed_at_the_next_start_and_only_by_the_folders
         socket: dir.join("d.sock"),
         data_dir: dir.join("data"),
         worktree_root: dir.join("worktrees"),
-        manifests_dir: dir.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(dir.join("manifests")),
         projects: vec![],
         limits: NodeLimits::default(),
     });

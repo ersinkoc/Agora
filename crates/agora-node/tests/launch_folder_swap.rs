@@ -134,7 +134,7 @@ impl Env {
             socket: sockets.socket("n.sock"),
             data_dir: base.join("data"),
             worktree_root: base.join("worktrees"),
-            manifests_dir: base.join("manifests"),
+            manifests_dir: fake_agent_bin::guarded_manifests(base.join("manifests")),
             projects: vec![],
             limits: NodeLimits::default(),
         })

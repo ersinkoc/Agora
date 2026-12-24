@@ -4,6 +4,9 @@
 //! doctor left it in the system temp folder at every run. Its own test binary: the folder's name is fixed, so no other test may make it
 //! meanwhile.
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -23,7 +26,7 @@ fn the_doctor_leaves_no_agent_temp_folder_behind() {
     let checks = agora_node::doctor::run(&agora_node::doctor::Inputs {
         data_dir: data,
         socket: root.join("node.sock"),
-        manifests_dir: root.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(root.join("manifests")),
         agora_home: root.join("home"),
     });
     let left = probe.exists();

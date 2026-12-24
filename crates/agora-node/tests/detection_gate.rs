@@ -94,7 +94,7 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
         socket: sockets.socket("n.sock"),
         data_dir: root.join("data"),
         worktree_root: root.join("worktrees"),
-        manifests_dir: root.join("manifests"),
+        manifests_dir: fake_agent_bin::guarded_manifests(root.join("manifests")),
         projects: vec![],
         limits: NodeLimits::default(),
     })

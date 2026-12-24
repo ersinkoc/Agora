@@ -56,8 +56,8 @@ fn repo(x: &Path, id: &str) {
 
 struct Env {
     base: PathBuf,
-    /// The node's socket, in the temporary folder as spelled (not under the long target path, and not resolved: a socket path
-    /// has a short length limit).
+    /// Short, test-owned folder for the socket and the node's mesh locks.
+    socket_root: PathBuf,
     socket: PathBuf,
     gate: PathBuf,
     reports: PathBuf,
@@ -121,10 +121,13 @@ impl Env {
             ),
         )
         .unwrap();
-        let socket = std::env::temp_dir().join(format!("rfs-{}-{name}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&socket);
+        let socket_root = std::env::temp_dir().join(format!("rfs-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&socket_root);
+        std::fs::create_dir_all(&socket_root).unwrap();
+        let socket = socket_root.join("n.sock");
         let mut e = Self {
             base,
+            socket_root,
             socket,
             gate,
             reports,
@@ -144,7 +147,7 @@ impl Env {
                 socket: self.socket.clone(),
                 data_dir: self.base.join("data"),
                 worktree_root: self.base.join("worktrees"),
-                manifests_dir: self.base.join("manifests"),
+                manifests_dir: fake_agent_bin::guarded_manifests(self.base.join("manifests")),
                 projects: vec![],
                 limits: NodeLimits::default(),
             })
@@ -254,11 +257,7 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         self.node.take();
-        let _ = std::fs::remove_file(&self.socket);
-        // And the lock the node's listener leaves beside its socket (before, every run left an rfs-*.sock.lock in the temp folder).
-        let mut lock = self.socket.clone().into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(lock);
+        let _ = std::fs::remove_dir_all(&self.socket_root);
         let _ = std::fs::remove_dir_all(&self.base);
     }
 }
