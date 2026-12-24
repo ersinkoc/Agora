@@ -29,7 +29,9 @@ process.env.PATH = `${shims}:${process.env.PATH}`;
 
 let stack;
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  // The shipped kinds as they are: the harness would close them off from any program, and here the stand-ins above answer for them.
+  const manifests = Object.fromEntries(['claude-code', 'codex'].map((kind) => [`${kind}.toml`, readFileSync(new URL(`../manifests/agents/${kind}.toml`, import.meta.url), 'utf8')]));
+  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, manifests, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, home, origin, errors } = stack;
   page.setDefaultTimeout(20000);
   writeFileSync(join(home, 'manifests', 'noupd.toml'), 'kind = "noupd"\ndisplay_name = "No Updater"\nversion = "1"\nmin_engine = 3\n[process]\nlaunch = ["noupd"]\n');
