@@ -175,6 +175,7 @@ The product name appears in `src-tauri/tauri.conf.json` (`productName`, window t
 
 ## Desktop icons
 
-After changing `apps/web/public/icon.svg`, run `scripts/desktop-icons.sh` from the repository root with Node.js and npm installed.
+After changing `apps/web/public/icon.svg` or `apps/web/public/icon-16.svg`, run `scripts/desktop-icons.sh` from the repository root with Node.js and npm installed.
 It uses the Tauri CLI to render the Linux PNGs, Windows ICO and macOS ICNS in `apps/desktop/src-tauri/icons/`.
+Only the 16 px PNG, ICO and ICNS entries and the 16 px browser icon use the small drawing.
 Commit the generated files with the SVG. Building the app uses the checked-in icons and needs no icon generator.
