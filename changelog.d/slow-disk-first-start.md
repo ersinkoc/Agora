@@ -1,2 +1,1 @@
-- On a slow disk, a command used beside a hub's very first start (`agora hub code`, for example) waits until the hub's database is made.
-  Before, it could fail and say that a restore was running.
+- A command run while your Agora starts for the first time (`agora hub code`, for example) now waits for its database to be ready on a slow disk. Before, it could fail and say that a restore was running.

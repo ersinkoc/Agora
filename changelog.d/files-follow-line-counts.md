@@ -1,2 +1,3 @@
-- Files, Changes and the File manager follow a file that an agent edits several times in one turn: they also read again when the changed
-  lines or the last commit move. Before, only a change in the number of changed files, or the end of the turn, was noticed.
+- The File manager refreshes its list and open preview as an agent writes; before, they stayed as first read.
+  Files, Changes and File manager also refresh after repeated edits in one turn when the number of changed lines or
+  the latest commit changes. Before, they waited for the number of changed files to change or for the turn to end.

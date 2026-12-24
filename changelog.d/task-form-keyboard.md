@@ -1,1 +1,1 @@
-- On a phone, you can scroll to the task form buttons while the keyboard is open. Team chat keeps Send clear of the home indicator.
+- On a phone, you can scroll to the task form buttons while the keyboard is open.

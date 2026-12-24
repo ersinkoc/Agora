@@ -1,0 +1,1 @@
+- If this machine stays disconnected after a move even though Agora answers, startup explains how to check the connection and pair the new computer.

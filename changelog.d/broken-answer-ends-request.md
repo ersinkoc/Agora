@@ -1,2 +1,1 @@
-- The window no longer waits without end for an answer from a machine that it cannot read: the button says that the machine did not answer, and
-  that you should check whether the action finished.
+- If a machine’s reply cannot be read, the window stops waiting and tells you to check whether the action finished. Before, it waited without end.
