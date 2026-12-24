@@ -476,6 +476,129 @@ else
     failures=$((failures + 1))
 fi
 
+# F518978, F518979: the startup files. The installer's own functions without its last line (the call), so that each system's rules run
+# on every system.
+sed '$d' "$T/install.sh" > "$T/functions.sh"
+# Runs add_to_path for ~/.local/bin of $T/home, on system $1 with shell $2; prints the exit code and leaves the words in $T/out.
+startup() {
+    # shellcheck disable=SC2016 # expanded by the shell started here
+    HOME="$T/home" ZDOTDIR="" SHELL="$2" T_SYSTEM="$1" T_FUNCTIONS="$T/functions.sh" sh -c '
+        . "$T_FUNCTIONS"
+        uname() { echo "$T_SYSTEM"; }
+        set -eu
+        if add_to_path "$HOME/.local/bin"; then echo 0 >&3; else echo 1 >&3; fi' 3>&1 > "$T/out" 2>&1
+}
+has_line() { grep -qF '# added by the agora installer' "$T/home/$1" 2> /dev/null; }
+startup_case() { # what it says, whether it held (0 or not)
+    if [ "$2" = 0 ]; then echo "ok   $1"; else
+        echo "FAIL $1"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+}
+# A login bash reads only the first of these three that is there: a new ~/.bash_profile would hide the person's own.
+for own in .profile .bash_login .bash_profile; do
+    rm -rf "${T:?}/home"
+    mkdir -p "$T/home"
+    echo 'export T_OWN=kept' > "$T/home/$own"
+    code=$(startup Darwin /bin/bash)
+    [ "$code" = 0 ] && has_line "$own" && { [ "$own" = .bash_profile ] || [ ! -e "$T/home/.bash_profile" ]; }
+    startup_case "macOS, bash: a person's own ~/$own is the one a login shell still reads" $?
+done
+if [ -x /bin/bash ]; then
+    rm -rf "${T:?}/home"
+    mkdir -p "$T/home"
+    echo 'export T_OWN=kept' > "$T/home/.profile"
+    startup Darwin /bin/bash > /dev/null
+    # shellcheck disable=SC2016 # expanded by the login shell
+    said=$(HOME="$T/home" PATH=/usr/bin:/bin /bin/bash -lc 'echo "$T_OWN $PATH"' 2> /dev/null)
+    case "$said" in "kept "*"$T/home/.local/bin"*) held=0 ;; *) held=1 ;; esac
+    startup_case "macOS, bash: a login shell has the person's settings and the folder" "$held"
+fi
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+code=$(startup Darwin /bin/bash)
+[ "$code" = 0 ] && has_line .bash_profile && has_line .bashrc
+startup_case "macOS, bash: with none of the three, ~/.bash_profile is made" $?
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+code=$(startup Linux /bin/bash)
+[ "$code" = 0 ] && has_line .bashrc && has_line .profile && [ ! -e "$T/home/.bash_profile" ]
+startup_case "Linux, bash: ~/.bashrc and ~/.profile, as before" $?
+echo '# mine' > "$T/home/.bash_profile"
+code=$(startup Linux /bin/bash)
+[ "$code" = 0 ] && has_line .bash_profile
+startup_case "Linux, bash: a ~/.bash_profile that is there, which a login shell reads instead of ~/.profile, has the line too" $?
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+code=$(startup Darwin /bin/zsh)
+[ "$code" = 0 ] && has_line .zshrc && has_line .profile && [ "$(find "$T/home" -type f | wc -l | tr -d ' ')" = 2 ]
+startup_case "zsh: ~/.zshrc and ~/.profile, as before" $?
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+code=$(startup Linux /usr/bin/fish)
+[ "$code" = 0 ] && has_line .config/fish/conf.d/agora.fish && has_line .profile
+startup_case "fish: its own file and ~/.profile, as before" $?
+# A folder in the file's place cannot be written by anyone, root included.
+for blocked in .zshrc .profile; do
+    rm -rf "${T:?}/home"
+    mkdir -p "$T/home/$blocked"
+    code=$(startup Darwin /bin/zsh)
+    want=0; [ "$blocked" = .profile ] || want=1
+    [ "$code" = "$want" ] && ! grep -q "^Added .*/$blocked\$" "$T/out" && grep -qF "$T/home/$blocked could not be written" "$T/out" \
+        && grep -qF '# added by the agora installer' "$T/out" && ! grep -qi 'is a directory' "$T/out"
+    startup_case "a ~/$blocked that cannot be written is named with the line to add, not said to be done" $?
+done
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+: > "$T/home/.config"
+code=$(startup Linux /usr/bin/fish)
+[ "$code" = 1 ] && ! grep -q "^Added .*agora.fish" "$T/out" && grep -qF 'agora.fish could not be written' "$T/out"
+startup_case "fish: a folder that cannot be made is not said to be done" $?
+
+# What an earlier installer left: a ~/.bash_profile with its line alone, beside the person's own ~/.profile. A whole install, run by a
+# login bash that has the folder on PATH already, mends it once and leaves any other ~/.bash_profile as it is.
+publish 0.3.51 0.3.51
+# shellcheck disable=SC2016 # the startup file's own words
+path_line='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac # added by the agora installer'
+again() {
+    PATH="$T/fake:$T/home/.local/bin:$PATH" HOME="$T/home" SHELL=/bin/bash AGORA_HOME="$T/home/.agora" AGORA_DESKTOP=0 \
+        sh "$T/install.sh" --dir "$T/home/.local/bin" --no-service --version 0.3.51 > "$T/out" 2>&1
+}
+rm -rf "${T:?}/home"
+mkdir -p "$T/home/.local/bin"
+printf '\n%s\n' "$path_line" > "$T/home/.bash_profile"
+printf 'export T_OWN=kept\n\n%s\n' "$path_line" > "$T/home/.profile"
+cp "$T/home/.profile" "$T/profile-before"
+again
+first=$?
+grep -q '^Mended ' "$T/out" && [ "$first" = 0 ]
+startup_case "a ~/.bash_profile an earlier installer made reads the ~/.profile it hid, and the script says so" $?
+cp "$T/home/.bash_profile" "$T/mended"
+again && cmp -s "$T/mended" "$T/home/.bash_profile" && cmp -s "$T/profile-before" "$T/home/.profile" && ! grep -q '^Mended ' "$T/out"
+startup_case "a second install mends nothing twice, and the person's file is untouched" $?
+if [ -x /bin/bash ]; then
+    # shellcheck disable=SC2016 # expanded by the login shell
+    said=$(HOME="$T/home" PATH=/usr/bin:/bin /bin/bash -lc 'echo "$T_OWN $PATH"' 2> /dev/null)
+    times=$(echo "${said#* }" | tr ':' '\n' | grep -cxF "$T/home/.local/bin")
+    held=1
+    [ "${said%% *}" != kept ] || [ "$times" != 1 ] || held=0
+    startup_case "the mended login shell has the person's settings, and the folder on PATH once" "$held"
+fi
+printf '%s\nexport T_MORE=1\n' "$path_line" > "$T/home/.bash_profile"
+cp "$T/home/.bash_profile" "$T/mended"
+again && cmp -s "$T/mended" "$T/home/.bash_profile"
+startup_case "a ~/.bash_profile with a line of the person's own is left as it is" $?
+# A folder that cannot be used is refused before anything is asked of the release host, and nothing is made.
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+: > "$T/home/file"
+: > "$T/urls"
+PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" sh "$T/install.sh" --dir "$T/home/file/bin" --no-desktop > "$T/out" 2>&1
+code=$?
+[ "$code" != 0 ] && [ ! -s "$T/urls" ] && grep -q 'cannot be used' "$T/out"
+startup_case "a folder that cannot be used is refused before the download" $?
+
 # A folder that cannot be used is said in plain words before anything is installed, not left to a bare "mkdir: ..." of the tool.
 publish 0.3.51 0.3.51
 rm -rf "${T:?}/home"

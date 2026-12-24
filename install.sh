@@ -123,6 +123,21 @@ install_main() {
         *[!0-9.]*) die "not a release version: $version" ;;
     esac
 
+    # Where it goes: --dir; else over the copy already on PATH when it is this user's (a login service runs that path); else ~/.local/bin.
+    previous=$(command -v "$BIN" 2>/dev/null || true)
+    case "$previous" in /*) ;; *) previous= ;; esac
+    if [ -z "$dir" ]; then
+        # A copy a package manager owns (Homebrew, Nix) stays its own: installing over it would conflict with its next upgrade.
+        case "$previous" in */Cellar/*|*/homebrew/*|*/linuxbrew/*|/nix/*) previous_managed=1 ;; *) previous_managed=0 ;; esac
+        if [ -n "$previous" ] && [ "$previous_managed" = 0 ] && [ -w "$(dirname "$previous")" ] && owned_by_me "$previous"; then
+            dir=$(dirname "$previous")
+        else
+            dir="$HOME/.local/bin"
+        fi
+    fi
+    # Said before anything is downloaded; looked at again when the folder is made.
+    folder_can_be_used "$dir" || no_such_folder
+
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
     mounted=""
     pending_copy=""
@@ -277,23 +292,9 @@ install_main() {
         esac
     fi
 
-    # Where it goes: --dir; else over the copy already on PATH when it is this user's (a login service runs that path); else ~/.local/bin.
-    previous=$(command -v "$BIN" 2>/dev/null || true)
-    case "$previous" in /*) ;; *) previous= ;; esac
-    if [ -z "$dir" ]; then
-        # A copy a package manager owns (Homebrew, Nix) stays its own: installing over it would conflict with its next upgrade.
-        case "$previous" in */Cellar/*|*/homebrew/*|*/linuxbrew/*|/nix/*) previous_managed=1 ;; *) previous_managed=0 ;; esac
-        if [ -n "$previous" ] && [ "$previous_managed" = 0 ] && [ -w "$(dirname "$previous")" ] && owned_by_me "$previous"; then
-            dir=$(dirname "$previous")
-        else
-            dir="$HOME/.local/bin"
-        fi
-    fi
     # A folder this user cannot create or write to (/usr/local/bin without root, a file in the way) stops here in plain words, with
     # nothing installed, rather than as the bare message of mkdir or cp.
-    if ! mkdir -p "$dir" 2> /dev/null || [ ! -d "$dir" ] || [ ! -w "$dir" ]; then
-        die "$dir cannot be used: it is not a folder this user may write to (nothing was installed); run this as the user who will use $BIN and pass --dir with one of your own folders"
-    fi
+    if ! mkdir -p "$dir" 2> /dev/null || [ ! -d "$dir" ] || [ ! -w "$dir" ]; then no_such_folder; fi
     old_version=""
     if [ -x "$dir/$BIN" ]; then
         old_version=$("$dir/$BIN" --version 2>/dev/null | awk '{print $NF; exit}' || true)
@@ -329,6 +330,9 @@ install_main() {
             fi
             ;;
     esac
+
+    # Not only when the folder is missing from PATH: a login bash that has it is the one that misses the person's own settings.
+    [ "$modify_path" = 0 ] || mend_bash_profile
 
     pin_release_key
 
@@ -735,30 +739,84 @@ add_to_path() {
     esac
     line="case \":\$PATH:\" in *\":$shown:\"*) ;; *) export PATH=\"$shown:\$PATH\" ;; esac $marker"
     files=""
+    # 1 when a file this shell reads could not be written: then a new terminal does not find the program.
+    unwritten=0
     case "$(basename "${SHELL:-sh}")" in
         bash)
             files="$HOME/.bashrc"
-            # macOS opens login shells, which read ~/.bash_profile, not ~/.bashrc.
-            [ "$(uname -s)" = Darwin ] && files="$files $HOME/.bash_profile"
+            # A login bash (every terminal on macOS) reads not ~/.bashrc but the first of these three that is there: a new ~/.bash_profile
+            # would hide the person's own ~/.bash_login or ~/.profile, so it is made (on macOS) only when there is none of them (F518978).
+            login=$(bash_login_file .bash_profile .bash_login .profile)
+            [ -n "$login" ] || [ "$(uname -s)" != Darwin ] || login="$HOME/.bash_profile"
+            case "$login" in '' | "$HOME/.profile") ;; *) files="$files $login" ;; esac
             ;;
         zsh) files="${ZDOTDIR:-$HOME}/.zshrc" ;;
         fish)
             fish_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/$BIN.fish"
             if [ ! -f "$fish_file" ]; then
-                mkdir -p "$(dirname "$fish_file")"
-                printf 'fish_add_path "%s" %s\n' "$shown" "$marker" > "$fish_file"
-                say "Added $1 to PATH in $fish_file"
+                if { mkdir -p "$(dirname "$fish_file")" && printf 'fish_add_path "%s" %s\n' "$shown" "$marker" > "$fish_file"; } 2> /dev/null; then
+                    say "Added $1 to PATH in $fish_file"
+                else
+                    say "note: $fish_file could not be written. To use $BIN in every new terminal, run: fish_add_path \"$shown\""
+                    unwritten=1
+                fi
             fi
             ;;
     esac
+    own="$files"
     files="$files $HOME/.profile"
     for f in $files; do
         if [ -f "$f" ] && grep -F "$marker" "$f" 2>/dev/null | grep -qF ":$shown:"; then
             continue
         fi
-        printf '\n%s\n' "$line" >> "$f"
-        say "Added $1 to PATH in $f"
+        # Said to be added only when it is (F518979): the file may be read-only, or a link to a place that is.
+        if { printf '\n%s\n' "$line" >> "$f"; } 2> /dev/null; then
+            say "Added $1 to PATH in $f"
+            continue
+        fi
+        say "note: $f could not be written. To use $BIN in every new terminal, add this line to it yourself:"
+        say "  $line"
+        # ~/.profile beside the shell's own file is an extra; alone, or as a login bash's file, it is the one that counts.
+        case " $own " in
+            "  " | *" $f "*) unwritten=1 ;;
+            *) [ "$f" != "${login:-}" ] || unwritten=1 ;;
+        esac
     done
+    [ "$unwritten" = 0 ]
+}
+
+# The first of the files `$@` of the home folder that is there to read; nothing when none is.
+bash_login_file() {
+    for f in "$@"; do
+        if [ -r "$HOME/$f" ]; then echo "$HOME/$f"; return 0; fi
+    done
+}
+
+# An installer before this one made ~/.bash_profile beside a ~/.bash_login or ~/.profile, which a login bash then no longer read
+# (F518978). One that holds that installer's line and nothing else gets a line that reads the hidden file. No file is removed, and the
+# line that adds the folder to PATH adds it once however often it is read.
+mend_bash_profile() {
+    made="$HOME/.bash_profile"
+    [ -f "$made" ] && [ -r "$made" ] || return 0
+    [ "$(grep -c '[^[:space:]]' "$made")" = 1 ] && grep -qE '^case .* # added by the '"$BIN"' installer$' "$made" || return 0
+    hidden=$(bash_login_file .bash_login .profile)
+    # Nothing of the person's own is hidden when that file, too, holds only this installer's line.
+    [ -n "$hidden" ] && grep '[^[:space:]]' "$hidden" | grep -qv "# added by the $BIN installer" || return 0
+    hidden="\$HOME/${hidden##*/}"
+    if { printf '[ ! -r "%s" ] || . "%s" # added by the %s installer\n' "$hidden" "$hidden" "$BIN" >> "$made"; } 2> /dev/null; then
+        say "Mended $made, which an earlier installer made: a new terminal reads your own $hidden again"
+    fi
+}
+
+no_such_folder() {
+    die "$dir cannot be used: it is not a folder this user may write to (nothing was installed); run this as the user who will use $BIN and pass --dir with one of your own folders"
+}
+
+# Whether the folder `$1` is one this user may write to, or can be made: looked at only, nothing is made.
+folder_can_be_used() {
+    at="$1"
+    while [ ! -e "$at" ] && [ ! -L "$at" ] && [ "$at" != / ]; do at=$(dirname "$at"); done
+    [ -d "$at" ] && [ -w "$at" ] && [ -x "$at" ]
 }
 
 # Pins the release key for `agora update`, unless one is pinned already.

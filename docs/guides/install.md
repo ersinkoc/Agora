@@ -40,7 +40,10 @@ Next: run 'agora' to set this machine up (it asks whether to start agora when yo
 Open a new terminal (or run: export PATH="/home/you/.local/bin:$PATH") to use agora.
 ```
 The startup files named on the `Added ... to PATH` lines depend on your shell. On macOS with Zsh they include `~/.zshrc` and
-`~/.profile`. On Windows the default folder is `%LOCALAPPDATA%\Programs\agora`. If `agora.exe` is already on `PATH`
+`~/.profile`. With Bash the
+line also goes into the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you have, because a login terminal reads
+only that one. If a file cannot be written, the installer shows the line to add yourself.
+On Windows the default folder is `%LOCALAPPDATA%\Programs\agora`. If `agora.exe` is already on `PATH`
 inside your user profile, the installer updates that copy in place. `-Dir` or `AGORA_INSTALL_DIR` selects a different folder.
 After opening a new PowerShell window, check which copy runs with `(Get-Command agora.exe).Source`.
 The installer checks the download's checksum and the release signature before it changes anything. It never stops an Agora that is
