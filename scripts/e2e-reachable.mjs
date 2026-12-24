@@ -93,6 +93,15 @@ try {
     }
     else if (s.prompt !== undefined) await page.locator('[data-start-column=how] select:has(option[value=draft-check])').selectOption(s.prompt);
     // Exercise the same stale-bundle path as a missing stylesheet, without replacing the hub.
+    else if (s.interruptedPost) {
+      await page.evaluate(() => {
+        const key = 'agora.reloadDrafts.v1';
+        const drafts = JSON.parse(sessionStorage.getItem(key) ?? '{}');
+        drafts['team-check:chat:fixture'] = { to: 'sample\n', body: 'Check the plan', left: true };
+        sessionStorage.setItem(key, JSON.stringify(drafts));
+      });
+      await page.reload();
+    }
     else if (s.updateNotice) await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);

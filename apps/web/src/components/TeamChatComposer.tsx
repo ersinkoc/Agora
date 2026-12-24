@@ -1,12 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { projectNames, roomKey } from '../net/chatRooms';
-import { draftBusy, draftsCleared, keepDraft, keptDraft, registerReloadDraft, takeKeptDraft, takeReloadDraft } from '../net/reloadDrafts';
-import { postBytes, postErrorWords, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
+import { draftBusy, draftMoved, draftsCleared, interruptedPosts, onDraftMoved, keepDraft, keptDraft, registerReloadDraft, takeKeptDraft, takeReloadDraft } from '../net/reloadDrafts';
+import type { MessageModel } from '../net/view';
+import { isOwnPost, useMineVersion, postBytes, postErrorWords, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
 import { roleWords } from './kit/RoleBadge';
 import { useAgentRoles } from './useAgentRole';
@@ -53,6 +54,32 @@ const keptPost = (v: unknown): KeptPost | undefined => {
 };
 const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
 
+// History has no retry key. Even the same words to the same target can be an earlier post.
+function CheckPosts({ place, messages, targets }: { place: string; messages: readonly MessageModel[]; targets: Recipient[] }) {
+  const era = useSyncExternalStore(onDraftMoved, draftsCleared, draftsCleared);
+  const [posts, setPosts] = useState<ReturnType<typeof interruptedPosts>>([]);
+  useEffect(() => setPosts(interruptedPosts(place)), [place, era]);
+  useMineVersion();
+  if (!posts.length) return null;
+  return <div className="col-span-full max-h-32 overflow-auto text-sm" data-team-check="">
+    {posts.map(({ key, to, body }) => {
+      const [project, agent] = to.split('\n');
+      const target = targets.find(r => keyOf(r) === to);
+      const match = messages.some(m => m.person && isOwnPost(m.person) && foldProjectId(m.person.projectId) === foldProjectId(project ?? '')
+        && (m.toId ?? '') === agent && m.body === body);
+      return <details key={key}>
+        <summary className="cursor-pointer text-accent pointer-coarse:min-h-11 pointer-coarse:content-center">{t(match ? 'team-chat-check-match' : 'team-chat-check')}</summary>
+        <p className="wrap-anywhere text-muted">{target ? (agent ? visible(project ?? '') + ' · ' : '') + target.label : visible(to.replace('\n', ' '))}</p>
+        <p dir="auto" className="select-text whitespace-pre-wrap wrap-anywhere">{body}</p>
+        <button type="button" className="kit-btn kit-btn--sm" onClick={() => {
+          takeReloadDraft(key);
+          setPosts(posts.filter(p => p.key !== key));
+        }}>{t('team-chat-check-dismiss')}</button>
+      </details>;
+    })}
+  </div>;
+}
+
 /** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
  *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
  *  agent offers a target for gets no composer: it never falls back to another project. */
@@ -60,7 +87,7 @@ const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()
 // t-11057 (agent-272's read): `follow` (All messages, an agent's messages) is the room of the message being read: its Everyone is the target
 // until the person picks another, replies or types, like `room`; a message no room offers a target for leaves the target to the person's
 // pick, so the composer never writes to a project the person is not reading.
-export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; follow?: { projectId?: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
+export function TeamChatComposer({ fleet, messages = [], room, follow, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; messages?: readonly MessageModel[]; room?: { projectId: string }; follow?: { projectId?: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -72,6 +99,7 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
   const [replying, setReplying] = useState(false);
   const draftKey = useRef(newKey());
   const busyRef = useRef(false);
+  const pending = useRef(new Set<string>());
   const genRef = useRef(0);
   // The target the first keystroke pinned (not the person's own pick): free again once the draft is sent.
   const pinnedByTyping = useRef(false);
@@ -129,7 +157,8 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
   }, [enabled, reloadKey]);
   useEffect(() => registerReloadDraft(reloadKey, () => {
     const draft = latest.current;
-    if (draft.busy) return draftBusy;
+    // Changing rooms can clear busy while the original request is still in flight.
+    if (draft.busy || pending.current.has(draftKey.current)) return draftBusy;
     if (draft.body && draft.to) return { body: draft.body, to: draft.to, requestKey: draftKey.current, pinned: pinnedByTyping.current };
   }), [reloadKey]);
   if (!access || all.length === 0 || (room && !everyone)) return null;
@@ -139,11 +168,12 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
   const bytes = postBytes(body);
   const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
   const canSend = !state.busy && bytes > 0 && !tooLong && chosen !== undefined;
+  const check = <CheckPosts place={place} messages={messages} targets={all} />;
   if (folded && !folded.open && body === '' && !state.busy) {
-    return <button type="button" className="team-composer-bar" onClick={folded.onOpen} data-team-composer-bar>
+    return <>{check}<button type="button" className="team-composer-bar" onClick={folded.onOpen} data-team-composer-bar>
       <Icon name="chat" className="size-4 flex-none text-muted" />
       <span className="min-w-0 truncate">{replyTarget ? t('team-chat-reply-to', { name: replyTarget.label }) : t('team-chat-post-placeholder')}</span>
-    </button>;
+    </button></>;
   }
   // A changed draft is a new post: it gets a new key.
   const edit = (f: () => void) => { f(); draftKey.current = newKey(); setState({ busy: false }); };
@@ -154,6 +184,11 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
     setState({ busy: true });
     const sentKey = draftKey.current;
     const sent = { body: body.trim(), to: keyOf(chosen), pinned: pinnedByTyping.current };
+    // Keep the original target even if the room changes or the composer unmounts while waiting.
+    pending.current.add(sentKey);
+    const stop = registerReloadDraft(`team-check:${place}:${sentKey}`, leaving =>
+      leaving ? { to: sent.to, body: sent.body, left: true } : draftBusy);
+    draftMoved();
     try {
       const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), sentKey);
       if (genRef.current !== gen) {
@@ -192,12 +227,16 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
       const err = e as { code?: string; params?: Record<string, string> } | undefined;
       setState({ busy: false, error: true, said: postErrorWords(err?.code ?? '', err?.params) });
     } finally {
+      pending.current.delete(sentKey);
+      stop();
+      draftMoved();
       if (genRef.current === gen) busyRef.current = false;
     }
   };
   const fallback = everyone ?? (follow && !room ? followed : all[0]);
   const replyShown = replying && picked !== undefined && picked.agentId !== '' && fallback !== undefined && keyOf(fallback) !== keyOf(picked);
   return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>
+    {check}
     {replyShown && <div className="team-composer__reply" data-team-reply="">
       <Icon name="chat" className="size-3.5 flex-none text-muted" />
       <span className="min-w-0 flex-1 truncate">{t('team-chat-reply-to', { name: picked.label })}</span>

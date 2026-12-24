@@ -39,10 +39,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Preview review loses typed instructions on Escape** (`PreviewPane.cancelReview`, `PreviewReview`). Consider
   offering the text to copy in the same preview session only. Never restore the selected element or send against
   a different page.
-- **Team chat can lose the words of a post if the page reloads before the answer.** A hard reload skips a busy post
-  (`TeamChatComposer.tsx`, `net/reloadDrafts.ts`). It may have arrived. If recovery changes, mark delivery as uncertain,
-  check history first and never restore it as ordinary unsent text or send it automatically. The hub keeps the retry key
-  for 24 hours (`crates/agora-hub/src/hub/team_chat.rs`).
 
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.

@@ -1,0 +1,1 @@
+- If the page reloads while you send a Team chat message, you can check a copy against recent messages before sending again.

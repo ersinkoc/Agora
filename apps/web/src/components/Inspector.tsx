@@ -257,7 +257,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'board' && kept.length > 0 && <SharedBoards boards={kept} menus={fleet} />}
     {tab === 'board' && <MissingProjects machines={machines ?? []} below={kept.length > 0} />}
     {/* t-10620: the composer leads, over the list it adds to (newest first), so what was just sent shows under it. */}
-    {tab === 'messages' && <div className="side-compose"><TeamChatComposer fleet={fleet} /></div>}
+    {tab === 'messages' && <div className="side-compose"><TeamChatComposer messages={messages} fleet={fleet} /></div>}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
     {tab === 'clipboard' && <ClipboardPanel now={now} />}
     {tab === 'usage' && <SideUsage fleet={fleet} machines={machines ?? []} />}

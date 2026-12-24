@@ -97,6 +97,79 @@ describe('the Team chat composer (t-3741)', () => {
     expect(status()).toBe('Nobody got it: no agent it was for can be reached now.');
   });
 
+  it('keeps an interrupted post apart from drafts and checks whose words appeared in this conversation', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise(() => {}));
+    setTeamChatPostAccess({ post });
+    const draw = (messages: MessageModel[] = []) => act(() => root.render(<TeamChatComposer fleet={fleet} messages={messages} />));
+    draw();
+    type(host.querySelector('textarea')!, 'check this');
+    await act(async () => { send().click(); });
+    expect(saveReloadDrafts()).toBe('busy');
+    window.dispatchEvent(new Event('pagehide'));
+    const snapshot = sessionStorage.getItem('agora.reloadDrafts.v1')!;
+    window.dispatchEvent(new Event('pageshow'));
+    act(() => root.unmount());
+    clearReloadDrafts();
+    sessionStorage.setItem('agora.reloadDrafts.v1', snapshot);
+    root = createRoot(host);
+    const row: MessageModel = { from: '', to: '#team', body: 'check this', atMs: 1, crossMachine: false,
+      person: { messageId: 'check-1', personId: 'me', name: '', delivered: 1, projectId: 'p1' } };
+    draw([row]);
+    const note = () => host.querySelector('[data-team-check]');
+    expect(note()?.textContent).toContain('Check Team chat');
+    expect(note()?.textContent).toContain('check this');
+    expect(host.querySelector('textarea')!.value).toBe('');
+    expect(send().disabled).toBe(true);
+    act(() => markMine('check-1'));
+    draw([{ ...row, toId: 'n/a' }, { ...row, person: { ...row.person!, projectId: 'p2' } }]);
+    expect(note()?.textContent).toContain('Check Team chat');
+    draw([row]);
+    expect(note()?.textContent).toContain('same text');
+    expect(post).toHaveBeenCalledTimes(1);
+    type(host.querySelector('textarea')!, 'new draft');
+    act(() => note()!.querySelector('button')!.click());
+    expect(note()).toBeNull();
+    expect(host.querySelector('textarea')!.value).toBe('new draft');
+    expect(sessionStorage.getItem('agora.reloadDrafts.v1') ?? '').not.toContain('check this');
+  });
+
+  it('keeps only the interrupted copy after changing rooms and forgets it on Lock', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise(() => {}));
+    setTeamChatPostAccess({ post });
+    const room = (projectId: string) => act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId }} place="chat" />));
+    room('p1');
+    type(host.querySelector('textarea')!, 'original');
+    await act(async () => { send().click(); });
+    room('p2');
+    window.dispatchEvent(new Event('pagehide'));
+    const snapshot = sessionStorage.getItem('agora.reloadDrafts.v1')!;
+    window.dispatchEvent(new Event('pageshow'));
+    expect(snapshot).toContain('team-check:chat:');
+    expect(snapshot).not.toContain('team-chat:chat:');
+    act(() => root.unmount());
+    clearReloadDrafts();
+    sessionStorage.setItem('agora.reloadDrafts.v1', snapshot);
+    root = createRoot(host);
+    room('p2');
+    expect(host.querySelector('[data-team-check]')?.textContent).toContain('Everyone in agora');
+    act(() => clearReloadDrafts());
+    expect(host.querySelector('[data-team-check]')).toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the temporary copy if the answer arrives while hidden', async () => {
+    let finish!: () => void;
+    setTeamChatPostAccess({ post: () => new Promise(resolve => { finish = () => resolve({ messageId: 'done', delivered: 1 }); }) });
+    act(() => root.render(<TeamChatComposer fleet={fleet} />));
+    type(host.querySelector('textarea')!, 'answered');
+    await act(async () => { send().click(); });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(sessionStorage.getItem('agora.reloadDrafts.v1')).toContain('answered');
+    await act(async () => finish());
+    expect(sessionStorage.getItem('agora.reloadDrafts.v1') ?? '').not.toContain('answered');
+    window.dispatchEvent(new Event('pageshow'));
+  });
+
   it('restores a draft with its original recipient and retry key after Reload', async () => {
     const post = vi.fn<TeamChatPostAccess['post']>().mockRejectedValueOnce({ code: 'rate.limited' })
       .mockResolvedValueOnce({ messageId: 'restored', delivered: 1 });

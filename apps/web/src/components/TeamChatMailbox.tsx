@@ -563,7 +563,7 @@ export function TeamChatMailbox({
         )}
         {!hideComposer && (
           <div className="chat-mailbox__compose">
-            <TeamChatComposer place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce}
+            <TeamChatComposer messages={messages} place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce}
               {...(roomProjectId ? { room: { projectId: roomProjectId } } : { follow: { projectId: active ? messageRoom(active.m, fleet) : undefined } })}
               {...(foldComposer ? { folded: { open: composing, onOpen: reply } } : {})} />
           </div>

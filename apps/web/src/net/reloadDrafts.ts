@@ -217,6 +217,17 @@ export function saveReloadDrafts(): 'busy' | 'images' | 'unavailable' | undefine
   } catch { return 'unavailable'; }
 }
 
+// A post whose answer was interrupted might already be in history. Keep it separate from editable drafts,
+// bounded and forgotten like the other left texts. Ignore this page's temporary copy while hidden.
+export function interruptedPosts(place: string): { key: string; to: string; body: string }[] {
+  try {
+    const record = before ? JSON.parse(before.was ?? '{}') as Record<string, unknown> : stored();
+    return Object.entries(record).flatMap(([key, v]) =>
+      key.startsWith(`team-check:${place}:`) && isObject(v) && typeof v.body === 'string' && typeof v.to === 'string'
+        ? [{ key, to: v.to, body: v.body }] : []);
+  } catch { return []; }
+}
+
 export function takeReloadDraft(key: string): unknown {
   try {
     const drafts = stored();
