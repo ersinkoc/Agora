@@ -3923,7 +3923,14 @@ mod tests {
             std::fs::remove_file(dest.join(n)).unwrap();
         }
         let lock = agora_platform::open_lock_private(&dest.join("hub.db.lock")).unwrap();
-        lock.try_lock().unwrap();
+        // Another test's child can hold the earlier publish's lock until its exec. Wait only for that brief handoff.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while let Err(e) = lock.try_lock() {
+            let e = std::io::Error::from(e);
+            assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
+            assert!(std::time::Instant::now() < until, "still locked");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let mut made = Made::prepare(&dest, &s).unwrap();
         fill(&made);
         assert!(made.publish(&dest, "record").is_err());
