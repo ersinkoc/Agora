@@ -2729,12 +2729,18 @@ mod split_start_tests {
         .unwrap();
         std::fs::rename(&away, &repo).unwrap();
         sup.resume(&id, Instant::now()).unwrap();
-        let text = std::fs::read_to_string(&said).unwrap();
-        let told = text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .find_map(|v| v["params"]["projectRoot"].as_str().map(PathBuf::from))
-            .expect("the session's start names the project's root");
+        let told = || {
+            let text = std::fs::read_to_string(&said).unwrap_or_default();
+            text.lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .find_map(|v| v["params"]["projectRoot"].as_str().map(PathBuf::from))
+        };
+        // `tee` hands a line to the adapter before it writes it to the file, so the answer can come first.
+        let end = Instant::now() + Duration::from_secs(10);
+        while told().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let told = told().expect("the session's start names the project's root");
         assert_eq!(told, agora_platform::canonicalize_plain(&repo).unwrap());
         sup.stop(&id).unwrap();
         let _ = std::fs::remove_dir_all(&root);
