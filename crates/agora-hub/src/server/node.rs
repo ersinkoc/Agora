@@ -94,7 +94,7 @@ where
         }
         // t-13529: every other end is said too, so the log answers why a machine left.
         Err(ServeError::Transport(e)) => {
-            crate::log_line!("node link ended: {node_id} connection: {e:?}")
+            crate::log_line!("node link ended: {node_id} connection: {e}")
         }
         Err(ServeError::EventWriter(e)) => {
             crate::log_line!("node link ended: {node_id} store work: {e}")
@@ -1303,7 +1303,11 @@ where
                     _ => {}
                 }
             }
-            Ok(Ok(None)) => return Ok(()),
+            // The node said goodbye: it stops, or starts its link over. Any other end reads "node link ended" or "node silent".
+            Ok(Ok(None)) => {
+                crate::log_line!("node link closed: {node_id}, by the machine itself");
+                return Ok(());
+            }
             Ok(Err(e)) => return Err(e.into()),
             Err(_) => idle = true,
         }

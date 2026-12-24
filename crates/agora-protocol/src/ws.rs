@@ -41,6 +41,18 @@ fn ws_err(e: impl fmt::Display) -> TransportError {
     TransportError::Ws(e.to_string())
 }
 
+/// Why a read failed. A peer that is gone without a close (its process was killed, or the machine) is said in plain words: the TLS
+/// layer's own sentence for it names a page of its manual and reads like a fault in the certificates.
+fn cut_off(e: tokio_tungstenite::tungstenite::Error) -> TransportError {
+    use tokio_tungstenite::tungstenite::Error;
+    match e {
+        Error::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
+            TransportError::Ws("the connection ended without a close".into())
+        }
+        e => ws_err(e),
+    }
+}
+
 fn config() -> WebSocketConfig {
     WebSocketConfig {
         max_message_size: Some(DEFAULT_MAX_PAYLOAD + HEADER_ROOM),
@@ -216,7 +228,7 @@ where
                     return Err(TransportError::Refused(c.reason.into_owned()))
                 }
                 None | Some(Ok(Message::Close(_))) => return Ok(None),
-                Some(Err(e)) => return Err(ws_err(e)),
+                Some(Err(e)) => return Err(cut_off(e)),
                 Some(Ok(Message::Binary(bytes))) => {
                     let mut dec = Decoder::new(DEFAULT_MAX_PAYLOAD);
                     dec.push(&bytes);
@@ -488,6 +500,21 @@ mod tests {
                 frame(2, &[&[i][..], &chunk[..]].concat())
             );
         }
+    }
+
+    #[test]
+    fn a_connection_that_ended_without_a_close_is_said_in_plain_words() {
+        use std::io::{Error as Io, ErrorKind};
+        let says = |kind, text: &str| cut_off(Io::new(kind, text.to_string()).into()).to_string();
+        let tls =
+            "peer closed connection without sending TLS close_notify: https://docs.rs/rustls/";
+        assert_eq!(
+            says(ErrorKind::UnexpectedEof, tls),
+            "websocket: the connection ended without a close"
+        );
+        // Any other end keeps its own words.
+        let reset = says(ErrorKind::ConnectionReset, "reset by peer");
+        assert!(reset.contains("reset by peer"), "{reset}");
     }
 
     #[tokio::test]

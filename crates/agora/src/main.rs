@@ -1725,6 +1725,9 @@ const LINK_UNREADABLE_RETRY: std::time::Duration = std::time::Duration::from_sec
 /// supervisor, which ends right after the node (`frontdoor::stop_role`, also used by `agora service remove`), and the systemd unit's
 /// `TimeoutStopSec` is 25 s. Windows ends the node with `TerminateProcess`, which cannot be caught.
 const NODE_STOP_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a node that stops waits for its hub link to close, after its state is written: a local hub takes milliseconds, a far one a
+/// round trip or two, and one that answers nothing is not waited for.
+const LINK_END_WAIT: Duration = Duration::from_secs(1);
 
 /// The longest a stop watch sleeps before it looks for a caught stop request again; the request itself wakes it.
 pub(crate) const STOP_LOOK: Duration = Duration::from_secs(5);
@@ -1988,7 +1991,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     }
     // Connect to the hub in the background when enrolled. Agents never depend on it: events wait in the buffer.
     let mut _renewal = None;
-    let _uplink = link.and_then(|(_, mut l)| {
+    let uplink = link.and_then(|(_, mut l)| {
         // ADR-0085: the certificate is renewed by the node itself when a third of its life is left, and the next connection uses the
         // new one. A failure here changes nothing for the agents or the connection that is up.
         let dir = hubcli::link_dir();
@@ -2040,11 +2043,18 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
             });
         let _ =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.stop_keeping_agents()));
+        if let Some(u) = uplink {
+            u.end(LINK_END_WAIT);
+        }
         std::process::exit(agora_node::updates::EXIT_UPDATE);
     }
     let _ = watching;
     // Whatever happens in the stop (a panic included), the process ends as the request would have ended it.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.stop_keeping_agents()));
+    // Last, once everything is written: the hub is told that this machine closed its link.
+    if let Some(u) = uplink {
+        u.end(LINK_END_WAIT);
+    }
     agora_platform::end_as_stopped()
 }
 

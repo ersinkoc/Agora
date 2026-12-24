@@ -4818,6 +4818,21 @@ pub struct UplinkHandle {
     thread: Option<JoinHandle<()>>,
 }
 
+impl UplinkHandle {
+    /// Ends the connection because this node stops: the hub hears a close, not a connection cut off, and shows the machine offline for
+    /// that. Waits at most `within`: a hub that takes nothing more does not hold the node's end. The thread is left to the process's end
+    /// then.
+    pub fn end(mut self, within: Duration) {
+        self.stop.store(true, Ordering::Release);
+        let until = std::time::Instant::now() + within;
+        if let Some(t) = self.thread.take() {
+            while !t.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
 impl Drop for UplinkHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -6791,6 +6806,33 @@ mod tests {
         assert!(matches!(r, Err(LinkError::Silent)), "{r:?}");
         assert!(took >= FAST.deadline, "{took:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// A link that does not end (a send to a hub that takes nothing) costs the node's stop its bound and no more; one that ends at once
+    /// costs next to nothing.
+    #[test]
+    fn a_link_that_does_not_end_holds_the_stop_only_for_its_bound() {
+        let ends_in = |busy: Duration| {
+            let stop = Arc::new(AtomicBool::new(false));
+            let seen = Arc::clone(&stop);
+            let thread = std::thread::spawn(move || {
+                while !seen.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(busy);
+            });
+            let link = UplinkHandle {
+                stop,
+                thread: Some(thread),
+            };
+            let began = std::time::Instant::now();
+            link.end(Duration::from_millis(300));
+            began.elapsed()
+        };
+        let stuck = ends_in(Duration::from_secs(30));
+        assert!(stuck >= Duration::from_millis(300), "{stuck:?}");
+        assert!(stuck < Duration::from_secs(10), "{stuck:?}");
+        assert!(ends_in(Duration::ZERO) < Duration::from_millis(300));
     }
 
     /// ADR-0070: after the process was suspended (here: the runtime blocked, as a stopped process is), the node gives the link up

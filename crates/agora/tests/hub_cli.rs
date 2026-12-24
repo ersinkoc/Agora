@@ -2403,7 +2403,7 @@ fn a_machine_that_has_not_come_back_after_the_hub_is_killed_is_shown_offline() {
         .stderr(log_to(&root.join("node.log")))
         .spawn()
         .unwrap();
-    let _node = Proc(node);
+    let mut node = Proc(node);
     let online = |s: &agora_protocol::v1::Snapshot| {
         s.nodes
             .iter()
@@ -2445,13 +2445,77 @@ fn a_machine_that_has_not_come_back_after_the_hub_is_killed_is_shown_offline() {
     again.0.kill().unwrap();
     again.0.wait().unwrap();
     let (back, addr) = start_hub(&home, &hub_dir, &format!("127.0.0.1:{port}"));
-    let _back = Proc(back);
+    let back = Proc(back);
     assert_eq!(listen(), addr);
     let end = Instant::now() + Duration::from_secs(30);
     while online(&first_snapshot(&home, &hub_dir, &addr)).map(|o| o.0) != Some(true) {
         assert!(Instant::now() < end, "the node never came back online");
         std::thread::sleep(Duration::from_millis(200));
     }
+
+    // The hub's log tells a machine that stopped from one that was cut off, and names no page of the TLS library's manual.
+    // (`terminate_process` asks on Unix; on Windows it ends the process, which is the second case.)
+    let hub_says = |what: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let log = std::fs::read_to_string(root.join("hub.log")).unwrap_or_default();
+            if log.contains(what) {
+                return assert!(!log.contains("https://docs.rs"), "{log}");
+            }
+            assert!(Instant::now() < end, "no {what:?} in the hub's log:\n{log}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    if cfg!(unix) {
+        let closed = "node link closed: laptop, by the machine itself";
+        let start_again = || {
+            let again = agora(&node_home, &["node", "run"])
+                .stdout(log_to(&root.join("node.log")))
+                .stderr(log_to(&root.join("node.log")))
+                .spawn()
+                .unwrap();
+            let again = Proc(again);
+            let end = Instant::now() + Duration::from_secs(30);
+            while online(&first_snapshot(&home, &hub_dir, &addr)).map(|o| o.0) != Some(true) {
+                assert!(
+                    Instant::now() < end,
+                    "the node started again never came online"
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            again
+        };
+        agora_platform::terminate_process(node.0.id()).unwrap();
+        node.0.wait().unwrap();
+        hub_says(closed);
+        assert!(!online(&first_snapshot(&home, &hub_dir, &addr)).unwrap().0);
+        node = start_again();
+
+        // A hub that has gone silent (stopped where it stands) does not hold the node's end: the wait for its link is bounded.
+        let signal = |what: &str| {
+            let pid = back.0.id().to_string();
+            assert!(Command::new("kill")
+                .args([what, &pid])
+                .status()
+                .unwrap()
+                .success());
+        };
+        signal("-STOP");
+        let asked = Instant::now();
+        agora_platform::terminate_process(node.0.id()).unwrap();
+        node.0.wait().unwrap();
+        let took = asked.elapsed();
+        signal("-CONT");
+        assert!(
+            took < Duration::from_secs(4),
+            "the node's end waited {took:?} for a silent hub"
+        );
+        node = start_again();
+    }
+    node.0.kill().unwrap();
+    node.0.wait().unwrap();
+    hub_says("node link ended: laptop connection: ");
+    drop(back);
 }
 
 /// `agora tui --hub-dir DIR` on the hub's machine, without `--hub` and without `machine.toml`: it dials the port the hub in that
