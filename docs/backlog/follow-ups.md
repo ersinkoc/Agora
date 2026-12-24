@@ -30,7 +30,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under Claude Code (29448) and the terminal keeper (19584). Both Git processes had ended by 06:25 and the file
   still blocked writes. The session reported no manual Git command then. No arguments or file contents were collected.
   Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
-  separate processes. Never discard a lock on age alone.
+  separate processes. Never discard a lock on age alone. Again on 2026-12-24 at 20:34:01: a 0-byte lock with no Git of the
+  checkout running and its owner unknown; after an exclusive open it was moved aside as
+  `.git/index.lock.stale-20261224-203401-agent170`, not deleted.
+
+- **`agora doctor` reads only the mode bits of the worktrees folder on macOS** (agent-36, 2026-12-24). An access list
+  (`chmod +a "everyone allow list,search"`, shown by `ls -le`) can let others into a folder whose mode stays 0700, and
+  `folder_access` does not read it. Nothing of Agora's makes such a list; reading it needs the ACL calls of macOS.
 
 - **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
   In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
@@ -558,6 +564,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   changes ADR-0147's one notice for each newest item, so an amendment first.
 
 ## Windows (**win**)
+
+- **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
+  `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` and its `…_node_stops_…` twin failed
+  once each with "timed out waiting for crash 1 of both on disk after 20.1 s" (`front_door.rs`, the wait after killing both
+  agents), while headless browser checks ran beside the build; the same tree was green on AERO. Not repeated alone, so whether it
+  is load or the kill itself (t-14570 added the details a failed `taskkill` gives) is not known; keep the limit until it is.
 
 - **Two Unix-only test files have Windows cases left** (read 2026-12-24). `agora-node/tests/host_updated.rs` (a tool that updated
   itself starts in host mode): the stand-in is a `sh` script whose probe answer waits 0.7 s or 8 s per build, and
