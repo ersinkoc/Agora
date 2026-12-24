@@ -312,7 +312,9 @@ snap_struct!(InterruptedView {
     resumable,
     at_ms,
     folder,
-    still_running
+    still_running,
+    not_brought_back,
+    not_brought_back_code
 });
 snap_struct!(SessionView {
     options,

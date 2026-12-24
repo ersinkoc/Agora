@@ -1073,13 +1073,15 @@ All additions; nothing published changed.
   (`running` false, state `done`, so it reads "finished") and adds `AgentSnapshot.interrupted` (40), `resumable` (41),
   `interrupted_at_ms` (42) and `folder` (43); its next `AgentStarted` clears them. An agent the hub never saw (its store was reset)
   is listed from the event alone. `agent.forget` works on it like on any closed agent.
-- **Why it did not come back** (ADR-0205; the fields only: no node sets them yet and no hub fills the snapshot).
+- **Why it did not come back** (ADR-0205; no node sets the fields yet).
   `AgentInterrupted.not_brought_back` (13, snapshot `AgentSnapshot.not_brought_back` 72) says why the node did not bring the agent back
   by itself at this start: `not_covered` (its `resume` policy covers neither the kind nor the folder), `no_session` (it has no session
   id for it), `cooldown` (it brought it back by itself less than 10 minutes ago), `over_limit` (more agents waited than it brings back
   at one start) or `refused` (it tried, and `not_brought_back_code`, 14 and 73, is the refusal's error code, never its parameters).
   Empty means not said: an older node, or an agent that still waits for its turn. A reader takes a word it does not know as empty. What
-  is offered still follows `resumable`. The next `AgentStarted` clears both.
+  is offered still follows `resumable`. The next `AgentStarted` clears both. The event said again with the same `interrupted_at_ms`
+  changes only what it says of the stop (the reason, `resumable`, `still_running`, `folder`), not the agent's unread mark, claims or times;
+  a `refused` that comes after the agent has started again changes nothing.
 - **Still running.** The ledger also records each agent's pid, process group and start time. `AgentInterrupted.still_running` (10,
   snapshot `AgentSnapshot.still_running` 44) says its process from before the restart still runs (same pid, same start time; a node
   killed without stopping its agents). Then `agent.resume` answers `agent.still_running`, and `agent.stop` with its id ends exactly

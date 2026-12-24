@@ -26,7 +26,7 @@ use crate::projection::View;
 use crate::store::{EventStore, SqliteStore, StoreError};
 
 const MAGIC: &[u8] = b"agora-checkpoint\0";
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 /// How many events of the log a checkpoint is tied to: the ones at an eighth, two eighths ... of its position (the last is at it). A log
 /// that was replaced (an import, a restore) and happens to hold the same event at the position is still refused by the others.
 const ANCHORS: u64 = 8;
@@ -714,6 +714,20 @@ mod tests {
                 ..Default::default()
             }),
         ));
+        // And an interrupted agent, so its own fields are guarded too (ADR-0205).
+        view.apply(&ev(
+            "n1",
+            5,
+            agora_protocol::v1::event::Body::AgentInterrupted(
+                agora_protocol::v1::AgentInterrupted {
+                    agent_id: "left".into(),
+                    interrupted_at_ms: 9,
+                    not_brought_back: "refused".into(),
+                    not_brought_back_code: "agent.folder_changed".into(),
+                    ..Default::default()
+                },
+            ),
+        ));
         assert!(!view.nodes.is_empty());
         assert!(!view.agents.is_empty(), "the view holds an agent");
         let mut body = Vec::new();
@@ -723,8 +737,8 @@ mod tests {
         assert_eq!(
             (FORMAT, sum.as_str()),
             (
-                8,
-                "6a5f128a98733cba616958a5eae91e652badf6f3a9ecc7e4480199b8f63858c3"
+                9,
+                "0bf5394ababf46f53e2ece216a2c07108afbf26c6bab856a2901aca69d59fb4c"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );

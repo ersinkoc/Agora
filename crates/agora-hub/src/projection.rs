@@ -557,6 +557,9 @@ pub struct InterruptedView {
     pub folder: String,
     /// Its process from before the node's restart still runs: Stop it before Resume.
     pub still_running: bool,
+    /// ADR-0205: why the node did not bring it back by itself, and the refusal's code; empty when it did not say.
+    pub not_brought_back: String,
+    pub not_brought_back_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2379,6 +2382,27 @@ impl View {
             // ADR-0060: kept with the closed agents ("finished"), with what Resume or Start again needs. An agent the hub never saw
             // (its store was reset) is listed from the event alone.
             Body::AgentInterrupted(e) => {
+                let said = InterruptedView {
+                    resumable: e.resumable,
+                    at_ms: e.interrupted_at_ms,
+                    folder: e.folder.clone(),
+                    still_running: e.still_running,
+                    not_brought_back: e.not_brought_back.clone(),
+                    not_brought_back_code: e.not_brought_back_code.clone(),
+                };
+                // ADR-0205: the same stop said again, with why it was not brought back, changes what it says of the stop alone. A refusal that comes
+                // after a run has started since stops nothing.
+                if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
+                    let stopped = !a.running && !a.awaiting_restart_start;
+                    match &mut a.interrupted {
+                        Some(i) if stopped && i.at_ms == said.at_ms => {
+                            *i = said;
+                            return;
+                        }
+                        None if a.running && e.not_brought_back == "refused" => return,
+                        _ => {}
+                    }
+                }
                 let a = self
                     .agents
                     .entry(q(&e.agent_id))
@@ -2453,12 +2477,7 @@ impl View {
                 a.session.commands = None;
                 a.set_state(AgentState::Done, ev.at_ms);
                 a.restart = None;
-                a.interrupted = Some(InterruptedView {
-                    resumable: e.resumable,
-                    at_ms: e.interrupted_at_ms,
-                    folder: e.folder.clone(),
-                    still_running: e.still_running,
-                });
+                a.interrupted = Some(said);
             }
             Body::AgentSessionOptions(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
@@ -4737,7 +4756,7 @@ pub(crate) mod tests {
                 resumable: true,
                 at_ms: 99,
                 folder: "/work/a".into(),
-                still_running: false,
+                ..Default::default()
             })
         );
         // Said again by a resync: still one agent, still interrupted.
@@ -6390,6 +6409,72 @@ pub(crate) mod tests {
             }),
         ));
         assert_eq!(shown(&v), (0, 0));
+    }
+
+    /// ADR-0205: the same stop said again with its reason changes the reason alone, whatever the agent's record holds; a forgotten agent
+    /// stays forgotten, its next start clears the reason, and a refusal that comes after that start stops nothing.
+    #[test]
+    fn a_reason_said_after_the_interruption_changes_nothing_else() {
+        let said = |at: u64, why: &str, code: &str| {
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "a".into(),
+                kind: "claude-code".into(),
+                folder: "/work/a".into(),
+                resumable: true,
+                interrupted_at_ms: at,
+                not_brought_back: why.into(),
+                not_brought_back_code: code.into(),
+                ..Default::default()
+            })
+        };
+        let why = |v: &View| {
+            v.agents["n1/a"]
+                .interrupted
+                .as_ref()
+                .map(|i| (i.not_brought_back.clone(), i.not_brought_back_code.clone()))
+        };
+        let reason = |w: &str, c: &str| Some((w.to_string(), c.to_string()));
+        let mut v = View::default();
+        // At its position in the log, as the hub applies it: `run_since` is one.
+        let at = |v: &mut View, e: Event| v.apply_positioned(e.seq, &e);
+        at(&mut v, ev("n1", 1, started("a")));
+        at(&mut v, ev("n1", 2, node_online("n1")));
+        at(&mut v, ev("n1", 3, said(99, "", "")));
+        assert_eq!(why(&v), reason("", ""));
+        let mut before = v.agents["n1/a"].clone();
+        at(
+            &mut v,
+            ev("n1", 4, said(99, "refused", "agent.folder_changed")),
+        );
+        assert_eq!(why(&v), reason("refused", "agent.folder_changed"));
+        before.interrupted = v.agents["n1/a"].interrupted.clone();
+        assert_eq!(v.agents["n1/a"], before, "only the reason");
+        // Another stop is a new interruption, with its own reason or none.
+        at(&mut v, ev("n1", 5, said(200, "cooldown", "")));
+        assert_eq!(why(&v), reason("cooldown", ""));
+        assert_ne!(v.agents["n1/a"].run_since, before.run_since);
+        at(
+            &mut v,
+            ev(
+                RESERVED_HUB_ID,
+                6,
+                Body::AgentForgotten(agora_protocol::v1::AgentForgotten {
+                    agent_id: "n1/a".into(),
+                }),
+            ),
+        );
+        at(
+            &mut v,
+            ev("n1", 7, said(200, "refused", "agent.folder_changed")),
+        );
+        assert!(v.agents["n1/a"].forgotten);
+        at(&mut v, ev("n1", 8, started("a")));
+        assert!(v.agents["n1/a"].interrupted.is_none());
+        at(
+            &mut v,
+            ev("n1", 9, said(200, "refused", "agent.folder_changed")),
+        );
+        assert!(v.agents["n1/a"].running && v.agents["n1/a"].interrupted.is_none());
     }
 
     /// ADR-0147 Amendment B (t-3966): an unread count's keys are kept with it, bounded again (64, the count), and cleared with it.
