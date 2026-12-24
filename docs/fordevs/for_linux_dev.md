@@ -35,6 +35,10 @@ Cross-review of the other machines' pull requests, schema and ADR drafting (the 
 (the maintainer authorized the merger to push the tag, `git tag vX.Y.Z && git push origin vX.Y.Z`, once main `ci` and `bench` are
 green on the release commit; see `CHANGELOG.md`). Before the release commit, `scripts/update-prices.sh` refreshes the bundled model price snapshot
 and `scripts/local-ci.sh` (which runs `scripts/check-prices-catalog.sh`) is green. Before the tag is pushed, [the update is
-rehearsed](update-rehearsal.md) from the last two published versions to the candidate. Once SignPath is set up (ADR-0077, the comments in `.github/workflows/release.yml`),
+rehearsed](update-rehearsal.md) from the last two published versions to the candidate, and `scripts/check-release-install.sh` (Linux and
+macOS) and `scripts/check-release-install.ps1` (Windows) are green against the release that is out, without their desktop option on a
+person's machine. Run them again once the new release is published: only then do they check the new files, and the second name `wing`,
+which the installers make from 0.3.99 on. `install.sh` and `install.ps1` are served from `main`: a change to them reaches people with
+the push, beside the release that is out, not with the next one. Once SignPath is set up (ADR-0077, the comments in `.github/workflows/release.yml`),
 the Windows build of a tag waits up to an hour for the maintainer to approve its signing request in SignPath, so tell them when you
 push the tag.

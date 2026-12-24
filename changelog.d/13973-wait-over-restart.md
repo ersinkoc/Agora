@@ -1,3 +1,2 @@
-- An agent that waits for messages (`inbox_wait` with `since`) no longer gets an error when Agora restarts or updates on its machine:
-  the wait goes on and gives the messages once the service is back. An agent keeps the mesh connection program it was started with, so
-  this helps an agent from its next start on.
+- An agent that waits for messages from other agents no longer gets an error when Agora restarts or updates on its machine: it goes on
+  waiting and gets the messages once Agora is back. This helps agents you start after this update.

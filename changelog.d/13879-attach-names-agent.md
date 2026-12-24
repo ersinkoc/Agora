@@ -1,1 +1,1 @@
-- `agora terminal attach` names an agent it cannot find as you typed it, and `agora tui` on a computer without an Agora says how to set one up (t-13879).
+- `agora terminal attach` names an agent it cannot find as you typed it, and `agora tui` on a computer without an Agora says how to set one up.

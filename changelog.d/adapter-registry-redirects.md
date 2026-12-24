@@ -1,2 +1,2 @@
-- `agora adapter install` and `agora adapter update` no longer follow a redirect from an HTTPS registry to an HTTP address. Another HTTPS host
-  is still followed, at most five times in a row. A registry on this machine over HTTP may redirect only to HTTPS.
+- `agora adapter install` and `agora adapter update` no longer follow a redirect from a secure (https) address to one that is not, and follow at
+  most five redirects in a row.

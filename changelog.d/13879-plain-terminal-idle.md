@@ -1,1 +1,1 @@
-- A plain terminal keeps reading Idle, not Unknown, after Agora restarts on its machine (t-13879).
+- A plain terminal still shows Idle after Agora restarts on its machine. It showed Unknown.

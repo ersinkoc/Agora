@@ -1,1 +1,0 @@
-- The terminal client names the field a saved layout is refused for.

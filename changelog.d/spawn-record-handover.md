@@ -1,2 +1,2 @@
-- An agent's process left over from a service that was killed is ended or taken up at the next start also when it changed its name at that
-  very moment. Before, it could run on, rarely, with nothing in Agora showing it.
+- An agent that was just starting when Agora's service was killed no longer runs on unseen, which happened rarely: the next start ends it
+  or shows it again.

@@ -1,3 +1,3 @@
-- A machine you add to your Agora came back after a restart only once someone ran `agora` there. Its first `agora` now asks
-  `Start Agora when you log in? [Y/n]`, as the first machine's does. Machines added earlier are not asked: `agora status` and
-  `agora doctor` say when no login service is set up, and `agora service install` sets one up (F519301, ADR-0062).
+- A machine you add to your Agora can now start Agora by itself when you log in: its first `agora` asks, as the first machine's does.
+  Before, it came back after a restart only once somebody ran `agora` there. Machines you added earlier are not asked: `agora status` and
+  `agora doctor` say when this is not set up, and `agora service install` sets it up.

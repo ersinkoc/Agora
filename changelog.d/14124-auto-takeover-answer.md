@@ -1,1 +1,0 @@
-- If the connection drops while saving Automatic take-over, the window now says the change may have taken effect and points to the setting to check before trying again.

@@ -1,1 +1,1 @@
-- The machine update result keeps the version you started from beside the new version (t-13879).
+- After you update a machine from the window, the result names the version it came from beside the new one until you close it.

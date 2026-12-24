@@ -1,1 +1,0 @@
-- On narrow screens, Automatic take-over shows each machine’s full name above its role and ordering buttons.

@@ -1,2 +1,2 @@
-- The Windows install script takes its files over HTTPS only, also after a redirect, and follows at most five redirects; an address
-  that is not HTTPS, or a sixth redirect, is refused and named.
+- The Windows installer takes its files over https only, also after a redirect, and follows at most five redirects. When it refuses an
+  address, it names it.

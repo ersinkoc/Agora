@@ -1,1 +1,1 @@
-- An agent that was stopped or interrupted and then started again no longer shows as Finished while it runs after Agora restarts on its machine (t-13879).
+- An agent that was stopped or interrupted and then started again no longer shows as Finished while it runs after Agora restarts on its machine.

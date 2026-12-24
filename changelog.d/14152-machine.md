@@ -1,1 +1,0 @@
-- The Machines list keeps long machine names and their IDs readable on narrow screens.

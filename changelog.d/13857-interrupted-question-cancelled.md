@@ -1,1 +1,2 @@
-- After a restart, an agent that was asking you something no longer shows its question as waiting for your answer while it is only offered to Resume: the question is shown as cancelled, as after a stop (t-13857).
+- After a restart, an agent that you can only resume no longer shows its old question as waiting for your answer. The question is shown as
+  cancelled, as after a stop.
