@@ -1526,6 +1526,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         }
         Cmd::GitStatus(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
+            // A window whose view of the changes stays open asks this now and then.
+            ctx.git_asked.note(&wt, std::time::Instant::now());
             // t-5165: bounded as `git.diff` is, so the answer comes before the hub gives up. Counts git had not finished are no
             // counts: the time running out is answered as the node not answering in time, never as zeros.
             let st = git::status_until(&wt, std::time::Instant::now() + git::WINDOW_GIT_TIME)
@@ -1551,6 +1553,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         }
         Cmd::GitDiff(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
+            ctx.git_asked.note(&wt, std::time::Instant::now());
             let path = (!g.path.is_empty()).then_some(g.path.as_str());
             // A path is a path inside the workspace: no absolute paths, no `..`, no git pathspec magic (`:(...)`).
             if path.is_some_and(|p| {

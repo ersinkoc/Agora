@@ -37,6 +37,7 @@ import { JOB_CAPABILITY, jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
 import { InitialConnection, WindowCutOff } from './net/agentLife';
 import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
+import { attachOpenChanges } from './net/openChanges';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
 import { MachineTypingContext, TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type MachineTypingSeen, type TypingGrants } from './terminal/typingOk';
@@ -1567,6 +1568,8 @@ export function App() {
     return s;
   }, [api, agents]);
 
+  // A Changes view left open keeps its folder fresh on the machine (net/openChanges.ts).
+  useEffect(() => { attachOpenChanges(api ? (node, body) => api.command(node, body) : undefined); return () => attachOpenChanges(undefined); }, [api]);
   const loadDiff = useCallback(async (a: AgentTileModel, path = ''): Promise<DiffSource> => {
     if (!api || !a.workspaceRef) return '';
     const ok = await api.command(a.workspaceRef.node, a.workspaceRef.directory ? { workspaceQuery: { workspaceId: a.workspaceRef.id, operation: 'diff', path } } : { gitDiff: { worktreeId: a.workspaceRef.id, path } });

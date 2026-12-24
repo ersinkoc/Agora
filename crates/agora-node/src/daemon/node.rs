@@ -874,6 +874,7 @@ impl Node {
             chat.close_waiting(&agora_core::AgentId::new(e.agent_id), now_ms());
         }
         let git_wake = Arc::new(crate::nudge::Nudge::default());
+        let git_asked = Arc::new(crate::git_rest::Asked::default());
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).
         let stop = Arc::new(AtomicBool::new(false));
@@ -1466,6 +1467,7 @@ impl Node {
         .with_message_keys(&cfg.data_dir)
         .with_reply_files(Arc::clone(&reply_files))
         .with_git_wake(Arc::clone(&git_wake))
+        .with_git_asked(Arc::clone(&git_asked))
         .with_spawner(Arc::clone(&spawner))
         .with_ledger(Arc::clone(&ledger))
         .with_parked_helpers(Arc::clone(&parked_helpers))
@@ -2623,7 +2625,16 @@ impl Node {
             std::thread::Builder::new()
                 .name("agora-git".into())
                 .spawn(move || {
-                    watch_git(&sup, &ev, &mesh, &stop, &git_wake, git_paused, post_commit)
+                    watch_git(
+                        &sup,
+                        &ev,
+                        &mesh,
+                        &stop,
+                        &git_wake,
+                        &git_asked,
+                        git_paused,
+                        post_commit,
+                    )
                 })?
         };
         let held_watch = if policy.held_notice {

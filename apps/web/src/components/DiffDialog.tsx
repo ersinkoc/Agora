@@ -6,6 +6,7 @@ import type { DiffSource } from '../net/diff';
 import { ChangesView } from './ChangesView';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
+import { useOpenChanges } from '../net/openChanges';
 
 // What one agent's workspace holds that is not committed, as a review screen (docs/ux/review.md): changed files on the left, one
 // file's changes on the right. The agent's tile is replaced on every fleet update; the changes are read again only when asked, or
@@ -16,6 +17,7 @@ export function DiffDialog({ agent, load, read, onClose }: {
   read?: (path: string) => Promise<Uint8Array>;
   onClose: () => void;
 }) {
+  useOpenChanges(agent.workspaceRef);
   const latest = useRef(agent);
   latest.current = agent;
   const readRef = useRef(read);

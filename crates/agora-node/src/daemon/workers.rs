@@ -344,6 +344,11 @@ impl StatusRefresh {
         }
     }
 
+    /// Whether `path` is left alone since its counts ran out of time.
+    fn rests(&self, path: &Path) -> bool {
+        self.resting.contains_key(path)
+    }
+
     /// Forgets the workspaces `keep` does not name.
     pub(super) fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
         self.known.retain(|p, _| keep(p));
@@ -453,12 +458,15 @@ pub(super) fn watch_held(
 /// workspace is reported too, so a client that connects later sees the current state from the event log.
 /// `wake` (set when an agent starts) ends the wait between rounds early, so a new folder's changes are counted at once.
 /// It also makes every folder's count be said again: a start registers its folder with no count, even one already counted.
+/// A folder where nothing moves is read less often ([`crate::git_rest`]); `asked`: the folders whose changes a client asked for.
+#[allow(clippy::too_many_arguments)] // the node's shared handles, one caller
 pub(super) fn watch_git(
     sup: &Mutex<Supervisor>,
     ev: &EventSink,
     mesh: &crate::mesh_server::MeshServer,
     stop: &AtomicBool,
     wake: &crate::nudge::Nudge,
+    asked: &crate::git_rest::Asked,
     paused: Arc<AtomicBool>,
     mut post_commit: Option<crate::github::post_commit::Wake>,
 ) {
@@ -468,9 +476,26 @@ pub(super) fn watch_git(
         paused,
         ..Default::default()
     };
+    let mut rest = crate::git_rest::Rest::default();
     wake.sleeps_here();
     while !stop.load(Ordering::Acquire) {
-        let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
+        let (views, mut signs) = {
+            let sup = sup.lock().unwrap_or_else(|e| e.into_inner());
+            let views = sup.list();
+            let mut signs = std::collections::HashMap::<PathBuf, Vec<_>>::new();
+            for v in views.iter().filter(|v| v.running) {
+                signs
+                    .entry(v.worktree.clone())
+                    .or_default()
+                    .push(crate::git_rest::Sign {
+                        id: v.id.clone(),
+                        state: v.state,
+                        terminal: sup.terminal(&v.id).map(|t| (t.seq(), t.inputs())),
+                    });
+            }
+            (views, signs)
+        };
+        rest.retain(|path| views.iter().any(|v| v.running && v.worktree == path));
         last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
         refresh.retain(|path| views.iter().any(|v| v.worktree == path));
         // Shared sessions have one Git status call per directory. A legacy and a new binding each need their event.
@@ -487,7 +512,14 @@ pub(super) fn watch_git(
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            let Some(st) = refresh.check(path, REFRESH_GIT_TIME) else {
+            let signs = signs.remove(path).unwrap_or_default();
+            // One whose last read ran out of time counts its own rounds, without starting git.
+            if !refresh.rests(path) && !rest.due(path, signs, asked, Instant::now()) {
+                continue;
+            }
+            let st = refresh.check(path, REFRESH_GIT_TIME);
+            rest.read(path, st.clone());
+            let Some(st) = st else {
                 continue;
             };
             // Agents see how many files are changed in each other's workspace (`workspace_status`).
@@ -524,6 +556,7 @@ pub(super) fn watch_git(
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
             if wake.take() {
                 refresh.retry_now();
+                rest.wake();
                 // A start registers its folder again with no count (#1017), also a folder another agent shares, whose changes are
                 // the same: every folder's count is said again, so it follows that registration for the hub and every window.
                 last.clear();
@@ -533,6 +566,7 @@ pub(super) fn watch_git(
                 .as_mut()
                 .is_some_and(|wake| wake.changed(Instant::now()))
             {
+                rest.wake();
                 break;
             }
             // A start, or the stop (`Node::wake_resting`), that came since the looks above ends this at once.

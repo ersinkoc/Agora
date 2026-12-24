@@ -8,6 +8,7 @@ import type { HeldFile } from '../net/fileview';
 import { FilesView } from './FilesView';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
+import { useOpenChanges } from '../net/openChanges';
 
 // The files of one agent's workspace in a window of their own (the same view a Files pane shows). The agent's tile is replaced on
 // every fleet update; the files are read again only when asked, or for another agent.
@@ -20,6 +21,7 @@ export function FilesDialog({ agent, files, load, onClose, returnFocus, held }: 
   onClose: () => void;
   returnFocus?: HTMLElement;
 }) {
+  useOpenChanges(load && agent.git !== false ? agent.workspaceRef : undefined);
   const latest = useRef(agent);
   latest.current = agent;
   const loadFor = useCallback((path?: string) => (load ? load(latest.current, path) : Promise.resolve<DiffSource>('')), [load, agent.id]); // eslint-disable-line react-hooks/exhaustive-deps

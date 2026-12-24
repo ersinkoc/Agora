@@ -164,6 +164,8 @@ pub struct ControlContext {
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
     git_wake: Option<Arc<crate::nudge::Nudge>>,
+    /// t-14105: the folders whose changes a client asked for; the Git watcher goes on reading them every round.
+    git_asked: Arc<crate::git_rest::Asked>,
     /// An explicit status request can notice that Git works again before the watcher's next retry.
     pub(crate) git_paused: Arc<AtomicBool>,
     /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
@@ -284,6 +286,7 @@ impl ControlContext {
             manifests_seen: Mutex::new(None),
             spawn: None,
             git_wake: None,
+            git_asked: Default::default(),
             git_paused: Arc::default(),
             ledger: None,
             parked_helpers: None,
@@ -431,6 +434,13 @@ impl ControlContext {
     #[must_use]
     pub fn with_git_wake(mut self, wake: Arc<crate::nudge::Nudge>) -> Self {
         self.git_wake = Some(wake);
+        self
+    }
+
+    /// t-14105: where a client's question for a folder's changes is noted for the node's Git watcher.
+    #[must_use]
+    pub fn with_git_asked(mut self, asked: Arc<crate::git_rest::Asked>) -> Self {
+        self.git_asked = asked;
         self
     }
 

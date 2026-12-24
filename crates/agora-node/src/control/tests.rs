@@ -152,6 +152,79 @@ mod idempotency_tests {
         assert_eq!(a, b, "both attempts get the one answer");
     }
 
+    /// t-14105: reading a folder's changes, and the `git.status` a view that stays open sends, keep the Git watch at its short interval.
+    #[test]
+    fn a_question_for_a_folders_changes_is_noted_for_the_git_watch() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !sh_on_path() {
+            crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-asked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "proj".into(),
+                root: repo,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
+        let mut c = Client::connect(&sock).unwrap();
+        agent_of(c.call(Cmd::AgentStart(v1::AgentStart {
+            kind: "shell".into(),
+            ..Default::default()
+        })));
+        let started = ctx.sup().list();
+        let folder = started[0].worktree.clone();
+        let worktree_id = folder.to_string_lossy().into_owned();
+        let mut asked = Vec::new();
+        for cmd in [
+            Cmd::GitDiff(v1::GitDiff {
+                worktree_id: worktree_id.clone(),
+                ..Default::default()
+            }),
+            Cmd::GitStatus(v1::GitStatus { worktree_id }),
+        ] {
+            ctx.git_asked.forget();
+            asked.push(ctx.git_asked.lately(&folder, Instant::now()));
+            assert!(c.call(cmd).unwrap().is_ok());
+            asked.push(ctx.git_asked.lately(&folder, Instant::now()));
+        }
+        for v in &started {
+            let _ = ctx.sup().stop(&v.id);
+        }
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(asked, [false, true, false, true]);
+    }
+
     /// ADR-0108: a node with a ledger and a saving chat board, its transcript writer running.
     struct Forgetting {
         ctx: ControlContext,

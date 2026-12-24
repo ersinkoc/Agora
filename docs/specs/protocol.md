@@ -533,7 +533,7 @@ Initial event families:
 | Family | Examples |
 | --- | --- |
 | node | `NodeOnline`, `NodeOffline`, `NodeResources`, `NodeLink` (hub-written presence, ADR-0070) |
-| project | `CheckoutDiscovered`, `WorktreeCreated`, `WorktreeRemoved`, `GitStatusChanged` (the node checks each running agent's workspace every 5 s and reports when the changed-file count, line counts or HEAD differ from the last report; t-5165: a workspace whose check runs past 10 s keeps its last counts and is checked again after 12 rounds, so its counts can be up to about 70 s old) |
+| project | `CheckoutDiscovered`, `WorktreeCreated`, `WorktreeRemoved`, `GitStatusChanged` (the node checks each running agent's workspace every 5 s and reports when the changed-file count, line counts or HEAD differ from the last report; t-5165: a workspace whose check runs past 10 s keeps its last counts and is checked again after 12 rounds, so its counts can be up to about 70 s old; t-14105: a workspace that read the same three times in a row while none of its agents worked, drew or was typed to is checked every 15 s until something moves, an agent starts, or a client asks for its diff or its `git.status`, which keeps it at 5 s for 30 minutes; a web view of the changes that stays open sends `git.status` every 25 minutes while its page is shown, and once more a minute after one that failed) |
 | agent | `AgentStarted`, `AgentStateChanged`, `AgentSessionReported`, `AgentUsageReported`, `AgentQuotaObserved` (ADR-0091), `AgentAlwaysAllowed` (ADR-0101), `AgentUnreadChanged` (ADR-0147 Amendment A), `AgentExited` |
 | terminal | `TerminalOpened`, `TerminalTitleChanged`, `TerminalClosed` |
 | approval | `ApprovalRequested`, `ApprovalResolved`, `AgentStartRefused` (ADR-0057) |

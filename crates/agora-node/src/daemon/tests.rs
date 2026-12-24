@@ -4239,8 +4239,19 @@ mod rest_tests {
             crate::mesh_server::MeshServer::new(&root.join("mesh"), Default::default()).unwrap();
         let (stop, wake) = (AtomicBool::new(false), crate::nudge::Nudge::default());
         std::thread::scope(|s| {
-            let watch =
-                s.spawn(|| watch_git(&sup, &events, &mesh, &stop, &wake, Default::default(), None));
+            let watch = s.spawn(|| {
+                let asked = Default::default();
+                watch_git(
+                    &sup,
+                    &events,
+                    &mesh,
+                    &stop,
+                    &wake,
+                    &asked,
+                    Default::default(),
+                    None,
+                )
+            });
             let asleep = || std::thread::sleep(Duration::from_millis(300));
             asleep();
             let from = Instant::now();

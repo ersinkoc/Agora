@@ -5,6 +5,7 @@ import { machineKey, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import type { HeldFile } from '../net/fileview';
+import { useOpenChanges } from '../net/openChanges';
 import { folderChoices, folderKey, type ToolPanel } from '../net/paneTools';
 import type { TerminalSource } from '../terminal/source';
 import { Menu, type MenuItem } from '../layout/Menu';
@@ -98,6 +99,7 @@ export function ChangesPane({ agent, fleet, loadDiff, filesOf, onPick }: { agent
   const latest = useRef({ loadDiff, agent });
   latest.current = { loadDiff, agent };
   const load = useCallback((path?: string): Promise<DiffSource> => latest.current.loadDiff?.(latest.current.agent, path) ?? Promise.resolve(''), [folderKey(agent)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOpenChanges(loadDiff && agent.workspaceRef);
   if (!agent.workspaceRef) return <NoFolder panel="changes" />;
   if (!loadDiff) return <Offline panel="changes" />;
   const files = filesOf?.(agent);
@@ -115,6 +117,7 @@ export function FilesPane({ agent, fleet, loadDiff, filesOf, onPick, held }: { a
   const latest = useRef({ loadDiff, agent });
   latest.current = { loadDiff, agent };
   const load = useCallback((path?: string): Promise<DiffSource> => latest.current.loadDiff?.(latest.current.agent, path) ?? Promise.resolve(''), [folderKey(agent)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOpenChanges(files && loadDiff && agent.git !== false ? agent.workspaceRef : undefined);
   if (!agent.workspaceRef) return <NoFolder panel="files" />;
   if (!files) return <Offline panel="files" />;
   return (
