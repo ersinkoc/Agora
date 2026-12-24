@@ -1959,10 +1959,12 @@ fn there(path: &Path) -> Result<bool, StoreError> {
     path.try_exists().map_err(io_error)
 }
 
-/// Beside an older database while a process brings it up to date alone ([`make_alone`]), so that whoever waits for it knows it is that and
-/// not a restore. It says something only while the lock is held: one that a killed process left behind means nothing.
+/// Beside a database while a process makes it or brings it up to date alone ([`make_alone`]), so that whoever waits for it knows it is
+/// that and not a restore. It says something only while the lock is held: one that a killed process left behind means nothing, and the
+/// next to have the lock removes it.
 const MAKING: &str = ".making";
-/// How long an open waits for another process that brings the database up to date: it adds steps to a history of any size.
+/// How long an open waits for another process that makes the database or brings it up to date: a new one waits for a slow disk, an older
+/// one has steps added to a history of any size.
 const MAKING_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long a process tries to have an older database alone to bring it up to date. An older hub that still runs on it never lets go.
 const ALONE_WAIT: std::time::Duration =
@@ -1986,22 +1988,24 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
         // Looked at under the shared lock: a restore in progress is not touched, not even by a look.
         match lock_now(path, false) {
             Ok(Some(_shared)) => {
+                // Left by a killed process: with the shared lock held nobody is making, and it would pass a later restore off as an
+                // update. Also where a hub runs on an older database, whose lock is the shared one: that is told apart here.
+                let _ = std::fs::remove_file(beside(path, MAKING));
                 // A stopped restore or import comes first, which the caller's open ends.
                 if unsettled(path)? {
                     return Ok(());
                 }
                 match behind(path) {
-                    Behind::No => {
-                        // Left by a killed process: with the shared lock held nobody is making, and it would pass a later restore off
-                        // as an update.
-                        let _ = std::fs::remove_file(beside(path, MAKING));
-                        return Ok(());
-                    }
+                    Behind::No => return Ok(()),
                     Behind::New => most = NEW_WAIT,
                     Behind::Older => most = ALONE_WAIT,
                 }
             }
             Ok(None) => {
+                // Waited for here and not only in the caller's open: when that process dies midway, this one makes it.
+                if there(&beside(path, MAKING))? {
+                    most = MAKING_WAIT;
+                }
                 std::thread::sleep(pause);
                 continue;
             }
@@ -2013,23 +2017,20 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
                     return Ok(());
                 }
                 // Looked at again: another process may have made it between the two locks.
-                let marker = match behind(path) {
-                    Behind::No => return Ok(()),
-                    Behind::New => None,
-                    Behind::Older => Some(beside(path, MAKING)),
-                };
-                if let Some(m) = &marker {
-                    let _ = std::fs::write(m, b"");
+                if matches!(behind(path), Behind::No) {
+                    return Ok(());
                 }
+                let marker = beside(path, MAKING);
+                let _ = std::fs::write(&marker, b"");
+                #[cfg(test)]
+                tests::slow_disk(path);
                 let made = Connection::open(path)
                     .map_err(StoreError::from)
                     .and_then(|conn| {
                         conn.pragma_update(None, "journal_mode", "WAL")?;
                         SqliteStore::init(conn).map(drop)
                     });
-                if let Some(m) = &marker {
-                    let _ = std::fs::remove_file(m);
-                }
+                let _ = std::fs::remove_file(&marker);
                 return made;
             }
             Ok(None) => std::thread::sleep(pause),
@@ -2128,10 +2129,13 @@ fn open_shared(path: &Path) -> Result<Option<std::fs::File>, StoreError> {
     let mut looks = 0;
     while looks < 3 {
         looks += 1;
+        let marker = beside(path, MAKING);
+        // Looked at before the wait too: the other process may end right after it, its marker gone when this one looks again.
+        let making = there(&marker)?;
         let held = match lock_of(path, false) {
             Ok(Some(held)) => Some(held),
-            // F518963: not a restore: another process brings the database up to date, and this one goes on when it has.
-            Ok(None) if there(&beside(path, MAKING))? && start.elapsed() < MAKING_WAIT => {
+            // F518963: not a restore: another process makes the database or brings it up to date, and this one goes on when it has.
+            Ok(None) if (making || there(&marker)?) && start.elapsed() < MAKING_WAIT => {
                 looks -= 1;
                 continue;
             }
@@ -2180,6 +2184,8 @@ impl<'a> Alone<'a> {
             ))
         })?;
         let alone = Self { dest, _lock: lock };
+        // Left by a killed process: whoever waits for this move would take it for an update.
+        let _ = std::fs::remove_file(beside(dest, MAKING));
         alone.settle()?;
         Ok(alone)
     }
@@ -2464,6 +2470,17 @@ mod tests {
         SqliteStore::open_in_memory().expect("open")
     }
 
+    /// A file of this name in a database's folder makes its making take [`SLOW_FOR`], longer than any other process waits for a lock.
+    const SLOW: &str = "slow-disk";
+    const SLOW_FOR: std::time::Duration = std::time::Duration::from_secs(ALONE_WAIT.as_secs() + 1);
+
+    /// What [`make_alone`] does in a test where a real disk may take its time.
+    pub(super) fn slow_disk(path: &Path) {
+        if path.parent().is_some_and(|d| d.join(SLOW).exists()) {
+            std::thread::sleep(SLOW_FOR);
+        }
+    }
+
     /// F518963: `agora hub code` beside a hub's very first start is several processes making one database; each of them opens it.
     #[test]
     fn a_new_database_opened_by_several_at_once_is_made_once() {
@@ -2490,6 +2507,78 @@ mod tests {
             assert_eq!(failed, Vec::<String>::new(), "round {round}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same on a slow disk: while one process makes the new database, for longer than any other waits for a lock, the others wait for
+    /// it and none says that a restore is running. [`slow_disk`] stands for the disk.
+    #[test]
+    fn a_new_database_that_takes_long_to_make_is_waited_for() {
+        let d = tmpdir("slow-disk");
+        std::fs::write(d.join(SLOW), b"").unwrap();
+        let path = d.join(HUB_DB);
+        let start = std::sync::Barrier::new(3);
+        let asked = std::time::Instant::now();
+        let failed: Vec<String> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..3)
+                .map(|_| {
+                    s.spawn(|| {
+                        start.wait();
+                        SqliteStore::open(&path).err()
+                    })
+                })
+                .collect();
+            all.into_iter()
+                .filter_map(|t| t.join().unwrap())
+                .map(|e| e.to_string())
+                .collect()
+        });
+        assert_eq!(failed, Vec::<String>::new());
+        assert!(asked.elapsed() >= SLOW_FOR, "the disk was not slow");
+        assert!(!beside(&path, MAKING).exists());
+    }
+
+    /// A process killed while it made the new database leaves its marker: the next start makes the database at once, and a restore is
+    /// not taken for an update by those that wait for it.
+    #[test]
+    fn a_marker_left_beside_a_new_database_holds_nobody_up() {
+        let dir = std::env::temp_dir().join(format!("agora-store-left-{}", std::process::id()));
+        for begun in [false, true] {
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(HUB_DB);
+            if begun {
+                std::fs::write(&path, b"").unwrap();
+            }
+            std::fs::write(beside(&path, MAKING), b"").unwrap();
+            let asked = std::time::Instant::now();
+            drop(SqliteStore::open(&path).unwrap());
+            assert!(asked.elapsed() < MAKING_WAIT / 10, "{:?}", asked.elapsed());
+            assert!(!beside(&path, MAKING).exists());
+
+            std::fs::write(beside(&path, MAKING), b"").unwrap();
+            let restore = Alone::take(&path).unwrap();
+            let e = SqliteStore::open(&path).map(drop).unwrap_err().to_string();
+            assert!(e.contains("a restore or an import of"), "{e}");
+            drop(restore);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// A marker left by a killed update beside a database an older hub runs on (it was started again by name): a newer program looks for
+    /// the database alone for the short time and goes on, as without the marker, and does not wait for a maker that is not there.
+    #[test]
+    fn a_marker_left_beside_a_running_older_hubs_database_holds_nobody_up() {
+        let d = tmpdir("left-older");
+        let path = d.join(HUB_DB);
+        schema_4(&path);
+        std::fs::write(beside(&path, MAKING), b"").unwrap();
+        let hub = lock_of(&path, false).unwrap().unwrap();
+        let start = std::time::Instant::now();
+        let opened = SqliteStore::open(&path);
+        let took = start.elapsed();
+        assert!(opened.is_ok(), "{:?}", opened.err().map(|e| e.to_string()));
+        assert!(took >= ALONE_WAIT && took < MAKING_WAIT / 10, "{took:?}");
+        assert!(!beside(&path, MAKING).exists());
+        drop(hub);
     }
 
     /// ADR-0189: a project's setting is found under its own key first, else under a former id's (a repository that moved); a write
