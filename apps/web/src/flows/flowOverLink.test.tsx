@@ -106,6 +106,16 @@ describe('Set up a flow over a dropped link (F518993)', () => {
 
 describe('an enable whose answer the link lost (F518993)', () => {
   const sha = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text))), (x) => x.toString(16).padStart(2, '0')).join('');
+  // Signing hashes the text first, off this thread: on a busy machine that takes longer than any fixed wait, so each step waits for its own result.
+  // One `act` per look: what a step changed is drawn when its `act` ends.
+  const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await act(() => new Promise<void>((r) => setTimeout(r, 20))); };
+  const sign = async (enable: { mock: { calls: unknown[] } }, times: number) => {
+    act(() => q<HTMLButtonElement>('[data-flow-start]')!.click());
+    await until(() => q<HTMLButtonElement>('[data-flow-sign-go]')?.disabled === false);
+    act(() => q<HTMLButtonElement>('[data-flow-sign-go]')!.click());
+    await until(() => enable.mock.calls.length >= times);
+    await act(() => new Promise<void>((r) => setTimeout(r, 0))); // its answer is handled
+  };
   // The flow in force is the template itself (Change… starts from it), issued at 100; this window signs at its clock, 0.
   const setup = async (refusal: unknown, extra: Partial<FlowSource> = {}) => {
     const enable = vi.fn(async () => { throw refusal; });
@@ -115,8 +125,7 @@ describe('an enable whose answer the link lost (F518993)', () => {
     mount();
     const show = (current: typeof a, s: FlowSource = source) => act(() => root.render(<SetupFlowDialog source={s} flowKey="p" current={current} onClose={onClose} />));
     show(a);
-    await act(async () => { q<HTMLButtonElement>('[data-flow-start]')!.click(); await new Promise((r) => setTimeout(r, 20)); });
-    await act(async () => { q<HTMLButtonElement>('[data-flow-sign-go]')!.click(); await new Promise((r) => setTimeout(r, 20)); });
+    await sign(enable, 1);
     expect(enable).toHaveBeenCalledTimes(1);
     return { a, show, onClose, enable, source };
   };
@@ -148,8 +157,7 @@ describe('an enable whose answer the link lost (F518993)', () => {
     show({ ...a, issuedAtMs: 0 });
     expect(onClose).not.toHaveBeenCalled();
     setText(q<HTMLTextAreaElement>('[data-flow-text]')!, draft);
-    await act(async () => { q<HTMLButtonElement>('[data-flow-start]')!.click(); await new Promise((r) => setTimeout(r, 20)); });
-    await act(async () => { q<HTMLButtonElement>('[data-flow-sign-go]')!.click(); await new Promise((r) => setTimeout(r, 20)); });
+    await sign(enable, 2);
     expect(enable).toHaveBeenCalledTimes(2);
   });
 
