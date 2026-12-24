@@ -156,6 +156,16 @@ describe('Settings > Keyboard', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('input[type="search"]')));
   });
 
+  it('returns to Import when Escape closes the file dialog', async () => {
+    draw();
+    const opener = button(host, t('keys-import'));
+    act(() => { opener.focus(); opener.click(); });
+    const text = document.querySelector<HTMLTextAreaElement>('.keys-import textarea')!;
+    press(text, { key: 'Escape' });
+    expect(document.querySelector('.keys-import')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement === opener).toBe(true));
+  });
+
   it('imports a file through the same checks, listing every problem, and changes nothing when refused', () => {
     draw();
     act(() => button(host, t('keys-import')).click());

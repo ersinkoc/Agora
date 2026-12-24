@@ -127,6 +127,19 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const root = displayRoot(ws, narrow);
   const { frames, dividers } = useMemo(() => arrange(root), [root]);
   const visible = useMemo(() => new Set(visiblePanes(ws, narrow).map((p) => p.id)), [ws, narrow]);
+  // The pane button disappears with its pane. Follow the layout's choice only if nothing else took focus.
+  const closing = useRef<string | undefined>(undefined);
+  const closePane = (pane: string, keyboard: boolean) => {
+    closing.current = keyboard ? pane : undefined;
+    dispatch({ type: 'close', pane });
+  };
+  useEffect(() => {
+    const pane = closing.current;
+    closing.current = undefined;
+    if (pane && !visible.has(pane) && ws.focus && document.activeElement === document.body) {
+      document.getElementById(`pane-${ws.focus}`)?.focus({ preventScroll: true });
+    }
+  }, [visible, ws.focus]);
   const all = panesOf(ws.layout.root);
   const byId = useMemo(() => new Map(fleet.map((a) => [a.id, a])), [fleet]);
   // t-2346: an agent's number after its name in its tab and pane bar, with the machine where two agents share one (as in the list).
@@ -204,7 +217,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     ] : []),
     ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
     { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', divider: true, disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
-    { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
+    { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => closePane(p.id, true) },
     // Ending the agent is the one danger here, last (closing the pane keeps it running); its confirm is the pane's (CloseConfirm).
     // t-4126: Restart… (it opens the confirm, then the start window) sits just above it.
     ...(a && closeAgent && restart && restartPlan(a) ? [{ label: t('agent-restart'), icon: 'play' as const, divider: true, run: () => closeAsk.ask(a.id, 'pane', true) }] : []),
@@ -341,7 +354,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
         {folded && f && followOf(p) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(p)}`)}</span>}
         {folded && f && <span className="pane-head__tools" data-pane-tools="">{barTools(p, f)}
-          {!lone && <button type="button" className="ide-iconbtn" onClick={() => dispatch({ type: 'close', pane: p.id })} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}</span>}
+          {!lone && <button type="button" className="ide-iconbtn" onClick={(e) => closePane(p.id, e.detail === 0)} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}</span>}
         {closeAgent && <CloseAgentContext.Provider value={closeAgent}><CloseConfirm agent={a} where="pane" /></CloseAgentContext.Provider>}
       </div>
     );
@@ -510,7 +523,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         {(() => {
           const tools = <>
             {barTools(front, f)}
-            {!f.tabs && !lone && <button type="button" className="ide-iconbtn me-1 self-center" onClick={() => dispatch({ type: 'close', pane: front.id })} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}
+            {!f.tabs && !lone && <button type="button" className="ide-iconbtn me-1 self-center" onClick={(e) => closePane(front.id, e.detail === 0)} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}
           </>;
           // A plugin's pane: the marker keeps its whole width in any pane; the name gives way first, then the pane's own buttons, which are
           // cut at the end rather than drawn over it (they are all in the ⋯ menu, and the pane can be widened).

@@ -2,6 +2,7 @@
 // is two presses in a row), the keys a command shares with another, and the keys that stay as they are. The person's changes are one
 // keybindings file in this browser, which can be exported and imported; a file from elsewhere goes through the same checks as a stored one.
 import { searchFold } from '../searchFold';
+import { restoreDialogFocus, type DialogReturnFocus } from '../components/kit/dialogFocus';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { t } from '../i18n';
@@ -57,6 +58,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   const [refused, setRefused] = useState<{ id: string; text: string } | undefined>();
   const [importing, setImporting] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const importButton = useRef<HTMLButtonElement>(null);
   const resetButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -113,7 +115,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
       end={own.size > 0 ? <Pill tone="plain">{t('keys-changed-count', { count: own.size })}</Pill> : undefined}>
       <div className="keys-bar">
         <FilterField inputRef={search} value={query} onChange={setQuery} label={t('keys-search')} className="keys-search" />
-        <Button size="sm" variant="ghost" onClick={() => setImporting(true)}><Icon name="upload" className="size-3.5" />{t('keys-import')}</Button>
+        <Button ref={importButton} size="sm" variant="ghost" onClick={() => setImporting(true)}><Icon name="upload" className="size-3.5" />{t('keys-import')}</Button>
         <Button size="sm" variant="ghost" onClick={() => download(writeKeys(state.file))}><Icon name="download" className="size-3.5" />{t('keys-export')}</Button>
         <Button ref={resetButton} size="sm" variant="ghost" disabled={own.size === 0} onClick={() => setResetting(true)}>{t('keys-reset-all')}</Button>
       </div>
@@ -155,7 +157,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
         </dl>
         <p className="m-0 text-muted">{t('keys-terminal-note')}</p>
       </SettingsBlock></MoreRows>
-      {importing && <ImportKeys onImport={(file, unknown) => { store.set(file, unknown); setImporting(false); }} onClose={() => setImporting(false)} />}
+      {importing && <ImportKeys returnFocus={() => importButton.current} onImport={(file, unknown) => { store.set(file, unknown); setImporting(false); }} onClose={() => setImporting(false)} />}
       <ConfirmDialog open={resetting} icon="history" title={t('keys-reset-title')} body={t('keys-reset-body')} cancel={t('keys-reset-keep')} confirm={t('keys-reset-confirm')}
         returnFocus={() => resetButton.current} fallbackFocus={() => search.current}
         onCancel={() => setResetting(false)} onConfirm={() => { setResetting(false); setRefused(undefined); store.reset(); }} />
@@ -199,7 +201,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   }
 }
 
-function ImportKeys({ onImport, onClose }: { onImport: (file: import('./file').KeyFile, unknown: string[]) => void; onClose: () => void }) {
+function ImportKeys({ onImport, onClose, returnFocus }: DialogReturnFocus & { onImport: (file: import('./file').KeyFile, unknown: string[]) => void; onClose: () => void }) {
   const [text, setText] = useState('');
   const [issues, setIssues] = useState<KeyIssue[]>([]);
   const readGen = useRef(0);
@@ -209,7 +211,7 @@ function ImportKeys({ onImport, onClose }: { onImport: (file: import('./file').K
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="kit-overlay" />
-        <Dialog.Content aria-describedby={undefined} className="kit-dialog keys-import">
+        <Dialog.Content aria-describedby={undefined} className="kit-dialog keys-import" onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus)}>
           <Dialog.Title className="kit-dialog__title">{t('keys-import-title')}</Dialog.Title>
           <label className="grid gap-1">{t('keys-import-paste')}
             <textarea className="min-h-40 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}

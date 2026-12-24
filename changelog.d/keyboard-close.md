@@ -1,0 +1,1 @@
+- After you close a pane with the keyboard, focus moves to the remaining workspace. Closing the keyboard import dialog returns to Import. Both used to lose focus.

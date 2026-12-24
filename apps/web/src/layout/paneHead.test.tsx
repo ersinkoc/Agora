@@ -10,7 +10,7 @@ import type { AgentTileModel } from '../model';
 import type { AnswerGuard } from '../components/useAnswerGuard';
 import type { TerminalSource } from '../terminal/source';
 import { BUILTIN_REGISTRY, type HostActions } from './builtinPanels';
-import { workspaceOf, type Action } from './engine';
+import { reduce, workspaceOf, type Action } from './engine';
 import type { PanelState } from './panels';
 import { LAYOUT_VERSION } from './tree';
 import { Workspace } from './Workspace';
@@ -43,6 +43,20 @@ const draw = (agent = a, panel = 'agent') => {
       actions={actions} terminalFor={terminalFor} welcome={<p />} />
   </div>));
 };
+it('moves keyboard focus into the surviving pane when the focused Close pane button disappears', () => {
+  let ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'agent', bind: { agent: a.id } } });
+  ws = reduce(ws, { type: 'split', pane: 'p1', direction: 'row', panel: 'empty' });
+  const render = () => root.render(<Workspace ws={ws} dispatch={(action) => { ws = reduce(ws, action); render(); }}
+    fleet={[a]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state} sources={{}}
+    actions={actions} terminalFor={terminalFor} welcome={<p />} />);
+  act(render);
+  const close = host.querySelector<HTMLButtonElement>('button[aria-label="Close pane"]')!;
+  act(() => { close.focus(); close.click(); });
+  const remaining = host.querySelectorAll('[data-pane]');
+  expect(remaining).toHaveLength(1);
+  expect(document.activeElement === remaining[0]).toBe(true);
+});
+
 // What is on screen: screen-reader words (a status dot's own name) do not count.
 const count = (text: string) => { const shown = host.cloneNode(true) as HTMLElement; shown.querySelectorAll('.sr-only').forEach((e) => e.remove()); return (shown.textContent ?? '').split(text).length - 1; };
 
