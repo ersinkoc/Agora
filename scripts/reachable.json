@@ -53,6 +53,7 @@
     {"id": "machines.job-output", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}, {"click": "[data-machine-jobs] [data-machine-jobs-ended][aria-expanded=\"false\"]"}, {"click": "[data-machine-jobs] [data-job-output]"}], "expect": "[data-job-output-panel] h3", "wait": 60000},
     {"id": "gallery.approval-field-words", "steps": [{"hash": "#/gallery"}], "expect": "[data-left-word][title=\"old_string\"]:text-is('the old text')", "wait": 60000},
     {"id": "gallery.machine-jobs", "steps": [{"hash": "#/gallery"}], "expect": "[data-gallery-jobs] [data-machine-jobs] [data-job]", "wait": 60000},
+    {"id": "gallery.github-text-undo", "steps": [{"hash": "#/gallery"}, {"click": ".kit-gallery__detail [data-tab=github]"}, {"fill": ".kit-gallery__detail textarea", "text": "Finish this review"}, {"click": ".kit-gallery__detail [data-tab=overview]"}, {"click": ".kit-gallery__detail [data-tab=github]"}], "expect": ".kit-gallery__detail [data-github-text] button"},
     {"id": "gallery.agent-use-helpers", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-helpers]", "wait": 60000},
     {"id": "machines.map", "steps": [{"hash": "#/machines/map", "flatMap": true}], "expect": "main[data-place=\"machines\"]"},
     {"id": "machines.map.canvas", "steps": [{"hash": "#/machines/map"}, {"click": "[data-machines-tab=map] [role=group] > button:text-is('Map')"}], "expect": "[data-machines-tab=map] .fleet-map"},

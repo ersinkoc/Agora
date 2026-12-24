@@ -15,6 +15,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
   separate processes. Never discard a lock on age alone.
 
+- **Preview review loses typed instructions on Escape** (`PreviewPane.cancelReview`, `PreviewReview`). Consider
+  offering the text to copy in the same preview session only. Never restore the selected element or send against
+  a different page.
+- **Everyone loses an unsent message when leaving the room** (`EveryoneRoom`). Consider keeping only the text
+  before the first send. Ask for the audience, wake choice and deadline again. Never replay a broadcast or separate
+  a retry from its original deadline and request key.
+
 - **Team chat can lose the words of a post if the page reloads before the answer.** A hard reload skips a busy post
   (`TeamChatComposer.tsx`, `net/reloadDrafts.ts`). It may have arrived. If recovery changes, mark delivery as uncertain,
   check history first and never restore it as ordinary unsent text or send it automatically. The hub keeps the retry key

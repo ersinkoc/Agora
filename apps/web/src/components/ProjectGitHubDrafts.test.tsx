@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
+import { clearReloadDrafts } from '../net/reloadDrafts';
 import type { CommandBody } from '../net/live';
 import { ActionPreview, ProjectGitHubDrafts } from './ProjectGitHubDrafts';
 
@@ -15,7 +16,7 @@ const Delivery = agora.v1.GitHubDeliveryState;
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); document.body.replaceChildren(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.replaceChildren(); clearReloadDrafts(); });
 
 const flush = () => act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
 const buttons = (text: string) => [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === text);
@@ -122,5 +123,74 @@ describe('ProjectGitHubDrafts', () => {
 
     resolveBStatus({ githubActionStatuses: { deliveries: [] } });
     await act(async () => { await Promise.resolve(); });
+  });
+});
+
+describe('unfinished GitHub action text in this window', () => {
+  const target = { number: 7, pull: true };
+  const show = async (command: Parameters<typeof ProjectGitHubDrafts>[0]['command'], repositoryId = 1) => {
+    await act(async () => root.render(<ProjectGitHubDrafts scope={{ projectId: 'p', repositoryId, bindingNodeId: 'n' }}
+      command={command} target={target} canPrepare canReadStatus={false} onCloseEditor={() => root.render(null)} />));
+  };
+  const leave = () => act(() => root.render(null));
+  const field = () => host.querySelector('textarea')!;
+  const write = () => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Check the title');
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const review = () => act(() => {
+    const select = host.querySelector('select')!;
+    select.value = String(Op.GIT_HUB_ACTION_OPERATION_PULL_COMMENT);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  it('only returns the words for the same repository, item and operation, never a request', async () => {
+    const command = vi.fn(async (_: string, _body: CommandBody) => ({ projectGithubDrafts: { drafts: [] } }));
+    await show(command);
+    review();
+    write();
+    leave();
+    await show(command, 2);
+    review();
+    expect(field().value).toBe('');
+    await show(command);
+    expect(field().value).toBe('');
+    review();
+    expect(field().value).toBe('Check the title');
+    expect(command.mock.calls.every(([, body]) => body.projectGithubDrafts && !body.projectGithubDrafts.create)).toBe(true);
+    act(() => buttons('Undo')[0]!.click());
+    expect(field().value).toBe('');
+    write();
+    act(() => buttons('Cancel')[0]!.click());
+    await show(command);
+    review();
+    expect(field().value).toBe('');
+    write();
+    clearReloadDrafts();
+    leave();
+    await show(command);
+    review();
+    expect(field().value).toBe('');
+  });
+
+  it.each(['saved', 'refused', 'unanswered'])('settles only the matching draft after leaving during Save (%s)', async outcome => {
+    let finish!: () => void;
+    const command = vi.fn(async (_: string, body: CommandBody) => {
+      if (body.projectGithubDrafts?.create) await new Promise<void>((resolve, reject) => {
+        finish = () => outcome === 'saved' ? resolve() : reject({ code: outcome === 'refused' ? 'auth.forbidden' : 'node.timeout' });
+      });
+      return { projectGithubDrafts: { drafts: [] } };
+    });
+    await show(command);
+    review();
+    write();
+    act(() => buttons('Save draft')[0]!.click());
+    leave();
+    await act(async () => finish());
+    await show(command);
+    review();
+    expect(field().value).toBe(outcome === 'saved' ? '' : 'Check the title');
+    expect(host.textContent?.includes('may already be saved')).toBe(outcome === 'unanswered');
+    expect(command.mock.calls.filter(([, body]) => body.projectGithubDrafts?.create)).toHaveLength(1);
+    expect(command.mock.calls.every(([, body]) => !!body.projectGithubDrafts)).toBe(true);
   });
 });

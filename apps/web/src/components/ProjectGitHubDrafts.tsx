@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { getLanguage, t } from '../i18n';
+import { useWindowDraft } from './useWindowDraft';
+import { keepDraft, keptDraft } from '../net/reloadDrafts';
+import { mayHaveHappened } from '../net/errorText';
+import { answerLost } from '../net/requestKey';
 import { visible } from '../net/hidden';
 import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
@@ -33,16 +37,53 @@ type DraftScope = Pick<DraftRequest, 'projectId' | 'repositoryId' | 'bindingNode
 type PreparedAction = agora.v1.GitHubPreparedAction.$Properties;
 export type DraftTarget = { number: number; pull: boolean; trigger?: HTMLButtonElement };
 
-function Editor({ target, busy, ready, onCancel, onSave }: {
+type SaveResult = boolean | 'uncertain';
+type Words = { text: string; uncertain: boolean; pending?: Promise<SaveResult> };
+type EditorProps = {
+  scope: string;
   target: DraftTarget;
   busy: boolean;
   ready: boolean;
   onCancel: () => void;
-  onSave: (input: DraftInput) => void;
+  onSave: (input: DraftInput) => Promise<SaveResult>;
+};
+
+// A draft can return only the words of the chosen operation. No selection, preparation or approval is restored.
+export function GitHubDraftEditor(props: EditorProps) {
+  const choices = props.target.pull ? PULL : ISSUE;
+  const [operation, setOperation] = useState<(typeof choices)[number]>(choices[0]);
+  const scope = JSON.stringify(['github-text', props.scope, props.target.pull, props.target.number, operation]);
+  return <Editor key={scope} {...props} scope={scope} operation={operation} setOperation={setOperation} />;
+}
+
+function Editor({ scope, target, busy: writing, ready, onCancel, onSave, operation, setOperation }: EditorProps & {
+  operation: (typeof PULL | typeof ISSUE)[number];
+  setOperation: (operation: (typeof PULL | typeof ISSUE)[number]) => void;
 }) {
   const choices = target.pull ? PULL : ISSUE;
-  const [operation, setOperation] = useState<(typeof choices)[number]>(choices[0]);
-  const [text, setText] = useState('');
+  const [left] = useState(() => keptDraft(scope) as Words | undefined);
+  const [text, setText] = useState(left?.text ?? '');
+  const [restored, restore] = useState(!!left);
+  const [uncertain, warn] = useState(!!left?.uncertain);
+  const [pending, wait] = useState(left?.pending);
+  const busy = writing || !!pending;
+  const cancelled = useRef(false);
+  const undo = () => { setText(''); restore(false); warn(false); };
+  useLayoutEffect(() => { keepDraft(scope, undefined); }, [scope]);
+  useWindowDraft(scope, () => {
+    if (text && !cancelled.current) return { key: scope, value: { text, uncertain, pending } satisfies Words };
+  });
+  useLayoutEffect(() => {
+    if (!pending) return;
+    let active = true;
+    void pending.then(result => {
+      if (!active) return;
+      wait(undefined);
+      if (result === true) undo();
+      else if (result === 'uncertain') warn(true);
+    });
+    return () => { active = false; };
+  }, [pending]);
   const select = useRef<HTMLSelectElement>(null);
   useEffect(() => { select.current?.focus(); }, [target]);
   const hasText = operation !== Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE;
@@ -51,8 +92,14 @@ function Editor({ target, busy, ready, onCancel, onSave }: {
   return <form className="kit-card min-w-0 gap-3" onSubmit={event => {
     event.preventDefault();
     if (busy || !ready || tooLong || (requiresText && !text.trim())) return;
-    onSave({ kind: target.pull ? Kind.GIT_HUB_ITEM_KIND_PULL_REQUEST : Kind.GIT_HUB_ITEM_KIND_ISSUE,
+    const reply = onSave({ kind: target.pull ? Kind.GIT_HUB_ITEM_KIND_PULL_REQUEST : Kind.GIT_HUB_ITEM_KIND_ISSUE,
       number: target.number, operation, text: hasText ? text : '' });
+    wait(reply);
+    void reply.then(result => {
+      const kept = keptDraft(scope) as Words | undefined;
+      if (kept?.pending !== reply) return;
+      keepDraft(scope, result === true ? undefined : { text, uncertain: uncertain || result === 'uncertain' });
+    });
   }}>
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-draft-for', { id: target.number })}</h3>
     <label className="grid max-w-md gap-1 text-sm">
@@ -62,6 +109,10 @@ function Editor({ target, busy, ready, onCancel, onSave }: {
         {choices.map(choice => <option key={choice} value={choice}>{t(OPERATIONS[choice])}</option>)}
       </select>
     </label>
+    {hasText && (restored || uncertain) && <div data-github-text="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
+      <span role="status">{t(pending ? 'specialists-saving' : uncertain ? 'github-action-text-uncertain' : 'github-action-text-kept')}</span>
+      <button type="button" className="kit-btn kit-btn--sm" disabled={busy} onClick={undo}>{t('board-draft-undo')}</button>
+    </div>}
     {hasText && <label className="grid gap-1 text-sm">
       {t('github-action-text')}
       <textarea className="min-h-24 resize-y p-2" rows={4} dir="auto" value={text} required={requiresText} disabled={busy}
@@ -70,7 +121,7 @@ function Editor({ target, busy, ready, onCancel, onSave }: {
     {tooLong && <p className="m-0 text-xs text-danger" role="alert">{t('github-action-text-too-long')}</p>}
     <div className="flex flex-wrap gap-2">
       <button className="kit-btn kit-btn--sm" type="submit" disabled={busy || !ready || tooLong || (requiresText && !text.trim())}>{t('github-action-save-draft')}</button>
-      <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy} onClick={onCancel}>{t('start-cancel')}</button>
+      <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy} onClick={() => { cancelled.current = true; onCancel(); }}>{t('start-cancel')}</button>
     </div>
   </form>;
 }
@@ -181,7 +232,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
     onCloseEditor(shown);
     if (shown.trigger?.isConnected) shown.trigger.focus();
   };
-  const change = async (update?: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget) => {
+  const change = async (update?: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget): Promise<SaveResult> => {
     if (writing.current || !drafts) return false;
     writing.current = true;
     const token = generation.current;
@@ -196,7 +247,12 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
         if (shown) close(shown);
         return true;
       }
-    } catch { if (token === generation.current) setError(!update ? 'load' : shown ? 'save' : 'dismiss'); }
+      // A late successful save still settles its local text, even when another page owns the list.
+      return !!shown;
+    } catch (error) {
+      if (shown && (answerLost(error ?? {}) || mayHaveHappened(error))) return 'uncertain';
+      if (token === generation.current) setError(!update ? 'load' : shown ? 'save' : 'dismiss');
+    }
     finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
     return false;
   };
@@ -273,16 +329,17 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
   const visibleHistory = history.filter((record, index) => index >= history.length - 24
     || deliveryState(record.delivery?.state) === 'unknown').reverse();
 
+  const editorScope = JSON.stringify([projectId, bindingNodeId, repositoryId?.toString()]);
   return <>
-    {target && <Editor key={`${target.pull}/${target.number}`} target={target} busy={busy} ready={!!drafts}
-      onCancel={() => close(target)} onSave={input => void change({ create: input }, target)} />}
+    {target && <GitHubDraftEditor key={JSON.stringify([editorScope, target.pull, target.number])} scope={editorScope} target={target} busy={busy} ready={!!drafts}
+      onCancel={() => close(target)} onSave={input => change({ create: input }, target)} />}
     {drafts && reopenNumber === undefined && <button className="kit-btn kit-btn--ghost kit-btn--sm justify-self-start" type="button"
       disabled={busy} onClick={() => setReopenNumber('')}>{t('github-action-draft-reopen')}</button>}
     {reopenNumber !== undefined && <form className="kit-card min-w-0 gap-2" onSubmit={event => {
       event.preventDefault();
       if (!validReopen || busy) return;
       void change({ create: { kind: Kind.GIT_HUB_ITEM_KIND_ISSUE, operation: Op.GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN,
-        number: reopen, text: '' } }).then(saved => { if (saved) setReopenNumber(undefined); });
+        number: reopen, text: '' } }).then(saved => { if (saved === true) setReopenNumber(undefined); });
     }}>
       <label className="grid max-w-xs gap-1 text-sm">{t('github-action-closed-issue-number')}
         <input autoFocus type="number" min="1" max="2147483647" step="1" required value={reopenNumber} disabled={busy}

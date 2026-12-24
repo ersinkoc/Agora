@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { GitHubDraftEditor } from '../ProjectGitHubDrafts';
 import { t } from '../../i18n';
 import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
@@ -51,6 +52,8 @@ function ListsAndDetails() {
         facts={t('kit-sample-tasks-open', { count: 6, doing: 2 })} action={<Button variant="primary" size="sm">{t('action-start-agent')}</Button>} />
       <DetailTabs label={t('kit-sample-tabs')} tabs={tabs} current={tab} onSelect={setTab} />
       <div className="max-w-[16rem]"><DetailTabs label={t('kit-sample-tabs')} tabs={tabs} current="settings" onSelect={setTab} /></div>
+      {tab === 'github' && <GitHubDraftEditor scope="gallery" target={{ number: 7, pull: false }} busy={false} ready={false}
+        onCancel={() => setTab('overview')} onSave={async () => false} />}
       <AppliesTo scope={t('kit-sample-this-machine')} wider={<a href="#/settings/agents">{t('kit-sample-every-machine')}</a>} />
     </div>
   </div>;

@@ -302,6 +302,10 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   reading <repository> with <machine>'s GitHub login?", says nothing changes on GitHub, and, with **Keep it** first, removes the
   binding on that machine; the tab then reads the project again. A GitHub App binding is never offered this.
 
+  In the GitHub App action editor, unfinished text stays in this window. Reopen the same item on the same repository
+  and machine and choose the same operation to continue. Only the text comes back. No action is approved or sent.
+  If Save draft got no answer, check Action drafts before saving again. Cancel, Lock, sign-out or reload forgets the text.
+
   ![The GitHub tab's connect through a machine's gh login](screens/github-connect-dark.png)
   ![A GitHub tab read through a machine's gh login, read only](screens/github-read-only-light.png)
   ![The owner's Disconnect of a read-only binding asks first](screens/github-disconnect-dark.png)
