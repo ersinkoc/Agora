@@ -11,6 +11,10 @@
 # Needs ssh-keygen with -Y (OpenSSH 8.1 or newer) and sha256sum or shasum. Prints one line per case and exits non-zero on a failure.
 set -u
 
+# Nothing of the caller's own settings reaches the installer: with XDG_CONFIG_HOME or ZDOTDIR set it would write outside the test's
+# folder, and an AGORA_* choice would answer for a case. Each case sets what it needs.
+unset XDG_CONFIG_HOME ZDOTDIR AGORA_HOME AGORA_VERSION AGORA_INSTALL_DIR AGORA_BASE_URL AGORA_DESKTOP AGORA_SESSION_DIRS
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
 server=""
