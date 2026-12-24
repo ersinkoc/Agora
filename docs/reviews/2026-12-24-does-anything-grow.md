@@ -64,7 +64,38 @@ has freed, kept in glibc's pools, of which each thread may use another one. Most
 pages, as the node does, helps only in part.
 
 No fix was made. Fewer pools for the hub would very likely cure it, but threads would then wait for each other more often on the way
-of terminal output, so a benchmark comes first ([follow-ups](../backlog/follow-ups.md)).
+of terminal output, so a benchmark came first.
+
+### Fewer pools, measured: no cap
+
+Linux, the main machine kept still on 2026-12-24 from 11:15 to 11:31, load average 3 to 8 from the measurement itself. The hub ran with
+glibc's default pools, with two and with one (`MALLOC_ARENA_MAX`), and the order changed from round to round. Each cell lists the
+rounds.
+
+`scripts/perf-hub-fanout.mjs`, 0.3.98, one machine, 50 windows, 5,200 board events a second, the hub on two cores. No window was dropped:
+
+| Cards | Pools | Peak memory, MiB | Delay p95, ms | Delay p99, ms |
+| ---: | --- | --- | --- | --- |
+| 2,000 | default | 60, 60, 60 | 142, 82, 89 | 236, 198, 213 |
+| | two | 48, 57, 56 | 132, 185, 150 | 309, 404, 274 |
+| | one | 44, 47, 45 | 107, 108, 83 | 259, 222, 182 |
+| 4,095 | default | 81, 81, 81 | 171, 77, 83 | 277, 214, 218 |
+| | two | 67, 77, 68 | 100, 79, 124 | 235, 217, 263 |
+| | one | 67, 72, 73 | 95, 67, 81 | 220, 189, 250 |
+
+`crates/agora-hub/tests/terminal_fanout.rs`, release, its heaviest row (16 terminals, 25 windows and a slow one, 53 MB/s), from a key to
+its echo, in ms. The lighter rows showed no clear difference:
+
+| Pools | At every window, p95 | At every window, p99 | At the typing window, worst |
+| --- | --- | --- | --- |
+| default | 0.67, 0.71, 0.68, 0.68, 1.13 | 0.88, 0.95, 1.80, 0.91, 2.15 | 11, 6, 7, 6, 9 |
+| two | 0.69, 1.08, 0.67, 0.73, 0.68 | 2.14, 1.98, 0.85, 1.00, 0.93 | 12, 12, 13, 6, 12 |
+| one | 0.69, 1.45, 1.47, 0.74, 0.75 | 1.09, 3.55, 8.98, 1.72, 1.78 | 10, 20, 26, 8, 18 |
+
+One pool saves the most, but under the heaviest output its p99 went past the 5 ms budget in one round of five and its slowest keys took
+about twice as long. Two pools showed no cost with terminals, but the board's p99 at 2,000 cards was above the default's in all three
+rounds; three rounds cannot say whether that is real. The peak falls by 4 to 16 MiB. Input goes before memory, so the hub keeps the
+default. Not measured: how the memory creeps over an hour with two pools.
 
 ## Files
 
