@@ -676,10 +676,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora agent wait agent-1 --timeout 2m` and `agora workspaces clean --older-than 3years --dry-run` both gave
   general usage (exit 2). Name the option and show a valid example such as `--timeout 120` or `--older-than 7d`.
   A prompt with `--timeout` but no `--wait` could say which option it needs.
-- **Some command errors name no next step** (t-14458, Windows, 0.3.99 candidate). For an unknown agent ID, point
-  to `agora agent list` on that machine. For an unknown launch setting, say to check the kind's settings.
-  A check against a missing local release folder says the newest release was not found. Identify the folder to
-  check without printing any credentials or query from a release URL.
 - **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.

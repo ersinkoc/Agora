@@ -594,6 +594,36 @@ fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
 }
 
 #[test]
+fn cli_guidance_for_a_local_release_folder_names_only_the_path() {
+    let dir = Folder::new();
+    let folder = dir
+        .join("absent-releases")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let base = format!(
+        "file:///{}?part=private-query#private-fragment",
+        folder.trim_start_matches('/')
+    );
+    for lang in ["en", "tr"] {
+        let out = Command::new(AGORA)
+            .args(["update", "--check", "--release-url", &base])
+            .env("AGORA_HOME", &*dir)
+            .env("AGORA_LANG", lang)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("absent-releases") && err.contains("--version"),
+            "{err}"
+        );
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("private-"));
+        }
+    }
+}
+
+#[test]
 fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
     let Some((triple, ext)) = triple_and_ext() else {
         return;

@@ -900,6 +900,18 @@ fn submit_root_update(base: &str, version: &str, download: &DownloadedProgram) -
     }
 }
 
+/// Only show a local path, never a URL authority, query, fragment or control character.
+fn local_release_folder(base: &str) -> Option<&str> {
+    let path = base.strip_prefix("file://")?.split(['?', '#']).next()?;
+    let path = path.strip_prefix("localhost").unwrap_or(path);
+    (path.starts_with('/')
+        && !path.starts_with("//")
+        && !path
+            .chars()
+            .any(|c| c.is_control() || agora_core::text::is_hidden(c)))
+    .then_some(path)
+}
+
 /// The version `<base without /download>/latest` ends up at, from the release host at `base`; `None` when it cannot say.
 pub(crate) fn latest_of(base: &str) -> Option<String> {
     let latest = format!(
@@ -973,6 +985,18 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         None => match crate::releasehost::Hosts::named_by(&answers, &excluded) {
             Some(named) => named,
             None => {
+                if o.check {
+                    if let Some(folder) = o.release_url.as_deref().and_then(local_release_folder) {
+                        say.err(
+                            key!("cli-update-check-folder"),
+                            &[(
+                                "folder",
+                                agora_node::device_trust::shown(folder, 1024).into(),
+                            )],
+                        );
+                        return ExitCode::from(1);
+                    }
+                }
                 let message = if o.check {
                     key!("cli-update-check-failed")
                 } else {
@@ -1522,6 +1546,26 @@ fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_guidance_for_a_folder_excludes_the_authority_and_query() {
+        assert_eq!(
+            local_release_folder("file:///tmp/builds?test#part"),
+            Some("/tmp/builds")
+        );
+        assert_eq!(
+            local_release_folder("file://localhost/C:/test#part"),
+            Some("/C:/test")
+        );
+        for base in [
+            "file://user@host/path",
+            "file:////host/path",
+            "file:///dir\nnext",
+            "https://example.test/x",
+        ] {
+            assert_eq!(local_release_folder(base), None);
+        }
+    }
 
     /// F518968: macOS's own curl (8.7.1) ends with 56 for a 404 over HTTP/2, 22 over HTTP/1.1. Both are the server's "not found"; a
     /// connection that broke before an answer, another HTTP error and an answer with a body are not.

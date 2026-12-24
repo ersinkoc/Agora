@@ -228,6 +228,7 @@ cli-team-refused-moving = The board of { $project } is moving to be shared. Try 
 cli-team-refused-project = That machine does not keep the team of { $project } now, or its board has moved to be shared. Read it again with `agora team show { $project }`, then choose again. Nothing was changed.
 cli-error = Error { $code }: { $message }
 cli-agent-list-hint = Run `agora agent list` to see the agent IDs.
+cli-launch-setting-hint = Check the settings for this agent kind. Use each `--setting ID=VALUE` only once and remove any settings it does not support.
 cli-project-cwd-hint = Check the project name or use `--cwd PATH` instead of `--project`.
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
 cli-invalid-directory-now-checkout = This folder is a Git checkout now. When an agent last started here, Agora saw a plain folder. Add --accept-project-id-change to start one as part of the Git project.
@@ -1144,6 +1145,7 @@ cli-update-folder = The update folder could not be opened safely.
 cli-update-space = The update needs { $megabytes } MB in { $dir }. Free some space there and try again.
 cli-update-failed = The update did not happen: { $reason }
 cli-update-check-failed = Could not check for updates. The newest release could not be found.
+cli-update-check-folder = A local folder cannot report the newest release. Check `--release-url file://{ $folder }` and specify the release with `--version X.Y.Z`.
 cli-update-release-not-found = The update did not happen: could not find the newest release.
 cli-update-checksum = The download does not match its published checksum. Nothing was changed.
 cli-update-signature = The download's signature is not valid for the pinned release key. Nothing was changed.

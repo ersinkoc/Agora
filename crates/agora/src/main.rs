@@ -530,6 +530,7 @@ impl Say {
                 key!("cli-agent-list-hint")
             }
             "project.not_found" => key!("cli-project-cwd-hint"),
+            "agent.setting_unknown" => key!("cli-launch-setting-hint"),
             _ => return line,
         };
         line.push('\n');
@@ -3056,6 +3057,22 @@ mod unreachable_tests {
 mod remote_error_tests {
     use super::*;
     use agora_protocol::{Error, ErrorCode};
+
+    #[test]
+    fn cli_guidance_for_an_unknown_launch_setting_keeps_the_name() {
+        let error = Error::new(ErrorCode::AgentSettingUnknown)
+            .with("kind", "example")
+            .with("setting", "style")
+            .to_info();
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let text = Say(catalog).remote_error_text(&error);
+            assert!(
+                text.contains("agent.setting_unknown") && text.contains("style"),
+                "{text}"
+            );
+            assert!(text.contains("--setting"), "{text}");
+        }
+    }
 
     #[test]
     fn cli_guidance_after_a_missing_name_keeps_the_error_and_its_code() {

@@ -224,6 +224,7 @@ cli-team-refused-moving = { $project } projesinin görevleri ortak görev listes
 cli-team-refused-project = O makine artık { $project } projesinin ekibini tutmuyor ya da görevler ortak görev listesine taşındı. `agora team show { $project }` ile yeniden kontrol edip seçiminizi yapın. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-agent-list-hint = Ajan kimliklerini görmek için `agora agent list` çalıştırın.
+cli-launch-setting-hint = Bu ajan türünün ayarlarını kontrol edin. Her `--setting KİMLİK=DEĞER` ayarını yalnızca bir kez belirtin ve desteklenmeyen ayarları kaldırın.
 cli-project-cwd-hint = Proje adını kontrol edin veya `--project` yerine `--cwd YOL` kullanın.
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 cli-invalid-directory-now-checkout = Bu klasör artık bir Git deposu. Burada son kez ajan başlatıldığında Agora düz bir klasör görmüştü. Git projesinin parçası olarak başlatmak için --accept-project-id-change ekleyin.
@@ -1085,6 +1086,7 @@ cli-update-folder = Güncelleme klasörü güvenli biçimde açılamadı.
 cli-update-space = Güncelleme için { $dir } klasöründe { $megabytes } MB gerekiyor. Yer açıp yeniden deneyin.
 cli-update-failed = Güncelleme yapılamadı: { $reason }
 cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunamadı.
+cli-update-check-folder = Yerel klasör en yeni sürümü bildiremez. `--release-url file://{ $folder }` ile belirttiğiniz klasörü kontrol edin ve sürümü `--version X.Y.Z` ile belirtin.
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.
 cli-update-checksum = İndirilen dosya yayımlanan sağlama toplamıyla uyuşmuyor. Hiçbir şey değişmedi.
 cli-update-signature = İndirilen dosyanın imzası, sabitlenmiş yayın anahtarıyla doğrulanamadı. Hiçbir şey değişmedi.
