@@ -1682,6 +1682,7 @@ fn wait_linked(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
     }
     let hub = Hub { addr, ca_pem };
     let end = Instant::now() + WAIT;
+    let mut answered = false;
     let mut token: Option<String> = None;
     while Instant::now() < end {
         if token.is_none() {
@@ -1694,6 +1695,7 @@ fn wait_linked(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
                 let until = Instant::now() + Duration::from_secs(2);
                 while Instant::now() < until {
                     if let Update::Snapshot(snap) = s.next(Duration::from_millis(500)) {
+                        answered = true;
                         if snap.nodes.iter().any(|n| n.node_id == node_id && n.online) {
                             return Ok(());
                         }
@@ -1711,7 +1713,100 @@ fn wait_linked(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
             ("log", Role::Node.log(home).display().to_string().into()),
         ],
     );
+    // A snapshot proves only that the hub answered. Neither a timeout nor a missing name proves it forgot this node.
+    if answered && may_need_link_help(LinkState::read(&home.join("data"))) {
+        say.err(key!("frontdoor-hub-answered"), &[]);
+        link_help(say, &m.hub_dir, hub.addr, true);
+    }
     Err(ExitCode::from(1))
+}
+
+/// Show one path as an argument in the shell used by the install guide.
+pub(crate) fn shell_path(folder: &Path) -> String {
+    let path = folder.to_string_lossy();
+    if agora_platform::SHELL_SCRIPTS_RUN {
+        return format!("'{}'", path.replace('\'', "'\\''"));
+    }
+    // PowerShell also treats typographic quotes as delimiters. Keep the expression a single argument.
+    let mut quoted = String::new();
+    let mut expression = false;
+    for c in path.chars() {
+        match c {
+            '\'' => quoted.push_str("''"),
+            '‘' | '’' | '‚' | '‛' => {
+                expression = true;
+                quoted.push_str(&format!("' + [char]{} + '", c as u32));
+            }
+            _ => quoted.push(c),
+        }
+    }
+    if expression {
+        format!("('{quoted}')")
+    } else {
+        format!("'{quoted}'")
+    }
+}
+
+fn link_help(say: &Say, dir: &Path, address: String, error: bool) {
+    let line = |key: &str, args: &[(&str, Arg)]| {
+        if error {
+            say.err(key, args);
+        } else {
+            say.out(key, args);
+        }
+    };
+    line(key!("frontdoor-check-import-link"), &[]);
+    line(
+        key!("frontdoor-import-pair"),
+        &[("dir", shell_path(dir).into())],
+    );
+    line(
+        key!("frontdoor-import-join"),
+        &[("address", address.into())],
+    );
+    line(key!("frontdoor-import-restart"), &[]);
+}
+
+/// Keep the usual diagnostic for a refusal, a certificate or network problem, or an unknown state.
+fn may_need_link_help(state: Option<LinkState>) -> bool {
+    matches!(
+        state,
+        Some(LinkState::Down {
+            code: link_state::OTHER | link_state::CLOSED,
+            ..
+        })
+    )
+}
+
+/// Import moves only the database. Read settings without changing permissions or starting anything here.
+pub(crate) fn after_import(say: &Say, home: &Path, dir: &Path) {
+    let machine = std::fs::read_to_string(machine_path(home))
+        .ok()
+        .and_then(|text| Machine::parse(&text));
+    let same = |other: &Path| {
+        dir == other
+            || std::fs::canonicalize(dir)
+                .is_ok_and(|d| std::fs::canonicalize(other).is_ok_and(|o| o == d))
+    };
+    if let Some(m) = machine.filter(|m| m.has("hub") && same(&m.hub_dir)) {
+        say.out(key!("cli-hub-import-configured"), &[]);
+        if m.has("node") && home.join("link/node-id").is_file() {
+            if let Some(address) = m.local_addr() {
+                link_help(say, &m.hub_dir, address, false);
+            }
+        }
+        return;
+    }
+    let key = if same(&home.join("hub")) && !machine_path(home).exists() {
+        key!("cli-hub-import-no-setup")
+    } else {
+        key!("cli-hub-import-other-dir")
+    };
+    say.out(key, &[]);
+    say.out(
+        key!("cli-hub-import-manual"),
+        &[("dir", shell_path(dir).into())],
+    );
 }
 
 // ----- status and down -----
@@ -2664,6 +2759,42 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    #[test]
+    fn the_hub_folder_is_one_argument_in_the_install_guides_shell() {
+        let path = Path::new("One's $two & three");
+        if agora_platform::SHELL_SCRIPTS_RUN {
+            assert_eq!(shell_path(path), r"'One'\''s $two & three'");
+        } else {
+            assert_eq!(shell_path(path), "'One''s $two & three'");
+            assert_eq!(shell_path(Path::new("it’s")), "('it' + [char]8217 + 's')");
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_not_a_reason_to_replace_a_link() {
+        assert!(!may_need_link_help(None));
+        assert!(!may_need_link_help(Some(LinkState::Up)));
+        assert!(!may_need_link_help(Some(LinkState::Connecting)));
+        for code in [
+            link_state::HUB_REFUSED,
+            link_state::MACHINE_CERTIFICATE,
+            link_state::CERTIFICATE,
+            link_state::REFUSED,
+            link_state::EVENT_REFUSED,
+            link_state::UNREACHABLE,
+            link_state::RECORD_UNREADABLE,
+        ] {
+            assert!(!may_need_link_help(Some(LinkState::down(code, ""))));
+        }
+        assert!(may_need_link_help(Some(LinkState::down(
+            link_state::CLOSED,
+            ""
+        ))));
+        assert!(may_need_link_help(Some(LinkState::down_transport(
+            "websocket: IO error (os error 10053)"
+        ))));
     }
 
     #[test]

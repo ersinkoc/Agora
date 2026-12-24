@@ -4215,6 +4215,7 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
             } else {
                 say.out(key!("cli-hub-import-ca-none"), &[]);
             }
+            crate::frontdoor::after_import(say, &home(), &dir);
             ExitCode::SUCCESS
         }
         Err(e) => {

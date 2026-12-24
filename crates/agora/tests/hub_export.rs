@@ -182,6 +182,113 @@ fn an_export_carries_no_key_token_certificate_or_one_time_code_and_touches_nothi
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The hint depends on the destination's settings. No real service or connection is needed.
+#[test]
+fn import_describes_the_next_start_without_setting_up_or_replacing_a_link() {
+    let root = tmp("import-start");
+    let source = seeded_hub(&root);
+    let export = root.join("export.db");
+    let (ok, text) = agora(
+        &root,
+        &[
+            "hub",
+            "export",
+            export.to_str().unwrap(),
+            "--hub-dir",
+            source.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    for language in ["en", "tr"] {
+        for case in ["plain", "special", "configured", "linked", "other", "node"] {
+            let home = root.join(format!("{language}-{case}"));
+            std::fs::create_dir_all(&home).unwrap();
+            let default = home.join("hub");
+            let destination = if matches!(case, "special" | "other") {
+                home.join("a hub")
+            } else {
+                default.clone()
+            };
+            let settings = home.join("machine.toml");
+            if case != "plain" && case != "special" {
+                let folder = default
+                    .display()
+                    .to_string()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                let roles = if case == "node" {
+                    r#"["node"]"#
+                } else {
+                    r#"["hub","node"]"#
+                };
+                std::fs::write(&settings,format!("roles = {roles}\nui = \"none\"\nhub_dir = \"{folder}\"\nhub_listen = \"0.0.0.0:19405\"\n")).unwrap();
+            }
+            let id = home.join("link/node-id");
+            if matches!(case, "linked" | "other" | "node") {
+                std::fs::create_dir_all(home.join("link")).unwrap();
+                std::fs::write(&id, "old-id").unwrap();
+            }
+            let before = (std::fs::read(&settings).ok(), std::fs::read(&id).ok());
+            let result = Command::new(AGORA)
+                .args(["hub", "import"])
+                .arg(&export)
+                .arg("--hub-dir")
+                .arg(&destination)
+                .env("AGORA_HOME", &home)
+                .env("AGORA_LANG", language)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success(),
+                "{case}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            if case == "linked" {
+                assert!(
+                    text.contains("agora pair open --hub-dir '") && text.contains("agora down"),
+                    "{text}"
+                );
+            }
+            if case == "special" {
+                assert!(
+                    text.contains("127.0.0.1:7443 --hub-dir '") && text.contains("a hub'"),
+                    "{text}"
+                );
+            }
+            let configured = matches!(case, "configured" | "linked");
+            assert_eq!(text.contains("agora status"), configured, "{case}: {text}");
+            assert_eq!(
+                text.contains("agora hub run --listen"),
+                !configured,
+                "{case}: {text}"
+            );
+            assert_eq!(
+                text.contains("machine.toml"),
+                case == "plain",
+                "{case}: {text}"
+            );
+            assert_eq!(
+                text.contains("agora join 127.0.0.1:19405 --id"),
+                case == "linked",
+                "{case}: {text}"
+            );
+            assert_eq!(
+                text.contains("--replace"),
+                case == "linked",
+                "{case}: {text}"
+            );
+            assert_eq!(
+                before,
+                (std::fs::read(&settings).ok(), std::fs::read(&id).ok())
+            );
+            assert!(!destination.join("ca.pem").exists());
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn an_import_goes_into_a_new_folder_and_never_over_state_without_replace_nor_under_a_running_hub() {
     let root = tmp("import");
