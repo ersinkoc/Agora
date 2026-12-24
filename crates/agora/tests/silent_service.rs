@@ -4,6 +4,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,6 +39,7 @@ fn run(home: &Path, words: &[&str]) -> (bool, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agora"))
         .args(words)
         .env("AGORA_HOME", home)
+        .envs(login_stand_in::env())
         .env("AGORA_LANG", "en")
         .stdin(Stdio::null())
         .stdout(file.try_clone().unwrap())

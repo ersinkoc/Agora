@@ -6,6 +6,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,6 +19,7 @@ fn run(home: &Path, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(AGORA)
         .args(args)
         .env("AGORA_HOME", home)
+        .envs(login_stand_in::env())
         .env("AGORA_LANG", "en")
         .stdin(Stdio::null())
         .output()

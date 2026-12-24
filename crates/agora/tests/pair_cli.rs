@@ -5,6 +5,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -28,7 +30,10 @@ impl Drop for Proc {
 
 fn agora(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(AGORA);
-    c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
+    c.args(args)
+        .env("AGORA_HOME", home)
+        .envs(login_stand_in::env())
+        .env("AGORA_LANG", "en");
     c
 }
 
@@ -157,10 +162,10 @@ impl Screen {
         let pty = agora_platform::spawn(&agora_platform::PtyConfig {
             argv,
             cwd: None,
-            env: vec![
+            env: login_stand_in::pty_env(vec![
                 ("AGORA_HOME".into(), home.display().to_string()),
                 ("AGORA_LANG".into(), "en".into()),
-            ],
+            ]),
             cols: 200,
             rows: 40,
             limits: agora_platform::ProcessLimits::default(),

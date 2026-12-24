@@ -6,6 +6,8 @@
 mod download;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 
 use download::Folder;
 use std::collections::HashMap;
@@ -541,6 +543,7 @@ fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
             .arg("update")
             .args(["--release-url", url])
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("LC_ALL", "en_US.UTF-8")
             .env("no_proxy", "127.0.0.1")
             .output()
@@ -802,6 +805,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
                 .args(args)
                 .args(["--release-url", &base])
                 .env("AGORA_HOME", home)
+                .envs(login_stand_in::env())
                 .env("LC_ALL", "en_US.UTF-8"),
         )
     };
@@ -931,6 +935,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
                 .args(args)
                 .args(["--release-url", &old_base])
                 .env("AGORA_HOME", &home)
+                .envs(login_stand_in::env())
                 .env("LC_ALL", "en_US.UTF-8"),
         )
     };
@@ -1032,6 +1037,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
                 .args(args)
                 .args(["--release-url", url])
                 .env("AGORA_HOME", &current_home)
+                .envs(login_stand_in::env())
                 .env("LC_ALL", "en_US.UTF-8"),
         )
     };
@@ -1512,6 +1518,7 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             .env("PATH", &path)
             .env("HOME", &home)
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .env("SSH_INSTALL_HOME", &remote)
             .env("SSH_INSTALL_ASSETS", &assets)
@@ -1706,6 +1713,7 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
             .args(["update", "--version", "9.9.9", "--release-url"])
             .arg(format!("http://127.0.0.1:{port}/releases/download"))
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("LC_ALL", "en_US.UTF-8"),
     );
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1784,6 +1792,7 @@ fn assert_staging_folder_made_private(dir: &Path, program: &Path) {
             .args(["update", "--version", "9.9.9", "--release-url"])
             .arg(format!("http://127.0.0.1:{port}/releases/download"))
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("TMPDIR", &tmp)
             .env("LC_ALL", "en_US.UTF-8")
             .output()
@@ -1917,6 +1926,7 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
                 .args(args)
                 .args(["--release-url", &base])
                 .env("AGORA_HOME", home)
+                .envs(login_stand_in::env())
                 .env("LC_ALL", "en_US.UTF-8"),
         );
         (
@@ -2180,6 +2190,7 @@ impl Scratch {
                 .args(extra)
                 .env("AGORA_RELEASE_URL", hosts)
                 .env("AGORA_HOME", &self.home)
+                .envs(login_stand_in::env())
                 .env("AGORA_LANG", "en")
                 .env("no_proxy", "127.0.0.1"),
         )
@@ -2482,6 +2493,7 @@ fn doctor_says_which_release_host_is_used_and_why() {
         let mut c = Command::new(AGORA);
         c.arg("doctor")
             .env("AGORA_HOME", home.as_os_str())
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .env_remove("AGORA_RELEASE_URL");
         if let Some(e) = env {
@@ -2635,6 +2647,7 @@ fn update_check_without_a_key_file_does_not_announce_a_release_the_built_in_key_
             .args(["update", "--check", "--release-url"])
             .arg(format!("http://127.0.0.1:{a}/a/releases/download"))
             .env("AGORA_HOME", &s.home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .env("no_proxy", "127.0.0.1"),
     );
@@ -2662,13 +2675,13 @@ fn update_on_a_terminal(
     let mut pty = agora_platform::spawn(&agora_platform::PtyConfig {
         argv,
         cwd: None,
-        env: vec![
+        env: login_stand_in::pty_env(vec![
             ("AGORA_RELEASE_URL".into(), hosts.into()),
             ("AGORA_HOME".into(), s.home.display().to_string()),
             ("AGORA_LANG".into(), "en".into()),
             ("PATH".into(), path.to_string_lossy().into_owned()),
             ("no_proxy".into(), "127.0.0.1".into()),
-        ],
+        ]),
         // Wide: a path is not cut into two lines.
         cols: 500,
         rows: 40,

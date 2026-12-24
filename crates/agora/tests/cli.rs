@@ -5,6 +5,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -174,6 +176,7 @@ fn start_node_at(s: &Setup, cwd: &Path) -> NodeProc {
             .args(["node", "run", "--project"])
             .arg(&s.repo)
             .env("AGORA_HOME", &s.home)
+            .envs(login_stand_in::env())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -220,6 +223,7 @@ fn node_with_custom_data_reports_the_machine_link_before_it_connects() {
             .arg("--data")
             .arg(&data)
             .env("AGORA_HOME", &s.home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .stdout(std::fs::File::create(&stdout).unwrap())
             .stderr(std::fs::File::create(&stderr).unwrap())
@@ -254,6 +258,7 @@ fn cli(s: &Setup, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(AGORA)
         .args(args)
         .env("AGORA_HOME", &s.home)
+        .envs(login_stand_in::env())
         // Text assertions below are English whatever the machine running the tests is set to.
         .env("AGORA_LANG", "en")
         .output()
@@ -1259,6 +1264,7 @@ fn doctor_names_a_program_in_a_fixed_folder_outside_path() {
     let report = Command::new(AGORA)
         .arg("doctor")
         .env("AGORA_HOME", &s.home)
+        .envs(login_stand_in::env())
         .env("HOME", &s.home)
         .env("AGORA_LANG", "en")
         .output()
@@ -1313,6 +1319,7 @@ fn agent_kinds_names_a_program_in_a_fixed_folder_outside_path() {
             .args(["node", "run", "--project"])
             .arg(&s.repo)
             .env("AGORA_HOME", &s.home)
+            .envs(login_stand_in::env())
             .env("PATH", git_dir)
             .env("HOME", &s.home)
             .stdout(Stdio::null())
@@ -1351,6 +1358,7 @@ fn node_stdio_carries_the_framed_protocol_over_pipes() {
     let mut child = Command::new(AGORA)
         .args(["node", "stdio"])
         .env("AGORA_HOME", &s.home)
+        .envs(login_stand_in::env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1575,6 +1583,7 @@ fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
         std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
             .args(args)
             .env("AGORA_HOME", root.join("home"))
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap()
@@ -1721,6 +1730,7 @@ fn trust_given_the_agora_home_as_data_refuses_and_names_the_data_folder() {
         std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
             .args(args)
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap()
@@ -1781,6 +1791,7 @@ fn a_node_owner_can_trust_a_device_and_bad_input_trusts_nothing() {
         std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
             .args(args)
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap()
@@ -1866,6 +1877,7 @@ fn a_registered_project_name_wins_over_same_named_folders_in_both_processes() {
             .args(["agent", "start", "shell", option, value])
             .current_dir(&caller)
             .env("AGORA_HOME", &s.home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap();
@@ -1927,6 +1939,7 @@ fn with_a_confining_node_the_cli_reads_the_control_token_itself() {
     let mut bridge = Command::new(AGORA)
         .args(["node", "stdio"])
         .env("AGORA_HOME", &s.home)
+        .envs(login_stand_in::env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -2464,6 +2477,7 @@ fn hub_audit_verify_checks_the_chain_and_a_head_seen_before() {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
             .args(&all)
             .env("AGORA_HOME", root.join("home"))
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap();
@@ -2558,6 +2572,7 @@ fn hub_task_review_enable_refuses_a_board_kept_on_one_machine() {
             .args(["hub", "task-review", "enable", project, "--hub-dir"])
             .arg(&hub)
             .env("AGORA_HOME", root.join("home"))
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", "en")
             .output()
             .unwrap();
@@ -2618,6 +2633,7 @@ fn typing_asks_or_never_asks_on_this_machine_with_no_restart() {
                 .args(["node", "run", "--project"])
                 .arg(&s.repo)
                 .env("AGORA_HOME", &s.home)
+                .envs(login_stand_in::env())
                 .stdout(Stdio::null())
                 .stderr(std::fs::File::create(&stderr).unwrap())
                 .spawn()
@@ -2818,6 +2834,7 @@ fn untrust_names_a_trust_file_that_cannot_be_read_in_the_languages_own_words() {
         std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
             .args(args)
             .env("AGORA_HOME", &home)
+            .envs(login_stand_in::env())
             .env("AGORA_LANG", lang)
             .output()
             .unwrap()

@@ -5,6 +5,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -22,6 +24,7 @@ fn agora(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(AGORA);
     c.args(args)
         .env("AGORA_HOME", home)
+        .envs(login_stand_in::env())
         .env("AGORA_LANG", "en")
         .stdin(Stdio::null());
     c
@@ -655,10 +658,10 @@ impl FirstStart {
                 .to_vec(),
         );
         cfg.cwd = Some(home.to_path_buf());
-        cfg.env = vec![
+        cfg.env = login_stand_in::pty_env(vec![
             ("AGORA_HOME".into(), home.to_string_lossy().into_owned()),
             ("AGORA_LANG".into(), "en".into()),
-        ];
+        ]);
         FirstStart {
             pty: agora_platform::spawn(&cfg).unwrap(),
             seen: String::new(),
@@ -2033,6 +2036,7 @@ fn a_node_started_ignoring_hangups_keeps_ignoring_them() {
     let mut node = Command::new("sh")
         .args(["-c", "trap '' HUP; exec \"$0\" node run", AGORA])
         .env("AGORA_HOME", &home)
+        .envs(login_stand_in::env())
         .env("AGORA_LANG", "en")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

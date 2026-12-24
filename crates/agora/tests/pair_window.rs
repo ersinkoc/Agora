@@ -4,6 +4,8 @@
 //! belongs to a machine is refused until the owner says Replace; and a connection that is not the owner's is told nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -27,7 +29,10 @@ impl Drop for Proc {
 
 fn agora(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(AGORA);
-    c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
+    c.args(args)
+        .env("AGORA_HOME", home)
+        .envs(login_stand_in::env())
+        .env("AGORA_LANG", "en");
     c
 }
 
