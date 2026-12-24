@@ -1454,6 +1454,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("registry-off", _) => key!("doctor-registry-off"),
         ("registry-denied", _) => key!("doctor-registry-denied"),
         ("runner-folders-left", _) => key!("doctor-runner-folders-left"),
+        ("agent-list-aside", _) => key!("doctor-agent-list-aside"),
         ("session-mismatch", _) => key!("doctor-session-mismatch"),
         ("board-rows-aside", _) => key!("doctor-board-rows-aside"),
         ("board-rows-aside-unreadable", _) => key!("doctor-board-rows-aside-unreadable"),
@@ -1606,16 +1607,22 @@ fn open_files_checks_here(home: &std::path::Path) -> Vec<agora_node::doctor::Che
 fn doctor(say: &Say, o: &Opts) -> ExitCode {
     use agora_node::doctor::{healthy, run, Inputs, Status};
     let h = home();
+    let data = o.data.clone().unwrap_or_else(|| h.join("data"));
     let mut checks = run(&Inputs {
-        data_dir: o.data.clone().unwrap_or_else(|| h.join("data")),
+        data_dir: data.clone(),
         socket: socket_path(o),
         manifests_dir: o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
         agora_home: agora_adapters::package::agora_home(),
     });
-    checks.extend(disk_checks_here(
-        &o.data.clone().unwrap_or_else(|| h.join("data")),
-        &hubcli::hub_dir(o),
-    ));
+    checks.extend(disk_checks_here(&data, &hubcli::hub_dir(o)));
+    if let Some(detail) = earlier_list(&data) {
+        checks.push(agora_node::doctor::Check {
+            id: "agent-list-aside",
+            status: Status::Warn,
+            detail,
+            args: Vec::new(),
+        });
+    }
     checks.extend(open_files_checks_here(&h));
     checks.extend(alternatescmd::doctor(o));
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
@@ -2323,6 +2330,38 @@ fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool
     }
 }
 
+/// Ledger::open preserves an unreadable list as ledger.json.unreadable-TIME, with a suffix on collision.
+/// Look at file names only. A copy the person has moved elsewhere no longer needs a warning.
+fn earlier_list(data: &std::path::Path) -> Option<String> {
+    use agora_node::ledger::{LEDGER_DIR, LEDGER_FILE};
+    let dir = data.join(LEDGER_DIR);
+    if !std::fs::symlink_metadata(&dir).ok()?.is_dir() {
+        return None;
+    }
+    let prefix = format!("{LEDGER_FILE}.unreadable-");
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name();
+        let suffix = name.to_str()?.strip_prefix(&prefix)?;
+        let mut parts = suffix.splitn(2, '-');
+        parts.next()?.parse::<u64>().ok()?;
+        if let Some(copy) = parts.next() {
+            if !(2..=1000).contains(&copy.parse::<u32>().ok()?) {
+                return None;
+            }
+        }
+        if !entry.file_type().ok()?.is_file() {
+            return None;
+        }
+        Some(entry.path().display().to_string())
+    })
+}
+
+fn warn_about_earlier_list(say: &Say, data: &std::path::Path) {
+    if let Some(path) = earlier_list(data) {
+        say.err(key!("doctor-agent-list-aside"), &[("detail", path.into())]);
+    }
+}
+
 /// `agora agent list`: one line per agent, columns separated by tabs (id, kind, state, running or stopped), and, after a node restart,
 /// the agents it found interrupted (ADR-0107) with a fifth column; see [`agent_list_lines`].
 fn agent_list(say: &Say, o: &Opts) -> ExitCode {
@@ -2334,9 +2373,11 @@ fn agent_list(say: &Say, o: &Opts) -> ExitCode {
         Ok(v1::CommandOk {
             result: Some(Ok_::AgentList(list)),
         }) => {
+            let data = o.data.clone().unwrap_or_else(|| home().join("data"));
             let lines = agent_list_lines(&list);
             if lines.is_empty() {
                 say.out(key!("cli-agent-list-empty"), &[]);
+                warn_about_earlier_list(say, &data);
             }
             for line in lines {
                 if !out_line(&line) {
@@ -2345,7 +2386,6 @@ fn agent_list(say: &Say, o: &Opts) -> ExitCode {
             }
             // t-577: a run kept from before the node's policy confined its agents more says so, on the error stream, so the lines
             // above stay what scripts read. The node's session ledger has both levels.
-            let data = o.data.clone().unwrap_or_else(|| home().join("data"));
             let entries = agora_node::ledger::read_entries(&data).unwrap_or_default();
             for note in restart_notes(&list, &entries) {
                 match note {

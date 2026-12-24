@@ -141,6 +141,7 @@ cli-agent-resumed = Resumed agent { $agent_id } in { $worktree }
 cli-agent-started-again = Started agent { $agent_id } again in { $worktree } (a new conversation)
 cli-agent-restart-confines-more = { $agent } runs as it was started ({ $now }); this machine now confines it more ({ $next }). Start it again to apply that.
 cli-agent-confinement-unknown = { $agent } was started before this machine recorded how it was confined; a new start would confine it at { $next }.
+doctor-agent-list-aside = An earlier list of agents could not be read. Its copy is at { $detail }. The local service stopped agents it could not match to the list. You cannot resume those agents here. Move the copy somewhere safe to clear this notice.
 cli-agent-list-empty = No agents on this machine.
 cli-agent-kinds-empty = No agent descriptions on this machine.
 cli-terminal-detached = Detached from { $agent_id }.

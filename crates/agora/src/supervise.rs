@@ -859,7 +859,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     }
     let h = start.home.clone().unwrap_or_else(home);
     let Some(mut m) = frontdoor::load(&h) else {
-        say.err(key!("frontdoor-not-set-up"), &[]);
+        frontdoor::settings_error(say, &h);
         return planned(1);
     };
     match start.resume {

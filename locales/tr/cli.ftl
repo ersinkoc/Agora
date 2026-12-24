@@ -141,6 +141,7 @@ cli-agent-resumed = { $agent_id } ajanı { $worktree } içinde devam ettirildi
 cli-agent-started-again = { $agent_id } ajanı { $worktree } içinde yeniden başlatıldı (yeni bir konuşma)
 cli-agent-restart-confines-more = { $agent } başlatıldığı gibi çalışıyor ({ $now }); bu makine artık onu daha sıkı sınırlıyor ({ $next }). Uygulamak için yeniden başlatın.
 cli-agent-confinement-unknown = { $agent }, bu makine nasıl sınırlandığını kaydetmeden önce başlatıldı; yeni bir başlatma onu { $next } düzeyinde sınırlar.
+doctor-agent-list-aside = Önceki ajan listelerinden biri okunamadı. Kopyası { $detail } konumunda. Yerel hizmet, listedeki kayıtlarla eşleştiremediği ajanları durdurdu. Bu ajanlara buradan devam edemezsiniz. Uyarıyı kaldırmak için kopyayı güvenli bir yere taşıyın.
 cli-agent-list-empty = Bu makinede ajan yok.
 cli-agent-kinds-empty = Bu makinede ajan tanımı yok.
 cli-terminal-detached = { $agent_id } ajanından ayrıldınız.

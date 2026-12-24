@@ -553,6 +553,81 @@ fn agent_list_lines(s: &Setup) -> Vec<String> {
     }
 }
 
+#[test]
+fn status_distinguishes_unreadable_settings_from_a_new_machine() {
+    let s = setup("bad-settings");
+    let path = s.home.join("machine.toml");
+    let (code, _, err) = cli(&s, &["status"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not set up"), "{err}");
+    std::fs::write(&path, "roles = [").unwrap();
+    let (code, _, err) = cli(&s, &["status"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("machine.toml") && !err.contains("not set up"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "roles = [");
+}
+
+#[test]
+fn a_saved_unreadable_list_is_named_until_the_copy_is_moved() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let s = setup("list-aside");
+    std::fs::write(
+        s.home.join("machine.toml"),
+        "roles = [\"node\"]\nui = \"none\"\n",
+    )
+    .unwrap();
+    let dir = s.home.join("data").join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ledger.json"), "{broken").unwrap();
+    let _node = start_node(&s);
+    let aside = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("ledger.json.unreadable-")
+        })
+        .unwrap()
+        .path();
+    let (code, stdout, err) = cli(&s, &["agent", "list"]);
+    assert_eq!(code, 0);
+    assert!(err.contains(&aside.display().to_string()), "{err}");
+    assert!(!stdout.contains("unreadable-"));
+    let other = s.home.join("different-data");
+    let (code, clean, err) = cli(&s, &["agent", "list", "--data", other.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, clean);
+    assert!(!err.contains("unreadable-"));
+    for command in ["status", "doctor"] {
+        let (_, out, err) = cli(&s, &[command]);
+        assert!(
+            format!("{out}{err}").contains(&aside.display().to_string()),
+            "{out}{err}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{broken");
+    std::fs::rename(aside, s.home.join("saved-copy")).unwrap();
+    std::fs::create_dir(dir.join("ledger.json.unreadable-1")).unwrap();
+    std::fs::write(dir.join("ledger.json.unreadable-notes"), "notes").unwrap();
+    let (code, after, err) = cli(&s, &["agent", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, after);
+    assert!(!err.contains("unreadable-"));
+    for command in ["status", "doctor"] {
+        let (_, out, err) = cli(&s, &[command]);
+        assert!(!format!("{out}{err}").contains("unreadable-"), "{out}{err}");
+    }
+    std::fs::write(dir.join("ledger.json.unreadable-1-2"), "second").unwrap();
+    let (_, _, err) = cli(&s, &["agent", "list"]);
+    assert!(err.contains("ledger.json.unreadable-1-2"), "{err}");
+}
+
 /// ADR-0107 (#1121): after the node was killed, `agora agent list` lists the agent it found interrupted with `interrupted` in the
 /// fourth column and what can be done in a fifth, in id order with the agent that ended, whose line is the four columns it always was.
 #[test]

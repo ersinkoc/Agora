@@ -277,6 +277,19 @@ fn machine_path(home: &Path) -> PathBuf {
     home.join(MACHINE_FILE)
 }
 
+/// A configuration that cannot be read is not a request to start over.
+pub(crate) fn settings_error(say: &Say, home: &Path) {
+    let path = machine_path(home);
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        say.err(key!("frontdoor-not-set-up"), &[]);
+    } else {
+        say.err(
+            key!("frontdoor-bad-machine-file"),
+            &[("path", path.display().to_string().into())],
+        );
+    }
+}
+
 pub(crate) fn load(home: &Path) -> Option<Machine> {
     let path = machine_path(home);
     let text = std::fs::read_to_string(&path).ok()?;
@@ -763,7 +776,7 @@ fn wants_autostart(answer: Option<&str>) -> bool {
 pub fn web(say: &Say) -> ExitCode {
     let h = home();
     let Some(m) = load(&h) else {
-        say.err(key!("frontdoor-not-set-up"), &[]);
+        settings_error(say, &h);
         return ExitCode::from(1);
     };
     if let Err(code) = up(say, &h, &m, None) {
@@ -780,7 +793,7 @@ pub fn web(say: &Say) -> ExitCode {
 pub fn desktop(say: &Say) -> ExitCode {
     let h = home();
     let Some(m) = load(&h) else {
-        say.err(key!("frontdoor-not-set-up"), &[]);
+        settings_error(say, &h);
         return ExitCode::from(1);
     };
     if let Err(code) = up(say, &h, &m, None) {
@@ -2214,8 +2227,10 @@ fn audit_status_matches_run(
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
+    let data = o_data.clone().unwrap_or_else(|| h.join("data"));
+    crate::warn_about_earlier_list(say, &data);
     let Some(m) = load(&h) else {
-        say.err(key!("frontdoor-not-set-up"), &[]);
+        settings_error(say, &h);
         return ExitCode::from(1);
     };
     say.out(
@@ -2227,7 +2242,6 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     );
     // t-13343: a full disk explains whatever else is wrong below, so it comes first. Tried here, as `agora doctor` does, so it is said while
     // nothing runs too.
-    let data = o_data.clone().unwrap_or_else(|| h.join("data"));
     for full in crate::disk_checks_here(&data, &m.hub_dir)
         .into_iter()
         .filter(|c| c.status == agora_node::doctor::Status::Fail)

@@ -44,6 +44,7 @@ Never edit these. They hold keys, certificates and the node's own state.
 | --- | --- |
 | `node.sock` | the node's control socket (`agora manual scripting`) |
 | `data/` | the node's ledger of agents, chat history, secrets and mesh IDs. Use `agora node secret list` to see the names of stored secrets |
+| `data/sessions/ledger.json.unreadable-…` | A copy of an earlier agent list the local service could not read. `agora doctor` and `agora status` show its path. When the list is empty, `agora agent list` prints the same warning on stderr. Move the copy somewhere safe outside this folder to clear the warning. |
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora node enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
 | `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |

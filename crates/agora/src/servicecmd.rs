@@ -378,7 +378,7 @@ pub fn service(say: &Say, op: &str) -> ExitCode {
     }
     let h = home();
     let Some(m) = frontdoor::load(&h) else {
-        say.err(key!("frontdoor-not-set-up"), &[]);
+        frontdoor::settings_error(say, &h);
         return ExitCode::from(1);
     };
     match op {

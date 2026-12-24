@@ -882,6 +882,38 @@ fn an_agent_that_ends_while_the_node_is_attached_is_collected_and_the_holder_end
     wait_for("the holder to end", || !rig.hold_pid_file().exists());
 }
 
+/// ADR-0079: a process the next node cannot match to an agent record is ended. The warning describes that result.
+#[test]
+fn an_unreadable_list_means_a_held_agent_cannot_be_taken_up() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("bad-list", &up_and_wait());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("the agent", || screen(&node, &id).contains("up"));
+    assert!(held(&node, &id));
+    let pid = pid_of(&node, &id);
+    drop(node);
+    assert!(alive(pid));
+    let path = rig.root.join("data/sessions/ledger.json");
+    assert!(path.is_file());
+    std::fs::write(&path, "{broken").unwrap();
+    let _next = rig.node();
+    wait_for("the unmatched agent to end", || !alive(pid));
+    let copy = std::fs::read_dir(rig.root.join("data/sessions"))
+        .unwrap()
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("ledger.json.unreadable-")
+        })
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), "{broken");
+}
+
 #[test]
 fn stopping_a_held_agent_ends_its_process() {
     if !holder_here() {
