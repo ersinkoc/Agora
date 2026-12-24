@@ -39,9 +39,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   in [mesh-tools.md](../specs/mesh-tools.md) that reach the agent.
 - **A full inbox has no words of its own** (t-14036, **decision**: a new error code). A post refused because the receiver's inbox has no
   room says `mesh.rate_limited` ("too many messages"), so the sender waits a minute for something that a minute does not change.
-- **The takeover drill leaves its standby supervisor running** (seen 2026-12-23 on blackview, not looked into). After the test
-  `a2_a_hub_cut_off_stops_serving_before_a_standby_may_ask_and_serves_again_when_healed` (`crates/agora/tests/takeover_auto_drill.rs`) the
-  standby's `agora supervise` process was still there. Its cleanup should end it, also when the test fails.
 - **A kept chat agent's queued prompts end with the node that held them** (F519067, run in `hold_node_pipes.rs`
   `a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart`). Over a plain update the holder keeps the agent alive, but the
   next node does not hold the earlier node's queue: a prompt waiting behind the turn is dropped with its words and "Send again", never

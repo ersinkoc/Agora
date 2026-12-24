@@ -54,6 +54,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 /// The scale of the standby's clock in these drills (see the header).
@@ -227,7 +230,14 @@ impl Machine {
 impl Drop for Machine {
     fn drop(&mut self) {
         if self.home.exists() {
-            let _ = agora(&self.home, &["down"]).output();
+            // Said, not asserted: a panic here, while a failed drill unwinds, would end the run with the other machines still up.
+            match agora(&self.home, &["down"]).output() {
+                Ok(o) if o.status.success() => {}
+                o => eprintln!(
+                    "{}: `agora down` failed, its processes may still run: {o:?}",
+                    self.name
+                ),
+            }
         }
     }
 }
@@ -335,6 +345,7 @@ impl Rig {
         for d in [&hub_home, &hub_dir] {
             std::fs::create_dir_all(d).unwrap();
         }
+        fake_agent_bin::hide_installed_host(&hub_home, &hub_home.join("manifests"));
         let port = relay.map_or_else(free_port, |r| r.to);
         let shown = relay.map_or(port, |r| r.port);
         let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
@@ -419,6 +430,7 @@ impl Rig {
         for member in ["laptop", "desk"] {
             let home = root.join(member).join("agora");
             std::fs::create_dir_all(&home).unwrap();
+            fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
             std::fs::write(home.join("tui-device.p8"), &pkcs8).unwrap();
             enroll(&home, member, shown);
             run(
