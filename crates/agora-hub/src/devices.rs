@@ -368,6 +368,60 @@ impl<'a> Devices<'a> {
         Ok(out)
     }
 
+    /// The devices of one person as their window is shown them: with how many live sign-ins registered each and their other
+    /// devices on those, the sign-in that asks left out: what removing the device would end (ADR-0203).
+    pub fn list_for_window(
+        &self,
+        user: &str,
+        asking: Option<&crate::users::SessionKey>,
+        now_ms: u64,
+    ) -> Result<Vec<DeviceInfo>, Error> {
+        let conn = self.store.lock().map_err(store_error)?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| store_error(e.into()))?;
+        let mut devices = Self::rows_in(&tx, Some(user))?;
+        let pairs: Vec<(Vec<u8>, String)> = tx
+            .prepare(
+                "SELECT s.token_hash, d.device_id FROM session_devices d JOIN sessions s ON s.token_hash = d.token_hash
+                 WHERE COALESCE(s.user_id, 'owner') = ?1 AND s.token_hash IS NOT ?2 AND s.expires_ms > ?3",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map(
+                    params![user, asking.map(crate::users::SessionKey::as_bytes), to_i64(now_ms)],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect()
+            })
+            .map_err(|e| store_error(e.into()))?;
+        let mut of_session: std::collections::HashMap<&[u8], Vec<&str>> = Default::default();
+        for (session, device) in &pairs {
+            of_session.entry(session).or_default().push(device);
+        }
+        let kept: std::collections::BTreeSet<String> = devices
+            .iter()
+            .filter(|d| d.revoked_ms == 0)
+            .map(|d| d.device_id.clone())
+            .collect();
+        for d in &mut devices {
+            let mut count = 0;
+            let mut same: std::collections::BTreeSet<&str> = Default::default();
+            for on in of_session
+                .values()
+                .filter(|on| on.contains(&d.device_id.as_str()))
+            {
+                count += 1;
+                same.extend(
+                    on.iter()
+                        .filter(|o| **o != d.device_id && kept.contains(**o)),
+                );
+            }
+            d.sign_ins = Some(count);
+            d.same_sign_in = same.into_iter().map(ToString::to_string).collect();
+        }
+        Ok(devices)
+    }
+
     /// The devices of one person.
     pub fn list_for(&self, user: &str) -> Result<Vec<DeviceInfo>, Error> {
         self.rows(Some(user))
@@ -1360,6 +1414,45 @@ pub(crate) mod tests {
             .unwrap();
         let live = |s: &(String, SessionKey)| signin.access(&s.0, 2).is_some();
 
+        // What the asking window is told: its own sign-in is not counted, hers neither, and the phone's other key is named.
+        let told =
+            |asking: Option<&SessionKey>, user: &str| -> Vec<(String, Option<u32>, Vec<String>)> {
+                d.list_for_window(user, asking, 2)
+                    .unwrap()
+                    .into_iter()
+                    .map(|x| (x.device_id, x.sign_ins, x.same_sign_in))
+                    .collect()
+            };
+        let row = |id: &str, n: u32, same: &[&str]| {
+            (
+                id.to_string(),
+                Some(n),
+                same.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            told(Some(&asking.1), "owner"),
+            [
+                row("desk", 0, &[]),
+                row("phone", 2, &["second"]),
+                row("second", 1, &["phone"])
+            ]
+        );
+        assert_eq!(
+            told(None, "owner"),
+            [
+                row("desk", 1, &["phone"]),
+                row("phone", 3, &["desk", "second"]),
+                row("second", 1, &["phone"])
+            ]
+        );
+        // A list for a machine says nothing of sign-ins.
+        assert!(d
+            .list_all()
+            .unwrap()
+            .iter()
+            .all(|x| x.sign_ins.is_none() && x.same_sign_in.is_empty()));
+
         // A refused removal ends nothing.
         assert!(d
             .remove(
@@ -1395,6 +1488,15 @@ pub(crate) mod tests {
             ),
             0
         );
+        // The removed phone is no longer named beside the desk, though the asking sign-in registered it once.
+        assert_eq!(
+            told(None, "owner"),
+            [
+                row("desk", 1, &[]),
+                row("phone", 1, &["desk"]),
+                row("second", 0, &[])
+            ]
+        );
         // Again: still a success, with nothing left to end. A device on no sign-in is removed the same way.
         for device in ["phone", "second"] {
             assert_eq!(
@@ -1404,6 +1506,60 @@ pub(crate) mod tests {
             );
         }
         assert!(d.list_for("owner").unwrap()[2].revoked_ms > 0);
+    }
+
+    /// Two people one after the other in one browser: neither list says a word of the other's devices or sign-ins.
+    #[test]
+    fn a_list_names_no_device_or_sign_in_of_another_person() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let d = Devices::new(&store);
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let eda = crate::users::Users::new(&store)
+            .add("Eda", crate::users::Role::Member, 1)
+            .unwrap()
+            .id;
+        let session = |user: Option<&str>| {
+            let token = signin.start_session_for(user, 1).unwrap();
+            signin.access(&token, 1).unwrap().session_key.unwrap()
+        };
+        let (mine, hers) = (session(None), session(Some(&eda)));
+        let (browser, new) = (Key::new(), Key::new());
+        d.register_on(
+            "owner",
+            Some(&mine),
+            &browser.register("browser", "B", 1),
+            1,
+        )
+        .unwrap();
+        // The browser's key is bound to the first person: the second one's registration of it is refused and pairs nothing.
+        assert!(d
+            .register_on(&eda, Some(&hers), &browser.register("browser", "B", 1), 1)
+            .is_err());
+        d.register_on(&eda, Some(&hers), &new.register("browser-2", "B", 1), 1)
+            .unwrap();
+        let listed = |user: &str| -> Vec<(String, Option<u32>, Vec<String>)> {
+            d.list_for_window(user, None, 2)
+                .unwrap()
+                .into_iter()
+                .map(|x| (x.device_id, x.sign_ins, x.same_sign_in))
+                .collect()
+        };
+        let want = [("owner", "browser"), (eda.as_str(), "browser-2")]
+            .map(|(user, id)| (user, vec![(id.to_string(), Some(1), Vec::new())]));
+        for (user, rows) in &want {
+            assert_eq!(&listed(user), rows);
+        }
+        // Even with each other's device on both sign-ins, which no registration can make, nothing crosses.
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT OR IGNORE INTO session_devices SELECT s.token_hash, d.device_id FROM sessions s, user_devices d;",
+            )
+            .unwrap();
+        for (user, rows) in &want {
+            assert_eq!(&listed(user), rows);
+        }
     }
 
     /// The first key of a sign-in removed: the sign-in ends, though it has registered another since.

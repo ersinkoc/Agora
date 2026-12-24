@@ -40,7 +40,7 @@ pub(super) fn device_command(
         Some(C::DeviceList(_)) => (
             "",
             devices
-                .list_for(&who.user)
+                .list_for_window(&who.user, who.session_key.as_ref(), now)
                 .map(|devices| command_ok::Result::DeviceList(v1::DeviceListResult { devices })),
         ),
         Some(C::DeviceAskApproval(a)) => (
@@ -80,7 +80,9 @@ pub(super) fn device_command(
                         // A preview its device opened, or one of the sign-ins that ended, ends now (ADR-0088 Amendment A). Their
                         // live connections end at their next check, as after "Sign out" (ADR-0203).
                         hub.previews().recheck();
-                        empty()
+                        command_ok::Result::DeviceRevoke(v1::DeviceRevokeResult {
+                            ended_sign_ins: u32::try_from(ended.len()).unwrap_or(u32::MAX),
+                        })
                     }),
             },
         ),

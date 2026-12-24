@@ -860,6 +860,21 @@ async fn a_windows_sign_in_is_remembered_with_its_device_for_the_owner_and_a_mem
     assert_eq!(s.paired(Some(&s.member)), ["web-eda"]);
 }
 
+/// Each device of the window's person and its sign-ins, as the hub lists them to this window.
+async fn sign_ins(c: &mut Conn<TcpStream>) -> Vec<(String, Option<u32>)> {
+    c.send(&command("list", cr::Command::DeviceList(v1::DeviceList {})))
+        .await
+        .unwrap();
+    let r = answer(c).await;
+    let Some(command_ok::Result::DeviceList(l)) = ok(&r) else {
+        panic!("{r:?}");
+    };
+    l.devices
+        .iter()
+        .map(|d| (d.device_id.clone(), d.sign_ins))
+        .collect()
+}
+
 /// ADR-0203 over real connections: the window that removes a phone stays, the phone's sign-in ends and its open window with it, for the
 /// owner and for a member; the audit trail names the ended sign-in by its short id.
 #[tokio::test]
@@ -873,6 +888,15 @@ async fn removing_a_device_signs_it_out_for_the_owner_and_a_member() {
         let (at_desk, on_phone) = (s.sign_in(user), s.sign_in(user));
         let mut window = s.window(&at_desk, desk, n).await;
         let mut lost = s.window(&on_phone, phone, n + 1).await;
+        // What the question is asked from: the phone is on one other sign-in, this window's own device on none but this one.
+        assert_eq!(
+            sign_ins(&mut window).await,
+            [(desk.to_string(), Some(0)), (phone.to_string(), Some(1))]
+        );
+        assert_eq!(
+            sign_ins(&mut lost).await,
+            [(desk.to_string(), Some(1)), (phone.to_string(), Some(0))]
+        );
         let mut r = v1::DeviceRevocation {
             device_id: phone.into(),
             issued_at_ms: server::now_ms(),
@@ -890,7 +914,13 @@ async fn removing_a_device_signs_it_out_for_the_owner_and_a_member() {
             .await
             .unwrap();
         let said = answer(&mut window).await;
-        assert!(ok(&said).is_some(), "{user:?}: {said:?}");
+        assert_eq!(
+            ok(&said),
+            Some(&command_ok::Result::DeviceRevoke(v1::DeviceRevokeResult {
+                ended_sign_ins: 1
+            })),
+            "{user:?}"
+        );
         // Its open window ends at the next check, and its token opens nothing any more.
         tokio::time::timeout(Duration::from_secs(20), async {
             while let Ok(Some(_)) = lost.recv().await {}
@@ -900,11 +930,10 @@ async fn removing_a_device_signs_it_out_for_the_owner_and_a_member() {
         let signin = agora_hub::signin::SignIn::new(s.hub.store(), Arc::new(Lockout::new()));
         assert!(signin.access(&on_phone, server::now_ms()).is_none());
         // The window that asked is still there.
-        window
-            .send(&command("list", cr::Command::DeviceList(v1::DeviceList {})))
-            .await
-            .unwrap();
-        assert!(ok(&answer(&mut window).await).is_some());
+        assert_eq!(
+            sign_ins(&mut window).await,
+            [(desk.to_string(), Some(0)), (phone.to_string(), Some(0))]
+        );
         assert_eq!(s.paired(user), [desk]);
         let rows = agora_hub::audit::Audit::new(s.hub.store())
             .list(0, None, 100)
