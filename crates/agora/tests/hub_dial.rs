@@ -1773,7 +1773,17 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
                 .contains("ordered-0123456789abcdefghijklmnopqrstuv"),
             "the screen shows what was typed"
         );
-        let size = next_frame(&mut client).await;
+        // The events stream can speak between the repaint and its size. Keep one deadline even if events keep coming.
+        let size = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let frame = next_frame(&mut client).await;
+                if frame.stream_id != STREAM_EVENTS {
+                    break frame;
+                }
+            }
+        })
+        .await
+        .expect("no size after the repaint");
         assert_eq!((size.stream_id, size.kind), (5, 2));
         // Closing the stream tells the node to stop writing on it.
         client.send(&f(5, STREAM_CLOSE, Vec::new())).await.unwrap();
