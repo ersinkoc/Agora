@@ -363,6 +363,7 @@ async fn handle_counted(
         ));
     }
     // K16: an admitted machine is no longer opening, and its address is signed in.
+    let from = slot.ip();
     slot.proved(now_ms());
     // ADR-0085: the first connection with a certificate starts the week after which the machine's older certificates are revoked.
     // Failing to record it must not stop a machine that is allowed in.
@@ -409,6 +410,7 @@ async fn handle_counted(
             &state.support,
             &id.node_id,
             &id.serial_hex,
+            from,
             ReplicaTiming::default(),
         )
         .await;

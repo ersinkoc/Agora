@@ -10,7 +10,8 @@
 //! certificate the record's CA signed and whose serial and key the copy holds (not revoked), verifies with that key, and names this
 //! epoch, this candidate and this record hash; one per member. A new round counts from nothing.
 //!
-//! Members must share a LAN or link with the candidate: nothing holds the members' addresses (a follow-up names a way).
+//! A member on another network (a VPS, a VPN) is asked too, at the address the hub last saw it replicate from
+//! ([`crate::standby_copy::members`]); an address is a hint, and its answer counts by the same rules as any other.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
@@ -30,7 +31,7 @@ use crate::vote_answer::{verify_certificate, Facts, Listener};
 /// without taking a place among the [`MAX_ANSWERS`] it reads.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(3);
 /// How often a candidate asks again while it may. Longer than the voters' rate window (FIND's 3 per 10 s per source), since a round
-/// reaches a voter up to twice from one address (the limited and the directed broadcast).
+/// reaches a voter up to three times from one address (the limited and the directed broadcast, and its own address).
 pub const ROUND_EVERY: Duration = Duration::from_secs(11);
 /// The most answers a round reads, whatever comes.
 const MAX_ANSWERS: usize = 256;
@@ -42,6 +43,8 @@ pub struct Targets {
     pub v4: Vec<(Ipv4Addr, Vec<SocketAddr>)>,
     pub v6: Vec<(u32, Ipv6Addr)>,
     pub port: u16,
+    /// Where the hub last saw other machines, by their names: only the listed members among them are asked.
+    pub direct: Vec<(String, SocketAddr)>,
 }
 
 /// The `AGORA-VOTE1` request of this machine (`facts`) for itself at its epoch over `nonce`, signed with `sign` (its node key) and
@@ -146,7 +149,7 @@ fn echoes(datagram: &[u8], nonces: &[[u8; NONCE_LEN]]) -> bool {
 }
 
 /// The sockets of a round, each with where it sends.
-fn sockets(targets: &Targets) -> Vec<(UdpSocket, Vec<SocketAddr>)> {
+fn sockets(targets: &Targets, facts: &Facts) -> Vec<(UdpSocket, Vec<SocketAddr>)> {
     let mut out = Vec::new();
     for (ip, to) in &targets.v4 {
         let Ok(s) = UdpSocket::bind(SocketAddr::from((*ip, 0))) else {
@@ -165,6 +168,28 @@ fn sockets(targets: &Targets) -> Vec<(UdpSocket, Vec<SocketAddr>)> {
             out.push((s, vec![SocketAddr::V6(to)]));
         }
     }
+    // One socket of each family, from whichever address the system routes by.
+    let any = [
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    ];
+    for from in any {
+        let listed = |node: &str| node != facts.node_id && facts.part.is_member(&NodeId::new(node));
+        let to: Vec<SocketAddr> = targets
+            .direct
+            .iter()
+            .filter(|(node, at)| at.is_ipv4() == from.is_ipv4() && listed(node))
+            .map(|(_, at)| *at)
+            .collect();
+        if to.is_empty() {
+            continue;
+        }
+        if let Ok(s) = UdpSocket::bind(SocketAddr::from((from, 0))) {
+            if s.set_nonblocking(true).is_ok() {
+                out.push((s, to));
+            }
+        }
+    }
     out
 }
 
@@ -181,7 +206,7 @@ fn ask(
     }
     let mut nonces = Vec::new();
     let mut open = Vec::new();
-    for (i, (s, to)) in sockets(targets).into_iter().enumerate() {
+    for (i, (s, to)) in sockets(targets, facts).into_iter().enumerate() {
         let nonce = nonce_on(seed, i);
         let Some(q) = request(facts, &nonce, sign) else {
             continue;
@@ -298,6 +323,7 @@ pub fn loopback(ports: &[u16]) -> Targets {
         )],
         v6: Vec::new(),
         port: 0,
+        direct: Vec::new(),
     }
 }
 
@@ -463,6 +489,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// t-3558: a member the local network does not reach is asked where the hub last saw it, and its vote counts as any other; a machine
+    /// that is no member is never asked, whatever the list says.
+    #[test]
+    fn a_member_elsewhere_is_asked_where_the_hub_saw_it() {
+        let g = Group::new("direct");
+        let (mac, gmktec, white) = (g.listener(0), g.listener(1), g.listener(2));
+        let at = |l: &Listener| SocketAddr::from((Ipv4Addr::LOCALHOST, l.bound().unwrap().port()));
+        let stranger = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        stranger.set_nonblocking(true).unwrap();
+        let targets = Targets {
+            direct: vec![
+                ("gmktec".to_string(), at(&gmktec)),
+                ("white".to_string(), at(&white)),
+                ("vps".to_string(), stranger.local_addr().unwrap()),
+                ("mac".to_string(), stranger.local_addr().unwrap()),
+            ],
+            ..Targets::default()
+        };
+        let sign = signer(&g.machines[0]);
+        let r = round(&mac, &targets, &g.enrolled(), &sign, ANSWER_WAIT).unwrap();
+        assert_eq!(r.voters, vec!["gmktec", "mac", "white"]);
+        assert!(r.reached());
+        assert!(stranger.recv_from(&mut [0u8; 2048]).is_err());
     }
 
     /// Over real loopback sockets: mac asks, white and gmktec vote for it, and the count is a majority (of the three members and the

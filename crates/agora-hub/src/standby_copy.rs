@@ -33,6 +33,55 @@ pub const HEAD_FILE: &str = "head";
 /// came with every events frame and the lag at the last contact is known, not a lower bound. Written after that conversation's first
 /// head and removed before the first head of one that did not agree (an older hub): [`HEAD_FILE`] never says more than it is.
 pub const HEAD_STREAM_FILE: &str = "head-stream";
+/// t-3558: the other machines of the group and where the hub last saw each, a line `NODE IP...` for each. A hint for a candidate's round
+/// of vote requests, beside the search of the local network; never proof of a machine.
+pub const MEMBERS_FILE: &str = "members";
+/// The most machines and addresses of one machine a standby keeps (`ReplicaMembers`).
+pub const MEMBERS: usize = 16;
+const MEMBER_ADDRESSES: usize = 8;
+
+/// Whether another machine could be asked at `ip`: not this machine itself, no group of machines, and no address without a zone it needs.
+pub(crate) fn askable(ip: &std::net::IpAddr) -> bool {
+    let one = !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast();
+    one && match ip {
+        std::net::IpAddr::V4(v4) => !v4.is_broadcast(),
+        std::net::IpAddr::V6(v6) => !v6.is_unicast_link_local(),
+    }
+}
+
+/// What the hub said of the others, as it is kept: only plain names and addresses that can be asked.
+fn members_text(said: &v1::ReplicaMembers) -> String {
+    let plain = |b: u8| b.is_ascii_graphic();
+    let mut out = String::new();
+    for m in said.members.iter().take(MEMBERS) {
+        let named = !m.node_id.is_empty() && m.node_id.len() <= 128 && m.node_id.bytes().all(plain);
+        let addresses: Vec<String> = m
+            .addresses
+            .iter()
+            .filter_map(|a| a.parse::<std::net::IpAddr>().ok())
+            .filter(askable)
+            .take(MEMBER_ADDRESSES)
+            .map(|ip| ip.to_string())
+            .collect();
+        if named && !addresses.is_empty() {
+            out.push_str(&format!("{} {}\n", m.node_id, addresses.join(" ")));
+        }
+    }
+    out
+}
+
+/// The members kept in the standby's folder `dir`, each with an address; none when there is no list or it cannot be read.
+pub fn members(dir: &Path) -> Vec<(String, std::net::IpAddr)> {
+    let text = std::fs::read_to_string(dir.join(MEMBERS_FILE)).unwrap_or_default();
+    let mut out = Vec::new();
+    for line in text.lines().take(MEMBERS) {
+        let mut words = line.split(' ');
+        let Some(node) = words.next() else { continue };
+        let ips = words.filter_map(|w| w.parse().ok()).filter(askable);
+        out.extend(ips.take(MEMBER_ADDRESSES).map(|ip| (node.to_string(), ip)));
+    }
+    out
+}
 /// The copy fenced off by the hub it followed (written by the standby program: `<word> <at_ms>`); removed only by a welcome at the
 /// copy's own group and epoch.
 pub const FENCED_FILE: &str = "fenced";
@@ -265,6 +314,15 @@ impl Copy {
         }
         let last = self.max("SELECT MAX(pos) FROM events")?;
         self.save_head(head_pos.max(last))
+    }
+
+    /// t-3558: the other machines of the group, as the hub says them now, for [`members`]. Only a hint, so one that cannot be written is
+    /// not a fault of the copy.
+    pub fn keep_members(&self, said: &v1::ReplicaMembers) {
+        let _ = agora_platform::write_private(
+            &self.dir.join(MEMBERS_FILE),
+            members_text(said).as_bytes(),
+        );
     }
 
     /// [`HEAD_STREAM_FILE`] as this conversation is: written (durably) when it agreed on the head on the stream, removed otherwise.
@@ -933,6 +991,7 @@ pub fn delete_copy_only(dir: &Path) {
         position_new.as_str(),
         HEAD_FILE,
         HEAD_STREAM_FILE,
+        MEMBERS_FILE,
     ] {
         let _ = std::fs::remove_file(dir.join(name));
     }
@@ -1174,7 +1233,8 @@ mod tests {
                     capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
                     required: vec![],
                 };
-                let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+                let _ =
+                    serve_replica(conn, first, &hub, &support, "laptop", "s-1", None, timing).await;
             })
         };
         let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
@@ -1309,7 +1369,8 @@ mod tests {
                     capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
                     required: vec![],
                 };
-                let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+                let _ =
+                    serve_replica(conn, first, &hub, &support, "laptop", "s-1", None, timing).await;
             })
         };
         let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")

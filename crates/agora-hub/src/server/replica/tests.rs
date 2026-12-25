@@ -12,6 +12,7 @@ fn support() -> Support {
         capabilities: vec![
             agora_protocol::handshake::HUB_REPLICA_V1.to_string(),
             agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string(),
+            agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1.to_string(),
         ],
         required: vec![],
     }
@@ -67,12 +68,24 @@ async fn connect_stating(
     head: bool,
     more: &[&str],
 ) -> Standby {
+    connect_from(hub, (node, serial), timing, head, more, None).await
+}
+
+/// [`connect_stating`], from the address `from`.
+async fn connect_from(
+    hub: &Arc<Hub>,
+    (node, serial): (&'static str, &'static str),
+    timing: ReplicaTiming,
+    head: bool,
+    more: &[&str],
+    from: Option<IpAddr>,
+) -> Standby {
     let (client, server) = tokio::io::duplex(4 << 20);
     let hub = Arc::clone(hub);
     let serving = tokio::spawn(async move {
         let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
         let first = conn.recv().await.unwrap().unwrap();
-        serve_replica(conn, first, &hub, &support(), node, serial, timing).await
+        serve_replica(conn, first, &hub, &support(), node, serial, from, timing).await
     });
     let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
         .await
@@ -236,6 +249,66 @@ fn online(node: &str) -> Body {
         hostname: node.into(),
         ..Default::default()
     })
+}
+
+/// t-3558: a standby that agreed is told where the hub sees the group's other machines, whole again when that changes: never its own
+/// address, one nobody could ask, or a machine whose grant ended. One that did not agree is told nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standby_is_told_where_the_other_machines_are() {
+    let dir = Scratch::new("members");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    for (node, serial) in [("vps", "s-2"), ("beside", "s-3")] {
+        enrol(hub.store(), node, serial, 1);
+        grant(&hub, &owner, node, true, 10);
+    }
+    let hub = Arc::new(hub);
+    let agrees = [agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1];
+    let at = |ip: &str| Some(ip.parse::<IpAddr>().unwrap());
+    let said = |f: Frame| {
+        let m = v1::ReplicaMembers::decode(f.payload.as_slice()).unwrap();
+        let of = |m: v1::ReplicaMember| (m.node_id, m.addresses.join(" "));
+        m.members.into_iter().map(of).collect::<Vec<_>>()
+    };
+    let one = |node: &str, ip: &str| vec![(node.to_string(), ip.to_string())];
+
+    let laptop = ("laptop", "s-1");
+    let mut s = connect_from(&hub, laptop, quick(), true, &agrees, at("192.0.2.7")).await;
+    s.ask(cold()).await;
+    // The hub's own machine comes over loopback: no address for another machine.
+    let beside = ("beside", "s-3");
+    let mut b = connect_from(&hub, beside, quick(), true, &agrees, at("127.0.0.1")).await;
+    b.ask(cold()).await;
+    // In the hub's first minute nothing is told, though it knows one: the others may still be on their way back.
+    let quiet = tokio::time::Instant::now() + quick().recheck * 8;
+    while let Ok(f) = tokio::time::timeout_at(quiet, b.next()).await {
+        assert_ne!(f.expect("open").kind, kinds::REPLICA_MEMBERS);
+    }
+    hub.replication().members_due_now();
+    let (f, _) = b.until(kinds::REPLICA_MEMBERS).await;
+    assert_eq!(said(f), one("laptop", "192.0.2.7"));
+    // An IPv4 address of a dual-stack listener is that address.
+    let vps = ("vps", "s-2");
+    let from = at("::ffff:203.0.113.9");
+    let mut v = connect_from(&hub, vps, quick(), true, &[], from).await;
+    v.ask(cold()).await;
+    let (f, before) = s.until(kinds::REPLICA_MEMBERS).await;
+    assert_eq!(said(f), one("vps", "203.0.113.9"));
+    assert!(before.iter().any(|f| f.kind == kinds::REPLICA_WELCOME));
+    // It moved.
+    v.end().await;
+    let mut v = connect_from(&hub, vps, quick(), true, &[], at("203.0.113.10")).await;
+    v.ask(cold()).await;
+    let (f, _) = s.until(kinds::REPLICA_MEMBERS).await;
+    assert_eq!(said(f), one("vps", "203.0.113.10"));
+    // Its grant ended.
+    grant(&hub, &owner, "vps", false, 20);
+    let (f, _) = s.until(kinds::REPLICA_MEMBERS).await;
+    assert!(said(f).is_empty());
+    let (_, before) = v.until(kinds::REPLICA_REFUSED).await;
+    assert!(before.iter().all(|f| f.kind != kinds::REPLICA_MEMBERS));
+    for s in [s, b, v] {
+        s.end().await;
+    }
 }
 
 /// A cold standby gets a snapshot, then each new event, then a table that changed (whole, its digest what the standby computes over
@@ -1258,6 +1331,7 @@ async fn completion_wait_cost() {
                 &support(),
                 "laptop",
                 "s-1",
+                None,
                 ReplicaTiming::default(),
             )
             .await;
@@ -2253,7 +2327,17 @@ async fn f2803_blocked_pong_send_times_out_within_silence() {
     let serving = tokio::spawn(async move {
         let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
         let first = conn.recv().await.unwrap().unwrap();
-        serve_replica(conn, first, &hub_srv, &support(), "laptop", "s-1", timing).await
+        serve_replica(
+            conn,
+            first,
+            &hub_srv,
+            &support(),
+            "laptop",
+            "s-1",
+            None,
+            timing,
+        )
+        .await
     });
     let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
         .await

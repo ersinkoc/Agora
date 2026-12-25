@@ -2084,7 +2084,7 @@ async fn ask_for_votes(
                 &l,
                 &look,
                 standing,
-                &lan_targets,
+                &|| targets(&dir),
                 &|serial: &str, node: &str, key: &[u8; 32]| {
                     agora_hub::vote_answer::copy_holds(&copy, serial, node, key)
                 },
@@ -2158,8 +2158,8 @@ async fn ask_for_votes(
 }
 
 /// Where a candidate's round asks: the LAN as `AGORA-FIND1` reaches it (IPv4 limited and directed broadcast from each interface, the
-/// IPv6 group on each interface), on 7446.
-fn lan_targets() -> agora_hub::vote_ask::Targets {
+/// IPv6 group on each interface), and (t-3558) each machine at the address the hub last saw it at (`dir`: the standby's folder), on 7446.
+fn targets(dir: &Path) -> agora_hub::vote_ask::Targets {
     if let Some(ports) = seams::vote_peers() {
         let lo = std::net::Ipv4Addr::LOCALHOST;
         return agora_hub::vote_ask::Targets {
@@ -2172,6 +2172,7 @@ fn lan_targets() -> agora_hub::vote_ask::Targets {
             )],
             v6: Vec::new(),
             port: seams::vote_port(),
+            direct: Vec::new(),
         };
     }
     let list = agora_platform::interface_addresses().unwrap_or_default();
@@ -2179,6 +2180,10 @@ fn lan_targets() -> agora_hub::vote_ask::Targets {
         v4: crate::joincmd::queries(),
         v6: agora_hub::discovery::askable(&crate::joincmd::ipv6_interfaces(&list)),
         port: seams::vote_port(),
+        direct: standby_copy::members(dir)
+            .into_iter()
+            .map(|(node, ip)| (node, std::net::SocketAddr::new(ip, seams::vote_port())))
+            .collect(),
     }
 }
 

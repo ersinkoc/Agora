@@ -253,6 +253,7 @@ impl OpeningGate {
                 gate: Some(Arc::clone(self)),
                 key: Some(key),
                 counted: false,
+                ip: Some(ip),
             });
         }
         if e.opening >= cap {
@@ -301,6 +302,7 @@ impl OpeningGate {
             gate: Some(Arc::clone(self)),
             key: Some(key),
             counted: true,
+            ip: Some(ip),
         })
     }
 
@@ -368,6 +370,7 @@ pub struct Slot {
     gate: Option<Arc<OpeningGate>>,
     key: Option<Key>,
     counted: bool,
+    ip: Option<IpAddr>,
 }
 
 impl Slot {
@@ -377,7 +380,14 @@ impl Slot {
             gate: None,
             key: None,
             counted: false,
+            ip: None,
         }
+    }
+
+    /// Where the connection comes from; `None` for one that is not counted (this machine's own, or one through the owner's proxy, whose
+    /// address says nothing of the machine).
+    pub fn ip(&self) -> Option<IpAddr> {
+        self.ip
     }
 
     /// The connection proved who it is at `now_ms`: its address is signed in from now and the slot is given back.

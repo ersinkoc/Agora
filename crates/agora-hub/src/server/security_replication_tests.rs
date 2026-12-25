@@ -45,7 +45,10 @@ impl TestCopy {
                 feed: Duration::from_secs(30),
                 ..Default::default()
             };
-            let _ = serve_replica(conn, first, &serving, &support, "laptop", "s-1", timing).await;
+            let _ = serve_replica(
+                conn, first, &serving, &support, "laptop", "s-1", None, timing,
+            )
+            .await;
         });
         let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
             .await

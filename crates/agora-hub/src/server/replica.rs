@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -59,6 +60,9 @@ const TAIL_ROWS: usize = 2000;
 /// t-3446: the least time between two snapshots a machine is sent because a fed table holds a row no frame can carry. Each one exports
 /// the whole database; in between, the machine's conversations end at that table.
 pub(crate) const RESNAPSHOT_GAP: Duration = Duration::from_secs(10 * 60);
+
+/// t-3558: how long after its start a hub tells no standby where the others are: they dial again within it.
+const MEMBERS_WAIT: Duration = Duration::from_secs(60);
 
 /// The most standbys a hub serves at once (agent-113's review: any enrolled machine can ask, and each conversation costs a thread and
 /// a reader). One per machine.
@@ -158,6 +162,11 @@ pub(crate) struct Replication {
     /// ADR-0086 Amendment E (t-3558 S3): by machine, whether its standby's last replication `Hello` stated `hub.auto_takeover.v1`.
     /// In memory only: after this hub starts, a takeover part listing a machine is refused until its standby has connected again.
     stated: std::sync::Mutex<HashMap<String, bool>>,
+    /// t-3558: by machine, where its standby's last replication connection came from, for the other standbys (`v1::ReplicaMembers`). In
+    /// memory only: each standby keeps the last list it was sent.
+    from: std::sync::Mutex<BTreeMap<String, IpAddr>>,
+    /// Before this no list is told: a hub that just started has not heard every standby again, and a short list would replace a whole one.
+    members_from: std::sync::Mutex<Instant>,
 }
 
 /// A machine's snapshot owed for a row no frame can carry (t-3446).
@@ -177,6 +186,8 @@ impl Default for Replication {
             snapshot_turn: std::sync::Mutex::new(()),
             resnapshots: std::sync::Mutex::new(HashMap::new()),
             heard: std::sync::Mutex::new(HashMap::new()),
+            from: std::sync::Mutex::new(BTreeMap::new()),
+            members_from: std::sync::Mutex::new(Instant::now() + MEMBERS_WAIT),
             stated: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -202,6 +213,34 @@ impl Replication {
     /// When each machine's replication connection last sent a frame.
     pub(crate) fn last_heard(&self) -> HashMap<String, Instant> {
         self.heard.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// t-3558: `node`'s standby is served over a connection from `ip`. One no other machine could ask, or none known, forgets the last.
+    pub(crate) fn connected_from(&self, node: &str, ip: Option<IpAddr>) {
+        let ip = ip.map(|ip| ip.to_canonical());
+        let mut from = self.from.lock().unwrap_or_else(|p| p.into_inner());
+        match ip.filter(crate::standby_copy::askable) {
+            Some(ip) => from.insert(node.to_string(), ip),
+            None => from.remove(node),
+        };
+    }
+
+    /// t-3558: whether the standbys have had time to come back since the hub's start ([`MEMBERS_WAIT`]).
+    fn members_due(&self) -> bool {
+        Instant::now() >= *self.members_from.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A test's hub that started long ago.
+    #[cfg(test)]
+    pub(crate) fn members_due_now(&self) {
+        *self.members_from.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
+    }
+
+    /// t-3558: where every machine but `node` was served from last, in the order of their ids.
+    fn others(&self, node: &str) -> Vec<(String, IpAddr)> {
+        let from = self.from.lock().unwrap_or_else(|p| p.into_inner());
+        let others = from.iter().filter(|(n, _)| *n != node);
+        others.map(|(n, ip)| (n.clone(), *ip)).collect()
     }
 
     /// ADR-0086 Amendment E (t-3558 S3): what `node`'s standby stated in its replication `Hello`, kept until its next one.
@@ -614,7 +653,8 @@ enum Out {
 }
 
 /// Serves one standby's conversation once its certificate is known (`node_id`, `serial_hex`) and its first frame read.
-/// `timing`: [`ReplicaTiming::default`] (tests pass shorter ones).
+/// `from`: where the connection comes from, when that says where the machine is. `timing`: [`ReplicaTiming::default`] (tests pass shorter
+/// ones).
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_replica<S>(
     mut conn: Conn<S>,
@@ -623,12 +663,16 @@ pub async fn serve_replica<S>(
     support: &Support,
     node_id: &str,
     serial_hex: &str,
+    from: Option<IpAddr>,
     timing: ReplicaTiming,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let result = converse(&mut conn, first, hub, support, node_id, serial_hex, timing).await;
+    let result = converse(
+        &mut conn, first, hub, support, node_id, serial_hex, from, timing,
+    )
+    .await;
     match &result {
         Err(ServeError::Protocol(e)) => {
             crate::log_line!(
@@ -701,6 +745,7 @@ async fn converse<S>(
     support: &Support,
     node_id: &str,
     serial_hex: &str,
+    from: Option<IpAddr>,
     timing: ReplicaTiming,
 ) -> Result<(), ServeError>
 where
@@ -727,6 +772,10 @@ where
         .capabilities
         .iter()
         .any(|c| c == agora_protocol::handshake::HUB_REPLICA_HEAD_V1);
+    let members = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1);
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::WELCOME,
@@ -816,6 +865,8 @@ where
         }
     };
 
+    hub.replication().connected_from(node_id, from);
+
     // One frame waits at most: the grant is checked before each is handed over, so little can leave after a cutoff.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Out>(1);
     let stop = Arc::new(AtomicBool::new(false));
@@ -838,6 +889,7 @@ where
         epoch,
         schema,
         head,
+        members,
     };
     let thread = std::thread::Builder::new()
         .name("agora-replica".into())
@@ -1007,6 +1059,8 @@ struct Start {
     schema: u32,
     /// Both sides agreed on `hub.replica.head.v1` (ADR-0086 Amendment D).
     head: bool,
+    /// The other machines of the group are told (`hub.replica.members.v1`).
+    members: bool,
 }
 
 struct Producer {
@@ -1040,6 +1094,8 @@ struct State {
     fed_version: i64,
     /// Each events frame carries the hub's head (`ReplicaEvents.head_pos`, ADR-0086 Amendment D): agreed on in this conversation.
     head: bool,
+    /// The other machines this conversation was told last (t-3558); `None` when it did not agree on them.
+    members: Option<Vec<v1::ReplicaMember>>,
 }
 
 impl Producer {
@@ -1199,6 +1255,7 @@ impl Producer {
             flushed: 0,
             fed_version: i64::MIN,
             head: start.head,
+            members: start.members.then(Vec::new),
         };
         if self
             .send(
@@ -1221,6 +1278,9 @@ impl Producer {
         }
         // The first feed round right away: a continued copy learns every table, a fresh snapshot only what changed since.
         if self.feed(&reader, &mut st)?.is_err() {
+            return Ok(());
+        }
+        if self.members(&reader, &mut st)?.is_err() {
             return Ok(());
         }
         loop {
@@ -1246,7 +1306,7 @@ impl Producer {
                 st.flushed = asked;
             }
             if st.checked.elapsed() >= self.recheck {
-                if self.check(&reader)?.is_err() {
+                if self.check(&reader)?.is_err() || self.members(&reader, &mut st)?.is_err() {
                     return Ok(());
                 }
                 st.checked = Instant::now();
@@ -1260,6 +1320,34 @@ impl Producer {
                 .replication()
                 .idle(st.flushed, POLL.min(self.recheck));
         }
+    }
+
+    /// t-3558: the other standbys of the group and where each was served from last, whole again when that changed: those the hub would
+    /// serve now, at most [`crate::standby_copy::MEMBERS`]. Nothing in the first minute of the hub ([`MEMBERS_WAIT`]) or while it knows none.
+    fn members(&self, reader: &Connection, st: &mut State) -> Result<Result<(), Halt>, StoreError> {
+        let Some(said) = st.members.as_mut() else {
+            return Ok(Ok(()));
+        };
+        if !self.hub.replication().members_due() {
+            return Ok(Ok(()));
+        }
+        let now = now_ms();
+        let others = self.hub.replication().others(&self.node_id);
+        let members: Vec<_> = others
+            .into_iter()
+            .filter(|(node, _)| self.hub.standby_in_force(node, now))
+            .take(crate::standby_copy::MEMBERS)
+            .map(|(node_id, ip)| v1::ReplicaMember {
+                node_id,
+                addresses: vec![ip.to_string()],
+            })
+            .collect();
+        if *said == members {
+            return Ok(Ok(()));
+        }
+        said.clone_from(&members);
+        let payload = v1::ReplicaMembers { members }.encode_to_vec();
+        self.send(reader, kinds::REPLICA_MEMBERS, payload, st.marks)
     }
 
     /// The snapshot: made when this hub's turn comes (the reader holds no transaction meanwhile) and opened before the turn is given

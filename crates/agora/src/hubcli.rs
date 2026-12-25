@@ -64,7 +64,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::JOB_RESOURCES_V1,
     agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     agora_protocol::handshake::REMOTE_PROXY_V1,
-    agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -127,6 +126,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0086 Amendment D (t-2320): a standby's copy is continued only when its last event is this hub's own, and each events frame
     // carries the hub's head. Only standbys offer it, so `the_hub_agrees_on_the_replica_head` checks it.
     agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
+    // t-3558: a standby is told where the hub sees the group's other machines (`ReplicaMembers`); a standby offers it, no node does.
+    agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1,
     "terminal.raw",
     // ADR-0100 Amendment A (t-4606): a window's request for a fresh screen (frame kind 5) is passed on to a node that agreed.
     agora_protocol::handshake::TERMINAL_REPAINT_V1,
@@ -6178,12 +6179,17 @@ mod tests {
         assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
-    /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.
+    /// ADR-0086 Amendment D and t-3558: the hub agrees on the replica head and the group's members with a standby that offers them; no node
+    /// offers them.
     #[test]
-    fn the_hub_agrees_on_the_replica_head() {
-        let c = agora_protocol::handshake::HUB_REPLICA_HEAD_V1;
-        assert!(HUB_CAPABILITIES.contains(&c));
-        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    fn the_hub_agrees_on_what_only_a_standby_offers() {
+        for c in [
+            agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
+            agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1,
+        ] {
+            assert!(HUB_CAPABILITIES.contains(&c));
+            assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        }
     }
 
     /// A reserved capability is one nobody offers yet: once the hub agrees on it or a node offers it, it leaves the list.

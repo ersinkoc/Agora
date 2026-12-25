@@ -3362,7 +3362,12 @@ writes and reads each part and what an older version does: [the supplement](../r
   `F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)`, `operation` as `proxy-on` or `proxy-off`, the nonce
   as 32 lowercase hex characters. Vectors: `schema/fixtures/signing/remote-proxy-v1.json`.
 - **The members of a takeover group** (t-3558): `ReplicaMembers`, kind 18 on a replication connection only, where both agreed on
-  `hub.replica.members.v1`. An address is a hint, never proof of a machine.
+  `hub.replica.members.v1`. An address is a hint, never proof of a machine. Built: the hub remembers, while it runs, where each standby's
+  replication connection last came from (not one over loopback or through the owner's proxy) and tells every other standby whose grant holds,
+  whole again when that changes; in the first minute after its start it says nothing, for a list of the few that are back would replace a whole
+  one. The standby keeps the list beside its copy (`members`, a line `NODE IP...` for each; only addresses that can be asked), and it goes when
+  the copy is deleted or set aside; where a copy stays after a takeover, the list stays unread. A candidate's round then also sends its request
+  to each listed member there, on 7446. The answer counts by the same rules as any other.
 - **A flow run's note and its check's output apart** (t-13522): `TaskFlowRun.note` (8) and `check_output` (9); `last_note` keeps both in one.
 
 Errors: `mesh.inbox_full`, `board.not_saved`. Fixtures: `schema/fixtures/decisions-1225/`.

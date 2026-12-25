@@ -375,12 +375,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   unreachable saved hub. Ten starts did not repeat it. If it recurs, check the `connected` line in
   [connect.log](../../apps/desktop/README.md) for the process and cause.
 
-- **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558). It asks by IPv4 broadcast and the
-  IPv6 group; nothing holds the members' addresses, so one on another network (a VPS, a VPN) counts as not answering. On a Mac a process
-  without the Local Network permission (a node run by launchd) is refused the limited broadcast (OS error 65, t-10660) while a LAN
-  address's directed broadcast gets through; a machine whose only IPv4 address is a Tailscale `/32` has none, reaches nobody and finds
-  only its own vote. A way: the hub tells each standby the others' addresses as it sees their replication connections, kept with the copy,
-  and the candidate also sends to those (a schema message: an ADR note and the maintainer's OK).
+- **A candidate reaches a member on another network only at the one address the hub saw it at** (ADR-0086 Amendment E, t-3558). The hub tells
+  each standby where the others replicate from (`ReplicaMembers`), so a VPS or a machine behind one Tailscale address is asked directly. Not
+  reached: a member behind a router (the hub sees the router's address), one that came through the owner's proxy, and one whose firewall lets
+  nothing in on UDP 7446. Not tried on real machines of different networks.
 - **Remove `agora hub takeover --accept-unknown-lag`**, its audit row and its words, once the oldest supported hub offers
   `hub.replica.head.v1` (ADR-0086 Amendment D item 5). Until then a copy kept against an older hub needs it.
   Check: the oldest release the update path still accepts.

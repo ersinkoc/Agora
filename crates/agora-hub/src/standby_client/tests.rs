@@ -59,7 +59,7 @@ async fn hub_end_offering(
             capabilities,
             required: vec![],
         };
-        let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+        let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", None, timing).await;
     });
     let conn = agora_protocol::ws::connect(client, "ws://localhost/")
         .await
@@ -312,6 +312,51 @@ fn marked(copy_dir: &Path) -> bool {
     copy_dir
         .join(crate::standby_copy::HEAD_STREAM_FILE)
         .is_file()
+}
+
+/// t-3558: what the hub says of the other machines is kept beside the copy, only as names and addresses a round could ask, and goes with it.
+#[test]
+fn the_other_machines_are_kept_beside_the_copy_and_go_with_it() {
+    let dir = Scratch::new("kept-members");
+    let copy = Copy::open(&dir.0, plain_rename()).unwrap();
+    let member = |node: &str, addresses: &[&str]| v1::ReplicaMember {
+        node_id: node.into(),
+        addresses: addresses.iter().map(|a| a.to_string()).collect(),
+    };
+    let kept = || {
+        let of = |(node, ip): (String, std::net::IpAddr)| format!("{node} {ip}");
+        let all = crate::standby_copy::members(&dir.0).into_iter();
+        all.map(of).collect::<Vec<_>>()
+    };
+    assert!(kept().is_empty());
+    copy.keep_members(&v1::ReplicaMembers {
+        members: vec![
+            member("vps", &["203.0.113.9", "2001:db8::9"]),
+            member("two words", &["203.0.113.10"]),
+            member("", &["203.0.113.11"]),
+            member(
+                "none",
+                &[
+                    "host.example",
+                    "127.0.0.1",
+                    "0.0.0.0",
+                    "224.0.0.1",
+                    "255.255.255.255",
+                    "fe80::1",
+                ],
+            ),
+        ],
+    });
+    assert_eq!(kept(), ["vps 203.0.113.9", "vps 2001:db8::9"]);
+    copy.keep_members(&v1::ReplicaMembers {
+        members: (0..40)
+            .map(|i| member(&format!("m{i}"), &["203.0.113.9"; 20]))
+            .collect(),
+    });
+    assert_eq!(kept().len(), crate::standby_copy::MEMBERS * 8);
+    drop(copy);
+    crate::standby_copy::delete_copy_only(&dir.0);
+    assert!(kept().is_empty());
 }
 
 /// ADR-0086 Amendment D on the standby's side: against a hub that agrees on the head, the copy marks its head as streamed, keeps each
@@ -1722,8 +1767,10 @@ async fn a_standby_taking_a_long_snapshot_is_still_heard_within_the_lease_window
 /// there only when the drill asks; every other build, the release's included, never has it in its `Hello`, whatever it is asked.
 #[test]
 fn a_standby_states_automatic_takeover_only_in_a_drill_build_that_is_asked() {
-    use agora_protocol::handshake::{HUB_AUTO_TAKEOVER_V1, HUB_REPLICA_HEAD_V1, HUB_REPLICA_V1};
-    let base = vec![HUB_REPLICA_V1.to_string(), HUB_REPLICA_HEAD_V1.to_string()];
+    use agora_protocol::handshake::{
+        HUB_AUTO_TAKEOVER_V1, HUB_REPLICA_HEAD_V1, HUB_REPLICA_MEMBERS_V1, HUB_REPLICA_V1,
+    };
+    let base = [HUB_REPLICA_V1, HUB_REPLICA_HEAD_V1, HUB_REPLICA_MEMBERS_V1].map(str::to_string);
     assert_eq!(hello_capabilities(None), base, "not asked");
     for other in ["0", "", "yes", "true"] {
         assert_eq!(hello_capabilities(Some(other)), base, "{other:?}");
@@ -1731,7 +1778,7 @@ fn a_standby_states_automatic_takeover_only_in_a_drill_build_that_is_asked() {
     let asked = hello_capabilities(Some("1"));
     if cfg!(feature = "test-seams") {
         assert_eq!(asked.last().map(String::as_str), Some(HUB_AUTO_TAKEOVER_V1));
-        assert_eq!(asked[..2], base[..]);
+        assert_eq!(asked[..3], base[..]);
     } else {
         assert_eq!(asked, base, "a default build never states it");
     }

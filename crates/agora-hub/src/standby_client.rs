@@ -132,6 +132,8 @@ fn hello_capabilities(drill: Option<&str>) -> Vec<String> {
         agora_protocol::handshake::HUB_REPLICA_V1.to_string(),
         // ADR-0086 Amendment D: the copy proves its last event, and the hub's head comes with each events frame.
         agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string(),
+        // t-3558: where the hub sees the other machines of the group, for a candidate's round of vote requests.
+        agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1.to_string(),
     ];
     #[cfg(feature = "test-seams")]
     if drill == Some("1") {
@@ -183,6 +185,10 @@ where
             .iter()
             .any(|c| c == agora_protocol::handshake::HUB_REPLICA_HEAD_V1),
     );
+    let members = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1);
     send(
         conn,
         kinds::REPLICA_HELLO,
@@ -266,6 +272,14 @@ where
                     code: r.error.map(|e| e.code).unwrap_or_default(),
                     withdrawal: r.withdrawal,
                 });
+            }
+            // Taken only where it was agreed on; it moves nothing, so it is not acknowledged.
+            (STREAM_EVENTS, kinds::REPLICA_MEMBERS) if members => {
+                let Ok(m) = v1::ReplicaMembers::decode(f.payload.as_slice()) else {
+                    return Ok(Ended::Closed);
+                };
+                copy.keep_members(&m);
+                false
             }
             // Anything else (a newer hub's frame) is passed over.
             _ => false,
