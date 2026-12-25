@@ -6167,13 +6167,13 @@ mod tests {
         }
     }
 
-    /// ADR-0210 (the hub step): the hub agrees on pauses and tells the windows which machines can do them; no node offers it yet.
+    /// ADR-0210 (the hub step): the hub agrees on pauses and tells the windows which machines can do them, and a node offers them.
     #[test]
-    fn the_hub_agrees_on_pauses_and_no_node_offers_them_yet() {
+    fn the_hub_agrees_on_pauses_a_node_offers() {
         let c = agora_protocol::handshake::AGENTS_PAUSE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(agora_hub::projection::PUBLISHED_CAPABILITIES.contains(&c));
-        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.

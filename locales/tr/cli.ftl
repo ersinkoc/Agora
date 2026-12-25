@@ -17,7 +17,9 @@ cli-usage =
       agora agent prompt AJAN_KİMLİĞİ METİN... [--wait [--timeout SANİYE]] [--force] [--socket YOL]
       agora agent wait AJAN_KİMLİĞİ [--until working|blocked|idle|done|exited[,...]] [--timeout SANİYE] [--socket YOL]
       agora events [--agent AJAN_KİMLİĞİ] [--json] [--socket YOL]
+      agora agent pause --all|--project KİMLİK|--cancel DURAKLATMA [--minutes N] [--after-restart go-on|wait] [--yes] [--socket YOL]
       agora agent resume AJAN_KİMLİĞİ [--again] [--socket YOL]
+      agora agent resume --paused [--socket YOL]
       agora agent list [--socket YOL] [--data DİZİN]
       agora agent standby AJAN_KİMLİĞİ on|off | show [--data KLASÖR]
       agora agent kinds [--socket YOL]
@@ -107,6 +109,38 @@ cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ 
 cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya onu proje olarak göstermeyi bırakın: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
 cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
+cli-pause-covers = { $count } ajan duraklatılacak:
+cli-pause-row = { $agent_id }: konuşmasını sonra sürdürür
+cli-pause-row-again = { $agent_id }: sürdürebileceği bir konuşma yok, yalnızca yeniden başlatılabilir
+cli-pause-row-terminal = { $agent_id }: düz terminal, kapanır ve geri gelmez
+cli-pause-row-jobs = { $agent_id }: { $count } arka plan işi biter ve yeniden başlatılmaz
+cli-pause-row-prompts = { $agent_id }: kuyruğunda { $count } talimat bekliyor
+cli-pause-row-helpers = { $agent_id }: başka makinelerdeki yardımcıları çalışmaya devam eder: { $helpers }
+cli-pause-no-start = Agora bu makinede yeniden başlatmadan sonra kendiliğinden başlamayabilir. "agora" ile başlatın, sonra "agora agent resume --paused" çalıştırın.
+cli-pause-none = Burada çalışan ajan yok, duraklatılacak bir şey de yok.
+cli-pause-none-project = Burada { $project } projesinde çalışan ajan yok. Bu makinenin ajanlarını "agora agent list" gösterir.
+cli-pause-go-on-refused = Ajanlar bu makine yeniden başlatıldıktan sonra kendiliğinden devam edemez, bu yüzden hiçbiri duraklatılmadı. --after-restart wait kullanın.
+cli-pause-ask = Duraklatılsın mı? [e/H]
+cli-pause-not-started = Hiçbir ajan duraklatılmadı.
+cli-pause-needs-yes = Hiçbir ajan duraklatılmadı: soru sorulabilecek bir terminal yok. Sormadan duraklatmak için --yes ekleyin.
+cli-pause-message = Bu makine yeniden başlatılacak. İşini kaydet, nerede kaldığını yaz ve yeni bir şeye başlama.
+cli-pause-off-message = Duraklatma iptal edildi. Bu makine şimdi yeniden başlatılmıyor, işine devam et.
+cli-pause-started = Ajanlara haber verildi, toparlanmak için { $minutes } dakikaları var. Ctrl+C yalnızca bu görüntüyü kapatır. Duraklatmayı iptal etmek için: agora agent pause --cancel { $pause_id }
+cli-pause-wrapping-up = { $agent_id }: toparlıyor
+cli-pause-ready = { $agent_id }: hazır
+cli-pause-needs-you = { $agent_id }: sizi bekliyor; sorusunu yanıtlayın
+cli-pause-paused = { $agent_id }: duraklatıldı
+cli-pause-not-stopped = { $agent_id }: hâlâ çalışıyor, çünkü Agora duraklatıldığını kaydedemedi
+cli-pause-resumed = { $agent_id }: yeniden çalışıyor
+cli-pause-late = Süre doldu ve her ajan hazır değil.
+cli-pause-late-ask = b = 5 dakika daha bekle, d = yine de durdur, i = iptal et:
+cli-pause-late-elsewhere = Soru sorulabilecek bir terminal yok. Duraklatma bir yanıt bekliyor ve bir saat sonra iptal edilir. Şimdi iptal etmek için: agora agent pause --cancel { $pause_id }
+cli-pause-restart-now = Bu makineyi şimdi yeniden başlatabilirsiniz.
+cli-pause-project-paused = Projenin ajanları duraklatıldı. "agora agent resume --paused" onları geri getirir.
+cli-pause-some-run = Her ajan duraklatılmadı. Bu makineyi yeniden başlatmadan önce "agora agent list" çıktısına bakın.
+cli-pause-cancelled = Duraklatma iptal edildi. Hiçbir ajan durdurulmadı.
+cli-pause-unanswered = Kimse yanıt vermedi, bu yüzden duraklatma iptal edildi. Hiçbir ajan durdurulmadı.
+cli-pause-coming-back = { $count } duraklatılmış ajan geri geliyor. "agora agent list" gösterir.
 cli-agent-standby-usage = Kullanım: agora agent standby AJAN_KİMLİĞİ on|off [--data KLASÖR] ya da agora agent standby show [--data KLASÖR]
 cli-agent-standby-on = { $agent_id } durana kadar diğer ajanlardan gelen mesajlar için beklemede ("agora agent standby { $agent_id } off" bunu bitirir).
 cli-agent-standby-off = { $agent_id } artık beklemede değil: Agora durana kadar mesajlar için onun adına tur başlatmaz.

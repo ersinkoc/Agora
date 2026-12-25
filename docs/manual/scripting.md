@@ -89,6 +89,13 @@ agora agent resume agent-1 --again
   If the service was killed and an agent is still running, Stop can name the process for you to end.
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
+- `agora agent pause --all` prepares this machine for a restart. It shows who will be paused, asks, tells the agents to save their
+  work, and stops them once all are ready. `--project ID` does the same for one project. The agents get 5 minutes, or `--minutes N`
+  (up to 120). If some are not ready then, it asks whether to wait longer, stop them anyway or cancel. `--yes` skips only the first
+  question. Without a terminal the late question waits for an answer elsewhere, and after an hour the pause is cancelled.
+  The command ends with 0 only when every agent is paused.
+- `agora agent resume --paused` brings the paused agents back after the restart. With `--after-restart go-on` on the pause they go on
+  by themselves once Agora runs again.
 
 For `--cwd`, give a folder you can open on this machine. Use each supported `--setting` ID once. On a prompt,
 `--wait --timeout 120` waits up to 120 seconds for the reply. Omit `--timeout` if you do not wait. For workspace

@@ -37,7 +37,9 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora agent prompt AGENT_ID TEXT... [--wait [--timeout SECS]] [--force] [--socket PATH]` — Çalışan ajana metin gönderir ve yanıtını bekleyebilir (ayrıntı: `agora manual scripting`).
 - `agora agent wait AGENT_ID [--until working|blocked|idle|done|exited[,...]] [--timeout SECS] [--socket PATH]` — Adı verilen ajanın durumunu çalışan Agora üzerinden bekler; durumunu değiştirmez (ayrıntı: `agora manual scripting`).
 - `agora events [--agent AGENT_ID] [--json] [--socket PATH]` — Çalışan Agora'daki olayları listeler ve JSON olarak yazabilir; olayları değiştirmez (ayrıntı: `agora manual scripting`).
+- `agora agent pause --all|--project ID|--cancel PAUSE_ID [--minutes N] [--after-restart go-on|wait] [--yes] [--socket PATH]` — Yeniden başlatmadan önce bu makinenin veya bir projenin tüm ajanlarını duraklatır ya da bir duraklatmayı iptal eder (ayrıntı: `agora manual scripting`).
 - `agora agent resume AGENT_ID [--again] [--socket PATH]` — Durmuş bir ajanı çalışan Agora üzerinden sürdürür; `--again` verilirse yeniden dener (ayrıntı: `agora manual scripting`).
+- `agora agent resume --paused [--socket PATH]` — Duraklatılmış tüm ajanları geri getirir (ayrıntı: `agora manual scripting`).
 - `agora agent list [--socket PATH] [--data DIR]` — Çalışan Agora'daki veya seçilen kayıtlı verideki ajanları değiştirmeden listeler (ayrıntı: `agora manual scripting`).
 - `agora agent standby AGENT_ID on|off | show [--data DIR]` — Bir ajanı mesajlar için beklemeye alır, beklemeden çıkarır veya durumunu gösterir; çalışan Agora bunu veri klasöründen alır.
 - `agora agent kinds [--socket PATH]` — Bu makinedeki kullanılabilir ajan türlerini çalışan Agora üzerinden değiştirmeden listeler.

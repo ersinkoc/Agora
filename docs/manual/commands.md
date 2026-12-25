@@ -35,7 +35,9 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora agent prompt AGENT_ID TEXT... [--wait [--timeout SECS]] [--force] [--socket PATH]` — Sends text to a running agent and can wait for its answer (see `agora manual scripting`).
 - `agora agent wait AGENT_ID [--until working|blocked|idle|done|exited[,...]] [--timeout SECS] [--socket PATH]` — Waits for the named agent's state through the running Agora without changing it (see `agora manual scripting`).
 - `agora events [--agent AGENT_ID] [--json] [--socket PATH]` — Lists events from the running Agora and can print them as JSON without changing them (see `agora manual scripting`).
+- `agora agent pause --all|--project ID|--cancel PAUSE_ID [--minutes N] [--after-restart go-on|wait] [--yes] [--socket PATH]` — Pauses all agents of this machine or of a project before a restart, or cancels a pause (see `agora manual scripting`).
 - `agora agent resume AGENT_ID [--again] [--socket PATH]` — Resumes a stopped agent through the running Agora, or tries again with `--again` (see `agora manual scripting`).
+- `agora agent resume --paused [--socket PATH]` — Brings back every paused agent (see `agora manual scripting`).
 - `agora agent list [--socket PATH] [--data DIR]` — Lists agents from the running Agora or its selected saved data without changing them (see `agora manual scripting`).
 - `agora agent standby AGENT_ID on|off | show [--data DIR]` — Enables, disables or shows inbox standby for an agent's current run by asking the running Agora through its data folder.
 - `agora agent kinds [--socket PATH]` — Lists the agent kinds available on this machine through the running Agora without changing them.

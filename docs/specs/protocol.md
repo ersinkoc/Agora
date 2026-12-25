@@ -3276,8 +3276,8 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
 
 ### Pausing all agents before a restart (ADR-0210)
 
-The schema, the node's commands and events, and the hub's step are built; the hub agrees on `agents.pause.v1` and publishes it to windows, and no
-node offers it yet. The messages are in `schema/agora/v1/pause.proto`, the two signed ones in
+Built are the schema, the node's step and the hub's; both agree on `agents.pause.v1`, and the hub publishes it to windows. No window asks for a
+pause yet. The messages are in `schema/agora/v1/pause.proto`, the two signed ones in
 `commands.proto`. The machine is the request's `target_node`; the hub sends the four commands only to a node that offers the capability.
 - `AgentsPausePreview` (CommandRequest 240: `project_id`, empty for the whole machine) changes nothing and is answered by
   `CommandOk.agents_pause_preview` (116): a row per agent (whether its conversation can be continued, whether it is a plain terminal, its

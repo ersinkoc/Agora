@@ -195,6 +195,7 @@ mod openurlcmd;
 mod orchestrate;
 mod paircmd;
 mod panelcmd;
+mod pausecmd;
 mod plugincmd;
 mod pluginkit;
 mod pricefeed;
@@ -695,6 +696,11 @@ pub(crate) struct Opts {
     first_prompt: Option<String>,
     /// ADR-0060, #1137: `agora agent resume AGENT_ID --again`, Start again (a new session in the same folder) instead of Resume.
     again: bool,
+    /// ADR-0210: `agora agent resume --paused`; `agora agent pause --all | --cancel PAUSE_ID` and `--after-restart go-on|wait`.
+    paused: bool,
+    all: bool,
+    cancel: Option<String>,
+    after_restart: Option<String>,
     /// `agora agent explain KIND --file SCREEN [--size COLSxROWS]`: the captured screen, and the terminal size to replay it on.
     file: Option<PathBuf>,
     size: Option<String>,
@@ -758,6 +764,10 @@ fn parse_with_help_text(
             "--cwd" => o.cwd = Some(it.next()?.clone()),
             "--worktree" => o.separate_worktree = true,
             "--again" => o.again = true,
+            "--paused" => o.paused = true,
+            "--all" => o.all = true,
+            "--cancel" => o.cancel = Some(it.next()?.clone()),
+            "--after-restart" => o.after_restart = Some(it.next()?.clone()),
             "--file" => o.file = Some(it.next()?.into()),
             "--size" => o.size = Some(it.next()?.clone()),
             "--accept-project-id-change" => o.accept_identity_change = true,
@@ -1191,6 +1201,9 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["agent", "prompt"] => Box::new(orchestrate::agent_prompt),
         ["agent", "wait"] => Box::new(orchestrate::agent_wait),
         ["events"] => Box::new(orchestrate::events),
+        // ADR-0210: before and after a restart of the machine.
+        ["agent", "pause"] => Box::new(pausecmd::pause),
+        ["agent", "resume"] if opts.paused => Box::new(pausecmd::resume),
         ["agent", "resume"] => Box::new(agent_resume),
         ["agent", "list"] => Box::new(agent_list),
         // ADR-0167: the owner enrolls a running agent in Mesh standby for its run, through the node's data folder.

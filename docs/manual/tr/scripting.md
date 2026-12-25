@@ -86,6 +86,13 @@ agora agent resume agent-1 --again
   her durumda sonlandırılır. macOS'ta Linux'a özgü bu ek temizlik adımı yoktur.
   Hizmet zorla kapatıldığında ajan hâlâ çalışıyorsa Durdur, elle sonlandıracağınız süreci adlandırabilir.
 - `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz. Kendinizin durdurduğu bir ajanı da, makine onu tuttuğu sürece (14 gün) geri getirir.
+- `agora agent pause --all` bu makineyi yeniden başlatmaya hazırlar. Kimlerin duraklatılacağını gösterir, onay ister, ajanlara
+  işlerini kaydetmelerini söyler ve hepsi hazır olunca durdurur. `--project ID` aynısını tek bir proje için yapar. Ajanların 5 dakikası
+  vardır; `--minutes N` ile (en fazla 120) değiştirebilirsiniz. Süre dolduğunda hazır olmayan varsa daha beklemeyi, yine de
+  durdurmayı veya iptal etmeyi sorar. `--yes` yalnızca ilk soruyu atlar. Terminal yoksa bu soru başka yerden yanıt bekler ve bir saat
+  sonra duraklatma iptal edilir. Komut yalnızca her ajan duraklatıldığında 0 ile biter.
+- `agora agent resume --paused` yeniden başlatmadan sonra duraklatılmış ajanları geri getirir. Duraklatırken
+  `--after-restart go-on` verirseniz Agora yeniden çalışınca kendiliklerinden devam ederler.
 
 `--cwd` için bu makinede açabildiğiniz bir klasör belirtin. Desteklenen her `--setting` kimliğini yalnızca bir kez
 kullanın. Talimat gönderirken `--wait --timeout 120` yanıtı en fazla 120 saniye bekler. Beklemeyecekseniz `--timeout`

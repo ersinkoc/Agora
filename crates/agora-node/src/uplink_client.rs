@@ -99,6 +99,9 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_RESOURCES_V1,
     // ADR-0060
     "agent.resume",
+    // ADR-0210: pauses its agents, all or those of a project, before a restart of the machine, brings them back, and tells each step
+    // (`AgentsPauseChanged`).
+    agora_protocol::handshake::AGENTS_PAUSE_V1,
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the
     // agent's saved conversation and its Resume offer, and refuses while the agent runs here.
     "agent.forget.local",

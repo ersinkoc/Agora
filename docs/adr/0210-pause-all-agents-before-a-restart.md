@@ -203,6 +203,8 @@ hub only to be asked and to show the state.
   the window comes back when that machine does.
 - **CLI:** `agora agent pause --all | --project ID [--minutes N] [--after-restart go-on|wait] [--yes]` and `agora agent resume --paused`. It
   is `agent`, the group that exists, not a new `agents`. The TUI shows the state and Resume; its own dialog can follow.
+  As built: the command follows the pause and asks when the time is over; `--yes` answers only the first question. `agora agent pause
+  --cancel PAUSE_ID` cancels, since a machine may have no window at hand.
 - **Words** (en / tr), in `locales/`:
 
 | English | Turkish |

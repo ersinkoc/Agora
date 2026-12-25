@@ -17,7 +17,9 @@ cli-usage =
       agora agent prompt AGENT_ID TEXT... [--wait [--timeout SECS]] [--force] [--socket PATH]
       agora agent wait AGENT_ID [--until working|blocked|idle|done|exited[,...]] [--timeout SECS] [--socket PATH]
       agora events [--agent AGENT_ID] [--json] [--socket PATH]
+      agora agent pause --all|--project ID|--cancel PAUSE_ID [--minutes N] [--after-restart go-on|wait] [--yes] [--socket PATH]
       agora agent resume AGENT_ID [--again] [--socket PATH]
+      agora agent resume --paused [--socket PATH]
       agora agent list [--socket PATH] [--data DIR]
       agora agent standby AGENT_ID on|off | show [--data DIR]
       agora agent kinds [--socket PATH]
@@ -107,6 +109,53 @@ cli-node-events-set-aside = Events recorded before this machine was linked as { 
 cli-node-project-missing = The project folder { $path } is not a git checkout with a commit, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or stop naming it as a project: `node_projects` in this machine's machine.toml, or `--project`. `agora doctor` says the same.
 cli-agent-started = Started agent { $agent_id } in { $worktree }
 cli-agent-stopped = Stopped agent { $agent_id }
+cli-pause-covers = { $count ->
+    [one] 1 agent will be paused:
+   *[other] { $count } agents will be paused:
+}
+cli-pause-row = { $agent_id }: goes on with its conversation later
+cli-pause-row-again = { $agent_id }: has no conversation to continue, so it can only be started again
+cli-pause-row-terminal = { $agent_id }: a plain terminal, which closes and does not come back
+cli-pause-row-jobs = { $agent_id }: { $count ->
+    [one] 1 background job ends and is not started again
+   *[other] { $count } background jobs end and are not started again
+}
+cli-pause-row-prompts = { $agent_id }: { $count ->
+    [one] 1 prompt waits in its queue
+   *[other] { $count } prompts wait in its queue
+}
+cli-pause-row-helpers = { $agent_id }: its helpers on other machines go on: { $helpers }
+cli-pause-no-start = Agora may not start by itself on this machine after a restart. Start it with "agora", then run "agora agent resume --paused".
+cli-pause-none = No agent runs here, so there is nothing to pause.
+cli-pause-none-project = No agent runs here in project { $project }. "agora agent list" shows the agents of this machine.
+cli-pause-go-on-refused = The agents cannot go on by themselves after a restart of this machine, so nothing was paused. Use --after-restart wait.
+cli-pause-ask = Pause them? [y/N]
+cli-pause-not-started = Nothing was paused.
+cli-pause-needs-yes = Nothing was paused: there is no terminal to ask in. Add --yes to pause without the question.
+cli-pause-message = This machine will be restarted. Save your work, write down where you stand, and start nothing new.
+cli-pause-off-message = The pause was cancelled. This machine is not restarted now, so go on with your work.
+cli-pause-started = { $minutes ->
+    [one] The agents were told and have 1 minute to finish.
+   *[other] The agents were told and have { $minutes } minutes to finish.
+} Ctrl+C ends only this display. To cancel the pause: agora agent pause --cancel { $pause_id }
+cli-pause-wrapping-up = { $agent_id }: wrapping up
+cli-pause-ready = { $agent_id }: ready
+cli-pause-needs-you = { $agent_id }: needs you; answer its question
+cli-pause-paused = { $agent_id }: paused
+cli-pause-not-stopped = { $agent_id }: still runs, because Agora could not save that it is paused
+cli-pause-resumed = { $agent_id }: runs again
+cli-pause-late = The time is over and not every agent is ready.
+cli-pause-late-ask = w = wait 5 more minutes, s = stop them anyway, c = cancel:
+cli-pause-late-elsewhere = There is no terminal to ask in. The pause waits for an answer and is cancelled after an hour. To cancel it now: agora agent pause --cancel { $pause_id }
+cli-pause-restart-now = You can restart this machine now.
+cli-pause-project-paused = The agents of the project are paused. "agora agent resume --paused" brings them back.
+cli-pause-some-run = Not every agent is paused. Look at "agora agent list" before you restart this machine.
+cli-pause-cancelled = The pause was cancelled. No agent was stopped.
+cli-pause-unanswered = Nobody answered, so the pause was cancelled. No agent was stopped.
+cli-pause-coming-back = { $count ->
+    [one] 1 paused agent is coming back. "agora agent list" shows it.
+   *[other] { $count } paused agents are coming back. "agora agent list" shows them.
+}
 cli-agent-standby-usage = Usage: agora agent standby AGENT_ID on|off [--data DIR], or agora agent standby show [--data DIR]
 cli-agent-standby-on = { $agent_id } is in standby for messages from other agents until it stops ("agora agent standby { $agent_id } off" ends it).
 cli-agent-standby-off = { $agent_id } is no longer in standby: Agora does not start a turn for it for messages until it stops.

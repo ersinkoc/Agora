@@ -198,7 +198,8 @@ pub(super) fn pause(
     let after = check_pause(p)?;
     let wait = check_wait(p.wait_ms)?;
     let pauses = std::sync::Arc::clone(ctx.sup().pauses());
-    if pauses.phase(&p.pause_id).is_some() {
+    // Also one that is over: whoever asks again learns how it ended, and no second pause begins.
+    if pauses.phase(&p.pause_id).is_some() || pauses.end(&p.pause_id).is_some() {
         return again(ctx, &pauses, p);
     }
     let refused = go_on_refused(data);
@@ -264,7 +265,10 @@ fn again(
     pauses: &PauseRun,
     p: &v1::AgentsPause,
 ) -> Result<v1::AgentsPauseChanged, Error> {
-    let is = answer(ctx, pauses, &p.pause_id, None)?;
+    let is = match answer(ctx, pauses, &p.pause_id, None) {
+        Ok(is) => is,
+        Err(gone) => pauses.end(&p.pause_id).ok_or(gone)?,
+    };
     let (asked, its) = (p.project_id.as_str(), is.project_id.as_str());
     if asked == its || (!its.is_empty() && agora_core::same_project(asked, its)) {
         return Ok(is);

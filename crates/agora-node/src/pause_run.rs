@@ -1,7 +1,7 @@
 //! ADR-0210 section 3: the machine's open pauses ([`Pauses`]) with what each says to its agents. The message goes the way a person's
 //! message goes and no other: one inbox item per agent, provenance the person's. The words are the person's too; nothing here adds any.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,11 @@ struct State {
     shown: BTreeMap<String, Shown>,
     /// How the pauses ended that are forgotten since the last [`PauseRun::changes`].
     ended: Vec<AgentsPauseChanged>,
+    /// How the last [`KEPT`] forgotten pauses ended: the same request again is told that and opens no second pause.
+    kept: VecDeque<AgentsPauseChanged>,
 }
+
+const KEPT: usize = 16;
 
 /// What a person sees of a pause beside its rows.
 #[derive(Debug, Default)]
@@ -229,6 +233,12 @@ impl PauseRun {
         change: impl FnOnce(&mut Pause) -> Result<(), Gone>,
     ) -> Result<(), Gone> {
         change(self.st().pauses.get_mut(id).ok_or(Gone)?)
+    }
+
+    /// How the pause `id` ended, when it is one of the last that did.
+    pub fn end(&self, id: &str) -> Option<AgentsPauseChanged> {
+        let st = self.st();
+        st.kept.iter().find(|p| p.pause_id == id).cloned()
     }
 
     pub fn phase(&self, id: &str) -> Option<Phase> {
@@ -422,6 +432,7 @@ impl PauseRun {
             over,
             shown,
             ended,
+            kept,
             ..
         } = &mut *st;
         over.retain_mut(|o| o.tell(|a| agents.contains_key(a), mail, now));
@@ -431,6 +442,8 @@ impl PauseRun {
                 if done {
                     last.phase = PhaseSaid::Done as i32;
                 }
+                kept.truncate(KEPT - 1);
+                kept.push_front(last.clone());
                 ended.push(last);
             }
             pauses.forget(id);
@@ -695,6 +708,8 @@ mod tests {
         assert_eq!(run.changes(no_code, t, 0).len(), 1);
         assert!(!run.any() && run.look(two, &post, nobody, t).is_empty());
         assert_eq!(run.change("p1", Pause::cancel), Err(Gone));
+        assert_eq!(run.end("p1").unwrap().phase(), PhaseSaid::Cancelled);
+        assert_eq!(run.end("p2"), None);
         assert_eq!(run.open(ask("p2"), t), Ok(true));
     }
 
