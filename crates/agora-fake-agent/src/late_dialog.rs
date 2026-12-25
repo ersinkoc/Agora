@@ -11,7 +11,8 @@ const END: &[u8] = b"\x1b[201~";
 /// `MODE RECORD`. `late`: the dialog is there before the first byte is read. `after-first`: it opens once the first character was drawn
 /// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. `slow`: it draws the box
 /// and reads nothing for its first 4 s, as a program that still loads; `slower`: for its first 14 s; `flush`: it throws away the first thing
-/// it is sent. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
+/// it is sent. `wrongstack-60`: `box`, drawn as WrongStack 1.8.24 draws its input box 60 columns wide. A mode that ends in `-bare` never
+/// turns pastes on (DECSET 2004). `RECORD` gets one line for each key
 /// (`dialog k t`) and paste (`dialog paste 5`) the dialog took, and for each piece the box took (`box paste h`, `box typed ello`).
 pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
@@ -24,7 +25,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
         out.write_all(b"\x1b[?2004h")?;
     }
     let mut text = String::new();
-    draw(&mut out, &text, false)?;
+    draw(&mut out, &mode, &text, false)?;
     let loads = match mode.as_str() {
         "slow" => 4,
         "slower" => 14,
@@ -56,7 +57,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
         held.extend_from_slice(&chunk[..n]);
         if mode.starts_with("late") && !dialog {
             dialog = true;
-            draw(&mut out, &text, dialog)?;
+            draw(&mut out, &mode, &text, dialog)?;
         }
         // A paste is one event; every other byte is a key. An unfinished paste or character waits for the rest.
         while !held.is_empty() {
@@ -120,17 +121,56 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             }
             if !text.is_empty() || piece.contains('\u{7f}') {
                 dialog = mode.starts_with("after-first");
-                draw(&mut out, &text, dialog)?;
+                draw(&mut out, &mode, &text, dialog)?;
             }
         }
     }
 }
 
-fn draw(out: &mut impl Write, text: &str, dialog: bool) -> io::Result<()> {
+fn draw(out: &mut impl Write, mode: &str, text: &str, dialog: bool) -> io::Result<()> {
+    let wrongstack = mode
+        .strip_prefix("wrongstack-")
+        .and_then(|cols| cols.parse().ok());
     if dialog {
         write!(out, "\x1b[2J\x1b[HDIALOG: t trusts, q quits")?;
+    } else if let Some(cols) = wrongstack {
+        draw_wrongstack(out, cols, text)?;
     } else {
         write!(out, "\x1b[2J\x1b[HBOOT-FOOTER\r\n> {text}")?;
     }
     out.flush()
+}
+
+/// WrongStack 1.8.24's input box (t-15451): its bottom border holds the longest hint that fits, another set once the box holds text.
+fn draw_wrongstack(out: &mut impl Write, cols: usize, text: &str) -> io::Result<()> {
+    let hints = if text.is_empty() {
+        [
+            "? shortcuts · / commands · /panels to open a panel",
+            "? help · / cmds · /panels",
+            "? help · / cmds",
+            "? · /",
+        ]
+    } else {
+        [
+            "Enter send · / commands · ? help",
+            "/ commands · ? help",
+            "/ cmds · ? help",
+            "/ · ?",
+        ]
+    };
+    let hint = hints
+        .iter()
+        .find(|h| h.chars().count() + 15 <= cols)
+        .unwrap_or(&hints[3]);
+    let top = "╭─ ◆ WRONGSTACK v1.8.24 ";
+    let bottom = format!("╰─ [Block] · {hint} ");
+    let line = |used: usize| "─".repeat(cols.saturating_sub(used));
+    write!(
+        out,
+        "\x1b[2J\x1b[H{top}{} Ready ─╮\r\n│ ❯ {text:<width$} │\r\n{bottom}{}╯\r\n YOLO · AUTO\x1b[2;{}H",
+        line(top.chars().count() + 9),
+        line(bottom.chars().count() + 1),
+        text.chars().count() + 5,
+        width = cols.saturating_sub(6),
+    )
 }

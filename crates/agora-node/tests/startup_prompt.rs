@@ -94,6 +94,31 @@ impl Env {
             )
             .unwrap();
         }
+        // t-15451: the shipped WrongStack rules over a box as 1.8.24 draws it, wide and narrow.
+        let shipped = include_str!("../../../manifests/agents/wrongstack.toml");
+        let part = |from: &str, to: &str| {
+            let at = shipped.find(from).unwrap();
+            let end = shipped[at..].find(to).unwrap();
+            &shipped[at..at + end]
+        };
+        for mode in ["wrongstack-60", "wrongstack-44"] {
+            let launch = serde_json::to_string(&[
+                &fake_agent_bin::path(),
+                "--late-dialog",
+                mode,
+                &root.join(format!("{mode}.keys")).to_string_lossy(),
+            ])
+            .unwrap();
+            std::fs::write(
+                root.join(format!("manifests/{mode}.toml")),
+                format!(
+                    "kind = \"{mode}\"\ndisplay_name = \"{mode}\"\nversion = \"1\"\nmin_engine = 48\n{}\n{}\n[process]\nlaunch = {launch}\n",
+                    part("input_box = ", "\n"),
+                    part("[[rules]]", "\n[update]"),
+                ),
+            )
+            .unwrap();
+        }
         let node = Node::start(&NodeConfig {
             resume_all: false,
             node_id: "node-startup".into(),
@@ -388,6 +413,34 @@ fn a_first_message_waits_for_a_program_that_still_loads() {
             took.last().map(String::as_str),
             Some("box typed "),
             "one Enter, nothing after it: {took:?}"
+        );
+    }
+}
+
+/// t-15451: WrongStack 1.8.24's empty box, in its own words: a first message is typed into it and entered once, also where the box is too
+/// narrow for `Enter send`.
+#[test]
+fn a_first_message_reaches_the_box_wrongstack_draws_now() {
+    let env = Env::new("wstack");
+    for mode in ["wrongstack-60", "wrongstack-44"] {
+        let id = env.launch(mode);
+        env.wait_screen(&id, "the empty box", |s| {
+            s.contains("Ready ─╮") && s.contains('╯')
+        });
+        assert_eq!(
+            env.prompt(&id, "write the tests"),
+            Ok(()),
+            "{mode}: {}",
+            env.screen(&id)
+        );
+        let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+        assert!(s.contains("SUBMITTED: write the tests"), "{mode}: {s:?}");
+        std::thread::sleep(Duration::from_millis(500));
+        let took = env.keys(mode);
+        assert_eq!(
+            took.last().map(String::as_str),
+            Some("box typed "),
+            "{mode}: one Enter, nothing after it: {took:?}"
         );
     }
 }

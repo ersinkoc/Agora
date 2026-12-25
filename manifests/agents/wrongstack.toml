@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.22.1"
+version = "2026.12.25.1"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
 min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -231,13 +231,17 @@ region = "bottom_non_empty_lines(24)"
 regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮'
 
 # ADR-0057: the input box under the idle header is empty: only then does the node type a helper's first prompt.
+# t-15451: the hint on the empty box's border differs by version and gets shorter with the width. WrongStack 1.8.24 has four forms, from
+# `? shortcuts · / commands · /panels to open a panel` to `? · /` (`idle_1824@*`); 1.8.16 ended the first one in `/panels panels`.
+# No second input box may stand below it: an empty box quoted in the conversation is not the one that is read (`quoted_box_1824@80x24`). A
+# framed panel may (`idle_panel_below_1824@80x24`).
 [[ready]]
 id = "empty_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+│[^\n]*\n╰─[^╯\n]*(?:Enter send|\? shortcuts · / commands · /panels panels)[^╯\n]*╯'
-not = [{ contains = "APPROVAL REQUIRED" }]
+regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+│[^\n]*\n╰─[^╯\n]*(?:Enter send|\? shortcuts · / commands · /panels|\? help · / cmds|\? · /)[^╯\n]*╯'
+not = [{ contains = "APPROVAL REQUIRED" }, { regex = '❯[^\S\n]+│[^\n]*\n╰─(?s:.*)╭─[^\n]*WRONGSTACK' }]
 
 
 [[typed]]
@@ -245,9 +249,9 @@ id = "typed_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-# The `Enter send` hint is checked on the box's own bottom border, not anywhere on screen.
-regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+[^\s│][^\n]*\n(?:│[^\n]*\n)*╰─[^╯\n]*Enter send[^╯\n]*╯'
-all = [{ contains = "Enter send" }]
+# The hint of a box that holds text is checked on the box's own bottom border, not anywhere on screen. Under about 47 columns it has no
+# `Enter send` (t-15451, 1.8.24: `typed@44x24`, `typed@32x24`, `typed@27x24`).
+regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+[^\s│][^\n]*\n(?:│[^\n]*\n)*╰─[^╯\n]*(?:Enter send|/ (?:commands|cmds) · \? help|/ · \?)[^╯\n]*╯'
 # While the rewrite counts down the box still holds the text, but its Enter was taken.
 not = [{ contains = "APPROVAL REQUIRED" }, { contains = "PROMPT REFINER" }]
 
