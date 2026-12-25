@@ -145,7 +145,8 @@ changing delivery.
 
 ## Amendment B. Give a busy folder time before another notice (2026-12-23)
 
-**Status: Proposed.** For the maintainer to decide. No implementation or schema change.
+**Status: Accepted** (the maintainer, 2026-12-25: option 3). Built by t-15496, without a schema change. The receiving broker files
+these reports under their own inbox kind, `workspace_held`, which the unread count and the wake leave out.
 
 On WHITE, agent-176 saw three notices in 15 minutes while a person was working. The held count
 went from 33 to 45 to 56. Both increases clear the ten-path test in

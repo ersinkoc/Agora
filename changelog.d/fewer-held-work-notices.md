@@ -1,0 +1,1 @@
+- Agents are told less often about uncommitted or unpushed work in a shared folder. While somebody is working there, a second notice comes at the earliest after half the set time (one hour by default), and only when the work has grown a lot. These notices wait in the inbox and no longer wake an idle agent.

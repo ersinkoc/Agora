@@ -837,6 +837,7 @@ mod tests {
             "delivery_outcome",
             "presence",
             "quota_changed",
+            "workspace_held",
             "flow",
             "job_done",
         ] {

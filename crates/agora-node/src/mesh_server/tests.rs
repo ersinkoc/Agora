@@ -5921,6 +5921,36 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// t-15496, ADR-0173 Amendment B: the report of work held in a shared folder ends a wait that is already open, once, and leaves
+    /// nothing unread behind that would wake the agent later.
+    #[test]
+    fn a_held_work_report_reaches_an_open_inbox_wait_and_counts_nothing_unread() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir, a, _b) = two_agents("heldwait");
+        let a1 = AgentId::new("a1");
+        let mut ca = Wire::open(&a);
+        ca.initialize("2025-06-18");
+        ca.send(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"inbox_wait","arguments":{"timeout_s": 30}}}).to_string());
+        assert!(
+            ca.next(Duration::from_millis(300)).is_none(),
+            "answered before any report"
+        );
+        let body = r#"{"workspace":"held","agents_working_here":[]}"#;
+        server
+            .deliver_remote("hub", "workspace", &a1, body, &[])
+            .unwrap();
+        assert!(server.mesh.lock().unwrap().unread(&a1).is_none());
+        let got = within(&mut ca, Duration::from_secs(5), "the held-work report");
+        assert_eq!(got["id"], 9);
+        let items = agora_mesh::mcp::tool_result_value(&got["result"]).unwrap();
+        assert_eq!(items.as_array().map(Vec::len), Some(1), "{items}");
+        assert_eq!(items[0]["kind"], "workspace_held");
+        assert_eq!(items[0]["body"], body);
+        done(server, dir);
+    }
+
     /// G022: inside a batch `inbox_wait` is refused (-32602, `data.field = "batch"`) whether or not messages are waiting, as the spec
     /// says; before, it was answered when a message was already after `since`. The messages stay for the next `inbox`.
     #[test]

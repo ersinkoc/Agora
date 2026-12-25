@@ -180,7 +180,8 @@ pub struct Message {
     pub at_ms: u64,
     pub reply_to: Option<String>,
     /// `message`, `ask`, `reply`, `handoff`, `delivery_failed`, `delivery_waiting` (ADR-0175 decision 6), `delivery_outcome`, `presence`, or
-    /// `quota_changed` (the hub's plan-limit notice) or `job_done` (a local runner completion).
+    /// `quota_changed` (the hub's plan-limit notice), `workspace_held` (work a shared folder holds too long, ADR-0173) or `job_done` (a
+    /// local runner completion).
     pub kind: &'static str,
     pub task_acceptance: Option<Box<TaskAcceptance>>,
     /// ADR-0074: for a message from another node, that node and its id for the message (`MeshPost.message_id`), so a reply can name
@@ -465,6 +466,9 @@ fn counts_as_unread(m: &Message, agent: &AgentId) -> bool {
     (m.kind == job_notices::KIND || UNREAD_KINDS.contains(&m.kind)) && m.provenance.from != *agent
 }
 
+/// ADR-0173 Amendment B (t-15496): the hub's or the node's own report of work a shared folder holds too long.
+const WORKSPACE_HELD: &str = "workspace_held";
+
 /// ADR-0147: the inbox items that count as unread messages: direct messages, `#project` posts, asks and their replies, handoffs and
 /// the task notice. A `presence` notice (an agent joined or left), a `delivery_failed` notice about the agent's own message or a
 /// `delivery_waiting` or `delivery_outcome` one does not.
@@ -490,7 +494,7 @@ pub const REASON_SCREEN_BLANK: &str = "screen_blank";
 
 /// Every kind an inbox item can have. The broker files no other ([`inboxes`] checks it in debug builds), and the node's durable copy of an
 /// inbox reads its kinds from here: one it does not know would read back as a plain message.
-pub const INBOX_KINDS: [&str; 14] = [
+pub const INBOX_KINDS: [&str; 15] = [
     "message",
     "ask",
     "reply",
@@ -502,6 +506,8 @@ pub const INBOX_KINDS: [&str; 14] = [
     "presence",
     // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
     "quota_changed",
+    // ADR-0173 Amendment B (t-15496): work a shared folder holds too long. Read with the inbox, never counted as unread.
+    WORKSPACE_HELD,
     // ADR-0169 (t-6003): a flow's `message` step.
     "flow",
     job_notices::KIND,
@@ -1163,6 +1169,10 @@ impl Mesh {
                 "team"
             } else if origin == "hub" && from_agent == "quota" {
                 "quota_changed"
+            } else if origin == "hub" && from_agent == "workspace" {
+                // ADR-0173 Amendment B: known by the reserved origin and the sender together, as above. It wakes nobody
+                // ([`UNREAD_KINDS`]); a reader that waits already gets it, as it does a `presence` item.
+                WORKSPACE_HELD
             } else {
                 "message"
             },
@@ -7651,6 +7661,46 @@ mod tests {
                     ("n2/quota", "message")
                 ]
             );
+        }
+
+        /// t-15496, ADR-0173 Amendment B: the report of work held in a shared folder is read with the inbox and wakes nobody.
+        #[test]
+        fn only_the_hubs_workspace_post_is_filed_without_an_unread_count() {
+            let mut m = mesh();
+            let a1 = AgentId::new("a1");
+            let body = r#"{"workspace":"held","agents_working_here":[]}"#;
+            let start = m.unread(&a1).map(|u| u.count);
+            assert_eq!(start, None);
+            let first = m
+                .deliver_remote("hub", "workspace", &a1, body, &[], 9)
+                .unwrap();
+            assert!(m.unread(&a1).is_none(), "a report alone counts nothing");
+            assert_eq!(m.unread_direct_from(&a1, |_| true).0, 0);
+            // The same name on another machine, or the same words from another hub sender, is an ordinary message.
+            m.deliver_remote("n2", "workspace", &a1, body, &[], 10)
+                .unwrap();
+            m.deliver_remote("hub", "board", &a1, body, &[], 11)
+                .unwrap();
+            m.deliver_remote("hub", "workspace", &a1, body, &[], 12)
+                .unwrap();
+            let unread = m.unread(&a1).unwrap();
+            assert_eq!((unread.count, unread.kinds), (2, vec!["message"]));
+            // Every item is there once, in order, and the usual cursor goes past a report.
+            let got = m.inbox(&a1, None, 10).unwrap();
+            assert_eq!(
+                got.iter()
+                    .map(|g| (g.provenance.from.as_str(), g.kind))
+                    .collect::<Vec<_>>(),
+                [
+                    ("hub/workspace", "workspace_held"),
+                    ("n2/workspace", "message"),
+                    ("hub/board", "message"),
+                    ("hub/workspace", "workspace_held")
+                ]
+            );
+            assert_eq!(got[0].id, first);
+            assert_eq!(m.inbox(&a1, Some(&first), 10).unwrap().len(), 3);
+            assert_eq!(m.inbox(&a1, Some(&got[2].id), 10).unwrap().len(), 1);
         }
 
         #[test]

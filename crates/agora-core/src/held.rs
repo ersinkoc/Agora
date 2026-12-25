@@ -28,7 +28,7 @@ pub const SHARED_FOR_MS: u64 = 2 * 60 * 60 * 1000;
 pub const DEFAULT_THRESHOLD_MS: u64 = 2 * 60 * 60 * 1000;
 pub const MIN_THRESHOLD_MS: u64 = 30 * 60 * 1000;
 pub const MAX_THRESHOLD_MS: u64 = 24 * 60 * 60 * 1000;
-/// A notice sooner than the threshold when the held path count grew by this many since the last one.
+/// The least growth in held paths since the last notice that can bring the next one sooner; the count must also have doubled.
 pub const NOTICE_SOONER_PATHS: u32 = 10;
 
 /// What a folder holds past the threshold. All zero: nothing.
@@ -323,7 +323,15 @@ impl SharedFolders {
     }
 }
 
-/// ADR-0173 Amendment A. Events still refresh each threshold. Only reminders slow down.
+/// ADR-0173 Amendment B: at least twice the held paths and [`NOTICE_SOONER_PATHS`] more, or more commits ahead.
+fn much_more(told: &Held, now: &Held) -> bool {
+    let (told_paths, paths) = (u64::from(told.held_paths), u64::from(now.held_paths));
+    now.ahead_commits > told.ahead_commits
+        || (paths >= told_paths * 2 && paths >= told_paths + u64::from(NOTICE_SOONER_PATHS))
+}
+
+/// ADR-0173 Amendments A and B. Events still refresh each threshold. Only reminders slow down, and a folder that is being worked in
+/// brings at most one early notice a threshold.
 #[derive(Debug, Clone, Default)]
 pub struct NoticeTracker {
     told: BTreeMap<String, LastNotice>,
@@ -334,6 +342,8 @@ struct LastNotice {
     at: u64,
     held: Held,
     changed: bool,
+    /// When this folder last had an early notice (Amendment B): an ordinary one after it does not move this.
+    early_at: Option<u64>,
     leaders: BTreeSet<String>,
 }
 
@@ -348,17 +358,24 @@ impl NoticeTracker {
             self.told.remove(folder);
             return false;
         }
+        let mut early_at = None;
         if let Some(last) = self.told.get_mut(folder) {
+            early_at = last.early_at;
             last.changed |= last.held != *held;
             let interval = if last.changed {
                 threshold_ms
             } else {
                 threshold_ms.saturating_mul(4)
             };
-            let grew = held.held_paths.saturating_sub(last.held.held_paths) >= NOTICE_SOONER_PATHS
-                || held.ahead_commits > last.held.ahead_commits;
-            if !grew && now_ms.saturating_sub(last.at) < interval {
-                return false;
+            let waited = now_ms.saturating_sub(last.at);
+            if waited < interval {
+                // Amendment B: sooner only half a threshold after the last notice, once a threshold, and for much more work.
+                let paused = waited.saturating_mul(2) >= threshold_ms
+                    && early_at.is_none_or(|at| now_ms.saturating_sub(at) >= threshold_ms);
+                if !paused || !much_more(&last.held, held) {
+                    return false;
+                }
+                early_at = Some(now_ms);
             }
         }
         self.told.insert(
@@ -367,6 +384,7 @@ impl NoticeTracker {
                 at: now_ms,
                 held: held.clone(),
                 changed: false,
+                early_at,
                 leaders: BTreeSet::new(),
             },
         );
@@ -553,23 +571,97 @@ mod tests {
         assert!(!s.note(10 * H, "/w", 0));
     }
 
-    #[test]
-    fn changes_keep_the_threshold_and_growth_can_notify_sooner() {
-        let mut n = NoticeTracker::new();
-        let held = |paths: u32, ahead: u32| Held {
+    fn held(paths: u32, ahead: u32) -> Held {
+        Held {
             held_paths: paths,
             ahead_commits: ahead,
             ..Held::default()
-        };
-        assert!(n.notice(0, "/w", &held(3, 0), T));
-        assert!(!n.notice(MIN, "/w", &held(12, 0), T));
-        assert!(n.notice(2 * MIN, "/w", &held(13, 0), T));
-        assert!(!n.notice(3 * MIN, "/w", &held(13, 0), T));
-        assert!(n.notice(4 * MIN, "/w", &held(13, 1), T));
-        assert!(n.notice(4 * MIN + T, "/w", &held(12, 1), T));
+        }
+    }
+
+    #[test]
+    fn a_change_waits_a_threshold_and_clearing_starts_afresh() {
+        let mut n = NoticeTracker::new();
+        assert!(n.notice(0, "/w", &held(3, 1), T));
+        assert!(!n.notice(MIN, "/w", &held(12, 1), T));
+        assert!(!n.notice(T - 1, "/w", &held(12, 1), T));
+        assert!(n.notice(T, "/w", &held(12, 1), T));
         // Stops holding: nothing said, and the next hold is told again at once.
-        assert!(!n.notice(5 * MIN + T, "/w", &held(0, 0), T));
-        assert!(n.notice(6 * MIN + T, "/w", &held(1, 0), T));
+        assert!(!n.notice(T + MIN, "/w", &held(0, 0), T));
+        assert!(n.notice(T + 2 * MIN, "/w", &held(1, 0), T));
+    }
+
+    /// t-15496, ADR-0173 Amendment B: what agent-176 saw on WHITE, three notices in 15 minutes while a person was working.
+    #[test]
+    fn a_folder_being_worked_in_is_told_once_in_its_first_half_threshold() {
+        let mut n = NoticeTracker::new();
+        assert!(n.notice(0, "/w", &held(33, 0), T));
+        assert!(!n.notice(7 * MIN, "/w", &held(45, 0), T));
+        assert!(!n.notice(15 * MIN, "/w", &held(56, 0), T));
+        assert!(!n.notice(16 * MIN, "/w", &held(56, 3), T));
+    }
+
+    #[test]
+    fn an_early_notice_needs_twice_the_paths_and_ten_more_or_more_commits_ahead() {
+        let early = |at, first: Held, then: Held| {
+            let mut n = NoticeTracker::new();
+            assert!(n.notice(0, "/w", &first, T));
+            n.notice(at, "/w", &then, T)
+        };
+        for (first, then, told) in [
+            (held(33, 0), held(65, 0), false),
+            (held(33, 0), held(66, 0), true),
+            (held(1, 0), held(2, 0), false),
+            (held(1, 0), held(10, 0), false),
+            (held(1, 0), held(11, 0), true),
+            (held(0, 1), held(9, 1), false),
+            (held(0, 1), held(10, 1), true),
+            (held(3, 1), held(3, 2), true),
+            (held(3, 2), held(3, 1), false),
+            (held(u32::MAX - 1, 0), held(u32::MAX, 0), false),
+        ] {
+            assert_eq!(early(T / 2, first.clone(), then.clone()), told);
+            assert!(!early(T / 2 - 1, first, then), "before half a threshold");
+        }
+    }
+
+    #[test]
+    fn a_second_early_notice_waits_a_threshold_whatever_came_between() {
+        let mut n = NoticeTracker::new();
+        assert!(n.notice(0, "/w", &held(10, 0), T));
+        assert!(n.notice(T / 2, "/w", &held(20, 0), T));
+        // Neither twice the paths again nor more commits comes sooner; at one threshold the ordinary reminder does, once.
+        assert!(!n.notice(T, "/w", &held(40, 0), T));
+        assert!(!n.notice(T / 2 + T - 1, "/w", &held(80, 5), T));
+        assert!(n.notice(T / 2 + T, "/w", &held(80, 5), T));
+        assert!(!n.notice(T / 2 + T + 1, "/w", &held(200, 9), T));
+        // The ordinary one was not an early one: the next early one waits half a threshold after it, no more.
+        assert!(!n.notice(2 * T - 1, "/w", &held(200, 9), T));
+        assert!(n.notice(2 * T, "/w", &held(200, 9), T));
+        // Another folder has its own clocks, and forgetting this one clears both of its.
+        assert!(n.notice(2 * T, "/x", &held(1, 0), T));
+        n.keep_only(&BTreeSet::from(["/x".to_string()]));
+        assert!(n.notice(2 * T + MIN, "/w", &held(10, 0), T));
+        assert!(n.notice(2 * T + MIN + T / 2, "/w", &held(20, 0), T));
+    }
+
+    #[test]
+    fn a_spike_that_goes_back_before_the_floor_is_only_a_change() {
+        let mut n = NoticeTracker::new();
+        assert!(n.notice(0, "/w", &held(5, 0), T));
+        assert!(!n.notice(MIN, "/w", &held(90, 0), T));
+        assert!(!n.notice(T / 2, "/w", &held(5, 0), T));
+        assert!(!n.notice(T - 1, "/w", &held(5, 0), T));
+        assert!(n.notice(T, "/w", &held(5, 0), T));
+    }
+
+    #[test]
+    fn a_clock_set_back_after_an_early_notice_brings_no_other() {
+        let mut n = NoticeTracker::new();
+        assert!(n.notice(10 * T, "/w", &held(10, 0), T));
+        assert!(n.notice(10 * T + T / 2, "/w", &held(20, 0), T));
+        assert!(!n.notice(0, "/w", &held(400, 9), T));
+        assert!(!n.notice(10 * T, "/w", &held(400, 9), T));
     }
 
     #[test]
@@ -657,28 +749,23 @@ mod tests {
     #[test]
     fn fewer_commits_do_not_lower_the_last_announced_count() {
         let mut n = NoticeTracker::new();
-        let commits = |ahead_commits| Held {
-            ahead_commits,
-            ..Held::default()
-        };
-        assert!(n.notice(0, "a", &commits(4), T));
-        assert!(!n.notice(MIN, "a", &commits(1), T));
-        assert!(!n.notice(2 * MIN, "a", &commits(4), T));
-        assert!(n.notice(3 * MIN, "a", &commits(7), T));
-        assert!(!n.notice(4 * MIN, "a", &commits(7), T));
+        assert!(n.notice(0, "a", &held(0, 4), T));
+        assert!(!n.notice(MIN, "a", &held(0, 1), T));
+        assert!(!n.notice(T / 2, "a", &held(0, 4), T));
+        assert!(n.notice(T / 2 + MIN, "a", &held(0, 7), T));
+        assert!(!n.notice(T / 2 + 2 * MIN, "a", &held(0, 7), T));
     }
 
     #[test]
-    fn a_jump_of_more_than_ten_paths_starts_a_new_notice_interval() {
+    fn an_early_notice_starts_the_ordinary_clock_again() {
         let mut n = NoticeTracker::new();
-        let paths = |held_paths| Held {
-            held_paths,
-            ..Held::default()
-        };
-        assert!(n.notice(0, "a", &paths(2), T));
-        assert!(n.notice(MIN, "a", &paths(15), T));
-        assert!(!n.notice(T, "a", &paths(24), T));
-        assert!(n.notice(T + MIN, "a", &paths(24), T));
+        assert!(n.notice(0, "a", &held(2, 0), T));
+        assert!(n.notice(T / 2, "a", &held(15, 0), T));
+        assert!(!n.notice(T, "a", &held(16, 0), T));
+        assert!(n.notice(T / 2 + T, "a", &held(16, 0), T));
+        // Unchanged from here: four thresholds.
+        assert!(!n.notice(T / 2 + 5 * T - 1, "a", &held(16, 0), T));
+        assert!(n.notice(T / 2 + 5 * T, "a", &held(16, 0), T));
     }
 
     #[test]

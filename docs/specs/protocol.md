@@ -4952,8 +4952,10 @@ which is small against a threshold of 30 minutes or more.
   a one-machine project, to the project's running leader, else to every agent running in that folder: one when a folder starts holding,
   then every four thresholds for unchanged work (eight hours by default, ADR-0173 Amendment A). Any observed change in the counts,
   path sample or start times restores the one-threshold interval from the last notice, even if the change is later undone.
-  Ten more held paths or any increase in commits ahead since the last notice triggers an earlier notice. A newly running leader
+  An earlier notice needs half a threshold since the last one, no other earlier notice in the last threshold, and either at least twice
+  the held paths and ten more, or more commits ahead (Amendment B). A newly running leader
   hears on the next tick without resetting the folder's reminder clock. Clearing the folder resets the clock silently.
+  The agent's broker files it as `workspace_held`: it is read with the inbox and neither counts as unread nor wakes an idle agent.
   Event refreshes and the two-threshold freshness check stay the same. No new command, error code or `MeshPost` field.
 
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)

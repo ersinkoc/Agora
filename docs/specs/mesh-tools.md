@@ -117,7 +117,7 @@ keeps it, and an agent that starts fresh begins at what its inbox holds then. A 
 mark: what it holds is taken as read.
 
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
-`task_accepted`. A `presence`, `delivery_failed`, `delivery_waiting` or `delivery_outcome` notice does not count, nor does anything
+`task_accepted`. A `presence`, `workspace_held`, `delivery_failed`, `delivery_waiting` or `delivery_outcome` notice does not count, nor does anything
 the agent sent itself.
 
 Once a second the node looks at its running agents, when the owner turned the notice on (`mesh.tell_idle`, below: off by default since
@@ -548,7 +548,9 @@ the broker and calls `finish_ask`. If the originating transport ends first, its 
 `Mesh::cancel_ask` for the asks it owns; another agent cannot cancel them.
 
 Held-work messages from `workspace` (ADR-0173 Amendment A) repeat every eight hours by default when nothing changes.
-Changed work uses the normal threshold again. Newly active leaders hear about held folders on the next check.
+Changed work uses the normal threshold again. Newly active leaders hear about held folders on the next check. They arrive in `inbox`
+and `inbox_wait` with the kind `workspace_held` (Amendment B), do not count as unread and never wake an idle agent. Only a post of the
+hub, or of the node itself, from `workspace` is one; an older node files it as a `message`.
 See [the notice rules](protocol.md) for early reminders and folder clearing.
 
 ## Node-local server (`agora-node::mesh_server`)
