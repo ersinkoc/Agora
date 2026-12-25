@@ -1181,6 +1181,12 @@ mod board_tests {
 
     #[test]
     fn one_shared_board_decision_writes_both_reviews() {
+        one_decision_writes_both_reviews(true);
+        one_decision_writes_both_reviews(false);
+    }
+
+    /// The review is done either way (t-6675); the work only when it is accepted.
+    fn one_decision_writes_both_reviews(accept: bool) {
         use agora_protocol::v1::TaskReviewState;
 
         let boards = Boards::new();
@@ -1211,12 +1217,12 @@ mod board_tests {
         boards.by_project.lock().unwrap().insert("p".into(), mesh);
 
         let events = boards
-            .review_decide("p", work.as_str(), 1, "person", true, 10)
+            .review_decide("p", work.as_str(), 1, "person", accept, 10)
             .unwrap();
-        for task in [&work, &review] {
+        for (task, done) in [(&work, accept), (&review, true)] {
             assert!(events.iter().any(|event| matches!(
                 event,
-                Body::TaskChanged(change) if change.task_id == task.as_str() && change.done
+                Body::TaskChanged(change) if change.task_id == task.as_str() && change.done == done
             )));
         }
         let reopened = Boards::new();
@@ -1228,10 +1234,17 @@ mod board_tests {
                 .review
                 .unwrap()
                 .metadata;
-            assert_eq!(report.state(), TaskReviewState::Accepted);
+            let decided = if accept {
+                TaskReviewState::Accepted
+            } else {
+                TaskReviewState::Returned
+            };
+            assert_eq!(report.state(), decided);
             assert_eq!(report.reviewer_id, "person");
             assert_eq!(report.decided_at_ms, 10);
         }
+        let status = reopened.board_task("p", review.as_str()).unwrap().status;
+        assert_eq!(status, agora_mesh::broker::TaskStatus::Done);
     }
 
     /// ADR-0155 (t-2931 slice 3d-1): a stored board brings back who held each task and which task a review task reviews, so a hub

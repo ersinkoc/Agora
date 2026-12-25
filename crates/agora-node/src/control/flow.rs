@@ -2416,6 +2416,54 @@ next = "take"
         m.board_task(P, task).unwrap()
     }
 
+    /// t-6675: the person decides the work while its review is still written: the late report takes that decision, the review card is
+    /// done, and the run that waits for the report goes on.
+    #[test]
+    fn a_review_reported_after_the_persons_decision_is_done_and_moves_the_run_on() {
+        for (tag, accept) in [("flow-late-yes", true), ("flow-late-no", false)] {
+            let reviewer = v1::FlowRoleBinding {
+                slot: "reviewer".into(),
+                to: Some(To::Agent(who("a", 1))),
+            };
+            let (n, _gives) = reviewing(tag, reviewer);
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let now = crate::grants::now_ms();
+            let report = |agent: &str, id: &str| {
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.task_complete(&AgentId::new(agent), id, "done")
+                            .map_err(|_| invalid("task"))
+                    })
+                    .unwrap();
+            };
+            n.mesh.drive_flows(now, &mut cache);
+            report("b", &task);
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let review = stored["flows"][0]["review_task"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.review_decide(P, &task, 1, "dev-1", accept, now + 1500)
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            assert!(flow_notices(&n, "a").is_empty());
+            report("a", &review);
+            let item = task_of(&n, &review);
+            assert_eq!(item.status, agora_mesh::broker::TaskStatus::Done);
+            assert_eq!(item.review.unwrap().metadata.reviewer_id, "dev-1");
+            n.mesh.drive_flows(now + 2000, &mut cache);
+            assert_eq!(
+                flow_notices(&n, "a"),
+                vec!["[flow reviewed] Reviewed.".to_string()]
+            );
+        }
+    }
+
     /// t-6003 Q7(a) (ADR-0155): once the developer reported the task, the flow's next give is of a review task it makes for it, titled
     /// as the task and linked to it, written with the run that names it before it is given; the reviewer's prompt names the task it
     /// reviews, and its report moves the run on.

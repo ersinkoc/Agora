@@ -3032,6 +3032,43 @@ mod tests {
         );
     }
 
+    /// t-6675: the review of work the person sent back is done, with their decision on it, also after a restart.
+    #[test]
+    fn a_review_of_returned_work_is_still_done_after_a_restart() {
+        let dir = fresh_dir("review-returned");
+        let (mut board, mesh) = reopen(&dir);
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        for agent in ["a", "b"] {
+            mesh.lock().unwrap().register(agent_in(agent, "p"));
+        }
+        let review = board
+            .mutate(&mesh, "p", |m| {
+                let limits = m.limits();
+                let wire = |e: agora_mesh::broker::MeshError| e.to_error(&limits);
+                let work = m.task_create(&a, "work", "", &[]).map_err(wire)?;
+                m.task_claim(&a, work.as_str()).map_err(wire)?;
+                m.task_complete(&a, work.as_str(), "done").map_err(wire)?;
+                let review = m.flow_create_review("p", work.as_str(), 0)?;
+                m.task_claim(&b, review.as_str()).map_err(wire)?;
+                m.task_complete(&b, review.as_str(), "read").map_err(wire)?;
+                m.review_decide("p", work.as_str(), 1, "owner", false, 5)
+                    .map_err(wire)?;
+                Ok(review)
+            })
+            .unwrap();
+        drop(board);
+        let (_board, mesh) = reopen(&dir);
+        let card = mesh
+            .lock()
+            .unwrap()
+            .board_task("p", review.as_str())
+            .unwrap();
+        assert_eq!(card.status, TaskStatus::Done);
+        let report = card.review.unwrap().metadata;
+        assert_eq!(report.state(), TaskReviewState::Returned);
+        assert_eq!(report.reviewer_id, "owner");
+    }
+
     /// ADR-0155 (agent-113's condition): with the team writer off, as long as the node does not offer `team.v1`, a Review board whose
     /// cards are claimed and handed on stays at version 1, which an older release reads.
     #[test]

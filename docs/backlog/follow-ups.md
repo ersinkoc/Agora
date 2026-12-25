@@ -283,13 +283,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and readers with fixtures for ordering, run identity, rotation and redaction. Other terminal agents currently
   show their retained scrollback in Conversation.
 
-- **Returning work reopens its flow-created review card** (t-6675, 2026-12-13, **decision**). The person's Return also returns the
-  pending linked review report. Its card becomes Open and unclaimed and keeps the original title and link. Another agent can take
-  that stale review card. Decide whether to finish it as Done by the person or archive it, and keep the person's decision in its history.
-- **A late flow review report can still require a second decision** (t-6675, 2026-12-13, **decision**). If the person accepts the work
-  before the reviewer reports, the review card's later report enters Review as Pending. Decide whether its `task_complete` should
-  settle the report using the person's recorded decision on that exact work report. Keep the person's identity on the decision and
-  preserve the separate decision for an agent-created review card.
+- **A late flow review of work reported more than once still asks the person** (t-6675). A flow's review card does not store which
+  report of the work it was made for, so only the review of a first report takes the person's decision by itself. Storing it needs a new
+  version of the board's file on a machine, as an older Agora refuses a field it does not know.
 
 - **A confined agent still ends at a node's restart or update on Windows, and a confined adapter on macOS** (t-6439 F2662,
   2026-12-12). The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which

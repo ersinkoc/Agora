@@ -1718,11 +1718,17 @@ mod tests {
                 assert_eq!(report.state(), expected, "task {task:?}");
                 assert_eq!(report.reviewer_id, "owner");
                 assert_eq!(report.decided_at_ms, 10);
-                assert!(matches!(
-                    (accept, mesh.tasks[task].task.state()),
-                    (true, TaskState::Done(_)) | (false, TaskState::Open)
-                ));
             }
+            assert!(matches!(
+                (accept, mesh.tasks[&work].task.state()),
+                (true, TaskState::Done(_)) | (false, TaskState::Open)
+            ));
+            // t-6675: the review itself is done either way, and nobody takes it again.
+            assert!(
+                matches!(mesh.tasks[&review].task.state(), TaskState::Done(by) if by == &reviewer)
+            );
+            let third = agent(&mut mesh, "node/c");
+            assert!(mesh.task_claim(&third, review.as_str()).is_err());
             assert_eq!(
                 mesh.tasks[&manual]
                     .review
@@ -1743,6 +1749,72 @@ mod tests {
                 mesh.take_events().is_empty(),
                 "replaying a decision is a no-op"
             );
+        }
+    }
+
+    /// t-6675: the reviewer reports after the person decided the work: that decision is the report's too. A work reported anew, a card
+    /// the flow did not make and a work not decided yet still ask.
+    #[test]
+    fn a_late_flow_review_report_takes_the_persons_decision_on_the_work() {
+        use agora_protocol::v1::TaskReviewState;
+
+        for accept in [true, false] {
+            let mut mesh = Mesh::new(Limits::default());
+            mesh.enable_review("p");
+            let author = agent(&mut mesh, "node/a");
+            let reviewer = agent(&mut mesh, "node/b");
+            let work = mesh
+                .edit_board("p", "owner", new_task("work", &[]), 0)
+                .unwrap();
+            mesh.task_claim(&author, work.as_str()).unwrap();
+            mesh.task_complete(&author, work.as_str(), "done").unwrap();
+            let late = mesh.flow_create_review("p", work.as_str(), 2).unwrap();
+            let later = mesh.flow_create_review("p", work.as_str(), 2).unwrap();
+            let manual = mesh
+                .task_create_reviewing(&reviewer, "manual review", "", &[], work.as_str())
+                .unwrap();
+            for card in [&late, &later, &manual] {
+                mesh.task_claim(&reviewer, card.as_str()).unwrap();
+            }
+            mesh.review_decide("p", work.as_str(), 1, "owner", accept, 10)
+                .unwrap();
+            assert!(matches!(
+                mesh.tasks[&late].task.state(),
+                TaskState::Claimed(_)
+            ));
+            let state = |mesh: &Mesh, card: &TaskId| {
+                let report = &mesh.tasks[card].review.as_ref().unwrap().metadata;
+                (
+                    report.state(),
+                    report.reviewer_id.clone(),
+                    report.decided_at_ms,
+                )
+            };
+            for card in [&late, &manual] {
+                mesh.task_complete(&reviewer, card.as_str(), "reviewed")
+                    .unwrap();
+            }
+            let decided = if accept {
+                TaskReviewState::Accepted
+            } else {
+                TaskReviewState::Returned
+            };
+            assert_eq!(state(&mesh, &late), (decided, "owner".into(), 10));
+            assert!(matches!(mesh.tasks[&late].task.state(), TaskState::Done(_)));
+            assert_eq!(mesh.tasks[&late].summary.as_deref(), Some("reviewed"));
+            let pending = (TaskReviewState::Pending, String::new(), 0);
+            assert_eq!(state(&mesh, &manual), pending);
+
+            if accept {
+                continue;
+            }
+            mesh.task_claim(&author, work.as_str()).unwrap();
+            mesh.task_complete(&author, work.as_str(), "again").unwrap();
+            mesh.review_decide("p", work.as_str(), 2, "owner", true, 20)
+                .unwrap();
+            mesh.task_complete(&reviewer, later.as_str(), "of the first report")
+                .unwrap();
+            assert_eq!(state(&mesh, &later), pending);
         }
     }
 

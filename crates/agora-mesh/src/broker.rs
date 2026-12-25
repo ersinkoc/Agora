@@ -4339,8 +4339,74 @@ impl Mesh {
         self.task_changed(&tid);
         if review_enabled {
             self.review_changed(&tid);
+            self.settle_late_review(&tid);
         }
         Ok(())
+    }
+
+    /// t-6675: whether `row` is a card on the board that a flow made to review another one.
+    fn is_flow_review(row: &TaskRec) -> bool {
+        row.reviews.is_some()
+            && row.creator.is_none()
+            && !row.is_archived()
+            && row
+                .fields
+                .as_ref()
+                .is_some_and(|fields| fields.created_by == Self::FLOW_RELEASER)
+    }
+
+    /// t-6675: the report of a flow's review card that comes after the person decided the work needs no second decision: it takes the
+    /// person's own, with the name and time they gave it. Only for the work's first report: the card does not store which report it was
+    /// made for, so with a later one the person is asked.
+    fn settle_late_review(&mut self, id: &TaskId) {
+        let Some(row) = self.tasks.get(id).filter(|row| Self::is_flow_review(row)) else {
+            return;
+        };
+        let decision = row
+            .reviews
+            .as_ref()
+            .and_then(|work| self.tasks.get(work))
+            .filter(|work| work.project == row.project)
+            .and_then(|work| work.review.as_ref())
+            .map(|report| &report.metadata)
+            .filter(|report| {
+                report.report_revision == 1
+                    && !report.reviewer_id.is_empty()
+                    && matches!(
+                        report.state(),
+                        TaskReviewState::Accepted | TaskReviewState::Returned
+                    )
+            })
+            .cloned();
+        // ADR-0195: a card that waits on another one is not done before it; the person decides it then.
+        if decision.is_none() || self.deps_finished(id.as_str(), row).is_err() {
+            return;
+        }
+        if let (Some(decision), Some(row)) = (decision, self.tasks.get_mut(id)) {
+            if Self::settle_review(row, &decision) {
+                self.task_changed(id);
+                self.review_changed(id);
+            }
+        }
+    }
+
+    /// Ends a flow's review card whose report is pending as `decision` on the work says: done, whichever way the person decided, so
+    /// no agent takes it again, and with that decision kept on it.
+    fn settle_review(row: &mut TaskRec, decision: &TaskReview) -> bool {
+        let Some(report) = row
+            .review
+            .as_mut()
+            .filter(|report| report.metadata.state() == TaskReviewState::Pending)
+        else {
+            return false;
+        };
+        if row.task.decide_review(true).is_err() {
+            return false;
+        }
+        report.metadata.state = decision.state;
+        report.metadata.reviewer_id = decision.reviewer_id.clone();
+        report.metadata.decided_at_ms = decision.decided_at_ms;
+        true
     }
 
     pub fn bind_review_parent(&mut self, task: &str, revision: u64, parent: ReviewParent) {
@@ -4443,36 +4509,21 @@ impl Mesh {
             _ => return Err(stale()),
         }
         rec.task.decide_review(accept).map_err(|_| stale())?;
-        let record = |report: &mut ReviewReport| {
-            report.metadata.state = decided as i32;
-            report.metadata.reviewer_id = reviewer.to_string();
-            report.metadata.decided_at_ms = now_ms;
-        };
-        record(review);
+        review.metadata.state = decided as i32;
+        review.metadata.reviewer_id = reviewer.to_string();
+        review.metadata.decided_at_ms = now_ms;
+        let decision = review.metadata.clone();
 
-        // A person's decision is also the decision on the pending review reports the flow made for this work.
+        // A person's decision is also the decision on the pending review reports the flow made for this work: those reviews are done.
         let linked: Vec<TaskId> = self
             .tasks
             .iter_mut()
             .filter_map(|(id, child)| {
-                if child.project != project
-                    || child.reviews.as_ref() != Some(&tid)
-                    || child.creator.is_some()
-                    || child.is_archived()
-                    || !child
-                        .fields
-                        .as_ref()
-                        .is_some_and(|fields| fields.created_by == Self::FLOW_RELEASER)
-                {
-                    return None;
-                }
-                let report = child
-                    .review
-                    .as_mut()
-                    .filter(|report| report.metadata.state() == TaskReviewState::Pending)?;
-                child.task.decide_review(accept).ok()?;
-                record(report);
-                Some(id.clone())
+                (child.project == project
+                    && child.reviews.as_ref() == Some(&tid)
+                    && Self::is_flow_review(child)
+                    && Self::settle_review(child, &decision))
+                .then(|| id.clone())
             })
             .collect();
         for decided in std::iter::once(tid).chain(linked) {

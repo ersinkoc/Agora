@@ -82,7 +82,8 @@ When the agent is done, it reports (`task_complete`). On a board with **Review**
 moves to **Done**, with the agent's name, machine and branch.
 
 **Review before Done.** Choose **Read report** on a card to see the agent's summary and references (commits, files), then **Accept**
-(to **Done**) or **Return to Backlog** (the task is open again).
+(to **Done**) or **Return to Backlog** (the task is open again). When a flow asked another agent to review that work, your decision
+ends that review too: its card moves to **Done**, and a review that comes in after you decided does not ask you again.
 
 For a **shared board**, the owner can choose **Project settings** > **Turn Review on** and confirm. To enable it from a terminal on
 the hub's machine, run `agora hub task-review enable PROJECT_ID`. Find `PROJECT_ID` under **Projects** > the project > **Workspaces** >

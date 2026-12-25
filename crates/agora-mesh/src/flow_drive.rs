@@ -704,10 +704,11 @@ fn decide_step(
                 let given = rt.given_agent.as_deref();
                 Facts {
                     task: fact_of(mesh, project, &task, given, asking, s.review_on),
+                    // A review card that is done was reported, also when the person's decision on the work ended it (t-6675).
                     review: rt
                         .review_task
                         .as_deref()
-                        .map(|r| fact_of(mesh, project, r, given, false, s.review_on)),
+                        .map(|r| fact_of(mesh, project, r, given, false, false)),
                 }
             };
             let step_id = id_of(run.step);

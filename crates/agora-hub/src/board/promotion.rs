@@ -111,9 +111,9 @@ fn entry(
                         && metadata.reporting_agent_id == row.owner_agent_id
                         && !metadata.reviewer_id.is_empty()
                 }
+                // t-6675: a flow's review card is done once the person sent its work back.
                 TaskReviewState::Returned => {
-                    matches!(status, TaskStatus::Open | TaskStatus::Claimed)
-                        && !metadata.reviewer_id.is_empty()
+                    status != TaskStatus::Review && !metadata.reviewer_id.is_empty()
                 }
                 TaskReviewState::Unspecified => false,
             };
@@ -434,6 +434,35 @@ mod tests {
     use super::*;
     use agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS;
     use agora_protocol::v1::{board_edit::Edit, BoardTaskArchive};
+
+    /// t-6675: a done review of returned work joins the shared board; one still waiting for a decision cannot say it is decided.
+    #[test]
+    fn a_done_review_of_returned_work_joins() {
+        let mut row = BoardJoinTaskV2 {
+            task_id: "t-1".into(),
+            title: "review".into(),
+            state: BoardJoinTaskState::Done as i32,
+            owner_agent_id: "a".into(),
+            report_summary: Some("read".into()),
+            review: Some(agora_protocol::v1::TaskReview {
+                report_revision: 1,
+                reporting_agent_id: "a".into(),
+                state: TaskReviewState::Returned as i32,
+                reviewer_id: "owner".into(),
+                decided_at_ms: 5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let joins = |row: &BoardJoinTaskV2| {
+            let mapping = [("t-1".to_string(), "t-1".to_string())].into();
+            let view = View::default();
+            entry(row, "one", "p", Limits::default(), &view, &mapping).is_some()
+        };
+        assert!(joins(&row));
+        row.state = BoardJoinTaskState::Review as i32;
+        assert!(!joins(&row));
+    }
 
     /// ADR-0155 (t-2931 slice 3d-2): a joined team is installed at its version and stated by the hub; a review link maps as a parent
     /// does; every joined task has unknown holders, so no agent may review it (S3 (a)); a team naming another machine, a link to a
