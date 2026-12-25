@@ -262,6 +262,81 @@ fn a_login_service_of_another_folder_is_left_alone() {
     }
 }
 
+/// A machine whose node starts at login gets the hub registered the same way, and nobody is asked about starting at login. This systemd
+/// stand-in registers but starts nothing, so the hub comes up under Agora's own supervisor.
+#[test]
+fn the_hub_is_registered_where_the_node_is() {
+    if std::env::consts::OS == "linux" {
+        with_the_node_at_login("keep-service", false);
+    }
+}
+
+/// The hub's login service is there and on already, which starts nothing by itself: the hub comes up all the same.
+#[test]
+fn a_hub_service_that_is_on_already_still_gets_its_hub_started() {
+    if std::env::consts::OS == "linux" {
+        with_the_node_at_login("keep-service-on", true);
+    }
+}
+
+fn with_the_node_at_login(name: &str, hub_on: bool) {
+    let r = Rig::new(name);
+    let fake = fake_bin(&r.0.home);
+    let systemctl = fake.join("systemctl");
+    std::fs::write(
+        &systemctl,
+        r#"#!/bin/sh
+d=$(dirname "$0"); u="$XDG_CONFIG_HOME/systemd/user"
+echo "$*" >> "$d/systemctl.log"
+shift
+case "$1" in
+  is-enabled) [ -f "$u/$2" ] && [ -e "$d/on-$2" ] && { echo enabled; exit 0; }
+    echo not-found; exit 1;;
+  enable) touch "$d/on-$2";;
+  show) [ -f "$u/$6" ] && echo "FragmentPath=$u/$6" || echo "FragmentPath="; echo "DropInPaths=";;
+esac
+exit 0
+"#,
+    )
+    .unwrap();
+    assert!(Command::new("chmod")
+        .arg("755")
+        .arg(&systemctl)
+        .status()
+        .unwrap()
+        .success());
+    let units = r.0.root.join("fake-config/systemd/user");
+    std::fs::create_dir_all(&units).unwrap();
+    let home = r.0.home.canonicalize().unwrap();
+    let node = format!(
+        "# Login service (ADR-0062 item 6): written and removed by its own service command; edits are not kept.\n[Service]\nWorkingDirectory={}\n",
+        home.display()
+    );
+    std::fs::write(units.join("agora-node.service"), &node).unwrap();
+    std::fs::write(fake.join("on-agora-node.service"), "").unwrap();
+    if hub_on {
+        std::fs::write(units.join("agora-hub.service"), &node).unwrap();
+        std::fs::write(fake.join("on-agora-hub.service"), "").unwrap();
+    }
+    r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
+    let listen = format!("127.0.0.1:{}", free_port());
+    let (ok, seen, came) = r.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
+    assert!(ok, "{seen}");
+    assert_eq!(came, 1, "{seen}");
+    assert!(answers(&listen), "{seen}");
+    assert!(seen.contains("(starts when you log in)"), "{seen}");
+    let hub = std::fs::read_to_string(units.join("agora-hub.service")).unwrap();
+    assert!(
+        hub.contains(&format!("WorkingDirectory={}", home.display())),
+        "{hub}"
+    );
+    assert!(fake.join("on-agora-hub.service").exists());
+    assert_eq!(
+        std::fs::read_to_string(units.join("agora-node.service")).unwrap(),
+        node
+    );
+}
+
 /// The address is taken by another program: the takeover stands, the failed step and the command by hand are named, and once the address
 /// is free plain `agora` starts the hub of the record that was signed.
 #[test]
@@ -408,4 +483,128 @@ fn the_machine_that_was_taken_over_offers_once_to_stop_starting_its_hub() {
     assert_eq!(rest(&saved), rest(&before));
     assert!(dir.join("hub.db").exists());
     assert!(!answers(&listen), "{seen}");
+}
+
+/// There and back: this machine runs the hub, another one takes over, and this machine keeps its hub's entry (the retire question
+/// answered with Enter). A takeover back into the same folder is refused while the old hub runs, and without `--replace`, before
+/// anything is signed and with words that say what to do; then it makes the next epoch, and plain `agora` serves it.
+#[test]
+fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let a = Rig::new("back");
+    let dir = a.hub_dir();
+    fake_agent_bin::hide_installed_host(&a.0.home, &a.0.home.join("manifests"));
+    a.save_settings("[\"node\"]", &a.0.home.join("hub"), "");
+    let listen = format!("127.0.0.1:{}", free_port());
+    let (ok, seen, _) = a.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
+    assert!(ok, "{seen}");
+    let at_a = a.record();
+    let export = |from: &Rig, name: &str| {
+        let to = from.0.root.join(name);
+        let (ok, out) = from.agora(&[
+            "hub",
+            "export",
+            to.to_str().unwrap(),
+            "--hub-dir",
+            from.hub_dir().to_str().unwrap(),
+        ]);
+        assert!(ok, "{out}");
+        to
+    };
+    let take = |on: &Rig, from: &Path, listen: &str, old: &str, more: &[&str]| {
+        let (from, dir) = (from.display().to_string(), on.hub_dir());
+        let mut args = vec!["hub", "takeover", "--from", &from, "--listen", listen];
+        args.extend(["--name", "mac.example", "--hub-dir", dir.to_str().unwrap()]);
+        args.extend(more);
+        let typed = format!("{old}\r");
+        at_a_terminal(
+            &on.0.home,
+            &args,
+            &[(OLD_NAME, typed.as_bytes()), (FROM_NOW_ON, b"\r")],
+            |_| (),
+        )
+    };
+    let follow = |on: &Rig, r: &HubRecord, file: &Path| {
+        let (ok, out) = on.agora(&[
+            "node",
+            "follow",
+            file.to_str().unwrap(),
+            "--yes",
+            "--fingerprint",
+            &r.ca_fingerprint,
+        ]);
+        assert!(ok, "{out}");
+    };
+
+    // Another of the owner's machines, which follows this one, takes over.
+    let b = Rig::new("back-b");
+    for f in ["tui-device.p8", "link", "data"] {
+        let (from, to) = (a.0.home.join(f), b.0.home.join(f));
+        if from.is_dir() {
+            std::fs::remove_dir_all(&to).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            for e in std::fs::read_dir(&from).unwrap().flatten() {
+                if e.path().is_file() {
+                    std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+                }
+            }
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
+    let other = format!("127.0.0.1:{}", free_port());
+    let (ok, seen, _) = take(&b, &export(&a, "a.export"), &other, &at_a.hub_name, &[]);
+    assert!(ok, "{seen}");
+    let at_b = b.record();
+    assert_eq!(at_b.epoch, 3);
+    // This machine's hub learned it and stepped down; its node follows; the person keeps the hub's entry.
+    let (ok, out) = a.agora(&["down"]);
+    assert!(ok, "{out}");
+    SqliteStore::open(&dir.join("hub.db"))
+        .unwrap()
+        .set_setting(
+            agora_hub::hub_record::SUPERSEDED_KEY,
+            &agora_hub::hub_record::encode(&at_b).unwrap(),
+        )
+        .unwrap();
+    follow(&a, &at_b, &b.hub_dir().join("hub-record-epoch3.bin"));
+    let (_, seen, came) = at_a_terminal(&a.0.home, &["--ui", "none"], &[(RETIRE, b"\r")], |_| ());
+    assert_eq!(came, 1, "{seen}");
+    assert!(answers(&listen), "the old hub runs, stepped down: {seen}");
+
+    let back = export(&b, "b.export");
+    let none_signed = |what: &str| {
+        assert_eq!(a.record().epoch, 2, "{what}");
+        assert!(!dir.join("hub-record-epoch4.bin").exists(), "{what}");
+        assert_eq!(agora_node::hub_record::epoch(&a.0.home.join("data")), 3);
+    };
+    let (ok, seen, came) = take(&a, &back, &listen, &at_b.hub_name, &["--replace"]);
+    assert!(!ok && came == 0, "{seen}");
+    assert!(
+        seen.contains("agora down") && seen.contains("--replace"),
+        "{seen}"
+    );
+    none_signed("while it runs");
+    let (ok, out) = a.agora(&["down"]);
+    assert!(ok, "{out}");
+    let (ok, seen, came) = take(&a, &back, &listen, &at_b.hub_name, &[]);
+    assert!(!ok && came == 0, "{seen}");
+    assert!(seen.contains("--replace"), "{seen}");
+    none_signed("without --replace");
+
+    // Its settings name this folder and address already, so nothing is asked.
+    let (ok, seen, came) = take(&a, &back, &listen, &at_b.hub_name, &["--replace"]);
+    assert!(ok, "{seen}");
+    assert_eq!(came, 1, "{seen}");
+    assert!(seen.contains("Run \"agora\" to start it"), "{seen}");
+    let again = a.record();
+    assert_eq!(again.epoch, 4);
+    follow(&a, &again, &dir.join("hub-record-epoch4.bin"));
+    let (_, seen, came) = at_a_terminal(&a.0.home, &["--ui", "none"], &[(RETIRE, b"\r")], |_| ());
+    assert_eq!(came, 0, "{seen}");
+    assert!(answers(&listen), "{seen}");
+    let (_, status) = a.agora(&["status"]);
+    assert!(!status.contains("stepped down"), "{status}");
 }

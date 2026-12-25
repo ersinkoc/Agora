@@ -357,7 +357,16 @@ pub(crate) fn take_over_from(
             std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok()
         });
         if answers {
-            return Err(refused(say, Error::new(ErrorCode::HubTakeoverServing)));
+            let code = refused(say, Error::new(ErrorCode::HubTakeoverServing));
+            // A move back (ADR-0086 Amendment F): the hub that runs here is the one that was taken over.
+            if let Some(r) = agora_hub::hub_record::stepped_down_for(&dir) {
+                let name = agora_node::device_trust::shown(&r.hub_name, 64);
+                say.err(
+                    key!("cli-takeover-stepped-down-runs"),
+                    &[("name", name.into())],
+                );
+            }
+            return Err(code);
         }
     }
     if !matches!(agora_hub::store::check_import(src), Ok(())) {

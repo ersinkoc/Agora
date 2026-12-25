@@ -740,7 +740,8 @@ conflict, refusal of the extra prompt, unattended takeover and a move back befor
 - **A yes** saves `machine.toml` once (with `--from-standby` the standby role goes in the same write), starts the hub, and has this
   machine's node follow the record. The steps are the automatic takeover's (`takeoverkeep::serve`). The login service is used when one
   that starts this folder is registered for any role; otherwise Agora's own supervisor starts it, and the first run's question about
-  starting at login comes once more. The hub counts as started when it answers at its address with this folder's certificate and the
+  starting at login comes once more. A service that was registered already starts nothing by itself, so in both kinds of takeover the
+  supervisor starts the hub when no login service has after 10 s. The hub counts as started when it answers at its address with this folder's certificate and the
   record in force there is the signed epoch.
 - **A step that fails** is named, with the command that runs this folder's hub in a terminal. Nothing is signed again: `agora`, or that
   command, starts the hub on the record that is there.
@@ -753,4 +754,6 @@ conflict, refusal of the extra prompt, unattended takeover and a move back befor
 - A yes takes away the hub's login service when it is this folder's, stops the hub and takes the role out of `machine.toml`. The hub's
   folder, the node, its projects and every other setting stay. When a step fails, the role stays and `agora` asks again.
 - The fence does not depend on it: a hub that stepped down serves nothing after any restart, whatever the answer.
-- Moving back is a new takeover on this machine, which asks the first question again.
+- Moving back is a new takeover on this machine. Into the old hub's folder it is refused, before anything is signed, while that hub runs
+  and without `--replace`; both refusals say what to do. When the settings still name that folder and address nothing is asked, and
+  `agora` starts the new hub; when the role was taken out, the first question comes again.

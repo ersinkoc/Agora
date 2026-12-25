@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use agora_i18n::key;
 
 use crate::frontdoor::{Machine, Role};
+use crate::servicecmd::AtLogin;
 use crate::{Opts, Say};
 
 /// How long a login service has to start its hub before the hub is started under Agora's own supervisor.
@@ -88,10 +89,14 @@ pub(crate) fn plan(say: &Say, home: &Path, dir: &Path, listen: &str, names: &[St
     };
     match &keep {
         Keep::Ask => {
-            let now = m.flatten().map_or_else(
-                || say.text(key!("cli-takeover-keep-none"), &[]),
-                |m| runs(&m),
-            );
+            let now = match m.flatten() {
+                None => say.text(key!("cli-takeover-keep-none"), &[]),
+                Some(m) if crate::servicecmd::at_login(home, &m) == AtLogin::Set => say.text(
+                    key!("cli-takeover-keep-at-login"),
+                    &[("runs", runs(&m).into())],
+                ),
+                Some(m) => runs(&m),
+            };
             say.out(
                 key!("cli-takeover-keep-plan"),
                 &[
@@ -211,11 +216,16 @@ pub(crate) fn serve(say: &Say, s: &Serve<'_>) -> Vec<&'static str> {
         failed.push("roles");
     } else {
         // A login service that cannot be set up (one that starts another folder's hub, t-13285) must not leave the network without a
-        // hub: it starts under its own supervisor then.
-        let started = (s.service
-            && crate::servicecmd::install_role(say, s.home, Role::Hub) == ExitCode::SUCCESS)
-            || crate::frontdoor::ensure(say, s.home, s.machine, Role::Hub, None).is_ok();
-        if !started {
+        // hub: it starts under its own supervisor then. So it does when the service was registered already, which starts nothing by
+        // itself, or does not bring the hub up in time.
+        if s.service && crate::servicecmd::install_role(say, s.home, Role::Hub) == ExitCode::SUCCESS
+        {
+            let end = Instant::now() + SERVICE_START;
+            while crate::frontdoor::holder(s.home, Role::Hub).is_none() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if crate::frontdoor::ensure(say, s.home, s.machine, Role::Hub, None).is_err() {
             failed.push("hub_start");
         }
     }
@@ -253,7 +263,6 @@ fn serves(m: &Machine, epoch: u64) -> bool {
 pub(crate) fn keep(say: &Say, o: &Opts, machine: Option<Machine>, taken: &Taken) -> ExitCode {
     let h = crate::home();
     let m = with_hub(machine.unwrap_or_else(|| Machine::joined(&h)), taken);
-    let service = crate::servicecmd::registered_here(&h);
     let mut failed = serve(
         say,
         &Serve {
@@ -261,26 +270,12 @@ pub(crate) fn keep(say: &Say, o: &Opts, machine: Option<Machine>, taken: &Taken)
             machine: &m,
             record: &taken.file,
             data: o.data.clone(),
-            service,
+            service: crate::servicecmd::registered_here(&h),
         },
     );
-    let saved = !failed.contains(&"roles");
-    if saved && !failed.contains(&"hub_start") {
-        // An entry that was registered and on before starts nothing by itself now.
-        let end = Instant::now()
-            + if service {
-                SERVICE_START
-            } else {
-                Duration::ZERO
-            };
-        while crate::frontdoor::holder(&h, Role::Hub).is_none() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if crate::frontdoor::ensure(say, &h, &m, Role::Hub, None).is_err()
-            || !serves(&m, taken.epoch)
-        {
-            failed.push("hub_start");
-        }
+    let started = !failed.iter().any(|f| matches!(*f, "roles" | "hub_start"));
+    if started && !serves(&m, taken.epoch) {
+        failed.push("hub_start");
     }
     let epoch = ("epoch", (taken.epoch as i64).into());
     let file = ("file", taken.file.display().to_string().into());
