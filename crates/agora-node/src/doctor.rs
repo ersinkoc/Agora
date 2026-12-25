@@ -1780,6 +1780,17 @@ fn manifests(
         });
     }
     out.extend(older_than_built_in(dir));
+    // t-15503: an unchanged copy of an older shipped manifest no longer replaces the built-in one: said as information, not a fault.
+    for (kind, file) in crate::manifests::passed_over(dir) {
+        let mut c = check("manifest-passed-over", Status::Ok, kind);
+        c.args = vec![(
+            "file",
+            file.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )];
+        out.push(c);
+    }
     out
 }
 
@@ -1820,15 +1831,7 @@ fn older_than_built_in(dir: &Path) -> Vec<Check> {
     out
 }
 
-/// Whether manifest version `a` is older than `b`: both are dotted numbers (`2026.11.13.1`), compared part by part. Anything else is
-/// not compared (no warning for a version in another shape).
-fn version_older(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|p| p.parse().ok()).collect() };
-    match (parts(a), parts(b)) {
-        (Some(a), Some(b)) => a < b,
-        _ => false,
-    }
-}
+use crate::manifests::version_older;
 
 /// ADR-0162 (b): the login names the shipped manifest of `kind` takes on a descriptor (none for a kind not shipped).
 fn shipped_fd_names(kind: &str) -> Vec<String> {
@@ -2940,6 +2943,29 @@ mod tests {
             .iter()
             .any(|c| c.id.starts_with("policy-path")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-15503: doctor and the node's load agree: an unchanged copy of an older shipped manifest is said as information (the built-in
+    /// one is used), not warned about as an older copy that replaces it.
+    #[test]
+    fn an_unchanged_shipped_copy_is_information_not_a_warning() {
+        let dir = tmp("passed-over-manifests");
+        std::fs::write(
+            dir.join("wrongstack.toml"),
+            include_str!("manifests/fixtures/wrongstack-v0.2.0.toml"),
+        )
+        .unwrap();
+        let checks = manifests(&dir, &none_home(), &Default::default(), &[], None);
+        assert!(find(&checks, "manifest-older").is_empty(), "{checks:?}");
+        let said = find(&checks, "manifest-passed-over");
+        assert_eq!(said.len(), 1, "{checks:?}");
+        assert_eq!(said[0].detail, "wrongstack");
+        assert_eq!(said[0].status, Status::Ok);
+        assert!(said[0]
+            .args
+            .iter()
+            .any(|(k, v)| *k == "file" && v == "wrongstack.toml"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -125,6 +125,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session
   is listed, and its load is WrongStack's to answer.
 
+- **The window does not name a changed older agent description in a machine's manifests folder** (t-15503 B). An unchanged shipped
+  copy is passed over by itself; a changed one older than the built-in kind is named only by `agora update`, `agora doctor` and the
+  node's log, with `agora manifests set-aside KIND`. Showing it in the window needs a schema step: a node-to-hub list of such files (kind,
+  file name, its version, the built-in one) and a signed window-to-node command that sets one aside, refused unless it is still older.
+
 - **Decide how to explain a refused replacement on a volume with fixed permissions** (t-13631).
   Before enabling `files.write`, decide what the window should say if a volume reports every file as
   writable by everyone and cannot store the narrower mode required by T53. The writer refuses the

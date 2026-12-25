@@ -279,6 +279,73 @@ pub struct Loaded {
     pub source: Source,
 }
 
+/// t-15503: every agent manifest a release of Agora shipped, `<sha256> <kind> <first tag> <file>` per line (`manifests/released.txt`, made
+/// by `scripts/released-manifests.sh` from the release tags). Compiled in, so reading it needs no git.
+pub const RELEASED: &str = include_str!("../../../manifests/released.txt");
+
+/// t-15503: whether `text`, a folder file of `kind`, is a byte-for-byte copy (carriage returns removed: it may come from a Windows
+/// checkout) of a manifest of that kind a release shipped ([`RELEASED`]). One changed byte, a comment included, and it is the person's.
+pub fn released_copy(kind: &str, text: &str) -> bool {
+    let plain: Vec<u8> = text.bytes().filter(|b| *b != b'\r').collect();
+    let hash: String = ring::digest::digest(&ring::digest::SHA256, &plain)
+        .as_ref()
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    RELEASED.lines().any(|l| {
+        let mut words = l.split(' ');
+        words.next() == Some(hash.as_str()) && words.next() == Some(kind)
+    })
+}
+
+/// Whether manifest version `a` is older than `b`: both are dotted numbers (`2026.11.13.1`), compared part by part. Anything else is
+/// not compared (not older).
+pub fn version_older(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|p| p.parse().ok()).collect() };
+    match (parts(a), parts(b)) {
+        (Some(a), Some(b)) => a < b,
+        _ => false,
+    }
+}
+
+/// t-15503: a folder file that is an unchanged copy of a manifest we shipped ([`released_copy`]), of a built-in kind, older than that
+/// built-in one, does not replace it: changing over to a new version needs nothing from the person. The file is left where it is.
+/// A file the person changed, or one from a newer release than this program (after a downgrade), still replaces the built-in kind.
+fn passed_over_copy(m: &Manifest, text: &str, built_in: Option<&Loaded>) -> bool {
+    built_in.is_some_and(|b| {
+        matches!(b.source, Source::BuiltIn | Source::Update)
+            && version_older(&m.version, &b.manifest.version)
+            && released_copy(&m.kind, text)
+    })
+}
+
+/// t-15503: the folder files [`load`] passed over as unchanged copies of an older shipped manifest, as `(kind, file)`: the node says so
+/// once at start and doctor as information. Reads the folder again (only its `.toml` files).
+pub fn passed_over(dir: &Path) -> Vec<(String, PathBuf)> {
+    let built: BTreeMap<String, Loaded> = load_from(REGISTRY, BUILT_IN, Path::new(""), None)
+        .0
+        .into_iter()
+        .map(|l| (l.manifest.kind.clone(), l))
+        .collect();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(&p).ok()?;
+            let m = Manifest::parse(&text).ok()?;
+            passed_over_copy(&m, &text, built.get(&m.kind)).then_some((m.kind, p))
+        })
+        .collect()
+}
+
 /// The registry kinds, then the built-in kinds (the shipped files and `shell`), then the folder's, each later one replacing an earlier
 /// one of the same kind: one entry per kind, sorted by kind. A registry kind whose registry id is the name of a hand-made kind is left
 /// out too. The second value lists each folder file (or, never in a tested build, a built-in one) that could not be read or parsed,
@@ -438,9 +505,14 @@ fn load_from(
         for p in paths {
             match std::fs::read_to_string(&p)
                 .map_err(|e| Problem::Read(e.to_string()))
-                .and_then(|s| Manifest::parse(&s).map_err(Problem::Manifest))
-            {
-                Ok(m) => {
+                .and_then(|s| {
+                    Manifest::parse(&s)
+                        .map(|m| (m, s))
+                        .map_err(Problem::Manifest)
+                }) {
+                // t-15503: an unchanged copy of an older shipped manifest leaves the built-in kind in place.
+                Ok((m, text)) if passed_over_copy(&m, &text, by_kind.get(&m.kind)) => {}
+                Ok((m, _)) => {
                     by_kind.insert(
                         m.kind.clone(),
                         Loaded {
@@ -989,6 +1061,88 @@ mod tests {
         let shadow_none_dir = tmp("shadow-none");
         let (loaded, _) = load(&shadow_none_dir);
         assert!(shadowing(&loaded).is_empty());
+    }
+
+    /// t-15503: the released list's form: `<sha256> <kind> <tag> <file>`, one line per distinct content, every kind a built-in one.
+    #[test]
+    fn the_released_list_is_one_hash_kind_tag_and_file_per_line() {
+        let kinds: Vec<String> = BUILT_IN
+            .iter()
+            .filter_map(|(_, t)| Manifest::parse(t).ok())
+            .map(|m| m.kind)
+            .collect();
+        let mut hashes = std::collections::BTreeSet::new();
+        for line in RELEASED.lines() {
+            let w: Vec<&str> = line.split(' ').collect();
+            assert_eq!(w.len(), 4, "{line}");
+            assert!(
+                w[0].len() == 64 && w[0].bytes().all(|b| b.is_ascii_hexdigit()),
+                "{line}"
+            );
+            assert!(kinds.iter().any(|k| k == w[1]), "{line}");
+            assert!(w[2].starts_with('v') && w[3].ends_with(".toml"), "{line}");
+            assert!(hashes.insert(w[0]), "twice: {line}");
+        }
+        assert!(hashes.len() >= 100);
+    }
+
+    /// t-15503: an unchanged copy of an older shipped manifest (WrongStack's of v0.2.0, also with Windows line ends) no longer replaces
+    /// the built-in kind, and the file stays as it is; one changed byte (a comment) and it replaces it as before; so does a copy newer
+    /// than this program (a downgrade). The node's load and the readers of [`passed_over`] (the start log, doctor) agree.
+    #[test]
+    fn an_unchanged_copy_of_an_older_shipped_manifest_leaves_the_built_in_one() {
+        // A Windows checkout may give the fixture CRLF: read it with LF, so that "crlf" below adds one CR and not a second.
+        let old = include_str!("manifests/fixtures/wrongstack-v0.2.0.toml").replace("\r\n", "\n");
+        let old = old.as_str();
+        let built = BUILT_IN
+            .iter()
+            .find_map(|(_, t)| Manifest::parse(t).ok().filter(|m| m.kind == "wrongstack"))
+            .unwrap();
+        assert!(released_copy("wrongstack", old));
+        assert!(released_copy("wrongstack", &old.replace('\n', "\r\n")));
+        assert!(
+            !released_copy("codex", old),
+            "the same bytes under another kind are not it"
+        );
+        let kind_of = |d: &Path| {
+            load(d)
+                .0
+                .into_iter()
+                .find(|l| l.manifest.kind == "wrongstack")
+                .unwrap()
+        };
+        for (name, text) in [
+            ("plain", old.to_string()),
+            ("crlf", old.replace('\n', "\r\n")),
+        ] {
+            let d = tmp(&format!("passed-{name}"));
+            std::fs::write(d.join("wrongstack.toml"), &text).unwrap();
+            let l = kind_of(&d);
+            assert_eq!(l.source, Source::BuiltIn, "{name}");
+            assert_eq!(l.manifest, built, "{name}");
+            assert_eq!(
+                passed_over(&d),
+                vec![("wrongstack".to_string(), d.join("wrongstack.toml"))]
+            );
+            assert!(shadowing(&load(&d).0).is_empty());
+            assert_eq!(
+                std::fs::read_to_string(d.join("wrongstack.toml")).unwrap(),
+                text,
+                "never touched"
+            );
+        }
+        // One changed byte: the person's file, which replaces the built-in kind as before.
+        let d = tmp("passed-edited");
+        std::fs::write(d.join("wrongstack.toml"), format!("{old}# mine\n")).unwrap();
+        assert!(matches!(kind_of(&d).source, Source::Folder(_)));
+        assert!(passed_over(&d).is_empty());
+        // From a release newer than this program: not in its list, so it still replaces the built-in kind.
+        let d = tmp("passed-newer");
+        let newer = old.replace("version = \"2026.11.09.1\"", "version = \"2099.1.1.1\"");
+        assert_ne!(newer, old);
+        std::fs::write(d.join("wrongstack.toml"), &newer).unwrap();
+        assert!(matches!(kind_of(&d).source, Source::Folder(_)));
+        assert!(passed_over(&d).is_empty());
     }
 
     #[test]

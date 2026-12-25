@@ -131,6 +131,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Connects, disconnects, forgets or posts a project GitHub action through this machine's running Agora (see `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
+- `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Lists this machine's own agent descriptions that are older than the ones built into Agora, or puts one aside under a new name so the built-in one is used.
 - `agora manual [TOPIC] [--json]` — Prints a manual topic or its list without changing the running Agora.
 
 To check release files in a local folder, use `agora update --check`. Supply `--release-url` with the folder's

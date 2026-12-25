@@ -133,6 +133,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Bu makinenin çalışan Agora'sı üzerinden projenin GitHub bağlantısını kurar, keser, unutur veya proje işlemi gönderir (ayrıntı: `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Bu makinede eklenti oluşturur, denetler veya paketler; çalışan Agora'ya bağlanmaz (ayrıntı: `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Bu makinenin kurulumunu ve bağlantılarını denetler; çalışan Agora'yı değiştirmez.
+- `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Bu makinedeki, Agora'ya yerleşik olanlardan eski ajan tanımlarını listeler ya da birini yeni bir adla kenara koyar; böylece yerleşik olan kullanılır.
 - `agora manual [TOPIC] [--json]` — Bir kılavuz konusunu veya konu listesini yazdırır; çalışan Agora'yı değiştirmez.
 
 Yerel sürüm dosyalarını denetlerken `agora update --check` komutuna `--release-url` ile klasörün `file://` adresini,

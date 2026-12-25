@@ -20,4 +20,8 @@ a signed registry, not compiled into the binary.
 
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
+- 2026-12-25 (t-15503, the maintainer's rule that changing over to a new version needs nothing from the person, decided openly by the
+  leader): a file in the node's manifests folder replaces the built-in kind of its name (docs/specs/agent-manifest.md), except an
+  unchanged copy of a manifest a release shipped that is older than the built-in one, which is passed over and left in place. A changed
+  file still wins.
 - "Not compiled into the binary" is true of third-party adapters only: the shipped manifests and the ACP registry kinds are compiled in (`crates/agora-node/src/manifests.rs`, `BUILT_IN`), and the signed registry (ADR-0044) adds kinds to them.

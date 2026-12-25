@@ -102,6 +102,7 @@ cli-usage =
       `agora node …` is the earlier name of `agora wing …`; both always work.
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]
+      agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]
       agora manual [TOPIC] [--json]
 cli-node-listening = The local service is running. Control socket: { $socket }
 cli-node-link-custom-data = The local service reads the connection settings for your Agora from { $dir }.
@@ -535,7 +536,8 @@ doctor-registry-denied = { $detail ->
         [one] 1 agent from the public agent list is
        *[other] { $detail } agents from the public agent list are
     } switched off on this machine by the policy line `agents.registry.deny`.
-doctor-manifest-older = The manifests folder holds an older description of { $detail } (version { $from }; this program has { $shipped } built in) and it replaces the built-in one, so agents of this kind may not resume after a restart. Remove the file { $file } from the manifests folder: the shipped descriptions are built in.
+doctor-manifest-older = The manifests folder holds an older description of { $detail } (version { $from }; this program has { $shipped } built in) and it replaces the built-in one, so agents of this kind may not resume after a restart. If you did not change it on purpose, run `agora manifests set-aside { $detail }`: it renames { $file } and the built-in one is used.
+doctor-manifest-passed-over = The manifests folder holds { $file }, an unchanged copy of an older built-in description of { $detail }; the newer built-in one is used. The file is left where it is.
 doctor-holder-refused = This machine's agent keeper (process { $pid }) uses link version { $version }, which this Agora no longer accepts, so Agora does not use it. It and { $detail ->
     [one] the 1 agent it keeps
    *[other] the { $detail } agents it keeps
@@ -1243,6 +1245,12 @@ cli-update-root-step-restart = Then restart the local service: `{ $command }`
 cli-update-root-step-done = The copy the local service runs is already this version. Restart the local service to use it: `{ $command }`
 cli-update-desktop-app = The Agora app on this machine ({ $app }) updates separately. If it is older than { $version }, install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
 cli-update-desktop-app-older = The Agora app on this machine ({ $app }) is { $have } and updates separately. Install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
+cli-update-manifest-older = The manifests folder holds { $file }, a changed older description of { $kind } (version { $from }; the new program has { $shipped } built in), and it still replaces the built-in one. If you did not change it on purpose, run `agora manifests set-aside { $kind }`.
+cli-manifests-older = { $file } replaces the built-in { $kind } with an older description (version { $from }; this program has { $shipped }). `agora manifests set-aside { $kind }` renames it so the built-in one is used.
+cli-manifests-older-none = No file in the manifests folder replaces a built-in agent description with an older one.
+cli-manifests-set-aside = { $file } is now { $aside } and no longer read; the built-in description of { $kind } ({ $shipped }) is used. Nothing was deleted: rename it back to use it again.
+cli-manifests-set-aside-none = The manifests folder has no older description of { $kind } that replaces the built-in one, so nothing was renamed.
+cli-manifests-set-aside-failed = { $file } could not be renamed ({ $reason }); nothing was changed.
 cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the local service to use the new version (agora down, then agora; or restart its login service).
 cli-update-second-name-made = { $file } was made: `wing` is a second name of this program, so `wing run` is `agora wing run`.
 cli-update-second-name-not-made = The second name `wing` could not be made beside agora; agora works the same.

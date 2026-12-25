@@ -34,7 +34,9 @@ Work in `../agora-worktrees/<task-slug>`: `git worktree add ../agora-worktrees/<
 Cross-review of the other machines' pull requests, schema and ADR drafting (the maintainer accepts ADRs), release preparation
 (the maintainer authorized the merger to push the tag, `git tag vX.Y.Z && git push origin vX.Y.Z`, once main `ci` and `bench` are
 green on the release commit; see `CHANGELOG.md`). Before the release commit, `scripts/update-prices.sh` refreshes the bundled model price snapshot
-and `scripts/local-ci.sh` (which runs `scripts/check-prices-catalog.sh`) is green. Before the tag is pushed, [the update is
+and `scripts/local-ci.sh` (which runs `scripts/check-prices-catalog.sh`) is green; the release commit also runs
+`scripts/released-manifests.sh --add vX.Y.Z`, so the list of released agent manifests (`manifests/released.txt`, t-15503) holds this
+release's own (the release workflow's `released-manifests.sh --check` fails the tag otherwise). Before the tag is pushed, [the update is
 rehearsed](update-rehearsal.md) from the last two published versions to the candidate, and `scripts/check-release-install.sh` (Linux and
 macOS) and `scripts/check-release-install.ps1` (Windows) are green against the release that is out, without their desktop option on a
 person's machine. Run them again once the new release is published: only then do they check the new files, and the second name `wing`,

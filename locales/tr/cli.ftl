@@ -102,6 +102,7 @@ cli-usage =
       `agora node …`, `agora wing …` komutunun önceki adıdır; ikisi de her zaman çalışır.
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL] [--hub-dir DİZİN] [--release-url URL]
+      agora manifests older [--json] [--manifests DİZİN] | set-aside TÜR [--manifests DİZİN]
       agora manual [KONU] [--json]
 cli-node-listening = Yerel hizmet çalışıyor. Denetim soketi: { $socket }
 cli-node-link-custom-data = Yerel hizmet Agora'nızın bağlantı ayarlarını { $dir } konumundan okuyor.
@@ -507,7 +508,8 @@ doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
        *[other] { $detail } ajan
     } bu makinede `agents.registry.deny` politika satırıyla kapalı.
-doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. { $file } dosyasını manifestler klasöründen kaldırın: gönderilen tanımlar zaten yerleşik.
+doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. Bilerek değiştirmediyseniz `agora manifests set-aside { $detail }` çalıştırın: { $file } dosyasının adı değişir ve yerleşik tanım kullanılır.
+doctor-manifest-passed-over = Manifestler klasöründe { $file } var: { $detail } için daha eski bir yerleşik tanımın değiştirilmemiş kopyası; daha yeni yerleşik tanım kullanılıyor. Dosya olduğu yerde bırakıldı.
 doctor-manifest-invalid = { $detail } ajan tanımı okunamadı.
 doctor-node-project-missing = Bu makinenin { $detail } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya bu makinenin machine.toml dosyasındaki `node_projects` listesinden çıkarın.
 doctor-worktrees-open = Bu bilgisayarda oturum açan başka kişiler, ajanların projelerinizin kopyalarını tuttuğu { $detail } klasörünü açabiliyor. Agora orada bir sonraki ajanı başlattığında klasörü kapatır. Bu not kalırsa { $os ->
@@ -1160,6 +1162,12 @@ cli-update-root-step-restart = Sonra yerel hizmeti yeniden başlatın: `{ $comma
 cli-update-root-step-done = Yerel hizmetin çalıştırdığı kopya zaten bu sürümde. Kullanmak için yerel hizmeti yeniden başlatın: `{ $command }`
 cli-update-desktop-app = Bu makinedeki Agora uygulaması ({ $app }) ayrı güncellenir. { $version } sürümünden eskiyse { $version } kurulum dosyasını kurun: { $url } (.sha256 ve .sig dosyaları yanında). `agora update` orada kendisi bir şey kurmaz.
 cli-update-desktop-app-older = Bu makinedeki Agora uygulaması ({ $app }) { $have } sürümünde ve ayrı güncellenir. { $version } kurulum dosyasını kurun: { $url } (.sha256 ve .sig dosyaları yanında). `agora update` orada kendisi bir şey kurmaz.
+cli-update-manifest-older = Manifestler klasöründe { $file } var: { $kind } için değiştirilmiş daha eski bir tanım (sürüm { $from }; yeni programda { $shipped } yerleşik) ve hâlâ yerleşik olanın yerine geçiyor. Bilerek değiştirmediyseniz `agora manifests set-aside { $kind }` çalıştırın.
+cli-manifests-older = { $file }, yerleşik { $kind } tanımının yerine daha eski bir tanım koyuyor (sürüm { $from }; bu programda { $shipped }). `agora manifests set-aside { $kind }` dosyanın adını değiştirir ve yerleşik tanım kullanılır.
+cli-manifests-older-none = Manifestler klasöründe hiçbir dosya yerleşik bir ajan tanımının yerine daha eski bir tanım koymuyor.
+cli-manifests-set-aside = { $file } artık { $aside } adını taşıyor ve okunmuyor; { $kind } için yerleşik tanım ({ $shipped }) kullanılıyor. Hiçbir şey silinmedi: yeniden kullanmak için eski adını geri verin.
+cli-manifests-set-aside-none = Manifestler klasöründe { $kind } için yerleşik olanın yerine geçen daha eski bir tanım yok; hiçbir dosyanın adı değişmedi.
+cli-manifests-set-aside-failed = { $file } yeniden adlandırılamadı ({ $reason }); hiçbir şey değişmedi.
 cli-update-done = Agora { $version } sürümüne güncellendi. Çalışan ajanlar çalışmaya devam eder; yeni sürümü kullanmak için yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın).
 cli-update-second-name-made = { $file } oluşturuldu: `wing` bu programın ikinci adıdır, yani `wing run` ile `agora wing run` aynıdır.
 cli-update-second-name-not-made = İkinci ad `wing`, agora'nın yanında oluşturulamadı; agora aynı şekilde çalışır.

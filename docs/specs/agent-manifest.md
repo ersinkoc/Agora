@@ -13,7 +13,14 @@ offers every shipped agent with nothing copied. It also has a built-in `shell` k
 file: the user's shell (`$SHELL` when it names a file, else `sh`; on Windows `%ComSpec%`, else `cmd.exe`), so a fresh node can
 always open a terminal. The node then reads its manifests folder (`<AGORA_HOME>/manifests`, or
 `agora node run --manifests DIR`; `agora adapter install` writes there too): a file whose `kind` matches a built-in one replaces
-it, a file with a new `kind` adds one. A built-in kind cannot be removed, only replaced. A file that does not parse is skipped
+it, a file with a new `kind` adds one. A built-in kind cannot be removed, only replaced. The one exception (t-15503): a file that is an
+unchanged copy of a manifest an earlier release shipped (byte for byte, carriage returns removed, listed in `manifests/released.txt`,
+made by `scripts/released-manifests.sh` from the release tags) and older than the built-in manifest of its kind does not replace it: the
+built-in one is used, the file is left where it is, the node says so once in its log and `agora doctor` as information. Changing over to
+a new version so needs nothing from the person. To pin an older manifest on purpose, change one byte of the copy (a comment will do): a
+changed file replaces the built-in kind as before, and `agora update`, `agora doctor` and the node's log name it when it is older, with
+`agora manifests set-aside KIND`, which renames it to `<file>.older-<version>` (never deleted, never over another file) so the built-in
+one is used. A copy from a release newer than the program (after a downgrade) is not in its list and still replaces the built-in kind. A file that does not parse is skipped
 and named by `agora doctor`, and the built-in kind it meant to replace stays. The folder is read again before agents are listed
 or started, so a new or changed file needs no restart. `agora doctor` lists each kind with where it came from (built in, or the
 folder) and the program it looks for. A kind is "installed" when that program (the L3 adapter command, else the ACP `argv[0]`,

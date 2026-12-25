@@ -42,6 +42,10 @@ jobs:
           base=$(git tag --list 'v*' --sort=-v:refname --no-contains HEAD | sed -n 1p)
           echo "comparing with $base"
           scripts/check-schema.sh "$base"
+      - name: The released agent manifests list holds this release's
+        # t-15503: a node passes over an unchanged copy of an older shipped manifest only when the list names it; the release commit adds
+        # its own (`scripts/released-manifests.sh --add vX.Y.Z`, docs/fordevs/for_linux_dev.md).
+        run: bash scripts/released-manifests.sh --check
 
   prices:
     # ADR-0021: the live models.dev catalog still parses the way the hub's price table reads it (scripts/check-prices-catalog.sh).

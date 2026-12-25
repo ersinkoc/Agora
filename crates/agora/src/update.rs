@@ -823,6 +823,56 @@ fn output_of(mut cmd: Command, wait: std::time::Duration) -> std::io::Result<Opt
     Ok(None)
 }
 
+/// t-15503: what the program at `file` (just installed) says of the manifests folder: each own file older than its built-in kind,
+/// `(kind, file name, version, built-in version)`. Asked of the new program, not this one (only it knows its built-in versions), with
+/// the same time limit as `--version` and no shell. Nothing when it does not start, runs too long or answers something else.
+fn older_manifests(file: &Path, o: &Opts) -> Vec<(String, String, String, String)> {
+    let mut cmd = Command::new(file);
+    cmd.args(["manifests", "older", "--json"]);
+    if let Some(dir) = &o.manifests {
+        cmd.arg("--manifests").arg(dir);
+    }
+    cmd.env("AGORA_LANG", "en")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return Vec::new();
+    };
+    let end = std::time::Instant::now() + VERSION_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+    }
+    let text = |v: &serde_json::Value, k: &str| v.get(k)?.as_str().map(str::to_string);
+    serde_json::from_str::<Vec<serde_json::Value>>(out.trim())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| {
+            Some((
+                text(v, "kind")?,
+                text(v, "file")?,
+                text(v, "from")?,
+                text(v, "shipped")?,
+            ))
+        })
+        .take(32)
+        .collect()
+}
+
 /// The version in a `--version` line: the word after [`agora_core::brand::VERSION_WORD`], on the first line.
 fn version_in(output: &str) -> Option<String> {
     let mut words = output.lines().next()?.split_whitespace();
@@ -1266,6 +1316,18 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                 // A machine that is updated is an installed one: it gets the second name too, where that hides nothing of the person's.
                 SecondName::Absent => give_second_name(say, &exe),
                 SecondName::Other(_) => {}
+            }
+            // t-15503: the new program knows its own built-in manifests; an older own copy in the folder is named, with its step.
+            for (kind, file, from, shipped) in older_manifests(&exe, o) {
+                say.out(
+                    key!("cli-update-manifest-older"),
+                    &[
+                        ("kind", kind.into()),
+                        ("file", file.into()),
+                        ("from", from.into()),
+                        ("shipped", shipped.into()),
+                    ],
+                );
             }
             keep_release_agent_list(say, o, &base, &wanted, false);
             keep_release_rules_list(say, o, &base, &wanted, false);

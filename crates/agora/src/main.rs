@@ -185,6 +185,7 @@ mod hub_token_list;
 mod hubcli;
 mod hubrestart;
 mod joincmd;
+mod manifestscmd;
 mod manualcmd;
 mod mcpbridge;
 mod mcplaunch;
@@ -1272,6 +1273,9 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["plugin", op @ ("new" | "check" | "pack")] => {
             Box::new(move |say, o| pluginkit::plugin(say, op, o))
         }
+        // t-15503: an older own copy of a built-in agent description, named and set aside.
+        ["manifests", "older"] => Box::new(manifestscmd::older),
+        ["manifests", "set-aside"] => Box::new(manifestscmd::set_aside),
         ["adapter", "install"] => Box::new(adaptercmd::install),
         ["adapter", "list"] => Box::new(adaptercmd::list),
         ["adapter", "remove"] => Box::new(adaptercmd::remove),
@@ -1560,6 +1564,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("board-team-aside-unreadable", _) => key!("doctor-board-team-aside-unreadable"),
         ("board-project-former-id", _) => key!("doctor-board-project-former-id"),
         ("manifest-older", _) => key!("doctor-manifest-older"),
+        ("manifest-passed-over", _) => key!("doctor-manifest-passed-over"),
         ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
         ("policy-path-missing", _) => key!("doctor-policy-path-missing"),
         ("policy-write-terminals", _) => key!("doctor-policy-write-terminals"),

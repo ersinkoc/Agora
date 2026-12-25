@@ -2120,11 +2120,35 @@ pub fn load_manifests(
         .into_iter()
         .map(|(p, why)| (p, why.to_string()))
         .collect();
-    for (kind, file) in crate::manifests::shadowing(&loaded) {
+    for (kind, file) in crate::manifests::passed_over(dir) {
         crate::log_line!(
-            "manifests: {} replaces the built-in kind {kind}; newer built-in features of it (such as plan limits) are not used",
+            "manifests: {} is an unchanged copy of an older built-in {kind}; the newer built-in one is used and the file is left as it is",
             file.display()
         );
+    }
+    for (kind, file) in crate::manifests::shadowing(&loaded) {
+        // t-15503: an older one is said so, with the step that sets it aside.
+        let older = loaded
+            .iter()
+            .find(|l| l.manifest.kind == kind)
+            .zip(
+                crate::manifests::BUILT_IN
+                    .iter()
+                    .filter_map(|(_, t)| agora_adapters::manifest::Manifest::parse(t).ok())
+                    .find(|m| m.kind == kind),
+            )
+            .is_some_and(|(l, b)| crate::manifests::version_older(&l.manifest.version, &b.version));
+        if older {
+            crate::log_line!(
+                "manifests: {} replaces the built-in kind {kind} with an OLDER description; `agora manifests set-aside {kind}` renames it",
+                file.display()
+            );
+        } else {
+            crate::log_line!(
+                "manifests: {} replaces the built-in kind {kind}; newer built-in features of it (such as plan limits) are not used",
+                file.display()
+            );
+        }
     }
     (loaded, problems)
 }
