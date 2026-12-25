@@ -529,7 +529,8 @@ on the file object itself, which both names share.
 
 A selected Claude Code system prompt, including an edit for one agent, travels in the
 `--append-system-prompt` argument. Processes able to inspect that account's command lines
-can read the text. Do not put credentials in prompts. A private edit is excluded from
+can read the text. On Linux that is every user of the machine, unless `/proc` is mounted with
+`hidepid`. Do not put credentials in prompts. A private edit is excluded from
 library publication and still has the same local process visibility as a published prompt.
 
 ## Discovering the desktop hub certificate (ADR-0187)

@@ -17,5 +17,6 @@ A manifest declares append support and the verified behavior on resume. Hide uns
 Requires new negotiated messages and the continuity decision. Test untrusted authors, missing revisions, scope changes, long prompts and restarts. Prompt text never grants a capability or changes node policy.
 
 Claude Code receives the text in the process arguments through `--append-system-prompt`.
-Other processes running as the same user may read it. Keep secrets out of instructions.
+Other processes running as the same user may read it, and on Linux every user of the machine, unless `/proc` is mounted with
+`hidepid`. Keep secrets out of instructions.
 A private revision limits sharing through the library. It does not hide the text from the local account.
