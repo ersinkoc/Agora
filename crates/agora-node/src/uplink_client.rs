@@ -1989,6 +1989,8 @@ where
     let jobs_enabled = mesh.as_ref().is_some_and(|m| m.jobs_enabled());
     if jobs_enabled {
         capabilities.push(agora_protocol::handshake::JOB_V1);
+        // t-12005: and says what a running one uses.
+        capabilities.push(agora_protocol::handshake::JOB_RESOURCES_V1);
     }
     let has_handoffs = mesh.as_ref().is_some_and(|mesh| mesh.has_handoffs());
     if has_handoffs {

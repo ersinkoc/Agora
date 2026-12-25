@@ -100,6 +100,24 @@ pub enum Ended {
     Refused(&'static str),
 }
 
+impl Ended {
+    /// The word for an end that is not the job's own (`job_status`, `JobChanged.reason`). Nothing of a job that was `not_started_*` ran,
+    /// nor of a confined one that was `memory_cap_not_set`.
+    pub fn reason(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Exit(_) | Self::Cancelled => return None,
+            Self::Timeout { .. } => "time_limit",
+            Self::MemoryCap => "memory_cap",
+            Self::NodeRestart => "node_restart",
+            Self::AgentGone => "agent_gone",
+            Self::Refused("memory_cap") => "memory_cap_not_set",
+            Self::Refused("checkout") => "not_started_checkout",
+            Self::Refused("confinement") => "not_started_confinement",
+            Self::Refused(_) => "not_started_start",
+        })
+    }
+}
+
 /// Who cancels a job: its own agent, or the owner (`JobCancel`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum By {
@@ -195,9 +213,15 @@ impl From<&JobView> for v1::JobChanged {
             memory_peak_bytes: j.memory_peak_bytes.unwrap_or(0),
             cpu_ms: j.cpu_ms.unwrap_or(0),
             note: j.note.clone(),
-            // The schema step of 2026-12-25: not said before its own build step.
-            reason: String::new(),
-            memory_cap_bytes: None,
+            // t-13310: as `job_status` tells the agent. A job that never started has no cap to tell.
+            reason: j
+                .ended
+                .as_ref()
+                .and_then(Ended::reason)
+                .unwrap_or_default()
+                .to_owned(),
+            memory_cap_bytes: j.memory_cap_bytes.filter(|_| j.started_ms.is_some()),
+            // The hub's to fill, in a snapshot.
             resources: None,
         }
     }
@@ -263,6 +287,11 @@ impl Runner {
     /// Whether this node runs jobs (and so offers `job.v1`).
     pub fn enabled(&self) -> bool {
         self.inner.get().is_some()
+    }
+
+    /// What each running job uses, of those that could be read (t-12005): [`run::Used`], from the job's own thread, read nowhere else.
+    pub fn used(&self) -> Vec<(JobId, AgentId, run::Used)> {
+        self.inner.get().map(|r| r.used()).unwrap_or_default()
     }
 
     /// Says this runner stays off (the policy says so, or the machine cannot cap a job): waiting for its decision ends.
@@ -440,15 +469,25 @@ mod tests {
         let e = v1::JobChanged::from(&j);
         assert_eq!(e.state, v1::JobState::Running as i32);
         assert_eq!((e.position, e.waits_for, e.started_ms), (0, 0, 20));
-        for (ended, state, exit) in [
-            (Ended::Exit(3), v1::JobState::Done, 3),
-            (Ended::Exit(-9), v1::JobState::Done, -9),
-            (Ended::Cancelled, v1::JobState::Cancelled, 0),
-            (Ended::Timeout { limit_s: 60 }, v1::JobState::Ended, 0),
-            (Ended::MemoryCap, v1::JobState::Ended, 0),
-            (Ended::NodeRestart, v1::JobState::Ended, 0),
-            (Ended::AgentGone, v1::JobState::Ended, 0),
-            (Ended::Refused("checkout"), v1::JobState::Ended, 0),
+        assert_eq!((e.reason.as_str(), e.memory_cap_bytes), ("", Some(6 << 30)));
+        let over = v1::JobState::Ended;
+        for (ended, state, exit, reason) in [
+            (Ended::Exit(3), v1::JobState::Done, 3, ""),
+            (Ended::Exit(-9), v1::JobState::Done, -9, ""),
+            (Ended::Cancelled, v1::JobState::Cancelled, 0, ""),
+            (Ended::Timeout { limit_s: 60 }, over, 0, "time_limit"),
+            (Ended::MemoryCap, over, 0, "memory_cap"),
+            (Ended::NodeRestart, over, 0, "node_restart"),
+            (Ended::AgentGone, over, 0, "agent_gone"),
+            (Ended::Refused("checkout"), over, 0, "not_started_checkout"),
+            (
+                Ended::Refused("confinement"),
+                over,
+                0,
+                "not_started_confinement",
+            ),
+            (Ended::Refused("start"), over, 0, "not_started_start"),
+            (Ended::Refused("memory_cap"), over, 0, "memory_cap_not_set"),
         ] {
             j.ended = Some(ended.clone());
             j.ended_ms = Some(30);
@@ -456,12 +495,19 @@ mod tests {
             j.cpu_ms = Some(6);
             let e = v1::JobChanged::from(&j);
             assert_eq!((e.state, e.exit), (state as i32, exit), "{ended:?}");
+            assert_eq!(e.reason, reason);
+            assert!(reason.is_empty() || agora_protocol::JOB_REASONS.contains(&reason));
             assert_eq!((e.ended_ms, e.memory_peak_bytes, e.cpu_ms), (30, 5, 6));
         }
         // A job refused before it started is ended, never waiting.
         j.started_ms = None;
         j.ended = Some(Ended::Refused("start"));
         assert_eq!(j.state(), v1::JobState::Ended);
+        // Nothing of it ran, so it had no cap; nor does one that runs without any say one.
+        assert_eq!(v1::JobChanged::from(&j).memory_cap_bytes, None);
+        (j.started_ms, j.memory_cap_bytes) = (Some(20), None);
+        let e = v1::JobChanged::from(&j);
+        assert_eq!((e.memory_cap_bytes, e.resources), (None, None));
     }
 
     /// The runner is off until it can run jobs: no `job.v1`, every submit refused as off, no jobs anywhere.

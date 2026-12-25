@@ -520,6 +520,7 @@ fn the_runner_enforces_the_cap_on_the_whole_tree() {
                 scope_name: "windows-job-test".into(),
                 on_first: None,
                 on_alive: None,
+                on_used: None,
             };
             run(&job, &place, log, &str::to_owned, &AtomicBool::new(false))
         });

@@ -499,12 +499,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and worktree); `clear` needs a new proof or a node-chosen id.
 - **After a killed node, one kind of a job's leftovers runs on** (t-12903, ADR-0197). The next node ends the job's session, not a child that
   made a session of its own and whose parent is gone (macOS, and on Linux a job with no scope). It needs the member kept while the job runs.
-- **A running job's figures and the jobs' share of a machine** (ADR-0197 §3, t-12005). The window's Jobs say how long a running job has
-  run, but not its CPU and memory: `JobChanged` is sent only when a job's state changes, and the node fills `memory_peak_bytes` and `cpu_ms`
-  from the outcome alone (`jobs/runner.rs`), though it reads a running job's scope (`jobs/run.rs`). Nor is the jobs' share of the machine's
-  load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
-  of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
-  figures' pace), so the maintainer's OK.
+- **A running job's figures are not shown yet, and three gaps stay** (ADR-0197 §3, t-12005). The node says them (`JobResources`) and the hub
+  puts the last ones into `JobChanged.resources`; the window's Jobs do not read them. Also: a job on macOS says its memory and no CPU (the
+  runner reads only its tree's memory); a job on Linux with neither a scope nor a cap says nothing; and the jobs' share of the machine's
+  load is not shown, so "the rest of the machine" still counts them (the breakdown's jobs line says so).
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
   `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,
@@ -684,8 +682,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   clock is set back), so everyone signs in again after such a moment. Proposal (agent-305): the sweep of all ended sessions at a sign-in
   waits for a trusted clock and until then only refuses them; the one session that is used and has ended is still deleted. The node's webhook receipts also read one clock, but only one slot is reused, and only when all are full.
 - **Show why a job did not finish and whether it has a memory cap** (t-13310). The submitting agent can check
-  [`job_status`](../manual/mesh.md). The window shows **Did not finish** under **Ended**. Adding the reason and
-  cap to `JobChanged` needs the maintainer's approval.
+  [`job_status`](../manual/mesh.md). The window shows **Did not finish** under **Ended**. The node
+  says both in `JobChanged` (`reason`, `memory_cap_bytes`) and the hub keeps them; the window's part is left.
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
 - **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.

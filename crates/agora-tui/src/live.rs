@@ -31,6 +31,7 @@ fn shows_nothing(body: &Body) -> bool {
             | Body::AgentUnreadChanged(_)
             | Body::AgentResources(_)
             | Body::JobChanged(_)
+            | Body::JobResources(_)
             | Body::WorkspaceHeldChanged(_)
             // Kept by `client::Seen`, beside the snapshot.
             | Body::AgentSessionConfig(_)
@@ -300,6 +301,24 @@ mod tests {
         assert_eq!(apply(&mut s, &usage(11)), Live::Changed);
         assert_eq!(apply(&mut s, &usage(11)), Live::Same);
         assert_eq!((s.agents[0].input_tokens, s.pos), (5, 11));
+    }
+
+    /// t-12005: a running job's figures come every few seconds and no view here reads them, so they never ask for a whole snapshot.
+    #[test]
+    fn a_running_jobs_figures_ask_for_no_fresh_snapshot() {
+        let used = at(
+            11,
+            "n1",
+            Body::JobResources(JobResources {
+                job_id: vec![1; 16],
+                agent_id: "agent-1".into(),
+                cpu_permille: 250,
+                ..Default::default()
+            }),
+        );
+        let mut s = list();
+        assert_eq!(apply(&mut s, &used), Live::Same);
+        assert_eq!((s.pos, s.agents), (11, list().agents));
     }
 
     /// A kind is skipped only when it is named: one the schema adds, or one nobody thought about, asks for a fresh snapshot.

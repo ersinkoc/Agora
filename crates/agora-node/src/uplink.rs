@@ -165,6 +165,9 @@ impl Uplink {
         // t-11594: browsers are renewed only for a hub that does not keep them.
         self.sink
             .set_browsers_kept_link(both(agora_protocol::handshake::BROWSER_SEEN_KEPT_V1));
+        // t-12005: and what its running jobs use.
+        self.sink
+            .set_job_resources_link(both(agora_protocol::handshake::JOB_RESOURCES_V1));
         // ADR-0171 (t-5890 step 2b): the clones' progress lines only for a hub that agreed on clones too.
         self.sink
             .set_clone_link(both(agora_protocol::handshake::GIT_CLONE_V1));

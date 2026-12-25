@@ -3339,7 +3339,7 @@ writes and reads each part and what an older version does: [the supplement](../r
 - **Kept through a restart** (ADR-0202 part 3): `kept` is `YES`, `NO` or not known, in `AgentStarted` (44), `AgentInterrupted` (15) and
   `AgentSnapshot` (79).
 - **Jobs.** `JobChanged.reason` (15) is `job_status`'s word and `memory_cap_bytes` (16) the cap, absent when there is none or it is not known
-  (t-13310). `JobResources` (Event 151, gated by `job.resources.v1`; t-12005) says what a running job uses; the hub puts the latest into
+  (t-13310). The node says both; the hub clears a word it does not know, and figures a node put there. `JobResources` (Event 151, gated by `job.resources.v1`; t-12005) says what a running job uses; the hub puts the latest into
   `JobChanged.resources` (17), in a snapshot only.
 - **What confinement really closes on a machine.** `confinement_sockets` (`full`, `abstract_only`, `none`; ADR-0083 Amendment B) and
   `confinement_offline` (`full`, `no_ip`, `none`; t-10728) in `NodeOnline` (17, 18) and `NodeSnapshot` (37, 39). Empty is not known.

@@ -77,6 +77,17 @@ pub struct Place<'a> {
     /// Told now and then ([`super::left::SEEN_EVERY`]), on the job's own thread, a moment ([`agora_platform::process_clock`]) at which its
     /// first process had not ended.
     pub on_alive: Option<&'a dyn Fn(u64)>,
+    /// Told what the job uses each time its thread read it (its scope, its capped tree, or the tree it watches), at most every
+    /// [`FIGURES_EVERY`]; never for a job none of these holds for.
+    pub on_used: Option<&'a dyn Fn(Used)>,
+}
+
+/// What a running job uses, as its own thread last read it. Zero: not measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Used {
+    pub cpu_ms: u64,
+    pub memory_bytes: u64,
+    pub memory_peak_bytes: u64,
 }
 
 /// How a job ran.
@@ -198,6 +209,8 @@ fn drain(rx: &mpsc::Receiver<Vec<u8>>, log: &mut Log, kept: &mut Kept, max: usiz
 struct Scope {
     unit: String,
     found: Option<agora_platform::AgentScope>,
+    /// The memory in use at the last reading.
+    memory: u64,
     peak: u64,
     cpu_usec: u64,
     /// The memory controller's count of processes it ended at the cap (`memory.events` `oom_kill`), a child's included.
@@ -221,6 +234,7 @@ impl Scope {
             }
         }
         if let Some(usage) = self.found.as_ref().and_then(agora_platform::scope_usage) {
+            self.memory = usage.memory_bytes;
             self.peak = self
                 .peak
                 .max(usage.memory_peak_bytes)
@@ -246,6 +260,8 @@ impl Scope {
 
 /// A job's memory where the runner has to watch it itself ([`Place::memory_watch`]).
 struct Watched {
+    /// The last read.
+    now: Option<u64>,
     /// The most read so far.
     peak: Option<u64>,
     read_at: Option<Instant>,
@@ -260,6 +276,7 @@ impl Watched {
         }
         let now = agora_platform::tree_memory_bytes(pid).ok();
         self.read_at = Some(Instant::now());
+        self.now = now;
         self.peak = self.peak.max(now);
         now.is_some_and(|n| n > max)
     }
@@ -505,6 +522,7 @@ fn run_timed(
     let mut scope = Scope {
         unit: unit.clone().unwrap_or_default(),
         found: None,
+        memory: 0,
         peak: 0,
         cpu_usec: 0,
         oom_kills: 0,
@@ -514,7 +532,9 @@ fn run_timed(
     let mut told_alive: Option<Instant> = None;
     let mut tree_usage: Option<agora_platform::ScopeUsage> = None;
     let mut tree_read: Option<Instant> = None;
+    let mut used_told: Option<Instant> = None;
     let mut watched = Watched {
+        now: None,
         peak: None,
         read_at: None,
     };
@@ -567,6 +587,34 @@ fn run_timed(
         if place.memory_watch.is_some_and(|max| watched.over(pid, max)) {
             end_all(&mut child, &scope);
             break Ended::MemoryCap;
+        }
+        if let Some(told) = place
+            .on_used
+            .filter(|_| used_told.is_none_or(|t| t.elapsed() >= FIGURES_EVERY))
+        {
+            let used = if scope.read_at.is_some() {
+                Some(Used {
+                    cpu_ms: scope.cpu_usec / 1000,
+                    memory_bytes: scope.memory,
+                    memory_peak_bytes: scope.peak,
+                })
+            } else if let Some(u) = &tree_usage {
+                Some(Used {
+                    cpu_ms: u.cpu_usec / 1000,
+                    memory_bytes: u.memory_bytes,
+                    memory_peak_bytes: u.memory_peak_bytes,
+                })
+            } else {
+                watched.now.map(|memory_bytes| Used {
+                    memory_bytes,
+                    memory_peak_bytes: watched.peak.unwrap_or(0),
+                    ..Used::default()
+                })
+            };
+            if let Some(used) = used {
+                used_told = Some(Instant::now());
+                told(used);
+            }
         }
         // The clock before the look: what has not ended when looked at had not ended then.
         let moment = if place.on_alive.is_some()
@@ -842,6 +890,7 @@ mod tests {
             scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
             on_first: None,
             on_alive: None,
+            on_used: None,
         }
     }
 
@@ -1421,6 +1470,39 @@ mod tests {
                 out.memory_peak_bytes
             );
         }
+    }
+
+    /// t-12005: a running job's use is told while it runs, where its thread can read it: from its scope with its CPU time, or (macOS)
+    /// from the tree it watches, memory alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_jobs_use_is_told_where_it_can_be_read() {
+        let scoped = scopes_here();
+        if !scoped && !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let (_d, root) = checkout();
+        let told = std::cell::RefCell::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        let tell = |u: Used| {
+            told.borrow_mut().push(u);
+            if u.memory_bytes > 0 && (u.cpu_ms > 0 || !scoped) {
+                stop.store(true, Ordering::SeqCst);
+            }
+        };
+        let mut p = place(&root, "used");
+        if scoped {
+            p.memory_cap = Some(1 << 30);
+        } else {
+            p.memory_watch = Some(1 << 30);
+        }
+        p.on_used = Some(&tell);
+        let (_l, file) = log_in(&root);
+        // Works until its use was told; its own time limit ends the test otherwise.
+        let out = run(&job("while :; do :; done"), &p, file, &no_secrets, &stop);
+        assert_eq!(out.ended, Ended::Cancelled, "{:?}", told.borrow());
+        let last = *told.borrow().last().unwrap();
+        assert!(last.memory_peak_bytes >= last.memory_bytes, "{last:?}");
     }
 
     /// t-12690: where the system holds a job to no memory cap (macOS), one whose tree passes its limit is ended, a child that grows

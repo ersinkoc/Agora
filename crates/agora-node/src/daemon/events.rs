@@ -130,6 +130,7 @@ impl EventSink {
             resources_link: std::sync::atomic::AtomicBool::new(false),
             browsers_kept_link: std::sync::atomic::AtomicBool::new(false),
             browsers_again: std::sync::atomic::AtomicBool::new(false),
+            job_resources_link: std::sync::atomic::AtomicBool::new(false),
             started: Mutex::new(std::collections::BTreeSet::new()),
             process_run_id: Self::new_process_run_id(),
             set_aside,
@@ -535,6 +536,19 @@ impl EventSink {
     /// ADR-0197: what one running agent uses, said when it moved ([`crate::agent_resources::Sampler`]).
     pub fn agent_resources(&self, r: v1::AgentResources) {
         self.record(Body::AgentResources(r));
+    }
+
+    /// t-12005: the same three for a running job's figures, `job.resources.v1`.
+    pub fn set_job_resources_link(&self, agreed: bool) {
+        self.job_resources_link.store(agreed, Ordering::Release);
+    }
+
+    pub fn job_resources_link(&self) -> bool {
+        self.job_resources_link.load(Ordering::Acquire)
+    }
+
+    pub fn job_resources(&self, r: v1::JobResources) {
+        self.record(Body::JobResources(r));
     }
 
     /// ADR-0175 decision 6: the hub link's welcome said whether both sides agreed on `mesh.reach.v1` (see `reach_link`).

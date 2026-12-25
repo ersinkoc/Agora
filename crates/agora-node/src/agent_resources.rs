@@ -120,6 +120,44 @@ impl Sampler {
         })
     }
 
+    /// t-12005: takes what each running job uses (`used`, [`crate::jobs::Runner::used`]) and returns what to say, on the agents' own pace
+    /// and steps ([`Self::read`]). A sampler of its own, keyed by the job: one that ended is forgotten.
+    pub fn read_jobs(
+        &mut self,
+        cpus: u32,
+        used: &[(
+            crate::jobs::JobId,
+            agora_core::AgentId,
+            crate::jobs::run::Used,
+        )],
+        now_ms: u64,
+    ) -> Vec<v1::JobResources> {
+        let key =
+            |id: &crate::jobs::JobId| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let keys: Vec<String> = used.iter().map(|(id, _, _)| key(id)).collect();
+        self.keep_only(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut said = Vec::new();
+        for (key, (id, agent, u)) in keys.iter().zip(used) {
+            let reading = Reading {
+                cpu_ms: u.cpu_ms,
+                memory_bytes: u.memory_bytes,
+                memory_peak_bytes: u.memory_peak_bytes,
+                ..Reading::default()
+            };
+            if let Some(r) = self.read(key, cpus, reading, Vec::new(), now_ms) {
+                said.push(v1::JobResources {
+                    job_id: id.to_vec(),
+                    agent_id: agent.as_str().to_owned(),
+                    cpu_permille: r.cpu_permille,
+                    memory_bytes: r.memory_bytes,
+                    memory_peak_bytes: r.memory_peak_bytes,
+                    at_ms: r.at_ms,
+                });
+            }
+        }
+        said
+    }
+
     /// Forgets what was said, so the next reading of each agent is said again: when a hub link starts agreeing on the word (the figures
     /// read meanwhile went nowhere).
     pub fn unsay(&mut self) {
@@ -491,6 +529,40 @@ mod tests {
                 .cpu_permille,
             1000
         );
+    }
+
+    /// t-12005: a job's figures are said from its second reading on, when one moved or once a minute, under its own id and agent; a job
+    /// that ended is forgotten, and its next namesake starts from nothing.
+    #[test]
+    fn a_running_jobs_figures_are_said_on_the_agents_pace() {
+        use crate::jobs::run::Used;
+        let used = |cpu_ms: u64, memory_bytes: u64| {
+            let u = Used {
+                cpu_ms,
+                memory_bytes,
+                memory_peak_bytes: 0,
+            };
+            [([7; 16], agora_core::AgentId::new("agent-1"), u)]
+        };
+        let mut s = Sampler::default();
+        assert!(s.read_jobs(4, &used(1_000, GIB), 0).is_empty());
+        let said = s.read_jobs(4, &used(9_000, 2 * GIB), 10_000);
+        assert_eq!(
+            said,
+            [v1::JobResources {
+                job_id: vec![7; 16],
+                agent_id: "agent-1".into(),
+                cpu_permille: 200,
+                memory_bytes: 2 * GIB,
+                memory_peak_bytes: 2 * GIB,
+                at_ms: 10_000,
+            }]
+        );
+        // The same again is not said before a minute.
+        assert!(s.read_jobs(4, &used(17_000, 2 * GIB), 20_000).is_empty());
+        assert_eq!(s.read_jobs(4, &used(57_000, 2 * GIB), 70_000).len(), 1);
+        assert!(s.read_jobs(4, &[], 80_000).is_empty());
+        assert!(s.read_jobs(4, &used(1, GIB), 90_000).is_empty(), "anew");
     }
 
     /// After the first, figures are said only when one moved past its step, and never twice within a round.

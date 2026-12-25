@@ -3010,6 +3010,7 @@ impl View {
                 }
             }
             Body::JobChanged(j) => self.job_changed(producer,j),
+            Body::JobResources(r) => self.job_used(producer, r),
             Body::AgentsPauseChanged(p) => self.pause_changed(producer, p),
             // The schema step of 2026-12-25: nothing is kept of these until each one's hub step.
             // t-13685: the newest report of the producer's own machine; one that says nothing clears it (no standby any more).
@@ -3024,7 +3025,7 @@ impl View {
                     n.ssh_tunnel = Some(e).filter(|e| !e.reason.is_empty()).cloned();
                 }
             }
-            Body::StandbyReadyChanged(_) | Body::JobResources(_) | Body::SshTunnelChanged(_) => {}
+            Body::StandbyReadyChanged(_) | Body::SshTunnelChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),

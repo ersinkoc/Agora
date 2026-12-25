@@ -10,6 +10,7 @@ use agora_protocol::v1::event::Body;
 pub(crate) fn quiet(body: &Body) -> bool {
     match body {
         Body::AgentResources(_)
+        | Body::JobResources(_)
         | Body::AgentUsageReported(_)
         | Body::NodeResources(_)
         | Body::NodeTyping(_)
@@ -97,7 +98,6 @@ pub(crate) fn quiet(body: &Body) -> bool {
         | Body::PreviewSuggestionGone(_)
         | Body::AgentsPauseChanged(_)
         | Body::StandbyReadyChanged(_)
-        | Body::JobResources(_)
         | Body::SshTunnelChanged(_)
         | Body::TaskDispatched(_)
         | Body::AgentStartRefused(_)

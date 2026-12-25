@@ -157,6 +157,18 @@ pub fn agent_namespaces_kept(code: &str, fix: &str) -> (String, String) {
     )
 }
 
+/// t-13310: the words `JobChanged.reason` may be. A reader takes any other as none.
+pub const JOB_REASONS: [&str; 8] = [
+    "time_limit",
+    "memory_cap",
+    "node_restart",
+    "agent_gone",
+    "not_started_checkout",
+    "not_started_confinement",
+    "not_started_start",
+    "memory_cap_not_set",
+];
+
 /// ADR-0147 Amendment B: the most keys an `AgentUnreadChanged` carries (`keys`), and so the most an agent's snapshot keeps.
 pub const MAX_UNREAD_KEYS: usize = 64;
 

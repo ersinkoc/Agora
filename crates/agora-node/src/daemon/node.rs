@@ -1696,6 +1696,8 @@ impl Node {
                     let mut resources = crate::agent_resources::Sampler::default();
                     let mut machine_at_ms = 0u64;
                     let mut told = false;
+                    let mut job_resources = crate::agent_resources::Sampler::default();
+                    let mut jobs_told = false;
                     let mut resources_read: Option<Instant> = None;
                     let mut scope_memos = std::collections::HashMap::new();
                     // F519060 (t-13705): what the node before read of each running agent's usage files, so an agent taken up goes on
@@ -2627,6 +2629,17 @@ impl Node {
                             let running: Vec<&str> =
                                 roots.iter().map(|(a, _)| a.as_str()).collect();
                             resources.keep_only(&running);
+                            // t-12005: the jobs' figures on the same round, from what each job's own thread read already.
+                            let tell = ev.job_resources_link();
+                            if tell && !jobs_told {
+                                job_resources.unsay();
+                            }
+                            jobs_told = tell;
+                            for said in job_resources.read_jobs(cpus, &jobs_runner.used(), now_ms) {
+                                if tell {
+                                    ev.job_resources(said);
+                                }
+                            }
                             let m = &machine.latest;
                             *mesh
                                 .machine_load()

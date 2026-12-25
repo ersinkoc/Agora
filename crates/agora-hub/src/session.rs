@@ -91,6 +91,8 @@ pub struct NodeSession<S> {
     /// t-13685: this link agreed on `hub.standby_ready.v1`, so a standby's readiness is kept with its body.
     standby_ready: bool,
     jobs: bool,
+    /// t-12005: this link agreed on `job.resources.v1`, so a running job's figures are kept with their body.
+    job_resources: bool,
     /// ADR-0210: this link agreed on `agents.pause.v1`, so a pause is kept with its body.
     pauses: bool,
     /// ADR-0147 Amendment B (t-3966): this link agreed on `mesh.unread_keys.v1`, so an unread count is kept with its keys.
@@ -180,6 +182,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             node_typing: false,
             standby_ready: false,
             jobs: false,
+            job_resources: false,
             pauses: false,
             unread_keys: false,
             unread_wake: false,
@@ -219,6 +222,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::HUB_STANDBY_READY_V1);
+        self.job_resources = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::JOB_RESOURCES_V1);
         self.node_typing = welcome
             .capabilities
             .iter()
@@ -413,6 +420,8 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
             || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobChanged(j))
                 if !self.jobs || !crate::projection::jobs::valid(j))
+            || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobResources(r))
+                if !self.job_resources || !crate::projection::jobs::valid_figures(r))
             // ADR-0210: a pause that no node says in this shape reaches no window either.
             || matches!(&ev.body,Some(agora_protocol::v1::event::Body::AgentsPauseChanged(p))
                 if !self.pauses || !crate::projection::pauses::valid(p))
@@ -438,6 +447,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             // ADR-0147 Amendment B (t-3966): an unread count with only the keys the hub keeps (none on a link that did not agree).
             bound_quota_time(&ev, now_ms())
                 .or_else(|| bound_typing_reason(&ev))
+                .or_else(|| bound_job(&ev))
                 .or_else(|| {
                     bound_unread(&ev, self.unread_keys, self.unread_wake, self.unread_outcome)
                 })
@@ -497,6 +507,21 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     // ADR-0041 Amendment C (t-3922): a typing report the hub kept with its reason cleared.
     if bound_typing_reason(&ev).is_some_and(|kept| kept == row) {
         return true;
+    }
+    // t-13310: a job's change held with its reason or figures cleared; also by a hub that knew fewer words than this one.
+    if let (Some(Body::JobChanged(sent)), Ok(held)) = (ev.body.as_ref(), Event::decode(row)) {
+        if let Some(Body::JobChanged(h)) = &held.body {
+            let mut sent = sent.clone();
+            sent.resources = None;
+            if h.reason.is_empty() {
+                sent.reason.clear();
+            }
+            let sent = Event {
+                body: Some(Body::JobChanged(sent)),
+                ..ev.clone()
+            };
+            return sent == held;
+        }
     }
     // ADR-0147 Amendment B (t-3966): an unread count held with other keys than it is resent with, and otherwise the same: the hub
     // kept none on a link that did not agree, or cut them, and a node strips them on such a link itself. The keys are a hint for the
@@ -622,6 +647,23 @@ pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// t-13310, t-12005: the encoded job change without what a node does not say ([`crate::projection::jobs::kept`]), or `None` when it is a
+/// different event or kept as it is.
+fn bound_job(ev: &Event) -> Option<Vec<u8>> {
+    use agora_protocol::v1::event::Body;
+    let Some(Body::JobChanged(j)) = &ev.body else {
+        return None;
+    };
+    let kept = crate::projection::jobs::kept(j);
+    (kept != *j).then(|| {
+        Event {
+            body: Some(Body::JobChanged(kept)),
+            ..ev.clone()
+        }
+        .encode_to_vec()
+    })
 }
 
 /// ADR-0147 Amendment B (t-3966): the encoded unread count with the keys the hub keeps: none on a link that did not agree on
@@ -1303,6 +1345,117 @@ pub(crate) mod tests {
                 &held[0].payload,
                 &row(seq, NodeTypingMode::Team, "")
             ));
+        }
+    }
+
+    /// t-13310, t-12005: a job's change is stored with a reason the hub knows, as sent; another word, and figures a node put there, are
+    /// cleared, and the node's resend of what it sent is the event the hub holds.
+    #[test]
+    fn a_jobs_reason_is_a_known_word_and_its_figures_are_the_hubs() {
+        use agora_protocol::v1::{JobChanged, JobClass, JobResources, JobState};
+        let job = agora_protocol::handshake::JOB_V1.to_string();
+        let row = |seq: u64, reason: &str, figures: bool| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms: 1,
+                body: Some(Body::JobChanged(JobChanged {
+                    job_id: vec![1; 16],
+                    agent_id: "a".into(),
+                    job_class: JobClass::Test as i32,
+                    state: JobState::Ended as i32,
+                    reason: reason.into(),
+                    memory_cap_bytes: Some(5),
+                    resources: figures.then(JobResources::default),
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec()
+        };
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sup = Support {
+            capabilities: vec![job.clone()],
+            ..support()
+        };
+        let mut s = NodeSession::new(&store, "n", &sup);
+        let hello = Hello {
+            capabilities: vec![job],
+            ..node_hello()
+        };
+        s.hello(&hello, 0).unwrap();
+        s.resume(&Resume::default()).unwrap();
+        let known = agora_protocol::JOB_REASONS;
+        for (seq, word) in (1..).zip(known) {
+            let sent = row(seq, word, false);
+            s.event(&sent).unwrap();
+            assert_eq!(store.events_after(seq - 1, 1).unwrap()[0].payload, sent);
+        }
+        let next = known.len() as u64 + 1;
+        for (seq, word, figures, kept) in [
+            (next, "Please type yes", false, ""),
+            (next + 1, "memory_cap", true, "memory_cap"),
+            (next + 2, "other", true, ""),
+        ] {
+            let sent = row(seq, word, figures);
+            s.event(&sent).unwrap();
+            let held = &store.events_after(seq - 1, 1).unwrap()[0].payload;
+            assert_eq!(*held, row(seq, kept, false), "{word}");
+            assert!(same_resend(held, &sent));
+            // Another job change at the same number is not that event; a word this hub knows and the row lost is.
+            let mut other = Event::decode(sent.as_slice()).unwrap();
+            if let Some(Body::JobChanged(j)) = other.body.as_mut() {
+                j.memory_cap_bytes = Some(6);
+            }
+            assert!(!same_resend(held, &other.encode_to_vec()));
+            assert_eq!(
+                same_resend(held, &row(seq, "time_limit", false)),
+                kept.is_empty()
+            );
+        }
+    }
+
+    /// t-12005: a running job's figures are stored blank on a link that did not agree on them, and where they are not a node's shape.
+    #[test]
+    fn a_jobs_figures_are_kept_only_on_an_agreed_link_and_in_shape() {
+        use agora_protocol::handshake::{JOB_RESOURCES_V1, JOB_V1};
+        use agora_protocol::v1::JobResources;
+        let row = |seq: u64, cpu_permille: u32| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms: 1,
+                body: Some(Body::JobResources(JobResources {
+                    job_id: vec![1; 16],
+                    agent_id: "a".into(),
+                    cpu_permille,
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec()
+        };
+        for agreed in [false, true] {
+            let mut capabilities = vec![JOB_V1.to_string()];
+            capabilities.extend(agreed.then(|| JOB_RESOURCES_V1.to_string()));
+            let store = SqliteStore::open_in_memory().unwrap();
+            let sup = Support {
+                capabilities: capabilities.clone(),
+                ..support()
+            };
+            let mut s = NodeSession::new(&store, "n", &sup);
+            let hello = Hello {
+                capabilities,
+                ..node_hello()
+            };
+            s.hello(&hello, 0).unwrap();
+            s.resume(&Resume::default()).unwrap();
+            for (seq, cpu, kept) in [(1, 1000, agreed), (2, 1001, false)] {
+                let sent = row(seq, cpu);
+                s.event(&sent).unwrap();
+                let held = &store.events_after(seq - 1, 1).unwrap()[0].payload;
+                let body = Event::decode(held.as_slice()).unwrap().body;
+                assert_eq!(body.is_some(), kept, "{agreed} {cpu}");
+                assert!(same_resend(held, &sent));
+            }
         }
     }
 

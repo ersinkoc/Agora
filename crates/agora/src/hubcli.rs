@@ -61,7 +61,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // The schema step of 2026-12-25: each leaves this list with its own build step.
     agora_protocol::handshake::MESH_UNREAD_BOX_V1,
     agora_protocol::handshake::MESH_WAKE_TURN_V1,
-    agora_protocol::handshake::JOB_RESOURCES_V1,
     agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     agora_protocol::handshake::REMOTE_PROXY_V1,
 ];
@@ -254,6 +253,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_RESOURCES_V1,
     // ADR-0197: the hub publishes jobs only for a link whose node offers its runner.
     agora_protocol::handshake::JOB_V1,
+    // t-12005: the last `JobResources` of a running job, kept in `JobChanged.resources` (`agora_hub::projection::jobs`).
+    agora_protocol::handshake::JOB_RESOURCES_V1,
     // ADR-0199: relay chunks and prompts with images only to a node that can receive both.
     agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0199 Amendment B: a prompt of images with no words goes only to a node that takes one (a node offers it from its node step on;

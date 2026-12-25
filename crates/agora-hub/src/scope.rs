@@ -3959,6 +3959,66 @@ mod tests {
         assert!(!other.admit(&used));
     }
 
+    /// t-12005: what a running job uses reaches a window exactly where its agent does, as it is told and in the view a window starts with.
+    #[test]
+    fn a_running_jobs_use_reaches_only_a_window_that_sees_its_agent() {
+        let job = |id: u8, agent: &str| {
+            ev(
+                "n1",
+                Body::JobChanged(v1::JobChanged {
+                    job_id: vec![id; 16],
+                    agent_id: agent.into(),
+                    job_class: v1::JobClass::Test as i32,
+                    state: v1::JobState::Running as i32,
+                    ..Default::default()
+                }),
+            )
+        };
+        let used = |id: u8, agent: &str| {
+            ev(
+                "n1",
+                Body::JobResources(v1::JobResources {
+                    job_id: vec![id; 16],
+                    agent_id: agent.into(),
+                    memory_bytes: 1 << 30,
+                    ..Default::default()
+                }),
+            )
+        };
+        let mut s = scope(&["n1/mine"]);
+        let mut view = View::default();
+        for e in [
+            ev(
+                "n1",
+                Body::NodeOnline(v1::NodeOnline {
+                    node_id: "n1".into(),
+                    ..Default::default()
+                }),
+            ),
+            agent("n1", "a1", "mine"),
+            agent("n1", "a2", "theirs"),
+            job(1, "a1"),
+            job(2, "a2"),
+            used(1, "a1"),
+            used(2, "a2"),
+        ] {
+            view.apply(&e);
+            s.admit(&e);
+        }
+        for (id, agent) in [(1, "a1"), (2, "a2"), (3, "a3")] {
+            assert_eq!(s.admit(&used(id, agent)), agent == "a1", "{agent}");
+        }
+        assert_eq!(view.nodes["n1"].jobs.len(), 2);
+        assert!(view.nodes["n1"].jobs.iter().all(|j| j.resources.is_some()));
+        let cut = s.filter_view(&view);
+        let seen: Vec<&str> = cut.nodes["n1"]
+            .jobs
+            .iter()
+            .map(|j| j.agent_id.as_str())
+            .collect();
+        assert_eq!(seen, ["a1"]);
+    }
+
     #[test]
     fn a_member_sees_what_belongs_to_a_granted_project_and_nothing_of_another() {
         let mut s = scope(&["n1/mine"]);

@@ -188,20 +188,6 @@ fn queue(row: &mut Value, position: u32, waits_for: Option<WaitsFor>) {
     }
 }
 
-/// The word for an end that is not the job's own. Nothing of a job that was `not_started_*` ran, nor of a confined one that was
-/// `memory_cap_not_set`.
-fn end_reason(ended: &Ended) -> Option<String> {
-    Some(match ended {
-        Ended::Exit(_) | Ended::Cancelled => return None,
-        Ended::Timeout { .. } => "time_limit".into(),
-        Ended::MemoryCap => "memory_cap".into(),
-        Ended::NodeRestart => "node_restart".into(),
-        Ended::AgentGone => "agent_gone".into(),
-        Ended::Refused("memory_cap") => "memory_cap_not_set".into(),
-        Ended::Refused(why) => format!("not_started_{why}"),
-    })
-}
-
 struct Local {
     runner: Arc<Runner>,
     identities: Arc<IdentitiesSlot>,
@@ -228,7 +214,7 @@ impl Local {
             row["exit"] = json!(exit);
         }
         // Why it ended without an exit of its own (t-13310): `ended` alone does not tell an agent whether anything of it ran.
-        if let Some(reason) = job.ended.as_ref().and_then(end_reason) {
+        if let Some(reason) = job.ended.as_ref().and_then(Ended::reason) {
             row["reason"] = json!(reason);
         }
         // Null: the system holds it to no cap (a watched one, macOS, may still be ended over its limit).

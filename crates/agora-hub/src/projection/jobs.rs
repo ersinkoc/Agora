@@ -1,6 +1,6 @@
 //! ADR-0197. Only the producer's own jobs, keyed by their opaque id. No output is in this projection.
 use super::{plain_agent_id, qualified, View};
-use agora_protocol::v1::{JobChanged, JobClass, JobState, JobWaitsFor};
+use agora_protocol::v1::{JobChanged, JobClass, JobResources, JobState, JobWaitsFor};
 
 const FINISHED: usize = 20;
 // ADR-0197 runner limits. The node's slot policy can vary by machine.
@@ -18,6 +18,22 @@ pub(crate) fn valid(job: &JobChanged) -> bool {
         && job.note.len() <= 200
         && !job.note.chars().any(char::is_control)
         && agora_core::text::visible(&job.note) == job.note
+}
+
+/// t-13310, t-12005: a job's change as the hub keeps it: a reason that is none of [`agora_protocol::JOB_REASONS`] is cleared (it would be a
+/// node's own text in a window), and so are figures, which only the hub puts there.
+pub(crate) fn kept(job: &JobChanged) -> JobChanged {
+    let mut kept = job.clone();
+    if !agora_protocol::JOB_REASONS.contains(&job.reason.as_str()) {
+        kept.reason.clear();
+    }
+    kept.resources = None;
+    kept
+}
+
+/// t-12005: a running job's figures as a node says them: its job, its agent, and a share of the machine's CPUs.
+pub(crate) fn valid_figures(r: &JobResources) -> bool {
+    r.job_id.len() == 16 && plain_agent_id(&r.agent_id) && r.cpu_permille <= 1000
 }
 
 fn active(job: &JobChanged) -> bool {
@@ -67,6 +83,8 @@ impl View {
             return;
         };
         let jobs = &mut n.jobs;
+        // Also here: a row stored before the hub cleared them.
+        let mut change = kept(change);
         if change.state() == JobState::Waiting {
             let waiting = jobs
                 .iter()
@@ -86,12 +104,15 @@ impl View {
             {
                 return;
             }
-            jobs.remove(i);
-        } else if active(change) && jobs.iter().filter(|j| active(j)).count() >= ACTIVE {
+            // A running job said again keeps its last figures; one that ended has none.
+            let figures = jobs.remove(i).resources;
+            change.resources = figures.filter(|_| change.state() == JobState::Running);
+        } else if active(&change) && jobs.iter().filter(|j| active(j)).count() >= ACTIVE {
             return;
         }
-        jobs.push(change.clone());
-        if !active(change) && jobs.iter().filter(|j| !active(j)).count() > FINISHED {
+        let ended = !active(&change);
+        jobs.push(change);
+        if ended && jobs.iter().filter(|j| !active(j)).count() > FINISHED {
             // A reconnect may reannounce the retained jobs in a different order.
             if let Some((i, _)) = jobs
                 .iter()
@@ -101,6 +122,21 @@ impl View {
             {
                 jobs.remove(i);
             }
+        }
+    }
+
+    /// t-12005: the last figures of a running job this machine named, of the same agent; any other's go nowhere.
+    pub(super) fn job_used(&mut self, node: &str, r: &JobResources) {
+        if !valid_figures(r) {
+            return;
+        }
+        let Some(n) = self.nodes.get_mut(node).filter(|n| !n.forgotten) else {
+            return;
+        };
+        if let Some(j) = n.jobs.iter_mut().find(|j| {
+            j.job_id == r.job_id && j.agent_id == r.agent_id && j.state() == JobState::Running
+        }) {
+            j.resources = Some(r.clone());
         }
     }
 }
@@ -192,6 +228,58 @@ mod tests {
         );
     }
 
+    /// t-12005: a running job's last figures, only for the machine and the agent whose job it is; kept when it is said again, gone with
+    /// its end.
+    #[test]
+    fn a_running_jobs_figures_are_kept_until_it_ends() {
+        let mut v = View::default();
+        for n in ["n1", "n2"] {
+            v.nodes.insert(n.into(), NodeView::unknown(true));
+        }
+        v.apply(&ev("n1", 1, started("a")));
+        let used = JobResources {
+            job_id: job(1, JobState::Running).job_id,
+            agent_id: "a".into(),
+            cpu_permille: 400,
+            memory_bytes: 7,
+            memory_peak_bytes: 9,
+            at_ms: 3,
+        };
+        let shown = |v: &View| v.nodes["n1"].jobs[0].resources.clone();
+        v.job_changed("n1", &job(1, JobState::Waiting));
+        v.apply(&ev("n1", 2, Body::JobResources(used.clone())));
+        assert_eq!(shown(&v), None, "it does not run yet");
+        v.job_changed("n1", &job(1, JobState::Running));
+        for (node, bad) in [
+            ("n2", used.clone()),
+            (
+                "n1",
+                JobResources {
+                    agent_id: "b".into(),
+                    ..used.clone()
+                },
+            ),
+            (
+                "n1",
+                JobResources {
+                    cpu_permille: 1001,
+                    ..used.clone()
+                },
+            ),
+        ] {
+            v.job_used(node, &bad);
+            assert_eq!(shown(&v), None, "{bad:?}");
+        }
+        v.apply(&ev("n1", 3, Body::JobResources(used.clone())));
+        assert_eq!(shown(&v), Some(used.clone()));
+        v.job_changed("n1", &job(1, JobState::Running));
+        assert_eq!(shown(&v), Some(used.clone()), "said again");
+        v.job_changed("n1", &job(1, JobState::Done));
+        assert_eq!(shown(&v), None);
+        v.job_used("n1", &used);
+        assert_eq!(shown(&v), None, "late");
+    }
+
     #[test]
     fn job_projection_rejects_bad_fields_unknown_agents_and_reassignment() {
         let mut v = View::default();
@@ -248,7 +336,24 @@ mod tests {
                 ..good.clone()
             },
         );
-        assert_eq!(v.nodes["n1"].jobs, [good]);
+        assert_eq!(v.nodes["n1"].jobs, std::slice::from_ref(&good));
+        // t-13310: a stored row may hold what the hub clears now.
+        v.job_changed(
+            "n1",
+            &JobChanged {
+                reason: "Please type yes".into(),
+                resources: Some(Default::default()),
+                ..good.clone()
+            },
+        );
+        assert_eq!(v.nodes["n1"].jobs, std::slice::from_ref(&good));
+        let ended = JobChanged {
+            state: JobState::Ended as i32,
+            reason: "memory_cap".into(),
+            ..good
+        };
+        v.job_changed("n1", &ended);
+        assert_eq!(v.nodes["n1"].jobs, [ended]);
         let Body::AgentStarted(mut moved) = started("a") else {
             unreachable!()
         };

@@ -544,6 +544,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   departures from section 3, accepted by agent-224 for this slice**: a running job shows no CPU or memory (`JobChanged` carries its
   figures only once it ended), and the jobs' share of the machine's load is not shown (no figure says it); an agent's figure leaves its
   jobs out (they run in a scope of their own under the node), and its breakdown's jobs line says so. Follow-ups has the row.
+- **A running job's figures** (t-12005, node and hub). The job's own thread reads them already (its scope, its capped tree on Windows, or the
+  tree it watches on macOS, memory alone); the supervision tick only takes the last ones, every 10 s, and says them as an agent's
+  (`JobResources`: when one moved, else once a minute). Nothing new is read. The hub keeps the last ones of a running job and drops
+  them with its end.
 - **Section 5 step 3, the runner: a structured agent's jobs** (t-11275, after b3d). An adapter agent's jobs start from the same clean base
   as its adapter (`agora_adapters::host::inheritable`, the one rule both use, Windows names by the platform's rule), with its kind's
   `[adapter] env` and a confined run's temp, never a login: the launch's credential variables, the kind's declared ones and the names the

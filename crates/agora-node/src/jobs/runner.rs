@@ -138,6 +138,8 @@ struct Entry {
     stop: Arc<AtomicBool>,
     /// Its first process while it runs (t-12903).
     first: Option<left::First>,
+    /// What it uses, as its thread last read it, while it runs (t-12005).
+    used: Option<run::Used>,
     /// Whether the node makes its scope ([`Place::makes_scope`]), decided with the cap its row shows.
     makes_scope: bool,
 }
@@ -267,6 +269,7 @@ impl Inner {
                         },
                         stop: Arc::new(AtomicBool::new(true)),
                         first: None,
+                        used: None,
                         makes_scope: false,
                     },
                 );
@@ -580,6 +583,7 @@ impl Inner {
                     place: parts,
                     stop: Arc::new(AtomicBool::new(false)),
                     first: None,
+                    used: None,
                     makes_scope: false,
                 },
             );
@@ -690,6 +694,7 @@ impl Inner {
                     place: e.place.clone(),
                     stop: Arc::clone(&e.stop),
                     first: None,
+                    used: None,
                     makes_scope,
                 };
                 // Marked in use before the job starts, under the lock the target sweep takes too.
@@ -782,9 +787,15 @@ impl Inner {
                 self.seen(&id, Some((first.clone(), moment)));
             }
         };
+        let uses = |used: run::Used| {
+            if let Some(e) = self.lock().jobs.get_mut(&id) {
+                e.used = Some(used);
+            }
+        };
         let place = Place {
             on_first: Some(&keep),
             on_alive: Some(&alive),
+            on_used: Some(&uses),
             checkout: &entry.place.checkout,
             sandbox: sandbox.as_ref(),
             target_dir: target_dir.ok(),
@@ -886,6 +897,7 @@ impl Inner {
             let Some(e) = st.jobs.get_mut(id) else {
                 return;
             };
+            e.used = None;
             e.view.ended = Some(outcome.ended);
             e.view.ended_ms = Some(now);
             e.view.memory_peak_bytes = outcome.memory_peak_bytes;
@@ -907,6 +919,16 @@ impl Inner {
         self.persist();
         self.ended.notify_all();
         self.admit();
+    }
+
+    /// What each running job uses, of those its thread could read (t-12005).
+    pub fn used(&self) -> Vec<(JobId, AgentId, run::Used)> {
+        self.lock()
+            .jobs
+            .values()
+            .filter(|e| e.view.state() == agora_protocol::v1::JobState::Running)
+            .filter_map(|e| Some((e.view.id, e.view.agent.clone(), e.used?)))
+            .collect()
     }
 
     pub fn status(&self, agent: &AgentId, job: Option<JobId>) -> Vec<JobView> {
@@ -1263,10 +1285,17 @@ mod tests {
     fn fake_run(release: Arc<AtomicBool>) -> RunFn {
         Arc::new(
             move |job: &Job,
-                  _place: &Place,
+                  place: &Place,
                   _log: std::fs::File,
                   _redact: &dyn Fn(&str) -> String,
                   stop: &AtomicBool| {
+                if let Some(told) = place.on_used {
+                    told(run::Used {
+                        cpu_ms: 5,
+                        memory_bytes: 6,
+                        memory_peak_bytes: 7,
+                    });
+                }
                 let ended = match job.argv[0].as_str() {
                     "ok" => Ended::Exit(0),
                     "fail" => Ended::Exit(3),
@@ -2134,6 +2163,25 @@ mod tests {
             told.iter().all(|v| v.memory_cap_bytes.is_none()),
             "{told:?}"
         );
+    }
+
+    /// t-12005: a running job's use is there for the tick as its thread told it, never a waiting or an ended job's.
+    #[test]
+    fn what_a_running_job_uses_is_there_until_it_ends() {
+        let r = rig(slots(1, 1), false);
+        let running = r.runner.submit(&a(1), req("block")).unwrap();
+        r.runner.submit(&a(1), req("block")).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while r.runner.used().is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let used = r.runner.used();
+        assert_eq!(used.len(), 1, "{used:?}");
+        assert_eq!((used[0].0, &used[0].1), (running.job_id, &a(1)));
+        assert_eq!((used[0].2.cpu_ms, used[0].2.memory_bytes), (5, 6));
+        r.release.store(true, Ordering::SeqCst);
+        ended(&r, &a(1), running.job_id);
+        assert!(r.runner.used().iter().all(|u| u.0 != running.job_id));
     }
 
     /// An agent started again as a new run, or stopped, has its jobs end as gone at the next tick.
