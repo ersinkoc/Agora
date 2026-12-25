@@ -619,7 +619,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `machine.clean-up.folders` did not show `[data-workspace-folders]` in Updates. Later the temporary restart peer did
   not answer on `node-restart-peer/node.sock` when starting its fake agent after the harness's three-second wait.
   A second run timed out seeding a job with `job_submit`. The same tree at normal I/O priority reached 220/220.
-  Check readiness of the view, peer and job service separately before changing any timeout.
+  [Separate readiness checks](../reviews/2026-12-24-reachable-readiness.md) passed twice without reproducing the load.
+  On a recurrence, record which readiness check failed before changing any timeout.
 
 - **A busy terminal may delay input to a second terminal on Windows** (`flooding_terminal_does_not_delay_input_to_another`).
   Echo took 3.372 s and 6.156 s (t-13262). On WHITE, 8 runs alone and 16 in fours took at most 216 µs to write and 126 ms

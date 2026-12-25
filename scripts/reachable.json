@@ -74,7 +74,7 @@
     {"id": "machines.map", "steps": [{"hash": "#/machines/map", "flatMap": true}], "expect": "main[data-place=\"machines\"]"},
     {"id": "machines.map.canvas", "steps": [{"hash": "#/machines/map"}, {"click": "[data-machines-tab=map] [role=group] > button:text-is('Map')"}], "expect": "[data-machines-tab=map] .fleet-map"},
     {"id": "machine.update.maintenance", "steps": [{"hash": "#/machines"}, {"click": "main .machine-health-row"}, {"click": ".kit-tabs [data-tab=\"updates\"]"}], "expect": "section[aria-label='Maintenance']"},
-    {"id": "machine.clean-up.folders", "steps": [{"hash": "#/machines"}, {"click": "main .machine-health-row"}, {"click": ".kit-tabs [data-tab=\"updates\"]"}, {"click": ".machine-card__actions button:has-text(\"Clean up workspaces\")"}], "expect": "[data-workspace-folders]"},
+    {"id": "machine.clean-up.folders", "steps": [{"hash": "#/machines"}, {"click": "main .machine-health-row"}, {"click": ".kit-tabs [data-tab=\"updates\"]"}, {"click": ".machine-card__actions button:has-text(\"Clean up workspaces\")"}, {"waitFor": "[role=alertdialog] #workspaces-explain"}], "expect": "[data-workspace-folders]"},
     {"id": "settings.shared", "steps": [{"hash": "#/device/shared"}], "expect": "#settings-shared"},
     {"id": "settings.appearance", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-settings-section=\"appearance\"]"},
     {"id": "settings.place-names", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-setting-row=\"place-names\"]"},

@@ -4,6 +4,7 @@
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
 // E2E_ENGINE=webkit runs the same list headlessly in WebKit. See docs/fordevs/for_macos_dev.md for the release check.
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,6 +20,23 @@ const only = process.env.REACH_ONLY ?? '';
 let failed = 0;
 let passed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (ok) passed++; else failed++; };
+
+// The added node can still be opening its local control socket after the harness's startup pause.
+// Retry only the read. A second start could create a second agent.
+async function waitForPeer(bin, peer, phase) {
+  const end = Date.now() + 8000;
+  let cause;
+  while (Date.now() < end) {
+    try {
+      execFileSync(bin, ['agent', 'list'], { env: peer.env, stdio: 'pipe', timeout: Math.max(1, end - Date.now()) });
+      return;
+    } catch (error) {
+      cause = error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  throw new Error(`restart-peer: agent list did not answer after ${phase}`, { cause });
+}
 
 let stack;
 try {
@@ -66,6 +84,7 @@ try {
         await page.reload();
       }
     } else if (s.place) await goPlace(page, s.place);
+    else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible' });
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
     // A tab or toggle that is already chosen is left alone, so a second click does not close it.
     else if (s.select) {
@@ -216,21 +235,27 @@ try {
     // One long job of the shell agent's. A connection's tools are fixed when it starts, and the node turns jobs on once its check
     // answers, so a connection is made again until it lists job_submit.
     let submitted;
-    for (let i = 0; i < 40 && !submitted; i++) {
+    const attempts = 40;
+    let listed = 0;
+    for (let i = 0; i < attempts && !submitted; i++) {
       const jobs = await meshRelay(stack.bin, stack.home, shellId, 'reachable-job');
-      if ((await jobs.tools()).some((t) => t.name === 'job_submit')) {
-        // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
-        const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
-        if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
-        await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
-        // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
-        submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
-        if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
-      }
-      jobs.close();
+      try {
+        const tools = (await jobs.call('tools/list', {})).result?.tools;
+        if (Array.isArray(tools)) listed++;
+        if (Array.isArray(tools) && tools.some(t => t.name === 'job_submit')) {
+          // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
+          const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
+          if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
+          const endedJob = await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
+          if (endedJob?.job_id !== quick.job_id || endedJob.state !== 'done') throw new Error('seed job_wait: ' + JSON.stringify(endedJob));
+          // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
+          submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
+          if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
+        }
+      } finally { jobs.close(); }
       if (!submitted) await new Promise((r) => setTimeout(r, 500));
     }
-    if (!submitted) throw new Error('seed job: the node never offered job_submit');
+    if (!submitted) throw new Error(`seed job: job_submit missing, ${listed} of ${attempts} tools/list calls returned a list`);
   }
   run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
   // Keep the agents above in order (agent-1, agent-3).
@@ -284,10 +309,13 @@ try {
   // afterwards, so the tablet's walk below still finds the machines it did before.
   if ([...list.phoneRestart, ...list.desktopRestart].some(row => !only || row.id.startsWith(only))) {
     const peer = await stack.addNode({ id: 'restart-peer', project: proj, hostname: 'restart-peer' });
-    const lost = peer.run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
-    await new Promise(resolve => setTimeout(resolve, 2000));
     try {
+      await waitForPeer(stack.bin, peer, 'start');
+      const lost = peer.run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
+      if (!lost) throw new Error('t-14016: the restart peer started no agent');
+      await new Promise(resolve => setTimeout(resolve, 2000));
       await peer.restart();
+      await waitForPeer(stack.bin, peer, 'restart');
       await walk(list.phoneRestart, 'phone');
       // t-14151: the same agent's full page in a wide window.
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -296,7 +324,6 @@ try {
     } finally {
       peer.stop();
     }
-    if (!lost) errors.push('t-14016: the restart peer started no agent');
   }
 
   // A paused run from the demo, independent of the connected machine and the other phone walks.
