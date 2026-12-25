@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import protobuf from 'protobufjs';
-import { pruneCodecs, pruneMethod } from './pruneEncode';
+import { pruneCodecs, pruneMethod, pruneTypes, pruneUnknowns } from './pruneEncode';
 
-describe.each(['encode', 'decode'] as const)('pruning %s', (method) => {
+describe.each(['encode', 'decode', 'create'] as const)('pruning %s', (method) => {
   const params = method === 'encode' ? 'message, writer, _depth' : 'reader, length, _end, _depth, _target';
-  const cls = (name: string, calls: string[] = []) => `    ${name}.${method} = function (${params}) {\n` +
+  const head = method === 'create' ? 'function(properties)' : `function (${params})`;
+  const cls = (name: string, calls: string[] = []) => `    ${name}.${method} = ${head} {\n` +
     calls.map(c => `        $root.agora.v1.${c}.${method}();\n`).join('') + '    };\n';
   const filler = Array.from({ length: 120 }, (_, i) => cls(`Filler${i}`)).join('');
   const code = `A\n${cls('Outer', ['Inner'])}${cls('Inner', ['Outer'])}${cls('Unused')}${filler}Z\n`;
@@ -26,6 +27,25 @@ describe.each(['encode', 'decode'] as const)('pruning %s', (method) => {
     expect(() => prune('const a = 1;')).toThrow(/no message/);
     expect(() => pruneMethod('nothing here', 'unused', method)).toThrow(/no .* functions/);
   });
+});
+
+it('leaves out what keeps unknown fields, and refuses an app or a shape it does not know', () => {
+  const kept = '  if (!reader.discardUnknown) {\n    a;\n    b;\n  }\n';
+  const sent = '  if (message.$unknowns != null && x)\n    for (;;)\n      writer.raw(message.$unknowns[i]);\n';
+  expect(pruneUnknowns(`A\n${kept}B\n${sent}C\n`, '')).toBe('A\nB\nC\n');
+  expect(() => pruneUnknowns(kept, 'Reader.discardUnknown = false;')).toThrow(/the app sets/);
+  expect(() => pruneUnknowns('if (!reader.discardUnknown) keep();', '')).toThrow(/another shape/);
+  expect(protobuf.Reader.discardUnknown).toBe(true);
+});
+
+it('leaves out a type nobody names, and keeps one that the app or kept code names', () => {
+  const type = (name: string, body = '') => `        v1.${name} = (function() {\n${body}        })();\n`;
+  const filler = Array.from({ length: 120 }, (_, i) => type(`Filler${i}`)).join('');
+  const nested = '            new $root.agora.v1.Inner();\n';
+  const code = `A\n${type('Outer', nested)}${type('Inner')}${type('Unused')}${filler}Z\n`;
+  expect(pruneTypes(code, 'let x: agora.v1.Outer;')).toBe(`A\n${type('Outer', nested)}${type('Inner')}Z\n`);
+  expect(() => pruneTypes(code, 'agora.v1[name]')).toThrow(/computed name/);
+  expect(() => pruneTypes('nothing here', '')).toThrow(/no types/);
 });
 
 const receiveRoots = ['Welcome', 'Snapshot', 'PositionedEvent', 'CommandResponse', 'ChatSnapshot', 'ChatEntry',
@@ -91,6 +111,8 @@ const { agora } = await productionModule();
 it('decodes every incoming type and skips an unknown field in the production module', () => {
   expect(agora.v1.CommandRequest.encode).toBeTypeOf('function');
   expect(agora.v1.CommandRequest.decode).toBeUndefined();
+  expect(agora.v1.CommandRequest.create).toBeUndefined();
+  expect(agora.v1.CommandOk.create()).toBeInstanceOf(agora.v1.CommandOk);
   for (const type of receivedTypes()) {
     const field = type.fieldsArray[0];
     const value = !field ? {} : field.resolvedType instanceof protobuf.Type ? {} :

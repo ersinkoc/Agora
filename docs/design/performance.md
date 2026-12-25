@@ -1934,6 +1934,11 @@ same commit.
 776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
 Loading a feature on demand can save startup work. Its files still count toward the embedded limit.
 
+**What the build leaves out of the generated protocol code (2026-12-25).** `apps/web/pruneEncode.ts` drops, besides the encoders and
+decoders nobody calls, the unused `create` functions, the blocks that keep unknown fields (protobufjs drops those fields by default)
+and the types whose name the app never writes. On the tree with the pause dialog that took the window from 775,801 to 772,015 gzip bytes and
+the embedded build from 1,862,699 to 1,858,895. The build stops when the generated code or the app no longer fits these rules.
+
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
 keeps. Using the incoming frame length instead would measure different bytes.
