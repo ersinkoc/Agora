@@ -12,6 +12,7 @@ mod takeover_setup;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use agora_hub::store::{EventStore, SqliteStore};
 use agora_protocol::v1::HubRecord;
@@ -33,7 +34,10 @@ impl Drop for Rig {
 
 impl Rig {
     fn new(name: &str) -> Rig {
-        Rig(setup(name, true, true))
+        let s = setup(name, true, true);
+        // The nodes these tests start never look for an agent program the person has installed.
+        fake_agent_bin::hide_installed_host(&s.home, &s.home.join("manifests"));
+        Rig(s)
     }
 
     fn hub_dir(&self) -> PathBuf {
@@ -413,7 +417,6 @@ fn the_machine_that_was_taken_over_offers_once_to_stop_starting_its_hub() {
     }
     let r = Rig::new("retire");
     let (home, dir) = (r.0.home.clone(), r.0.home.join("hub"));
-    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(&r.0.export, dir.join("hub.db")).unwrap();
     let listen = format!("127.0.0.1:{}", free_port());
@@ -495,7 +498,6 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
     }
     let a = Rig::new("back");
     let dir = a.hub_dir();
-    fake_agent_bin::hide_installed_host(&a.0.home, &a.0.home.join("manifests"));
     a.save_settings("[\"node\"]", &a.0.home.join("hub"), "");
     let listen = format!("127.0.0.1:{}", free_port());
     let (ok, seen, _) = a.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
@@ -577,6 +579,12 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
         // On Windows a hub started in the test's terminal ends with it, maybe a moment later: it is started again from outside one.
         let (ok, out) = a.agora(&["down"]);
         assert!(ok, "{out}");
+        // One that ends with its terminal can answer a moment longer, and a start would then say that the address is in use.
+        let end = Instant::now() + Duration::from_secs(10);
+        while answers(&listen) {
+            assert!(Instant::now() < end, "{listen} still answers: {out}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let (ok, out) = a.agora(&["--ui", "none"]);
         assert!(ok, "{out}");
         assert!(answers(&listen), "{out}");
