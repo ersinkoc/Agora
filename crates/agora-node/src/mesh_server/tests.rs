@@ -2985,21 +2985,482 @@ mod server_tests {
             .unwrap();
         }
         server.set_remote_allowed(false);
-        let e = server.board_join("p").unwrap_err();
+        let e = server.board_join("p", false).unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::NodePolicyDenied);
         // Refused: nothing was taken and the project is not marked shared.
         assert!(server.shares.get("p").is_none());
         server.set_remote_allowed(true);
-        let work = server.board_join("p").unwrap();
+        let work = server.board_join("p", false).unwrap();
         assert_eq!(work.tasks.len(), 1);
         assert_eq!(work.tasks[0].creator_agent_id, "agent-1");
         assert_eq!(work.leases.len(), 1);
         assert!(matches!(server.shares.get("p"), Some((true, _))));
         // Handed over once: a second ask finds nothing left.
-        let again = server.board_join("p").unwrap();
+        let again = server.board_join("p", false).unwrap();
         assert!(again.tasks.is_empty() && again.leases.is_empty());
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_plain_join_refuses_501_unfinished_cards_and_takes_500_after_one_is_done() {
+        let dir = TempDir::new("plain-join-bound");
+        let server = MeshServer::new(&dir.0, Limits::default()).unwrap();
+        server.open_local_boards(&dir.0, "n", &Default::default());
+        let p = AgentId::new("p-agent");
+        let q = AgentId::new("q-agent");
+        let first = {
+            let mesh = server.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            for (id, project) in [(&p, "p"), (&q, "q")] {
+                mesh.register(AgentInfo {
+                    id: id.clone(),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: project.into(),
+                    label: id.as_str().into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                });
+            }
+            let mut first = String::new();
+            for i in 0..=agora_mesh::broker::MAX_HANDOVER_TASKS {
+                let id = mesh.task_create(&p, &format!("p-{i}"), "", &[]).unwrap();
+                if i == 0 {
+                    first = id.as_str().to_owned();
+                }
+            }
+            mesh.task_create(&q, "q", "", &[]).unwrap();
+            first
+        };
+        assert!(server.board_join("p", false).is_err());
+        assert!(server.shares.get("p").is_none());
+        assert_eq!(
+            server.mesh().lock().unwrap().unfinished_task_count("p"),
+            501
+        );
+        assert_eq!(server.board_join("q", false).unwrap().tasks.len(), 1);
+        {
+            let mesh = server.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            mesh.task_claim(&p, &first).unwrap();
+            mesh.task_complete(&p, &first, "done").unwrap();
+        }
+        assert_eq!(server.board_join("p", false).unwrap().tasks.len(), 500);
+        assert!(matches!(server.shares.get("p"), Some((true, _))));
+    }
+
+    #[test]
+    fn a_marked_plain_join_repeats_the_same_ids_after_a_restart() {
+        let dir = TempDir::new("plain-join-repeat");
+        let start = || {
+            let server = MeshServer::new(&dir.0.join("mesh"), Limits::default()).unwrap();
+            server.open_local_boards(&dir.0, "n", &Default::default());
+            server.hub_welcomed(&[agora_protocol::handshake::BOARD_JOIN_REPEAT_V1.into()]);
+            server
+        };
+        let first = start();
+        let agent = AgentId::new("agent-1");
+        {
+            let mesh = first.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            mesh.register(AgentInfo {
+                id: agent.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "agent-1".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+            mesh.task_create(&agent, "one", "", &[]).unwrap();
+            mesh.lease_acquire(&agent, &["src/lib.rs".into()], 600_000, now_ms())
+                .unwrap();
+        }
+        // The ask arrived on a repeat-capable link. Its answer can finish after
+        // disconnect clears the connection's current capability flags.
+        let agreed_on_ask = true;
+        first.hub_disconnected();
+        let answered = first.board_join("p", agreed_on_ask).unwrap();
+        assert_eq!(answered.tasks.len(), 1);
+        assert_eq!(answered.leases.len(), 1);
+        let file = dir.0.join("kept-tasks.json");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["handovers"][0]["tasks"].as_array().unwrap().len(), 1);
+        assert!(saved["handovers"][0].get("leases").is_none());
+        assert!(super::kept_tasks::doctor_checks(&dir.0)
+            .iter()
+            .any(|check| check.id == "kept-tasks-marked" && check.detail == "p"));
+        assert_eq!(first.mesh().lock().unwrap().unfinished_task_count("p"), 0);
+        drop(first);
+        let second = start();
+        let repeated = second.board_join("p", true).unwrap();
+        assert_eq!(repeated.tasks[0].task_id, answered.tasks[0].task_id);
+        assert_eq!(repeated.tasks.len(), 1);
+        assert!(repeated.leases.is_empty());
+        assert_eq!(second.mesh().lock().unwrap().unfinished_task_count("p"), 0);
+        let again = second.board_join("p", true).unwrap();
+        assert_eq!(again.tasks[0].task_id, answered.tasks[0].task_id);
+    }
+
+    #[test]
+    fn an_old_hub_gets_a_marked_plain_card_once_and_leaves_it_set_aside() {
+        let dir = TempDir::new("plain-join-old-hub");
+        let start = || {
+            let server = MeshServer::new(&dir.0.join("mesh"), Limits::default()).unwrap();
+            server.open_local_boards(&dir.0, "n", &Default::default());
+            server
+        };
+        let first = start();
+        let agent = AgentId::new("agent-1");
+        {
+            let mesh = first.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            mesh.register(AgentInfo {
+                id: agent.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "agent-1".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+            mesh.task_create(&agent, "one", "", &[]).unwrap();
+        }
+        assert_eq!(first.board_join("p", false).unwrap().tasks.len(), 1);
+        assert!(first.board_join("p", false).unwrap().tasks.is_empty());
+        drop(first);
+        let second = start();
+        assert!(second.board_join("p", false).unwrap().tasks.is_empty());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.0.join("kept-tasks.json")).unwrap()).unwrap();
+        assert_eq!(saved["handovers"][0]["old_hub_once"], true);
+        assert!(super::kept_tasks::doctor_checks(&dir.0)
+            .iter()
+            .any(|check| check.id == "kept-tasks-old-hub" && check.detail == "p"));
+    }
+
+    /// Run explicitly before a release: compare the same 40 agents' task calls
+    /// without and with the ordinary board writer, including its write rate.
+    #[test]
+    #[ignore = "manual 40-agent ordinary board latency and write-rate measurement"]
+    fn forty_agents_changing_plain_cards_measure_call_time_and_writes() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        for with_store in [false, true] {
+            let dir = TempDir::new(if with_store {
+                "plain-perf-kept"
+            } else {
+                "plain-perf-old"
+            });
+            let server = MeshServer::new(&dir.0.join("mesh"), Limits::default()).unwrap();
+            if with_store {
+                server.open_local_boards(&dir.0, "n", &Default::default());
+            }
+            let sockets: Vec<_> = (0..40)
+                .map(|number| {
+                    server
+                        .register(AgentInfo {
+                            id: AgentId::new(format!("agent-{number}")),
+                            kind: "fixture".into(),
+                            node: "n".into(),
+                            project: "p".into(),
+                            label: format!("agent-{number}"),
+                            worktree: String::new(),
+                            state: "idle".into(),
+                        })
+                        .unwrap()
+                })
+                .collect();
+            let mut clients: Vec<_> = sockets.iter().map(|socket| Client::new(socket)).collect();
+            let start = Instant::now();
+            let mut latency_us = Vec::new();
+            for round in 0..8 {
+                for (number, client) in clients.iter_mut().enumerate() {
+                    let begun = Instant::now();
+                    let made = client.tool(
+                        "task_create",
+                        json!({"title": format!("card {round}-{number}")}),
+                    );
+                    assert!(made["task_id"].as_str().is_some(), "{made}");
+                    latency_us.push(begun.elapsed().as_micros());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(650));
+            latency_us.sort_unstable();
+            let written = std::fs::read(dir.0.join("kept-tasks.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .and_then(|value| value["revision"].as_u64())
+                .unwrap_or(0);
+            let elapsed = start.elapsed();
+            eprintln!(
+                "plain-board-40 with_store={with_store} calls={} p95_us={} max_us={} writes={} writes_per_sec={:.2} elapsed_ms={}",
+                latency_us.len(),
+                latency_us[latency_us.len() * 95 / 100],
+                latency_us.last().copied().unwrap_or_default(),
+                written,
+                written as f64 / elapsed.as_secs_f64(),
+                elapsed.as_millis()
+            );
+            drop(clients);
+            drop(server);
+        }
+    }
+
+    #[test]
+    fn a_plain_local_board_keeps_claims_for_agents_that_return_and_opens_orphans() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("kept-tasks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let endpoint = |server: &MeshServer, agent: &str| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new(agent),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: agent.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        let mut a = Client::new(&endpoint(&server, "a"));
+        let kept = a.tool("task_create", json!({"title":"kept"}));
+        let kept = kept["task_id"].as_str().unwrap().to_owned();
+        assert_eq!(a.tool("task_claim", json!({"task_id":kept}))["ok"], true);
+        let parent = a.tool("task_create", json!({"title":"prerequisite"}));
+        let parent = parent["task_id"].as_str().unwrap().to_owned();
+        let dependent = a.tool(
+            "task_create",
+            json!({"title":"dependent", "depends_on":[parent]}),
+        );
+        let dependent = dependent["task_id"].as_str().unwrap().to_owned();
+        let person = a.tool("task_create", json!({"title":"person finished"}));
+        let person = person["task_id"].as_str().unwrap().to_owned();
+        {
+            use agora_protocol::v1::{board_edit::Edit, BoardTaskFinish, TaskFinishTarget};
+            let mesh = server.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            mesh.edit_board(
+                "p",
+                "owner",
+                Edit::Finish(BoardTaskFinish {
+                    task_id: person.clone(),
+                    target: TaskFinishTarget::Done as i32,
+                    claim_revision: 0,
+                    reason: String::new(),
+                    authorization: None,
+                }),
+                now_ms(),
+            )
+            .unwrap();
+        }
+        drop(a);
+        drop(server);
+        assert!(dir.join("kept-tasks.json").exists());
+
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        let mut a = Client::new(&endpoint(&server, "a"));
+        server.release_unadopted_local_board_claims();
+        let row = a.tool("task_list", json!({"task_id":kept}));
+        assert_eq!(row[0]["owner"], "a");
+        let (_, all) = server.mesh().lock().unwrap().export_tasks();
+        let find = |id: &str| all.iter().find(|row| row.id.as_str() == id).unwrap();
+        assert_eq!(find(&dependent).depends_on[0].as_str(), parent);
+        assert_eq!(find(&person).status, agora_mesh::broker::TaskStatus::Done);
+        assert!(find(&person).owner.is_none());
+        let gone = a.tool("task_create", json!({"title":"gone"}));
+        let gone = gone["task_id"].as_str().unwrap().to_owned();
+        assert_eq!(a.tool("task_claim", json!({"task_id":gone}))["ok"], true);
+        drop(a);
+        drop(server);
+
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        let mut b = Client::new(&endpoint(&server, "b"));
+        server.release_unadopted_local_board_claims();
+        let row = b.tool("task_list", json!({"task_id":gone}));
+        assert_eq!(row[0]["status"], "open");
+        assert!(row[0]["owner"].is_null());
+        // A later team adopts this ordinary board after the restart. Its
+        // existing cards move to the board store with their IDs intact.
+        server.adopt_local_board_without_review("p").unwrap();
+        assert!(server.mesh().lock().unwrap().durable_board("p"));
+        let adopted = b.tool("task_list", json!({"task_id":gone}));
+        assert_eq!(adopted[0]["task_id"], gone);
+        drop(b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// F518958: a process that ends without running MeshServer::drop still leaves the last
+    /// background-written moment for its agents' next node process.
+    #[test]
+    fn a_plain_local_board_keeps_the_last_written_moment_after_a_hard_stop() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const CHILD_DIR: &str = "AGORA_KEPT_TASKS_HARD_STOP_DIR";
+        let child_dir = std::env::var_os(CHILD_DIR);
+        let owned_dir = child_dir.as_ref().map(std::path::PathBuf::from);
+        let temp = child_dir
+            .is_none()
+            .then(|| TempDir::new("kept-cards-hard-stop"));
+        let dir = owned_dir
+            .as_ref()
+            .unwrap_or_else(|| &temp.as_ref().unwrap().0);
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        let start = |run: &str, agents: &[&str]| {
+            let server = MeshServer::new(&dir.join(run), Limits::default()).unwrap();
+            assert!(server.reserve_ids(dir));
+            server.open_local_boards(dir, "n", &Default::default());
+            let socks: Vec<_> = agents
+                .iter()
+                .map(|id| {
+                    server
+                        .register(AgentInfo {
+                            id: AgentId::new(*id),
+                            kind: "fixture".into(),
+                            node: "n".into(),
+                            project: "p".into(),
+                            label: (*id).into(),
+                            worktree: String::new(),
+                            state: "idle".into(),
+                        })
+                        .unwrap()
+                })
+                .collect();
+            server.release_unadopted_local_board_claims();
+            (server, socks)
+        };
+        if child_dir.is_some() {
+            let (_server, socks) = start("first", &["a", "b"]);
+            let card = |sock, title: &str, claim: bool| {
+                let mut c = Client::new(sock);
+                let id = c.tool("task_create", json!({"title": title}))["task_id"].clone();
+                if claim {
+                    assert_eq!(c.tool("task_claim", json!({"task_id": id}))["ok"], true);
+                }
+                id
+            };
+            let ids = json!([
+                card(&socks[0], "kept", true),
+                card(&socks[1], "gone", true),
+                card(&socks[0], "open", false),
+            ]);
+            std::fs::write(dir.join("ids.json"), ids.to_string()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let ready = std::fs::read(dir.join("kept-tasks.json"))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|saved| saved["tasks"].as_array().cloned())
+                    .is_some_and(|tasks| {
+                        ids.as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|id| tasks.iter().any(|task| task["id"] == *id))
+                    });
+                if ready {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "background writer did not keep all cards"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // End the process without running MeshServer::drop or its final flush.
+            std::process::exit(0);
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("a_plain_local_board_keeps_the_last_written_moment_after_a_hard_stop")
+            .arg("--nocapture")
+            .env(CHILD_DIR, temp.as_ref().unwrap().0.as_os_str())
+            .status()
+            .unwrap();
+        assert!(child.success(), "hard-stop child failed: {child}");
+        let ids: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("ids.json")).unwrap()).unwrap();
+        let (server, socks) = start("next", &["a"]);
+        let rows = Client::new(&socks[0]).tool("task_list", json!({}));
+        let row = |id: &Value| {
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["task_id"] == *id)
+                .map(|r| (r["status"].clone(), r["owner"].clone()))
+        };
+        assert_eq!(
+            [row(&ids[0]), row(&ids[1]), row(&ids[2])],
+            [
+                Some((json!("claimed"), json!("a"))),
+                Some((json!("open"), Value::Null)),
+                Some((json!("open"), Value::Null)),
+            ],
+            "{rows}"
+        );
+        drop(server);
+    }
+
+    #[test]
+    fn a_failed_durable_board_orphan_repair_does_not_release_its_claim_in_memory() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = TempDir::new("durable-orphan-write-failure");
+        let dir = &dir.0;
+        let server = MeshServer::new(&dir.join("first"), Limits::default()).unwrap();
+        server.open_local_boards(dir, "n", &["p".into()].into());
+        let socket = server
+            .register(AgentInfo {
+                id: AgentId::new("a"),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "a".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut a = Client::new(&socket);
+        let card = a.tool("task_create", json!({"title":"kept on failure"}));
+        let card = card["task_id"].as_str().unwrap().to_owned();
+        assert_eq!(a.tool("task_claim", json!({"task_id":card}))["ok"], true);
+        let orphan = {
+            let mesh = server.mesh();
+            let mut mesh = mesh.lock().unwrap();
+            let (next, entries) = mesh.export_tasks();
+            let mut row = entries
+                .into_iter()
+                .find(|row| row.id.as_str() == card)
+                .unwrap();
+            row.id = agora_core::TaskId::new(format!("t-{next}"));
+            row.owner = Some(AgentId::new("gone"));
+            let id = row.id.as_str().to_owned();
+            mesh.import_tasks(next + 1, &[row]);
+            id
+        };
+        drop(a);
+        let file = dir.join("local-task-boards.json");
+        let good = dir.join("local-task-boards.good");
+        std::fs::rename(&file, &good).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        server.release_unadopted_local_board_claims();
+        let (_, cards) = server.mesh().lock().unwrap().export_tasks();
+        let row = cards.iter().find(|row| row.id.as_str() == orphan).unwrap();
+        assert_eq!(row.owner.as_ref().unwrap().as_str(), "gone");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&good, &file).unwrap();
     }
 
     #[test]
@@ -3734,7 +4195,7 @@ mod server_tests {
         assert_eq!(first.leases.len(), 1);
         assert_eq!(first.leases[0].lease_id, lease);
         assert_eq!(first.leases[0].paths, ["src/a.rs", "src/b.rs"]);
-        assert!(server.board_join("p").is_err());
+        assert!(server.board_join("p", false).is_err());
         assert_eq!(
             client.tool("task_create", json!({"title":"no"}))["error"]["code"],
             "board.unavailable"
@@ -3814,7 +4275,7 @@ mod server_tests {
         drop(server);
         let (server, mut client) = open();
         server.commit_local_promotion(&accept, authority).unwrap();
-        assert!(server.board_join("p").is_err());
+        assert!(server.board_join("p", false).is_err());
         assert_eq!(
             client.tool("task_create", json!({"title":"still shared"}))["error"]["code"],
             "board.unavailable"
@@ -3863,7 +4324,7 @@ mod server_tests {
         let link = Arc::new(RecordingLink::default());
         server.set_remote(link.clone());
         assert_eq!(
-            server.board_join("p").unwrap_err().code,
+            server.board_join("p", false).unwrap_err().code,
             agora_protocol::ErrorCode::BoardUnavailable
         );
 

@@ -17,7 +17,11 @@ If **This board's saved copy could not be read** appears above **Tasks**, the sh
 Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.
 Keep that file. **Start a new board…** starts an empty board after the download has been checked.
 
-Is your project only on one machine, without Review and without a team? Then its agents can forget the task cards when that machine’s service restarts, though the window still shows them. Note the open cards before you update or restart. A board with Review, or one adopted for a team, is saved on that machine; a shared project's board is kept by the hub.
+For a project on one machine without Review or a team, the machine saves cards in `kept-tasks.json` in its data folder. It writes changes about every half second and once more at a normal stop. After a sudden loss of power, changes since the last write can be missing. A running agent that returns keeps its claim; a card whose agent is gone becomes open. A board with Review, or one adopted for a team, has its own saved copy; Agora keeps a shared project's board.
+
+When that project becomes shared, the machine marks its unfinished cards on disk before giving them to Agora; a current Agora can accept the same answer again without duplicating cards. If more than 500 unfinished or marked cards remain, finish or archive enough before sharing; `agora doctor` shows cards set aside after one answer to an older Agora.
+
+The file holds up to 4,096 cards or 16 MiB. An older release does not read it after a rollback, so work done during the rollback can leave its saved cards out of date; cards missing before this change cannot be recovered from the window.
 
 ## What moves a task
 

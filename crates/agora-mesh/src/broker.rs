@@ -3840,6 +3840,18 @@ impl Mesh {
         }
     }
 
+    /// What an ordinary join would take for one project, before any ownership changes.
+    pub fn unfinished_task_count(&self, project: &str) -> usize {
+        self.tasks
+            .values()
+            .filter(|task| {
+                task.project == project
+                    && !task.is_archived()
+                    && !matches!(task.task.state(), TaskState::Done(_))
+            })
+            .count()
+    }
+
     /// ADR-0039 amendment B: moves up to [`MAX_HANDOVER_TASKS`] open or claimed tasks to the hub when the project becomes shared.
     /// Done and archived tasks stay as history. Up to [`MAX_HANDOVER_LEASES`] live leases move in whole grants. Work beyond either
     /// limit stays here, where a lease can still be released by its own ID.
@@ -3952,13 +3964,24 @@ impl Mesh {
 
     /// Gives back claimed tasks whose owner is not a registered agent (it ended, or the broker was restored without it).
     pub fn release_orphans(&mut self) {
+        self.release_orphans_matching(false);
+    }
+
+    /// Startup repair for the ordinary node board. Durable projects must first commit their
+    /// repairs through their own store; an I/O failure there must leave their claims untouched.
+    pub fn release_plain_orphans(&mut self) {
+        self.release_orphans_matching(true);
+    }
+
+    fn release_orphans_matching(&mut self, plain_only: bool) {
         let orphans: Vec<(TaskId, AgentId)> = self
             .tasks
             .iter()
             .filter_map(|(id, t)| match t.task.state() {
                 // t-6322 (step 2b-2b): a dormant agent's claim is its own while it is dormant (a handoff held it for it).
                 TaskState::Claimed(a)
-                    if !self.agents.contains_key(a)
+                    if (!plain_only || !self.durable_board(&t.project))
+                        && !self.agents.contains_key(a)
                         && !self.dormant.contains_key(a)
                         && self.retained_claims.get(id) != Some(a) =>
                 {

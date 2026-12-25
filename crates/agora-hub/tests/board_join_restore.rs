@@ -123,6 +123,7 @@ fn a_legacy_board_join_does_not_leave_ghost_cards() {
             tasks,
             leases: Vec::new(),
         },
+        Some(false),
         2001,
     );
     hub.board_join_settled("beta", "p");
@@ -207,6 +208,7 @@ fn a_legacy_import_keeps_another_writers_done_card_with_the_same_id() {
             }],
             ..Default::default()
         },
+        Some(false),
         2001,
     );
 
@@ -331,6 +333,7 @@ fn joins_preserve_saved_tasks_dependencies_and_live_leases_without_reloading_ini
                     expires_at_ms: 6000,
                 }],
             },
+            Some(false),
             2001,
         );
         let (failed, tasks) = call(&hub, "alpha", "task_list", json!({}));

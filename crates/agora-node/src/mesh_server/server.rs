@@ -14,15 +14,19 @@ impl MeshServer {
         let ids_file: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
         let remote: Arc<RemoteSlot> = Arc::new(Mutex::new(None));
         let renewals = Arc::new(LeaseRenewals::default());
+        let shares = Arc::new(Shares::default());
+        let kept_tasks: Arc<Mutex<Option<kept_tasks::KeptTasks>>> = Arc::new(Mutex::new(None));
         // Leases expire on a clock, not on a call: sweep so a path frees up even if nobody asks about it. The same pass renews the
         // shared-board leases of running agents that are due (ADR-0039), without waiting for the hub.
         let ticker = {
-            let (mesh, stop, ids_file, remote, renewals) = (
+            let (mesh, stop, ids_file, remote, renewals, shares, kept_tasks) = (
                 Arc::clone(&mesh),
                 Arc::clone(&stop),
                 Arc::clone(&ids_file),
                 Arc::clone(&remote),
                 Arc::clone(&renewals),
+                Arc::clone(&shares),
+                Arc::clone(&kept_tasks),
             );
             std::thread::Builder::new()
                 .name("agora-mesh-tick".into())
@@ -35,6 +39,13 @@ impl MeshServer {
                         };
                         renew_due(&renewals, &remote);
                         tell_lost(&renewals, &mesh);
+                        if let Some(store) = kept_tasks
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_mut()
+                        {
+                            store.flush(&mesh, &shares, false);
+                        }
                         // Off the message path: a range near its end, or none had, is reserved here (file I/O, not under the lock).
                         if left.is_some_and(|n| n < IDS_PER_RESERVATION / 2) {
                             let file = ids_file.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -83,10 +94,12 @@ impl MeshServer {
                 give: AtomicBool::new(false),
                 transfer: AtomicBool::new(false),
             }),
-            shares: Arc::new(Shares::default()),
+            shares,
             renewals,
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
+            kept_tasks,
+            join_overflow: Mutex::new(HashMap::new()),
             local_review_available: AtomicBool::new(false),
             local_board_records: AtomicBool::new(false),
             team_writer: Arc::new(AtomicBool::new(local_board::TEAM_WRITER)),
@@ -205,6 +218,26 @@ impl MeshServer {
                 }
             }
         }
+        drop(boards);
+        if !self
+            .local_board_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            crate::log_line!("kept task board: plain cards not kept in this run because a local board was refused");
+            return;
+        }
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        match kept_tasks::KeptTasks::open(data, node, &mut mesh) {
+            Ok(store) => {
+                // The writer's order is kept_tasks -> broker. Never acquire kept_tasks while
+                // holding the broker: the 500 ms writer uses the opposite order.
+                drop(mesh);
+                *self.kept_tasks.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
+            }
+            Err(error) => crate::log_line!("kept task board: unavailable at startup: {error}"),
+        }
     }
 
     /// ADR-0155 decision 8: from now on the project's tasks are written on the node's durable board, its Review left off, because its
@@ -262,6 +295,10 @@ impl MeshServer {
                 }
             }
         }
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release_plain_orphans();
     }
 
     pub(crate) fn has_local_boards(&self) -> bool {
@@ -606,6 +643,16 @@ impl MeshServer {
     /// nothing): the node offers `mesh.fleet_status.v1` to the hub only then.
     pub fn fleet_allowed(&self) -> bool {
         self.fleet.allowed.load(Ordering::Acquire) && self.remote_allowed.load(Ordering::Acquire)
+    }
+
+    /// The ordinary board can answer a repeat only while its local writer opened successfully.
+    pub(crate) fn kept_tasks_available(&self) -> bool {
+        self.remote_allowed()
+            && self
+                .kept_tasks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
     }
 
     /// The capabilities the hub agreed on in its `Welcome` (each connection): the view is offered while they include
@@ -1869,6 +1916,7 @@ impl MeshServer {
     pub fn board_join(
         &self,
         project: &str,
+        repeat: bool,
     ) -> Result<agora_protocol::v1::BoardJoinResult, agora_protocol::Error> {
         use agora_protocol::v1::{BoardJoinLease, BoardJoinResult, BoardJoinTask};
         // `mesh.remote = false`: this node's mesh does not reach other nodes, so its work does not go to a shared board either.
@@ -1880,12 +1928,70 @@ impl MeshServer {
             );
         }
         let now = now_ms();
+        let mut kept = self.kept_tasks.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(store) = kept.as_mut() {
+            // The kept writer takes its lock before the broker lock. A join follows the
+            // same order so it cannot race a background file replacement.
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if mesh.durable_board(project) || self.shares.is_promoted(project) {
+                return Err(board_unavailable(project));
+            }
+            let unfinished = mesh.unfinished_task_count(project)
+                + if repeat {
+                    store.repeatable_count(project)
+                } else {
+                    0
+                };
+            if unfinished > agora_mesh::broker::MAX_HANDOVER_TASKS {
+                drop(mesh);
+                let mut last = self.join_overflow.lock().unwrap_or_else(|e| e.into_inner());
+                if last.insert(project.to_owned(), unfinished) != Some(unfinished) {
+                    crate::log_line!(
+                        "ordinary board join for {project}: {unfinished} unfinished cards exceed the 500-card handover limit"
+                    );
+                }
+                return Err(board_unavailable(project));
+            }
+            let result = store.mark_and_take(&mut mesh, &self.shares, project, repeat, now);
+            let (answer, moved) = match result {
+                Ok(result) => result,
+                Err(_) => return Err(board_unavailable(project)),
+            };
+            self.join_overflow
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(project);
+            self.shares.set(project, true);
+            drop(mesh);
+            drop(kept);
+            self.renewals
+                .lock()
+                .moved_to_board(project, &moved, mono_ms());
+            self.renewals.changed();
+            return Ok(answer);
+        }
+        drop(kept);
         let (tasks, leases, any_agent) = {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             // ADR-0125 Amendment A: a durable board (with or without Review, ADR-0155) needs a durable handover that can carry its reports and links.
             if mesh.durable_board(project) || self.shares.is_promoted(project) {
                 return Err(board_unavailable(project));
             }
+            let unfinished = mesh.unfinished_task_count(project);
+            if unfinished > agora_mesh::broker::MAX_HANDOVER_TASKS {
+                drop(mesh);
+                let mut last = self.join_overflow.lock().unwrap_or_else(|e| e.into_inner());
+                if last.insert(project.to_owned(), unfinished) != Some(unfinished) {
+                    crate::log_line!(
+                        "ordinary board join for {project}: {unfinished} unfinished cards exceed the 500-card handover limit"
+                    );
+                }
+                return Err(board_unavailable(project));
+            }
+            self.join_overflow
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(project);
             // Shared first: a board call from now on goes to the hub.
             self.shares.set(project, true);
             let (tasks, leases) = mesh.take_unfinished(project, now);
@@ -4375,6 +4481,16 @@ impl Drop for MeshServer {
         }
         if let Some(t) = self.ticker.take() {
             let _ = t.join();
+        }
+        // The last ordinary board snapshot precedes `unregister`: a kept agent's claim survives
+        // this node process even though its old broker entry is about to leave.
+        if let Some(store) = self
+            .kept_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            store.flush(&self.mesh, &self.shares, true);
         }
         // ADR-0079: what entered the inboxes since the writer's last pass is written before the agents leave the broker below.
         let writer = self

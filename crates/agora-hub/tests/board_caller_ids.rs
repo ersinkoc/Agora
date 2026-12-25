@@ -234,6 +234,7 @@ fn a_joined_task_whose_owner_has_another_shape_lands_open_and_the_board_restores
                 expires_at_ms: 100_000,
             }],
         },
+        Some(false),
         2001,
     );
     drop(hub);

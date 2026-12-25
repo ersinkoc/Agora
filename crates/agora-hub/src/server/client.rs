@@ -2520,6 +2520,7 @@ mod local_board_snapshot_tests {
                 }],
                 ..Default::default()
             },
+            Some(false),
             1000,
         );
         for window in &mut windows {
@@ -2544,6 +2545,7 @@ mod local_board_snapshot_tests {
                 }],
                 ..Default::default()
             },
+            Some(false),
             1001,
         );
         for window in &mut windows {

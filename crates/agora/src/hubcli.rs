@@ -153,6 +153,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     "board.join",
     agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1,
     agora_protocol::handshake::BOARD_JOIN_V2,
+    agora_protocol::handshake::BOARD_JOIN_REPEAT_V1,
     agora_protocol::handshake::BOARD_EDIT_V1,
     agora_protocol::handshake::BOARD_HISTORY_V1,
     // ADR-0163: To do, Blocked and Reopen, kept by the hub itself and offered to every window (`client_welcome`); no node offers it.

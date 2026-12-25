@@ -124,6 +124,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Pano o çalışmada açılmayı reddeder. Boş olarak açılmaz. `agora doctor` 16 MiB dosya sınırının dörtte üçüne ulaşıldığında uyarır.
   Yalnızca hiç okunamayan veya daha yeni bir sürümün yazdığı kayıt deposunun tamamı karantinaya alınır.
   Bozuk kayıtlar karantinaya alındıysa sağlam bir kopyayı geri yükleyin. Boş pano oluşturmak istiyorsanız `local-task-boards.json.corrupt` dosyasını silip hizmeti yeniden başlatın.
+- İnceleme veya ekibi olmayan tek makinelik proje, kartlarını yerel hizmetin veri klasöründeki `kept-tasks.json` dosyasında tutar. Yerel hizmet değişiklikleri yaklaşık yarım saniyede bir toplu yazar, normal kapanışta bir kez daha yazar. `agora doctor` bozuk kopyayı, okunamayan dosyayı, eski Agora nedeniyle ayrı tutulan devri ve paylaşımı engelleyen 500'den fazla tamamlanmamış veya işaretli kartı gösterir. Tekrarlanabilir bir devir için işaretlenmiş kartları da gösterir. Yeniden başlatma, eski sürüme dönme ve paylaşım davranışları görev panosu kılavuzunda açıklanır.
 - `machines_list` ve `scope: "hub"` yalnızca makine sahibi Agora genelinde görüntülemeye izin veriyorsa listelenir
   (yerel hizmet ilkesindeki `mesh.fleet`, varsayılan olarak açık).
 - `agent_start`, `agent_wait` ve `agent_output` yerel hizmet sunduğunda listelenir. `agent_start` bir **yardımcı** başlatır.

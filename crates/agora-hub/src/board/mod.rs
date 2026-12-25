@@ -2486,6 +2486,20 @@ impl Boards {
         work: &agora_protocol::v1::BoardJoinResult,
         now_ms: u64,
     ) -> (Vec<Body>, Vec<Notice>) {
+        self.joined_with_known(view, node, project, work, &BTreeMap::new(), now_ms)
+    }
+
+    /// An ordinary join repeated after a lost answer uses the same shared ID, even if a person
+    /// has since edited or removed that card. `known` came from the hub's committed map.
+    pub fn joined_with_known(
+        &self,
+        view: &View,
+        node: &str,
+        project: &str,
+        work: &agora_protocol::v1::BoardJoinResult,
+        known: &BTreeMap<String, String>,
+        now_ms: u64,
+    ) -> (Vec<Body>, Vec<Notice>) {
         self.join_settled(node, project);
         let mut notices = Vec::new();
         let notice = |to: &str, body: Value| -> Option<Notice> {
@@ -2539,13 +2553,44 @@ impl Boards {
         let running: BTreeSet<AgentId> = mesh.agent_ids().into_iter().collect();
         let mut retirements = Vec::new();
         let limit = self.legacy_join_room(mesh, project).min(MAX_JOIN_TASKS);
-        if work.tasks.len() > limit {
+        let wanted = work
+            .tasks
+            .iter()
+            .filter(|task| !known.contains_key(&task.task_id))
+            .count();
+        if wanted > limit {
             crate::log_line!(
                 "board: legacy join for {project} from {node}: {} tasks exceeded the reserved capacity",
-                work.tasks.len() - limit
+                wanted - limit
             );
         }
-        for t in work.tasks.iter().take(limit) {
+        let mut created = 0;
+        for t in work.tasks.iter().take(MAX_JOIN_TASKS) {
+            if let Some(shared_id) = known.get(&t.task_id) {
+                let owner = format!("{node}/{}", t.owner_agent_id);
+                let creator = format!("{node}/{}", t.creator_agent_id);
+                let told = if crate::projection::plain_agent_id(&t.owner_agent_id)
+                    && running.contains(&AgentId::new(&owner))
+                {
+                    Some(owner)
+                } else if crate::projection::plain_agent_id(&t.creator_agent_id)
+                    && running.contains(&AgentId::new(&creator))
+                {
+                    Some(creator)
+                } else {
+                    None
+                };
+                if let Some(told) = told {
+                    notices.extend(notice(
+                        &told,
+                        json!({"board": "task_moved", "from": t.task_id, "to": shared_id}),
+                    ));
+                }
+                continue;
+            }
+            if created >= limit {
+                continue;
+            }
             let (title, detail) = (cut(&t.title, max_title), cut(&t.detail, max_text));
             // The node already let the task go, so it must land: when its creator is not running (it ended, or the hub has not
             // seen it yet) the board itself is named as the creator.
@@ -2569,6 +2614,7 @@ impl Boards {
             let Ok(id) = mesh.task_create(&creator, title, detail, &[]) else {
                 continue;
             };
+            created += 1;
             if let Some(fields) = t
                 .fields
                 .as_ref()
@@ -2672,6 +2718,48 @@ mod legacy_ceiling_tests {
         // A second reply at the ceiling cannot create any rows, even if it is received.
         boards.joined(&view, "four", "p", &work, 12);
         assert_eq!(count(), LEGACY_JOIN_CEILING);
+    }
+
+    #[test]
+    fn a_repeated_ordinary_join_never_recreates_a_card_even_if_it_is_gone() {
+        let boards = Boards::new();
+        let work = BoardJoinResult {
+            tasks: vec![BoardJoinTask {
+                task_id: "t-4".into(),
+                title: "Already moved".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let known = BTreeMap::from([("t-4".into(), "t-9".into())]);
+        let (events, _) = boards.joined_with_known(&View::default(), "n", "p", &work, &known, 11);
+        assert!(events.is_empty());
+        assert_eq!(
+            boards.by_project.lock().unwrap()["p"].active_task_count("p"),
+            0
+        );
+
+        let mut next = work;
+        next.tasks.push(BoardJoinTask {
+            task_id: "t-5".into(),
+            title: "New card".into(),
+            ..Default::default()
+        });
+        let (events, _) = boards.joined_with_known(&View::default(), "n", "p", &next, &known, 12);
+        let retired: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Body::LegacyTaskRetired(row) => {
+                    Some((row.source_task_id.as_str(), row.shared_task_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(retired, [("t-5", "t-1")]);
+        assert_eq!(
+            boards.by_project.lock().unwrap()["p"].active_task_count("p"),
+            1
+        );
     }
 
     #[test]

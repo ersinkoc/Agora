@@ -455,6 +455,13 @@ doctor-board-rows-aside = Bu makinenin kendi görev listesindeki { $detail ->
 doctor-board-rows-aside-unreadable = Bu makinenin kendi görev listesinden ayrılan kartların bulunduğu { $detail } dosyası okunamıyor. Yerel hizmet dosyayı silmez. Dosya yeniden okunabilir hale gelene kadar okunamayan bir kart listenin açılmasını engeller. Görevler reddedilir, kayıtlar korunur.
 doctor-board-project-former-id = Bu makine { $detail } projesini hem eski adıyla hem de yeni adıyla ({ $now }) tutuyor. Depo taşınmış ya da adın yalnızca büyük ve küçük harfleri değişmiş olabilir. Hiçbir şey birleştirilmedi veya silinmedi. Eski adın altındaki kartlar korunuyor. Görev listesinin geri kalanı kullanılabilir.
 doctor-board-rows-aside-near-full = Bu makinenin kendi görev listesinden ayrılan kartların bulunduğu { $path } dosyası %{ $detail } dolu. Dosya dolarsa okunamayan bir kart, siz dosyayı temizleyene kadar listenin açılmasını engeller. Görevler reddedilir, kayıtlar korunur. Dosyayı inceleyip elle silin.
+doctor-kept-tasks-corrupt = Görev listesinin bozuk dosyası { $detail } konumuna ayrıldı. Kartları yüklenmedi; bu kopyayı silmeden önce inceleyin.
+doctor-kept-tasks-unreadable = Görev listesinin kart dosyası { $detail } konumunda okunamıyor. Yerel hizmeti yeniden başlatmadan önce dosyayı ve izinlerini denetleyin.
+doctor-kept-tasks-age = Görev listesinin son kayıtlı kopyası { $detail } saniye önce yazıldı. Bu dosyayı okumayan eski bir sürüme dönüşte kopya geride kalabilir.
+doctor-kept-tasks-write-failed = Görev listesi son değişikliklerini { $detail } dosyasına kaydedemedi. Son sağlam kopya korunuyor; boş alanı ve izinleri denetleyin, gerekirse yerel hizmeti yeniden başlatın.
+doctor-kept-tasks-overflow = { $detail } projesinde tamamlanmamış { $count } kart var. Paylaşılan listeye geçiş için en çok 500 kart kalana kadar kartları bitirin veya arşivleyin.
+doctor-kept-tasks-marked = { $detail } projesinde devre işaretlenmiş { $count } kart var. Yerel hizmet, son yanıtından sonraki 30 gün boyunca bunları tekrarı destekleyen Agora'ya yeniden bildirebilir.
+doctor-kept-tasks-old-hub = { $detail } projesinde eski bir Agora'ya bir kez bildirilip ayrılmış { $count } kart var. Bu Agora'ya tekrar gönderilmezler; dosyayı temizlemeden önce paylaşılan listeyi inceleyin.
 doctor-registry-off = Herkese açık ajan listesindeki ajanlar bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
 doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan

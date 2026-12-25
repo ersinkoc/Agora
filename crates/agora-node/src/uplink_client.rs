@@ -2121,6 +2121,12 @@ where
     if promotion_offered {
         capabilities.push(promotion_capability);
     }
+    if mesh
+        .as_ref()
+        .is_some_and(|mesh| mesh.kept_tasks_available())
+    {
+        capabilities.push(agora_protocol::handshake::BOARD_JOIN_REPEAT_V1);
+    }
     // ADR-0131: offered only while the node's policy allows it (`mesh.take_next`) and its mesh reaches the hub.
     if mesh.as_ref().is_some_and(|mesh| mesh.take_next_offered()) {
         capabilities.push(agora_protocol::handshake::BOARD_TAKE_NEXT_V1);
@@ -2940,6 +2946,9 @@ where
                     }
                     if let Some(command_request::Command::BoardJoin(j)) = &req.command {
                         let (mesh, sink) = (mesh.clone(), Arc::clone(sink));
+                        // Keep the agreement from the link that carried this ask. The link can
+                        // close while the start barrier below is still waiting.
+                        let repeat = repeatable_board_join_on_link(&welcome);
                         let tx = answers_tx.clone();
                         let (rid, project) = (req.request_id.clone(), j.project_id.clone());
                         tokio::spawn(async move {
@@ -2948,7 +2957,7 @@ where
                                 return;
                             }
                             let answer = tokio::task::spawn_blocking(move || {
-                                board_join_answer(mesh.as_deref(), &rid, &project)
+                                board_join_answer(mesh.as_deref(), &rid, &project, repeat)
                             })
                             .await;
                             if let Ok(answer) = answer {
@@ -4174,10 +4183,18 @@ async fn start_held_by_hub(
 }
 
 /// The node's answer to the hub's `BoardJoin`: its unfinished local work for the project, or why it gives none.
+fn repeatable_board_join_on_link(welcome: &Welcome) -> bool {
+    welcome
+        .capabilities
+        .iter()
+        .any(|capability| capability == agora_protocol::handshake::BOARD_JOIN_REPEAT_V1)
+}
+
 fn board_join_answer(
     mesh: Option<&crate::mesh_server::MeshServer>,
     request_id: &str,
     project: &str,
+    repeat: bool,
 ) -> CommandResponse {
     use agora_protocol::{Error, ErrorCode};
     let result = match mesh {
@@ -4187,7 +4204,7 @@ fn board_join_answer(
         None => {
             Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "board.join"))
         }
-        Some(m) => m.board_join(project),
+        Some(m) => m.board_join(project, repeat),
     };
     CommandResponse {
         request_id: request_id.to_string(),
@@ -5387,6 +5404,20 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_join_repeat_follows_the_welcome_of_the_asking_link() {
+        let mut link = Welcome {
+            capabilities: vec![agora_protocol::handshake::BOARD_JOIN_REPEAT_V1.into()],
+            ..Default::default()
+        };
+        let answer_on_current = repeatable_board_join_on_link(&link);
+        assert!(answer_on_current);
+        link = Welcome::default();
+        assert!(!repeatable_board_join_on_link(&link));
+        // A later link cannot change the agreement captured for the first ask.
+        assert!(answer_on_current);
+    }
 
     /// ADR-0197 (agent-249's M1, agent-258): a dial waits for the node's answer on jobs before its first message, so its capabilities
     /// say `job.v1` when the runner turns on late; a node already decided (on or off) dials at once; one whose answer never comes waits

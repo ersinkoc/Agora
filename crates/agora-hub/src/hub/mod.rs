@@ -27,6 +27,7 @@ use crate::store::{Append, EventStore, SqliteStore, StoreError};
 
 mod activity;
 mod agent_notices;
+mod board_join_repeat;
 mod board_recover;
 mod boards;
 pub(crate) mod broadcast;

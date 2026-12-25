@@ -907,6 +907,24 @@ impl Router {
         self.send_on(node, request, agora_protocol::frame::STREAM_COMMANDS)
     }
 
+    /// Send and capture one negotiated capability from that exact link under the
+    /// same router lock. A reconnect cannot change the meaning of its late answer.
+    pub(crate) fn send_with_capability(
+        &self,
+        node: &str,
+        request: v1::CommandRequest,
+        capability: &str,
+    ) -> Result<(oneshot::Receiver<v1::CommandResponse>, bool), Error> {
+        self.send_checked(
+            node,
+            request,
+            agora_protocol::frame::STREAM_COMMANDS,
+            false,
+            agora_protocol::handshake::FLOW_V1,
+            Some(capability),
+        )
+    }
+
     /// Like [`send`](Self::send), with the stream the node answers a terminal subscription on.
     pub fn send_on(
         &self,
@@ -920,7 +938,9 @@ impl Router {
             stream,
             false,
             agora_protocol::handshake::FLOW_V1,
+            None,
         )
+        .map(|(reply, _)| reply)
     }
 
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub's own relay of the owner's `FlowEnable` or `FlowStop` of a shared
@@ -947,7 +967,9 @@ impl Router {
             agora_protocol::frame::STREAM_COMMANDS,
             false,
             agora_protocol::handshake::FLOW_SHARED_V1,
+            None,
         )
+        .map(|(reply, _)| reply)
     }
 
     /// ADR-0019 Amendment C, C3 step 2 (t-5509): [`send`](Self::send) of a `NodeUpdate` newer than this hub, which the hub found may
@@ -964,7 +986,9 @@ impl Router {
             agora_protocol::frame::STREAM_COMMANDS,
             true,
             agora_protocol::handshake::FLOW_V1,
+            None,
         )
+        .map(|(reply, _)| reply)
     }
 
     /// `flow`: the capability a `FlowEnable` or `FlowStop` needs on the link (`flow.v1` for a node's own board; `flow.shared.v1` for
@@ -976,7 +1000,8 @@ impl Router {
         stream: u32,
         ahead: bool,
         flow: &'static str,
-    ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
+        capture: Option<&str>,
+    ) -> Result<(oneshot::Receiver<v1::CommandResponse>, bool), Error> {
         let offline = || Error::new(ErrorCode::NodeOffline).with("node_id", node);
         let mut epoch = self.request_epoch.lock().unwrap_or_else(|e| e.into_inner());
         let sequence = self.next.fetch_add(1, Ordering::Relaxed);
@@ -993,6 +1018,8 @@ impl Router {
         let (reply, rx) = oneshot::channel();
         let g = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let link = g.get(node).ok_or_else(offline)?;
+        let captured =
+            capture.is_some_and(|capability| link.capabilities.iter().any(|cap| cap == capability));
         if matches!(
             request.command,
             Some(
@@ -1394,7 +1421,7 @@ impl Router {
             link.load.queued.fetch_sub(1, Ordering::Relaxed);
             return Err(offline());
         }
-        Ok(rx)
+        Ok((rx, captured))
     }
 }
 
@@ -2698,6 +2725,36 @@ mod tests {
             })
             .unwrap();
         assert_eq!(answer.await.unwrap().request_id, request.request_id);
+    }
+
+    #[tokio::test]
+    async fn a_join_offer_is_captured_on_the_link_that_holds_its_answer() {
+        let router = Router::new();
+        let (old, mut commands) = router.register_with_capabilities(
+            "n",
+            vec![agora_protocol::handshake::BOARD_JOIN_REPEAT_V1.into()],
+        );
+        let (answer, repeat) = router
+            .send_with_capability(
+                "n",
+                req("n"),
+                agora_protocol::handshake::BOARD_JOIN_REPEAT_V1,
+            )
+            .unwrap();
+        let Some(ToNode::Command { request, reply, .. }) = commands.recv().await else {
+            panic!("expected a command");
+        };
+        reply
+            .send(v1::CommandResponse {
+                request_id: request.request_id,
+                result: None,
+            })
+            .unwrap();
+        drop(old);
+        let (_replacement, _commands) = router.register("n");
+        assert!(!router.has_capability("n", agora_protocol::handshake::BOARD_JOIN_REPEAT_V1));
+        assert!(repeat, "the answer keeps the asked link's offer");
+        assert!(answer.await.is_ok(), "the answer was already in flight");
     }
 
     #[test]

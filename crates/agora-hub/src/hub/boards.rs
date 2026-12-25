@@ -1,5 +1,6 @@
 //! Project boards on the hub: membership, owed notices, board calls, dispatch provenance and take-next.
 
+use super::board_join_repeat::RepeatMap;
 use super::*;
 use agora_protocol::v1::{
     BoardJoinCommit, BoardJoinOutcome, BoardJoinV2, BoardJoinV2Result, LocalTaskBoardState,
@@ -595,19 +596,73 @@ impl Hub {
         node: &str,
         project: &str,
         work: &agora_protocol::v1::BoardJoinResult,
+        repeat: Option<bool>,
         now_ms: u64,
     ) -> Vec<crate::board::Notice> {
         let mut g = self.lock();
         self.boards.release_legacy_join(project);
+        let Some(repeat) = repeat else {
+            self.boards.join_settled(node, project);
+            return Vec::new();
+        };
         let Ok((key, mut notices)) = self.restore_board(&mut g, project, now_ms) else {
             return Vec::new();
         };
+        if !repeat {
+            let mut changes =
+                self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+            g.board_restarts.remove(project);
+            let (events, joined) = self.boards.joined(&g.view, node, project, work, now_ms);
+            changes.extend(events);
+            self.record_accepted_board_changes(&mut g, project, &key, changes, now_ms);
+            notices.extend(joined);
+            return notices;
+        }
+        // The node and project are chosen by the authenticated hub connection and its shared
+        // project record, not from fields in the node's answer.
+        let mut repeated = match RepeatMap::read(self.store(), node, project, now_ms) {
+            Ok(map) if map.has_room(work) => map,
+            Ok(_) => {
+                crate::log_line!("board: ordinary join map full for {node}/{project}");
+                self.boards.join_settled(node, project);
+                return Vec::new();
+            }
+            Err(error) => {
+                crate::log_line!(
+                    "board: ordinary join map unavailable for {node}/{project}: {error:?}"
+                );
+                self.boards.join_settled(node, project);
+                return Vec::new();
+            }
+        };
+        let before = self.boards.checkpoint(project);
         let mut changes =
             self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
-        g.board_restarts.remove(project);
-        let (events, joined) = self.boards.joined(&g.view, node, project, work, now_ms);
+        let restarts = g.board_restarts.remove(project);
+        let (events, joined) =
+            self.boards
+                .joined_with_known(&g.view, node, project, work, &repeated.known(), now_ms);
+        repeated.accepted(node, project, work, &events, now_ms);
         changes.extend(events);
-        self.record_accepted_board_changes(&mut g, project, &key, changes, now_ms);
+        let setting = RepeatMap::key(node, project);
+        let stored = repeated.bytes().and_then(|bytes| {
+            self.store_board(
+                &mut g,
+                project,
+                &key,
+                changes,
+                (&[(setting, bytes)], None),
+                now_ms,
+            )
+        });
+        if let Err(error) = stored {
+            crate::log_line!("board: ordinary join not stored for {node}/{project}: {error:?}");
+            self.boards.restore(project, before);
+            if let Some(restarts) = restarts {
+                g.board_restarts.insert(project.to_owned(), restarts);
+            }
+            return Vec::new();
+        }
         notices.extend(joined);
         notices
     }

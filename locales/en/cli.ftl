@@ -468,6 +468,13 @@ doctor-board-rows-aside = { $detail ->
 doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read keeps the board from opening: its tasks are refused, and its store is kept as it is.
 doctor-board-project-former-id = This machine's board keeps project { $detail } under that name, because it also holds the same project under its current name, { $now } (its repository moved, or its name differs only in letter case). Nothing was merged or removed: the cards under the old name stay as they were and the rest of the board runs.
 doctor-board-rows-aside-near-full = The file of cards this machine's board set aside, { $path }, is { $detail }% full. Once it is full, a card the board cannot read keeps the board from opening (its tasks are refused, and its store is kept as it is) until you clear the file: look at what it holds, then delete it by hand.
+doctor-kept-tasks-corrupt = The board's damaged file was set aside at { $detail }. Its cards were not loaded; inspect this copy before removing it.
+doctor-kept-tasks-unreadable = The board's card file cannot be read at { $detail }. Check the file and its permissions before restarting the local service.
+doctor-kept-tasks-age = The board's last saved copy is { $detail } seconds old. An older release that does not read it can leave it behind during a rollback.
+doctor-kept-tasks-write-failed = The board could not save its latest changes to { $detail }. Its last good copy remains; check free space and permissions, then restart the local service if needed.
+doctor-kept-tasks-overflow = Project { $detail } has { $count } unfinished cards. Its move to a shared board waits until you finish or archive enough cards to leave at most 500.
+doctor-kept-tasks-marked = Project { $detail } has { $count } cards marked for handover. The local service will repeat them to Agora when it supports repeat joins until 30 days after its last answer.
+doctor-kept-tasks-old-hub = Project { $detail } has { $count } cards set aside after one handover answer to an older Agora. They will not be sent to that Agora again; inspect the shared board before clearing the file.
 doctor-registry-off = Agents from the public agent list are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
 doctor-registry-denied = { $detail ->
         [one] 1 agent from the public agent list is

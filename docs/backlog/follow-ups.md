@@ -107,10 +107,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window
   needs an ADR and approval for an additive schema change so the standby can report a reason code and the time it checked.
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
-  team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card that the machine lost at a
-  restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment
-  D](../adr/0125-review-a-task-before-accepting-it.md): editing cards that the machine forgets would be worse. The edits would go to
+  team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card lost before
+  [ADR-0125 Amendment D](../adr/0125-review-a-task-before-accepting-it.md) can stay "Doing" there with no way to remove it. A saved ordinary board now survives a restart;
+  editing its cards in the window remains a separate step. The edits would go to
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
+- **An ordinary handover above 500 unfinished cards needs batches.** The node now refuses the whole join and keeps its local cards; `agora doctor` names the project and count. A future protocol decision can give batches their own durable acknowledgments.
+- **The ordinary join repeat map needs cleanup across project spelling changes.** If the hub merges two spellings after a folding update, a repeat under the new key cannot find an old spelling's map. The map also has no global pruning for nodes that never reconnect. A full or unreadable map leaves the node repeating while the hub logs the refusal; `agora doctor` should surface that hub state.
 - **An idle Agora still wakes a laptop more than 200 times a second, all its processes together** (t-13731, t-13895, t-13912). The table
   [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
   risk. Left are the two links, the largest (80 to 90), the keeper and the inbox writer; the links and the writer need the benchmark that is
@@ -722,3 +724,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
+  then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
+  Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.

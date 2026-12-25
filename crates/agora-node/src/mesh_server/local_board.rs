@@ -32,6 +32,7 @@ use teams::TeamWrite;
 use teams::{StoredHolders, StoredTeam};
 
 const FILE: &str = "local-task-boards.json";
+type PlainAside = Vec<(String, &'static str)>;
 const VERSION: u32 = 1;
 /// ADR-0155: the store's version once it holds anything an older node could not keep: a project adopted for its team without Review
 /// (`review_off`), a team, or a card's review provenance (the task it reviews, the agents that held it). An older node refuses to open
@@ -168,7 +169,7 @@ enum State {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Row {
+pub(super) struct Row {
     id: String,
     project: String,
     title: String,
@@ -209,6 +210,26 @@ struct Row {
 }
 
 impl Row {
+    pub(super) fn kept_id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn kept_project(&self) -> &str {
+        &self.project
+    }
+
+    pub(super) fn kept_done(&self) -> bool {
+        self.state == State::Done
+    }
+
+    pub(super) fn kept_links(&self) -> impl Iterator<Item = &str> {
+        self.parents
+            .iter()
+            .map(String::as_str)
+            .chain(self.dependencies.iter().map(String::as_str))
+            .chain(self.reviews.iter().map(String::as_str))
+    }
+
     /// Whether the row holds what only a [`VERSION_4`] store keeps.
     fn has_transfer_state(&self) -> bool {
         self.checkpoint.is_some()
@@ -394,7 +415,7 @@ impl Row {
         }
     }
 
-    fn from_entry(task: TaskEntry) -> Self {
+    pub(super) fn from_entry(task: TaskEntry) -> Self {
         Self {
             id: task.id.as_str().into(),
             project: task.project,
@@ -437,7 +458,7 @@ impl Row {
         self.reviews.is_some() || self.holders.is_some() || self.authors.is_some()
     }
 
-    fn into_entry(self) -> io::Result<TaskEntry> {
+    pub(super) fn into_entry(self) -> io::Result<TaskEntry> {
         let status = match self.state {
             State::Open => TaskStatus::Open,
             State::Claimed => TaskStatus::Claimed,
@@ -856,6 +877,7 @@ impl LocalBoards {
                     stored.revision,
                     stored.version,
                     mesh.limits(),
+                    true,
                 )?;
                 // ADR-0155: a store written before the team writer was on does not say who held its cards. Once it is on, every such card
                 // counts as held by every agent, so none may review it (fail closed, once: the next write keeps it so).
@@ -946,7 +968,7 @@ impl LocalBoards {
     /// each list in the store's order. Only what makes the whole store unreadable is an error: its next number or its count of rows.
     /// A row that fails its own checks is set aside, and so is every row whose parent or dependency is not among those that open, until
     /// none is left; no link is rewritten. Rows sharing an id are all set aside, as neither is known to be the right one.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn sort_rows(
         next: u64,
         projects: &BTreeSet<String>,
@@ -955,8 +977,9 @@ impl LocalBoards {
         revision: u64,
         version: u32,
         limits: Limits,
+        enforce_count: bool,
     ) -> io::Result<(Vec<Row>, Vec<TaskEntry>, Vec<(Row, &'static str)>)> {
-        if next == 0 || next >= super::MAX_FIRST_ID || rows.len() > MAX_TASKS {
+        if next == 0 || next >= super::MAX_FIRST_ID || (enforce_count && rows.len() > MAX_TASKS) {
             return Err(invalid());
         }
         let mut seen = BTreeMap::<&str, usize>::new();
@@ -1056,6 +1079,51 @@ impl LocalBoards {
             }
         }
         Ok((kept, entries, aside))
+    }
+
+    /// The plain board uses the same row format and bounds, but has no Review or team. A damaged
+    /// kept-tasks file is set aside whole, so none of its rows may be silently dropped.
+    pub(super) fn read_plain_rows(
+        next: u64,
+        rows: Vec<Row>,
+        node: &str,
+        revision: u64,
+        limits: Limits,
+    ) -> io::Result<Vec<TaskEntry>> {
+        let projects = rows.iter().map(|row| row.project.clone()).collect();
+        let (_, entries, aside) = Self::sort_rows(
+            next, &projects, rows, node, revision, VERSION_8, limits, true,
+        )?;
+        if !aside.is_empty()
+            || entries
+                .iter()
+                .any(|entry| entry.status == TaskStatus::Review || entry.review.is_some())
+        {
+            return Err(invalid());
+        }
+        Ok(entries)
+    }
+
+    /// The plain writer keeps every row its strict reader will open at the next start. A bad
+    /// row and cards depending on it are left out with their IDs and reason words for the log.
+    pub(super) fn writable_plain_rows(
+        next: u64,
+        rows: Vec<Row>,
+        node: &str,
+        revision: u64,
+        limits: Limits,
+    ) -> io::Result<(Vec<Row>, PlainAside)> {
+        let (candidate, refused): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| row.state != State::Review && row.review.is_none());
+        let mut aside: Vec<_> = refused.into_iter().map(|row| (row.id, "review")).collect();
+        let projects = candidate.iter().map(|row| row.project.clone()).collect();
+        let (kept, _, damaged) = Self::sort_rows(
+            next, &projects, candidate, node, revision, VERSION_8, limits, false,
+        )?;
+        aside.extend(damaged.into_iter().map(|(row, reason)| (row.id, reason)));
+        aside.sort();
+        Ok((kept, aside))
     }
 
     pub(super) fn mutate<T>(

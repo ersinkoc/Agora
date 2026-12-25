@@ -405,6 +405,43 @@ fn a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
     );
 }
 
+/// F518958: the ordinary board keeps a held agent's claim across a real node stop and start,
+/// without enabling local Review or changing the board's writer.
+#[test]
+fn a_plain_one_machine_board_keeps_a_held_agents_claim_over_a_node_restart() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("plain-board-restart");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    let tool = |name: &str, args: serde_json::Value| -> serde_json::Value {
+        let answer = mesh_call(&socket, name, args).expect("the mesh answers");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("a tool answer");
+        serde_json::from_str(text).expect("a JSON tool answer")
+    };
+    let made = tool(
+        "task_create",
+        serde_json::json!({"title":"kept through restart"}),
+    );
+    let task = made["task_id"].as_str().expect("task id").to_owned();
+    assert_eq!(
+        tool("task_claim", serde_json::json!({"task_id":task}))["ok"],
+        true
+    );
+    drop(node);
+
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    let rows = tool("task_list", serde_json::json!({"task_id":task}));
+    assert_eq!(rows[0]["status"], "claimed", "{rows}");
+    assert_eq!(rows[0]["owner"], id, "{rows}");
+}
+
 /// F519067, agent-305's question 2: a dispatched task's prompt waits behind a kept chat agent's turn when its node restarts (the
 /// project's own board kept over it). Once the turn ends, the task is open again and its prompt was never sent; the notice that
 /// drops it keeps no words.

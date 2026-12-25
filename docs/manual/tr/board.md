@@ -18,7 +18,11 @@ sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerin
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
 İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni görev listesi başlat…** ile boş bir pano açabilirsiniz.
 
-Projeniz yalnızca bir makinede mi, İnceleme ve ekip olmadan mı çalışıyor? O makinenin hizmeti yeniden başladığında ajanlar görev kartlarını unutabilir; pencere kartları göstermeyi sürdürür. Güncellemeden veya yeniden başlatmadan önce açık kartları not edin. İnceleme açık olan veya ekip için benimsenen görev listesi o makinede saklanır; paylaşılan projenin görev listesi Agora’nın çalıştığı makinede tutulur.
+İnceleme ve ekip olmadan yalnızca bir makinede çalışan projenin kartları, o makinenin veri klasöründeki `kept-tasks.json` dosyasına kaydedilir. Değişiklikler yaklaşık yarım saniyede bir ve normal kapanışta tekrar yazılır. Ani güç kesintisinde son yazımdan sonraki değişiklikler kaybolabilir. Geri gelen çalışan ajan görevini korur; kaybolan ajanın kartı açık duruma döner. İnceleme açık olan veya ekip için benimsenen görev listesinin ayrı bir kaydı vardır; paylaşılan projenin listesini Agora tutar.
+
+Proje paylaşıldığında makine, tamamlanmamış kartları Agora'ya vermeden önce dosyada devir için işaretler; güncel Agora aynı yanıtı kartları çoğaltmadan tekrar kabul edebilir. Tamamlanmamış veya işaretli kartların toplamı 500'ü aşıyorsa paylaşmadan önce yeterli kartı bitirin ya da arşivleyin; eski bir Agora'ya tek yanıtla ayrılmış kartları `agora doctor` gösterir.
+
+Dosya en çok 4.096 kart veya 16 MiB tutar. Eski bir sürüme dönüşte o sürüm dosyayı okumaz; o sırada yapılan işler kayıtlı kartları güncelliğini yitirmiş hale getirebilir ve bu değişiklikten önce kaybolan kartlar pencereden geri çıkarılamaz.
 
 ## Görevlerin sütunlar arasında ilerlemesi
 

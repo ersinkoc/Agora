@@ -33,7 +33,9 @@ pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
 mod inbox_wakes;
 mod jobs;
+mod kept_tasks;
 pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
+pub(crate) use kept_tasks::doctor_checks as kept_task_doctor_checks;
 mod leases;
 mod local_board;
 pub(crate) use local_board::{former_keys, rows_aside};
@@ -2459,6 +2461,8 @@ pub struct MeshServer {
     /// Serializes local writers. Take it before the broker lock when both are needed.
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
+    kept_tasks: Arc<Mutex<Option<kept_tasks::KeptTasks>>>,
+    join_overflow: Mutex<HashMap<String, usize>>,
     /// Whether this node offers local Review boards: a board opened at startup with at least one project whose Review is on. A
     /// project adopted for its team (ADR-0155) is written on the board with its Review off, so adoption alone never sets it.
     local_review_available: AtomicBool,

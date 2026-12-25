@@ -10211,6 +10211,122 @@ mod hub_tests {
         }
     }
 
+    fn shared_plain_project_for_repeat_test(hub: &Hub) {
+        let sup = support();
+        for node in ["n", "other"] {
+            let mut session = open_session(hub, &sup, node);
+            hub.ingest(&mut session, &online(node, 1)).unwrap();
+            for event in in_project(node, 2, "p") {
+                hub.ingest(&mut session, &event).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_join_answer_survives_a_closed_link_and_a_hub_reopen_without_a_second_card() {
+        use agora_protocol::v1::{BoardJoinResult, BoardJoinTask};
+        let (hub, path) = hub_on_file("ordinary-join-repeat");
+        shared_plain_project_for_repeat_test(&hub);
+        let work = BoardJoinResult {
+            tasks: vec![BoardJoinTask {
+                task_id: "t-8".into(),
+                title: "kept card".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(hub.board_joined("n", "p", &work, None, 99).is_empty());
+        assert!(hub.view().0.tasks.is_empty());
+        // The asked connection has already ended. Its offer, captured at ask time,
+        // must still govern the answer that was in flight.
+        hub.board_joined("n", "p", &work, Some(true), 100);
+        assert_eq!(hub.view().0.tasks.len(), 1);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        hub.board_joined("n", "p", &work, Some(true), 101);
+        assert_eq!(hub.view().0.tasks.len(), 1);
+        assert!(hub
+            .store()
+            .setting(&super::board_join_repeat::RepeatMap::key("n", "p"))
+            .unwrap()
+            .is_some());
+        remove_db(&path);
+    }
+
+    #[test]
+    fn a_repeated_join_does_not_restore_a_released_path() {
+        use agora_protocol::v1::{BoardJoinLease, BoardJoinResult, BoardJoinTask};
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        shared_plain_project_for_repeat_test(&hub);
+        let now = crate::server::now_ms();
+        let first = BoardJoinResult {
+            tasks: vec![BoardJoinTask {
+                task_id: "t-8".into(),
+                title: "kept card".into(),
+                ..Default::default()
+            }],
+            leases: vec![BoardJoinLease {
+                path: "src/held.rs".into(),
+                agent_id: "a".into(),
+                expires_at_ms: now + 300_000,
+            }],
+        };
+        hub.board_joined("n", "p", &first, Some(true), now);
+        assert_eq!(hub.view().0.leases.len(), 1);
+        let lease = lease_try(&hub, "n", "src/held.rs").unwrap();
+        board_result(call_task_board(
+            &hub,
+            "n",
+            "lease_release",
+            serde_json::json!({"lease_id": lease}),
+        ));
+        assert!(hub.view().0.leases.is_empty());
+        let repeated = BoardJoinResult {
+            tasks: first.tasks,
+            leases: Vec::new(),
+        };
+        hub.board_joined("n", "p", &repeated, Some(true), now + 1);
+        assert!(hub.view().0.leases.is_empty());
+        assert!(lease_try(&hub, "other", "src/held.rs").is_ok());
+    }
+
+    #[test]
+    fn a_refused_join_map_write_creates_no_card_notice_or_map_line() {
+        use agora_protocol::v1::{BoardJoinResult, BoardJoinTask};
+        let (hub, path) = hub_on_file("ordinary-join-refused-map");
+        shared_plain_project_for_repeat_test(&hub);
+        let work = BoardJoinResult {
+            tasks: vec![BoardJoinTask {
+                task_id: "t-8".into(),
+                title: "kept card".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER no_join_map BEFORE INSERT ON settings WHEN NEW.key LIKE 'board_join_repeat.%'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        assert!(hub
+            .board_joined("n", "p", &work, Some(true), 100)
+            .is_empty());
+        assert!(hub.view().0.tasks.is_empty());
+        assert!(hub
+            .store()
+            .setting(&super::board_join_repeat::RepeatMap::key("n", "p"))
+            .unwrap()
+            .is_none());
+        other.execute_batch("DROP TRIGGER no_join_map;").unwrap();
+        hub.board_joined("n", "p", &work, Some(true), 101);
+        assert_eq!(hub.view().0.tasks.len(), 1);
+        drop(other);
+        drop(hub);
+        remove_db(&path);
+    }
+
     fn call_task_board(
         hub: &Hub,
         node: &str,

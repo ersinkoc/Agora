@@ -506,6 +506,9 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         );
     }
     out.extend(board_rows_aside(&inputs.data_dir));
+    out.extend(crate::mesh_server::kept_task_doctor_checks(
+        &inputs.data_dir,
+    ));
     out.extend(hook_grants_kept(&inputs.data_dir));
     out.extend(program_reads_kept(&inputs.data_dir));
     out.extend(board_rows_aside_near_full(&inputs.data_dir));

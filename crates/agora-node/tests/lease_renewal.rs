@@ -580,7 +580,7 @@ fn a_local_lease_handed_to_the_board_is_renewed_there() {
     // A second machine checks the project out: the hub asks for the node's work and puts each lease on the board for its holder.
     board.shared.store(true, Ordering::SeqCst);
     board.joining.store(true, Ordering::SeqCst);
-    let handed = server.board_join("p").unwrap();
+    let handed = server.board_join("p", false).unwrap();
     assert_eq!(handed.leases.len(), 1);
     for l in &handed.leases {
         let r = board.call(

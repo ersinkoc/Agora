@@ -53,6 +53,8 @@ pub const FLEET_STATUS_V1: &str = "mesh.fleet_status.v1";
 pub const BOARD_LOCAL_REVIEW_V1: &str = "board.local_review.v1";
 /// ADR-0125 Amendment A: a durable node-local Review board promotion.
 pub const BOARD_JOIN_V2: &str = "board.join.v2";
+/// ADR-0125 Amendment D: a node repeats an ordinary board join after a lost answer.
+pub const BOARD_JOIN_REPEAT_V1: &str = "board.join.repeat.v1";
 /// ADR-0148: shared board edits in windows and agent give-backs over the node link.
 pub const BOARD_EDIT_V1: &str = "board.edit.v1";
 /// ADR-0148: task detail/history and guarded shared dispatch reassignment.
@@ -411,6 +413,7 @@ pub const NAMED: &[&str] = &[
     BOARD_SUBTASKS_V1,
     BOARD_LOCAL_REVIEW_V1,
     BOARD_JOIN_V2,
+    BOARD_JOIN_REPEAT_V1,
     BOARD_EDIT_V1,
     BOARD_HISTORY_V1,
     BOARD_STAGE_V1,

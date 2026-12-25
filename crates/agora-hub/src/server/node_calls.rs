@@ -526,7 +526,13 @@ pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
     };
     // ADR-0115: an older node hands over the work it holds under its own spelling of the project.
     let req = hub.spelled_for(&node, req);
-    let reply = match hub.router().send(&node, req) {
+    // Capture the offer on the exact link that takes the ask. It may close or
+    // reconnect before the answer is handled.
+    let (reply, repeat) = match hub.router().send_with_capability(
+        &node,
+        req,
+        agora_protocol::handshake::BOARD_JOIN_REPEAT_V1,
+    ) {
         Ok(r) => r,
         Err(_) => {
             hub.cancel_legacy_join(&node, &project);
@@ -544,7 +550,7 @@ pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
                     })),
                 ..
             }) => {
-                for n in hub.board_joined(&node, &project, &work, now_ms()) {
+                for n in hub.board_joined(&node, &project, &work, Some(repeat), now_ms()) {
                     board_notice(&hub, &n);
                 }
             }
