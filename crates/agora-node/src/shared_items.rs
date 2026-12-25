@@ -2576,7 +2576,8 @@ impl SharedItems {
     }
 
     /// Writes the file of an item in use. Its owner may have put it back while its old file is still marked: that one is replaced, and
-    /// only then the mark goes.
+    /// only then the mark goes. A mark that cannot be removed then makes the next start drop the item until the hub lists it again: the safe
+    /// side.
     fn keep_file(&self, st: &mut State, w: &ShareItemSigned) {
         let file = self.dir.join(format!("{}.pb", w.name));
         if agora_platform::write_private(&file, &w.encode_to_vec()).is_ok()

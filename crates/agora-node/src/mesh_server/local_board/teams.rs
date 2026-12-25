@@ -24,35 +24,35 @@ const MAX_ID: usize = 256;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredTeam {
-    project: String,
-    version: u64,
-    members: Vec<StoredMember>,
+    pub(super) project: String,
+    pub(super) version: u64,
+    pub(super) members: Vec<StoredMember>,
     /// ADR-0155 slice 2: the leader's grant in force, as the owner's signed `TeamGrant` (lowercase hex of its bytes). Only in a store at
     /// [`super::VERSION_3`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    grant: Option<String>,
+    pub(super) grant: Option<String>,
     /// ADR-0169 (t-6003): the flow the owner enabled, as the owner's signed `FlowStatement` (lowercase hex of its bytes). Only in a store
     /// at [`super::VERSION_5`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    flow: Option<String>,
+    pub(super) flow: Option<String>,
     /// ADR-0169 Amendment D (t-11088): the other flows in force beside [`Self::flow`] (which is the one enabled last), each the owner's
     /// signed statement in lowercase hex, in the order they were enabled. Only in a store at [`super::VERSION_8`]; a team with one flow
     /// is written as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    flows: Vec<String>,
+    pub(super) flows: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    specialists: Option<String>,
+    pub(super) specialists: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StoredMember {
-    node: String,
-    agent: String,
-    first_run: String,
-    role: String,
+pub(super) struct StoredMember {
+    pub(super) node: String,
+    pub(super) agent: String,
+    pub(super) first_run: String,
+    pub(super) role: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    binding: Option<String>,
+    pub(super) binding: Option<String>,
 }
 
 /// ADR-0155 decision 5: the agents that ever held a task, as a row keeps them. `overflow`: more than the board remembers, so every agent
@@ -179,7 +179,7 @@ fn unhex(text: &str, max: usize) -> Option<Vec<u8>> {
 
 /// ADR-0169 (t-6003): a stored flow read back: the owner's statement decoded and read as the writer took it (its signature was checked
 /// when it was taken). A flow of 64 KiB and its statement's other fields fit in 80 KiB.
-fn stored_flow(text: &str) -> Option<agora_core::team::KeptFlow> {
+pub(super) fn stored_flow(text: &str) -> Option<agora_core::team::KeptFlow> {
     let bytes = unhex(text, 80 * 1024)?;
     // ADR-0185: a pinned flow's complete enable record (a zero byte first, never an ordinary statement); everything else as before.
     if bytes.first() == Some(&0) {
@@ -199,6 +199,27 @@ fn stored_grant(text: &str) -> Option<agora_core::team::LeaderGrant> {
     let grant = crate::mesh_server::team_writer::grant_of(&wire)?;
     // Read back exactly as it was written.
     (grant.statement == bytes).then_some(grant)
+}
+
+/// t-15500: the stored catalogue `text` without the assignments of agents that are not among `members`; `None` when it cannot be read.
+pub(super) fn specialists_of_members(text: &str, members: &[StoredMember]) -> Option<String> {
+    let bytes = unhex(text, agora_mesh::specialists::MAX_BYTES)?;
+    let mut wire: agora_protocol::v1::SpecialistCatalogue =
+        prost::Message::decode(bytes.as_slice()).ok()?;
+    // Read back exactly as it was written, as `restore` asks: nothing it does not know is dropped unseen.
+    if prost::Message::encode_to_vec(&wire) != bytes {
+        return None;
+    }
+    wire.assignments.retain(|a| {
+        a.agent.as_ref().is_some_and(|agent| {
+            members.iter().any(|m| {
+                m.node == agent.node_id
+                    && m.agent == agent.agent_id
+                    && m.first_run == statement_hex(&agent.first_run_id)
+            })
+        })
+    });
+    Some(statement_hex(&prost::Message::encode_to_vec(&wire)))
 }
 
 /// The teams a store kept, checked as this node writes them: a positive version, members within bounds, one team per project.

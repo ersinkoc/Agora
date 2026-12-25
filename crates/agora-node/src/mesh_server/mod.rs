@@ -38,7 +38,7 @@ pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 pub(crate) use kept_tasks::doctor_checks as kept_task_doctor_checks;
 mod leases;
 mod local_board;
-pub(crate) use local_board::{former_keys, rows_aside};
+pub(crate) use local_board::{former_keys, rows_aside, team_aside};
 mod replies;
 mod server;
 pub(crate) mod team_writer;

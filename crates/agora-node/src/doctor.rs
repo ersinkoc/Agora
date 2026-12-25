@@ -46,6 +46,36 @@ pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
     }
 }
 
+/// t-15500: `board-team-aside` (detail: the project; `member`, `field`, `path`: the store as it was) for each team member the board could
+/// not read, who has no role since, and `board-team-part-aside` (no `member`) for each other part of a team. The file they are listed in
+/// is `list`; one that cannot be read is said (`board-team-aside-unreadable`), never a silent zero.
+pub(crate) fn board_team_aside(data_dir: &std::path::Path) -> Vec<Check> {
+    use crate::mesh_server::team_aside::{kept, shown, FILE};
+    let list = data_dir.join(FILE).display().to_string();
+    let Ok(rows) = kept(data_dir) else {
+        return vec![check("board-team-aside-unreadable", Status::Warn, list)];
+    };
+    rows.into_iter()
+        .map(|(row, store)| {
+            let mut args = vec![
+                ("field", shown(&row.field)),
+                ("path", data_dir.join(store).display().to_string()),
+                ("list", list.clone()),
+            ];
+            let id = if row.member.is_empty() {
+                "board-team-part-aside"
+            } else {
+                args.push(("member", shown(&row.member)));
+                "board-team-aside"
+            };
+            Check {
+                args,
+                ..check(id, Status::Warn, shown(&row.project))
+            }
+        })
+        .collect()
+}
+
 /// ADR-0050 Amendment D (t-10581 S3): `hook-grant-kept` (detail: the agent's SID; `reason`: the platform's stable code; `pid`: the
 /// process holding its job, empty where the record names none) for each hooks file grant the journal keeps (Windows). A grant a running
 /// process holds is a note (the local service's own live runs, or an older one still ending); any other is kept until something changes
@@ -506,6 +536,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         );
     }
     out.extend(board_rows_aside(&inputs.data_dir));
+    out.extend(board_team_aside(&inputs.data_dir));
     out.extend(crate::mesh_server::kept_task_doctor_checks(
         &inputs.data_dir,
     ));

@@ -21,6 +21,9 @@ mod pauses;
 mod promotion;
 pub(crate) mod rows_aside;
 mod task_transfers;
+pub(crate) mod team_aside;
+#[cfg(test)]
+mod team_aside_tests;
 pub(super) mod teams;
 pub(super) use checkpoints::CheckpointWrite;
 use checkpoints::StoredCheckpoint;
@@ -293,7 +296,7 @@ impl std::fmt::Display for AsideNotKept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "cards that cannot be read were not kept aside: {}",
+            "rows that cannot be read were not kept aside: {}",
             self.cause
         )
     }
@@ -781,7 +784,8 @@ impl LocalBoards {
         boards.team_writer = team_writer;
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
-                let mut stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+                // t-15500: a row of the team section this node cannot read is set aside, not the whole board.
+                let (mut stored, team_aside) = team_aside::read(&bytes).ok_or_else(invalid)?;
                 let (folded, left) = fold_moved(&mut stored);
                 if folded {
                     keep_before_fold(dir, &bytes).map_err(|e| {
@@ -911,6 +915,28 @@ impl LocalBoards {
                 mesh.import_tasks(stored.next, &tasks);
                 for (project, team) in &boards.teams {
                     mesh.install_team(project, team.clone());
+                }
+                if !team_aside.is_empty() {
+                    let copy = team_aside::keep(
+                        dir,
+                        stored.revision,
+                        super::now_ms(),
+                        &bytes,
+                        &team_aside,
+                    )
+                    .map_err(|cause| {
+                        let projects = boards.projects.union(configured).cloned().collect();
+                        AsideNotKept::error(projects, cause)
+                    })?;
+                    for row in &team_aside {
+                        // Operational log, not UI text; `agora doctor` says it too (`board-team-aside`).
+                        crate::log_line!(
+                            "local board: set aside a team row of project {} (member {:?}, field {:?}); the store as it was is kept in {copy}",
+                            team_aside::shown(&row.project),
+                            team_aside::shown(&row.member),
+                            team_aside::shown(&row.field)
+                        );
+                    }
                 }
                 if !aside.is_empty() {
                     // Kept before the commit below writes the store without them; a crash in between sets the same rows aside again.
@@ -1994,7 +2020,7 @@ mod tests {
     use agora_mesh::broker::AgentInfo;
     use serde_json::json;
 
-    fn agent_in(id: &str, project: &str) -> AgentInfo {
+    pub(super) fn agent_in(id: &str, project: &str) -> AgentInfo {
         AgentInfo {
             id: AgentId::new(id),
             kind: "codex".into(),
@@ -2124,7 +2150,7 @@ mod tests {
 
     /// A test's folder, removed when the test ends (before, every run left an lb-* folder in the temp folder). Bind it before what is
     /// started or opened in it, so that has ended by then.
-    struct Tmp(std::path::PathBuf);
+    pub(super) struct Tmp(std::path::PathBuf);
 
     impl std::ops::Deref for Tmp {
         type Target = std::path::PathBuf;
@@ -2151,7 +2177,7 @@ mod tests {
         }
     }
 
-    fn fresh_dir(name: &str) -> Tmp {
+    pub(super) fn fresh_dir(name: &str) -> Tmp {
         let dir = std::env::temp_dir().join(format!("lb-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
@@ -3297,46 +3323,55 @@ mod tests {
         assert_eq!(restored.team("p").flow().map(|f| f.version), Some(3));
         assert_eq!(restored.flows_of("p").len(), 3, "each with its run");
         drop(restored);
+        // The versions of the flows left in force, each with its run; `None` when the store is refused.
         let opens = |stored: &serde_json::Value| {
             std::fs::write(dir.join(FILE), serde_json::to_vec(stored).unwrap()).unwrap();
             let mut mesh = Mesh::new(Limits::default());
-            LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).is_ok()
+            let board =
+                LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).ok()??;
+            assert_eq!(board.flows_of("p").len(), versions(&board).len());
+            Some(versions(&board))
         };
         let changed = |change: &dyn Fn(&mut serde_json::Value)| {
             let mut s = stored.clone();
             change(&mut s);
             s
         };
-        // Several flows at an older version; the others out of order; others without the one enabled last; the last one written among
-        // the others; version 8 with one flow only.
-        assert!(!opens(&changed(&|s| s["version"] = json!(VERSION_7))));
-        assert!(!opens(&changed(&|s| {
-            s["teams"][0]["flows"].as_array_mut().unwrap().reverse()
-        })));
-        assert!(!opens(&changed(&|s| {
-            s["teams"][0].as_object_mut().unwrap().remove("flow");
-        })));
-        assert!(!opens(&changed(&|s| {
+        // Several flows at an older version: the store is not one this node wrote.
+        let older = changed(&|s| s["version"] = json!(VERSION_7));
+        assert_eq!(opens(&older), None);
+        // t-15500: flows this node did not write so are set aside, and the board opens. The others out of order, or the last one written
+        // among the others: none is known to be in force.
+        let reversed = changed(&|s| s["teams"][0]["flows"].as_array_mut().unwrap().reverse());
+        assert_eq!(opens(&reversed), Some(vec![]));
+        let among = changed(&|s| {
             let t = &mut s["teams"][0];
             let last = t["flow"].clone();
             t["flow"] = t["flows"][1].clone();
             t["flows"][1] = last;
-        })));
-        assert!(!opens(&changed(&|s| {
-            s["teams"][0].as_object_mut().unwrap().remove("flows");
-        })));
-        // t-11088 b4a: a flow in force without its run; a run twice; a run of a flow not in force.
-        assert!(!opens(&changed(&|s| {
-            s["flows"].as_array_mut().unwrap().remove(0);
-        })));
-        assert!(!opens(&changed(&|s| {
-            let first = s["flows"][0].clone();
+        });
+        assert_eq!(opens(&among), Some(vec![]));
+        // Without the one enabled last, or without the others: what is there stays.
+        let no_last = changed(&|s| drop(s["teams"][0].as_object_mut().unwrap().remove("flow")));
+        assert_eq!(opens(&no_last), Some(vec![1, 2]));
+        let no_others = changed(&|s| drop(s["teams"][0].as_object_mut().unwrap().remove("flows")));
+        assert_eq!(opens(&no_others), Some(vec![3]));
+        // t-11088 b4a: a flow in force without its run; a run twice; a run of a flow not in force: that flow alone goes.
+        let no_run = changed(&|s| drop(s["flows"].as_array_mut().unwrap().remove(0)));
+        let run_twice = changed(&|s| {
+            let mut first = s["flows"][0].clone();
+            first["tasks_taken"] = json!(7);
             s["flows"].as_array_mut().unwrap().push(first);
-        })));
-        assert!(!opens(&changed(
-            &|s| s["flows"][0]["sha256"] = json!("ab".repeat(32))
-        )));
-        assert!(opens(&stored), "and as written, it opens");
+        });
+        let of_none = changed(&|s| s["flows"][0]["sha256"] = json!("ab".repeat(32)));
+        for one_less in [no_run, run_twice, of_none] {
+            assert_eq!(opens(&one_less).map(|left| left.len()), Some(2));
+        }
+        assert_eq!(
+            opens(&stored),
+            Some(vec![1, 2, 3]),
+            "and as written, it opens"
+        );
     }
 
     /// ADR-0155 decision 8: a team is written in the board's own file (version 2), answered only once durable, and read back at its
@@ -3495,9 +3530,10 @@ mod tests {
     }
 
     /// ADR-0155: teams are read only as this node writes them: a team's project is on the board, its version is positive, its roles
-    /// are known, and a store holding one says version 2. Such a store is refused, not replaced.
+    /// are known, and a store holding one says version 2. A store that says another version is refused, not replaced; a team row that is not
+    /// so is set aside, and the board opens without it (t-15500).
     #[test]
-    fn a_team_this_node_did_not_write_is_refused_and_not_replaced() {
+    fn a_team_this_node_did_not_write_is_never_taken_as_a_team() {
         use agora_core::team::Role;
         use agora_mesh::broker::team;
         let dir = fresh_dir("team-foreign");
@@ -3511,24 +3547,39 @@ mod tests {
         }
         let file = dir.join(FILE);
         let good = String::from_utf8(std::fs::read(&file).unwrap()).unwrap();
-        for bad in [
-            good.replace("\"version\":2,\"node\"", "\"version\":1,\"node\""),
-            good.replace("\"project\":\"p\"", "\"project\":\"r\""),
-            good.replace("developer", "owner"),
-            good.replace("\"version\":1,\"members\"", "\"version\":0,\"members\""),
+        let older = good.replace("\"version\":2,\"node\"", "\"version\":1,\"node\"");
+        assert_ne!(older, good);
+        std::fs::write(&file, &older).unwrap();
+        let mut m = Mesh::new(Limits::default());
+        assert_eq!(
+            LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                .err()
+                .map(|e| e.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), older.as_bytes());
+        for (bad, field) in [
+            (
+                good.replace("\"project\":\"p\"", "\"project\":\"r\""),
+                "project",
+            ),
+            (good.replace("developer", "owner"), "role"),
+            (
+                good.replace("\"version\":1,\"members\"", "\"version\":0,\"members\""),
+                "version",
+            ),
         ] {
             assert_ne!(bad, good);
             std::fs::write(&file, &bad).unwrap();
             let mut m = Mesh::new(Limits::default());
-            assert_eq!(
-                LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
-                    .err()
-                    .map(|e| e.kind()),
-                Some(io::ErrorKind::InvalidData),
-                "{bad}"
-            );
-            assert_eq!(std::fs::read(&file).unwrap(), bad.as_bytes());
-            assert_eq!(m.team("p").version(), 0);
+            let board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                .unwrap()
+                .unwrap();
+            assert_eq!(board.team("p").members().count(), 0, "{bad}");
+            assert_eq!(m.team("p").members().count(), 0, "{bad}");
+            let (row, copy) = team_aside::kept(&dir).unwrap().pop().unwrap();
+            assert_eq!(row.field, field);
+            assert_eq!(std::fs::read(dir.join(copy)).unwrap(), bad.as_bytes());
         }
     }
 

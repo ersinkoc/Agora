@@ -55,6 +55,11 @@ impl StoredFlow {
         &mut self.project
     }
 
+    /// The hash of the flow this is the run of.
+    pub(super) fn sha256(&self) -> Option<[u8; 32]> {
+        unhex32(&self.sha256)
+    }
+
     /// The project this flow is kept under.
     pub(super) fn project(&self) -> &str {
         &self.project

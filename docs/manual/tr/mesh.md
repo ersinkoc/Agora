@@ -118,6 +118,9 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Makinenin okuyamadığı kart, ona bağımlı kartlar ve alt kartlarıyla birlikte ayrılır. Panonun geri kalanı çalışmaya devam eder.
   Ayrılan kartlar veri klasöründeki `local-task-boards.rows-aside.json` dosyasına yazılır. Dosyaya yalnızca sahibi erişebilir. Agora dosyayı silmez.
   `agora doctor` ayrılan kartların sayısını gösterir. Kartı üstlenmiş ajana görevin artık onda olmadığı bildirilir.
+  Makine bir ekip üyesini veya ekibin başka bir bölümünü okuyamazsa (daha yeni bir sürüm ya da çatal yazmış olabilir) yalnızca o satır ayrılır.
+  Pano açılır ve siz rol verene kadar o üye rolsüz kalır. Kayıtların önceki hali `local-task-boards.json.before-team-REVISION` dosyasında durur.
+  `agora doctor` projeyi, üyeyi ve alanı söyler.
   Dosya doluysa, okunamıyorsa veya veri klasörüne yazılamıyorsa kart ayrılamaz. Kayıtlar olduğu gibi bırakılır ve pano o çalışmada açılmaz.
   Görev, dosya tutma, devir ve ekip araçları `board.unavailable` döndürür. Kartın ayrılabildiği ilk başlangıçta pano açılır.
   Başlangıçta bir giriş çıkış hatası nedeniyle okunamayan kayıtlar (örneğin okuma izni yoksa) veya ayrılamayan bozuk kayıtlar için de aynı kural geçerlidir.

@@ -42,8 +42,18 @@ pub(super) fn keep(
     rows: &[(serde_json::Value, &'static str)],
     max_bytes: u64,
 ) -> io::Result<()> {
-    let path = dir.join(FILE);
-    let mut kept = read(&path, max_bytes)?.unwrap_or(Kept {
+    keep_at(&dir.join(FILE), revision, at_ms, rows, max_bytes)
+}
+
+/// [`keep`] in the file at `path` (t-15500: the team rows set aside have one of their own, [`super::team_aside::FILE`]).
+pub(super) fn keep_at(
+    path: &Path,
+    revision: u64,
+    at_ms: u64,
+    rows: &[(serde_json::Value, &'static str)],
+    max_bytes: u64,
+) -> io::Result<()> {
+    let mut kept = read(path, max_bytes)?.unwrap_or(Kept {
         version: VERSION,
         rows: Vec::new(),
     });
@@ -68,7 +78,14 @@ pub(super) fn keep(
             "rows set aside would grow past their limit",
         ));
     }
-    agora_platform::write_private_durable(&path, &bytes)
+    agora_platform::write_private_durable(path, &bytes)
+}
+
+/// The rows the file at `path` holds: none when there is no file, an error when it cannot be read as this node writes it.
+pub(super) fn rows_at(path: &Path, max_bytes: u64) -> io::Result<Vec<serde_json::Value>> {
+    Ok(read(path, max_bytes)?.map_or_else(Vec::new, |kept| {
+        kept.rows.into_iter().map(|entry| entry.row).collect()
+    }))
 }
 
 /// The file's limit: one more card past it is not kept, and the board does not open (t-6599).
