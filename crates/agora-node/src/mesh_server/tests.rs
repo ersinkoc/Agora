@@ -8564,8 +8564,12 @@ mod server_tests {
         assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{numbers:?}");
         let mark = server.mesh.lock().unwrap().read_mark(&r1).unwrap_or(0);
         assert!(
-            mark < numbers[2],
-            "the kept read mark never marks later mail read: {mark} {numbers:?}"
+            mark < numbers[0],
+            "the kept items come back unread, and later mail too: {mark} {numbers:?}"
+        );
+        assert_eq!(
+            server.mesh.lock().unwrap().unread(&r1).map(|u| u.count),
+            Some(3)
         );
         // The kept files go once the new run's file holds them (the order is the store's own test); the list keeps only r2.
         server.flush_inboxes();

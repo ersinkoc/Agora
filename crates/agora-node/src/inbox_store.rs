@@ -1191,8 +1191,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// ADR-0147: a run's read mark is written beside its inbox, given back when the run is bound again (a node restart), and goes with
-    /// the run (its end, or the sweep of a run nobody runs as).
     /// ADR-0211: a run that takes kept inboxes holds their items (the union, in number order, and the lowest read mark) at once, but the
     /// kept files go only once its own whole file is written; a run another launch bound in its place takes nothing.
     #[test]
@@ -1244,6 +1242,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// ADR-0147: a run's read mark is written beside its inbox, given back when the run is bound again (a node restart), and goes with
+    /// the run (its end, or the sweep of a run nobody runs as).
     #[test]
     fn a_runs_read_mark_is_kept_with_it_and_goes_with_it() {
         let d = dir("mark");

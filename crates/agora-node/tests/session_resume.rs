@@ -1100,6 +1100,13 @@ fn a_resumed_conversation_reads_its_unread_mail_after_a_restart_and_a_new_one_do
     assert!(!e.running(&a) && !e.running(&b) && !e.running(&s));
     e.resume(&s, false).unwrap();
     e.resume(&a, false).unwrap();
+    // Unread, before anything reads (`inbox` hands nothing, so it does not move the mark): what the agent is told and woken for.
+    let unread = |e: &Env, id: &str| {
+        let mesh = e.node().mesh.mesh();
+        let m = mesh.lock().unwrap();
+        m.unread(&AgentId::new(id)).map_or(0, |u| u.count)
+    };
+    assert_eq!(unread(&e, &a), 2, "the kept items come back unread");
     assert_eq!(
         messages(&e, &a, "message")
             .iter()
@@ -1115,6 +1122,7 @@ fn a_resumed_conversation_reads_its_unread_mail_after_a_restart_and_a_new_one_do
         ["one", "two", "three"]
     );
     assert!(got.windows(2).all(|w| w[0].1 < w[1].1), "{got:?}");
+    assert_eq!(unread(&e, &a), 3);
 
     e.resume(&b, true).unwrap();
     assert!(

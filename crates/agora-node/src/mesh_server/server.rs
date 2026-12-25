@@ -1066,6 +1066,9 @@ impl MeshServer {
         tests_hook::during_adopt(&self.mesh, &self.inbox_store);
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         mesh.restore_inbox(agent, restored.messages);
+        // The kept mark only rises, and wins here: the run's own mark is still what its join set, the newest of an inbox that held
+        // nothing (a run minted a moment ago can have been handed no durable record: `bind_handoff_run` gives a new run only records sent
+        // to it or to a run it carries, and an interrupted run is carried by none).
         if let Some(n) = restored.mark {
             mesh.restore_read_mark(agent, n);
         }
