@@ -1157,6 +1157,8 @@ pub struct AgentView {
     pub branch: String,
     pub project: String,
     pub running: bool,
+    /// ADR-0190 Amendment E: the last mesh notice given to this run began a turn (said by the run itself, never by its screen).
+    pub wake_started: bool,
     pub restarts: u32,
     /// ADR-0109: the identity of the process currently running, when available.
     pub run_id: Option<[u8; 16]>,
@@ -1566,6 +1568,8 @@ struct AdapterRich {
     due: Option<Next>,
     /// ADR-0147 Amendment C point 3: a turn began in this run (cleared by a restart or a resume).
     turned: bool,
+    /// ADR-0190 Amendment E: the turn the last mesh notice was sent as, and whether the adapter said `working` in it.
+    wake: Option<(u64, bool)>,
 }
 
 impl AdapterRich {
@@ -1625,6 +1629,9 @@ impl AdapterRich {
     fn observe(&mut self, state: AgentState, now: Instant) -> Option<Next> {
         match state {
             AgentState::Working | AgentState::Blocked => {
+                if let Some((turn, began)) = &mut self.wake {
+                    *began |= state == AgentState::Working && *turn == self.generation;
+                }
                 match &mut self.turn {
                     Turn::Busy { seen_working, .. } => *seen_working = true,
                     // The adapter began a turn of its own (a mesh prompt).
@@ -1732,6 +1739,7 @@ impl AdapterRich {
         self.generation += 1;
         self.epoch += 1;
         self.turned = false;
+        self.wake = None;
         let due = self.due.take().map(|(q, _)| q.tag);
         due.into_iter()
             .chain(self.queue.drain(..).map(|q| q.tag))
@@ -2181,6 +2189,8 @@ struct Entry {
     /// ADR-0147 (review F3): the node is typing a notice of waiting mesh messages into it by the startup rule now, from its first look
     /// until its Enter: a person's `AgentPrompt` waits for it, and a held dispatch prompt is not pasted meanwhile.
     notice_typing: bool,
+    /// ADR-0190 Amendment E: whether the last mesh notice typed here began a turn, as far as it is known.
+    wake_turn: crate::wake_turn::WakeTurn,
     /// ADR-0147 (verification 3): a person's prompts queued on its input line and not yet entered: no notice begins meanwhile.
     prompts_typing: u32,
 }

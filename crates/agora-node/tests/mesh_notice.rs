@@ -137,6 +137,41 @@ impl Env {
             &relayed,
             "[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n",
         );
+        // ADR-0190 Amendment E: the same box, and beside it a loop that sends each report line the test writes to a file, as the hooks of
+        // this program would (a test's own kind each, so each run has its own files).
+        let quoted = |s: String| format!("'{}'", s.replace('\'', "'\\''"));
+        for name in ["start", "key", "call", "quiet"] {
+            let at = |file: &str| quoted(root.join(format!("{name}-{file}")).display().to_string());
+            std::fs::write(
+                root.join(format!("{name}.sh")),
+                format!(
+                    "(for n in 1 2 3; do while [ ! -e {go}$n ]; do sleep 0.02; done; {fake} --send-report \"$(cat {go}$n)\" {out}$n; done) &\n\
+                     exec {fake} --script {boxes}\n",
+                    go = at("go"),
+                    out = at("answer"),
+                    fake = quoted(fake_agent_bin::path()),
+                    boxes = quoted(root.join("three.toml").display().to_string()),
+                ),
+            )
+            .unwrap();
+            let launch = json!(["sh", root.join(format!("{name}.sh"))]).to_string();
+            kind(
+                &format!("hooked-{name}"),
+                &rules("^>[^\\S\\n]+\\S"),
+                &launch,
+                &format!(
+                    "{MESH}[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\ntool = \"tool_name\"\n\
+                     [[hooks.event]]\nname = \"SaysPrompt\"\nstate = \"working\"\n\
+                     [[hooks.event]]\nname = \"SaysCall\"\nstate = \"working\"\ncall = \"start\"\n\
+                     [[hooks.event]]\nname = \"SaysCallEnd\"\nstate = \"working\"\ncall = \"end\"\n\
+                     [[hooks.event]]\nname = \"SaysEnd\"\nstate = \"idle\"\n"
+                ),
+            );
+            // Naming the events around a call is of a later engine.
+            let file = root.join(format!("manifests/hooked-{name}.toml"));
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, text.replace("min_engine = 1\n", "min_engine = 55\n")).unwrap();
+        }
         std::fs::write(
             root.join("manifests/adapted.toml"),
             format!(
@@ -520,6 +555,98 @@ fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(env.screen(&id).matches("SUBMITTED:[Agora]").count(), 1);
     assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
+}
+
+/// ADR-0190 Amendment E, whole way (a report from inside the agent's own process tree, over its socket): a notice whose Enter is followed
+/// by the run's own "a prompt was submitted" began a turn, and its sender is told so once. A key typed in between, a tool call's report
+/// first, or only the screen: nothing is said. Which event it is comes from the manifest, so the events here have names of their own.
+#[test]
+fn a_typed_notice_is_said_to_begin_a_turn_only_by_the_runs_own_report() {
+    if !agora_platform::PTY_SUPPORTED
+        || !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::HOOK_COMMANDS_POSIX
+    {
+        return;
+    }
+    let env = Env::new("wake-turn", HELPER_ONLY);
+    let report = |name: &str, n: u32, event: &str, state: &str| {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+            "params": {"token": "@TOKEN@", "state": state, "seq": n, "event": event}});
+        let go = env.root.join(format!("{name}-go{n}"));
+        std::fs::write(go.with_extension("tmp"), line.to_string()).unwrap();
+        std::fs::rename(go.with_extension("tmp"), &go).unwrap();
+        let answer = env.root.join(format!("{name}-answer{n}"));
+        env.wait("the report's answer", || answer.exists());
+        let answer = std::fs::read_to_string(answer).unwrap();
+        assert!(answer.contains("\"accepted\":true"), "{answer}");
+    };
+    let started = |id: &str| {
+        let list = env.node().supervisor.lock().unwrap().list();
+        list.into_iter()
+            .find(|v| v.id.as_str() == id)
+            .unwrap()
+            .wake_started
+    };
+    let told = |from: &str| -> Vec<String> {
+        let mesh = env.node().mesh.mesh();
+        let m = mesh.lock().unwrap();
+        m.inbox(&AgentId::new(from), None, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "delivery_outcome")
+            .map(|m| m.body)
+            .collect()
+    };
+    let wake = |name: &str| {
+        let id = env.ready_terminal(&format!("hooked-{name}"));
+        env.send_as(&format!("sender-{name}"), &id, &["one"]);
+        env.wait("the audit line", || {
+            env.audit()
+                .contains(&format!("mesh_notice {id} count=1 typed"))
+        });
+        // Its Enter was written: the box is drawn anew, empty.
+        env.wait("the notice entered", || {
+            env.screen(&id).ends_with("BOOT-FOOTER>")
+        });
+        assert!(!started(&id), "not before the run says so");
+        id
+    };
+
+    let id = wake("start");
+    report("start", 1, "SaysPrompt", "working");
+    assert!(started(&id));
+    const SAID: &str = "notice=started count=1 route=typed reason=ok";
+    env.wait("the sender's notice", || told("sender-start") == [SAID]);
+    // The turn goes on and ends: still that notice's turn, and nothing more is said.
+    report("start", 2, "SaysCall", "working");
+    report("start", 3, "SaysEnd", "idle");
+    assert!(started(&id));
+    // A newer notice is one of its own: nothing is known of it.
+    env.send_as("sender-again", &id, &["two"]);
+    env.wait("the second notice", || {
+        env.audit()
+            .matches(&format!("mesh_notice {id} count=2 typed"))
+            .count()
+            == 1
+    });
+    assert!(!started(&id));
+
+    let key = wake("key");
+    env.type_raw(&key, "x");
+    env.wait("the key written", || env.screen(&key).ends_with(">x"));
+    report("key", 1, "SaysPrompt", "working");
+    let call = wake("call");
+    report("call", 1, "SaysCall", "working");
+    report("call", 2, "SaysPrompt", "working");
+    let quiet = wake("quiet");
+    std::thread::sleep(Duration::from_secs(3));
+    for id in [&key, &call, &quiet] {
+        assert!(!started(id), "{id}");
+    }
+    for from in ["sender-key", "sender-call", "sender-quiet", "sender-again"] {
+        assert!(told(from).is_empty(), "{from}: {:?}", told(from));
+    }
+    assert_eq!(told("sender-start"), [SAID], "told once");
 }
 
 /// A visible draft explains the skipped notice without revealing its text or pressing Enter.
@@ -1206,7 +1333,23 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
         env.audit()
             .contains(&format!("mesh_notice {id} count=2 sent"))
     });
+    // ADR-0190 Amendment E: the adapter said `working` in the notice's own turn, and the sender is told once.
+    env.wait("the turn the notice began", || {
+        let list = env.node().supervisor.lock().unwrap().list();
+        list.iter().any(|v| v.id == agent && v.wake_started)
+    });
     std::thread::sleep(Duration::from_secs(3));
+    let mesh = env.node().mesh.mesh();
+    let told: Vec<String> = mesh
+        .lock()
+        .unwrap()
+        .inbox(&AgentId::new("sender-1"), None, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.kind == "delivery_outcome")
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(told, ["notice=started count=2 route=prompt reason=ok"]);
     let c = chat(env.node());
     assert!(
         !c.contains("sender-1") && !c.contains("approve") && !c.contains("second note"),

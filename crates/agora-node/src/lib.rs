@@ -133,6 +133,7 @@ mod uplink_disk;
 pub mod usage_files;
 pub mod usage_merge;
 pub mod usage_quota;
+pub mod wake_turn;
 pub mod workspaces;
 
 pub mod directory;

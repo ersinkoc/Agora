@@ -840,6 +840,15 @@ impl Supervisor {
         Ok(Some(call))
     }
 
+    /// ADR-0190 Amendment E: `call`, just prepared for `id` under this lock, carries a mesh notice: the adapter's next `working` in the
+    /// turn it was given says that the notice began it. An adapter that does not report its turns never says so.
+    pub(crate) fn adapter_wake(&mut self, id: &AgentId, call: &AdapterCall) {
+        if let Some(e) = self.adapters.get_mut(id) {
+            e.rich.wake = (e.rich.turn != Turn::Idle && e.rich.generation == call.generation)
+                .then_some((call.generation, false));
+        }
+    }
+
     /// ADR-0210: whether a turn of the structured agent `id` runs, and whether prompts wait behind it; `None` for any other agent.
     pub fn adapter_turn(&self, id: &AgentId) -> Option<(bool, bool)> {
         let rich = &self.adapters.get(id)?.rich;
@@ -853,6 +862,8 @@ impl Supervisor {
     /// another turn began, changes nothing.
     pub fn adapter_send_failed(&mut self, id: &AgentId, generation: u64) {
         if let Some(e) = self.adapters.get_mut(id) {
+            // ADR-0190 Amendment E: a notice that failed or got no answer began nothing that is known.
+            e.rich.wake = e.rich.wake.filter(|(turn, _)| *turn != generation);
             if let (_, Some(next)) = e.rich.send_result(false, generation, Instant::now()) {
                 e.rich.due = Some(next);
             }

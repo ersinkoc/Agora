@@ -728,6 +728,7 @@ pub(super) mod announce_tests {
             branch: format!("agent/{id}"),
             project: "p".into(),
             running,
+            wake_started: false,
             restarts: 0,
             run_id: None,
             parent: None,
@@ -912,6 +913,107 @@ pub(super) mod announce_tests {
             .into_iter()
             .filter_map(|e| e.body)
             .collect()
+    }
+
+    /// ADR-0190 Amendment E: the count says `wake_turn` only while the run says that its last notice began a turn and that notice covered
+    /// the newest direct item: a newer item, another run and an empty inbox leave it unsaid.
+    #[test]
+    fn an_unread_count_says_a_begun_turn_only_for_the_notice_that_covered_it() {
+        use crate::mesh_notice::{Outcome, Route, Seen, TellIdle};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-wake-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        for id in ["a", "b"] {
+            mesh.register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "n1".into(),
+                project: "p".into(),
+                label: id.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        }
+        let a = AgentId::new("a");
+        let send = |body: &str| {
+            mesh.mesh()
+                .lock()
+                .unwrap()
+                .send_message(&AgentId::new("b"), "a", body, &[], None, 1_000)
+                .unwrap();
+        };
+        let mut v = view("a", true, true);
+        let says = |v: &AgentView| {
+            let now = unread_now(&mesh, &[v], false).remove(0).1;
+            (now.count, now.wake_turn)
+        };
+        const NOTHING: v1::UnreadWakeTurn = v1::UnreadWakeTurn::Unspecified;
+        const STARTED: v1::UnreadWakeTurn = v1::UnreadWakeTurn::Started;
+        send("one");
+        let direct = mesh
+            .unread_of(std::slice::from_ref(&a))
+            .remove(0)
+            .1
+            .unwrap();
+        let notices = mesh.notices();
+        notices.set_policy(TellIdle::All);
+        let seen = Seen {
+            id: a.clone(),
+            run: v.run_id,
+            kind: v.kind.clone(),
+            state: AgentState::Idle,
+            route: Some(Route::Terminal),
+            starting: false,
+            waiting: false,
+            unread: Some(direct),
+            helper: true,
+            turned: true,
+            leader_known: false,
+            direct_before_filter: None,
+            enrolled: false,
+            machine: false,
+            input_at: None,
+            no_leader: None,
+        };
+        let t0 = Instant::now();
+        notices.tick(std::slice::from_ref(&seen), t0, 1_000);
+        let minute = Duration::from_secs(60);
+        let attempt = notices
+            .tick(std::slice::from_ref(&seen), t0 + minute, 61_000)
+            .remove(0);
+        v.wake_started = true;
+        assert_eq!(says(&v), (1, NOTHING), "the notice is not over");
+        notices.finished(&attempt, Outcome::Typed, t0 + minute);
+        assert_eq!(says(&v), (1, STARTED));
+        let event = unread_changed(&a, unread_now(&mesh, &[&v], false).remove(0).1);
+        assert!(matches!(event, Body::AgentUnreadChanged(u)
+            if u.wake_turn == STARTED as i32 && u.wake_outcome == 0));
+        v.wake_started = false;
+        assert_eq!(says(&v), (1, NOTHING), "the run said nothing");
+        v.wake_started = true;
+        let run = v.run_id.replace([9; 16]);
+        assert_eq!(says(&v), (1, NOTHING), "another run");
+        v.run_id = run;
+        send("two");
+        assert_eq!(says(&v), (2, NOTHING), "a newer item no notice covered");
+        {
+            let shared = mesh.mesh();
+            let mut m = shared.lock().unwrap();
+            let last = m.inbox(&a, None, 50).unwrap().last().unwrap().id[2..]
+                .parse()
+                .unwrap();
+            m.mark_read_upto(&a, last);
+        }
+        assert_eq!(says(&v), (0, NOTHING));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0147 Amendment A, with `agora-fake`-free agents (a mesh and views only): the node records an agent's unread count only
@@ -3189,6 +3291,7 @@ mod process_record_tests {
             branch: "main".into(),
             project: "p".into(),
             running,
+            wake_started: false,
             restarts: 0,
             run_id: None,
             parent: None,
@@ -3315,6 +3418,7 @@ mod process_record_tests {
             branch: "main".into(),
             project: "p".into(),
             running,
+            wake_started: false,
             restarts: 0,
             run_id: None,
             parent: None,

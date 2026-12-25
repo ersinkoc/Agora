@@ -408,6 +408,9 @@ the mesh (its kept inbox goes), and mail to it is refused from then on.
   An acknowledged wake uses `ok`, `busy`, `approval_pending`, `disabled` or `rate_limited`. An unreached wake uses `no_reader` or
   `unanswered`. For each run, a repeat wake with the same newest item, count, outcome and reason for a sender does not
   repeat its notice. The separate overdue reminder is unchanged.
+  Amendment E: a notice typed into a terminal agent or sent to a chat agent as a prompt gives `notice=started count=<n>
+  route=typed|prompt reason=ok` when the run itself reports that it began a turn, and nothing otherwise: no notice says that it did
+  not. So far only senders on the same machine are told.
 
 ## Safety rules
 

@@ -608,6 +608,23 @@ impl Supervisor {
         Ok(events)
     }
 
+    /// ADR-0190 Amendment E: a report just taken from `id` ([`Self::report_hook`], under the same lock) says whether the notice typed
+    /// into it began a turn. Which `event` says that a prompt was submitted is the kind's manifest's to say.
+    pub fn note_wake_report(&mut self, id: &AgentId, event: Option<&str>) {
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
+        if let Some(t) = &entry.terminal {
+            let prompt = event.is_some_and(|event| {
+                self.kinds
+                    .get(&entry.agent.kind)
+                    .and_then(|k| k.manifest.hooks.as_ref())
+                    .is_some_and(|h| h.is_prompt(event))
+            });
+            entry.wake_turn.reported(t.launch(), t.inputs(), prompt);
+        }
+    }
+
     /// ADR-0161 Amendment B: what a report just taken from `id` ([`Self::report_hook`], under the same lock) says of its tool calls. The
     /// kind's manifest says which event is before a call and which is after it; any other report (a new prompt, a question, the turn's
     /// end) ends every call, and so does any state but working. Never for a run in host mode.
@@ -1185,6 +1202,10 @@ impl Supervisor {
                 branch: e.branch.clone(),
                 project: e.agent.project.to_string(),
                 running: e.terminal.is_some(),
+                wake_started: e
+                    .terminal
+                    .as_ref()
+                    .is_some_and(|t| e.wake_turn.started(t.launch())),
                 restarts: e.restarts,
                 run_id: e.run_id.filter(|_| e.terminal.is_some()),
                 parent: self.parents.get(id).cloned(),
@@ -1241,6 +1262,7 @@ impl Supervisor {
                 branch: e.branch.clone(),
                 project: e.agent.project.to_string(),
                 running: e.running,
+                wake_started: e.running && e.rich.wake.is_some_and(|(_, began)| began),
                 restarts: e.restarts,
                 run_id: e.run_id.filter(|_| e.running),
                 parent: self.parents.get(id).cloned(),

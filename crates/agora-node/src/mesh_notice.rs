@@ -458,6 +458,9 @@ struct PerRun {
     last_try: Option<Instant>,
     /// The last notice delivered: when, and the newest message number it covered.
     told: Option<(Instant, u64)>,
+    /// ADR-0190 Amendment E: the newest item the last typed or prompted notice covered. Not [`Self::told`], which a wake the run's host
+    /// took and a hook's mail line set too: what the run said of its last typed notice is never said of those.
+    given: Option<u64>,
     in_flight: bool,
     /// ADR-0147 Amendment C point 3: this run's first turn has begun (seen working, or its first prompt entered).
     worked: bool,
@@ -476,6 +479,9 @@ struct PerRun {
     // ADR-0180. A short-lived observation bound to this run and its exact direct unread batch.
     // ADR-0190 B: only the latest host wake of this run and direct unread batch.
     host_outcome: Option<(u64, agora_protocol::v1::UnreadWakeOutcome)>,
+    /// ADR-0190 Amendment E: the last notice typed or prompted, and the senders it was about when it was given, until its run says that
+    /// it began a turn.
+    awaits_start: Option<(Attempt, Vec<agora_mesh::broker::Overdue>)>,
     wake_observation: Option<(Instant, usize, u64, agora_protocol::v1::UnreadWakeReason)>,
     /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
     no_leader_noted: u64,
@@ -1128,6 +1134,7 @@ impl Notices {
                 r.unread_since = None;
                 r.newer_since = None;
                 r.told = None;
+                r.given = None;
                 r.held_until = None;
                 continue;
             };
@@ -1359,6 +1366,53 @@ impl Notices {
             .unwrap_or_default()
     }
 
+    /// ADR-0190 Amendment E: the last notice given to this run covered the direct item `newest` and was typed or prompted.
+    ///
+    /// `given` also holds a notice whose Enter was only sent (`Typed`: the node saw its text in the box, not the box emptied). That is
+    /// enough here only because the caller also asks [`crate::supervisor::AgentView::wake_started`]: the run's own report, with that
+    /// Enter the only write since. On its own it says nothing about a turn.
+    pub(crate) fn told_of(&self, id: &AgentId, run: Option<[u8; 16]>, newest: u64) -> bool {
+        self.s()
+            .runs
+            .get(id)
+            .filter(|r| r.run == run)
+            .is_some_and(|r| r.given == Some(newest))
+    }
+
+    /// ADR-0190 Amendment E: `attempt` is being given (`None`) or was (`Some`, its senders as they were right before it).
+    fn awaits_start(&self, attempt: &Attempt, senders: Option<Vec<agora_mesh::broker::Overdue>>) {
+        if let Some(r) = self
+            .s()
+            .runs
+            .get_mut(&attempt.agent)
+            .filter(|r| r.run == attempt.run)
+        {
+            r.awaits_start = senders.map(|senders| (attempt.clone(), senders));
+        }
+    }
+
+    /// ADR-0190 Amendment E: the run said that its last notice began a turn: the senders to tell, once, and the notice's route. A sender
+    /// told the same of the same items before (a repeated notice) is left out.
+    pub(crate) fn take_started(
+        &self,
+        id: &AgentId,
+        run: Option<[u8; 16]>,
+    ) -> Option<(Vec<agora_mesh::broker::Overdue>, &'static str)> {
+        let (attempt, senders) = self
+            .s()
+            .runs
+            .get_mut(id)
+            .filter(|r| r.run == run)?
+            .awaits_start
+            .take()?;
+        let started = HostOutcome::Accepted {
+            turn_started: true,
+            reason: crate::host_notice::Reason::Ok,
+        };
+        let route = route_word(Some(attempt.route));
+        Some((self.changed_receipts(&attempt, senders, started), route))
+    }
+
     /// Repeating a failed wake must not fill a sender's inbox. A new item, a partial read
     /// or a change to the acknowledgement gives that sender one more outcome.
     fn changed_receipts(
@@ -1481,6 +1535,7 @@ impl Notices {
                     || matches!(outcome, Outcome::Host(HostOutcome::Accepted { .. }))
                 {
                     r.told = Some((now, attempt.newest));
+                    r.given = (!matches!(outcome, Outcome::Host(_))).then_some(attempt.newest);
                     r.newer_since = None;
                     r.held_until = None;
                 }
@@ -1856,6 +1911,8 @@ pub fn deliver(
             let attempt = attempt.clone();
             let mesh = Arc::downgrade(mesh);
             move || {
+                done.awaits_start(&attempt, None);
+                let mut senders = Vec::new();
                 // A panic on the way is a skipped try: the run is never left with a notice in flight for good.
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // Recheck the leader and unread item outside the supervisor lock. A hook or
@@ -1880,6 +1937,15 @@ pub fn deliver(
                             return Outcome::Skipped(Skip::Consent);
                         }
                     }
+                    // ADR-0190 Amendment E: taken before the notice, as the agent may read its mail at once. Only this machine's senders:
+                    // another machine must first have agreed to take such a notice.
+                    if attempt.route != Route::Host && (!leader_checked || leader.is_some()) {
+                        if let Some(mesh) = mesh.upgrade() {
+                            senders =
+                                mesh.wake_senders(&attempt.agent, attempt.newest, leader.as_ref());
+                            senders.retain(|o| o.local);
+                        }
+                    }
                     match attempt.route {
                         Route::Terminal => terminal(&sup, &attempt, &done, leader_checked),
                         Route::Structured => structured(&sup, &chat, &done, &attempt),
@@ -1895,6 +1961,9 @@ pub fn deliver(
                 }))
                 .unwrap_or(Outcome::Skipped(Skip::Fault));
                 done.finished(&attempt, outcome, Instant::now());
+                if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
+                    done.awaits_start(&attempt, Some(senders));
+                }
             }
         });
     if spawned.is_err() {
@@ -2187,7 +2256,11 @@ fn structured(
         {
             return Outcome::Skipped(Skip::Consent);
         }
-        s.adapter_submit_between_turns(&attempt.agent, &attempt.text, true)
+        let call = s.adapter_submit_between_turns(&attempt.agent, &attempt.text, true);
+        if let Ok(Some(call)) = &call {
+            s.adapter_wake(&attempt.agent, call);
+        }
+        call
     };
     let call = match call {
         Ok(Some(call)) => call,
@@ -2504,6 +2577,68 @@ mod tests {
             Some((2, "?econd?word".to_string()))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0190 Amendment E: which notice a run's "started" is about is kept here: the newest one given to that run, its senders once.
+    #[test]
+    fn a_started_notice_names_its_own_senders_once_and_only_for_its_run() {
+        let n = on();
+        let now = Instant::now();
+        let agent = seen(AgentState::Idle, unread(2, 4, 0));
+        n.tick(std::slice::from_ref(&agent), now, 0);
+        let attempt = n.tick(std::slice::from_ref(&agent), now + 30 * SEC, 30_000)[0].clone();
+        let sender = agora_mesh::broker::Overdue {
+            recipient: agent.id.clone(),
+            sender: AgentId::new("sender"),
+            sender_node: "n".into(),
+            local: true,
+            count: 2,
+            newest: 4,
+            newest_id: "m-4".into(),
+            newest_remote: None,
+            told_before: 0,
+        };
+        let (id, run) = (&agent.id, agent.run);
+        // Given, but not said to have gone in yet.
+        n.awaits_start(&attempt, None);
+        assert!(n.take_started(id, run).is_none() && !n.told_of(id, run, 4));
+        n.finished(&attempt, Outcome::Typed, now + 31 * SEC);
+        n.awaits_start(&attempt, Some(vec![sender.clone()]));
+        assert!(n.told_of(id, run, 4));
+        assert!(!n.told_of(id, run, 5) && !n.told_of(id, Some([9; 16]), 4));
+        assert!(n.take_started(id, Some([9; 16])).is_none(), "another run");
+        let (told, route) = n.take_started(id, run).unwrap();
+        assert_eq!((told.len(), route), (1, route_word(Some(attempt.route))));
+        assert!(n.take_started(id, run).is_none(), "once");
+        // The same items told of again, and that notice began a turn too: the sender knows.
+        n.awaits_start(&attempt, Some(vec![sender.clone()]));
+        assert!(n.take_started(id, run).unwrap().0.is_empty());
+        // A run that goes into host mode after that: a wake its host took says for itself whether a turn began, and what the run said of
+        // an older, typed notice is never said of it.
+        let host = Attempt {
+            route: Route::Host,
+            newest: 5,
+            ..attempt.clone()
+        };
+        let waiting = HostOutcome::Accepted {
+            turn_started: false,
+            reason: crate::host_notice::Reason::Busy,
+        };
+        n.finished(&host, Outcome::Host(waiting), now + 35 * SEC);
+        assert!(!n.told_of(id, run, 5));
+        // Nor of an item only a hook's line told the run of.
+        n.finished(&attempt, Outcome::Confirmed, now + 36 * SEC);
+        n.s().runs.get_mut(id).unwrap().told = Some((now + 37 * SEC, 6));
+        assert!(!n.told_of(id, run, 6));
+        assert!(n.told_of(id, run, 4));
+        // A newer notice on its way takes the older one's place, whatever the run reports meanwhile.
+        n.awaits_start(&attempt, Some(vec![sender]));
+        n.awaits_start(&attempt, None);
+        assert!(n.take_started(id, run).is_none());
+        // The inbox read: nothing is told of any more.
+        let read = seen(AgentState::Idle, None);
+        n.tick(std::slice::from_ref(&read), now + 40 * SEC, 40_000);
+        assert!(!n.told_of(id, run, 4));
     }
 
     #[test]

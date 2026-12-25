@@ -2596,7 +2596,7 @@ impl MeshServer {
         outcome: crate::mesh_notice::HostOutcome,
     ) {
         use crate::mesh_notice::HostOutcome;
-        use agora_mesh::broker::{WaitNotice, WaitWord};
+        use agora_mesh::broker::WaitWord;
         let (word, reason) = match outcome {
             HostOutcome::Accepted {
                 turn_started,
@@ -2614,9 +2614,25 @@ impl MeshServer {
             HostOutcome::Unanswered => (WaitWord::Unreached, "unanswered"),
             HostOutcome::Cleared => return,
         };
+        self.tell_outcome(senders, word, "host", reason);
+    }
+
+    /// ADR-0190 Amendment E: tells the senders of a notice typed (`typed`) or prompted (`prompt`) that it began a turn.
+    pub(crate) fn tell_started(&self, senders: &[agora_mesh::broker::Overdue], route: &str) {
+        self.tell_outcome(senders, agora_mesh::broker::WaitWord::Started, route, "ok");
+    }
+
+    fn tell_outcome(
+        &self,
+        senders: &[agora_mesh::broker::Overdue],
+        word: agora_mesh::broker::WaitWord,
+        route: &str,
+        reason: &str,
+    ) {
+        use agora_mesh::broker::WaitNotice;
         let link = self.notice_link_for(&self.wake_notice_link);
         for o in senders {
-            let Some(notice) = WaitNotice::new(word, o.count, "host", reason) else {
+            let Some(notice) = WaitNotice::new(word, o.count, route, reason) else {
                 continue;
             };
             if o.local {

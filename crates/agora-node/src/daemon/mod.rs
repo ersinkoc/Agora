@@ -1092,6 +1092,7 @@ impl HookReports {
         let events = match sup.report_hook(agent, report, now) {
             Ok(events) => {
                 sup.note_tool_call(agent, event, call, now, now_ms());
+                sup.note_wake_report(agent, event);
                 events
             }
             Err("session") => {

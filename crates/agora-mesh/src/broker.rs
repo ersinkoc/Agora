@@ -603,7 +603,12 @@ impl WaitNotice {
                     "ok" | "busy" | "approval_pending" | "disabled" | "rate_limited"
                 ),
             };
-            if !valid || route != "host" || !(1..=999_999).contains(&count) {
+            // ADR-0190 Amendment E: a typed or prompted notice has no answer of its own; only that it began a turn is ever said.
+            let route_ok = route == "host"
+                || (matches!(route, "typed" | "prompt")
+                    && word == WaitWord::Started
+                    && reason == "ok");
+            if !valid || !route_ok || !(1..=999_999).contains(&count) {
                 return None;
             }
         }
@@ -8252,10 +8257,22 @@ mod tests {
         assert_eq!(got.body, body);
         assert_eq!(m.unread_direct_from(&id("b"), |_| true).0, 0);
         assert_eq!(m.overdue(11 * MIN, false).len(), 2);
+        // ADR-0190 Amendment E: a typed or prompted notice that began a turn is told the same way: never unread, so it wakes nobody.
+        for body in [
+            "notice=started count=2 route=typed reason=ok",
+            "notice=started count=2 route=prompt reason=ok",
+        ] {
+            let notice = WaitNotice::parse("outcome", body).unwrap();
+            assert_eq!(notice.post_body(), body);
+            m.notice_overdue(&senders[0], &notice, 6);
+        }
+        assert_eq!(m.unread_direct_from(&id("b"), |_| true).0, 0);
         for bad in [
             "notice=other count=1 route=host reason=ok",
             "notice=started count=0 route=host reason=ok",
-            "notice=started count=1 route=typed reason=ok",
+            "notice=accepted_waiting count=1 route=typed reason=busy",
+            "notice=started count=1 route=typed reason=busy",
+            "notice=started count=1 route=none reason=ok",
             "notice=declined count=1 route=host reason=free_text",
             "notice=unreached count=1 route=host reason=no_reader more",
         ] {

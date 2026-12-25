@@ -26,6 +26,8 @@ pub struct UnreadNow {
     pub keys: Vec<u64>,
     pub wake_outcome: agora_protocol::v1::UnreadWakeOutcome,
     pub wake_reason: agora_protocol::v1::UnreadWakeReason,
+    /// ADR-0190 Amendment E: the newest direct item's notice began a turn.
+    pub wake_turn: agora_protocol::v1::UnreadWakeTurn,
 }
 
 impl UnreadNow {
@@ -38,6 +40,7 @@ impl UnreadNow {
             keys: Vec::new(),
             wake_reason: Default::default(),
             wake_outcome: Default::default(),
+            wake_turn: Default::default(),
         }
     }
 

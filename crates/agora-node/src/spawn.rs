@@ -697,8 +697,13 @@ fn deliver_traced(
     };
     let last = std::cell::Cell::new(None);
     let after = std::cell::Cell::new(None);
+    // ADR-0190 Amendment E: the terminal's count of writes at the last look.
+    let writes = std::cell::Cell::new(None);
     let look = |text: &str| {
-        let check = sup().screen_check(agent, text);
+        let sup = sup();
+        writes.set(sup.terminal_writes(agent));
+        let check = sup.screen_check(agent, text);
+        drop(sup);
         last.set(check);
         match check {
             Some(c) => Seen::Screen(c),
@@ -846,14 +851,10 @@ fn deliver_traced(
         }
         let control = input().ok_or(StartupRefusal::Gone)?;
         // A full line takes no Enter: the text stays in the box for the person (`Typed`).
-        control
-            .then(1, |c| {
-                let _ = c.write_input(b"\r");
-            })
-            .map_err(|e| match e {
-                crate::terminal::LineError::Full => StartupRefusal::Typed,
-                crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
-            })
+        enter(sup, agent, &control, writes.get()).map_err(|e| match e {
+            crate::terminal::LineError::Full => StartupRefusal::Typed,
+            crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+        })
     })();
     // Given up: what still waits on the line is never written. If that is the text's beginning, nothing was typed.
     if let Some(rest) = &*rest_state.borrow() {
@@ -870,6 +871,24 @@ fn deliver_traced(
         }
     }
     (outcome, last.get(), after.get())
+}
+
+/// The Enter of a text the box was just seen to hold. For a mesh notice the supervisor is told first (ADR-0190 Amendment E), with the
+/// terminal's count of writes at that look, so its own report can say whether this Enter began a turn.
+fn enter<'a>(
+    sup: impl Fn() -> std::sync::MutexGuard<'a, Supervisor>,
+    agent: &AgentId,
+    control: &crate::terminal::InputHandle,
+    writes: Option<u64>,
+) -> Result<(), crate::terminal::LineError> {
+    sup().notice_entering(agent, writes);
+    let sent = control.then(1, |c| {
+        let _ = c.write_input(b"\r");
+    });
+    if sent.is_err() {
+        sup().notice_not_entered(agent);
+    }
+    sent
 }
 
 /// t-2542: the box already holds exactly `text` (typed by the node on an earlier try that got no Enter): its Enter, by the rule's own
@@ -891,8 +910,13 @@ pub fn confirm_by_rule_seen(
         let mut agreed = Agreed::default();
         // As if the text had been typed long enough ago: a look that does not show it gives up at once, never waits.
         let after = Some(ENTER_AFTER.max(TYPE_SETTLE));
+        let mut writes;
         loop {
-            last = sup().screen_check(agent, text);
+            {
+                let s = sup();
+                writes = s.terminal_writes(agent);
+                last = s.screen_check(agent, text);
+            }
             let seen = last.map_or(Seen::Gone, Seen::Screen);
             match prompt_step(seen, after, Duration::ZERO, &mut agreed) {
                 Step::Enter => break,
@@ -905,14 +929,10 @@ pub fn confirm_by_rule_seen(
             .terminal(agent)
             .and_then(|t| t.input_handle().ok())
             .ok_or(StartupRefusal::Gone)?;
-        control
-            .then(1, |c| {
-                let _ = c.write_input(b"\r");
-            })
-            .map_err(|e| match e {
-                crate::terminal::LineError::Full => StartupRefusal::NotReady,
-                crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
-            })
+        enter(sup, agent, &control, writes).map_err(|e| match e {
+            crate::terminal::LineError::Full => StartupRefusal::NotReady,
+            crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+        })
     })();
     (outcome, last)
 }
@@ -931,11 +951,13 @@ pub fn confirm_own_box(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
+    let mut writes = None;
     for look in 0..LOOKS {
         if look > 0 {
             std::thread::sleep(LOOK_EVERY);
         }
         let s = sup();
+        writes = s.terminal_writes(agent);
         let idle = s
             .screen_check(agent, text)
             .is_some_and(|c| c.state == Some(AgentState::Idle));
@@ -949,14 +971,10 @@ pub fn confirm_own_box(
         .terminal(agent)
         .and_then(|t| t.input_handle().ok())
         .ok_or(StartupRefusal::Gone)?;
-    control
-        .then(1, |c| {
-            let _ = c.write_input(b"\r");
-        })
-        .map_err(|e| match e {
-            crate::terminal::LineError::Full => StartupRefusal::NotReady,
-            crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
-        })
+    enter(sup, agent, &control, writes).map_err(|e| match e {
+        crate::terminal::LineError::Full => StartupRefusal::NotReady,
+        crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+    })
 }
 
 #[derive(Default)]

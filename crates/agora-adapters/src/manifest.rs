@@ -1447,6 +1447,15 @@ impl HooksSpec {
         self.event.iter().find(|e| e.name == name)?.call
     }
 
+    /// ADR-0190 Amendment E: whether the hook event `name` says that a prompt was submitted: the kind's event that says `working` and is
+    /// no part of a tool call. Names no event itself: the manifest does.
+    pub fn is_prompt(&self, name: &str) -> bool {
+        self.event
+            .iter()
+            .find(|e| e.name == name)
+            .is_some_and(|e| e.state == HookState::Working && e.call.is_none())
+    }
+
     /// Whether the end of a call of `tool` is said ([`Self::ended_tools`]).
     pub fn says_end_of(&self, tool: &str) -> bool {
         self.ended_tools

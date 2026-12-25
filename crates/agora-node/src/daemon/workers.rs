@@ -1671,6 +1671,12 @@ pub(super) fn look_for_notices(
             .map(|v| v.id.clone())
             .collect(),
     );
+    // ADR-0190 Amendment E: the senders of a notice that began a turn are told so, once, even if the agent has read its mail by now.
+    for v in views.iter().filter(|v| v.running && v.wake_started) {
+        if let Some((senders, route)) = notices.take_started(&v.id, v.run_id) {
+            mesh.tell_started(&senders, route);
+        }
+    }
     let tell = notices.policy() != crate::mesh_notice::TellIdle::Off;
     // ADR-0167: when each run was first seen, from the views the loop already has (a standby request older than its run is stale).
     notices.standby_note_runs(
@@ -1902,6 +1908,11 @@ pub(super) fn unread_now(
                     now.wake_outcome =
                         mesh.notices()
                             .unread_outcome(id, view.run_id, u.direct_newest);
+                    // ADR-0190 Amendment E: the run says itself that a notice began its turn; which one it was is the notices' to say.
+                    if view.wake_started && mesh.notices().told_of(id, view.run_id, u.direct_newest)
+                    {
+                        now.wake_turn = v1::UnreadWakeTurn::Started;
+                    }
                 }
                 if u.direct > 0 && !waiting {
                     use agora_mesh::broker::{REACH_UNREAD, REACH_WAKE};
@@ -1937,8 +1948,8 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         keys: now.keys,
         wake_reason: now.wake_reason as i32,
         wake_outcome: now.wake_outcome as i32,
+        wake_turn: now.wake_turn as i32,
         // The schema step of 2026-12-25: not said before its own build step.
-        wake_turn: 0,
         r#box: 0,
     })
 }

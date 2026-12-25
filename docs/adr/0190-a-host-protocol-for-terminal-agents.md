@@ -869,7 +869,7 @@ Step 3, the joint run with a real WrongStack, has not been made.
 ## Amendment E. A wake that started a turn is shown for every agent (t-10517)
 
 Status: Accepted 2026-12-25 as recommended (the maintainer, relayed by agent-305; proposed 2026-12-22, blackview/agent-304). The fields are in
-the schema since then; the node, hub and window steps are not built yet.
+the schema since then. The node step is built (2026-12-25, below); the hub and window steps are not.
 
 ### Context
 
@@ -910,6 +910,27 @@ wake, a new run.
 ### Question for the maintainer
 
 Build it with the new field (decision 4)? Recommended: yes. This includes the schema step.
+
+### Built: the node step (2026-12-25)
+
+Sure or nothing, so the build is a little stricter than decision 1.
+
+- **A terminal agent** (`wake_turn.rs`). Right before the notice's Enter the node keeps the terminal's count of writes from its last look at
+  the box. The first hook report after that decides, once. It says "started" only if its event is the kind's "a prompt was submitted" (the
+  manifest's event that says `working` and is no part of a tool call), it is of the same process, and the Enter is the only write since. A
+  tool call's report first would be of a turn that ran before. A focus report from a window counts as a write too: then nothing is said.
+- **A chat agent.** The adapter's next `working` in the turn the notice was given (its generation). A failed or unanswered prompt, or a
+  restarted adapter, says nothing, nor does an adapter that does not report its turns.
+- **A run in host mode** keeps Amendment B's answer; `wake_turn` is never set for it.
+- **The sender** is told on this machine only, from the direct items counted right before the notice, once for each sender and batch, even
+  when the agent has read them by then. To another machine nothing goes until the hub step.
+- **The word `mesh.wake_turn.v1`** is stated by both sides in the hub step. Until then the link strips the field, so no window sees it.
+- **What remains.** Claude Code 2.1.354 gives `UserPromptSubmit` also for a turn it starts itself when a background command ends, with the
+  same keys as a typed one (measured on macOS against a loopback server; only the prompt's text differs, which the node does not read). If
+  that falls between the node's last look at the empty box and Claude Code reading the Enter, the word is said though that turn was not
+  opened by the notice; a turn did start, and the notice waits in the program's queue. The same holds for a chat adapter that begins a turn
+  of its own in that moment. Saying nothing while background work runs was not chosen: it would hide the word for the agents that wait
+  that way. Codex's own turns were not measured.
 
 ## Amendment F. A host-mode run may change its conversation (t-13516)
 

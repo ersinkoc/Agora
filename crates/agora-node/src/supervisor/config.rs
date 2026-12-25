@@ -1611,6 +1611,32 @@ impl Supervisor {
         }
     }
 
+    /// ADR-0190 Amendment E: the Enter of the notice being typed into `id` is about to be written; `before` is the terminal's count of
+    /// writes when its box was last looked at. Any other text's Enter (no notice is being typed) says nothing.
+    pub(crate) fn notice_entering(&mut self, id: &AgentId, before: Option<u64>) {
+        if let Some(e) = self.agents.get_mut(id).filter(|e| e.notice_typing) {
+            e.wake_turn = e
+                .terminal
+                .as_ref()
+                .zip(before)
+                .map_or_else(Default::default, |(t, before)| {
+                    crate::wake_turn::WakeTurn::entered(t.launch(), before)
+                });
+        }
+    }
+
+    /// The Enter [`Self::notice_entering`] was said for could not be sent.
+    pub(crate) fn notice_not_entered(&mut self, id: &AgentId) {
+        if let Some(e) = self.agents.get_mut(id).filter(|e| e.notice_typing) {
+            e.wake_turn = Default::default();
+        }
+    }
+
+    /// The terminal's count of writes ([`crate::terminal::TerminalHandle::inputs`]).
+    pub(crate) fn terminal_writes(&self, id: &AgentId) -> Option<u64> {
+        self.terminal(id).map(|t| t.inputs())
+    }
+
     /// ADR-0147 (verification 3): a person's prompt for terminal agent `id` is queued on its input line; [`Self::prompt_typing_end`]
     /// once its Enter was written (or it was not queued). No notice begins meanwhile, so none lands after the person's Enter.
     pub fn prompt_typing_begin(&mut self, id: &AgentId) {
