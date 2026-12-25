@@ -37,6 +37,10 @@ pub const RETRY: Duration = Duration::from_secs(5);
 /// The folder under the node's data folder.
 pub const DIR: &str = "shared-items";
 const NEWEST_FILE: &str = "newest";
+/// t-15488: `<name>.gone` beside `<name>.pb` says that the item is not used here any more and only its file could not be removed (on
+/// Windows another program may hold it for a moment). Without it the next start would take the file up again. A new file and not a list,
+/// so that writing it never waits for a file someone holds.
+const GONE: &str = "gone";
 /// ADR-0133 decision 2: the bindings of the running agents, so a run the holder keeps through a node restart gets its own back. Holds
 /// no secret value (launch ids, items, runs, and a live server's process); readable by this user only, written whole each time.
 const LAUNCHES_FILE: &str = "launches.json";
@@ -257,6 +261,8 @@ struct State {
     /// t-13471: at the last look the trusted devices could not be read, so whether the signers of `used` still count is not known:
     /// nothing in it is given, and nothing is unloaded for it.
     trust_unknown: bool,
+    /// t-15488: the names whose file is still to be removed ([`GONE`]).
+    gone: BTreeSet<String>,
     /// The newest `issued_ms` seen for each name (kept on disk; never goes back).
     newest: BTreeMap<String, u64>,
     /// The file of `newest` was read (or there is none): until then no word is judged, as an older one could not be told.
@@ -954,12 +960,31 @@ impl SharedItems {
             codex_lock: Mutex::new(()),
             codex_probes: Mutex::new(None),
         };
+        // First what an earlier run could not remove: those files are not read.
+        let ends_with = |p: &Path, end: &str| p.extension().is_some_and(|x| x == end);
+        let gone: BTreeSet<String> = std::fs::read_dir(&me.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| ends_with(p, GONE))
+            .filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()))
+            .collect();
+        for name in &gone {
+            me.drop_file(&mut me.st(), name);
+        }
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "pb"))
-            .filter_map(|e| std::fs::read(e.path()).ok())
+            .map(|e| e.path())
+            .filter(|p| ends_with(p, "pb"))
+            .filter(|p| {
+                !p.file_stem()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| gone.contains(n))
+            })
+            .filter_map(|p| std::fs::read(p).ok())
             .filter_map(|b| ShareItemSigned::decode(b.as_slice()).ok())
             .collect();
         for w in kept {
@@ -2550,6 +2575,40 @@ impl SharedItems {
         self.forget_not_given(agent);
     }
 
+    /// Writes the file of an item in use. Its owner may have put it back while its old file is still marked: that one is replaced, and
+    /// only then the mark goes.
+    fn keep_file(&self, st: &mut State, w: &ShareItemSigned) {
+        let file = self.dir.join(format!("{}.pb", w.name));
+        if agora_platform::write_private(&file, &w.encode_to_vec()).is_ok()
+            && st.gone.remove(&w.name)
+        {
+            let _ = std::fs::remove_file(self.dir.join(format!("{}.{GONE}", w.name)));
+        }
+    }
+
+    /// Removes the file of an item that is not used here any more. One that cannot be removed is marked ([`GONE`]) and tried again at
+    /// every poll ([`Self::rejudge`]).
+    fn drop_file(&self, st: &mut State, name: &str) {
+        let mark = self.dir.join(format!("{name}.{GONE}"));
+        match std::fs::remove_file(self.dir.join(format!("{name}.pb"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if st.gone.insert(name.to_string()) {
+                    // Operational log, not UI text.
+                    crate::log_line!(
+                        "shared items: the file of {name}, not used any more, cannot be removed now ({e}); tried again"
+                    );
+                }
+                if !mark.exists() {
+                    let _ = agora_platform::write_private(&mark, b"");
+                }
+            }
+            _ => {
+                st.gone.remove(name);
+                let _ = std::fs::remove_file(mark);
+            }
+        }
+    }
+
     /// Facts to record since the last call.
     pub fn take_events(&self) -> Vec<Body> {
         std::mem::take(&mut *self.out.lock().unwrap_or_else(|e| e.into_inner()))
@@ -2636,7 +2695,7 @@ impl SharedItems {
                 .collect();
             for n in gone {
                 st.used.remove(&n);
-                let _ = std::fs::remove_file(self.dir.join(format!("{n}.pb")));
+                self.drop_file(&mut st, &n);
             }
             for i in &list {
                 let key = (i.name.clone(), i.item_hash.clone());
@@ -2692,6 +2751,12 @@ impl SharedItems {
     pub fn rejudge(&self) {
         let now_ms = crate::daemon::now_ms();
         let mut st = self.st();
+        for name in st.gone.clone() {
+            match st.used.get(&name).cloned() {
+                Some(w) => self.keep_file(&mut st, &w),
+                None => self.drop_file(&mut st, &name),
+            }
+        }
         let look = (self.look)();
         let words: Vec<ShareItemSigned> = st.used.values().cloned().collect();
         let mut out = Vec::new();
@@ -2714,7 +2779,7 @@ impl SharedItems {
                 r.reason
             };
             st.used.remove(&w.name);
-            let _ = std::fs::remove_file(self.dir.join(format!("{}.pb", w.name)));
+            self.drop_file(&mut st, &w.name);
             self.out
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -2782,12 +2847,11 @@ impl SharedItems {
                     let _ =
                         agora_platform::write_private(&self.dir.join(NEWEST_FILE), text.as_bytes());
                 }
-                let file = self.dir.join(format!("{}.pb", w.name));
                 if w.item.is_some() {
-                    let _ = agora_platform::write_private(&file, &w.encode_to_vec());
+                    self.keep_file(&mut st, &w);
                     st.used.insert(w.name.clone(), w);
                 } else {
-                    let _ = std::fs::remove_file(&file);
+                    self.drop_file(&mut st, &w.name);
                     st.used.remove(&w.name);
                 }
             }
@@ -2800,7 +2864,7 @@ impl SharedItems {
                     "policy_off" | "command_not_allowed" | "url_not_allowed"
                 ) {
                     st.used.remove(&w.name);
-                    let _ = std::fs::remove_file(self.dir.join(format!("{}.pb", w.name)));
+                    self.drop_file(&mut st, &w.name);
                 }
                 if st
                     .refused
@@ -3139,6 +3203,68 @@ mod tests {
             Box::new(|s, m, sig, _| trusted(s, m, sig)),
             policy,
         )
+    }
+
+    /// t-15488: an item its owner withdrew, whose file could not be removed: no start takes it up again, and the file goes then.
+    #[test]
+    fn an_item_marked_gone_is_not_taken_up_and_can_be_put_back() {
+        let d = temp("gone");
+        let db = || word("db", Some(item("db", "npx", "")), 20, ShareScope::default());
+        let given = |s: &SharedItems| s.for_launch("p", "claude-code").len();
+        let s = open(&d, SharePolicy::default());
+        s.take(db());
+        drop(s);
+        let (file, mark) = (d.join(DIR).join("db.pb"), d.join(DIR).join("db.gone"));
+        std::fs::write(&mark, b"").unwrap();
+        let s = open(&d, SharePolicy::default());
+        assert_eq!(given(&s), 0);
+        assert!(!file.exists() && !mark.exists());
+        // The same signed word again is its owner's to say.
+        s.take(db());
+        assert_eq!(given(&s), 1);
+        drop(s);
+        assert_eq!(given(&open(&d, SharePolicy::default())), 1);
+    }
+
+    /// t-15488: as above, from the hub's list, with another program holding the file (Windows removes and replaces no such file).
+    #[cfg(windows)]
+    #[test]
+    fn an_item_withdrawn_while_its_file_is_held_does_not_come_back_after_a_restart() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = temp("gone-held");
+        let db = || word("db", Some(item("db", "npx", "")), 20, ShareScope::default());
+        let given = |s: &SharedItems| s.for_launch("p", "claude-code").len();
+        let (file, mark) = (d.join(DIR).join("db.pb"), d.join(DIR).join("db.gone"));
+        let hold = || {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).share_mode(1).open(&file).unwrap()
+        };
+        let s = open(&d, SharePolicy::default());
+        s.take(db());
+        let held = hold();
+        s.listed(Vec::new());
+        assert_eq!(given(&s), 0);
+        drop(s);
+        // Still held at the next start, then free: not given at any time, and the next poll removes the file.
+        let s = open(&d, SharePolicy::default());
+        assert_eq!(given(&s), 0);
+        assert!(file.exists() && mark.exists());
+        drop(held);
+        s.rejudge();
+        assert!(!file.exists() && !mark.exists());
+        // Put back while the old file is held: used now, and its file is written at the next poll after that.
+        s.take(db());
+        let held = hold();
+        s.listed(Vec::new());
+        s.take(db());
+        assert_eq!(given(&s), 1);
+        s.rejudge();
+        assert_eq!(given(&s), 1);
+        drop(held);
+        s.rejudge();
+        assert!(!mark.exists());
+        drop(s);
+        assert_eq!(given(&open(&d, SharePolicy::default())), 1);
     }
 
     /// What a node used and the newest word it saw survive a restart: a replayed older word is refused then too, a removal ends the
