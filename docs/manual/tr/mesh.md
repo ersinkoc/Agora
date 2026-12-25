@@ -139,7 +139,8 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Bu yüzden `ttl_s` yalnızca makinenin bağlantısı kesildikten sonra yolların ne kadar daha tutulabileceğini sınırlar.
   İstenen yolların ya tamamı tutulur ya da hiçbiri tutulmaz.
 
-Terminal ajanı bir bildirimi kaçırırsa makinesinde `agora doctor` çalıştırın.
+Terminal ajanı bir bildirimi kaçırırsa ve Agora nedenini biliyorsa, penceredeki okunmamış sayısı bunu söyler: giriş kutusunda yazı
+vardır ya da terminali çok dardır. Makinesinde `agora doctor` da çalıştırabilirsiniz.
 Giriş kutusunun dolu olduğunu belirten uyarı, mevcut metin korunsun diye son bildirimi atlanan ajanları listeler.
 Bir şey göndermeden veya temizlemeden önce terminali açıp taslağı kontrol edin. Ajandan gelen kutusunu okumasını isteyin.
 İkinci bir uyarı, terminali kısa bildirim için bile dar olan ajanları listeler. Terminali en az 40 sütun genişliğe getirin.
