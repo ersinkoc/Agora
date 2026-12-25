@@ -77,7 +77,12 @@ pub(super) fn driver_of(
     node_paths: &[PathBuf],
 ) -> Option<agora_adapters::manifest::AdapterSpec> {
     let mut spec = m.driver(&bridge_program())?;
-    let at = if m.adapter.is_some() { 0 } else { 3 };
+    // The agent's own program: an adapter's first word, or the first after the bridge's `--` (its flags stand before it).
+    let at = if m.adapter.is_some() {
+        0
+    } else {
+        spec.command.iter().position(|a| a == "--")? + 1
+    };
     let dirs = crate::manifests::install_dirs(m, node_paths);
     if let Some(program) = spec.command.get_mut(at).filter(|_| !dirs.is_empty()) {
         if crate::doctor::locate_in(&agora_adapters::package::agora_home(), program).is_none() {

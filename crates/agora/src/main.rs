@@ -900,23 +900,39 @@ pub(crate) fn socket_path(o: &Opts) -> PathBuf {
     o.socket.clone().unwrap_or_else(|| home().join("node.sock"))
 }
 
-/// `agora acp-bridge [--runner-cwd DIR] -- AGENT ARGS...`: runs an ACP agent and speaks the adapter protocol on this process's stdio
-/// (L2, the node starts it; see `agora-adapters::acp`). `--runner-cwd` starts the agent's command in `DIR` (#1150).
+/// `agora acp-bridge [--runner-cwd DIR] [--strict-resume] -- AGENT ARGS...`: runs an ACP agent and speaks the adapter protocol on this
+/// process's stdio (L2, the node starts it; see `agora-adapters::acp`). `--runner-cwd` starts the agent's command in `DIR` (#1150);
+/// `--strict-resume` never opens a new conversation for a resume the agent cannot load (ADR-0154 Amendment A). Each flag once.
 fn acp_bridge(args: &[String]) -> ExitCode {
-    let (agent_cwd, args) = match args.split_first() {
-        Some((flag, rest)) if flag == agora_adapters::acp::RUNNER_CWD_FLAG => {
-            match rest.split_first() {
-                Some((dir, rest)) if !dir.is_empty() => (Some(std::path::Path::new(dir)), rest),
-                _ => return ExitCode::from(2),
+    let mut options = agora_adapters::acp::Options::default();
+    let mut args = args;
+    loop {
+        match args.split_first() {
+            Some((flag, rest))
+                if flag == agora_adapters::acp::RUNNER_CWD_FLAG && options.agent_cwd.is_none() =>
+            {
+                match rest.split_first() {
+                    Some((dir, rest)) if !dir.is_empty() => {
+                        options.agent_cwd = Some(std::path::PathBuf::from(dir));
+                        args = rest;
+                    }
+                    _ => return ExitCode::from(2),
+                }
             }
+            Some((flag, rest))
+                if flag == agora_adapters::acp::STRICT_RESUME_FLAG && !options.strict_resume =>
+            {
+                options.strict_resume = true;
+                args = rest;
+            }
+            _ => break,
         }
-        _ => (None, args),
-    };
+    }
     let agent = args.strip_prefix(&["--".to_string()]).unwrap_or(args);
     if agent.is_empty() {
         return ExitCode::from(2);
     }
-    match agora_adapters::acp::run_in(agent, agent_cwd, std::io::stdin(), std::io::stdout().lock())
+    match agora_adapters::acp::run_with(agent, &options, std::io::stdin(), std::io::stdout().lock())
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::from(1),

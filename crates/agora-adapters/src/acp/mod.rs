@@ -716,6 +716,9 @@ struct Bridge<W: Write> {
     text_since: Instant,
     initialized: bool,
     can_load: bool,
+    /// ADR-0154 Amendment A: started with [`STRICT_RESUME_FLAG`]: a resume is a `session/load` of that exact id or nothing, never a
+    /// `session/new` in its place.
+    strict_resume: bool,
     /// The agent takes stdio MCP servers in `session/new` and `session/load`. ACP requires every agent to, so this is true unless
     /// the agent's `initialize` says `mcpCapabilities.stdio: false`.
     mcp_stdio: bool,
@@ -1453,13 +1456,26 @@ impl<W: Write> Bridge<W> {
 /// ACP's `cwd`.
 pub const RUNNER_CWD_FLAG: &str = "--runner-cwd";
 
+/// ADR-0154 Amendment A: `agora acp-bridge --strict-resume -- AGENT...` is how the node starts the bridge for a conversation a person
+/// picked, and for its restarts: a `session/start` with `resumeSessionId` to an agent that does not offer `loadSession` is refused
+/// (`adapter.agent_refused`, `stage` `session`, `detail` `load_session_unsupported`), never answered with a new conversation. A load
+/// the agent refuses is refused either way.
+pub const STRICT_RESUME_FLAG: &str = "--strict-resume";
+
+/// How `agora acp-bridge` was started: [`RUNNER_CWD_FLAG`] and [`STRICT_RESUME_FLAG`].
+#[derive(Debug, Default, Clone)]
+pub struct Options {
+    pub agent_cwd: Option<std::path::PathBuf>,
+    pub strict_resume: bool,
+}
+
 /// Runs the bridge until the node asks it to stop, closes its input, or the agent exits. `agent` is the ACP agent's command line.
 pub fn run<R, W>(agent: &[String], input: R, output: W) -> io::Result<()>
 where
     R: Read + Send + 'static,
     W: Write,
 {
-    run_in(agent, None, input, output)
+    run_with(agent, &Options::default(), input, output)
 }
 
 /// [`run`], with the agent's command started in `agent_cwd` when one is given ([`RUNNER_CWD_FLAG`]); otherwise in the bridge's own
@@ -1474,6 +1490,20 @@ where
     R: Read + Send + 'static,
     W: Write,
 {
+    let options = Options {
+        agent_cwd: agent_cwd.map(std::path::Path::to_path_buf),
+        strict_resume: false,
+    };
+    run_with(agent, &options, input, output)
+}
+
+/// [`run_in`] with every start option ([`Options`]).
+pub fn run_with<R, W>(agent: &[String], options: &Options, input: R, output: W) -> io::Result<()>
+where
+    R: Read + Send + 'static,
+    W: Write,
+{
+    let agent_cwd = options.agent_cwd.as_deref();
     let (program, args) = agent
         .split_first()
         .ok_or_else(|| io::Error::other("no agent command"))?;
@@ -1524,6 +1554,7 @@ where
         text_since: Instant::now(),
         initialized: false,
         can_load: false,
+        strict_resume: options.strict_resume,
         mcp_stdio: true,
         image_prompts: false,
         sign_in: Vec::new(),

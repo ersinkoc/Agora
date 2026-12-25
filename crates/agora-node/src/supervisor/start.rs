@@ -358,6 +358,7 @@ impl Supervisor {
             );
             return Ok(Box::new(LaunchStep {
                 _starting: StartingMark::take(&self.starting_agents, &id),
+                _picked: None,
                 id,
                 agent,
                 kind,
@@ -365,6 +366,7 @@ impl Supervisor {
                     plan: Some(plan),
                     spec,
                     mesh,
+                    picked: false,
                 },
                 choice,
                 worktree,
@@ -408,6 +410,7 @@ impl Supervisor {
         Ok(Box::new(LaunchStep {
             // Marked before the lock is let go: its mesh connections and reports wait for the put-back (`still_starting`).
             _starting: StartingMark::take(&self.starting_agents, &id),
+            _picked: None,
             id,
             agent,
             kind,
@@ -478,7 +481,12 @@ impl Supervisor {
                                 &id, agent, *t, *extras, choice, worktree, branch, now,
                             );
                         }
-                        (LaunchWhat::Adapter { spec, mesh, .. }, SpawnedWhat::Adapter(l)) => {
+                        (
+                            LaunchWhat::Adapter {
+                                spec, mesh, picked, ..
+                            },
+                            SpawnedWhat::Adapter(l),
+                        ) => {
                             let (adapter, session_id, capabilities, git_config, confinement, _) =
                                 *l;
                             // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that
@@ -516,6 +524,7 @@ impl Supervisor {
                                     verdict: None,
                                     refusal: Arc::default(),
                                     settling: None,
+                                    picked,
                                 },
                             );
                         }
@@ -910,17 +919,28 @@ impl Supervisor {
         });
         let argv = kind.manifest.process.launch.clone();
         // ADR-0154: an earlier conversation the start picked, continued with the kind's `[resume] argv` (checked before anything is
-        // made); a structured agent's sessions are its bridge's, so it never takes one.
+        // made). Amendment A: a chat kind whose sessions are JSON documents run by the node's own bridge (`keeps_sessions`) loads it
+        // (`resumeSessionId`, the bridge started `--strict-resume`); any other structured kind never takes one.
+        let mut adapter_pick = None;
         let picked = match self.next_session.clone() {
             Some(session) if driver.is_none() => Some((
                 self.picked_session_argv(&req.kind, &session)
                     .ok_or_else(|| SupervisorError::SessionNotFound(req.kind.clone()))?,
                 session,
             )),
+            Some(session) if self.keeps_sessions(&req.kind) => {
+                adapter_pick = Some(session);
+                None
+            }
             Some(_) => return Err(SupervisorError::SessionNotFound(req.kind.clone())),
             None => None,
         };
         let id = self.new_agent_id();
+        // ADR-0154 Amendment A: reserved here, under the lock, before anything is made; the load runs without it.
+        let picked_mark = match &adapter_pick {
+            Some(session) => Some(PickMark::take(&self.picks, session, &id)?),
+            None => None,
+        };
         let worktree = req.checkout.clone();
         if let Some(spec) = driver {
             if spec.command.is_empty() {
@@ -970,7 +990,7 @@ impl Supervisor {
                         spec: spec.clone(),
                         checkout_root: Some(root.clone()),
                         worktree: worktree.clone(),
-                        resume: None,
+                        resume: adapter_pick.clone(),
                         folder,
                         sandbox,
                         mesh: mesh.clone(),
@@ -1007,6 +1027,7 @@ impl Supervisor {
             return Ok(DirectoryStep::Launch(Box::new(LaunchStep {
                 // Marked before the lock is let go: its mesh connections and reports wait for the put-back (`still_starting`).
                 _starting: StartingMark::take(&self.starting_agents, &id),
+                _picked: picked_mark,
                 id,
                 agent,
                 kind: req.kind.clone(),
@@ -1014,6 +1035,7 @@ impl Supervisor {
                     plan: Some(plan),
                     spec,
                     mesh,
+                    picked: adapter_pick.is_some(),
                 },
                 choice,
                 worktree,
@@ -1618,6 +1640,8 @@ pub(crate) struct LaunchStep {
     spawning: Arc<std::sync::atomic::AtomicUsize>,
     hook: Option<Arc<dyn Fn() + Send + Sync>>,
     _starting: StartingMark,
+    /// ADR-0154 Amendment A: the conversation this start picked, reserved until the step goes (put back or given up).
+    _picked: Option<PickMark>,
     _slot: StartSlot,
 }
 
@@ -1661,6 +1685,8 @@ enum LaunchWhat {
         plan: Option<AdapterPlan>,
         spec: agora_adapters::manifest::AdapterSpec,
         mesh: Option<agora_adapters::inject::Endpoint>,
+        /// ADR-0154 Amendment A: it starts on a conversation the person picked (loaded by `session/load`).
+        picked: bool,
     },
 }
 
@@ -1711,6 +1737,40 @@ impl StartingMark {
             set: Arc::clone(set),
             id: id.clone(),
         }
+    }
+}
+
+/// ADR-0154 Amendment A: a picked conversation reserved for the start that loads it without the supervisor's lock: taken under the
+/// lock where the pick is made (refused when another start holds it), given back when dropped, whichever way the start ends.
+pub(crate) struct PickMark {
+    map: Arc<Mutex<BTreeMap<String, AgentId>>>,
+    session: String,
+}
+
+impl PickMark {
+    pub(super) fn take(
+        map: &Arc<Mutex<BTreeMap<String, AgentId>>>,
+        session: &str,
+        id: &AgentId,
+    ) -> Result<Self, SupervisorError> {
+        let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(other) = m.get(session) {
+            return Err(SupervisorError::SessionInUse(other.as_str().to_string()));
+        }
+        m.insert(session.to_string(), id.clone());
+        Ok(Self {
+            map: Arc::clone(map),
+            session: session.to_string(),
+        })
+    }
+}
+
+impl Drop for PickMark {
+    fn drop(&mut self) {
+        self.map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.session);
     }
 }
 

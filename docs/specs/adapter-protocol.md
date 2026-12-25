@@ -225,7 +225,11 @@ shape check are not reported: the node finds them itself. Not reported: the home
 T61). A node without `chat.rich` gets neither the capability nor `cuts`, as before ADR-0090. Session ids are at most 1024 bytes: a `session/new` (`session/load`) answer with a longer id is refused like an
 agent error (`adapter.agent_refused`, `stage` `session`; the notice's `rpc_code` is `0` and its `detail` `session_id_too_long`), and
 a `session/start` whose `resumeSessionId` is longer is answered with JSON-RPC `-32602` and `data` `protocol.invalid_message`
-(`field` `resumeSessionId`) without asking the agent; an id is never cut, as that would name another session. With that, a cut
+(`field` `resumeSessionId`) without asking the agent; an id is never cut, as that would name another session. A bridge started as `agora acp-bridge
+--strict-resume -- <agent>` (the node starts it so for every run of a kind whose `[sessions]` are JSON documents, ADR-0154
+Amendment A: a picked conversation, its restarts and a resume after a node restart alike)
+answers a `resumeSessionId` to an agent whose `initialize` offered no `loadSession` with `adapter.agent_refused` (`stage` `session`,
+`detail` `load_session_unsupported`) instead of opening a new conversation; without the flag such a resume opens a new one as before. With that, a cut
 item always fits; should one still not, the item is dropped and a `log` line says so (`adapter.line_too_long`, below) rather than
 an overlong line being sent.
 

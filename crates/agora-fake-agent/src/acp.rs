@@ -41,7 +41,8 @@
 //!
 //! With `--load-session` the agent says `loadSession: true`, remembers what it said in `acp-history.txt` in its folder (one line per
 //! echoed answer), and answers `session/load` by first replaying each of those lines as an `agent_message_chunk` of the loaded session,
-//! as ACP agents replay a conversation they load (ADR-0104 C1, review of #1103).
+//! as ACP agents replay a conversation they load (ADR-0104 C1, review of #1103). ADR-0154 Amendment A: `--load-wait-ms=N` makes the
+//! load take that long before it answers, and `--load-refuse=1` refuses it (`-32002`, as an unknown id is refused).
 //!
 //! - `auto`: switches itself to the `plan` mode (`current_mode_update`), says `switched` and finishes.
 //!
@@ -280,6 +281,15 @@ fn option(env: &str, flag: &str) -> Option<String> {
     })
 }
 
+/// ADR-0154 Amendment A: a load that takes its time (`--load-wait-ms=N`).
+fn load_wait() {
+    if let Some(ms) =
+        option("AGORA_FAKE_ACP_LOAD_WAIT_MS", "load-wait-ms").and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
 /// t-606: how this fake agent says it signs in (`agent`, `terminal`), when it needs signing in at all.
 fn sign_in() -> Option<String> {
     option("AGORA_FAKE_ACP_SIGN_IN", "sign-in")
@@ -467,7 +477,20 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     )?;
                 }
             }
+            "session/load"
+                if load_session
+                    && option("AGORA_FAKE_ACP_LOAD_REFUSE", "load-refuse").is_some() =>
+            {
+                load_wait();
+                if let Some(id) = &id {
+                    send(
+                        out,
+                        &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "session not found"}}),
+                    )?;
+                }
+            }
             "session/load" if load_session => {
+                load_wait();
                 // ACP: the conversation is replayed as updates of the loaded session, answered at once after the last (as a real
                 // agent does, so the bridge may still hold the last text when the answer comes).
                 let sid = params

@@ -1803,11 +1803,12 @@ impl AdapterEntry {
         cuts
     }
 
-    /// ADR-0101: the process runs the node's ACP bridge (`<agora> acp-bridge -- <agent>`, [`Manifest::driver`]). Read from the command
-    /// it was started with, since every adapter agent's `agent.level` is `L3Adapter`.
+    /// ADR-0101: the process runs the node's ACP bridge (`<agora> acp-bridge [flags] -- <agent>`, [`Manifest::driver`]; ADR-0154
+    /// Amendment A's `--strict-resume` may stand before the `--`). Read from the command it was started with, since every adapter
+    /// agent's `agent.level` is `L3Adapter`.
     fn behind_acp_bridge(&self) -> bool {
         self.spec.command.get(1).map(String::as_str) == Some("acp-bridge")
-            && self.spec.command.get(2).map(String::as_str) == Some("--")
+            && self.spec.command.iter().skip(2).any(|a| a == "--")
     }
 }
 
@@ -1903,6 +1904,9 @@ impl JobEnvs {
 
 struct AdapterEntry {
     agent: Agent,
+    /// ADR-0154 Amendment A: it runs a conversation the person picked (kept in the session ledger, so a later resume loads it or
+    /// none).
+    picked: bool,
     /// The agent's current state is one it reported itself (see [`Origin`]).
     state_reported: bool,
     run_id: Option<[u8; 16]>,
@@ -2322,6 +2326,9 @@ pub struct Supervisor {
     /// connections and reports wait for that. Lock order as `ending_agents`: taken for a moment under the supervisor's lock or with
     /// none, never held while the supervisor's lock is waited for.
     starting_agents: Arc<Mutex<BTreeSet<AgentId>>>,
+    /// ADR-0154 Amendment A: the conversations a start picked and is loading without the lock, by the agent it starts
+    /// ([`start::PickMark`]); held as a running agent's are, until the agent is put back or the start is given up.
+    picks: Arc<Mutex<BTreeMap<String, AgentId>>>,
     /// t-6088 B: starts spawning their process without the lock just now; [`Supervisor::shutdown`] waits for them.
     spawning: Arc<std::sync::atomic::AtomicUsize>,
     /// t-6088 B3: resumes a stop cancelled while they started ([`Supervisor::cancel_starting`]); their put-back ends the new process.
@@ -2432,6 +2439,7 @@ impl Supervisor {
             worktree_hook: None,
             spawn_hook: None,
             starting_agents: Arc::default(),
+            picks: Arc::default(),
             spawning: Arc::default(),
             cancelled_starts: BTreeSet::new(),
             defer_restarts: false,

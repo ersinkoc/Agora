@@ -93,6 +93,23 @@ impl Supervisor {
         {
             self.refuse_removing(&folder)?;
         }
+        // ADR-0154 Amendment A: a chat agent whose conversation a person may pick resumes it only while no other agent holds it or
+        // is loading it (a start that picked it, off the lock); the start that picks one refuses this agent's the same way.
+        if let Some((kind, session)) = self
+            .adapters
+            .get(id)
+            .and_then(|a| Some((a.agent.kind.clone(), a.agent.session.clone()?)))
+        {
+            if self.keeps_sessions(&kind) {
+                if let Some((other, _)) = self
+                    .running_sessions()
+                    .into_iter()
+                    .find(|(other, s)| *s == session && other != id.as_str())
+                {
+                    return Err(SupervisorError::SessionInUse(other));
+                }
+            }
+        }
         let what = if self.adapters.contains_key(id) {
             self.prepare_adapter_resume(id, checked)?
         } else {

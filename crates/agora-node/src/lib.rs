@@ -105,6 +105,7 @@ pub mod runner_folders;
 pub mod sandbox;
 pub mod self_updates;
 pub mod session_files;
+pub(crate) mod session_head;
 pub mod session_list;
 pub mod shared_items;
 pub mod sign_ins;

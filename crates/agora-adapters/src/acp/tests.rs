@@ -17,6 +17,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         text_since: Instant::now(),
         initialized: true,
         can_load: false,
+        strict_resume: false,
         mcp_stdio: true,
         image_prompts: false,
         sign_in: Vec::new(),
@@ -776,6 +777,71 @@ fn a_session_id_over_the_limit_is_refused_so_no_line_about_it_outgrows_the_node_
             "resumeSessionId"
         );
     }
+    Ok(())
+}
+
+/// ADR-0154 Amendment A: a bridge started with `--strict-resume` loads the picked conversation or starts none: to an agent without
+/// `loadSession` it answers the resume with a refusal, where a plain bridge opens a new conversation as before.
+#[test]
+fn a_strict_bridge_never_opens_a_new_conversation_for_a_resume(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use super::*;
+    let lines = |out: &[u8]| -> Vec<Value> {
+        out.split(|c| *c == b'\n')
+            .filter_map(|l| serde_json::from_slice(l).ok())
+            .collect()
+    };
+    let start = json!({"jsonrpc": "2.0", "id": 9, "method": "session/start",
+        "params": {"worktree": "/w", "resumeSessionId": "sess_1"}});
+    let asked = |b: &Bridge<Vec<u8>>| -> Vec<Option<String>> {
+        b.waiting
+            .values()
+            .filter_map(|w| match w {
+                Waiting::NewSession { resume_id, .. } => Some(resume_id.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Strict, no loadSession: refused, the agent is asked nothing.
+    let mut b = bridge_in_session()?;
+    b.session = None;
+    b.strict_resume = true;
+    let next = b.next;
+    let _ = b.handle_node(&start)?;
+    assert_eq!(b.next, next);
+    assert!(asked(&b).is_empty());
+    let sent = lines(&b.out);
+    let answer = sent.iter().find(|v| v["id"] == 9).ok_or("no answer")?;
+    assert_eq!(answer["error"]["data"]["code"], "adapter.agent_refused");
+    assert_eq!(answer["error"]["data"]["params"]["stage"], "session");
+    assert!(sent
+        .iter()
+        .any(|v| v["params"]["notice"]["params"]["detail"] == "load_session_unsupported"));
+
+    // Strict, with loadSession: that exact id is loaded.
+    let mut b = bridge_in_session()?;
+    b.session = None;
+    b.strict_resume = true;
+    b.can_load = true;
+    let _ = b.handle_node(&start)?;
+    assert_eq!(asked(&b), [Some("sess_1".to_string())]);
+
+    // Strict, no resume id: an ordinary new session starts as always.
+    let mut b = bridge_in_session()?;
+    b.session = None;
+    b.strict_resume = true;
+    let _ = b.handle_node(
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "session/start", "params": {"worktree": "/w"}}),
+    )?;
+    assert_eq!(asked(&b), [None]);
+    assert!(!lines(&b.out).iter().any(|v| v["id"] == 10));
+
+    // Not strict, no loadSession: a new conversation, as before.
+    let mut b = bridge_in_session()?;
+    b.session = None;
+    let _ = b.handle_node(&start)?;
+    assert_eq!(asked(&b), [None]);
     Ok(())
 }
 

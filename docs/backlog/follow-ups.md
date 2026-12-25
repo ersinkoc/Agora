@@ -122,6 +122,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   projects of `node run --project` four at a time, before the control socket and with no time limit. The window needs their ids at once; a
   limit would have to say what a project is called until Git answers.
 
+- **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
+  refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
+  conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session
+  is listed, and its load is WrongStack's to answer.
+
 - **Decide how to explain a refused replacement on a volume with fixed permissions** (t-13631).
   Before enabling `files.write`, decide what the window should say if a volume reports every file as
   writable by everyone and cannot store the narrower mode required by T53. The writer refuses the

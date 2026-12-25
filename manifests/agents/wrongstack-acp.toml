@@ -1,7 +1,7 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack"
-version = "2026.12.25.1"
-min_engine = 53
+version = "2026.12.25.2"
+min_engine = 54
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -28,6 +28,20 @@ WRONGSTACK_INDEX_SERVER_IDLE_MS = "1000"
 WRONGSTACK_KANBAN_SERVER_IDLE_MS = "1000"
 WRONGSTACK_MAILBOX_SERVER_IDLE_MS = "1000"
 WRONGSTACK_SAGE_SERVER_IDLE_MS = "1000"
+
+# ADR-0154 Amendment A (engine 54): the start window lists this kind's earlier conversations in the agent's folder and starts a picked one
+# by `session/load`, never a new one in its place (the bridge runs with `--strict-resume`). `wstack acp serve` keeps each as one JSON
+# object without a final newline, `<projectDir>/acp-sessions/<id>.json`, beside an index this glob leaves out; its keys come in the
+# writer's order, `id cwd modeId configOptions createdAt updatedAt title ... history`, `title` being the person's first prompt (measured on
+# WrongStack 1.8.20, t-13187). Only the head is read; the conversation (`history`) never is.
+[sessions]
+format = "document"
+glob = "{config_dir}/projects/*/acp-sessions/sess_*.json"
+config_dir = "{home}/.wrongstack"
+id = "id"
+cwd = "cwd"
+time = "createdAt"
+title_at = "title"
 
 [skills]
 # ADR-0122 (M8.4, t-4539): the owner's shared skills, written by the node to a folder of its own (`skills/<name>/<files>` and nothing

@@ -122,6 +122,16 @@ impl<W: Write> Bridge<W> {
                 } else {
                     Vec::new()
                 };
+                // ADR-0154 Amendment A: a picked conversation is loaded or not started; never a new one in its place.
+                if resume.is_some() && !self.can_load && self.strict_resume {
+                    self.refused_because(
+                        &node_id,
+                        "session",
+                        0,
+                        ("load_session_unsupported", &[]),
+                    )?;
+                    return Ok(ControlFlow::Continue(()));
+                }
                 match resume.filter(|_| self.can_load) {
                     Some(r) => {
                         self.ask_agent(

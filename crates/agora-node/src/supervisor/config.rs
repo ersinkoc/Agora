@@ -1952,13 +1952,21 @@ impl Supervisor {
     }
 
     /// ADR-0154: whether `kind` can list its earlier conversations and continue one: its manifest has `[sessions]` and a `[resume]
-    /// argv`, and it runs in a terminal (a structured agent's sessions are its bridge's).
+    /// argv`, and it runs in a terminal (a structured agent's sessions are its bridge's). Amendment A: or its `[sessions]` are JSON
+    /// documents and it is a chat kind the node's own ACP bridge runs (no adapter of its own), which loads a picked one or none.
     pub fn keeps_sessions(&self, kind: &str) -> bool {
         self.kinds.get(kind).is_some_and(|k| {
             let m = &k.manifest;
-            m.sessions.is_some()
-                && m.resume.as_ref().is_some_and(|r| !r.argv.is_empty())
-                && m.driver(&bridge_program()).is_none()
+            match &m.sessions {
+                Some(sp) if sp.document() => {
+                    m.adapter.is_none() && m.driver(&bridge_program()).is_some()
+                }
+                Some(_) => {
+                    m.resume.as_ref().is_some_and(|r| !r.argv.is_empty())
+                        && m.driver(&bridge_program()).is_none()
+                }
+                None => false,
+            }
         })
     }
 
@@ -2048,13 +2056,28 @@ impl Supervisor {
 
     /// ADR-0154: the conversations the node's terminal agents have now, `(agent, session)`: those of agents that are live (running,
     /// waiting to restart, between the steps of a start or a stop). An agent that has ended keeps its entry but no longer holds its
-    /// conversation: it can be continued (#1289).
+    /// conversation: it can be continued (#1289). Amendment A: and those of the live chat agents of a kind whose conversations a
+    /// person may pick ([`Self::keeps_sessions`]): the conversation their bridge loaded or opened.
     pub fn running_sessions(&self) -> Vec<(String, String)> {
-        self.agents
+        let terminal = self
+            .agents
             .iter()
             .filter(|(id, _)| self.live(id))
-            .filter_map(|(id, e)| Some((id.as_str().to_string(), e.agent.session.clone()?)))
-            .collect()
+            .filter_map(|(id, e)| Some((id.as_str().to_string(), e.agent.session.clone()?)));
+        let chat = self
+            .adapters
+            .iter()
+            .filter(|(id, e)| self.live(id) && self.keeps_sessions(&e.agent.kind))
+            .filter_map(|(id, e)| Some((id.as_str().to_string(), e.agent.session.clone()?)));
+        // A picked conversation a start is loading without the lock (its agent not put back yet).
+        let loading: Vec<(String, String)> = self
+            .picks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(session, id)| (id.as_str().to_string(), session.clone()))
+            .collect();
+        terminal.chain(chat).chain(loading).collect()
     }
 
     /// ADR-0154: the command that continues `session` for `kind`: its `[resume] argv` with the id, only for an id that may go on a

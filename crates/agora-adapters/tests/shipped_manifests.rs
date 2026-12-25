@@ -77,7 +77,18 @@ fn wrongstack_acp_shortens_its_helpers_idle_time_and_keeps_its_command_line() {
         .unwrap()
         .driver(Path::new("/x/agora"))
         .unwrap();
-    assert_eq!(driver.command[3..], ["wstack", "acp", "serve"]);
+    // ADR-0154 Amendment A: the bridge resumes only by loading (`--strict-resume`, before the `--`); the agent's command follows.
+    assert_eq!(
+        driver.command[1..],
+        [
+            "acp-bridge",
+            "--strict-resume",
+            "--",
+            "wstack",
+            "acp",
+            "serve"
+        ]
+    );
     for helper in ["CHRONICLE", "INDEX", "KANBAN", "MAILBOX", "SAGE"] {
         let name = format!("WRONGSTACK_{helper}_SERVER_IDLE_MS");
         assert_eq!(

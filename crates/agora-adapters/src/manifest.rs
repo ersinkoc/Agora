@@ -56,7 +56,9 @@ use serde::Deserialize;
 /// Amendment C, host protocol version 3, t-12314).
 /// 52: `one_write`, a kind whose box must get a prompt's text in one write, never its first character alone.
 /// 53: `[resume]` with only `continue`, the sentence a chat kind (`[structured] acp`) gets as a prompt (ADR-0060 Amendment A, item 4).
-pub const ENGINE_VERSION: u32 = 53;
+/// 54: `[sessions] format = "document"`, a chat kind's (`[structured] acp`, the built-in bridge) sessions read from the head of one JSON
+/// document each, picked and resumed only by `session/load` (ADR-0154 Amendment A).
+pub const ENGINE_VERSION: u32 = 54;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1190,6 +1192,24 @@ pub struct SessionsSpec {
     /// Appends instructions to a new conversation. A resumed conversation may keep its original snapshot.
     #[serde(default)]
     pub append_system_prompt: bool,
+    /// Engine 54 (ADR-0154 Amendment A): `"document"`, each file is one JSON object (no final newline) whose top-level string members
+    /// `id`, `cwd`, `time` and `title_at` name the session, read from its head only; for a chat kind run by the built-in bridge, which
+    /// is then started with `--strict-resume`. Unset: one JSON object per line, as above.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Engine 54, `format = "document"` only: the top-level key whose string is the session's title (the person's first prompt).
+    #[serde(default)]
+    pub title_at: String,
+}
+
+/// `[sessions] format` for one JSON document per session (engine 54).
+pub const SESSIONS_DOCUMENT: &str = "document";
+
+impl SessionsSpec {
+    /// Whether each session is one JSON document ([`SESSIONS_DOCUMENT`]).
+    pub fn document(&self) -> bool {
+        self.format.as_deref() == Some(SESSIONS_DOCUMENT)
+    }
 }
 
 /// The longest `[sessions] id_after`.
@@ -1924,8 +1944,12 @@ impl Manifest {
         let mut command = vec![
             bridge.to_string_lossy().into_owned(),
             "acp-bridge".to_string(),
-            "--".to_string(),
         ];
+        // ADR-0154 Amendment A: a kind whose sessions a person may pick resumes one by loading it or not at all.
+        if self.sessions.as_ref().is_some_and(SessionsSpec::document) {
+            command.push(crate::acp::STRICT_RESUME_FLAG.to_string());
+        }
+        command.push("--".to_string());
         command.extend(acp.argv.iter().cloned());
         Some(AdapterSpec {
             command,
@@ -2473,32 +2497,69 @@ impl Manifest {
                     (true, None) => false,
                     (false, dir) => sp.glob.starts_with("{home}/") && dir.is_none(),
                 };
-            let ok = glob_ok
-                && (!sp.append_system_prompt || (self.min_engine >= 38 && sp.launch_args))
-                && (!sp.id_filename
-                    || (self.min_engine >= 37
-                        && sp
-                            .glob
-                            .strip_suffix("/*/*.jsonl")
-                            .is_some_and(|root| !root.contains('*'))))
-                && sp.id_after.as_ref().is_none_or(|a| {
-                    !a.is_empty() && a.len() <= MAX_SESSIONS_ID_AFTER && !a.contains('\0')
-                })
-                && path_ok(&sp.id)
-                && path_ok(&sp.cwd)
-                && (sp.time.is_empty() || path_ok(&sp.time))
-                && sp
-                    .select
-                    .as_ref()
-                    .is_none_or(|s| path_ok(&s.path) && !s.equals.is_empty())
-                && (!sp.title || self.reply.is_some())
-                && sp.title_skip.len() <= MAX_SESSIONS_TITLE_SKIP
-                && sp.title_skip.iter().all(|t| {
-                    !t.is_empty() && t.len() <= MAX_SESSIONS_TITLE_SKIP_BYTES && !t.contains('\0')
-                })
-                && self.resume.as_ref().is_some_and(|r| {
-                    r.argv.len() > 1 && r.argv.iter().any(|a| a.contains("{session_id}"))
-                });
+            // Engine 54: one JSON document per session, for a chat kind run by the built-in bridge only (no terminal, no adapter of its
+            // own), its keys top-level names; it is resumed by `session/load`, so it needs no `[resume] argv`.
+            let top = |k: &str| {
+                !k.is_empty()
+                    && k.len() <= MAX_SESSIONS_PATH
+                    && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            };
+            let document_ok = match sp.format.as_deref() {
+                None => sp.title_at.is_empty(),
+                Some(SESSIONS_DOCUMENT) => {
+                    self.min_engine >= 54
+                        && self.adapter.is_none()
+                        && self.process.launch.is_empty()
+                        && self.structured.as_ref().is_some_and(|s| s.acp.is_some())
+                        && glob_ok
+                        && sp.glob.ends_with(".json")
+                        && sp.select.is_none()
+                        && !sp.title
+                        && sp.title_skip.is_empty()
+                        && !sp.launch_args
+                        && sp.id_after.is_none()
+                        && !sp.id_filename
+                        && !sp.append_system_prompt
+                        && top(&sp.id)
+                        && top(&sp.cwd)
+                        && (sp.time.is_empty() || top(&sp.time))
+                        && (sp.title_at.is_empty() || top(&sp.title_at))
+                }
+                Some(_) => false,
+            };
+            let ok = if sp.document() {
+                document_ok
+            } else {
+                document_ok
+                    && glob_ok
+                    && (!sp.append_system_prompt || (self.min_engine >= 38 && sp.launch_args))
+                    && (!sp.id_filename
+                        || (self.min_engine >= 37
+                            && sp
+                                .glob
+                                .strip_suffix("/*/*.jsonl")
+                                .is_some_and(|root| !root.contains('*'))))
+                    && sp.id_after.as_ref().is_none_or(|a| {
+                        !a.is_empty() && a.len() <= MAX_SESSIONS_ID_AFTER && !a.contains('\0')
+                    })
+                    && path_ok(&sp.id)
+                    && path_ok(&sp.cwd)
+                    && (sp.time.is_empty() || path_ok(&sp.time))
+                    && sp
+                        .select
+                        .as_ref()
+                        .is_none_or(|s| path_ok(&s.path) && !s.equals.is_empty())
+                    && (!sp.title || self.reply.is_some())
+                    && sp.title_skip.len() <= MAX_SESSIONS_TITLE_SKIP
+                    && sp.title_skip.iter().all(|t| {
+                        !t.is_empty()
+                            && t.len() <= MAX_SESSIONS_TITLE_SKIP_BYTES
+                            && !t.contains('\0')
+                    })
+                    && self.resume.as_ref().is_some_and(|r| {
+                        r.argv.len() > 1 && r.argv.iter().any(|a| a.contains("{session_id}"))
+                    })
+            };
             if !ok {
                 return Err(invalid("sessions"));
             }
@@ -5363,6 +5424,74 @@ mod usage_tests {
             format!("{base}{resume}{good}title_skip = [\"\"]\n"),
             format!("{base}{resume}{good}id_after = \"\"\n"),
             format!("{base}{resume}{good}id_after = \"123456789\"\n"),
+        ] {
+            assert!(
+                matches!(Manifest::parse(&bad), Err(ManifestError::Invalid { field }) if field == "sessions"),
+                "{bad}"
+            );
+        }
+    }
+
+    /// ADR-0154 Amendment A (engine 54): `format = "document"` for a chat kind the node's bridge runs, without `[resume] argv`, its keys
+    /// top-level names; the bridge is then started `--strict-resume`. Not for a terminal kind, an adapter of its own, an older engine,
+    /// nor with the line format's own fields.
+    #[test]
+    fn document_sessions_are_a_bridge_chat_kinds_and_make_its_bridge_strict() {
+        let head = |engine: u32| {
+            format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n")
+        };
+        let chat = "[structured]\nacp = { argv = [\"k\", \"acp\"] }\n";
+        let good = "[sessions]\nformat = \"document\"\nglob = \"{config_dir}/p/*/s/sess_*.json\"\nconfig_dir = \"{home}/.k\"\nid = \"id\"\ncwd = \"cwd\"\ntime = \"createdAt\"\ntitle_at = \"title\"\n";
+        let m = Manifest::parse(&format!("{}{chat}{good}", head(54))).expect("document sessions");
+        let sp = m.sessions.as_ref().expect("sessions");
+        assert!(sp.document());
+        assert_eq!(sp.title_at, "title");
+        let driver = m.driver(std::path::Path::new("agora")).expect("bridge");
+        assert_eq!(
+            driver.command[..4],
+            ["agora", "acp-bridge", crate::acp::STRICT_RESUME_FLAG, "--"]
+        );
+        // A chat kind without them keeps the plain bridge.
+        let plain = Manifest::parse(&format!("{}{chat}", head(54))).expect("chat kind");
+        assert_eq!(
+            plain
+                .driver(std::path::Path::new("agora"))
+                .expect("bridge")
+                .command[..3],
+            ["agora", "acp-bridge", "--"]
+        );
+        let terminal = "[process]\nlaunch = [\"k\"]\n[resume]\nargv = [\"k\", \"--resume\", \"{session_id}\"]\n";
+        for bad in [
+            format!("{}{chat}{good}", head(53)),
+            format!("{}{terminal}{good}", head(54)),
+            format!("{}{terminal}{chat}{good}", head(54)),
+            format!("{}[adapter]\ncommand = [\"k\"]\n{good}", head(54)),
+            format!(
+                "{}{chat}{}",
+                head(54),
+                good.replace("sess_*.json", "sess_*.jsonl")
+            ),
+            format!(
+                "{}{chat}{}",
+                head(54),
+                good.replace("\"document\"", "\"lines\"")
+            ),
+            format!("{}{chat}{}", head(54), good.replace("\"cwd\"", "\"a.cwd\"")),
+            format!("{}{chat}{}", head(54), good.replace("\"title\"", "\"a b\"")),
+            format!("{}{chat}{good}title = true\n", head(54)),
+            format!("{}{chat}{good}launch_args = true\n", head(54)),
+            format!("{}{chat}{good}id_after = \"/\"\n", head(54)),
+            format!(
+                "{}{chat}{good}select = {{ path = \"type\", equals = \"s\" }}\n",
+                head(54)
+            ),
+            // `title_at` belongs to the document format only.
+            format!(
+                "{}{terminal}{}",
+                head(54),
+                good.replace("format = \"document\"\n", "")
+                    .replace("sess_*.json", "*.jsonl")
+            ),
         ] {
             assert!(
                 matches!(Manifest::parse(&bad), Err(ManifestError::Invalid { field }) if field == "sessions"),

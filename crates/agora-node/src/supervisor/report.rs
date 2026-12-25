@@ -1206,7 +1206,7 @@ impl Supervisor {
                 .then(|| (false, e.git_config.as_ref().map(|g| g.path().to_path_buf()))),
                 kept_job: None,
                 unconfined_kept_job: None,
-                picked: false,
+                picked: e.picked,
                 fork: None,
                 moved: None,
                 mesh_tools: true,

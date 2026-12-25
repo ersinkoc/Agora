@@ -160,7 +160,9 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 ## Amendment A. Pick an earlier ACP session (t-12404, 2026-12-21)
 
-**Status: Proposed.** The accepted behaviour stays in force pending a decision.
+**Status: Accepted** (the maintainer, 2026-12-25: option A). Built in t-15493: engine 54 `[sessions] format = "document"`, the bridge's
+`--strict-resume`. Not built: a hold by a WrongStack run outside Agora is not looked for (whether WrongStack leaves a sign of one was not
+checked); such a session is listed, and its load is WrongStack's to answer.
 
 ### A. Read files on the node (recommended)
 

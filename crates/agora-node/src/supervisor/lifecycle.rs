@@ -1888,6 +1888,8 @@ impl Supervisor {
                 r.id,
                 AdapterEntry {
                     agent,
+                    // ADR-0154 Amendment A: a picked conversation stays one across a node's restart.
+                    picked: r.picked,
                     state_reported: false,
                     run_id: None,
                     folder: r.directory.then(|| r.folder.clone()),

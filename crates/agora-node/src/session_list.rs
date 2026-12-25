@@ -92,6 +92,9 @@ fn read_head(
     if !f.metadata().ok()?.is_file() {
         return None;
     }
+    if src.spec.document() {
+        return read_document_head(f, src, folder, canon, file);
+    }
     let mut lines = BufReader::new(f.take(HEAD_BYTES));
     let mut named: Option<(String, u64)> = None;
     let mut title = String::new();
@@ -162,6 +165,48 @@ fn read_head(
         }
     }
     named.map(|(id, started)| (id, started, title))
+}
+
+/// ADR-0154 Amendment A: [`read_head`] for a session kept as one JSON document: its top-level `id`, `cwd`, `time` and `title_at`
+/// strings from the first [`crate::session_head::HEAD_BYTES`] bytes, in any order, never past the conversation (`history`). Without
+/// `id` and `cwd` by then the file is left out; a title the head cuts is not shown (the session is listed with its date). The id
+/// must be the file's own name (`<id>.json`).
+fn read_document_head(
+    f: std::fs::File,
+    src: &Source,
+    folder: &Path,
+    canon: &[PathBuf],
+    file: &Path,
+) -> Option<(String, u64, String)> {
+    let mut head = Vec::new();
+    f.take(crate::session_head::HEAD_BYTES)
+        .read_to_end(&mut head)
+        .ok()?;
+    let spec = src.spec;
+    let want = [
+        spec.id.as_str(),
+        spec.cwd.as_str(),
+        spec.time.as_str(),
+        spec.title_at.as_str(),
+    ];
+    let got = crate::session_head::read(&head, &want, "history");
+    let value = |n: usize| got.found[n].as_deref().filter(|_| !want[n].is_empty());
+    let (Some(id), Some(cwd)) = (value(0), value(1)) else {
+        return None;
+    };
+    let named_so = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".json"))
+        == Some(id);
+    if !named_so || !same_folder(cwd, folder, canon) || !crate::session_files::argv_safe(id) {
+        return None;
+    }
+    let started = value(2)
+        .and_then(agora_adapters::usage::parse_rfc3339_ms)
+        .unwrap_or(0);
+    let title = value(3).map(clean_title).unwrap_or_default();
+    Some((id.to_string(), started, title))
 }
 
 /// Entries read from one folder while expanding a glob, and files kept from one expansion (the newest).
@@ -859,6 +904,117 @@ title_skip = ["<"]
         assert!(
             list(&src, work.path(), Some(c)).is_empty(),
             "another folder's session is never found"
+        );
+    }
+
+    /// ADR-0154 Amendment A: the shipped WrongStack chat kind lists the conversations its ACP server keeps, one JSON document each,
+    /// from the head only: the four keys in any order (here `title` before `cwd`), never a `cwd` inside `configOptions`, nothing past
+    /// `history`, not past the 256 KiB head, a cut file without its folder left out, a title the head cuts listed without it, the index
+    /// and a file whose name is not its id left out.
+    #[test]
+    fn wrongstack_chats_shipped_manifest_lists_its_conversations_from_each_documents_head() {
+        let home = tmp();
+        let work = tmp();
+        let other = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let o = other.path().to_string_lossy().to_string();
+        let m = Manifest::parse(include_str!(
+            "../../../manifests/agents/wrongstack-acp.toml"
+        ))
+        .expect("shipped manifest parses");
+        let spec = m.sessions.as_ref().expect("sessions");
+        assert!(spec.document());
+        let store = home
+            .path()
+            .join(".wrongstack/projects/work-aaaaaa/acp-sessions");
+        let doc = |name: &str, body: String, secs_ago: u64| {
+            std::fs::create_dir_all(&store).expect("mkdir");
+            let p = store.join(name);
+            std::fs::write(&p, body).expect("write");
+            touch(&p, secs_ago);
+        };
+        let history = r#""history":[{"role":"user","content":"the whole conversation"}]"#;
+        // The writer's order, with a long model list before `createdAt` and a `cwd` of another folder inside `configOptions`.
+        let models = format!(r#"["{}"]"#, "m".repeat(100 * 1024));
+        doc(
+            "sess_a.json",
+            format!(
+                r#"{{"id":"sess_a","cwd":{w:?},"modeId":"x","configOptions":{{"cwd":{o:?},"models":{models}}},"createdAt":"2026-12-22T10:00:00Z","updatedAt":"2026-12-22T11:00:00Z","title":"  fix the\nlogin bug ",{history}}}"#
+            ),
+            300,
+        );
+        // Keys in another order; `cwd` after `title`.
+        doc(
+            "sess_b.json",
+            format!(
+                r#"{{"title":"add tests","id":"sess_b","createdAt":"2026-12-23T10:00:00Z","cwd":{w:?},{history}}}"#
+            ),
+            100,
+        );
+        // Another folder; its `cwd` only inside `configOptions` matches this one.
+        doc(
+            "sess_c.json",
+            format!(r#"{{"id":"sess_c","configOptions":{{"cwd":{w:?}}},"cwd":{o:?},{history}}}"#),
+            50,
+        );
+        // Its folder only after `history`: not read.
+        doc(
+            "sess_d.json",
+            format!(r#"{{"id":"sess_d",{history},"cwd":{w:?}}}"#),
+            40,
+        );
+        // Its folder only past the head.
+        let big = format!(r#"["{}"]"#, "m".repeat(300 * 1024));
+        doc(
+            "sess_e.json",
+            format!(r#"{{"id":"sess_e","configOptions":{{"models":{big}}},"cwd":{w:?}}}"#),
+            30,
+        );
+        // Cut by the writer before its folder.
+        doc(
+            "sess_f.json",
+            r#"{"id":"sess_f","modeId":"x"#.to_string(),
+            20,
+        );
+        // A title too long for the head: listed with its date, no title.
+        let long = "t".repeat(300 * 1024);
+        doc(
+            "sess_g.json",
+            format!(
+                r#"{{"id":"sess_g","cwd":{w:?},"createdAt":"2026-12-24T10:00:00Z","title":"{long}"}}"#
+            ),
+            10,
+        );
+        // A name that is not its id, and the index.
+        doc(
+            "sess_h.json",
+            format!(r#"{{"id":"sess_other","cwd":{w:?},{history}}}"#),
+            5,
+        );
+        doc("index.json", format!(r#"{{"id":"index","cwd":{w:?}}}"#), 1);
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let got = list(&src, work.path(), None);
+        let ids: Vec<&str> = got.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["sess_g", "sess_b", "sess_a"]);
+        assert_eq!(got[2].title, "fix the login bug");
+        assert_eq!(got[1].title, "add tests");
+        assert_eq!(got[0].title, "", "a title the head cuts is not shown");
+        assert!(got.iter().all(|l| l.started_at_ms > 0));
+        assert_eq!(list(&src, work.path(), Some("sess_b")).len(), 1);
+        assert!(list(&src, work.path(), Some("sess_c")).is_empty());
+        assert_eq!(
+            list(&src, other.path(), None)
+                .iter()
+                .map(|l| l.id.as_str())
+                .collect::<Vec<_>>(),
+            ["sess_c"]
         );
     }
 
