@@ -8607,12 +8607,18 @@ mod server_tests {
             Some(3)
         );
         // The kept files go once the new run's file holds them (the order is the store's own test); the list keeps only r2.
+        // The server's own flusher may have written that file just now and be about to save the list: then this pass finds nothing left
+        // to do, so the list is waited for.
         server.flush_inboxes();
-        let left = crate::inbox_kept::load(&kept_list).unwrap();
-        assert_eq!(
-            left.iter().map(|k| k.agent.as_str()).collect::<Vec<_>>(),
-            ["r2"]
-        );
+        let left = || -> Vec<String> {
+            let list = crate::inbox_kept::load(&kept_list).unwrap();
+            list.into_iter().map(|k| k.agent).collect()
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while left() != ["r2"] && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(left(), ["r2"]);
         assert!(!data
             .join("inboxes")
             .join(crate::ledger::run_hex(&[1; 16]))
