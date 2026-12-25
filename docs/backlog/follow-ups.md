@@ -137,7 +137,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A printed sign-in code leaves no row** (t-13611 follow-up). `agora hub user login ID` prints a sign-in code and writes no row for that;
   the use of the code writes a `sign_in` row, after the session is made.
 
-- **Some missing activity log rows are not in the hub's status count** (t-13611 follow-up). The CLI has its own store connection, so its warning about a missing row is local to that command and does not enter the running hub's status count. The hub can also call `Plugins::new(store)` in `plugin_catalog.rs` without a status-count callback; a failed write there is logged but not added to that count.
+- **Some missing activity log rows are not in the hub's status count** (t-13611 follow-up). The CLI has its own store connection, so its warning about a missing row is local to that command and does not enter the running hub's status count. `plugin_catalog.rs` writes its rows only for that CLI; the running hub reads the catalog and writes none.
 
 - **Some window work still waits on the hub store on a runtime worker** (t-13504 follow-up). Session checks now yield while the store connection is busy, but the reply audit and GitHub grant verification in
   `crates/agora-hub/src/server/commands.rs:1332,1400,1503`, and the takeover check in

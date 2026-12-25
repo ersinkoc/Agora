@@ -1891,7 +1891,7 @@ pub fn hub_user(say: &Say, o: &Opts) -> ExitCode {
     code
 }
 
-fn warn_audit_missing(say: &Say) {
+pub(crate) fn warn_audit_missing(say: &Say) {
     say.err(key!("cli-hub-audit-unsaved"), &[]);
 }
 

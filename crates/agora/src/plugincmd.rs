@@ -19,7 +19,7 @@ use agora_hub::store::SqliteStore;
 use agora_hub::theme_catalog::{printable, IndexError};
 use agora_i18n::{key, Arg};
 
-use crate::hubcli::{hub_dir, private_hub_dir, utc};
+use crate::hubcli::{hub_dir, private_hub_dir, utc, warn_audit_missing};
 use crate::{Opts, Say};
 
 const AGORA_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -66,7 +66,13 @@ pub fn hub_plugins(say: &Say, o: &Opts) -> ExitCode {
     };
     match words.as_slice() {
         [op @ ("on" | "off")] => {
-            if let Err(e) = plugin_catalog::set_on(&store, *op == "on", server::now_ms()) {
+            let unsaved = || warn_audit_missing(say);
+            if let Err(e) = plugin_catalog::set_on_with_notice(
+                &store,
+                *op == "on",
+                server::now_ms(),
+                Some(&unsaved),
+            ) {
                 return fail(e.to_string());
             }
             say_status(say, &store)
@@ -130,7 +136,8 @@ fn read_key_file(file: &str) -> Option<String> {
 }
 
 fn set_key(say: &Say, store: &SqliteStore, text: &str) -> ExitCode {
-    match plugin_catalog::set_key(store, text, server::now_ms()) {
+    let unsaved = || warn_audit_missing(say);
+    match plugin_catalog::set_key_with_notice(store, text, server::now_ms(), Some(&unsaved)) {
         Ok(k) => {
             say.out(
                 key!("cli-hub-plugins-key-set"),
@@ -298,7 +305,14 @@ pub(crate) fn run_install(
             return ExitCode::from(1);
         }
     }
-    match plugin_catalog::commit(store, &p, AGORA_VERSION, server::now_ms()) {
+    let unsaved = || warn_audit_missing(say);
+    match plugin_catalog::commit_with_notice(
+        store,
+        &p,
+        AGORA_VERSION,
+        server::now_ms(),
+        Some(&unsaved),
+    ) {
         Ok(a) => {
             say.out(
                 match mode {

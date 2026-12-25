@@ -763,8 +763,20 @@ pub fn save(
 }
 
 fn record(store: &SqliteStore, now_ms: u64, action: &str, target: &str, outcome: &str) {
+    record_with_notice(store, now_ms, action, target, outcome, None);
+}
+
+/// [`record`]; `notice` is told of a row that could not be written. Only for a change that was kept: the words say that it was made.
+fn record_with_notice(
+    store: &SqliteStore,
+    now_ms: u64,
+    action: &str,
+    target: &str,
+    outcome: &str,
+    notice: Option<&dyn Fn()>,
+) {
     crate::audit::Audit::new(store)
-        .record_owner_action(now_ms, action, target, outcome, false, None);
+        .record_owner_action(now_ms, action, target, outcome, false, notice);
 }
 
 /// `agora hub plugins update`: fetches and verifies the index at `url` (the owner's `--url`, else the address of the last update)
@@ -816,13 +828,23 @@ pub fn is_on(store: &SqliteStore) -> Result<bool, StoreError> {
 
 /// Turns the catalog on or off, recorded in the audit trail as the owner's.
 pub fn set_on(store: &SqliteStore, on: bool, now_ms: u64) -> Result<(), StoreError> {
+    set_on_with_notice(store, on, now_ms, None)
+}
+
+/// [`set_on`] for a command line, which says it in its own words when the switch was kept but its row was not.
+pub fn set_on_with_notice(
+    store: &SqliteStore,
+    on: bool,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<(), StoreError> {
     store.set_setting(SWITCH_SETTING, if on { b"on" } else { b"off" })?;
     let action = if on {
         "plugin_catalog.on"
     } else {
         "plugin_catalog.off"
     };
-    record(store, now_ms, action, "", "ok");
+    record_with_notice(store, now_ms, action, "", "ok", notice);
     Ok(())
 }
 
@@ -843,6 +865,16 @@ pub enum SetKeyError {
 /// catalog (nothing verified under another key is offered); pinning the same key again changes nothing else. Each key's floor is kept:
 /// pinning a key again finds the floor it had. Recorded in the audit trail as the owner's, with the key's fingerprint (or the refusal).
 pub fn set_key(store: &SqliteStore, text: &str, now_ms: u64) -> Result<PublicKey, SetKeyError> {
+    set_key_with_notice(store, text, now_ms, None)
+}
+
+/// [`set_key`] for a command line, which says it in its own words when the key was pinned but its row was not kept.
+pub fn set_key_with_notice(
+    store: &SqliteStore,
+    text: &str,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<PublicKey, SetKeyError> {
     let parsed = PublicKey::parse(text);
     let result = parsed.map_err(SetKeyError::Key).and_then(|k| {
         let keep = |conn: &mut rusqlite::Connection| -> rusqlite::Result<()> {
@@ -873,7 +905,15 @@ pub fn set_key(store: &SqliteStore, text: &str, now_ms: u64) -> Result<PublicKey
         Err(SetKeyError::Key(KeyError::Invalid)) => (String::new(), "key.invalid".to_string()),
         Err(SetKeyError::Store(_)) => (String::new(), "internal".to_string()),
     };
-    record(store, now_ms, "plugin_catalog.key", &target, &outcome);
+    let notice = notice.filter(|_| result.is_ok());
+    record_with_notice(
+        store,
+        now_ms,
+        "plugin_catalog.key",
+        &target,
+        &outcome,
+        notice,
+    );
     result
 }
 
@@ -1356,6 +1396,17 @@ pub fn commit(
     agora_version: &str,
     now_ms: u64,
 ) -> Result<Added, InstallError> {
+    commit_with_notice(store, prepared, agora_version, now_ms, None)
+}
+
+/// [`commit`] for a command line, which says it in its own words when the plugin was kept but its row was not.
+pub fn commit_with_notice(
+    store: &SqliteStore,
+    prepared: &Prepared,
+    agora_version: &str,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<Added, InstallError> {
     let result = Plugins::new(store).add_guarded(
         &prepared.package,
         agora_version,
@@ -1369,7 +1420,15 @@ pub fn commit(
             e.code(),
         ),
     };
-    record(store, now_ms, prepared.mode.action(), &target, &outcome);
+    let notice = notice.filter(|_| result.is_ok());
+    record_with_notice(
+        store,
+        now_ms,
+        prepared.mode.action(),
+        &target,
+        &outcome,
+        notice,
+    );
     result
 }
 
@@ -1540,6 +1599,29 @@ mod tests {
         );
         let many = serde_json::json!({"agora-plugin-catalog": 1, "serial": 1, "plugins": vec![entry("a"); MAX_ENTRIES + 1]});
         assert_eq!(r(&many.to_string()), IndexError::TooMany);
+    }
+
+    /// t-13611: a change that was kept without its row is said by the command line's own words; a refused one is not, as nothing was made.
+    #[test]
+    fn a_kept_change_with_a_missing_audit_row_notifies_the_cli() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let notices = std::cell::Cell::new(0);
+        let say = || notices.set(notices.get() + 1);
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+        store
+            .lock()
+            .unwrap()
+            .execute_batch("CREATE TRIGGER no_rows BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no rows'); END;")
+            .unwrap();
+        set_on_with_notice(&store, true, 1, Some(&say)).unwrap();
+        assert!(is_on(&store).unwrap());
+        assert_eq!(notices.get(), 1);
+        set_key_with_notice(&store, key, 2, Some(&say)).unwrap();
+        assert!(super::key(&store).unwrap().is_some());
+        assert_eq!(notices.get(), 2);
+        assert!(set_key_with_notice(&store, "not a key", 3, Some(&say)).is_err());
+        assert_eq!(notices.get(), 2);
     }
 
     #[test]
