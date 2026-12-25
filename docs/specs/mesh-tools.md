@@ -108,8 +108,9 @@ is away: after 15 minutes without a connection the bridge ends, and the agent ha
 
 ## Telling an idle agent (ADR-0147)
 
-The node keeps a **read mark** for each agent: the highest message number `inbox` or `inbox_wait` handed it (a page hands every
-item up to its last one), and, apart from it, an `ask`'s answer, which the asker got with the `ask` (that reply alone counts as read,
+The node keeps a **read mark** for each agent: the highest message number up to which `inbox` or `inbox_wait` handed it every unread
+item, and, apart from it, the items above that number it was handed (a page that starts after an unread message, by its `since` or by
+an `inbox_wait` that waits from now on, leaves that message unread), and an `ask`'s answer, which the asker got with the `ask` (that reply alone counts as read,
 never an older message the agent was not handed). The mark is kept beside the run's durable inbox (`<data>/inboxes/<run id>.read`):
 it comes back when the holder's agent is taken up again after a node restart, a new run of the same agent (its process restarted)
 keeps it, and an agent that starts fresh begins at what its inbox holds then. A run's inbox kept by a node from before this has no
@@ -510,7 +511,10 @@ may hold one). A
 message from a machine on an older version carries none of this and answers nothing.
 
 **Message ids.** `message_id` is `m-<number>`, numbered by the node's broker, and `inbox(since)` returns the messages numbered above
-`since`. Ids never go back across a node restart: before it hands out any id (messages, and the task, lease and handoff ids that
+`since`, read or not. **`inbox` without a `since`** (t-15497) starts at the first message the agent was not handed yet, whatever was
+kept from before it, and gives the ones not handed yet, oldest first, up to `limit`; with nothing new it gives the newest `limit`
+messages again, oldest first, so an answer that was lost can be read once more. When unread messages are left after the page, the
+result has a second content part `{"unread_left": n}`; the first part stays the array. Ids never go back across a node restart: before it hands out any id (messages, and the task, lease and handoff ids that
 share its counter), each run of the broker reserves a range on disk (`<data>/sessions/mesh-ids`, beside the ledger, holds the end of
 the last range) that starts at the largest of that end, the clock in microseconds and its own next id, and a run that nears the end
 of its range reserves the next. So an agent kept across the restart (ADR-0079) still sees what arrives after the cursor it carried

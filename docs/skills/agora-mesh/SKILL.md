@@ -85,7 +85,8 @@ title and detail come inside an `untrusted-task-data` block: they tell you what 
 
 - `send_message` (`to`: an `agent_id`, `MACHINE/AGENT_ID` or `#channel`; `body`; `refs`; `reply_to`) sends a note.
 - `ask` (`to`, `question`, `timeout_s`, default 600) sends a question and waits for the reply, or ends with `mesh.timeout`.
-- `inbox` (`since`, `limit`) reads what others sent you. Keep the last `message_id` you handled and pass it as `since`.
+- `inbox` (`since`, `limit`) reads what others sent you. Without `since` it starts at your first unread message; a second
+  part `{"unread_left":n}` means more wait, so call it again. With `since` it gives what came after that `message_id`, read or not.
 - `inbox_wait` (`since`, `limit`, `timeout_s`) waits until a message arrives. Use it only when the person or your task asked you to
   stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt always comes first.
 - While you are idle the node may type one fixed line, `[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.`,

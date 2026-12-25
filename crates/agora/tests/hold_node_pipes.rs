@@ -890,7 +890,7 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
         kept,
         "the same items, with their numbers"
     );
-    // A message after the take-up: numbered above what was restored, and listed after it.
+    // A message after the take-up: numbered above what was restored and listed after it, and alone on the page of what is unread.
     node.mesh
         .deliver_remote(
             "mac",
@@ -900,6 +900,8 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
             &[],
         )
         .expect("delivered");
+    let unread = mesh_call(&socket, "inbox", serde_json::json!({})).expect("the unread page");
+    assert_eq!(inbox_ids(&unread).len(), 1, "{unread}");
     let later = mesh_call(&socket, "inbox", serde_json::json!({})).expect("the inbox");
     let ids = inbox_ids(&later);
     assert_eq!(&ids[..kept.len()], kept.as_slice(), "{later}");

@@ -1,0 +1,1 @@
+- An agent that has received many messages sees a new one again. Its `inbox` tool used to start with the oldest messages kept, so with more than 50 of them a new message never appeared and the agent was woken for it again and again. It now starts with the first unread message and says how many are left.
