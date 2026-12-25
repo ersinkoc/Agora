@@ -140,6 +140,9 @@ açıp [terminaline güvendiğiniz](add-a-machine.md#sign-in-on-the-joined-machi
    karşılaştırın. Yerel hizmet durmuşsa `agora --ui none` ile başlatın. `agora status` ile
    bağlantıyı kontrol edin.
 
+Eski makine geri gelip yeni hub'ı izlediğinde oradaki `agora`, eski hub artık başlatılmasın mı diye bir kez
+sorar. `e` onu ayarlardan çıkarır; verileri kalır. İki durumda da eski hub hiçbir şeye hizmet vermez.
+
 ### Yalnızca son devralmadan önceki dışa aktarma kaldıysa
 
 Yeni hub'ı zaten izleyen makineler bu dosyadan devralmayı izlemez. Komut bunu bildirir ve `--yes`

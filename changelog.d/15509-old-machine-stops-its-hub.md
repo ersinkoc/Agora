@@ -1,0 +1,1 @@
+- When another machine took over your Agora, `agora` on the old one asks once whether to stop starting the old one there. Its data and its other settings stay.

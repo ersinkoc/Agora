@@ -673,6 +673,10 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
             }
         }
     };
+    // ADR-0086 Amendment F: this machine ran the hub before another one took over.
+    if !first_run && std::io::stdin().is_terminal() {
+        crate::takeoverkeep::offer_retire(say, &h, &mut m);
+    }
     let started = if first_run && !port_named {
         first_up(say, &h, &mut m, resume)
     } else {

@@ -318,6 +318,77 @@ pub(crate) fn keep(say: &Say, o: &Opts, machine: Option<Machine>, taken: &Taken)
     ExitCode::SUCCESS
 }
 
+/// Beside the database of a hub that stepped down: the epoch of the record the person was asked about and said no to.
+const KEPT_ROLE_FILE: &str = "hub-role-kept";
+
+/// The record this machine's hub stepped down for, when its node follows that record or a newer one of the same Agora. Reads only.
+fn moved_away(home: &Path, m: &Machine) -> Option<agora_protocol::v1::HubRecord> {
+    if !m.has("hub") || !m.has("node") {
+        return None;
+    }
+    let down = agora_hub::hub_record::stepped_down_for(&m.hub_dir)?;
+    let follows = agora_node::hub_record::read(&home.join("data"))?;
+    // Its own CA pinned still: the node would go on dialling this hub.
+    let pinned = std::fs::read_to_string(crate::hubcli::link_dir().join("ca.pem")).ok()?;
+    (follows.group_id == down.group_id
+        && follows.epoch >= down.epoch
+        && pinned.trim() == follows.ca_cert_pem.trim())
+    .then_some(down)
+}
+
+/// `agora` at a terminal on the machine whose hub was taken over: once per takeover, whether to stop starting that hub here. It serves
+/// nothing any more. No is the default. Yes stops it and takes its login service and its role away; its data, this machine's node and
+/// every other setting stay.
+pub(crate) fn offer_retire(say: &Say, home: &Path, m: &mut Machine) {
+    let Some(down) = moved_away(home, m) else {
+        return;
+    };
+    let asked = m.hub_dir.join(KEPT_ROLE_FILE);
+    let epoch = down.epoch.to_string();
+    if std::fs::read_to_string(&asked).is_ok_and(|e| e.trim() == epoch) {
+        return;
+    }
+    let dir = m.hub_dir.display().to_string();
+    say.out(
+        key!("cli-takeover-retire-offer"),
+        &[
+            (
+                "name",
+                agora_node::device_trust::shown(&down.hub_name, 64).into(),
+            ),
+            ("dir", dir.clone().into()),
+        ],
+    );
+    match crate::paircmd::ask(say, &say.text(key!("cli-takeover-retire-question"), &[])) {
+        crate::paircmd::Answer::Yes => {}
+        crate::paircmd::Answer::No => {
+            // Asked once: one that cannot be written is only asked again.
+            let _ = agora_platform::write_private(&asked, epoch.as_bytes());
+            return;
+        }
+        crate::paircmd::Answer::Gone => return,
+    }
+    let failed = || say.err(key!("cli-takeover-retire-failed"), &[]);
+    let mut code = ExitCode::SUCCESS;
+    // Its service first: one left registered would start it again. Then the hub, wherever it was started from.
+    if crate::servicecmd::remove_own_role(say, home, m, Role::Hub, &mut code)
+        == crate::servicecmd::Removed::Failed
+    {
+        return failed();
+    }
+    crate::frontdoor::stop_role(say, home, Some(m), Role::Hub, &mut code);
+    if crate::frontdoor::holder(home, Role::Hub).is_some() {
+        return failed();
+    }
+    let mut without = m.clone();
+    without.roles.retain(|r| r != "hub");
+    if crate::frontdoor::save(home, &without).is_err() {
+        return failed();
+    }
+    *m = without;
+    say.out(key!("cli-takeover-retired"), &[("dir", dir.into())]);
+}
+
 /// The command that runs this hub in the foreground, as a person types it.
 fn by_hand(listen: &str, names: &[String], dir: &Path) -> String {
     let mut c = format!("agora hub run --listen {listen}");

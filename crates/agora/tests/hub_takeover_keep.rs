@@ -3,6 +3,8 @@
 //! signed record, which no step and no retry signs again. Scratch homes only, and no login service in reach.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "support/login_services.rs"]
 mod login_services;
 #[path = "support/takeover_setup.rs"]
@@ -11,7 +13,7 @@ mod takeover_setup;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use agora_hub::store::SqliteStore;
+use agora_hub::store::{EventStore, SqliteStore};
 use agora_protocol::v1::HubRecord;
 
 use login_services::{fake_bin, no_login_service};
@@ -323,4 +325,87 @@ fn settings_that_cannot_be_saved_leave_the_takeover_and_the_command_by_hand() {
     assert!(!answers(&listen), "{seen}");
     assert_eq!(r.record().epoch, 2);
     std::fs::remove_dir(r.0.home.join("machine.toml")).unwrap();
+}
+
+const RETIRE: &str = "Stop starting it on this machine?";
+
+/// The machine whose hub was taken over: nothing is asked while its node does not follow the new record; then once, and Enter keeps
+/// everything and is not asked about again. Yes ends the hub and takes its role out, and nothing else.
+#[test]
+fn the_machine_that_was_taken_over_offers_once_to_stop_starting_its_hub() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let r = Rig::new("retire");
+    let (home, dir) = (r.0.home.clone(), r.0.home.join("hub"));
+    fake_agent_bin::hide_installed_host(&home, &home.join("manifests"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&r.0.export, dir.join("hub.db")).unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let before = r.save_settings("[\"hub\", \"node\"]", &dir, &listen);
+    // Another machine took over: this hub stepped down for its record.
+    let new_ca = agora_hub::ca::Ca::generate("mac").unwrap();
+    let group = {
+        let store = SqliteStore::open(&dir.join("hub.db")).unwrap();
+        let (view, _) = agora_hub::projection::View::rebuild(&store).unwrap();
+        view.hub_record.unwrap().group_id
+    };
+    let record = HubRecord {
+        group_id: group,
+        epoch: 2,
+        serial: 1,
+        hub_name: "mac".into(),
+        addresses: vec!["mac.example:7443".into()],
+        ca_fingerprint: agora_hub::hub_record::ca_fingerprint(new_ca.cert_pem()).unwrap(),
+        ca_cert_pem: new_ca.cert_pem().to_string(),
+        ..Default::default()
+    };
+    SqliteStore::open(&dir.join("hub.db"))
+        .unwrap()
+        .set_setting(
+            agora_hub::hub_record::SUPERSEDED_KEY,
+            &agora_hub::hub_record::encode(&record).unwrap(),
+        )
+        .unwrap();
+    let start = |typed: &[u8]| at_a_terminal(&home, &["--ui", "none"], &[(RETIRE, typed)], |_| ());
+
+    let (_, seen, came) = start(b"y\r");
+    assert_eq!(came, 0, "its node does not follow the record yet: {seen}");
+    assert_eq!(r.settings().unwrap(), before);
+
+    agora_node::hub_record::keep(&home.join("data"), &record, "").unwrap();
+    std::fs::write(home.join("link").join("ca.pem"), new_ca.cert_pem()).unwrap();
+    let (_, seen, came) = start(b"\r");
+    assert_eq!(came, 1, "{seen}");
+    assert!(seen.contains("Your Agora moved to \"mac\""), "{seen}");
+    assert_eq!(r.settings().unwrap(), before);
+    let (_, seen, came) = start(b"y\r");
+    assert_eq!(came, 0, "asked once: {seen}");
+    // Without a terminal nobody is asked.
+    std::fs::remove_file(dir.join("hub-role-kept")).unwrap();
+    let (_, out) = r.agora(&["--ui", "none"]);
+    assert!(!out.contains(RETIRE), "{out}");
+    assert_eq!(r.settings().unwrap(), before);
+
+    let (_, status) = r.agora(&["status"]);
+    assert!(status.contains("Agora service is running"), "{status}");
+    let (ok, seen, came) = start(b"y\r");
+    assert!(ok, "{seen}");
+    assert_eq!(came, 1, "{seen}");
+    let saved = r.settings().unwrap();
+    assert_eq!(
+        saved.lines().filter(|l| l.starts_with("roles")).count(),
+        1,
+        "{saved}"
+    );
+    assert!(saved.contains("roles = [\"node\"]"), "{saved}");
+    let rest = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter(|l| !l.starts_with("roles") && l.contains('='))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(rest(&saved), rest(&before));
+    assert!(dir.join("hub.db").exists());
+    assert!(!answers(&listen), "{seen}");
 }

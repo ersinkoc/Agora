@@ -139,6 +139,9 @@ while the original hub was running.
    Compare the fingerprint with the one from the replacement hub before confirming. If the local service
    is stopped, start it with `agora --ui none`. Check the connection with `agora status`.
 
+When the old machine comes back and follows the new hub, `agora` there asks once whether to stop starting the old
+hub on it. `y` takes that out of its settings; its data stays. Either way the old hub serves nothing.
+
 ### If only an export from before the last takeover is left
 
 A takeover from such an export is not followed by machines that already follow the newer hub. The command says so and, with `--yes`,

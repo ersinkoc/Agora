@@ -725,7 +725,7 @@ conflict, refusal of the extra prompt, unattended takeover and a move back befor
 
 ### As built: the replacement machine (t-15509, 2026-12-25)
 
-`crates/agora/src/takeoverkeep.rs`, for `--from EXPORT` and `--from-standby`. The old machine's side is its own step.
+`crates/agora/src/takeoverkeep.rs`, for `--from EXPORT` and `--from-standby`.
 
 - **When it is asked.** Only at a terminal, only for a takeover typed by hand, and only after the signed record is in force and its file
   written. Without a terminal, with `--yes` and in an automatic takeover nothing new is asked or said. Nor in a first step past a newer
@@ -744,3 +744,13 @@ conflict, refusal of the extra prompt, unattended takeover and a move back befor
   record in force there is the signed epoch.
 - **A step that fails** is named, with the command that runs this folder's hub in a terminal. Nothing is signed again: `agora`, or that
   command, starts the hub on the record that is there.
+
+### As built: the machine that was taken over (t-15509, 2026-12-25)
+
+- `agora` at a terminal, on a machine whose hub stepped down and whose own node follows that record or a newer one of the same Agora (kept,
+  and its certificate authority pinned), asks once per takeover whether to stop starting the hub there. No is the default; it is kept
+  beside the hub's database (`hub-role-kept`, the epoch) and the question does not come again for that takeover.
+- A yes takes away the hub's login service when it is this folder's, stops the hub and takes the role out of `machine.toml`. The hub's
+  folder, the node, its projects and every other setting stay. When a step fails, the role stays and `agora` asks again.
+- The fence does not depend on it: a hub that stepped down serves nothing after any restart, whatever the answer.
+- Moving back is a new takeover on this machine, which asks the first question again.
