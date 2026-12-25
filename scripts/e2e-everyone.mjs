@@ -47,7 +47,9 @@ try {
   await room.locator('input[type=checkbox]').check();
   await page.locator('aside.shell-side [data-chat-room]').first().click();
   await open();
-  assert.equal(await room.locator('textarea').inputValue(), 'Unsent words');
+  // The room puts the kept words back right after its first draw (measured: 6 ms), so the box may be empty for a moment.
+  await page.waitForFunction(() => document.querySelector('[data-everyone] textarea')?.value === 'Unsent words', null, { timeout: 5000 })
+    .catch(async () => assert.fail('the unsent words did not come back: ' + JSON.stringify(await room.locator('textarea').inputValue())));
   assert.equal(await room.locator('input[type=checkbox]').isChecked(), false);
   assert.equal(await room.locator('select').inputValue(), '60');
   assert.equal(await projects.first().getAttribute('aria-pressed'), 'false');
