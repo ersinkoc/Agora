@@ -156,6 +156,11 @@ Fixed (2026-12-07, t-3969): a stop that comes while the new node has not yet sai
 (`run/node.update.unchecked`, written private to the node's user; one that is a link, belongs to another user or is open to others is ignored, and it is removed when it is taken). Before, nothing kept it, so the release stayed in place unchecked and could crash-loop with nothing put
 back. The next supervisor finishes the check on its first start, with the same 60 s and the same put-back, but only while the program
 is still that release (its SHA-256) and the hand-off names `<program>.previous` as the previous program, which is there. A program put in place since then is never put back.
+Fixed (2026-12-25, t-15487): from the end of a release that does not start until a node runs again, nothing ends the supervisor (a Windows
+sign-in task would not start it a second time). A record in `update-failed` that cannot be written, because another program holds the
+file, is said in the log and tried again every 10 s beside the node; until then the supervisor remembers the release and puts it back at
+once if it is handed over again. A program that cannot be put back or started is tried again after 5 s, and a release that cannot be
+started at all is put back as one that does not say it is up.
 
 Fixed (2026-12-02, t-645): the stages a node says. While it updates: `downloading`, `restarting`, `refused` (a swap that fails leaves
 the old program running and says `refused` with its code). Before the swap the node writes its own `<data>/update-pending` (`version

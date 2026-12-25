@@ -22,6 +22,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agora_core::restart::{Ending, Next, RestartRule, Restarts};
@@ -161,6 +162,14 @@ pub(crate) enum Event {
     /// The node of release `version` did not start in time: the previous program was put back and starts; the release is recorded as
     /// failed and never applied again.
     PutBack { version: String },
+    /// After [`Self::PutBack`]: that the release failed could not be written down. The previous program starts all the same, and the
+    /// record is tried again ([`FailedReleases`]).
+    NotRecorded { version: String, error: String },
+    /// The release `version` did not start and the previous program could not be put in its place: tried again after the release's next
+    /// start.
+    NotPutBack { version: String, error: String },
+    /// The program could not be started, in the middle of an update or after its put-back: tried again.
+    NotStarted { error: String },
     /// ADR-0019 Amendment C, C3 (Q4): the hub's supervisor ended the node of release `version` because that release went back with
     /// the hub; the program now on disk starts at once.
     WentBack { version: String },
@@ -181,8 +190,13 @@ pub(crate) trait Updater {
     fn handed_over(&mut self, end: End) -> Option<String>;
     /// Whether the child `pid` started for that release said it is up.
     fn started(&mut self, pid: u32) -> bool;
-    /// It did not: the previous program is put back (and the release recorded as failed).
-    fn put_back(&mut self) -> std::io::Result<()>;
+    /// It did not: the previous program is put back and the release recorded as failed. `Ok(Some(_))`: it is back, only the record
+    /// could not be written now. An error: the release is still in place, and the next call tries again.
+    fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>>;
+    /// Whether the release just handed over failed here before under this supervisor, its record not written yet: it is put back at once.
+    fn failed_here(&self) -> bool {
+        false
+    }
     /// It did: the hand-off is forgotten.
     fn done(&mut self);
     /// A stop came before the node of the release handed over said it is up: the check is kept for the next supervisor (t-601).
@@ -232,10 +246,61 @@ impl Updater for NoUpdates {
     fn started(&mut self, _: u32) -> bool {
         true
     }
-    fn put_back(&mut self) -> std::io::Result<()> {
-        Ok(())
+    fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
+        Ok(None)
     }
     fn done(&mut self) {}
+}
+
+/// How long between two tries to put a program back or to start it, in the middle of an update (at most a look for room).
+const SWAP_AGAIN: Duration = Duration::from_secs(5);
+
+/// How long between two tries to write down that a release failed.
+const RECORD_AGAIN: Duration = Duration::from_secs(10);
+
+/// The releases put back whose record (`update-failed`) could not be written: a virus scanner or a backup may hold the file for a
+/// moment, or the disk is full. Kept in memory until it is written, so that this supervisor does not start such a release again, and
+/// tried again beside the role: a record never keeps the machine without its node.
+#[derive(Clone, Default)]
+struct FailedReleases(Arc<Mutex<Vec<(String, String)>>>);
+
+impl FailedReleases {
+    fn st(&self) -> std::sync::MutexGuard<'_, Vec<(String, String)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn has(&self, version: &str, sha256: &str) -> bool {
+        self.st().iter().any(|(v, s)| v == version && s == sha256)
+    }
+
+    /// Writes the record in `data` now, or else later. Gives the error of the first try.
+    fn record(
+        &self,
+        data: &Path,
+        version: &str,
+        sha256: &str,
+        again: Duration,
+    ) -> Option<std::io::Error> {
+        let error = agora_node::updates::record_failed(data, version, sha256).err()?;
+        let one = (version.to_string(), sha256.to_string());
+        if self.has(version, sha256) {
+            // Tried again already.
+            return Some(error);
+        }
+        self.st().push(one.clone());
+        let (me, data) = (self.clone(), data.to_path_buf());
+        // Without the thread it stays in memory only.
+        let _ = std::thread::Builder::new()
+            .name("agora-failed".into())
+            .spawn(move || loop {
+                std::thread::sleep(again);
+                if agora_node::updates::record_failed(&data, &one.0, &one.1).is_ok() {
+                    me.st().retain(|o| *o != one);
+                    return;
+                }
+            });
+        Some(error)
+    }
 }
 
 /// A node's updates: the program this supervisor runs (resolved at its start, `AGORA_PROGRAM` for the node) and its `run` folder.
@@ -243,6 +308,7 @@ pub(crate) struct NodeUpdater {
     program: PathBuf,
     run: PathBuf,
     handoff: Option<agora_node::updates::Handoff>,
+    failed: FailedReleases,
 }
 
 impl NodeUpdater {
@@ -251,6 +317,7 @@ impl NodeUpdater {
             program,
             run,
             handoff: None,
+            failed: FailedReleases::default(),
         }
     }
 
@@ -342,12 +409,21 @@ impl Updater for NodeUpdater {
             .is_some_and(|(v, p)| Some(v.as_str()) == want && p == pid)
     }
 
-    fn put_back(&mut self) -> std::io::Result<()> {
-        let Some(h) = self.handoff.take() else {
-            return Ok(());
+    fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
+        let Some(h) = &self.handoff else {
+            return Ok(None);
         };
         agora_platform::replace_program(&h.previous, &self.program)?;
-        agora_node::updates::record_failed(&h.data_dir, &h.version, &h.sha256)
+        let unwritten = self
+            .failed
+            .record(&h.data_dir, &h.version, &h.sha256, RECORD_AGAIN);
+        self.handoff = None;
+        Ok(unwritten)
+    }
+
+    fn failed_here(&self) -> bool {
+        let h = self.handoff.as_ref();
+        h.is_some_and(|h| self.failed.has(&h.version, &h.sha256))
     }
 
     fn done(&mut self) {
@@ -403,6 +479,7 @@ pub(crate) struct HubUpdater {
     /// The home's node's data folder (`<home>/data`, where `agora node run` keeps it when the front door starts it).
     node_data: PathBuf,
     handoff: Option<crate::hubrestart::Handoff>,
+    failed: FailedReleases,
     /// Ends the home's node, `pid` as its `run/node.version` names it (only while it is that supervised node).
     end_node: Box<dyn FnMut(u32)>,
     /// How long that node has run (since it wrote `run/node.version`) before it is ended: [`NODE_BACK_SETTLE`].
@@ -422,6 +499,7 @@ impl HubUpdater {
             run: home.join("run"),
             node_data: home.join("data"),
             handoff: None,
+            failed: FailedReleases::default(),
             end_node: Box::new(move |pid| {
                 // Only the node child of the node's supervisor, as the lock names it now, and only the process that started then.
                 if crate::frontdoor::supervised_node(&at) == Some(pid) {
@@ -440,8 +518,10 @@ impl HubUpdater {
     }
 
     /// Q4: the home's node leaves the release put back too.
-    fn node_goes_back(&mut self, h: &crate::hubrestart::Handoff) {
-        let _ = agora_node::updates::record_failed(&self.node_data, &h.version, &h.sha256);
+    fn node_goes_back(&mut self, h: &crate::hubrestart::Handoff) -> Option<std::io::Error> {
+        let unwritten = self
+            .failed
+            .record(&self.node_data, &h.version, &h.sha256, RECORD_AGAIN);
         if let Some((version, pid)) = agora_node::updates::read_started(&self.run) {
             if version == h.version {
                 // Best effort: without it, that node's supervisor takes the end for a crash (or a refusal: below).
@@ -457,6 +537,7 @@ impl HubUpdater {
                 (self.end_node)(pid);
             }
         }
+        unwritten
     }
 }
 
@@ -482,13 +563,18 @@ impl Updater for HubUpdater {
             .is_some_and(|(v, p)| Some(v.as_str()) == want && p == pid)
     }
 
-    fn put_back(&mut self) -> std::io::Result<()> {
-        let Some(h) = self.handoff.take() else {
-            return Ok(());
+    fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
+        let Some(h) = self.handoff.clone() else {
+            return Ok(None);
         };
         agora_platform::replace_program(&h.previous, &self.program)?;
-        self.node_goes_back(&h);
-        Ok(())
+        self.handoff = None;
+        Ok(self.node_goes_back(&h))
+    }
+
+    fn failed_here(&self) -> bool {
+        let h = self.handoff.as_ref();
+        h.is_some_and(|h| self.failed.has(&h.version, &h.sha256))
     }
 
     fn done(&mut self) {
@@ -518,6 +604,36 @@ impl Updater for HubUpdater {
 
     fn asked_restart(&mut self, pid: u32) -> bool {
         agora_node::updates::take_hub_restart(&self.run, pid)
+    }
+}
+
+/// Puts the program before the release `version` back. From here until a node runs again nothing ends the supervisor: a Windows machine's
+/// sign-in task starts nothing a second time. Gives the release when it is still in place: its next start is checked as this one was.
+fn go_back(
+    updater: &mut dyn Updater,
+    note: &mut dyn FnMut(&Event),
+    version: String,
+) -> Option<String> {
+    match updater.put_back() {
+        Ok(unwritten) => {
+            note(&Event::PutBack {
+                version: version.clone(),
+            });
+            if let Some(e) = unwritten {
+                note(&Event::NotRecorded {
+                    version,
+                    error: e.to_string(),
+                });
+            }
+            None
+        }
+        Err(e) => {
+            note(&Event::NotPutBack {
+                version: version.clone(),
+                error: e.to_string(),
+            });
+            Some(version)
+        }
     }
 }
 
@@ -556,6 +672,8 @@ pub(crate) fn run(
     // ADR-0019 Amendment A: the release the child just started for, when it was handed over (or left unchecked by a stopped
     // supervisor, t-601).
     let mut updating: Option<String> = updater.unchecked();
+    // The previous program was put back and has not started yet.
+    let mut went_back = false;
     loop {
         let ended = if stop() {
             Some(Event::StopRequest)
@@ -569,7 +687,26 @@ pub(crate) fn run(
             note(&e);
             return Ok(0);
         }
-        let mut b = start()?;
+        let mut b = match start() {
+            Ok(b) => b,
+            // The new release cannot even be started, or the program just put back is held for a moment: not the supervisor's end.
+            Err(e) if updating.is_some() || went_back => {
+                note(&Event::NotStarted {
+                    error: e.to_string(),
+                });
+                if let Some(version) = updating.take() {
+                    updating = go_back(updater, &mut note, version);
+                    went_back = updating.is_none();
+                    if went_back {
+                        continue;
+                    }
+                }
+                wait_or_stop(space.look.min(SWAP_AGAIN), stop);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        went_back = false;
         if !b.bound {
             // It could outlive this supervisor, out of reach of `agora down`: not left running (checked before starting anything
             // too, by `children_can_be_bound`).
@@ -596,7 +733,8 @@ pub(crate) fn run(
                 if stop() {
                     break false;
                 }
-                ended = b.child.try_wait()?;
+                // Not known: it has the rest of its time.
+                ended = b.child.try_wait().unwrap_or(None);
                 if ended.is_some() {
                     break false;
                 }
@@ -635,8 +773,11 @@ pub(crate) fn run(
                 agora_platform::forward_stop_to(None);
                 let _ = b.child.kill();
                 let _ = b.child.wait();
-                updater.put_back()?;
-                note(&Event::PutBack { version });
+                updating = go_back(updater, &mut note, version);
+                went_back = updating.is_none();
+                if updating.is_some() {
+                    wait_or_stop(space.look.min(SWAP_AGAIN), stop);
+                }
                 continue;
             } else {
                 // Stopped before that node said it is up: the next supervisor finishes the check (t-601).
@@ -659,8 +800,14 @@ pub(crate) fn run(
             note(&Event::UpdateRestart {
                 version: version.clone(),
             });
-            updating = Some(version);
             waits_for_space = true;
+            // It failed here before, which could not be written down yet for the node to read.
+            if updater.failed_here() {
+                updating = go_back(updater, &mut note, version);
+                went_back = updating.is_none();
+            } else {
+                updating = Some(version);
+            }
             continue;
         }
         // ADR-0019 Amendment C, C3 (Q4): ended by the hub's supervisor because its release went back with the hub: the program now on
@@ -927,6 +1074,16 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
             key!("supervise-put-back"),
             &[("role", r), ("version", version.clone().into())],
         ),
+        // Operational log, not UI text.
+        Event::NotRecorded { version, error } => format!(
+            "supervisor: that release {version} failed could not be written down, tried again: {error}"
+        ),
+        Event::NotPutBack { version, error } => format!(
+            "supervisor: the program before release {version} could not be put back, tried again: {error}"
+        ),
+        Event::NotStarted { error } => {
+            format!("supervisor: the program could not be started, tried again: {error}")
+        }
         Event::WentBack { version } => say.text(
             key!("supervise-went-back"),
             &[("role", r), ("version", version.clone().into())],
@@ -1558,9 +1715,9 @@ mod tests {
             self.pids.len() >= self.up_from
                 && self.since.is_some_and(|s| s.elapsed() >= self.up_after)
         }
-        fn put_back(&mut self) -> std::io::Result<()> {
+        fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
             self.put_back += 1;
-            Ok(())
+            Ok(None)
         }
         fn done(&mut self) {
             self.done += 1;
@@ -1840,9 +1997,9 @@ mod tests {
         fn started(&mut self, _: u32) -> bool {
             self.starts_up
         }
-        fn put_back(&mut self) -> std::io::Result<()> {
+        fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
             self.put_back += 1;
-            Ok(())
+            Ok(None)
         }
         fn done(&mut self) {
             self.done += 1;
@@ -2043,6 +2200,167 @@ mod tests {
         assert_eq!((u.done, u.put_back), (0, 1));
     }
 
+    /// t-15487: an updater whose swap and record fail as told, and what it was asked.
+    #[derive(Default)]
+    struct Failing {
+        /// So many put-backs fail before one works.
+        swaps: usize,
+        unwritten: bool,
+        handed: usize,
+        put_back: usize,
+    }
+
+    impl Updater for Failing {
+        fn handed_over(&mut self, end: End) -> Option<String> {
+            (end.code == agora_node::updates::EXIT_UPDATE).then(|| {
+                self.handed += 1;
+                "0.3.50".to_string()
+            })
+        }
+        fn started(&mut self, _: u32) -> bool {
+            false
+        }
+        fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
+            self.put_back += 1;
+            let error = || std::io::Error::other("held");
+            if self.put_back <= self.swaps {
+                return Err(error());
+            }
+            Ok(self.unwritten.then(error))
+        }
+        fn failed_here(&self) -> bool {
+            self.unwritten && self.put_back > 0
+        }
+        fn done(&mut self) {}
+    }
+
+    /// Runs `plan` under `updater`; `None`: that start fails. The names of what the supervisor did, and how it ended.
+    fn supervise_failing(
+        plan: &[Option<(u64, i32)>],
+        updater: &mut Failing,
+    ) -> (usize, Vec<&'static str>, i32) {
+        let (mut starts, mut events) = (0, Vec::new());
+        let rule = RestartRule {
+            refusal_ms: 120_000,
+            ..fast_rule()
+        };
+        let code = run(
+            &rule,
+            || {
+                let one = plan[starts.min(plan.len() - 1)];
+                starts += 1;
+                let (after, code) = one.ok_or_else(|| std::io::Error::other("held"))?;
+                agora_platform::spawn_bound(&mut child(after, code))
+            },
+            || None,
+            |e| {
+                events.push(match e {
+                    Event::UpdateRestart { .. } => "update",
+                    Event::PutBack { .. } => "back",
+                    Event::NotRecorded { .. } => "not recorded",
+                    Event::NotPutBack { .. } => "not back",
+                    Event::NotStarted { .. } => "not started",
+                    Event::Stopped => "stopped",
+                    _ => "other",
+                });
+            },
+            updater,
+            Duration::from_millis(400),
+            &NO_WAIT,
+            &|| false,
+        );
+        (starts, events, code.unwrap())
+    }
+
+    /// t-15487: from the end of a release that does not start until the previous program runs, nothing ends the supervisor: a sign-in task
+    /// (Windows) would not start it again, and the machine would be without its node.
+    #[test]
+    fn a_put_back_that_meets_a_held_file_still_ends_with_the_previous_program_running() {
+        const UPDATE: Option<(u64, i32)> = Some((100, agora_node::updates::EXIT_UPDATE));
+        const HANGS: Option<(u64, i32)> = Some((5_000, 0));
+        const OLD: Option<(u64, i32)> = Some((100, 0));
+        // The record cannot be written: the previous program starts all the same.
+        let mut u = Failing {
+            unwritten: true,
+            ..Failing::default()
+        };
+        assert_eq!(
+            supervise_failing(&[UPDATE, HANGS, OLD], &mut u),
+            (3, vec!["update", "back", "not recorded", "stopped"], 0)
+        );
+        // Meanwhile the previous program puts the same release in place again: back at once, without a start of it.
+        let mut u = Failing {
+            unwritten: true,
+            ..Failing::default()
+        };
+        let (starts, events, _) = supervise_failing(&[UPDATE, HANGS, UPDATE, OLD], &mut u);
+        assert_eq!((starts, u.handed, u.put_back), (4, 2, 2), "{events:?}");
+        // The program cannot be put back at first: the release runs on and is checked again.
+        let mut u = Failing {
+            swaps: 1,
+            ..Failing::default()
+        };
+        assert_eq!(
+            supervise_failing(&[UPDATE, HANGS, HANGS, OLD], &mut u),
+            (4, vec!["update", "not back", "back", "stopped"], 0)
+        );
+        // The release cannot even be started, and then the previous program not at once.
+        assert_eq!(
+            supervise_failing(&[UPDATE, None, None, OLD], &mut Failing::default()),
+            (
+                4,
+                vec!["update", "not started", "back", "not started", "stopped"],
+                0
+            )
+        );
+    }
+
+    /// t-15487: the node's own updater, its record held (a folder in the file's place): the program is back, the release is known as
+    /// failed here, and the record is written once the file is free.
+    #[test]
+    fn a_failed_release_that_cannot_be_written_down_is_remembered_and_written_later() {
+        use agora_node::updates::{beside, failed_before, Handoff, EXIT_UPDATE, FAILED_FILE};
+        let dir = std::env::temp_dir().join(format!("agora-unrecorded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (run_dir, data) = (dir.join("run"), dir.join("data"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(data.join(FAILED_FILE)).unwrap();
+        let program = dir.join("agora");
+        let sha = "e".repeat(64);
+        let update = End {
+            code: EXIT_UPDATE,
+            signal: 0,
+        };
+        let mut u = NodeUpdater::new(program.clone(), run_dir.clone());
+        for round in 0..2 {
+            std::fs::write(&program, b"new").unwrap();
+            std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+            let handoff = Handoff {
+                version: "0.3.50".into(),
+                sha256: sha.clone(),
+                previous: beside(&program, ".previous"),
+                data_dir: data.clone(),
+            };
+            handoff.write(&run_dir).unwrap();
+            assert_eq!(u.handed_over(update), Some("0.3.50".into()));
+            assert_eq!(u.failed_here(), round == 1);
+            assert!(u.put_back().unwrap().is_some());
+            assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        }
+        let failed = FailedReleases::default();
+        let again = Duration::from_millis(20);
+        assert!(failed.record(&data, "0.3.50", &sha, again).is_some());
+        assert!(failed.has("0.3.50", &sha));
+        std::fs::remove_dir(data.join(FAILED_FILE)).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while failed.has("0.3.50", &sha) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!failed.has("0.3.50", &sha));
+        assert!(failed_before(&data, "0.3.50", &sha));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0188 (S3): `wing.exe` beside a release that did not know it is the program of before after that release's own update; the new
     /// one's first start makes it the program again, before what the update moved aside goes. Only where it is a file (Windows).
     #[test]
@@ -2157,7 +2475,7 @@ mod tests {
         assert!(!u.started(7));
         write_started(&run_dir, "0.3.50", 8).unwrap();
         assert!(!u.started(7) && u.started(8));
-        u.put_back().unwrap();
+        assert!(u.put_back().unwrap().is_none());
         assert_eq!(std::fs::read(&program).unwrap(), b"old");
         assert!(agora_node::updates::failed_before(
             &data,
@@ -2225,7 +2543,7 @@ mod tests {
         assert!(!u.started(7) && u.started(8));
         // Put back while the home's node runs another release: the program and the record, and that node is left alone.
         agora_node::updates::write_started(&run_dir, "0.3.69", 41).unwrap();
-        u.put_back().unwrap();
+        assert!(u.put_back().unwrap().is_none());
         assert_eq!(std::fs::read(&program).unwrap(), b"old");
         assert!(failed_before(&data, "0.3.70", &sha));
         assert!(ended.lock().unwrap().is_empty());
@@ -2238,7 +2556,7 @@ mod tests {
         // Timed from before that node says it started (the file's time is when it ran from; its clock is coarse).
         let at = Instant::now();
         agora_node::updates::write_started(&run_dir, "0.3.70", 42).unwrap();
-        u.put_back().unwrap();
+        assert!(u.put_back().unwrap().is_none());
         assert_eq!(std::fs::read(&program).unwrap(), b"old");
         assert_eq!(*ended.lock().unwrap(), vec![42]);
         // Only once it has run longer than a node supervisor's refusal time (here 600 ms), as an older one reads no `node.back`.
@@ -2258,7 +2576,7 @@ mod tests {
             "a stale name is taken too"
         );
         // Nothing handed over: a put-back does nothing.
-        u.put_back().unwrap();
+        assert!(u.put_back().unwrap().is_none());
         assert_eq!(ended.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
