@@ -208,6 +208,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   counts toward the agent's 32 MiB and 64 files until the agent ends. Remove it and free its
   room once the adapter confirms delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
   sent by path for the life of the agent.
+- **An image from the menu's Paste in the Linux desktop app** (ADR-0204, t-15490; a choice for later). Only Alt+V brings an image. For the
+  menu a left click would have to count as a press too, and a hub that was taken over could then take a copied image at any click.
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps the
   browsers and puts them into `AgentSnapshot.browsers`, and the node can stop its renewals; the window does not read the field yet. The
   change that makes it read them also states `browser.seen.kept.v1` on both sides (it leaves `RESERVED_ON_BOTH_SIDES`).

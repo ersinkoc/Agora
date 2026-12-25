@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod busy;
+mod clip;
 mod connectlog;
 mod drop;
 mod flow_policy;
@@ -129,6 +130,22 @@ fn hub_page_grant(port: u16) -> tauri::ipc::CapabilityBuilder {
             .remote(nav::page_pattern(port)),
         |c, p| c.permission(*p),
     )
+}
+
+/// ADR-0204: and one image from the clipboard after the person pressed the image key, on Linux only, where the webview gives a page none.
+const CLIPBOARD_COMMAND: &str = "allow-read-clipboard-image";
+
+/// The grant of [`CLIPBOARD_COMMAND`], for the same page as [`hub_page_grant`].
+fn clipboard_grant(port: u16) -> tauri::ipc::CapabilityBuilder {
+    tauri::ipc::CapabilityBuilder::new(format!("hub-page-clipboard-{port}"))
+        .local(false)
+        .window("main")
+        .remote(nav::page_pattern(port))
+        .permission(CLIPBOARD_COMMAND)
+}
+
+fn on_linux() -> bool {
+    agora_platform::platform_key().is_some_and(|p| p.starts_with("linux-"))
 }
 
 /// The menu items' ids.
@@ -548,6 +565,45 @@ async fn read_dropped_image<R: Runtime>(
     bytes.map(tauri::ipc::Response::new)
 }
 
+/// ADR-0204: one PNG from the clipboard, for one press of the image key that the app saw (`clip::ImageKey`). The page says nothing
+/// about the press or the clipboard; which tunnel is current is checked at both ends of the wait, as for a dropped image.
+#[tauri::command]
+async fn read_clipboard_image<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    key: State<'_, clip::ImageKey>,
+) -> Result<tauri::ipc::Response, &'static str> {
+    let port = |webview: &tauri::Webview<R>| {
+        webview
+            .url()
+            .ok()
+            .filter(|url| webview.label() == "main" && on_hub_page(&app, url))
+            .and_then(|url| url.port())
+    };
+    let caller = port(&webview).ok_or(clip::NOT_PRESSED)?;
+    let page = key.take(caller, Instant::now()).ok_or(clip::NOT_PRESSED)?;
+    let (told, said) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        // A receiver that no longer waits drops the bytes.
+        let done = Box::new(move |found| drop(told.send(found)));
+        // SAFETY: Tauri runs this closure on the main thread, GTK's own.
+        unsafe { agora_platform::read_clipboard_png(clip::MAX_IMAGE_BYTES, done) }
+    })
+    .map_err(|_| clip::NO_IMAGE)?;
+    let found = tauri::async_runtime::spawn_blocking(move || said.recv_timeout(clip::ANSWER_WAIT))
+        .await
+        .map_err(|_| clip::NO_IMAGE)?
+        .map_err(|_| clip::NO_IMAGE)?;
+    if port(&webview) != Some(caller) || !key.still(page) {
+        return Err(clip::NOT_PRESSED);
+    }
+    match found {
+        agora_platform::ClipboardPng::Png(bytes) => Ok(tauri::ipc::Response::new(bytes)),
+        agora_platform::ClipboardPng::None => Err(clip::NO_IMAGE),
+        agora_platform::ClipboardPng::TooLarge => Err(clip::TOO_LARGE),
+    }
+}
+
 /// The main window, brought forward: out of the Dock, shown and focused.
 fn show_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::WebviewWindow<R>> {
     let window = app.get_webview_window("main")?;
@@ -644,6 +700,8 @@ fn grant_hub_page<R: Runtime>(app: &tauri::AppHandle<R>, port: u16) {
         titlebar::grant(port)
     } else if winframe::here() {
         winframe::grant(port)
+    } else if on_linux() {
+        clipboard_grant(port)
     } else {
         return;
     };
@@ -1673,6 +1731,7 @@ fn main() {
         .manage(Notices::default())
         .manage(AppOrigin::default())
         .manage(drop::ImageDrops::default())
+        .manage(clip::ImageKey::default())
         .manage(PageZoom::default())
         .manage(FrameGrants::default())
         .manage(winframe::Claim::default())
@@ -1775,6 +1834,7 @@ fn main() {
                     use tauri::webview::PageLoadEvent;
                     if payload.event() == PageLoadEvent::Started {
                         window.app_handle().state::<drop::ImageDrops>().clear();
+                        window.app_handle().state::<clip::ImageKey>().clear();
                     }
                     if mac && payload.event() == PageLoadEvent::Finished {
                         title_bar_values(&window);
@@ -1870,6 +1930,19 @@ fn main() {
             if !on_a_mac() {
                 add_frame_items(&window);
             }
+            // ADR-0204: only the main window is there yet, so a press in another window never counts.
+            let pressed = app.handle().clone();
+            // SAFETY: Tauri runs this hook on the main thread, GTK's own.
+            unsafe {
+                agora_platform::watch_image_key(Box::new(move |down, time| {
+                    let key = pressed.state::<clip::ImageKey>();
+                    if down {
+                        key.down(tunnel_port(&pressed), time, Instant::now());
+                    } else {
+                        key.up(time);
+                    }
+                }));
+            }
             let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
             let focusing = window.clone();
             let moved = frame_saver(window.clone());
@@ -1923,6 +1996,7 @@ fn main() {
             preview_mirror_open,
             preview_mirror_close,
             read_dropped_image,
+            read_clipboard_image,
             flow_policy::open_flow_settings,
             flow_policy::flow_settings_form,
             flow_policy::save_flow_settings
@@ -2403,7 +2477,8 @@ mod tests {
                 || p == "allow-open-flow-settings"
                 || p == "allow-preview-mirror-open"
                 || p == "allow-preview-mirror-close"
-                || p == "allow-read-dropped-image"));
+                || p == "allow-read-dropped-image"
+                || p == super::CLIPBOARD_COMMAND));
         let flow: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/flow-policy.json")).unwrap();
         assert_eq!(flow["windows"], serde_json::json!(["flow-policy"]));
@@ -2435,6 +2510,7 @@ mod tests {
             .manage(super::Tunnels::default())
             .manage(super::Mirrors::default())
             .manage(super::drop::ImageDrops::default())
+            .manage(super::clip::ImageKey::default())
             .manage(super::Notices::default())
             .manage(super::flow_policy::FlowSettings::default())
             .manage(super::Locale(std::sync::Mutex::new("en".to_string())))
@@ -2449,6 +2525,7 @@ mod tests {
                 super::preview_mirror_open,
                 super::preview_mirror_close,
                 super::read_dropped_image,
+                super::read_clipboard_image,
                 super::flow_policy::open_flow_settings,
                 super::flow_policy::flow_settings_form,
                 super::flow_policy::save_flow_settings
@@ -2533,6 +2610,26 @@ mod tests {
             "http://127.0.0.1:4100/",
             image
         )));
+        // ADR-0204: the image key's command is not among them; where it is granted (Linux), the same page alone reaches it, and
+        // without a press it answers that.
+        let ask = |w: &_, from: &str| call(w, "read_clipboard_image", from, serde_json::json!({}));
+        assert!(refused(ask(&main, "http://127.0.0.1:4100/")));
+        {
+            use tauri::Manager;
+            app.add_capability(super::clipboard_grant(4100)).unwrap();
+        }
+        assert_eq!(
+            ask(&main, "http://127.0.0.1:4100/").err(),
+            Some(serde_json::json!("clipboard.not_pressed"))
+        );
+        for source in [
+            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4101/",
+            main.url().unwrap().as_str(),
+        ] {
+            assert!(refused(ask(&main, source)), "{source}");
+        }
+        assert!(refused(ask(&other, "http://127.0.0.1:4100/")));
         // The hub's page: the notification command, nothing else.
         assert!(call(
             &main,

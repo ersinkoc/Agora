@@ -59,9 +59,9 @@ struct Gtk {
 }
 
 #[repr(C)]
-struct GList {
-    data: *mut c_void,
-    next: *mut GList,
+pub(crate) struct GList {
+    pub(crate) data: *mut c_void,
+    pub(crate) next: *mut GList,
     prev: *mut GList,
 }
 
@@ -69,7 +69,7 @@ struct GList {
 ///
 /// # Safety
 /// `T` must be the function pointer type of the C function named `name`.
-unsafe fn find<T: Copy>(name: &CStr) -> Option<T> {
+pub(crate) unsafe fn find<T: Copy>(name: &CStr) -> Option<T> {
     // SAFETY: `dlsym` with `RTLD_DEFAULT` only reads the process's loaded symbol tables; `name` is NUL-terminated.
     let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     if p.is_null() {

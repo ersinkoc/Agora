@@ -328,6 +328,15 @@ cautious reading. The web window and the terminal client say on the card that th
 "Always" label follows the same rule (F2409, d72b21934): the node removes the remembered option and, if the action and detail were
 otherwise intact, adds the existing cut marker within the detail's 4 KiB bound before recording the request for signing.
 
+### Desktop clipboard images on Linux (T55)
+
+In the Linux desktop app the hub's page can read an image from the clipboard after the person pressed Alt+V
+([ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md)). A compromised hub can then take a copied image, which can show something
+private, also when the person meant Alt+V for something else. The app gives no text, so no copied password, and gives nothing when there is
+text or a password manager's mark beside the image; the page is not told which. Only the current tunnel's page in the main window may ask,
+not a preview, a plugin or another port. The app must have seen the key itself within the last second, one press is good for one answer, and
+a script's key event does not count. WebKitGTK's own question about the clipboard is still answered no.
+
 ### Signed grants for routed commands (ADR-0041)
 An endorsed device's own trust end is checked against the node's wall clock. A temporary fast clock refuses it while the clock is fast, then allows it again when corrected if the signed term is still valid. After a clock rollback, a term previously refused only for its wall end may count again; a known expired grant itself is removed when rechecked, but a grant held through a transient unreadable trust file can be rechecked later. A full computer sleep also does not advance the node's steady clock on Linux and macOS. The device-term behavior is tracked in the sleep and clock review; the node does not permanently end a 90-day device term based on one faulty wall-clock reading.
 The seven-to-thirty-day agent start grant uses the same transient refusal when the running node's wall clock reads past its signed end. Its steadily elapsed end is saved by the node's supervision tick and cannot return after a restart. If the node starts while the wall clock is already fast, loading the file drops the grant, so the owner must sign a fresh one after correcting the clock. A signer device whose own term appears expired on the wall is indistinguishable here from removed trust; a start attempt can also end the saved start grant for that reason. If the computer slept while its steady clock stood still and the wall clock was then set back before the end was saved, the grant can last longer than the real elapsed time; it remains bounded by its signed wall end once the clock is corrected.

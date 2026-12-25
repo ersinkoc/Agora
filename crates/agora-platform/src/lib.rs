@@ -62,6 +62,8 @@ mod winservice;
 use winproc as procinfo;
 
 #[cfg(target_os = "linux")]
+mod gtkclip;
+#[cfg(target_os = "linux")]
 mod gtkmenu;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -10332,5 +10334,66 @@ mod awake_tests {
         for r in readers {
             r.join().expect("a reader");
         }
+    }
+}
+
+/// What [`read_clipboard_png`] found.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ClipboardPng {
+    /// The image's bytes: a PNG by its header, not decoded.
+    Png(Vec<u8>),
+    /// Nothing, something else, or text beside an image; which of them is not said.
+    None,
+    /// An image over the caller's limit.
+    TooLarge,
+}
+
+/// Never the bytes: a clipboard is not for a log.
+impl std::fmt::Debug for ClipboardPng {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ClipboardPng::Png(_) => "Png",
+            ClipboardPng::None => "None",
+            ClipboardPng::TooLarge => "TooLarge",
+        })
+    }
+}
+
+/// Tells `told` of the image key, Alt+V alone, in the application's windows there are now (Linux with GTK 3; ADR-0204): `true` when
+/// it goes down, again for each repeat of a held key, and `false` when V comes up, each with the event's own time in milliseconds. A
+/// key the page made nothing of is told a second time, with the same time: WebKitGTK hands it back to the window. A key another
+/// program sent to the window is not told, and the page gets every key as before. Whether anything is watched: false in a process without GTK 3 and on other systems.
+///
+/// # Safety
+/// Call it on the GTK main thread only; `told` (not `Send`) is called on that thread.
+pub unsafe fn watch_image_key(told: Box<dyn Fn(bool, u32)>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: on the GTK main thread, the caller's contract.
+        unsafe { gtkclip::watch(told) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = told;
+        false
+    }
+}
+
+/// Reads one PNG of at most `max` bytes from the clipboard and hands it to `done` (Linux with GTK 3; ADR-0204). The formats the
+/// clipboard offers are asked for first: with plain text among them nothing is read. `done` may come late, or not before the program
+/// that holds the clipboard answers. Elsewhere it gets [`ClipboardPng::None`] at once.
+///
+/// # Safety
+/// Call it on the GTK main thread only.
+pub unsafe fn read_clipboard_png(max: usize, done: Box<dyn FnOnce(ClipboardPng) + Send>) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: on the GTK main thread, the caller's contract.
+        unsafe { gtkclip::read(max, done) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = max;
+        done(ClipboardPng::None);
     }
 }

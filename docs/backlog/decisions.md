@@ -91,6 +91,8 @@ The same day also:
   a field that says why an SSH machine is offline; schema.
 - Whatever a person would have to do to change over to a new version is done by Agora itself.
 
+ADR-0204 is built narrower than accepted: only Alt+V lets the page have an image, not every click or key.
+
 [ADR-0167 Amendment D](../adr/0167-opt-in-mesh-standby-for-agents.md) (an equal hears that messages wait) was accepted on 24 December.
 
 ### 2026-12-22 · Confinement on Linux: jobs, sockets and a test machine (t-12772, t-12813, t-12834)
