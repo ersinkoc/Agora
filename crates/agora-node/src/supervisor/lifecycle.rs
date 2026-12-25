@@ -28,6 +28,8 @@ pub(super) enum ProfileMode<'a> {
 
 /// t-12031: the writes of terminal modes one supervision tick makes at most.
 const MODES_PER_TICK: usize = 8;
+/// ADR-0201: how long a terminal is left alone after its modes were written.
+const MODES_REST: Duration = Duration::from_secs(1);
 
 impl Supervisor {
     pub(super) fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
@@ -919,77 +921,92 @@ impl Supervisor {
         events
     }
 
-    /// t-12031: once a second, writes the modes each held terminal's program has set when they changed since the last write (at most
-    /// [`MODES_PER_TICK`] writes a tick, the rest next time), and takes the file of a terminal that is gone away. Nothing here touches
-    /// the PTY path: the emulator already follows the bytes, and this reads its flags (one short lock a second for each terminal). A
-    /// node that ends without a clean handoff leaves these files for the next one ([`crate::terminal_modes`]). A file is taken away
-    /// only for a run this node saw with modes and then without them; one it could not read at a take-up stays for a second unclean
-    /// end. A minute after the first look, the files of agents that are not held terminals (ended while the node was down) are swept.
+    /// t-12031, ADR-0201: on every tick, writes the modes each held terminal's program has set when they changed since the last write (at
+    /// most [`MODES_PER_TICK`] writes a tick, the rest on the next ones), and takes the file of a terminal that is gone away. A terminal
+    /// just written for is not looked at for [`MODES_REST`], so it costs at most one write in that time and then the newest modes are
+    /// kept. Nothing here touches the PTY path: the emulator already follows the bytes, and this reads its flags (one short lock a tick
+    /// for each terminal). A node that ends without a clean handoff leaves these files for the next one ([`crate::terminal_modes`]). A
+    /// file is taken away only for a run this node saw with modes and then without them; one it could not read at a take-up stays for a
+    /// second unclean end. A minute after the first look, the files of agents that are not held terminals (ended while the node was
+    /// down) are swept.
     pub(super) fn keep_terminal_modes(&mut self, now: Instant) {
-        const EVERY: Duration = Duration::from_secs(1);
         const SWEEP_AFTER: Duration = Duration::from_secs(60);
-        let Some(data) = self.account_ledger.clone() else {
+        let Some(data) = self.account_ledger.as_deref() else {
             return;
         };
-        if self
-            .modes_looked
-            .is_some_and(|t| now.saturating_duration_since(t) < EVERY)
-        {
-            return;
-        }
-        self.modes_looked = Some(now);
         let first = *self.modes_first.get_or_insert(now);
-        let mut live = std::collections::BTreeSet::new();
         let mut writes = 0;
         for (id, entry) in &self.agents {
             let Some(term) = entry.terminal.as_ref().filter(|t| t.is_held()) else {
                 continue;
             };
-            live.insert(id.as_str().to_string());
             let pid = term.pid();
+            if self.modes_rest.get(id).is_some_and(|(p, since)| {
+                *p == pid && now.saturating_duration_since(*since) < MODES_REST
+            }) {
+                continue;
+            }
             let last = self.modes_kept.get(id).filter(|(p, ..)| *p == pid);
-            let run = match last {
-                Some((_, run, _)) => *run,
-                None => match process_run_id(pid, true) {
-                    Some(run) => run,
-                    None => continue,
-                },
-            };
             let kept = term.kept_modes();
             if last.is_some_and(|(_, _, k)| *k == kept) {
                 continue;
             }
             let before_quiet = last.is_none_or(|(_, _, k)| k.is_quiet());
-            if writes >= MODES_PER_TICK && !(kept.is_quiet() && before_quiet) {
+            let write = !(kept.is_quiet() && before_quiet);
+            if write && writes >= MODES_PER_TICK {
                 continue;
             }
-            let done = if !kept.is_quiet() {
-                writes += 1;
-                crate::terminal_modes::keep(&data, id.as_str(), &run, &kept).is_ok()
-            } else if before_quiet {
+            let run = match last {
+                Some((_, run, _)) => *run,
+                None => match process_run_id(pid, true) {
+                    Some(run) => run,
+                    None => {
+                        // Asked again after the rest, not on every tick: a process that has ended has no run to read.
+                        self.modes_rest.insert(id.clone(), (pid, now));
+                        continue;
+                    }
+                },
+            };
+            let done = if !write {
                 // Quiet, and never seen otherwise by this node: a file it could not use at a take-up is left alone.
                 true
             } else {
                 writes += 1;
-                crate::terminal_modes::forget(&data, id.as_str()).is_ok()
+                // One that failed rests too: a full disk is not asked ten times a second.
+                self.modes_rest.insert(id.clone(), (pid, now));
+                if kept.is_quiet() {
+                    crate::terminal_modes::forget(data, id.as_str()).is_ok()
+                } else {
+                    crate::terminal_modes::keep(data, id.as_str(), &run, &kept).is_ok()
+                }
             };
             if done {
                 self.modes_kept.insert(id.clone(), (pid, run, kept));
             }
         }
-        let gone: Vec<AgentId> = self
-            .modes_kept
-            .keys()
-            .filter(|id| !live.contains(id.as_str()))
-            .cloned()
-            .collect();
-        for id in gone {
-            let _ = crate::terminal_modes::forget(&data, id.as_str());
-            self.modes_kept.remove(&id);
-        }
+        let agents = &self.agents;
+        let held = |id: &AgentId| {
+            agents
+                .get(id)
+                .and_then(|e| e.terminal.as_ref())
+                .is_some_and(TerminalHandle::is_held)
+        };
+        self.modes_kept.retain(|id, _| {
+            let live = held(id);
+            if !live {
+                let _ = crate::terminal_modes::forget(data, id.as_str());
+            }
+            live
+        });
+        self.modes_rest.retain(|id, _| held(id));
         if !self.modes_swept && now.saturating_duration_since(first) >= SWEEP_AFTER {
             self.modes_swept = true;
-            crate::terminal_modes::sweep(&data, &live);
+            let live = agents
+                .keys()
+                .filter(|id| held(id))
+                .map(|id| id.as_str().to_string())
+                .collect();
+            crate::terminal_modes::sweep(data, &live);
         }
     }
 

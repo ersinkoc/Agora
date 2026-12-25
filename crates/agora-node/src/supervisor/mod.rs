@@ -2259,9 +2259,10 @@ pub struct Supervisor {
     /// ADR-0134 Amendment A: the data folder whose session ledger says which runs started with which account (an account they may
     /// use is never moved under them).
     account_ledger: Option<std::path::PathBuf>,
-    /// t-12031: the modes last written for each held terminal's run (its process, run id, modes), and when the tick last looked.
+    /// t-12031: the modes last written for each held terminal's run (its process, run id, modes).
     modes_kept: BTreeMap<AgentId, (u32, [u8; 16], crate::terminal_modes::Kept)>,
-    modes_looked: Option<Instant>,
+    /// ADR-0201: the process a terminal's modes were last written (or could not be) for, and when: it is left alone for a second.
+    modes_rest: BTreeMap<AgentId, (u32, Instant)>,
     modes_first: Option<Instant>,
     modes_swept: bool,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
@@ -2409,7 +2410,7 @@ impl Supervisor {
             accounts: None,
             account_ledger: None,
             modes_kept: BTreeMap::new(),
-            modes_looked: None,
+            modes_rest: BTreeMap::new(),
             modes_first: None,
             modes_swept: false,
             launched_accounts: std::sync::Mutex::default(),

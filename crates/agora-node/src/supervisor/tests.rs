@@ -3116,6 +3116,208 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `n` agents of a plain kind, each with a held terminal whose program set nothing yet.
+    fn quiet_held(tag: &str, n: usize) -> (PathBuf, PathBuf, Supervisor, Vec<(AgentId, u32)>) {
+        let (root, repo, mut sup) = rig(tag);
+        sup.cfg.limits.max_agents = None;
+        let data = root.join("data");
+        sup.set_account_ledger(data.clone());
+        let launch = serde_json::to_string(&[fake_agent_bin::path()]).unwrap();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"modes\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"
+            ))
+            .unwrap(),
+        );
+        let ids = (0..n)
+            .map(|k| {
+                let id = sup
+                    .start(
+                        &req(&repo, &root, "modes", &format!("m{k}")),
+                        Instant::now(),
+                    )
+                    .unwrap();
+                let pid = held_with(&mut sup, &id, b"");
+                (id, pid)
+            })
+            .collect();
+        (root, data, sup, ids)
+    }
+
+    /// Feeds `bytes` to the agent's emulator as if its program wrote them.
+    fn program_writes(sup: &Supervisor, id: &AgentId, bytes: &[u8]) {
+        let term = sup.agents.get(id).unwrap().terminal.as_ref().unwrap();
+        term.feed_for_test(bytes);
+    }
+
+    /// The modes a node that starts now would put back for this run: what is on disk, whatever this supervisor remembers.
+    fn after_a_kill(data: &Path, id: &AgentId, pid: u32) -> Option<crate::terminal_modes::Kept> {
+        crate::terminal_modes::read(data, id.as_str(), &process_run_id(pid, true).unwrap())
+    }
+
+    /// ADR-0201: a program that turns the mouse and focus reports on is saved at the next tick, 100 ms later, not a second after the last
+    /// look; killed before that tick, the node leaves nothing (the bytes are in the holder), and killed after it the next node has them.
+    #[test]
+    fn a_node_killed_right_after_a_program_set_its_modes_has_saved_them() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, data, mut sup, ids) = quiet_held("modes-kill", 1);
+        let (id, pid) = (&ids[0].0, ids[0].1);
+        let tick = Duration::from_millis(100);
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        program_writes(&sup, id, b"\x1b[?1002h\x1b[?1006h\x1b[?1004h");
+        assert_eq!(after_a_kill(&data, id, pid), None, "killed before the tick");
+        sup.keep_terminal_modes(t0 + tick);
+        let first = after_a_kill(&data, id, pid).expect("killed after the tick");
+        assert!(first.mouse == 2 && first.encoding == 2 && first.focus);
+        // Killed before the second save: the first one still stands whole.
+        program_writes(&sup, id, b"\x1b[?1049h");
+        assert_eq!(after_a_kill(&data, id, pid), Some(first));
+        sup.keep_terminal_modes(t0 + tick * 2);
+        assert_eq!(
+            after_a_kill(&data, id, pid),
+            Some(first),
+            "one write a second"
+        );
+        sup.keep_terminal_modes(t0 + tick * 11);
+        let second = after_a_kill(&data, id, pid).expect("saved again");
+        assert!(second.alt_screen && second.focus);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0201: modes that change on every tick are written once a second for that terminal, and what is written then is the newest; a
+    /// program that ends quiet has its file taken away under the same rule.
+    #[test]
+    fn modes_that_change_all_the_time_are_written_once_a_second_and_the_newest_win() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, data, mut sup, ids) = quiet_held("modes-fast", 1);
+        let (id, pid) = (&ids[0].0, ids[0].1);
+        let tick = Duration::from_millis(100);
+        let t0 = Instant::now();
+        let mut seen = Vec::new();
+        for n in 0..30u32 {
+            let mouse = 1 + n % 3;
+            program_writes(
+                &sup,
+                id,
+                format!(
+                    "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?{}h",
+                    [1000, 1002, 1003][mouse as usize - 1]
+                )
+                .as_bytes(),
+            );
+            let before = after_a_kill(&data, id, pid);
+            sup.keep_terminal_modes(t0 + tick * n);
+            let now = after_a_kill(&data, id, pid);
+            if now != before {
+                assert_eq!(u32::from(now.unwrap().mouse), mouse, "the newest");
+                seen.push(n);
+            }
+        }
+        assert_eq!(seen, [0, 10, 20], "the ticks that wrote");
+        // It turns everything off: the file goes at the next look that may write.
+        program_writes(&sup, id, b"\x1b[?1000l\x1b[?1002l\x1b[?1003l");
+        sup.keep_terminal_modes(t0 + tick * 29);
+        assert!(after_a_kill(&data, id, pid).is_some());
+        sup.keep_terminal_modes(t0 + tick * 30);
+        assert_eq!(after_a_kill(&data, id, pid), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0201: more than eight terminals that change together are saved over the next ticks, eight at a time, not over seconds; the
+    /// ones written first do not take the place of the ones that wait, though they change again.
+    #[test]
+    fn more_than_eight_changes_at_once_are_saved_on_the_next_ticks() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, data, mut sup, ids) = quiet_held("modes-many", 20);
+        let tick = Duration::from_millis(100);
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        let mut saved = Vec::new();
+        for n in 1..=3u32 {
+            for (id, _) in &ids {
+                program_writes(
+                    &sup,
+                    id,
+                    [&b"\x1b[?1000h"[..], b"\x1b[?1002h", b"\x1b[?1003h"][n as usize - 1],
+                );
+            }
+            sup.keep_terminal_modes(t0 + tick * n);
+            let have = |(id, pid): &&(AgentId, u32)| after_a_kill(&data, id, *pid).is_some();
+            saved.push(ids.iter().filter(have).count());
+        }
+        assert_eq!(saved, [8, 16, 20]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0201: a save that fails is tried again after a second, not on every tick, and then succeeds with the newest modes.
+    #[test]
+    fn a_save_that_failed_is_tried_again_after_a_second() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, data, mut sup, ids) = quiet_held("modes-fail", 1);
+        let (id, pid) = (&ids[0].0, ids[0].1);
+        let folder = data.join("terminal-modes");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(&folder, b"in the way").unwrap();
+        program_writes(&sup, id, b"\x1b[?1003h");
+        let tick = Duration::from_millis(100);
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        std::fs::remove_file(&folder).unwrap();
+        sup.keep_terminal_modes(t0 + tick * 9);
+        assert_eq!(after_a_kill(&data, id, pid), None);
+        sup.keep_terminal_modes(t0 + tick * 10);
+        assert_eq!(after_a_kill(&data, id, pid).map(|k| k.mouse), Some(3));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0201: what one whole pass over 40 idle held terminals costs, with nothing to write (the usual tick) and with every terminal
+    /// changed (eight files a tick).
+    #[test]
+    #[ignore = "a measurement: run it by itself in an optimised build"]
+    fn measure_the_modes_pass_over_40_held_terminals() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, _, mut sup, ids) = quiet_held("modes-40", 40);
+        for (id, _) in &ids {
+            program_writes(&sup, id, b"\x1b[?1049h\x1b[?1002h\x1b[?1006h");
+        }
+        let mut now = Instant::now();
+        let mut pass = |sup: &mut Supervisor| {
+            now += Duration::from_secs(2);
+            let at = Instant::now();
+            sup.keep_terminal_modes(now);
+            at.elapsed()
+        };
+        let mut writes: Vec<Duration> = (0..5).map(|_| pass(&mut sup)).collect();
+        writes.sort_unstable();
+        for (id, _) in &ids {
+            assert!(sup.modes_kept.contains_key(id), "every terminal was saved");
+        }
+        let mut idle: Vec<Duration> = (0..20_000).map(|_| pass(&mut sup)).collect();
+        idle.sort_unstable();
+        eprintln!(
+            "40 held terminals: idle pass median {:?}, p99 {:?}, max {:?}, all {:?} for {}; a pass with 8 writes median {:?}, max {:?}",
+            idle[idle.len() / 2],
+            idle[idle.len() * 99 / 100],
+            idle[idle.len() - 1],
+            idle.iter().sum::<Duration>(),
+            idle.len(),
+            writes[2],
+            writes[4],
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-12310: a program that set only focus reporting keeps it for a take-up where the PTY does not turn it on itself (Linux,
     /// macOS), and its file goes when it turns it off; where a pseudo console turns it on for every program (Windows) 1004 alone stays
     /// quiet, so it never writes a file over one a take-up needs.

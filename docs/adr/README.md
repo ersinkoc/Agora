@@ -217,7 +217,7 @@ Date: YYYY-MM-DD
 | 0198 | A web browser inside the desktop app: any address, or the person's own browser | Accepted |
 | 0199 | Pasting images to agents: chat prompts and terminal panes | Accepted |
 | 0200 | Needs you answers a terminal agent's question in place | Accepted |
-| 0201 | Save changed terminal modes on the next tick | Proposed |
+| 0201 | Save changed terminal modes on the next tick | Accepted |
 | 0202 | A keeper that answers late does not cost a machine its agents | Proposed |
 | 0203 | Removing a device signs it out | Accepted |
 | 0204 | Pasting from the menu and pasting images in the Linux desktop app | Proposed |

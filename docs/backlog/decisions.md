@@ -26,7 +26,6 @@ this page's history at 3284eebb2).
 
 ## Waiting for an answer
 
-- [ADR-0201](../adr/0201-save-changed-terminal-modes-on-the-next-tick.md) (t-13213). To reduce lost focus and mouse reports after a crash, we recommend checking eligible terminals every 100 ms instead of every second, keeping at most one write per terminal per second.
 - [ADR-0202](../adr/0202-a-keeper-that-answers-late-does-not-cost-the-agents.md) (t-13472). Three separate questions; we recommend yes to each. 1: when the process that keeps a machine's agents is slow to answer for more than 10 seconds, the agents go on instead of being ended and started again. 2: `agora down --agents` gets the agents stopped even when that process never answers again. 3: the restart and update windows say truly which agents keep running; this needs one new field in the schema.
 - [ADR-0167 Amendment D](../adr/0167-opt-in-mesh-standby-for-agents.md) (t-14604). One question; we recommend yes: by default, two agents that are equals never hear that the other wrote, not even while they work. An agent at work would get a line saying how many messages wait. Nothing is woken by it, and one line in the machine's policy file turns it off. No schema change.
 - **An agent's row in the window says why its messages wait** (t-14604). When text stands in an idle agent's input box, or its terminal is too narrow, Agora cannot tell it that messages wait; today only `agora doctor` says so. We recommend yes: the row says it beside the unread count. Two new values of a field in the schema.

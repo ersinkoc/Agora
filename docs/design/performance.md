@@ -73,6 +73,9 @@ machine's terminals run out first: macOS gives 511 to all programs together, and
 and at 40 it used 3.15% and 3.36%. One agent was close to the limit (1.039% and 1.008%). Both zero-agent runs stayed
 below it. The Linux Phase 2 result above (0.2–0.4% for 50 terminals) measures an in-process supervisor. This run also
 includes the node's background workers and its live connection to the hub. It cannot isolate the cost of the OS.
+macOS says the same (2026-12-25, tree `fb3aae252`, 10 cores, on mains, the owner's programs beside it): a node inside a test process,
+release build, no hub, 40 held terminals whose shells set the alternate screen and the mouse and then slept, used 1.37% of one core
+(12 windows of 20 s after 70 s of rest, 1.30 to 1.46%; process CPU time, the test around it included).
 
 WHITE, Ryzen 9 9950X3D, 32 logical processors, Windows, release build of `d75a9fa13` with the web assets embedded.
 Each run used a fresh home, loopback hub, one node and a single Git folder. Start with `--ui none`, launch the scripted
@@ -482,7 +485,7 @@ checks unless each has a wake or a deadline.
 | Stop and changes under the supervisor lock | A stop, start, resume, adoption, handoff, visibility or policy change. Keep the test hold independent. |
 | Local and held PTY exit | Both actors publish status in `program_ended` after draining. Register under the lock that reads exit status and wake after publishing and unlocking. |
 | Pending launch and terminal detection | Earliest restart, resize nudge, foreground lookup (shell every 2 s), detection and confirmation, with input and visibility changes able to advance the deadline. |
-| Adapters, held jobs and terminal modes | Reader readiness, disconnection, kept-end queue, restart deadline, one-second mode check and bounded writes still due. |
+| Adapters, held jobs and terminal modes | Reader readiness, disconnection, kept-end queue, restart deadline, mode check on every tick (ADR-0201) and bounded writes still due. |
 | Process and session records | Grant, holder, account, fork, run and PID changes, session file scan (3 s), usage read (1 s), scan (5 s), final usage on exit and write retries. |
 | Quota and login routes | File, status and command results, work state changes and timed rechecks. |
 | Dispatch, notices and shared items | Queue arrival, typing and readiness, expiry, unread changes, notice check (1 s), team sweep (2 s), overdue check (60 s) and shared-item retries. |

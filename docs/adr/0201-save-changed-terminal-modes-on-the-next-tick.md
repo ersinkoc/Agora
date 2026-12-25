@@ -1,5 +1,5 @@
 # 0201. Save changed terminal modes on the next tick
-Status: Proposed
+Status: Accepted 2026-12-25 (the maintainer, relayed by agent-305), built the same day (t-15495).
 Date: 2026-12-22
 Task: t-13213
 
@@ -27,3 +27,18 @@ for sampling alone. Measure the full pass and idle CPU before shipping. Test cra
 first save separately, rapid changes within one second and more than eight simultaneous changes.
 A crash can still beat the next tick or a deferred write. Earlier screen contents remain subject to
 [ADR-0079](0079-a-terminal-holder-keeps-agents-alive-when-the-node-stops.md).
+
+## Build note (2026-12-25, t-15495)
+
+Built as decided. A save that failed also waits its second, so a full disk is not asked ten times a second. A terminal that turns quiet
+again without ever having been seen otherwise costs no write and no wait. However fast a program changes its modes, its terminal is
+written once a second at most, so 40 terminals that never stop changing cost 40 writes a second (about 5 ms) where it was eight; the
+eight a tick allow 80. The lock the terminal's reader needs is held only to copy the flags; the file is written after it is given back.
+
+Measured on macOS (10 cores, release build) before the change:
+
+- One pass over 40 held terminals with nothing to write: median 3.0 µs, p99 3.4 µs (5 runs of 20,000), so ten a second cost about 30 µs.
+  A pass that writes eight files: median 0.9 ms, longest 1.4 ms.
+- A node with 40 idle held terminals, one look a second against every tick, in turns inside one process (12 windows of 20 s each): 1.37 %
+  against 1.38 % of one core, with a spread of 1.21 to 1.46 % in both. The node's own idle use stays above the budget at 40 terminals
+  (F517980); this change adds nothing that can be seen.
