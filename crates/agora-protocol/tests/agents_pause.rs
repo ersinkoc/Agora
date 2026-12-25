@@ -75,7 +75,7 @@ fn the_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 12, "one fixture per case");
+    assert_eq!(seen, 13, "one fixture per case");
 }
 
 fn command(case: &str) -> Command {
@@ -132,6 +132,12 @@ fn the_state_is_the_same_message_in_the_answer_the_event_and_the_snapshot() {
     let v1::event::Body::AgentsPauseChanged(paused) = event("paused") else {
         panic!("not an AgentsPauseChanged");
     };
+    // A pause as the hub hands it to an owner's window, with the name of who asked.
+    assert!(
+        matches!(event("named"), v1::event::Body::AgentsPauseChanged(p)
+        if (p.person_id.as_str(), p.person_name.as_str()) == ("user-3", "Eda K."))
+    );
+    assert!(waiting.person_name.is_empty());
     assert!(matches!(answer("pause"), Ok_::AgentsPause(a) if a == waiting));
     let node = v1::NodeSnapshot::decode(bin("agora.v1.NodeSnapshot.two-pauses.bin").as_slice())
         .expect("snapshot");
@@ -174,6 +180,7 @@ fn the_fields_have_the_numbers_the_record_gives_them() {
         ("CommandOk", "agents_pause_preview", 116),
         ("CommandOk", "agents_pause", 117),
         ("Event", "agents_pause_changed", 149),
+        ("AgentsPauseChanged", "person_name", 8),
         ("AgentExited", "paused", 5),
         ("AgentExited", "pause_id", 6),
         ("AgentSnapshot", "paused_at_ms", 75),

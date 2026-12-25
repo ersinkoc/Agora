@@ -3291,7 +3291,9 @@ pause yet. The messages are in `schema/agora/v1/pause.proto`, the two signed one
   `authorization`) are answered by `CommandOk.agents_pause` (117), the pause as it is now. The same `pause_id` sent again is one pause.
 - `AgentsPauseChanged` (Event 149, gated): the whole pause each time its phase or a row becomes another: `pause_id`, `project_id`, `phase`,
   `ends_at_ms`, `after_restart`, `person_id` and at most 512 rows (`agent_id`, `state`, `code`). `NodeSnapshot.agents_pause` (38) holds at
-  most 8: the open ones and the finished ones whose agents still wait.
+  most 8: the open ones and the finished ones whose agents still wait. `person_name` is the display name of `person_id`: a node leaves it
+  empty, and the hub drops what a node sends there before it stores the event, and fills it itself, from its list of people, in the event,
+  the snapshot and the answer that go to the owner's window. A person limited to projects gets neither the id nor the name.
 - `AgentExited.paused` (5) and `pause_id` (6) say that a pause stopped the agent. A hub or window that does not know them shows an agent
   stopped on request, with Resume. `AgentSnapshot.paused_at_ms`, `pause_id` and `pause_code` (75 to 77) are cleared by its next
   `AgentStarted`.

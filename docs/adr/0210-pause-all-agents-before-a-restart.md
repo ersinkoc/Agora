@@ -230,7 +230,7 @@ Free on `main` on 2026-12-23, and not asked for by another proposal: ADR-0206 as
 | `CommandRequest.agents_resume = 243` | `pause_id` (empty: every paused agent of `project_id`, or of the machine), `project_id`, `authorization` |
 | `CommandOk.agents_pause_preview = 116` | the rows, `starts_by_itself`, the machine's setting, `go_on_refused` |
 | `CommandOk.agents_pause = 117` | the state below; the answer to 241, 242 and 243 |
-| `Event.agents_pause_changed = 149` | `pause_id`, `project_id`, `phase`, `ends_at_ms`, `after_restart`, `person_id`, one row per agent (`agent_id`, `state`, `code`), at most 512 |
+| `Event.agents_pause_changed = 149` | `pause_id`, `project_id`, `phase`, `ends_at_ms`, `after_restart`, `person_id`, one row per agent (`agent_id`, `state`, `code`), at most 512, `person_name` (the hub fills it; see below) |
 | `AgentExited.paused = 5`, `.pause_id = 6` | says the stop was a pause |
 | `AgentSnapshot.paused_at_ms = 75`, `.pause_id = 76`, `.pause_code = 77` | cleared by the next `AgentStarted` |
 | `NodeSnapshot.agents_pause = 38` | `repeated`, at most 8: the machine's open pauses and the finished ones whose agents still wait, for a window that opens later; filtered to the projects its person may see |
@@ -240,6 +240,12 @@ Free on `main` on 2026-12-23, and not asked for by another proposal: ADR-0206 as
 `authorization` is the existing `DirectoryAuthorization` (device, nonce, end time, signature), signed under the new names
 `agora-agents-pause-v1` and `agora-agents-resume-v1`, so a signature for one agent's resume can never stand for these. If another change
 takes a number first, the next free one is used.
+
+**`AgentsPauseChanged.person_name = 8`** (2026-12-25; the maintainer's yes, passed on by agent-305): the display name of `person_id`, so the
+window can say who asked for a pause. A machine knows only the device that signed and never names a person: the hub drops what a machine
+sends there before it stores the event, and fills the name from its own list of people each time it hands a pause to an owner's window, so
+a changed name is right at once and nothing about it is kept. A person limited to projects gets neither the id nor the name. An older hub
+sends no name, and the window then says nothing of who asked.
 
 ## Build order
 

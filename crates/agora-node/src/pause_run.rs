@@ -157,6 +157,8 @@ fn view(
         ends_at_ms,
         after_restart: if go_on { After::GoOn } else { After::Wait } as i32,
         person_id: of.map(|s| s.person.clone()).unwrap_or_default(),
+        // The hub names people, a machine never does.
+        person_name: String::new(),
         rows: rows.collect(),
     })
 }
@@ -760,6 +762,7 @@ mod tests {
             ends_at_ms: 1_300_000,
             after_restart: After::GoOn as i32,
             person_id: "p".into(),
+            person_name: String::new(),
             rows: vec![AgentsPauseRow {
                 agent_id: "a".into(),
                 state: RowState::WrappingUp as i32,

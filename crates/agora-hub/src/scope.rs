@@ -375,6 +375,7 @@ impl Scope {
             shown.project_id.clear();
         }
         shown.person_id.clear();
+        shown.person_name.clear();
         Some(shown)
     }
 
@@ -388,6 +389,7 @@ impl Scope {
             .unwrap_or_else(|| v1::AgentsPauseChanged {
                 project_id: String::new(),
                 person_id: String::new(),
+                person_name: String::new(),
                 rows: Vec::new(),
                 ..p.clone()
             });
@@ -4236,6 +4238,7 @@ mod tests {
             project_id: project.into(),
             phase: v1::AgentsPausePhase::Waiting as i32,
             person_id: "eda".into(),
+            person_name: "Eda".into(),
             rows: agents
                 .iter()
                 .map(|a| v1::AgentsPauseRow {
@@ -4260,6 +4263,7 @@ mod tests {
         let want = |p: &v1::AgentsPauseChanged, shown: Shown| {
             shown.map(|(project, agents)| v1::AgentsPauseChanged {
                 person_id: String::new(),
+                person_name: String::new(),
                 ..pause(&p.pause_id, project, agents)
             })
         };

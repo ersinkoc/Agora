@@ -668,6 +668,14 @@ pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
             }
             Some(kept.encode_to_vec())
         }
+        // ADR-0210: who asked for a pause is named by the hub as it hands the pause on, never by a machine.
+        Some(Body::AgentsPauseChanged(p)) if !p.person_name.is_empty() => {
+            let mut kept = ev.clone();
+            if let Some(Body::AgentsPauseChanged(p)) = kept.body.as_mut() {
+                p.person_name.clear();
+            }
+            Some(kept.encode_to_vec())
+        }
         _ => None,
     }
 }
@@ -1992,6 +2000,33 @@ pub(crate) mod tests {
         );
         assert!(!same_resend(&at(7, 100, None), &resources));
         assert!(!same_resend(&resources, &at(7, 100, None)));
+    }
+
+    /// ADR-0210: a name a machine puts on a pause is not kept, and the same pause resent with it is the event the hub holds.
+    #[test]
+    fn a_pause_is_kept_without_the_name_a_machine_gives_and_its_resend_is_held() {
+        let pause = |id: &str, name: &str| Event {
+            producer_id: "n".into(),
+            seq: 7,
+            at_ms: 100,
+            body: Some(agora_protocol::v1::event::Body::AgentsPauseChanged(
+                agora_protocol::v1::AgentsPauseChanged {
+                    pause_id: id.into(),
+                    person_id: "phone".into(),
+                    person_name: name.into(),
+                    ..Default::default()
+                },
+            )),
+        };
+        let (named, plain) = (pause("p-1", "The boss"), pause("p-1", ""));
+        assert_eq!(bound_typing_reason(&plain), None);
+        let kept = bound_typing_reason(&named).unwrap();
+        assert_eq!(kept, plain.encode_to_vec());
+        assert!(same_resend(&kept, &named.encode_to_vec()));
+        assert!(!same_resend(
+            &kept,
+            &pause("p-2", "The boss").encode_to_vec()
+        ));
     }
 
     /// t-2316: an agent start held without its items not given and the same start resent whole (and the reverse) at the same producer,

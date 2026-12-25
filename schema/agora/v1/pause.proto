@@ -77,6 +77,9 @@ message AgentsPauseChanged {
   string person_id = 6;
   // At most 512, by agent id.
   repeated AgentsPauseRow rows = 7;
+  // The display name of `person_id`, for showing only: at most 64 bytes, without control characters. The hub fills it for a window of
+  // the owner and drops what a node sends here. Empty: not known, asked on the machine itself, or not for this window.
+  string person_name = 8;
 }
 
 // Who a pause would cover, before anything changes.

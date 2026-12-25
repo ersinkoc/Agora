@@ -118,7 +118,7 @@ struct Recipient {
 
 impl Hub {
     /// The person's display name, for showing only: empty when the hub names nobody (the owner of a hub outside team mode).
-    pub(super) fn person_display_name(&self, user: &str) -> String {
+    pub(crate) fn person_display_name(&self, user: &str) -> String {
         crate::users::Users::new(self.store())
             .list()
             .ok()

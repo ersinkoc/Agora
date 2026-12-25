@@ -1348,14 +1348,17 @@ fn with_live_facts(view: View, hub: &Hub, owner: bool, user: Option<&str>) -> Vi
 }
 
 /// ADR-0210: a machine says who paused it as `owner` or as the device that signed, for it knows no more. A window gets the person the hub
-/// knows for that device, or nobody; never the device's id.
+/// knows for that device, or nobody; never the device's id. The name is the hub's own, whatever the machine put there.
 pub(super) fn name_pause_person(hub: &Hub, p: &mut v1::AgentsPauseChanged) {
-    if matches!(p.person_id.as_str(), "" | "owner") {
-        return;
+    p.person_name.clear();
+    if !matches!(p.person_id.as_str(), "" | "owner") {
+        let devices = crate::devices::Devices::new(hub.store());
+        let person = devices.live_owner_of(&p.person_id).ok().flatten();
+        p.person_id = person.map(|(user, _)| user).unwrap_or_default();
     }
-    let devices = crate::devices::Devices::new(hub.store());
-    let person = devices.live_owner_of(&p.person_id).ok().flatten();
-    p.person_id = person.map(|(user, _)| user).unwrap_or_default();
+    if !p.person_id.is_empty() {
+        p.person_name = hub.person_display_name(&p.person_id);
+    }
 }
 
 fn with_live_standbys(mut view: View, hub: &Hub) -> View {
@@ -2526,6 +2529,8 @@ mod local_board_snapshot_tests {
         let devices = "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms, revoked_ms)
                      VALUES ('phone', 'eda', 'Phone', x'01', 1, 1, 0), ('old', 'eda', 'Old', x'02', 1, 1, 5)";
         hub.store().lock().unwrap().execute(devices, []).unwrap();
+        let people = "INSERT INTO users (id, name, role, created_ms) VALUES ('eda', 'Eda\u{202E} K.', 'owner', 1)";
+        hub.store().lock().unwrap().execute(people, []).unwrap();
         let pause = agora_protocol::handshake::AGENTS_PAUSE_V1.to_string();
         let support = Support {
             generations: vec![1],
@@ -2556,7 +2561,13 @@ mod local_board_snapshot_tests {
             pause_id: "p-1".into(),
             phase: v1::AgentsPausePhase::Waiting as i32,
             person_id: device.into(),
+            // No machine names a person: this one tries.
+            person_name: "The boss".into(),
             ..Default::default()
+        };
+        let named = |person: &str, name: &str| v1::AgentsPauseChanged {
+            person_name: name.into(),
+            ..asked_by(person)
         };
         say(Body::NodeOnline(v1::NodeOnline {
             node_id: "n1".into(),
@@ -2566,13 +2577,19 @@ mod local_board_snapshot_tests {
         let mut window = connect_window(Arc::clone(&hub), v1::Subscribe::default()).await;
         let frame = next_window_frame(&mut window).await.unwrap();
         let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
-        assert_eq!(snapshot.nodes[0].agents_pause, [asked_by("eda")]);
-        for (device, person) in [("phone", "eda"), ("owner", "owner"), ("old", ""), ("x", "")] {
+        assert_eq!(snapshot.nodes[0].agents_pause, [named("eda", "Eda K.")]);
+        for (device, person, name) in [
+            ("phone", "eda", "Eda K."),
+            ("owner", "owner", ""),
+            ("old", "", ""),
+            ("x", "", ""),
+            ("", "", ""),
+        ] {
             say(Body::AgentsPauseChanged(asked_by(device)));
             let frame = next_window_frame(&mut window).await.unwrap();
             let event = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
             let body = event.event.and_then(|e| e.body);
-            assert_eq!(body, Some(Body::AgentsPauseChanged(asked_by(person))));
+            assert_eq!(body, Some(Body::AgentsPauseChanged(named(person, name))));
         }
     }
 
