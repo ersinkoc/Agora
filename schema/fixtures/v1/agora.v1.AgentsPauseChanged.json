@@ -1,0 +1,15 @@
+{
+  "pauseId": "x",
+  "projectId": "x",
+  "phase": "AGENTS_PAUSE_PHASE_WAITING",
+  "endsAtMs": "1",
+  "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_WAIT",
+  "personId": "x",
+  "rows": [
+    {
+      "agentId": "x",
+      "state": "AGENTS_PAUSE_ROW_STATE_WRAPPING_UP",
+      "code": "x"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "agentId": "x",
+  "canContinue": true,
+  "terminal": true,
+  "jobs": 1,
+  "promptsWaiting": 1,
+  "helpersElsewhere": [
+    "x"
+  ]
+}

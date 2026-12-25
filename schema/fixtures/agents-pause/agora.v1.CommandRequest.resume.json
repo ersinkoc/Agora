@@ -1,0 +1,14 @@
+{
+  "requestId": "r-40",
+  "idempotencyKey": "k-40",
+  "targetNode": "laptop",
+  "agentsResume": {
+    "pauseId": "pause-7",
+    "authorization": {
+      "deviceId": "d-1",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "expiresAtMs": "1798200300000",
+      "signature": "AAECAwQFBgcICQoLDA0ODw=="
+    }
+  }
+}

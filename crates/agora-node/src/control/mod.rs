@@ -928,6 +928,11 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::JobTailRead(_) => "job.tail_read",
         // ADR-0199: one chunk of an image for an agent; answered once the node keeps attachments (the node step).
         Cmd::AgentAttach(_) => "agent.attach",
+        // ADR-0210: a person's pause of all agents before a restart; answered from the node step.
+        Cmd::AgentsPausePreview(_) => "agents.pause_preview",
+        Cmd::AgentsPause(_) => "agents.pause",
+        Cmd::AgentsPauseChange(_) => "agents.pause_change",
+        Cmd::AgentsResume(_) => "agents.resume",
         // ADR-0196: an agent's offered address and a browser in its tree; answered from the node steps.
         Cmd::OpenUrlTake(_) => "open_url.take",
         Cmd::BrowserClose(_) => "browser.close",

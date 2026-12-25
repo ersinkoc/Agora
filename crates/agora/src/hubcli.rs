@@ -58,6 +58,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
+    // ADR-0210: named by its schema step; a node offers it from the node step, the hub agrees from the hub step.
+    agora_protocol::handshake::AGENTS_PAUSE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

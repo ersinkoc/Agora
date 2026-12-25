@@ -1726,6 +1726,13 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         | Cmd::ShareItemList(_)
         | Cmd::ShareItemRemove(_)
         | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
+        // ADR-0210: not offered until the node step.
+        Cmd::AgentsPausePreview(_)
+        | Cmd::AgentsPause(_)
+        | Cmd::AgentsPauseChange(_)
+        | Cmd::AgentsResume(_) => Err(capability_missing(
+            agora_protocol::handshake::AGENTS_PAUSE_V1,
+        )),
         other => Err(capability_missing(command_name(other))),
     }
 }

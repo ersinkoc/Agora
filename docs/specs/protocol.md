@@ -3252,6 +3252,32 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   asking window. An offline machine gets no queued upload. The audit action adds only the chunk byte count
   (`AgentAttach[bytes=N]`) or the number of images in a prompt (`AgentPrompt[images=N]`).
 
+### Pausing all agents before a restart (ADR-0210)
+
+Schema step built; no node or hub offers `agents.pause.v1` yet. The messages are in `schema/agora/v1/pause.proto`, the two signed ones in
+`commands.proto`. The machine is the request's `target_node`; the hub sends the four commands only to a node that offers the capability.
+- `AgentsPausePreview` (CommandRequest 240: `project_id`, empty for the whole machine) changes nothing and is answered by
+  `CommandOk.agents_pause_preview` (116): a row per agent (whether its conversation can be continued, whether it is a plain terminal, its
+  jobs, the prompts that wait in its queue, its helpers on other machines), `starts_by_itself`, the machine's setting `after_restart`, and
+  `go_on_refused` (empty, `policy` or `restart_unknown`).
+- `AgentsPause` (241: `pause_id` chosen by the asker, `project_id`, `message` and `off_message` of 1 to 4096 bytes each, `wait_ms` of at
+  most two hours, `after_restart`, `save_setting`, `authorization`), `AgentsPauseChange` (242: `pause_id`, wait longer with `wait_ms`, stop
+  now, or cancel; not signed) and `AgentsResume` (243: `pause_id`, or empty for every paused agent of `project_id` or of the machine;
+  `authorization`) are answered by `CommandOk.agents_pause` (117), the pause as it is now. The same `pause_id` sent again is one pause.
+- `AgentsPauseChanged` (Event 149, gated): the whole pause each time its phase or a row becomes another: `pause_id`, `project_id`, `phase`,
+  `ends_at_ms`, `after_restart`, `person_id` and at most 512 rows (`agent_id`, `state`, `code`). `NodeSnapshot.agents_pause` (38) holds at
+  most 8: the open ones and the finished ones whose agents still wait.
+- `AgentExited.paused` (5) and `pause_id` (6) say that a pause stopped the agent. A hub or window that does not know them shows an agent
+  stopped on request, with Resume. `AgentSnapshot.paused_at_ms`, `pause_id` and `pause_code` (75 to 77) are cleared by its next
+  `AgentStarted`.
+- **Signed bytes** (routed path only; `F(x)` is the byte length, `:`, `x`): `agora-agents-pause-v1`, NUL, `F(node_id) F(pause_id)
+  F(project_id) F(message_sha256) F(off_message_sha256) F(wait_ms) F(after_restart) F(save_setting) F(nonce) F(expires_at_ms)`, the hashes
+  as their 32 bytes, `after_restart` as its number (0 the machine's setting, 1 wait, 2 go on), the bool as `1` or `0`;
+  `agora-agents-resume-v1`, NUL, `F(node_id) F(pause_id) F(project_id) F(nonce) F(expires_at_ms)`. Vectors:
+  `schema/fixtures/signing/agents-pause-v1.json` and `agents-resume-v1.json`.
+
+Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`. Fixtures: `schema/fixtures/agents-pause/`.
+
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
 Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); the hub accepts `job.v1` (t-11805) and publishes it only for machines that negotiate it. The node runner step follows. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).

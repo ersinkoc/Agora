@@ -1,0 +1,15 @@
+{
+  "pauseId": "x",
+  "projectId": "x",
+  "message": "x",
+  "offMessage": "x",
+  "waitMs": "1",
+  "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_WAIT",
+  "saveSetting": true,
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

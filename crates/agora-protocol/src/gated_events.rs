@@ -54,6 +54,8 @@ pub const GATED: &[(u32, &str)] = &[
     (147, handshake::JOB_V1),
     // ADR-0088 Amendment B (t-11655): `PreviewSuggestionGone`, sent only to a hub that agreed (named by the schema step).
     (148, handshake::PREVIEW_SUGGEST_GONE_V1),
+    // ADR-0210: `AgentsPauseChanged`, sent only to a hub that agreed (named by the schema step).
+    (149, handshake::AGENTS_PAUSE_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -313,6 +315,13 @@ mod tests {
                     port: 3000,
                 }),
                 handshake::PREVIEW_SUGGEST_GONE_V1,
+            ),
+            (
+                Body::AgentsPauseChanged(v1::AgentsPauseChanged {
+                    pause_id: "p-1".into(),
+                    ..Default::default()
+                }),
+                handshake::AGENTS_PAUSE_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

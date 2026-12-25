@@ -1,0 +1,8 @@
+{
+  "requestId": "r-40",
+  "idempotencyKey": "k-40",
+  "targetNode": "laptop",
+  "agentsPausePreview": {
+    "projectId": "p-1"
+  }
+}

@@ -1170,6 +1170,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         // ADR-0197: what an agent of the producer's own machine uses, and a job it runs for one; they name no other node.
         | Body::AgentResources(_)
         | Body::JobChanged(_)
+        // ADR-0210: a pause of the producer's own agents; it names no other node.
+        | Body::AgentsPauseChanged(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2887,6 +2889,8 @@ impl View {
                 }
             }
             Body::JobChanged(j) => self.job_changed(producer,j),
+            // ADR-0210 (schema step): nothing is kept of a pause in the view until the hub step.
+            Body::AgentsPauseChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),
@@ -4781,6 +4785,8 @@ pub(crate) mod tests {
                 exit_code: i32::MIN,
                 restartable,
                 resumable,
+                paused: false,
+                pause_id: String::new(),
             })
         };
         v.apply(&ev("n1", 9, exited(true, true)));

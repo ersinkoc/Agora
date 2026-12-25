@@ -1509,10 +1509,10 @@ pub(crate) mod tests {
     #[test]
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
-            AgentReachChanged, AgentResources, AgentUnreadChanged, BrowserGone, BrowserSeen,
-            FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, NodeResources, NodeTyping,
-            NodeTypingMode, OpenUrlOffered, PreviewSuggestionGone, QuotaRouteObserved, TeamChanged,
-            WorkspaceHeldChanged,
+            AgentReachChanged, AgentResources, AgentUnreadChanged, AgentsPauseChanged, BrowserGone,
+            BrowserSeen, FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, NodeResources,
+            NodeTyping, NodeTypingMode, OpenUrlOffered, PreviewSuggestionGone, QuotaRouteObserved,
+            TeamChanged, WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1596,6 +1596,10 @@ pub(crate) mod tests {
             Body::PreviewSuggestionGone(PreviewSuggestionGone {
                 agent_id: "agent-44".into(),
                 port: 3000,
+            }),
+            Body::AgentsPauseChanged(AgentsPauseChanged {
+                pause_id: "p-1".into(),
+                ..Default::default()
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

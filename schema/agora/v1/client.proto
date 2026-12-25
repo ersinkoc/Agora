@@ -8,6 +8,7 @@ import "agora/v1/devices.proto";
 import "agora/v1/flow.proto";
 import "agora/v1/events.proto";
 import "agora/v1/jobs.proto";
+import "agora/v1/pause.proto";
 import "agora/v1/share.proto";
 import "agora/v1/team.proto";
 
@@ -109,6 +110,9 @@ message NodeSnapshot {
   // ADR-0197 (t-11275): each job the node runs, at its latest state: waiting and running ones, and the last 20 that ended. Scoped as
   // each job's agent. Empty from a node that does not offer `job.v1`.
   repeated JobChanged jobs = 36;
+  // ADR-0210: the machine's pauses, at most 8: the open ones, and the finished ones whose agents still wait. A person who may see only some
+  // projects gets only the rows of those. 37 is held for ADR-0083's follow-up.
+  repeated AgentsPauseChanged agents_pause = 38;
 }
 
 message CheckoutSnapshot {
@@ -236,6 +240,11 @@ message AgentSnapshot {
   // ADR-0205: the latest `AgentInterrupted.not_brought_back` and its code, cleared with `interrupted` by the next `AgentStarted`.
   string not_brought_back = 72;
   string not_brought_back_code = 73;
+  // ADR-0210: when the hub got its `AgentExited.paused` (hub clock, milliseconds since the Unix epoch), 0: not paused; which pause; and why it
+  // did not come back when that was tried (a stable error code). Cleared by the next `AgentStarted`. 74 is held for ADR-0190 Amendment E.
+  uint64 paused_at_ms = 75;
+  string pause_id = 76;
+  string pause_code = 77;
 }
 
 message TerminalSnapshot {

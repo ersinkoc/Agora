@@ -1,0 +1,10 @@
+{
+  "pauseId": "x",
+  "projectId": "x",
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

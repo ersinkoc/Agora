@@ -14,6 +14,7 @@ import "agora/v1/enroll.proto";
 import "agora/v1/events.proto";
 import "agora/v1/flow.proto";
 import "agora/v1/pairing.proto";
+import "agora/v1/pause.proto";
 import "agora/v1/plugins.proto";
 import "agora/v1/preview.proto";
 import "agora/v1/quota.proto";
@@ -338,6 +339,13 @@ message CommandRequest {
     JobTailRead job_tail_read = 237;
     // ADR-0199 (attach.proto), capability `agent.attach.v1` (a node that offers it): one chunk of an image for an agent; routed to its node, gated as typing.
     AgentAttach agent_attach = 238;
+    // ADR-0210 (pause.proto), capability `agents.pause.v1` (a node that offers it): a person pauses the agents of a machine, or of one project
+    // on it, before a restart. 239 is held for ADR-0206. The preview is answered by `CommandOk.agents_pause_preview`, the others by
+    // `CommandOk.agents_pause`.
+    AgentsPausePreview agents_pause_preview = 240;
+    AgentsPause agents_pause = 241;
+    AgentsPauseChange agents_pause_change = 242;
+    AgentsResume agents_resume = 243;
   }
 }
 
@@ -481,6 +489,8 @@ message CommandOk {
     OpenUrlTaken open_url_taken = 112; // ADR-0196: the full address of an agent's offer.
     JobTailReadResult job_tail = 113; // ADR-0197: the tail of a job's output.
     AgentAttachResult agent_attach = 114; // ADR-0199: an image chunk taken; the last one carries the file.
+    AgentsPausePreviewResult agents_pause_preview = 116; // ADR-0210: who a pause would cover.
+    AgentsPauseChanged agents_pause = 117; // ADR-0210: the pause as it is now.
     DeviceRevokeResult device_revoke = 118; // ADR-0203: how many sign-ins the removal ended, 0 included.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
@@ -1604,6 +1614,30 @@ message DirectoryAuthorization {
   string nonce = 2;
   uint64 expires_at_ms = 3;
   bytes signature = 4;
+}
+// ADR-0210 (pause.proto). Signed on the routed path under `agora-agents-pause-v1`: it says when agents start again.
+message AgentsPause {
+  // Chosen by the asker, 1 to 64 letters, digits and `-`: a request that is sent again is the same pause.
+  string pause_id = 1;
+  // Empty: every agent of the machine.
+  string project_id = 2;
+  // What the agents are told, in the person's words: 1 to 4096 bytes.
+  string message = 3;
+  // What those who read it are told when the pause ends without a stop: 1 to 4096 bytes.
+  string off_message = 4;
+  // How long to wait before a person is asked: more than 0 and at most two hours.
+  uint64 wait_ms = 5;
+  AgentsPauseAfterRestart after_restart = 6;
+  // Keep `after_restart` as the machine's setting; refused when it names none.
+  bool save_setting = 7;
+  DirectoryAuthorization authorization = 8;
+}
+// ADR-0210: brings back every agent that is still paused. Signed on the routed path under `agora-agents-resume-v1`.
+message AgentsResume {
+  // Empty: every paused agent of `project_id`, or of the machine when that is empty too.
+  string pause_id = 1;
+  string project_id = 2;
+  DirectoryAuthorization authorization = 3;
 }
 message DirectoryInspect {
   string path = 1;

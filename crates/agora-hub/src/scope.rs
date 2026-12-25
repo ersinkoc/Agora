@@ -1002,6 +1002,9 @@ impl Scope {
             // ADR-0041 Amendment C (t-3922): to every window that sees the machine; its reason to the owner's full window only
             // (`redact_account`).
             Body::NodeTyping(_) => self.node_visible(node),
+            // ADR-0210 (schema step): its rows may name agents of other projects, so nobody limited to projects gets it until the hub step cuts
+            // it to what they see.
+            Body::AgentsPauseChanged(_) => false,
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
@@ -4024,6 +4027,12 @@ mod tests {
                 ..Default::default()
             })
         };
+        // ADR-0210: a pause is the owner's alone until the hub step says which projects a member may pause.
+        let pause = v1::AgentsPause {
+            project_id: "mine".into(),
+            ..Default::default()
+        };
+        assert!(!s.command_allowed("n1", &Command::AgentsPause(pause)));
         for scope in [&s, &rebuilt] {
             assert!(scope.command_allowed("n1", &attach("a1")));
             assert!(!scope.command_allowed("n1", &attach("a2")));

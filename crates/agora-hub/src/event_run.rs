@@ -95,6 +95,7 @@ pub(crate) fn quiet(body: &Body) -> bool {
         | Body::BrowserGone(_)
         | Body::JobChanged(_)
         | Body::PreviewSuggestionGone(_)
+        | Body::AgentsPauseChanged(_)
         | Body::TaskDispatched(_)
         | Body::AgentStartRefused(_)
         | Body::FilesChanged(_)

@@ -1,0 +1,8 @@
+{
+  "agentId": "laptop/agent-7",
+  "restartable": true,
+  "resumable": true,
+  "pausedAtMs": "1798200300002",
+  "pauseId": "pause-7",
+  "pauseCode": "agent.folder_changed"
+}

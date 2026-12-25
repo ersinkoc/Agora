@@ -459,6 +459,33 @@ mod idempotency_tests {
         assert!(!dir.join("data/attachments").exists());
     }
 
+    /// ADR-0210: until its node step a node answers each command of a pause with the missing capability.
+    #[test]
+    fn a_pause_is_the_missing_capability_until_the_node_pauses() {
+        let dir = forget_dir("pause-missing");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "pause-missing",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir.clone(),
+        );
+        for cmd in [
+            Cmd::AgentsPausePreview(v1::AgentsPausePreview::default()),
+            Cmd::AgentsPause(v1::AgentsPause::default()),
+            Cmd::AgentsPauseChange(v1::AgentsPauseChange::default()),
+            Cmd::AgentsResume(v1::AgentsResume::default()),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str("agents.pause.v1".into()))
+            );
+        }
+    }
+
     /// ADR-0196 (B): a take answers an offer's full address for its own agent alone, while the machine's policy sends opens to the
     /// window; without the offer table, or with `links.open_in = here`, it is the missing capability `open_url.v1`.
     #[test]

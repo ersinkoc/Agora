@@ -1,0 +1,5 @@
+{
+  "pauseId": "x",
+  "change": "AGENTS_PAUSE_CHANGE_KIND_WAIT_LONGER",
+  "waitMs": "1"
+}

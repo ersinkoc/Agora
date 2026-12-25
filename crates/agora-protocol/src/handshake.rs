@@ -384,6 +384,11 @@ pub const AGENT_ATTACH_V1: &str = "agent.attach.v1";
 /// `agent.attach.v1`); published to windows.
 pub const CHAT_IMAGES_ONLY_V1: &str = "chat.images_only.v1";
 
+/// ADR-0210: this node pauses its agents before a restart (`AgentsPausePreview`, `AgentsPause`, `AgentsPauseChange`, `AgentsResume`), sends
+/// `AgentsPauseChanged` and says `AgentExited.paused`. The hub routes those commands only to a node that offers it, and keeps a paused
+/// agent's tasks and leases. Offered by the node; published to windows.
+pub const AGENTS_PAUSE_V1: &str = "agents.pause.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -488,6 +493,7 @@ pub const NAMED: &[&str] = &[
     JOB_V1,
     AGENT_ATTACH_V1,
     CHAT_IMAGES_ONLY_V1,
+    AGENTS_PAUSE_V1,
 ];
 
 /// What one side supports.

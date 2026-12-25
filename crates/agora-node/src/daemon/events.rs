@@ -602,6 +602,8 @@ impl EventSink {
                         exit_code: known.exits.get(id).copied().unwrap_or(i32::MIN),
                         restartable: offer.is_some(),
                         resumable: offer == Some(true) && v.resumable_kind,
+                        paused: false,
+                        pause_id: String::new(),
                     }));
                     if known.terminals.contains(id) {
                         self.restate(Body::TerminalClosed(v1::TerminalClosed {
@@ -1421,6 +1423,8 @@ impl EventSink {
             exit_code,
             restartable: offer.is_some(),
             resumable: offer == Some(true) && kind_resumes,
+            paused: false,
+            pause_id: String::new(),
         });
         // t-13524 (F518835): an agent the node starts again after a wait stays a running one in the ledger (its process fields go), so a
         // node that stops inside the wait offers it to Resume; the hub hears its exit as before.

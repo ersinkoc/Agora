@@ -22,6 +22,7 @@ pub mod jsonrpc;
 pub mod local_review;
 pub mod node_restart;
 pub mod node_update;
+pub mod pause;
 pub mod quota_share;
 pub mod release;
 pub mod remote_access;

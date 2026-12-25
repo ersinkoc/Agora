@@ -1,0 +1,10 @@
+{
+  "requestId": "r-40",
+  "idempotencyKey": "k-40",
+  "targetNode": "laptop",
+  "agentsPauseChange": {
+    "pauseId": "pause-7",
+    "change": "AGENTS_PAUSE_CHANGE_KIND_WAIT_LONGER",
+    "waitMs": "300000"
+  }
+}

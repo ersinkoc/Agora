@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "43",
+  "atMs": "1798200300001",
+  "agentExited": {
+    "agentId": "agent-7",
+    "exitCode": -2147483648,
+    "restartable": true,
+    "resumable": true,
+    "paused": true,
+    "pauseId": "pause-7"
+  }
+}

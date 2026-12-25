@@ -163,6 +163,9 @@ agent-still_running = { $reason ->
        *[other] { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.
     }
 agent-parent_not_running = { $agent_id } was started by { $parent_agent_id }. Resume that agent first.
+agent-pausing = The agents here are being paused before a restart, so nothing new starts now. Cancel the pause to go on working.
+agent-pause_open = These agents are being paused already.
+agent-pause_gone = This pause is over or its agents are already being stopped.
 approval-expired = Request { $approval_id } has expired. If you still need the action, request it again.
 approval-signature_invalid = Could not verify the answer (request: { $approval_id }).
 approval-grant_required = This machine needs your permission first: { $command }.

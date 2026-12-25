@@ -1,0 +1,25 @@
+{
+  "requestId": "r-40",
+  "ok": {
+    "agentsPausePreview": {
+      "rows": [
+        {
+          "agentId": "agent-7",
+          "canContinue": true,
+          "jobs": 2,
+          "promptsWaiting": 1,
+          "helpersElsewhere": [
+            "white/agent-3"
+          ]
+        },
+        {
+          "agentId": "agent-8",
+          "terminal": true
+        }
+      ],
+      "startsByItself": true,
+      "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_WAIT",
+      "goOnRefused": "restart_unknown"
+    }
+  }
+}

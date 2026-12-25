@@ -1,0 +1,53 @@
+{
+ "about": "ADR-0210 agora-agents-pause-v1: what a trusted device signs for an AgentsPause sent over the hub, in DirectoryAuthorization.signature. The bytes: the domain `agora-agents-pause-v1`, one NUL byte, then F(node_id) F(pause_id) F(project_id) F(message_sha256) F(off_message_sha256) F(wait_ms) F(after_restart) F(save_setting) F(nonce) F(expires_at_ms) (F(x) = decimal byte length, `:`, x; strings as UTF-8; the hashes as their 32 bytes; numbers as canonical decimals; after_restart 0 = the machine's setting, 1 = wait, 2 = go on; the bool as `1` or `0`). Written from the ADR by a separate implementation; checked by crates/agora-protocol/tests/agents_pause.rs, the node and the web window.",
+ "cases": [
+  {
+   "name": "the whole machine, by its own setting",
+   "node_id": "laptop",
+   "pause_id": "pause-7",
+   "project_id": "",
+   "message": "Save your work.",
+   "off_message": "Go on.",
+   "wait_ms": 300000,
+   "after_restart": 0,
+   "save_setting": false,
+   "nonce": "0123456789abcdef0123456789abcdef",
+   "expires_at_ms": 1798200300000,
+   "message_sha256": "da304d8152d219ce92091bd7ec05afcd4bce0824bf71416809c797c4180e3ddb",
+   "off_message_sha256": "e9bdd5e0bb23eaec8ef6d4a96c5e60b0a1542b884d395e75472adf759970dd46",
+   "signed_hex": "61676f72612d6167656e74732d70617573652d763100363a6c6170746f70373a70617573652d37303a33323ada304d8152d219ce92091bd7ec05afcd4bce0824bf71416809c797c4180e3ddb33323ae9bdd5e0bb23eaec8ef6d4a96c5e60b0a1542b884d395e75472adf759970dd46363a333030303030313a30313a3033323a303132333435363738396162636465663031323334353637383961626364656631333a31373938323030333030303030"
+  },
+  {
+   "name": "one project goes on by itself and keeps the setting",
+   "node_id": "laptop",
+   "pause_id": "pause-7",
+   "project_id": "p-1",
+   "message": "Save your work.",
+   "off_message": "Go on.",
+   "wait_ms": 300000,
+   "after_restart": 2,
+   "save_setting": true,
+   "nonce": "fedcba9876543210fedcba9876543210",
+   "expires_at_ms": 1798200300000,
+   "message_sha256": "da304d8152d219ce92091bd7ec05afcd4bce0824bf71416809c797c4180e3ddb",
+   "off_message_sha256": "e9bdd5e0bb23eaec8ef6d4a96c5e60b0a1542b884d395e75472adf759970dd46",
+   "signed_hex": "61676f72612d6167656e74732d70617573652d763100363a6c6170746f70373a70617573652d37333a702d3133323ada304d8152d219ce92091bd7ec05afcd4bce0824bf71416809c797c4180e3ddb33323ae9bdd5e0bb23eaec8ef6d4a96c5e60b0a1542b884d395e75472adf759970dd46363a333030303030313a32313a3133323a666564636261393837363534333231306665646362613938373635343332313031333a31373938323030333030303030"
+  },
+  {
+   "name": "Turkish texts, agents wait",
+   "node_id": "white",
+   "pause_id": "pause-7",
+   "project_id": "",
+   "message": "Makine yeniden başlatılacak. İşini kaydet.",
+   "off_message": "Duraklatma iptal edildi.",
+   "wait_ms": 7200000,
+   "after_restart": 1,
+   "save_setting": false,
+   "nonce": "0123456789abcdef0123456789abcdef",
+   "expires_at_ms": 1798200300000,
+   "message_sha256": "a31fd5bf8ce4f990a688c447b0902026be4e1b4f576b5fd517e511f7794c8a68",
+   "off_message_sha256": "ea5d0bc46eab8666636270dd958ffd7bc9b245f9e3de1c2e102c2043f131541e",
+   "signed_hex": "61676f72612d6167656e74732d70617573652d763100353a7768697465373a70617573652d37303a33323aa31fd5bf8ce4f990a688c447b0902026be4e1b4f576b5fd517e511f7794c8a6833323aea5d0bc46eab8666636270dd958ffd7bc9b245f9e3de1c2e102c2043f131541e373a37323030303030313a31313a3033323a303132333435363738396162636465663031323334353637383961626364656631333a31373938323030333030303030"
+  }
+ ]
+}

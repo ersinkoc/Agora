@@ -1025,6 +1025,13 @@ impl Router {
             Some(
                 command_request::Command::JobCancel(_) | command_request::Command::JobTailRead(_),
             ) => Some(agora_protocol::handshake::JOB_V1),
+            // ADR-0210: a node that cannot pause its agents is never sent the command.
+            Some(
+                command_request::Command::AgentsPausePreview(_)
+                | command_request::Command::AgentsPause(_)
+                | command_request::Command::AgentsPauseChange(_)
+                | command_request::Command::AgentsResume(_),
+            ) => Some(agora_protocol::handshake::AGENTS_PAUSE_V1),
             // ADR-0199: an older node would silently drop a prompt's image ids.
             Some(command_request::Command::AgentAttach(_)) => {
                 Some(agora_protocol::handshake::AGENT_ATTACH_V1)
@@ -2574,6 +2581,30 @@ mod tests {
                 refused.params.get("capability"),
                 Some(&agora_protocol::ParamValue::Str(cap.into()))
             );
+            assert!(old_rx.try_recv().is_err());
+            assert!(r.send("new", request).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+    }
+
+    /// ADR-0210: the four commands of a pause go only to a node that offers `agents.pause.v1`; there is no fallback to single stops.
+    #[test]
+    fn a_pause_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) =
+            r.register_with_capabilities("new", vec!["agents.pause.v1".into()]);
+        use command_request::Command as C;
+        for command in [
+            C::AgentsPausePreview(v1::AgentsPausePreview::default()),
+            C::AgentsPause(v1::AgentsPause::default()),
+            C::AgentsPauseChange(v1::AgentsPauseChange::default()),
+            C::AgentsResume(v1::AgentsResume::default()),
+        ] {
+            let mut request = req("old");
+            request.command = Some(command);
+            let refused = r.send("old", request.clone()).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
             assert!(old_rx.try_recv().is_err());
             assert!(r.send("new", request).is_ok());
             assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));

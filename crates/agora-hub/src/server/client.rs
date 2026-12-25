@@ -672,6 +672,8 @@ fn fitted_window_snapshot(
                 cert_ends_at_ms: n.cert_ends_at_ms,
                 // ADR-0197 (schema step): kept from the hub step on.
                 jobs: n.jobs.clone(),
+                // ADR-0210 (schema step): kept from the hub step on.
+                agents_pause: Vec::new(),
             })
             .collect(),
         checkouts: view
@@ -809,6 +811,10 @@ fn fitted_window_snapshot(
                 mesh_reach_reason: a.mesh_reach_reason.clone(),
                 // ADR-0197 step 3 (t-11275): the last reading its node said of its running process; none for a stopped agent.
                 resources: a.resources.clone(),
+                // ADR-0210 (schema step): kept from the hub step on.
+                paused_at_ms: 0,
+                pause_id: String::new(),
+                pause_code: String::new(),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.

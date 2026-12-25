@@ -1,0 +1,47 @@
+{
+  "nodeId": "laptop",
+  "agentsPause": [
+    {
+      "pauseId": "pause-7",
+      "projectId": "p-1",
+      "phase": "AGENTS_PAUSE_PHASE_WAITING",
+      "endsAtMs": "1798200300000",
+      "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_GO_ON",
+      "personId": "person-1",
+      "rows": [
+        {
+          "agentId": "agent-7",
+          "state": "AGENTS_PAUSE_ROW_STATE_WRAPPING_UP"
+        },
+        {
+          "agentId": "agent-9",
+          "state": "AGENTS_PAUSE_ROW_STATE_NEEDS_YOU"
+        },
+        {
+          "agentId": "agent-10",
+          "state": "AGENTS_PAUSE_ROW_STATE_READY"
+        }
+      ]
+    },
+    {
+      "pauseId": "pause-7",
+      "phase": "AGENTS_PAUSE_PHASE_PAUSED",
+      "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_WAIT",
+      "rows": [
+        {
+          "agentId": "agent-7",
+          "state": "AGENTS_PAUSE_ROW_STATE_PAUSED",
+          "code": "agent.folder_changed"
+        },
+        {
+          "agentId": "agent-9",
+          "state": "AGENTS_PAUSE_ROW_STATE_NOT_STOPPED"
+        },
+        {
+          "agentId": "agent-10",
+          "state": "AGENTS_PAUSE_ROW_STATE_RESUMED"
+        }
+      ]
+    }
+  ]
+}

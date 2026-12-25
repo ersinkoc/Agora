@@ -8,6 +8,7 @@ import "agora/v1/flow.proto";
 import "agora/v1/github.proto";
 import "agora/v1/jobs.proto";
 import "agora/v1/open_url.proto";
+import "agora/v1/pause.proto";
 import "agora/v1/preview.proto";
 import "agora/v1/quota.proto";
 import "agora/v1/release.proto";
@@ -173,6 +174,8 @@ message Event {
     // ADR-0088 Amendment B (preview.proto), capability `preview.suggest_gone.v1`: the node withdraws a suggestion it made (the port stopped
     // listening). Scoped and relayed as `PreviewSuggested`.
     PreviewSuggestionGone preview_suggestion_gone = 148;
+    // ADR-0210 (pause.proto), capability `agents.pause.v1`: a pause of this machine's agents, as it is now.
+    AgentsPauseChanged agents_pause_changed = 149;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -585,6 +588,10 @@ message AgentExited {
   // With `restartable`: the node holds the agent's own session id, so Restart continues the conversation (a kind that cannot resume
   // one is refused with `agent.session_missing`). False: only a new session in the same folder is offered (Start again).
   bool resumable = 4;
+  // ADR-0210: a pause stopped it, so it is Paused and goes on later. A reader that does not know this shows it as stopped, with Resume.
+  bool paused = 5;
+  // With `paused`: which pause.
+  string pause_id = 6;
 }
 
 // ADR-0060. Said once for each such agent after the node starts (and again in a resync announcement) until it is resumed, started

@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0210: a person pauses the agents of a machine, or of one project on it, before a restart, and they go on afterwards.
+//
+// Carriage: `AgentsPausePreview`, `AgentsPause`, `AgentsPauseChange` and `AgentsResume` are `CommandRequest` arms (240 to 243), for the
+// machine `target_node` names. The first is answered by `CommandOk.agents_pause_preview` (116), the others by `CommandOk.agents_pause`
+// (117). `AgentsPauseChanged` is an `Event` arm (149) and `NodeSnapshot.agents_pause` (38). `AgentExited` (5, 6) and `AgentSnapshot`
+// (75 to 77) say that an agent is paused. Capability: `agents.pause.v1`, of the node and of the hub. `AgentsPause` and `AgentsResume` are in
+// commands.proto, beside the `DirectoryAuthorization` they carry. Everything here is new; nothing published changed.
+
+// What happens after the machine was restarted.
+enum AgentsPauseAfterRestart {
+  // In a request: the machine's own setting. In a state or an answer: not said.
+  AGENTS_PAUSE_AFTER_RESTART_UNSPECIFIED = 0;
+  // The agents stay paused until a person resumes them.
+  AGENTS_PAUSE_AFTER_RESTART_WAIT = 1;
+  // The node brings them back by itself once the machine was restarted.
+  AGENTS_PAUSE_AFTER_RESTART_GO_ON = 2;
+}
+
+// Where a pause is. A reader shows a value it does not know as a pause that is open.
+enum AgentsPausePhase {
+  AGENTS_PAUSE_PHASE_UNSPECIFIED = 0;
+  // The agents were told and finish what they do, until `ends_at_ms`.
+  AGENTS_PAUSE_PHASE_WAITING = 1;
+  // The time is over and not all are ready: a person is asked, and the pause ends without a stop at `ends_at_ms`.
+  AGENTS_PAUSE_PHASE_ASKING = 2;
+  // The agents are being stopped: the pause can no longer be changed.
+  AGENTS_PAUSE_PHASE_STOPPING = 3;
+  // The stop is over: the rows say who is paused and who runs on.
+  AGENTS_PAUSE_PHASE_PAUSED = 4;
+  // Ended without a stop, by a person.
+  AGENTS_PAUSE_PHASE_CANCELLED = 5;
+  // Ended without a stop: nobody answered in time.
+  AGENTS_PAUSE_PHASE_UNANSWERED = 6;
+  // Nobody waits in it any more: each agent went on, was started again, or was stopped by a person.
+  AGENTS_PAUSE_PHASE_DONE = 7;
+}
+
+enum AgentsPauseRowState {
+  AGENTS_PAUSE_ROW_STATE_UNSPECIFIED = 0;
+  // It works, or something of it is open.
+  AGENTS_PAUSE_ROW_STATE_WRAPPING_UP = 1;
+  AGENTS_PAUSE_ROW_STATE_READY = 2;
+  // A question of it waits for a person.
+  AGENTS_PAUSE_ROW_STATE_NEEDS_YOU = 3;
+  // Stopped by the pause. `code`: why it did not come back when that was tried; empty: not tried yet.
+  AGENTS_PAUSE_ROW_STATE_PAUSED = 4;
+  // It runs on: that it was paused could not be written down, so it was not stopped.
+  AGENTS_PAUSE_ROW_STATE_NOT_STOPPED = 5;
+  // It went on.
+  AGENTS_PAUSE_ROW_STATE_RESUMED = 6;
+}
+
+message AgentsPauseRow {
+  // The node's own agent id (`agent-7`); in a snapshot the hub's key of it.
+  string agent_id = 1;
+  AgentsPauseRowState state = 2;
+  // A stable error code (docs/specs/error-codes.md) where `state` says so; empty: none.
+  string code = 3;
+}
+
+// One pause as it is now, whole each time. The answer to a pause, a change and a resume, and the event a node sends when the phase or a row
+// becomes another; the node says it again in a resync announcement. A person who may see only some projects gets only the rows of those.
+message AgentsPauseChanged {
+  string pause_id = 1;
+  // Empty: every agent of the machine.
+  string project_id = 2;
+  AgentsPausePhase phase = 3;
+  // Node clock, milliseconds since the Unix epoch. 0 in a phase that has no end.
+  uint64 ends_at_ms = 4;
+  // What holds for this pause: never "the machine's setting".
+  AgentsPauseAfterRestart after_restart = 5;
+  // Who asked for it. Empty: not known, or asked on the machine itself.
+  string person_id = 6;
+  // At most 512, by agent id.
+  repeated AgentsPauseRow rows = 7;
+}
+
+// Who a pause would cover, before anything changes.
+message AgentsPausePreview {
+  // Empty: every agent of the machine.
+  string project_id = 1;
+}
+
+message AgentsPausePreviewRow {
+  // The node's own agent id.
+  string agent_id = 1;
+  // It has a conversation the node can continue. False: it can only be started again.
+  bool can_continue = 2;
+  // A plain terminal: it closes and does not come back.
+  bool terminal = 3;
+  // Jobs of it that wait or run (ADR-0197) and end with it.
+  uint32 jobs = 4;
+  // Prompts that wait in its queue.
+  uint32 prompts_waiting = 5;
+  // Helpers it has on other machines, which go on, as `<node>/<agent>`; at most 8.
+  repeated string helpers_elsewhere = 6;
+}
+
+message AgentsPausePreviewResult {
+  // At most 512, by agent id.
+  repeated AgentsPausePreviewRow rows = 1;
+  // Agora starts by itself on this machine after a restart. False: it does not, or the node cannot tell.
+  bool starts_by_itself = 2;
+  // The machine's setting: wait or go on.
+  AgentsPauseAfterRestart after_restart = 3;
+  // Why "go on" cannot be chosen here: `policy` (the machine's policy forbids it) or `restart_unknown` (this system does not say whether it was
+  // restarted). Empty: it can. A word a reader does not know means that it cannot.
+  string go_on_refused = 4;
+}
+
+enum AgentsPauseChangeKind {
+  AGENTS_PAUSE_CHANGE_KIND_UNSPECIFIED = 0;
+  // `wait_ms` more, from the end the pause has now, or from now when that is over.
+  AGENTS_PAUSE_CHANGE_KIND_WAIT_LONGER = 1;
+  // Stop the agents now, ready or not.
+  AGENTS_PAUSE_CHANGE_KIND_STOP_NOW = 2;
+  // End the pause without a stop.
+  AGENTS_PAUSE_CHANGE_KIND_CANCEL = 3;
+}
+
+// Changes a pause that is open. Not signed: none of the three can start a process.
+message AgentsPauseChange {
+  string pause_id = 1;
+  AgentsPauseChangeKind change = 2;
+  // With `WAIT_LONGER` only: more than 0 and at most two hours.
+  uint64 wait_ms = 3;
+}

@@ -165,6 +165,9 @@ agent-still_running = { $reason ->
        *[other] { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor. Önce durdurun, sonra devam ettirin.
     }
 agent-parent_not_running = { $agent_id } ajanını { $parent_agent_id } başlattı. Önce o ajanı devam ettirin.
+agent-pausing = Buradaki ajanlar yeniden başlatma öncesinde duraklatılıyor, bu yüzden şu anda yeni iş başlamaz. Çalışmaya devam etmek için duraklatmayı iptal edin.
+agent-pause_open = Bu ajanlar zaten duraklatılıyor.
+agent-pause_gone = Bu duraklatma bitti ya da ajanları zaten durduruluyor.
 approval-expired = { $approval_id } isteğinin süresi doldu. İşleme hâlâ ihtiyacınız varsa yeniden isteyin.
 approval-signature_invalid = { $approval_id } isteğine verilen yanıt doğrulanamadı.
 approval-grant_required = Bu makine önce sizden izin istiyor: { $command }.

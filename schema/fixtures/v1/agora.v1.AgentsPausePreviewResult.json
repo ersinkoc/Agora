@@ -1,0 +1,17 @@
+{
+  "rows": [
+    {
+      "agentId": "x",
+      "canContinue": true,
+      "terminal": true,
+      "jobs": 1,
+      "promptsWaiting": 1,
+      "helpersElsewhere": [
+        "x"
+      ]
+    }
+  ],
+  "startsByItself": true,
+  "afterRestart": "AGENTS_PAUSE_AFTER_RESTART_WAIT",
+  "goOnRefused": "x"
+}

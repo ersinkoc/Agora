@@ -180,7 +180,7 @@ hub only to be asked and to show the state.
 | An agent, a leader, a viewer, the hub | nothing; a leader can ask the person |
 
 - **The pause and Resume all are signed**, as a resume is, because they start processes later (ADR-0020). The signature covers the
-  machine, the scope, the message's hash, the time, what happens after a restart, an end at most 5 minutes ahead and a single-use nonce.
+  machine, the scope, the hashes of both texts, the time, what happens after a restart, an end at most 5 minutes ahead and a single-use nonce.
 - **Waiting longer, stopping now and cancelling are not signed**: a stop needs no signature today either, and none of the three can start
   a process. A hub that misbehaves can stop agents early, which it can do today with `AgentStop`. It cannot turn "wait for me" into "go
   on". Each is in the activity log with the person.
@@ -222,15 +222,15 @@ Free on `main` on 2026-12-23, and not asked for by another proposal: ADR-0206 as
 | Item | Fields |
 | --- | --- |
 | `CommandRequest.agents_pause_preview = 240` | `project_id` (empty: the machine) |
-| `CommandRequest.agents_pause = 241` | `pause_id` (chosen by the asker, so a repeated request is one pause), `project_id`, `message` (1 to 4096 bytes), `wait_ms`, `after_restart` (default, wait, go on), `save_setting`, `authorization` |
+| `CommandRequest.agents_pause = 241` | `pause_id` (chosen by the asker, so a repeated request is one pause), `project_id`, `message` and `off_message` (1 to 4096 bytes each), `wait_ms`, `after_restart` (default, wait, go on), `save_setting`, `authorization` |
 | `CommandRequest.agents_pause_change = 242` | `pause_id`, `change` (wait longer, stop now, cancel), `wait_ms` |
 | `CommandRequest.agents_resume = 243` | `pause_id` (empty: every paused agent of `project_id`, or of the machine), `project_id`, `authorization` |
-| `CommandOk.agents_pause_preview = 116` | the rows, `starts_by_itself`, the machine's setting |
+| `CommandOk.agents_pause_preview = 116` | the rows, `starts_by_itself`, the machine's setting, `go_on_refused` |
 | `CommandOk.agents_pause = 117` | the state below; the answer to 241, 242 and 243 |
 | `Event.agents_pause_changed = 149` | `pause_id`, `project_id`, `phase`, `ends_at_ms`, `after_restart`, `person_id`, one row per agent (`agent_id`, `state`, `code`), at most 512 |
 | `AgentExited.paused = 5`, `.pause_id = 6` | says the stop was a pause |
 | `AgentSnapshot.paused_at_ms = 75`, `.pause_id = 76`, `.pause_code = 77` | cleared by the next `AgentStarted` |
-| `NodeSnapshot.agents_pause = 38` | the machine's open or latest pause, for a window that opens later; filtered to the projects its person may see |
+| `NodeSnapshot.agents_pause = 38` | `repeated`, at most 8: the machine's open pauses and the finished ones whose agents still wait, for a window that opens later; filtered to the projects its person may see |
 | Capability `agents.pause.v1` | node and hub |
 | Error codes | `agent.pausing`, `agent.pause_open`, `agent.pause_gone` |
 
@@ -265,6 +265,26 @@ With `agora-fake-agent`, never real accounts:
 - A forged, replayed, late or other machine's signature; a hub that changes "wait" into "go on"; a device limited to another project.
 - An old node, an old hub and an old window, each beside new ones.
 
+## Changes since acceptance
+
+Two changes of the schema below, found while the node's part was written. The maintainer accepted both on 2026-12-25 (in agent-305's window).
+
+- **`agents_pause` carries a second text, `off_message`.** The record says that the agents are told when a pause is cancelled or runs out,
+  and also that the node adds no words of its own, so the person's request must bring them. It is 1 to 4096
+  bytes, an empty one is refused, it is signed like the first text, and it goes only to agents that read the first one; from the others
+  that one is taken back.
+- **`NodeSnapshot.agents_pause` is `repeated`, at most 8.** Two projects of one machine can each have a pause, as the decision above says,
+  and a single field could not show both.
+
+Written with the schema step (2026-12-25), nothing of them changes a decision:
+
+- **The machine is `target_node` of the request**, as for a folder action; the signature names it.
+- **The preview also says `go_on_refused`**: why "go on by themselves" cannot be chosen there (section 5: the policy file, or a system that
+  does not say whether it was restarted). Without it a window would offer a choice that the machine refuses.
+- **`phase` has a last value, done**: nobody waits in the pause any more. Without it a window that got the pause by an event would show it
+  until its next snapshot.
+- **`agent.pause_gone`** also answers a resume of a pause that has nobody left.
+
 ## Notes from the build plan (2026-12-24)
 
 Read beside the code of that day, agreed with agent-305. The decision above stands; these say how it meets the code, and what it left open.
@@ -273,7 +293,14 @@ Read beside the code of that day, agreed with agent-305. The decision above stan
   on when the mark cannot be written. A pause has its own call that returns the result of the write; the stop stays as it is. A pause's mark
   is the mark of a stop asked for (t-14149) with the four fields beside it, so a node that ends in between leaves one state: the next one
   ends the process and records the agent Paused.
+- **One open pause per scope, so there can be several on a machine**: two are refused together (`agent.pause_open`) only when they cover the
+  same agents, that is for the same project or when one of them is the whole machine. An agent belongs to one pause. `NodeSnapshot.agents_pause` is
+  therefore `repeated`; the table first showed a single one. A finished pause stays there until each of its agents went on or was
+  stopped by a person, and counts towards the 8; a ninth is refused before anyone is told. One that was cancelled or not answered leaves
+  at once.
 - **A person's own stop wins**, before, during and after the pause's stop: that agent is stopped, not Paused, and Resume all leaves it out.
+- **An agent that ends by itself while its mark is on the way** counts as Paused, whatever its exit code: the person asked for exactly that
+  end, and for it to go on later.
 - **A person's own prompt** to an agent of the scope is allowed while the pause is open; the agent is then not ready. Once the stop has
   begun it is refused with `agent.pausing`, never dropped without a word.
 - **What is never dropped is bounded.** The ledger holds 512 agents and 4 MiB. At most half of each is kept for paused agents, so there is
