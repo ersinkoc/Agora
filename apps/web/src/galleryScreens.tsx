@@ -17,6 +17,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { SettingsHost } from './shell/place';
 import type { SettingsSection } from './shell/places/settings/sections';
 import { t } from './i18n';
+import { FirstMessageNote } from './components/FirstMessageLeft';
 import type { AgentTileModel, UiState } from './model';
 import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';
 import type { BoardRecoverApi } from './net/boardRecover';
@@ -624,8 +625,23 @@ export function makeGallery({
     </div>;
   }
 
+  // A separate sample, with no live agent or message behind the buttons.
+  function FirstMessages() {
+    const [shown, show] = useState(['waiting', 'unsent', 'typed', 'unknown']);
+    const text = t('team-preset-instruction', { role: t('ready-helper') });
+    return <main className="mx-auto grid max-w-2xl gap-3 p-3" data-first-samples="">
+      {(['waiting', 'unsent', 'typed', 'unknown'] as const).map(state => {
+        if (!shown.includes(state)) return null;
+        const hide = () => show(list => list.filter(s => s !== state));
+        return <FirstMessageNote key={state} note={state === 'waiting' ? { state } : { state, text, terminal: true }}
+          retry={hide} dismiss={hide} />;
+      })}
+    </main>;
+  }
+
   return function GalleryScreens({ hash, onBack }: { hash: string; onBack: () => void }) {
     if (hash === '#/gallery') return <Gallery />;
+    if (hash === '#/gallery/first-message') return <FirstMessages />;
     if (hash === '#/gallery/github') return <GitHubConnectDemo ProjectGitHub={ProjectGitHub} ProjectGitHubContext={ProjectGitHubContext} />;
     return <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={onBack} />;
   };

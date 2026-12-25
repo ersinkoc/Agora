@@ -143,7 +143,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
-      {!a.closed && <FirstMessageLeft agentKey={a.id} />}
+      <FirstMessageLeft agentKey={a.id} stopped={!!(a.closed || a.interrupted)} />
       {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
       {!a.closed && <PreviewNotice agentId={a.id} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview}
         machineName={(node) => ctx.state.machines.find((m) => m.id === node)?.name ?? node} />}

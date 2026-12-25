@@ -65,7 +65,7 @@ import { ApprovalTrustProvider, MemberStartTrust, type TrustHintProps } from './
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
 import { loadAddress, useBackCloses } from './net/backCloses';
 import { answerLost } from './net/requestKey';
-import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
+import { forgetMissingInstructions, onInstructionDue, firstFailure, type FirstResult, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { HUB_RESTART_PLAIN_CAPABILITY, signRestart } from './net/nodeRestart';
@@ -1633,17 +1633,25 @@ export function App() {
 
   // ADR-0096: a ready agent's instruction, sent as its first message once it is in the view and between turns (readyAgent/instruction.ts).
   // Addressed by the agent's hub-wide key (`<node>/<agent>`), so a tile that does not know its workspace yet is still reached.
-  const sendFirst = useCallback(async (key: string, text: string, requestKey?: string): Promise<{ reached: boolean; typed?: boolean; unanswered?: boolean }> => {
+  const sendFirst = useCallback(async (key: string, text: string, requestKey?: string): Promise<FirstResult> => {
     const to = agentTarget(key);
     if (!api || !to) return { reached: false };
     try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }, requestKey); return { reached: true }; } catch (e) {
-      const err = e as { code?: string; params?: Record<string, string>; unanswered?: boolean };
-      return { reached: !notSent(err.code, err.params), typed: leftTyped(err.code, err.params), unanswered: answerLost(err) };
+      return firstFailure((e ?? {}) as { code?: string; params?: Record<string, string>; unanswered?: boolean });
     }
   }, [api]);
   useEffect(() => {
-    for (const { agent, text, key } of takeDue(agents)) void sendFirst(agent.id, text, key).then((r) => settleInstruction(agent.id, r.reached, Date.now(), r.typed, r.unanswered));
-  }, [agents, sendFirst]);
+    if (!live || link !== 'live') return;
+    forgetMissingInstructions(agents);
+    const run = () => {
+      for (const { agent, text, key } of takeDue(agents)) {
+        void sendFirst(agent.id, text, key).then(r => settleInstruction(agent.id, r.reached, Date.now(), r.typed, r.unanswered,
+          { key, offline: r.offline, refused: r.refused }));
+      }
+    };
+    run();
+    return onInstructionDue(run);
+  }, [agents, sendFirst, link, live]);
 
   // ADR-0090: the agent's own settings (model, mode, effort, ...) and ending its turn. Both are the user's own commands, addressed by the
   // hub-wide key the choice was made for; a node without the capability answers `protocol.capability_missing`, which reads as "no".
@@ -1795,7 +1803,7 @@ export function App() {
   const phoneFlatMap = phoneOffice && !!screenNow.flat;
   // ADR-0172 (t-6009): the GitHub tab's connect on demo data, the review surface for its screenshots; treated as the Settings demo is.
   const githubDemo = hash === '#/gallery/github';
-  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo;
+  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo || hash === '#/gallery/first-message';
   const openSettingsFlow = useCallback(() => {
     const id = shownBoard(boardList, consoleProject?.id);
     requestPlace('board', id, { section: id ? 'flow' : undefined });

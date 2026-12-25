@@ -159,7 +159,7 @@ describe('the first message', () => {
     expect(due[0]?.key).toBeTruthy();
     // It never left this window, or the machine answered (the agent asks something first): offered again at the next chance, under a new
     // key, as the machine would answer the old one with its refusal for ever.
-    settleInstruction('n1/a-1', false);
+    settleInstruction('n1/a-1', false, 3800);
     const third = takeDue([tile('n1/a-1', { state: 'idle' })], 4000);
     expect(third.map((d) => d.text)).toEqual(['Hello']);
     expect(third[0]?.key).not.toBe(due[0]?.key);

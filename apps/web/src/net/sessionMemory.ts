@@ -4,6 +4,7 @@
 // dropped link of the same session (the effect does not run again then). Drafts have their own guard (`draftsCleared`, F518903) and stay
 // out of this list, as do this tab's UI state and this browser's preferences. `sessionMemory.test.ts` lists every module-level store of
 // `net/` and `components/` with what it is, and fails for one it does not know.
+import { clearInstructions } from '../readyAgent/instruction';
 import { forgetBoardAsks } from '../components/boardQuery';
 import { forgetRestartSent } from '../components/CloseAgent';
 import { forgetSeenAccounts } from './accounts';
@@ -43,6 +44,7 @@ export const SESSION_RESETS: readonly { reset: () => void; late: boolean }[] = [
   { reset: forgetSeenAccounts, late: true },
   { reset: forgetSent, late: true },
   { reset: forgetRoleStarts, late: true },
+  { reset: clearInstructions, late: true },
 ];
 
 /** `end`: the session ended (all of it). `start`: the next one starts (only what can arrive late). One that throws does not stop the others. */

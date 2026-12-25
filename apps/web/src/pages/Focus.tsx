@@ -6,6 +6,7 @@ import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import { AgentAddress } from '../components/AgentAddress';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
+import { FirstMessageLeft } from '../components/FirstMessageLeft';
 import { PreviewNotice } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
@@ -145,6 +146,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
+        <FirstMessageLeft agentKey={agent.id} stopped={!!(agent.closed || agent.interrupted)} />
         {agent.closed && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-2 empty:hidden" data-ended-actions="">
           {agent.interrupted?.reasonKey && <p className="m-0 basis-full text-caption text-muted" data-interruption-reason="">{t(agent.interrupted.reasonKey)}</p>}
           <EndedActions agent={agent} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id}

@@ -8,7 +8,7 @@
 // Held in this window's memory only: a window closed before the agent is ready sends nothing. An entry stays until its send has settled:
 // one that reached the machine (sent, or refused: a grant the node asks for repeats the command itself) is done; one that never left this
 // window (`node.offline`, no connection) waits for the next chance, until the wait is over.
-import { newRequestKey } from '../net/requestKey';
+import { answerLost, newRequestKey } from '../net/requestKey';
 import { useSyncExternalStore } from 'react';
 import type { AgentTileModel } from '../model';
 import { rememberReady, type ReadyPreset } from './presets';
@@ -31,42 +31,91 @@ export function firstMessageFor(kind: string, level: number | undefined, capabil
 /** After a `not_ready` answer, a terminal agent's first message is sent again no sooner than this. */
 export const NOT_READY_AGAIN_MS = 3_000;
 
-interface Pending { text: string; untilMs: number; terminal: boolean; timer?: ReturnType<typeof setTimeout>; notBeforeMs?: number; sending?: boolean;
-  /** F518530: the key it goes under, kept only while a try of it was never answered, so the machine sends it once. */
-  key?: string }
+type Timer = ReturnType<typeof setTimeout>;
+interface Pending {
+  text: string; untilMs: number; terminal: boolean; sending?: boolean; notBeforeMs?: number;
+  timer?: Timer; reveal?: Timer; retry?: Timer; visible?: boolean; seen?: boolean;
+  /** F518530: reuse the key while an attempt is unanswered. */
+  key?: string; uncertain?: boolean;
+}
+export type FirstNote = { state: 'waiting' } | { state: 'typed' | 'unknown' | 'unsent'; text: string; terminal: boolean };
 const pending = new Map<string, Pending>();
-/** The agents whose first message was typed into their input box but not entered (`reason = typed`): left for the person there. */
-const leftInBox = new Set<string>();
+const kept = new Map<string, Exclude<FirstNote, { state: 'waiting' }>>();
 const listeners = new Set<() => void>();
 let version = 0;
 const changed = () => { version++; listeners.forEach((l) => l()); };
 
-/** Waits to send `text` to `agentKey` (`<node>/<agent>`) once it is ready: to its conversation, or (`terminal`) typed by its node's
- *  ready-screen rule. An empty instruction waits for nothing. */
-export function queueInstruction(agentKey: string, text: string, now = Date.now(), terminal = false): void {
-  if (!agentKey || !text) return;
-  const previous = pending.get(agentKey);
-  if (previous?.timer !== undefined) clearTimeout(previous.timer);
-  const entry: Pending = { text, untilMs: now + READY_WAIT_MS, terminal };
-  pending.set(agentKey, entry);
-  changed();
-  // The wait ends even when nothing in the view changes (a quiet fleet), so a picker waiting for it moves on.
-  entry.timer = setTimeout(() => {
-    const p = pending.get(agentKey);
-    if (p === entry && !p.sending && Date.now() >= p.untilMs) { pending.delete(agentKey); changed(); }
-  }, READY_WAIT_MS + 100);
+// A quiet agent need not produce another event after not_ready. Wake only the sender,
+// not the whole window, and never while its previous call is still open.
+const due = new Set<() => void>();
+export function onInstructionDue(run: () => void): () => void {
+  due.add(run);
+  return () => { due.delete(run); };
+}
+const wake = () => due.forEach(run => run());
+
+function remove(id: string) {
+  const p = pending.get(id);
+  if (p) {
+    clearTimeout(p.timer); clearTimeout(p.reveal); clearTimeout(p.retry);
+    pending.delete(id);
+  }
+  kept.delete(id);
 }
 
-export const instructionWaiting = (agentKey: string): boolean => pending.has(agentKey);
-/** Whether `agentKey`'s first message was left typed in its input box, not sent (ADR-0145 `reason = typed`). */
-export const firstMessageLeft = (agentKey: string): boolean => leftInBox.has(agentKey);
-/** Whether a failed first message was typed but not entered: it is in the agent's input box, for the person. */
+function finish(id: string, p: Pending, state?: 'typed' | 'unknown' | 'unsent') {
+  remove(id);
+  if (state) kept.set(id, { state, text: p.text, terminal: p.terminal });
+}
+
+export function queueInstruction(agentKey: string, text: string, now = Date.now(), terminal = false): void {
+  if (!agentKey || !text) return;
+  remove(agentKey);
+  const p: Pending = { text, untilMs: now + READY_WAIT_MS, terminal };
+  pending.set(agentKey, p);
+  p.reveal = setTimeout(() => { p.visible = true; changed(); }, 3000);
+  p.timer = setTimeout(() => {
+    if (!p.sending && Date.now() >= p.untilMs) {
+      finish(agentKey, p, p.key ? 'unknown' : 'unsent');
+      changed();
+    }
+  }, READY_WAIT_MS + 100);
+  changed();
+  wake();
+}
+
+export const instructionWaiting = (id: string): boolean => pending.has(id);
+export const firstMessageLeft = (id: string): boolean => kept.get(id)?.state === 'typed';
 export const leftTyped = (code: string | undefined, params?: Readonly<Record<string, string>>) => code === 'agent.blocked' && params?.reason === 'typed';
+export function firstNote(id: string): FirstNote | undefined {
+  return pending.get(id)?.visible ? { state: 'waiting' } : kept.get(id);
+}
+export function dismissFirst(id: string): void {
+  if (kept.delete(id)) changed();
+}
+export function retryFirst(id: string): void {
+  const note = kept.get(id);
+  if (note?.state === 'unsent') queueInstruction(id, note.text, Date.now(), note.terminal);
+}
+
+/** Only a live, complete view can tell us an agent was removed. Its first event can
+ *  arrive after the launch answer, so wait for it to have appeared once. */
+export function forgetMissingInstructions(agents: readonly AgentTileModel[]): void {
+  if (!pending.size && !kept.size) return;
+  const ids = new Set(agents.map(a => a.id));
+  let touched = false;
+  for (const [id, p] of pending) {
+    if (ids.has(id)) p.seen = true;
+    else if (p.seen) { remove(id); touched = true; }
+  }
+  for (const id of kept.keys()) if (!ids.has(id)) { remove(id); touched = true; }
+  if (touched) changed();
+}
 
 /** The instructions to send now: agents in the view between turns (a terminal agent's once its terminal is known, and not sooner than a
  *  `not_ready` answer allows). Each is marked as being sent (and not offered again) until `settleInstruction` says how it went. An agent
  *  that is not what its entry expects (a terminal where a conversation was expected, or the other way round), closed, was interrupted,
- *  or is not ready in time is dropped without a message. */
+ *  or is not ready in time is never sent automatically after that. */
 export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { agent: AgentTileModel; text: string; key: string }[] {
   if (pending.size === 0) return [];
   const out: { agent: AgentTileModel; text: string; key: string }[] = [];
@@ -76,31 +125,34 @@ export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { 
     const agent = agents.find((a) => a.id === key);
     const other = agent && (p.terminal ? agent.terminal === false : agent.terminal !== false);
     if (now > p.untilMs || (agent && (other || agent.closed || agent.interrupted))) {
-      if (p.timer !== undefined) clearTimeout(p.timer);
-      pending.delete(key); touched = true; continue;
+      finish(key, p, other ? undefined : p.key ? 'unknown' : 'unsent');
+      touched = true; continue;
     }
     if (!agent || (p.terminal && agent.terminal !== true) || (p.notBeforeMs !== undefined && now < p.notBeforeMs)) continue;
-    if (agent.state === 'idle' || agent.state === 'finished') { p.sending = true; p.key ??= newRequestKey(); out.push({ agent, text: p.text, key: p.key }); }
+    if (agent.state === 'idle' || agent.state === 'finished') { clearTimeout(p.retry); p.sending = true; p.key ??= newRequestKey(); out.push({ agent, text: p.text, key: p.key }); }
   }
   if (touched) changed();
   return out;
 }
 
-/** How a send went: `reached` the machine (done, whatever it answered), or not (it waits for the next chance, a terminal agent's at least
- *  `NOT_READY_AGAIN_MS` later). `typed`: it reached the machine and was typed into the agent's input box but not entered; the agent's
- *  pane says so (`firstMessageLeft`). `unanswered`: nobody can say whether it arrived (net/requestKey.ts). */
-export function settleInstruction(agentKey: string, reached: boolean, now = Date.now(), typed = false, unanswered = false): void {
+/** Settle only this attempt. A late reply after sign-out or a new launch must not
+ *  erase a different message that happens to have the same agent id. */
+export function settleInstruction(agentKey: string, reached: boolean, now = Date.now(), typed = false, unanswered = false,
+  attempt?: { key: string; offline?: boolean; refused?: boolean }): void {
   const p = pending.get(agentKey);
-  if (!p) return;
-  if (reached && typed) leftInBox.add(agentKey);
+  if (!p || (attempt && p.key !== attempt.key)) return;
+  // A local offline refusal cannot settle an earlier unanswered attempt.
+  if (p.uncertain && attempt?.offline) unanswered = true;
   if (reached) {
-    if (p.timer !== undefined) clearTimeout(p.timer);
-    pending.delete(agentKey);
-  }
-  else {
+    finish(agentKey, p, typed ? 'typed' : unanswered ? 'unknown' : attempt?.refused ? 'unsent' : undefined);
+  } else if (now >= p.untilMs) {
+    finish(agentKey, p, unanswered ? 'unknown' : 'unsent');
+  } else {
     p.sending = false;
+    p.uncertain = unanswered;
     if (!unanswered) p.key = undefined;
-    if (p.terminal) p.notBeforeMs = now + NOT_READY_AGAIN_MS;
+    if (p.terminal || attempt) p.notBeforeMs = now + NOT_READY_AGAIN_MS;
+    if (attempt) p.retry = setTimeout(wake, NOT_READY_AGAIN_MS);
   }
   changed();
 }
@@ -113,10 +165,26 @@ const RETRY = new Set(['node.offline', 'agent.blocked']);
 export const notSent = (code: string | undefined, params?: Readonly<Record<string, string>>) =>
   !code || (RETRY.has(code) && !leftTyped(code, params));
 
-/** For tests. */
+export interface FirstResult {
+  reached: boolean; typed?: boolean; unanswered?: boolean; refused?: boolean; offline?: boolean;
+}
+
+// Only known refusals offer another send. A grant dialog can repeat the command
+// itself, and an adapter that did not confirm the prompt may have acted on it.
+const refused = new Set(['agent.queue_full', 'agent.not_found', 'node.policy_denied', 'node.resource_limit',
+  'protocol.capability_missing', 'protocol.invalid_message', 'auth.forbidden']);
+export function firstFailure(err: { code?: string; params?: Record<string, string>; unanswered?: boolean }): FirstResult {
+  const { code, params } = err;
+  if (leftTyped(code, params)) return { reached: true, typed: true };
+  if (answerLost(err)) return { reached: false, unanswered: true };
+  if (code && notSent(code, params)) return { reached: false, offline: code === 'node.offline' };
+  return code && refused.has(code) ? { reached: true, refused: true } : { reached: true, unanswered: true };
+}
+
+/** Window memory only: clear on a change of signed-in session. */
 export function clearInstructions(): void {
-  for (const p of pending.values()) if (p.timer !== undefined) clearTimeout(p.timer);
-  pending.clear(); leftInBox.clear(); changed();
+  for (const id of pending.keys()) remove(id);
+  kept.clear(); changed();
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
