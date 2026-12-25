@@ -1239,6 +1239,7 @@ audit-setting-projects = Project list
 audit-setting-ready-presets = Helper presets
 audit-setting-frame-colours = Frame colours
 audit-setting-usage-accounts = Usage accounts
+audit-setting-read-marks = What was read
 audit-action-pair-open = Let new machines ask to join
 audit-action-pair-close = Stopped new machines from asking to join
 audit-action-pair-status = Checked whether new machines may ask to join

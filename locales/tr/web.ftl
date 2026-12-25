@@ -1172,6 +1172,7 @@ audit-setting-projects = Proje listesi
 audit-setting-ready-presets = Yardımcı ayarları
 audit-setting-frame-colours = Çerçeve renkleri
 audit-setting-usage-accounts = Kullanım hesapları
+audit-setting-read-marks = Okunanlar
 audit-action-pair-open = Yeni makinelerin katılmak istemesine izin verdi
 audit-action-pair-close = Yeni makinelerin katılmak istemesini kapattı
 audit-action-pair-status = Yeni makinelerin katılmak isteyip isteyemeyeceğine baktı
