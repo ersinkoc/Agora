@@ -31,7 +31,8 @@ fn wait_for(
     what: &str,
     mut ok: impl FnMut(&agora_node::terminal::Snapshot) -> bool,
 ) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let began = Instant::now();
+    let end = began + Duration::from_secs(10);
     let mut seq = 0;
     while Instant::now() < end {
         let s = h.wait_change(seq, Duration::from_millis(100));
@@ -41,7 +42,8 @@ fn wait_for(
         seq = s.seq;
     }
     panic!(
-        "timed out waiting for {what}; last screen: {:?}",
+        "timed out waiting {:?} for {what}; last screen: {:?}",
+        began.elapsed(),
         h.snapshot().lines
     );
 }
@@ -106,13 +108,17 @@ fn flooding_terminal_does_not_delay_input_to_another() {
 
     let start = Instant::now();
     calm.send_input(b"echo calm-ok\n".to_vec()).unwrap();
-    wait_for(&calm, "calm echo", |s| {
-        s.lines.iter().any(|l| l.ends_with("calm-ok"))
-    });
+    let write = start.elapsed();
+    wait_for(
+        &calm,
+        &format!("calm echo after a {write:?} input write"),
+        |s| s.lines.iter().any(|l| l.ends_with("calm-ok")),
+    );
+    let total = start.elapsed();
     assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "took {:?}",
-        start.elapsed()
+        total < Duration::from_secs(2),
+        "input write {write:?}, echo wait {:?}, total {total:?} (limit 2 s)",
+        total - write
     );
 
     // The flooding terminal itself still accepts input and can be killed promptly.

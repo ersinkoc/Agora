@@ -305,10 +305,24 @@ impl Env {
 
     /// Ticks until `n` launches were logged (or a while passed), and returns them.
     fn wait_for(&self, sup: &mut Supervisor, n: usize) -> Vec<String> {
-        let end = Instant::now() + Duration::from_secs(10);
-        while self.launches().len() < n && Instant::now() < end {
-            sup.tick(Instant::now());
+        let start = Instant::now();
+        let end = start + Duration::from_secs(10);
+        let mut ticks = 0;
+        let mut ticking = Duration::ZERO;
+        let seen = loop {
+            let count = self.launches().len();
+            if count >= n || Instant::now() >= end {
+                break count;
+            }
+            let at = Instant::now();
+            sup.tick(at);
+            ticking += at.elapsed();
+            ticks += 1;
             std::thread::sleep(Duration::from_millis(15));
+        };
+        let waited = start.elapsed();
+        if seen < n {
+            eprintln!("saw {seen}/{n} launches after {waited:?} (limit 10 s), {ticks} ticks took {ticking:?}");
         }
         // A little longer, so a launch that should not come would be seen.
         let settle = Instant::now() + Duration::from_millis(300);

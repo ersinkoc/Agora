@@ -622,12 +622,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [Separate readiness checks](../reviews/2026-12-24-reachable-readiness.md) passed twice without reproducing the load.
   On a recurrence, record which readiness check failed before changing any timeout.
 
-- **A busy terminal may delay input to a second terminal on Windows** (`flooding_terminal_does_not_delay_input_to_another`).
-  Echo took 3.372 s and 6.156 s (t-13262). On WHITE, 8 runs alone and 16 in fours took at most 216 µs to write and 126 ms
-  to see the echo (2026-12-24). Keep the 2 s limit. If it recurs, time the write and the echo separately.
-
-- **The 10 s wait for four launches in `resume_fork.rs`** timed out on 0.3.96, not reproduced in 14 runs on WHITE (2026-12-24).
-  In 13 timed runs (1–4 at once), the wait took 1,643–2,834 ms, ticks together 293–600 ms and each shell script 86–462 ms. Keep the limit.
+- **Windows waits under load** (t-13262, t-15337). Why the terminal echo exceeded 2 s and four fork launches exceeded 10 s is unknown.
 
 - **`a_short_notice_left_in_the_box_gets_its_enter_once_it_is_seen_whole` in `mesh_notice.rs`** waited 30 s for two tries that leave
   the notice, once, while a second build ran beside it (blackview, 2026-12-24). Not reproduced: 8 runs alone, and six copies on two CPUs
