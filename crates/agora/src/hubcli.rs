@@ -1540,27 +1540,21 @@ pub fn password(say: &Say, o: &Opts, op: &str) -> ExitCode {
 }
 
 /// The store half of `agora password set|clear`: the password becomes `hashed` (or none), every session ends and every passkey added
-/// from another machine without the password goes (ADR-0067), in one transaction or not at all (#1029), then it goes in the audit
-/// trail. A failure says so and exits 1 with everything as it was.
+/// from another machine without the password goes (ADR-0067), in one transaction or not at all (#1029), together with its row in the
+/// activity log (t-13611: a password is set also without one, with a warning, and never removed without one). A failure says so and exits 1 with everything as it was.
 fn commit_password(say: &Say, store: &SqliteStore, hashed: Option<&str>) -> ExitCode {
+    let now = server::now_ms();
+    let unsaved = || warn_audit_missing(say);
     let result = match hashed {
-        Some(hashed) => agora_hub::password::set_and_sign_out_all(store, hashed)
-            .map(|revoked| Some((revoked, "password_set", key!("cli-password-set")))),
-        None => agora_hub::password::clear_and_sign_out_all(store).map(|revoked| {
-            revoked.map(|revoked| (revoked, "password_clear", key!("cli-password-cleared")))
-        }),
+        Some(hashed) => {
+            agora_hub::password::set_and_sign_out_all(store, hashed, now, Some(&unsaved))
+                .map(|revoked| Some((revoked, key!("cli-password-set"))))
+        }
+        None => agora_hub::password::clear_and_sign_out_all(store, now, Some(&unsaved))
+            .map(|revoked| revoked.map(|revoked| (revoked, key!("cli-password-cleared")))),
     };
     match result {
-        Ok(Some((revoked, action, message))) => {
-            // As the window's change: the audit row follows the change it records.
-            agora_hub::audit::Audit::new(store).record_owner_action(
-                server::now_ms(),
-                action,
-                "cli",
-                "ok",
-                false,
-                Some(&|| warn_audit_missing(say)),
-            );
+        Ok(Some((revoked, message))) => {
             say.out(message, &[("count", (revoked as i64).into())]);
             ExitCode::SUCCESS
         }

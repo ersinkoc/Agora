@@ -26,7 +26,7 @@ pub const MAX_BYTES: usize = 1024;
 
 const SALT_LEN: usize = 16;
 const HASH_LEN: usize = 32;
-const SETTING: &str = "screen_password";
+pub(crate) const SETTING: &str = "screen_password";
 const SCHEME: &str = "pbkdf2-sha256";
 
 static ALGORITHM: ring::pbkdf2::Algorithm = ring::pbkdf2::PBKDF2_HMAC_SHA256;
@@ -289,15 +289,49 @@ pub(crate) fn commit_change_if(
 }
 
 /// `agora password set` (#1029): stores the already derived `hashed`, ends every session and drops every unvouched passkey in one
-/// write transaction, or changes nothing. Returns how many sessions ended.
-pub fn set_and_sign_out_all(store: &SqliteStore, hashed: &str) -> Result<usize, PasswordError> {
-    commit(store, None, Some(hashed), None).map(|revoked| revoked.unwrap_or(0))
+/// write transaction, or changes nothing. Returns how many sessions ended. Its row in the activity log is in the same transaction; a
+/// password is set also without one, which `notice` says (t-13611, [`crate::audit::Audit::owner_change`]).
+pub fn set_and_sign_out_all(
+    store: &SqliteStore,
+    hashed: &str,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<usize, PasswordError> {
+    as_owner(store, Some(hashed), now_ms, notice).map(|revoked| revoked.unwrap_or(0))
 }
 
 /// `agora password clear` (#1029): removes the password, ends every session and drops every unvouched passkey in one write
-/// transaction, or changes nothing. `None` when no password was set: then nothing changes either.
-pub fn clear_and_sign_out_all(store: &SqliteStore) -> Result<Option<usize>, PasswordError> {
-    commit(store, None, None, None)
+/// transaction, or changes nothing. `None` when no password was set: then nothing changes either. The password is
+/// what a sign-in from another machine must give, so it is removed only together with its row in the activity log (t-13611).
+pub fn clear_and_sign_out_all(
+    store: &SqliteStore,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<Option<usize>, PasswordError> {
+    as_owner(store, None, now_ms, notice)
+}
+
+/// The change of the owner at the hub's own command line, with its row.
+fn as_owner(
+    store: &SqliteStore,
+    hashed: Option<&str>,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<Option<usize>, PasswordError> {
+    let action = if hashed.is_some() {
+        "password_set"
+    } else {
+        "password_clear"
+    };
+    crate::audit::Audit::new(store).owner_change(now_ms, action, notice, |tx| {
+        let revoked = commit_in(tx, None, hashed, None)?;
+        let row = revoked.map(|_| crate::audit::Changed {
+            target: "cli".into(),
+            outcome: "ok",
+            takes_away: hashed.is_some(),
+        });
+        Ok::<_, PasswordError>((revoked, row))
+    })
 }
 
 /// The password becomes `hashed` (or none), the sessions end (all, or all but `keep_session`) and the unvouched passkeys go, in one
@@ -310,6 +344,20 @@ fn commit(
 ) -> Result<Option<usize>, PasswordError> {
     let mut conn = store.lock()?;
     let tx = crate::store::write_tx(&mut conn)?;
+    let revoked = commit_in(&tx, expected, hashed, keep_session)?;
+    if revoked.is_some() {
+        tx.commit()?;
+    }
+    Ok(revoked)
+}
+
+/// [`commit`] inside a write transaction of the caller's; `None`: nothing was changed.
+fn commit_in(
+    tx: &rusqlite::Transaction<'_>,
+    expected: Option<Option<&str>>,
+    hashed: Option<&str>,
+    keep_session: Option<&[u8]>,
+) -> Result<Option<usize>, PasswordError> {
     if let Some(expected) = expected {
         let current: Option<Vec<u8>> = tx
             .query_row(
@@ -340,9 +388,8 @@ fn commit(
         Some(keep) => tx.execute("DELETE FROM sessions WHERE token_hash != ?1", params![keep])?,
         None => tx.execute("DELETE FROM sessions", [])?,
     };
-    crate::signin::drop_ended_pairs(&tx)?;
-    drop_unvouched_in(&tx)?;
-    tx.commit()?;
+    crate::signin::drop_ended_pairs(tx)?;
+    drop_unvouched_in(tx)?;
     Ok(Some(revoked))
 }
 
@@ -1328,7 +1375,7 @@ mod tests {
     fn set_and_sign_out_all_ends_every_session_and_drops_unvouched_passkeys() {
         let store = seeded();
         let hashed = hash_with("new screen password", 1_000).unwrap();
-        assert_eq!(set_and_sign_out_all(&store, &hashed), Ok(2));
+        assert_eq!(set_and_sign_out_all(&store, &hashed, 1, None), Ok(2));
         assert!(ScreenPassword::new(&store).verify("new screen password"));
         assert_eq!(counts(&store), (0, vec!["pk-v".to_string()]));
     }
@@ -1340,7 +1387,7 @@ mod tests {
         fail_the_vouched_write(&store);
         let hashed = hash_with("new screen password", 1_000).unwrap();
         assert!(matches!(
-            set_and_sign_out_all(&store, &hashed),
+            set_and_sign_out_all(&store, &hashed, 1, None),
             Err(PasswordError::Store(_))
         ));
         let screen = ScreenPassword::new(&store);
@@ -1357,7 +1404,7 @@ mod tests {
     #[test]
     fn clear_and_sign_out_all_ends_every_session_and_does_nothing_without_a_password() {
         let store = seeded();
-        assert_eq!(clear_and_sign_out_all(&store), Ok(Some(2)));
+        assert_eq!(clear_and_sign_out_all(&store, 1, None), Ok(Some(2)));
         assert!(!ScreenPassword::new(&store).is_set());
         assert_eq!(counts(&store), (0, vec!["pk-v".to_string()]));
         store
@@ -1368,7 +1415,7 @@ mod tests {
                  INSERT INTO passkeys (id, public_key, sign_count, created_ms) VALUES ('pk-u', x'02', 0, 1);",
             )
             .unwrap();
-        assert_eq!(clear_and_sign_out_all(&store), Ok(None));
+        assert_eq!(clear_and_sign_out_all(&store, 1, None), Ok(None));
         assert_eq!(
             counts(&store),
             (1, vec!["pk-u".to_string(), "pk-v".to_string()])
@@ -1381,7 +1428,7 @@ mod tests {
         let store = seeded();
         fail_the_vouched_write(&store);
         assert!(matches!(
-            clear_and_sign_out_all(&store),
+            clear_and_sign_out_all(&store, 1, None),
             Err(PasswordError::Store(_))
         ));
         assert!(ScreenPassword::new(&store).verify("old screen password"));

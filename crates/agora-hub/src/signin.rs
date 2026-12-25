@@ -1355,10 +1355,10 @@ mod tests {
                 assert_eq!(si(s).revoke_all().unwrap(), 2);
             }),
             ("password set", 0, |s, _, _| {
-                crate::password::set_and_sign_out_all(s, "x").unwrap();
+                crate::password::set_and_sign_out_all(s, "x", 1, None).unwrap();
             }),
             ("password changed", 1, |s, _, keep| {
-                crate::password::set_and_sign_out_all(s, "x").unwrap();
+                crate::password::set_and_sign_out_all(s, "x", 1, None).unwrap();
                 put(s, keep);
                 put(s, "other");
                 crate::password::commit_change_if(s, Some("x"), "y", &token_hash(keep)).unwrap();

@@ -53,7 +53,8 @@ passkey is not held by it either. Every attempt, right or wrong, is in the Activ
 ## How it is kept
 
 The hub stores a salted PBKDF2-HMAC-SHA256 hash (600 000 rounds, a random salt per password), never the password; it is never
-logged or sent back. Forgot it? Run `agora password clear` or `agora password set` on the hub's machine.
+logged or sent back. Forgot it? Run `agora password clear` or `agora password set` on the hub's machine. Removing it needs its entry in the
+activity log: when that cannot be written, `clear` fails and the password stays; `set` works then too, with a warning.
 
 ## Reaching the hub from outside
 

@@ -449,17 +449,33 @@ pub fn set_fleet_switch_with_notice(
     now_ms: u64,
     notice: Option<&dyn Fn()>,
 ) -> Result<(), StoreError> {
-    use crate::store::EventStore;
-    store.set_setting(FLEET_SETTING, if on { FLEET_ON } else { b"off" })?;
-    crate::audit::Audit::new(store).record_owner_action(
-        now_ms,
-        if on { "fleet_on" } else { "fleet_off" },
-        "cli",
-        "ok",
-        true,
-        notice,
-    );
-    Ok(())
+    let action = if on { "fleet_on" } else { "fleet_off" };
+    set_switch(store, FLEET_SETTING, on, action, now_ms, notice)
+}
+
+/// Turns one of the owner's switches on or off with its row in one transaction: on only with its row, off also without it (t-13611).
+fn set_switch(
+    store: &SqliteStore,
+    setting: &str,
+    on: bool,
+    action: &str,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<(), StoreError> {
+    crate::audit::Audit::new(store).owner_change(now_ms, action, notice, |tx| {
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![setting, if on { FLEET_ON } else { b"off" }],
+        )
+        .map_err(db)?;
+        let row = Changed {
+            target: "cli".into(),
+            outcome: "ok",
+            takes_away: !on,
+        };
+        Ok(((), Some(row)))
+    })
 }
 
 fn setting_allowed_in_team_mode(store: &SqliteStore, setting: &str) -> bool {
@@ -519,21 +535,12 @@ pub fn set_remote_helpers_switch_with_notice(
     now_ms: u64,
     notice: Option<&dyn Fn()>,
 ) -> Result<(), StoreError> {
-    use crate::store::EventStore;
-    store.set_setting(REMOTE_HELPERS_SETTING, if on { FLEET_ON } else { b"off" })?;
-    crate::audit::Audit::new(store).record_owner_action(
-        now_ms,
-        if on {
-            "remote_helpers_on"
-        } else {
-            "remote_helpers_off"
-        },
-        "cli",
-        "ok",
-        true,
-        notice,
-    );
-    Ok(())
+    let action = if on {
+        "remote_helpers_on"
+    } else {
+        "remote_helpers_off"
+    };
+    set_switch(store, REMOTE_HELPERS_SETTING, on, action, now_ms, notice)
 }
 
 /// ADR-0119: whether this hub carries helper starts between machines: in solo mode, or when the owner turned
@@ -663,6 +670,68 @@ mod tests {
         assert!(users.remove(&eda).unwrap());
         assert_eq!(rows().len(), 6);
         assert_eq!(said.get(), 4);
+        assert!(crate::audit_chain::verify(&store.lock().unwrap()).is_ok());
+    }
+
+    /// t-13611: the owner's switches are turned on, and the screen password removed, only together with the row; turned off and set also
+    /// without one, which is said. With rows to be had, each change has exactly one.
+    #[test]
+    fn the_owners_switches_and_password_follow_their_rows() {
+        use crate::password::{clear_and_sign_out_all, set_and_sign_out_all};
+        let store = SqliteStore::open_in_memory().unwrap();
+        let said = std::cell::Cell::new(0);
+        let say = || said.set(said.get() + 1);
+        let notice: Option<&dyn Fn()> = Some(&say);
+        let is_set = || {
+            use crate::store::EventStore;
+            store.setting(crate::password::SETTING).unwrap()
+        };
+        let sql = |text: &str| store.lock().unwrap().execute_batch(text).unwrap();
+        sql("CREATE TRIGGER no_rows BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no rows'); END;");
+
+        assert!(set_fleet_switch_with_notice(&store, true, 1, notice).is_err());
+        assert!(!fleet_switch(&store).unwrap());
+        assert!(set_remote_helpers_switch_with_notice(&store, true, 1, notice).is_err());
+        assert!(!remote_helpers_switch(&store).unwrap());
+        assert_eq!(said.get(), 0);
+        assert_eq!(set_and_sign_out_all(&store, "one", 1, notice), Ok(0));
+        assert_eq!(said.get(), 1);
+        assert!(clear_and_sign_out_all(&store, 1, notice).is_err());
+        assert_eq!(said.get(), 1);
+        assert_eq!(is_set().as_deref(), Some(b"one".as_slice()));
+
+        sql("DROP TRIGGER no_rows;");
+        set_fleet_switch_with_notice(&store, true, 2, notice).unwrap();
+        set_remote_helpers_switch_with_notice(&store, true, 3, notice).unwrap();
+        sql("CREATE TRIGGER no_rows BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no rows'); END;");
+        set_fleet_switch_with_notice(&store, false, 4, notice).unwrap();
+        set_remote_helpers_switch_with_notice(&store, false, 4, notice).unwrap();
+        assert!(!fleet_switch(&store).unwrap() && !remote_helpers_switch(&store).unwrap());
+        assert_eq!(said.get(), 3);
+
+        sql("DROP TRIGGER no_rows;");
+        assert_eq!(set_and_sign_out_all(&store, "two", 5, notice), Ok(0));
+        assert_eq!(clear_and_sign_out_all(&store, 6, notice), Ok(Some(0)));
+        assert_eq!(clear_and_sign_out_all(&store, 7, notice), Ok(None));
+        assert_eq!(is_set(), None);
+        set_fleet_switch_with_notice(&store, false, 8, notice).unwrap();
+        assert_eq!(said.get(), 3);
+        let mut rows = crate::audit::Audit::new(&store).list(0, None, 100).unwrap();
+        rows.sort_by_key(|r| r.at_ms);
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| (r.at_ms, r.action.as_str(), r.outcome.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (2, "fleet_on", "ok"),
+                (3, "remote_helpers_on", "ok"),
+                (5, "password_set", "ok"),
+                (6, "password_clear", "ok"),
+                (8, "fleet_off", "ok"),
+            ]
+        );
         assert!(crate::audit_chain::verify(&store.lock().unwrap()).is_ok());
     }
 
