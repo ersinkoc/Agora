@@ -1736,7 +1736,7 @@ pub(super) fn look_for_notices(
     let mut facts = mesh.unread_of(&ids);
     // t-6321: the covered runs whose direct items can't wake them because no leader is known here, as (count, newest).
     let mut wake_rules = std::collections::BTreeMap::new();
-    let mut continued_leader = vec![false; running.len()];
+    let mut leader_known = vec![false; running.len()];
     let mut direct_before_filter = vec![None; running.len()];
     let mut no_leader: Vec<Option<(usize, u64)>> = vec![None; running.len()];
     // Amendment A, `leader`: a run the machine's line covers (and the owner did not enroll) is woken only for its project's leader's
@@ -1761,14 +1761,17 @@ pub(super) fn look_for_notices(
                         || mesh.unread_wake_broadcasts(&running[i].id),
                         |l| mesh.unread_from_leader(&running[i].id, l),
                     );
-                    if leader.is_none() && u.direct > direct {
+                    if leader.is_none()
+                        && u.direct > direct
+                        && !mesh.leader_just_asked(&running[i].id)
+                    {
                         no_leader[i] = Some((u.direct - direct, u.direct_newest));
                     }
                     u.direct = direct;
                     u.direct_newest = newest;
                     u.direct_oldest_at_ms = oldest;
                 }
-                continued_leader[i] = running[i].picked && leader.is_some();
+                leader_known[i] = leader.is_some();
                 wake_rules.insert(
                     running[i].id.clone(),
                     agora_mesh::broker::WakeRule {
@@ -1787,13 +1790,13 @@ pub(super) fn look_for_notices(
         .zip(
             no_leader
                 .into_iter()
-                .zip(continued_leader)
+                .zip(leader_known)
                 .zip(direct_before_filter),
         )
         .map(
             |(
                 ((v, (route, entered, input_at)), (waiting, unread)),
-                ((no_leader, continued_leader), direct_before_filter),
+                ((no_leader, leader_known), direct_before_filter),
             )| {
                 crate::mesh_notice::Seen {
                     id: v.id.clone(),
@@ -1811,7 +1814,7 @@ pub(super) fn look_for_notices(
                     helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
                     turned: entered,
                     // Only this branch filtered direct mail to the bound leader above.
-                    continued_leader,
+                    leader_known,
                     direct_before_filter,
                     enrolled: notices.standby_enrolled(&v.id, v.run_id),
                     machine: covered.contains(&v.id),

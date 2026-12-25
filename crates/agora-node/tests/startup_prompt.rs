@@ -70,6 +70,9 @@ impl Env {
             "late-bare",
             "after-first",
             "busy",
+            "slow",
+            "slower",
+            "flush",
             "box",
             "box-bare",
             "box-one",
@@ -365,6 +368,92 @@ fn a_prompt_arrives_whole_after_its_first_character() {
             .stop(&AgentId::new(&id))
             .unwrap();
     }
+}
+
+/// t-15390: a new agent shows its empty box while it still loads and reads nothing for some seconds. Its first message is waited for, not
+/// given up after a second with one letter left in the box: it arrives whole, with one Enter.
+#[test]
+fn a_first_message_waits_for_a_program_that_still_loads() {
+    let env = Env::new("slow");
+    for mode in ["slow", "busy"] {
+        let id = env.launch(mode);
+        env.wait_screen(&id, "the empty box", ready_box);
+        let text = format!("write the {mode} tests");
+        assert_eq!(env.prompt(&id, &text), Ok(()), "{:?}", env.screen(&id));
+        let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+        assert!(s.contains(&format!("SUBMITTED: {text}")), "{s:?}");
+        std::thread::sleep(Duration::from_millis(500));
+        let took: Vec<String> = env.keys(mode);
+        assert_eq!(
+            took.last().map(String::as_str),
+            Some("box typed "),
+            "one Enter, nothing after it: {took:?}"
+        );
+    }
+}
+
+/// t-15390: it loads for longer than one try waits: the answer is `not_ready`, which the window and `agora agent start --prompt` send
+/// again, and the next try takes the first letter back, so the message arrives whole and once.
+#[test]
+fn a_first_message_that_ran_out_of_time_may_be_sent_again() {
+    let env = Env::new("slower");
+    let id = env.launch("slower");
+    env.wait_screen(&id, "the empty box", ready_box);
+    let first = env.prompt(&id, "tell me more");
+    assert!(not_ready(&first), "{first:?}");
+    let end = Instant::now() + Duration::from_secs(30);
+    while env.prompt(&id, "tell me more") != Ok(()) {
+        assert!(Instant::now() < end, "never taken: {:?}", env.screen(&id));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+    assert!(s.contains("SUBMITTED: tell me more"), "{s:?}");
+}
+
+/// t-15390: a program that throws away what it is sent while it starts: the box stays empty, so the letter is taken for lost after two
+/// tries and the message is typed anew, whole and once.
+#[test]
+fn a_first_letter_the_program_threw_away_is_typed_again() {
+    let env = Env::new("flush");
+    let id = env.launch("flush");
+    env.wait_screen(&id, "the empty box", ready_box);
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        match env.prompt(&id, "tell me more") {
+            Ok(()) => break,
+            refused => assert!(not_ready(&refused), "{refused:?}"),
+        }
+        assert!(Instant::now() < end, "never taken: {:?}", env.screen(&id));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+    assert!(s.contains("SUBMITTED: tell me more"), "{s:?}");
+}
+
+/// t-15390: a person types while the first message is still waited for: no further key of ours, no Enter, and nothing of theirs deleted.
+#[test]
+fn a_person_who_types_while_the_first_message_waits_keeps_their_text() {
+    let env = Env::new("person");
+    let id = env.launch("slow");
+    env.wait_screen(&id, "the empty box", ready_box);
+    let refused = std::thread::scope(|s| {
+        let sent = s.spawn(|| env.prompt(&id, "write the tests"));
+        std::thread::sleep(Duration::from_millis(1500));
+        env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(&id))
+            .unwrap()
+            .send_input(b"xyz".to_vec())
+            .unwrap();
+        sent.join().unwrap()
+    });
+    assert!(typed_only(&refused), "{refused:?}");
+    let again = env.prompt(&id, "write the tests");
+    assert!(again.is_err(), "{again:?}");
+    let s = env.screen(&id);
+    assert!(s.contains("> wxyz") && !s.contains("SUBMITTED:"), "{s:?}");
 }
 
 /// The agent works for longer than the rule waits, right after a text's first character: the rest is given up and the character stays in

@@ -936,6 +936,11 @@ impl InputHandle {
         *self.line.piece() = Some((generation, piece));
     }
 
+    /// The piece is taken for lost: the program did not show it for as long as it was waited for.
+    pub(crate) fn forget_piece(&self) {
+        *self.line.piece() = None;
+    }
+
     /// The piece of a text the node typed on its own, if nothing was written to the terminal since.
     pub(crate) fn own_piece(&self) -> Option<String> {
         let generation = self.try_write_generation()?;

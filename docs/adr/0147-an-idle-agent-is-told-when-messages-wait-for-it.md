@@ -289,7 +289,8 @@ prompt. The guarded Enter (point 3) protects against typing over the person's te
 2. With `mesh.tell_idle = true` (or a list of kinds), the node still never types into an agent **a person started** (a window's
    AgentStart, the terminal client, `agora agent start`): only into agents another agent started (`agent_start` helpers, whose parent
    is an agent) and agents running a dispatched task, where no person sits at the prompt.
-3. Never before an agent's first finished turn, whoever started it.
+3. Never before an agent's first finished turn, whoever started it. (ADR-0180 and its Amendment A: a direct message from the project's
+   bound leader may begin that first turn.)
 4. Agents that must stay reachable keep looping on `inbox_wait`, which a person's prompt ends (unchanged).
 No schema change: the node already knows each agent's parent and dispatched task.
 

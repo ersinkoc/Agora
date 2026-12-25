@@ -2325,16 +2325,28 @@ impl MeshServer {
     /// t-6321: `project`'s bound leader as the hub's board last said it (`team_status`, asked as `asker`, one of its agents), for a
     /// node that keeps no statement of that team (one without a board of its own never gets one). The ask is never waited for: the
     /// look that finds the kept answer older than [`HUB_LEADER_FOR`] (or none) sends it and goes on with what was known, and the
-    /// answer, a "none" too (a project not shared, a refusal, no answer), is kept for the next look.
+    /// answer, a "none" too (a project not shared, a refusal), is kept for the next look. t-15390: no answer (the link was away) is not
+    /// a "none": what was known stays, and the hub is asked again after [`HUB_LEADER_AGAIN`].
     fn hub_leader_of(&self, asker: &AgentId, project: &str) -> Option<(String, String)> {
         let kept = {
             let mut leaders = self.hub_leaders.lock().unwrap_or_else(|e| e.into_inner());
             match leaders.get(project) {
-                Some((at, leader)) if at.elapsed() < HUB_LEADER_FOR => return leader.clone(),
+                Some(known) if known.fresh() => return known.leader.clone(),
                 found => {
                     // Asked again now; what was known stays the answer until the hub's comes (and for as long if none comes).
-                    let kept = found.and_then(|(_, l)| l.clone());
-                    leaders.insert(project.to_string(), (Instant::now(), kept.clone()));
+                    let ask = match found {
+                        None => HubAsk::First,
+                        Some(_) => HubAsk::Unanswered,
+                    };
+                    let kept = found.and_then(|k| k.leader.clone());
+                    leaders.insert(
+                        project.to_string(),
+                        HubLeader {
+                            asked: Instant::now(),
+                            leader: kept.clone(),
+                            ask,
+                        },
+                    );
                     kept
                 }
             }
@@ -2360,6 +2372,13 @@ impl MeshServer {
                 agora_mesh::mcp::TEAM_STATUS_TOOL,
                 "{}",
                 Box::new(move |answer| {
+                    if matches!(answer, Err(BoardError::Link(_))) {
+                        let mut leaders = leaders.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(k) = leaders.get_mut(&key).filter(|k| k.ask == HubAsk::First) {
+                            k.ask = HubAsk::Unanswered;
+                        }
+                        return;
+                    }
                     let leader = answer
                         .ok()
                         .filter(|r| r.shared)
@@ -2367,15 +2386,34 @@ impl MeshServer {
                         .filter(|v| v.get("isError").and_then(Value::as_bool) != Some(true))
                         .and_then(|v| agora_mesh::mcp::tool_result_value(&v))
                         .and_then(|status| bound_leader(&status));
-                    // A refusal, a project not shared or no answer: none, kept as long, so a look never asks at every tick.
-                    leaders
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(key, (Instant::now(), leader));
+                    // A refusal or a project not shared: none, kept as long, so a look never asks at every tick.
+                    leaders.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                        key,
+                        HubLeader {
+                            asked: Instant::now(),
+                            leader,
+                            ask: HubAsk::Answered,
+                        },
+                    );
                 }),
             );
         }
         kept
+    }
+
+    /// t-15390: whether the hub was only just asked for the first time who leads `agent`'s project, so "no leader" cannot be said yet.
+    pub fn leader_just_asked(&self, agent: &AgentId) -> bool {
+        let project = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            m.agent_info(agent).map(|i| i.project.clone())
+        };
+        project.is_some_and(|p| {
+            self.hub_leaders
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&p)
+                .is_some_and(|k| k.ask == HubAsk::First && k.fresh())
+        })
     }
 
     /// t-6321 (ADR-0175 decision 6): marks the running agents no mail can reach: a kind given no mesh tools (`[mcp]`) and nothing that

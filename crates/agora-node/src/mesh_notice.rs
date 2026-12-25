@@ -388,8 +388,8 @@ pub struct Seen {
     /// Amendment C point 3: a first prompt was entered into its current process (ADR-0145's startup rule). With a Working state seen
     /// in the run, this marks a first turn begun; no notice comes before it is over.
     pub turned: bool,
-    /// ADR-0180: a continued conversation with direct mail filtered to its bound leader.
-    pub continued_leader: bool,
+    /// ADR-0180: the project's bound leader is known, and the direct mail is filtered to it. Amendment A: a fresh start counts too.
+    pub leader_known: bool,
     /// Direct count and newest number before filtering to the leader.
     pub direct_before_filter: Option<(usize, u64)>,
     /// ADR-0167: the owner enrolled this run in standby (`crate::mesh_standby`). A structured agent so enrolled is woken for messages
@@ -1142,10 +1142,10 @@ impl Notices {
             let Some(route) = v.route else {
                 continue;
             };
-            // ADR-0180 lets a bound leader reach a continued conversation. All other gates still apply.
+            // ADR-0180 and its Amendment A: the bound leader may begin a run's first turn. All other gates still apply.
             let early = !r.worked
                 && standby
-                && v.continued_leader
+                && v.leader_known
                 && v.machine
                 && !v.enrolled
                 && route.is_terminal()
@@ -1271,7 +1271,7 @@ impl Notices {
             }
             rule.first_turn = !(run.worked
                 || (rule.leader_only
-                    && v.continued_leader
+                    && v.leader_known
                     && v.run.is_some()
                     && v.state == AgentState::Idle));
             rule.busy = v.starting
@@ -2253,7 +2253,7 @@ mod tests {
             unread,
             helper: true,
             turned: true,
-            continued_leader: false,
+            leader_known: false,
             direct_before_filter: None,
             enrolled: false,
             machine: false,
@@ -3413,15 +3413,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_continued_leader_message_may_wake_before_the_first_turn_after_quiet() {
+    fn only_the_leaders_message_may_wake_before_the_first_turn_after_quiet() {
         let n = Notices::default();
         let start = Instant::now();
-        let view = |continued_leader, state, input_at| Seen {
+        let view = |leader_known, state, input_at| Seen {
             route: Some(Route::Terminal),
             helper: false,
             machine: true,
             turned: false,
-            continued_leader,
+            leader_known,
             input_at,
             ..seen(state, mixed(1, 8, 1, 8))
         };
@@ -3461,7 +3461,7 @@ mod tests {
             helper: false,
             machine: true,
             turned,
-            continued_leader: !turned,
+            leader_known: !turned,
             ..seen(AgentState::Idle, mixed(1, 8, 1, 8))
         };
         let hook = crate::hook_mail::Seen {

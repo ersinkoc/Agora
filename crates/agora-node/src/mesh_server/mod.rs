@@ -66,9 +66,40 @@ const NO_ROUTE_AFTER: Duration = Duration::from_secs(120);
 /// A machine and an agent on it, as a team names its leader (`(node, agent)`).
 type NodeAgent = (String, String);
 /// t-6321: each shared project's leader as the hub's board last said it (`None`: none), and when it was asked.
-type HubLeaders = HashMap<String, (Instant, Option<NodeAgent>)>;
+type HubLeaders = HashMap<String, HubLeader>;
+
+/// One project's entry in [`HubLeaders`].
+struct HubLeader {
+    asked: Instant,
+    leader: Option<NodeAgent>,
+    ask: HubAsk,
+}
+
+/// t-15390: where the ask for a project's leader stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HubAsk {
+    /// The first one is on its way: nothing is known yet, which is not the same as "no leader".
+    First,
+    /// No answer to the newest one (yet): what was known before stays, and it is asked again after [`HUB_LEADER_AGAIN`].
+    Unanswered,
+    Answered,
+}
+
+impl HubLeader {
+    fn fresh(&self) -> bool {
+        let keep = if self.ask == HubAsk::Answered {
+            HUB_LEADER_FOR
+        } else {
+            HUB_LEADER_AGAIN
+        };
+        self.asked.elapsed() < keep
+    }
+}
+
 /// t-6321: how long a shared project's leader as the hub's board said it is kept ([`MeshServer::hub_leader_of`]).
 const HUB_LEADER_FOR: Duration = Duration::from_secs(60);
+/// t-15390: how soon it is asked again when no answer came (the link was away, or the answer is late).
+const HUB_LEADER_AGAIN: Duration = Duration::from_secs(10);
 
 /// ADR-0155 (t-3069): what the node knows of its hub's board and a shared project's team tools. No hub, or one that did not agree
 /// `team.v1`: none. A hub that agreed it may be older than its team tools (a release with `team.v1` answers them `invalid_message`), so

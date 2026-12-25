@@ -114,3 +114,12 @@ own until anything else is written to the terminal, and the next text deletes it
 ask for one write (`one_write`). Claude Code and Antigravity do: how their boxes take a pasted character is not known, so they keep
 today's way plus the fresh look, and get the two pieces once a person has seen one message arrive. The refusals and their reasons are
 unchanged.
+
+## Note (t-15390, 2026-12-25): a program that still loads
+
+A new agent often draws its empty box while it still loads its tools, and reads nothing for some seconds. The rule gave the typed text
+one second to show, so the first message was given up with one letter in the box, and `typed` told the window and
+`agora agent start --prompt` never to send it again. Now a prompt in the startup window waits up to 10 s for each part to show, and a
+helper's first prompt up to 60 s. Waiting sends no key, and Enter still needs two looks at exactly the text. When only the text's first
+characters went out, no dialog came up and nobody else wrote, the answer is `not_ready`: the client sends it again, and the node goes on
+from those characters instead of typing them twice.

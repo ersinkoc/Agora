@@ -127,9 +127,31 @@ struct Prompt {
     agreed: Agreed,
     /// t-6193: when the last Enter was sent, and how many were sent again ([`after_enter`]).
     entered: Option<(Instant, u8)>,
+    /// How many times the first characters were taken for lost and typed again ([`LOST_AFTER`]).
+    retyped: u8,
 }
 
 impl Prompt {
+    /// Says in the node's log why it is given up ([`unsent_line`]), then what [`Self::gave_up`] gives.
+    fn unsent(&self, seen: Seen) -> (AgentId, String, AgentId, &'static str) {
+        let last = match seen {
+            Seen::Screen(c) => Some(c),
+            Seen::Gone | Seen::Reported(_) => None,
+        };
+        let step = match (self.first, self.typed) {
+            _ if last.is_some_and(|c| c.state == Some(AgentState::Blocked)) => "dialog",
+            (_, Some(_)) => "whole_text",
+            (Some(_), None) => "first_characters",
+            (None, None) => "never_ready",
+        };
+        let after = self
+            .typed
+            .or(self.first.map(|(at, _)| at))
+            .unwrap_or(self.since);
+        unsent_line(&self.agent, step, after.elapsed(), last, &self.text);
+        self.gave_up()
+    }
+
     /// The text as it is typed: in a terminal a line break would be Enter mid-prompt, so it is a space and the prompt goes as one request.
     fn line(&self) -> String {
         self.text.replace(['\n', '\t'], " ")
@@ -170,13 +192,33 @@ enum Seen {
 }
 
 /// Consecutive fresh looks that agreed, for [`prompt_step`]; and (t-6193) the last screen seen that waits for the person.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Agreed {
     ready: u8,
     typed: u8,
     waits: Option<WaitScreen>,
     /// t-6193: after an Enter, when (since it) the first look saw the box still holding the text ([`after_enter`]).
     held: Option<Duration>,
+    /// How long typed text may take to show in the box.
+    settle: Duration,
+}
+
+impl Default for Agreed {
+    fn default() -> Self {
+        Self::within(TYPE_SETTLE)
+    }
+}
+
+impl Agreed {
+    fn within(settle: Duration) -> Self {
+        Self {
+            ready: 0,
+            typed: 0,
+            waits: None,
+            held: None,
+            settle,
+        }
+    }
 }
 
 /// t-6193: the fresh looks in a row that must show the empty box before the node types into it: [`LOOKS`], or as many as cover the
@@ -192,11 +234,20 @@ fn ready_looks(after: Duration) -> u8 {
 const LOOKS: u8 = 2;
 /// How long typed text may take to show in the box before the node gives up on sending it.
 const TYPE_SETTLE: Duration = Duration::from_secs(1);
+/// t-15390: the same for a prompt in an agent's startup window ([`deliver_at_startup`]) and for a helper's first one: a program that has
+/// just drawn its box may still load its tools for many seconds and read nothing meanwhile. Waiting sends no key, and Enter still needs
+/// [`LOOKS`] looks at exactly the text. A prompt's caller waits for the answer (the hub for 30 s), a helper's asker does not.
+const START_SETTLE: Duration = Duration::from_secs(10);
+const HELPER_SETTLE: Duration = Duration::from_secs(60);
+/// t-15390: a helper's box that is still empty this long after the first characters went out: the program threw them away. They are typed
+/// again, at most [`MAX_RETYPES`] times, and only when nothing else was written to the terminal since.
+const LOST_AFTER: Duration = Duration::from_secs(15);
+const MAX_RETYPES: u8 = 2;
 
 /// The first prompt is typed only when [`LOOKS`] fresh looks in a row at the screen show the kind's empty input box (`[[ready]]`) and
 /// an idle state. Enter follows only when [`LOOKS`] later fresh looks in a row show the box holding exactly the typed text with no
 /// dialog or menu on screen (`[[typed]]`, `input_box`); a blocked screen, keys someone else typed, or text that did not arrive within
-/// [`TYPE_SETTLE`] leave it for the user. A chat agent gets it when it reports idle. Pure, so the rule is tested without a terminal.
+/// `agreed.settle` leave it for the user. A chat agent gets it when it reports idle. Pure, so the rule is tested without a terminal.
 ///
 /// t-6193: a kind whose `[waits] ready_after_ms` is set needs the empty box for that long ([`ready_looks`]). Once a screen that waits for
 /// the person was seen ([`ScreenCheck::waits`]), the prompt waits up to [`WAITS_WAIT`] instead of [`PROMPT_WAIT`], and a give-up says
@@ -223,7 +274,7 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
                 };
             }
             agreed.typed = 0;
-            if after < TYPE_SETTLE {
+            if after < agreed.settle {
                 Step::Wait
             } else {
                 Step::GiveUp
@@ -349,15 +400,15 @@ fn first_look(sup: &Supervisor, agent: &AgentId, head: &str) -> Seen {
 }
 
 /// The rest of a text goes out only when a fresh look for the first characters ([`first_look`]) shows an idle screen whose box holds
-/// exactly them, within [`TYPE_SETTLE`]. Pure, as [`prompt_step`].
-fn first_step(seen: Seen, after: Duration) -> First {
+/// exactly them, within `settle`. Pure, as [`prompt_step`].
+fn first_step(seen: Seen, after: Duration, settle: Duration) -> First {
     let Seen::Screen(c) = seen else {
         return First::Drop;
     };
     match c.state {
         Some(AgentState::Blocked) => First::GiveUp,
         Some(AgentState::Idle) if c.shows => First::Rest,
-        _ if after < TYPE_SETTLE => First::Wait,
+        _ if after < settle => First::Wait,
         _ => First::GiveUp,
     }
 }
@@ -408,35 +459,43 @@ fn send_text(
 /// them first, one backspace for each: only while nothing else was written to the terminal since ([`InputHandle::own_piece`]) and
 /// [`LOOKS`] looks and a last one show an idle screen whose box holds exactly them.
 ///
+/// t-15390: a program that still loads may not have read them yet, and shows its empty box. They are then given back, not typed again:
+/// both would arrive.
+///
 /// [`InputHandle::own_piece`]: crate::terminal::InputHandle::own_piece
 fn take_back<'a>(
     sup: impl Fn() -> MutexGuard<'a, Supervisor>,
     agent: &AgentId,
     control: &crate::terminal::InputHandle,
     empty: impl Fn() -> bool,
-) {
-    let Some(piece) = control.own_piece() else {
-        return;
+) -> Option<String> {
+    let piece = control.own_piece()?;
+    let holds = || {
+        first_step(
+            first_look(&sup(), agent, &piece),
+            Duration::ZERO,
+            TYPE_SETTLE,
+        ) == First::Rest
     };
-    let holds = || first_step(first_look(&sup(), agent, &piece), Duration::ZERO) == First::Rest;
     for look in 0..LOOKS {
         if look > 0 {
             std::thread::sleep(LOOK_EVERY);
         }
         if !holds() {
-            return;
+            return empty().then_some(piece);
         }
     }
     let keys = vec![0x7f; piece.chars().count()];
     // Kept on: a program that took no backspace still has it in the box.
     let Some(Ok(state)) = send_text(control, keys, Some(piece.clone()), holds) else {
-        return;
+        return None;
     };
     let sent = Instant::now();
     while sent.elapsed() < TYPE_SETTLE && !empty() {
         std::thread::sleep(LOOK_EVERY);
     }
     let _ = move_on(&state, TEXT_ABANDONED);
+    None
 }
 
 /// Moves a queued text on from [`TEXT_PENDING`], once: whether it was still pending.
@@ -511,26 +570,62 @@ pub fn deliver_at_startup(
     text: &str,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
-    let (outcome, last, after) = deliver_traced(supervisor, agent, text, false, typing);
+    let (outcome, last, after) =
+        deliver_traced(supervisor, agent, text, false, START_SETTLE, typing);
     let outcome = outcome.map_err(|refusal| box_refusal(refusal, last));
+    // t-15390: only the text's first characters went out, no dialog came up and nobody wrote since: the next try takes them back first
+    // ([`take_back`]), so the asker may send the text again.
+    let first_only = outcome == Err(StartupRefusal::Typed)
+        && last.is_some_and(|c| c.state != Some(AgentState::Blocked))
+        && supervisor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal(agent)
+            .and_then(|t| t.input_handle().ok())
+            .is_some_and(|c| c.own_piece().is_some());
+    let outcome = if first_only {
+        Err(StartupRefusal::NotReady)
+    } else {
+        outcome
+    };
     // t-6520: a prompt typed but not entered says, in counts only, how far its text had come in the box and when it was last looked
     // at, so a report of one brings its own evidence (never the text, the screen or the agent's words).
-    if outcome == Err(StartupRefusal::Typed) {
-        let squashed = text.chars().filter(|c| !c.is_whitespace()).count();
-        crate::log_line!(
-            "agent prompt not entered: reason=typed after_ms={} shown={} of={} state={:?} shows={}",
-            after.map_or(0, |d| d.as_millis()),
-            last.map_or(0, |c| c.shown),
-            squashed,
-            last.and_then(|c| c.state),
-            last.is_some_and(|c| c.shows)
-        );
+    if outcome == Err(StartupRefusal::Typed) || first_only {
+        let step = if last.is_some_and(|c| c.state == Some(AgentState::Blocked)) {
+            "dialog"
+        } else if first_only {
+            "first_characters"
+        } else {
+            "whole_text"
+        };
+        unsent_line(agent, step, after.unwrap_or_default(), last, text);
     }
     supervisor
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .startup_done(agent, outcome.is_ok());
     outcome
+}
+
+/// t-6520, t-15390: a first message that was not entered, in counts and rule names only: which step it stopped at, how long after the
+/// step began, and what the last look saw.
+fn unsent_line(
+    agent: &AgentId,
+    step: &str,
+    after: Duration,
+    last: Option<ScreenCheck>,
+    text: &str,
+) {
+    crate::log_line!(
+        "agent prompt not entered: agent={} step={step} after_ms={} state={:?} ready={} shows={} shown={} of={}",
+        agent.as_str(),
+        after.as_millis(),
+        last.and_then(|c| c.state),
+        last.is_some_and(|c| c.ready),
+        last.is_some_and(|c| c.shows),
+        last.map_or(0, |c| c.shown),
+        text.chars().filter(|c| !c.is_whitespace()).count()
+    );
 }
 
 /// t-6447: a prompt refused as not ready whose rule's last look saw an idle screen with no empty box (`[[ready]]` does not match) and a
@@ -571,7 +666,7 @@ pub fn deliver_by_rule_seen(
     one_line: bool,
     typing: impl FnOnce(),
 ) -> (Result<(), StartupRefusal>, Option<ScreenCheck>) {
-    let (outcome, last, _) = deliver_traced(supervisor, agent, text, one_line, typing);
+    let (outcome, last, _) = deliver_traced(supervisor, agent, text, one_line, TYPE_SETTLE, typing);
     (outcome, last)
 }
 
@@ -581,6 +676,7 @@ fn deliver_traced(
     agent: &AgentId,
     text: &str,
     one_line: bool,
+    settle: Duration,
     typing: impl FnOnce(),
 ) -> (
     Result<(), StartupRefusal>,
@@ -609,21 +705,21 @@ fn deliver_traced(
     let first_state: std::cell::RefCell<Option<Arc<AtomicU8>>> = std::cell::RefCell::new(None);
     let rest_state: std::cell::RefCell<Option<Arc<AtomicU8>>> = std::cell::RefCell::new(None);
     let outcome = (|| {
-        let mut agreed = Agreed::default();
+        let mut agreed = Agreed::within(settle);
         // Ready: waited is zero, so a look that is not ready never waits for a better one (the asker may send it again).
         let not_ready = || match last.get().and_then(|c| c.waits) {
             // t-6193: a screen that waits for the person is said as such, never as "still starting".
             Some(w) => StartupRefusal::Waits(w),
             None => StartupRefusal::NotReady,
         };
-        if let Some(control) = input() {
+        let unread = input().and_then(|control| {
             take_back(
                 sup,
                 agent,
                 &control,
                 || matches!(look(text), Seen::Screen(c) if empty_box(c)),
-            );
-        }
+            )
+        });
         loop {
             match prompt_step(look(text), None, Duration::ZERO, &mut agreed) {
                 Step::Type => break,
@@ -653,9 +749,28 @@ fn deliver_traced(
         };
         let empty = || matches!(look(text), Seen::Screen(c) if empty_box(c));
         let piece = (first < line.len()).then(|| line[..first].to_string());
-        let mut written = send_text(&control, first_bytes(&line, first, pastes), piece, empty)
-            .ok_or_else(not_ready)?
-            .map_err(refused)?;
+        let resumed = unread.is_some();
+        let mut written = match unread {
+            // Already on their way: only waited for.
+            Some(unread) if piece.as_ref() == Some(&unread) => {
+                Arc::new(AtomicU8::new(TEXT_WRITTEN))
+            }
+            // Another text's: not mixed with this one. The next try finds them in the box and deletes them; never read, they are lost.
+            Some(_) => {
+                let since = Instant::now();
+                while empty() {
+                    if since.elapsed() >= settle {
+                        control.forget_piece();
+                        break;
+                    }
+                    std::thread::sleep(LOOK_EVERY);
+                }
+                return Err(StartupRefusal::NotReady);
+            }
+            None => send_text(&control, first_bytes(&line, first, pastes), piece, empty)
+                .ok_or_else(not_ready)?
+                .map_err(refused)?,
+        };
         *first_state.borrow_mut() = Some(Arc::clone(&written));
         if first < line.len() {
             let (head, sent) = (&line[..first], Instant::now());
@@ -675,17 +790,22 @@ fn deliver_traced(
                 if written.load(Ordering::Acquire) == TEXT_REFUSED {
                     return Err(StartupRefusal::NotReady);
                 }
-                let step = first_step(look(), sent.elapsed());
+                let step = first_step(look(), sent.elapsed(), settle);
                 after.set(Some(sent.elapsed()));
                 match step {
                     First::Wait => {}
                     First::Rest => break,
+                    // Waited for twice and still not in the box: the program lost them.
+                    First::GiveUp if resumed && last.get().is_some_and(empty_box) => {
+                        control.forget_piece();
+                        return Err(StartupRefusal::NotReady);
+                    }
                     First::GiveUp => return Err(StartupRefusal::Typed),
                     First::Drop => return Err(StartupRefusal::Gone),
                 }
             }
             // From here the first characters are in the box, whatever becomes of the rest.
-            let shown = || first_step(look(), Duration::ZERO) == First::Rest;
+            let shown = || first_step(look(), Duration::ZERO, TYPE_SETTLE) == First::Rest;
             written = send_text(&control, line.as_bytes()[first..].to_vec(), None, shown)
                 .and_then(Result::ok)
                 .ok_or(StartupRefusal::Typed)?;
@@ -708,7 +828,7 @@ fn deliver_traced(
                 // The box shows the text while its write may still be on its way; Enter only after it ended, and a write that never
                 // ends within the settle time leaves the text for the person, as text that never showed does.
                 Step::Enter if written.load(Ordering::Acquire) != TEXT_WRITTEN => {
-                    if typed.elapsed() >= TYPE_SETTLE {
+                    if typed.elapsed() >= settle {
                         return Err(StartupRefusal::Typed);
                     }
                 }
@@ -1976,8 +2096,9 @@ impl Spawner {
                 typed: None,
                 written: None,
                 refused: None,
-                agreed: Agreed::default(),
+                agreed: Agreed::within(HELPER_SETTLE),
                 entered: None,
+                retyped: 0,
             });
         }
         Ok(id.as_str().to_string())
@@ -2190,15 +2311,19 @@ impl Spawner {
                     };
                 }
                 // Something else was written meanwhile, so nothing of this write was. If it was the beginning, the empty box is waited for
-                // again, for as long as the settle time in all.
+                // again, for as long as the settle time in all; if it was the rest, the box that holds just the beginning (t-15390).
                 if p.written
                     .as_ref()
                     .is_some_and(|w| w.load(Ordering::Acquire) == TEXT_REFUSED)
                 {
                     let began = p.first.is_some() && p.typed.is_some();
+                    if began {
+                        (p.typed, p.written, p.agreed.typed) = (None, None, 0);
+                        return true;
+                    }
                     let since = *p.refused.get_or_insert_with(Instant::now);
-                    if began || since.elapsed() >= TYPE_SETTLE {
-                        gave_up.push(p.gave_up());
+                    if since.elapsed() >= TYPE_SETTLE {
+                        gave_up.push(p.unsent(seen));
                         return false;
                     }
                     (p.first, p.typed, p.written) = (None, None, None);
@@ -2207,15 +2332,36 @@ impl Spawner {
                 }
                 if let (Some((at, len)), None) = (p.first, p.typed) {
                     let line = p.line();
-                    let look = || match view {
-                        Some(_) => first_look(&sup, &p.agent, &line[..len]),
-                        None => Seen::Gone,
+                    let looked = std::cell::Cell::new(seen);
+                    let look = || {
+                        looked.set(match view {
+                            Some(_) => first_look(&sup, &p.agent, &line[..len]),
+                            None => Seen::Gone,
+                        });
+                        looked.get()
                     };
-                    return match first_step(look(), at.elapsed()) {
-                        First::Wait => true,
+                    return match first_step(look(), at.elapsed(), p.agreed.settle) {
+                        First::Wait => {
+                            let empty = matches!(looked.get(), Seen::Screen(c) if empty_box(c));
+                            let control =
+                                sup.terminal(&p.agent).and_then(|t| t.input_handle().ok());
+                            if let Some(control) = control.filter(|c| {
+                                empty
+                                    && at.elapsed() >= LOST_AFTER
+                                    && p.retyped < MAX_RETYPES
+                                    && c.own_piece().is_some()
+                            }) {
+                                control.forget_piece();
+                                (p.first, p.written) = (None, None);
+                                p.agreed.ready = 0;
+                                p.retyped += 1;
+                            }
+                            true
+                        }
                         First::Drop => false,
                         First::Rest => {
-                            let shown = || first_step(look(), Duration::ZERO) == First::Rest;
+                            let shown =
+                                || first_step(look(), Duration::ZERO, TYPE_SETTLE) == First::Rest;
                             let control =
                                 sup.terminal(&p.agent).and_then(|t| t.input_handle().ok());
                             let rest = line.as_bytes()[len..].to_vec();
@@ -2228,7 +2374,7 @@ impl Spawner {
                                     true
                                 }
                                 Some(Err(_)) => {
-                                    gave_up.push(p.gave_up());
+                                    gave_up.push(p.unsent(seen));
                                     false
                                 }
                             }
@@ -2237,7 +2383,7 @@ impl Spawner {
                             if let Some(w) = &p.written {
                                 let _ = move_on(w, TEXT_ABANDONED);
                             }
-                            gave_up.push(p.gave_up());
+                            gave_up.push(p.unsent(looked.get()));
                             false
                         }
                     };
@@ -2255,7 +2401,7 @@ impl Spawner {
                             .as_ref()
                             .is_some_and(|w| w.load(Ordering::Acquire) != TEXT_WRITTEN) =>
                     {
-                        if p.typed.is_some_and(|t| t.elapsed() >= TYPE_SETTLE) {
+                        if p.typed.is_some_and(|t| t.elapsed() >= p.agreed.settle) {
                             Step::GiveUp
                         } else {
                             Step::Wait
@@ -2276,7 +2422,7 @@ impl Spawner {
                         if let Some(w) = &p.written {
                             let _ = move_on(w, TEXT_ABANDONED);
                         }
-                        gave_up.push(p.gave_up());
+                        gave_up.push(p.unsent(seen));
                         false
                     }
                     Step::Enter => {
@@ -2317,7 +2463,7 @@ impl Spawner {
                                 }
                                 // A line that is full or cannot start takes nothing: given up, nothing typed.
                                 Some(Err(_)) => {
-                                    gave_up.push(p.gave_up());
+                                    gave_up.push(p.unsent(seen));
                                     false
                                 }
                             };
@@ -2938,6 +3084,7 @@ mod tests {
             refused: None,
             agreed: Agreed::default(),
             entered: None,
+            retyped: 0,
         });
         let mut typed = false;
         let end = Instant::now() + Duration::from_secs(20);
@@ -3506,19 +3653,22 @@ mod tests {
             })
         };
         let (idle, now) = (Some(AgentState::Idle), Duration::ZERO);
-        assert_eq!(first_step(see(idle, true), now), First::Rest);
-        assert_eq!(first_step(see(idle, false), now), First::Wait);
-        assert_eq!(first_step(see(None, true), now), First::Wait);
+        assert_eq!(first_step(see(idle, true), now, TYPE_SETTLE), First::Rest);
+        assert_eq!(first_step(see(idle, false), now, TYPE_SETTLE), First::Wait);
+        assert_eq!(first_step(see(None, true), now, TYPE_SETTLE), First::Wait);
         assert_eq!(
-            first_step(see(Some(AgentState::Working), true), now),
+            first_step(see(Some(AgentState::Working), true), now, TYPE_SETTLE),
             First::Wait
         );
         assert_eq!(
-            first_step(see(Some(AgentState::Blocked), true), now),
+            first_step(see(Some(AgentState::Blocked), true), now, START_SETTLE),
             First::GiveUp
         );
-        assert_eq!(first_step(see(idle, false), TYPE_SETTLE), First::GiveUp);
-        assert_eq!(first_step(Seen::Gone, now), First::Drop);
+        assert_eq!(
+            first_step(see(idle, false), TYPE_SETTLE, TYPE_SETTLE),
+            First::GiveUp
+        );
+        assert_eq!(first_step(Seen::Gone, now, TYPE_SETTLE), First::Drop);
     }
 
     #[test]

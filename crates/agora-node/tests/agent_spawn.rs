@@ -87,6 +87,32 @@ impl Env {
             format!("kind = \"screen\"\ndisplay_name = \"Screen\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {screen}\n"),
         )
         .unwrap();
+        // t-15390: `slow` draws its empty box and reads nothing for its first seconds, as a program that still loads its tools; `flush`
+        // throws away the first thing it is sent.
+        let rule = |table: &str, regex: &str| {
+            format!("[[{table}]]\nid = \"{table}\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '{regex}'\nall = [{{ contains = \"BOOT-FOOTER\" }}]\n")
+        };
+        for mode in ["slow", "flush"] {
+            let launch = serde_json::to_string(&[
+                fake(),
+                "--late-dialog".into(),
+                mode.into(),
+                root.join(format!("{mode}.keys"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ])
+            .unwrap();
+            std::fs::write(
+                root.join(format!("manifests/{mode}.toml")),
+                format!(
+                    "kind = \"{mode}\"\ndisplay_name = \"{mode}\"\nversion = \"1\"\nmin_engine = 1\ninput_box = '^>[^\\S\\n]*([^\\n]*?)[^\\S\\n]*$'\n{}{}{}[process]\nlaunch = {launch}\n",
+                    rule("rules", "^>"),
+                    rule("ready", "^>[^\\S\\n]*$"),
+                    rule("typed", "^>[^\\S\\n]+\\S"),
+                ),
+            )
+            .unwrap();
+        }
         // A structured agent: the fake L3 adapter (ACP agents go through the same adapter path, `agora acp-bridge`).
         std::fs::write(
             root.join("manifests/adapter.toml"),
@@ -549,6 +575,43 @@ fn a_start_waits_for_the_signed_decision_and_shows_the_whole_request() {
     e.stop(&helper, false);
     let (v, is_error) = m.result(w);
     assert!(!is_error && v["state"] == "exited", "{v}");
+}
+
+/// t-15390: a helper that draws its box and reads nothing for its first seconds, or throws away the first thing it is sent, still gets
+/// the first prompt it was started with, whole and with its Enter; nobody has to write to it again.
+#[test]
+fn a_helper_that_still_loads_begins_on_its_first_prompt() {
+    if !supported() {
+        return;
+    }
+    for mode in ["slow", "flush"] {
+        let e = Env::new(mode);
+        let parent = e.launch(&e.folder, "probe");
+        let mut m = e.mcp(&parent);
+        let call = m.call(
+            "agent_start",
+            json!({"kind": mode, "prompt": "write the tests"}),
+        );
+        let p = e.request_of(&parent);
+        e.decide(&p, true, 0, false).unwrap();
+        let (v, is_error) = m.result(call);
+        assert!(!is_error, "{v}");
+        let took =
+            || std::fs::read_to_string(e.root.join(format!("{mode}.keys"))).unwrap_or_default();
+        let end = Instant::now() + Duration::from_secs(45);
+        while !took().ends_with("box typed \n") {
+            assert!(Instant::now() < end, "{mode}: no Enter: {}", took());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let whole: String = took()
+            .lines()
+            .filter_map(|l| {
+                l.strip_prefix("box paste ")
+                    .or(l.strip_prefix("box typed "))
+            })
+            .collect();
+        assert_eq!(whole, "write the tests", "{mode}: {}", took());
+    }
 }
 
 #[test]

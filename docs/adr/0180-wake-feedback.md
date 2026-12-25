@@ -1,6 +1,6 @@
 # ADR-0180: Report whether a message can wake the recipient
 
-Status: Accepted
+Status: Accepted; Amendment A Accepted 2026-12-25
 Date: 2026-12-14
 
 ## Context
@@ -15,3 +15,15 @@ Use one node decision for reach, dispatch and logging. Report delivery separatel
 ## Consequences and checks
 
 Exercise local and shared projects, a leader change in flight, a fresh conversation, reconnect, active typing, disabled wake and a hook racing the terminal. Older peers keep ordinary delivery.
+
+## Amendment A (Accepted 2026-12-25): the leader's message begins a fresh agent too
+
+The maintainer, 2026-12-25: a freshly opened agent, or one opened as a helper, still could not be made to take its first message and
+begin ("sıfırdan açılan ajanın veya alt ajan olarak açılan ajanın ilk mesajı alıp başlamasını tetikleyemiyoruz halen"). Asked which
+messages may begin such an agent, the answer was "Liderden gelirse" (if it comes from the leader). t-15390.
+
+The exception above no longer asks for a continued conversation: under the machine's leader rule (`mesh.wake_terminal = leader`, the
+default) a direct message, question or handoff from the project's bound leader may begin the first turn of any terminal agent the rule
+covers, one a person just opened included. This narrows point 3 of ADR-0147 Amendment C, which keeps holding for every other sender and
+for posts to a channel. Every other check stays: the agent is idle and past its startup window, its box is empty, nobody typed in that
+terminal for 2 minutes, leadership, consent and policy are read again right before the notice, and it is typed once.

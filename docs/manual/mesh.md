@@ -95,7 +95,8 @@ the board, and **Workspaces** shows the project folders and locked files across 
   them); `agents_list` and `workspace_status` rows of this machine's agents say the same in `reach`.
 - Agents in a terminal of those kinds are woken without the command too (ADR-0167 Amendment A): by default, when the leader of
   their project sends them a message, question or handoff, Agora types its one fixed line into the agent's empty input box and
-  presses Enter, once nobody typed into that terminal for 2 minutes and the agent finished its first turn. `mesh.wake_terminal = any`
+  presses Enter, once nobody typed into that terminal for 2 minutes. This also begins an agent you have just opened and given nothing
+  to do yet; a message from any other agent waits until its first turn is over. `mesh.wake_terminal = any`
   in the node's policy does it for a message from any agent, `mesh.wake_terminal = off` turns it off (the local service reads that
   line when it starts), and `agora agent standby AGENT_ID off` leaves one agent out until it stops. The same limits hold: one line
   for several messages, at most 20 an hour, a post to the whole project starts none, and `agora doctor` says which setting is on.

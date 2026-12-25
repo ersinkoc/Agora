@@ -99,7 +99,8 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Son durumda mesajlar ajan okuyana kadar bekler. `agents_list` ve `workspace_status` aynı bilgiyi bu makinenin ajanları için `reach` alanında gösterir.
 - Bu türlerdeki terminal ajanları komut olmadan da uyandırılır (ADR-0167 Değişiklik A).
   Varsayılan olarak proje lideri mesaj, soru veya devir gönderdiğinde Agora ajanın boş giriş kutusuna sabit satırı yazıp Enter tuşuna basar.
-  Bunun için ajanın ilk turunu bitirmiş ve iki dakikadır terminale kimsenin yazmamış olması gerekir.
+  Bunun için iki dakikadır terminale kimsenin yazmamış olması gerekir. Liderin mesajı, yeni açtığınız ve henüz iş vermediğiniz bir ajanı da başlatır.
+  Diğer ajanlardan gelen mesajlar, ajan ilk turunu bitirene kadar bekler.
   Yerel hizmet ilkesindeki `mesh.wake_terminal = any` ile her ajandan gelen mesaj bu işlemi başlatabilir. `mesh.wake_terminal = off` özelliği kapatır.
   Hizmet bu satırı başlarken okur. `agora agent standby AGENT_ID off` tek bir ajanı durana kadar kapsam dışında bırakır.
   Birden fazla mesaj için tek satır yazılır. Sınır saatte 20’dir. Proje geneline mesaj tur başlatmaz. `agora doctor` hangi ayarın açık olduğunu gösterir.

@@ -9,7 +9,9 @@ const START: &[u8] = b"\x1b[200~";
 const END: &[u8] = b"\x1b[201~";
 
 /// `MODE RECORD`. `late`: the dialog is there before the first byte is read. `after-first`: it opens once the first character was drawn
-/// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
+/// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. `slow`: it draws the box
+/// and reads nothing for its first 4 s, as a program that still loads; `slower`: for its first 14 s; `flush`: it throws away the first thing
+/// it is sent. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
 /// (`dialog k t`) and paste (`dialog paste 5`) the dialog took, and for each piece the box took (`box paste h`, `box typed ello`).
 pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
@@ -23,7 +25,16 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     }
     let mut text = String::new();
     draw(&mut out, &text, false)?;
+    let loads = match mode.as_str() {
+        "slow" => 4,
+        "slower" => 14,
+        _ => 0,
+    };
+    std::thread::sleep(std::time::Duration::from_secs(loads));
     let mut input = io::stdin().lock();
+    if mode == "flush" && input.read(&mut [0u8; 64])? == 0 {
+        return Ok(());
+    }
     let mut held: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     let mut dialog = false;

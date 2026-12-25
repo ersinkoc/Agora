@@ -255,9 +255,10 @@ has no signal that a person is composing in a structured agent's prompt box in a
 window's focus; either would be a schema step. In a terminal agent's box a person's text is on the screen, and the empty-box rule
 and the quiet time cover it.
 
-**Continued conversations (ADR-0180).** Under the machine's leader rule a terminal agent started with Continue one can receive a
-notice before its first turn for direct mail from the bound leader. The run must be idle, the terminal quiet and the box empty.
-The node rechecks the leader's unread item before delivery. Fresh starts and per-run enrollment keep their first-turn rule.
+**The first turn (ADR-0180 and its Amendment A).** Under the machine's leader rule a terminal agent can receive a notice before its
+first turn for direct mail from the bound leader: one just opened as well as one started with Continue one. The run must be idle and
+past its startup window, the terminal quiet and the box empty. The node rechecks the leader's unread item before delivery. Mail from
+anyone else, a post to a channel and per-run enrollment keep the first-turn rule.
 
 **The machine's line (Amendment A).** The node policy line `mesh.wake_terminal = off | leader | any` (default `leader`) is the
 owner's consent to wake this machine's terminal agents of a kind above without a per-run enrollment: under `leader`, only for items

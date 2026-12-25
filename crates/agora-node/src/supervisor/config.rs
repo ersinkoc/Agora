@@ -1495,6 +1495,14 @@ impl Supervisor {
         }
     }
 
+    /// As if the startup window of `id` had passed, for a test that cannot wait [`crate::spawn::PROMPT_WAIT`].
+    #[cfg(test)]
+    pub(crate) fn startup_passed(&mut self, id: &AgentId) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.startup = None;
+        }
+    }
+
     /// ADR-0147 (review F3): the node begins typing a notice into terminal agent `id`. `false` (nothing begins) when it has no terminal,
     /// a prompt is being delivered by the startup rule, another notice is being typed, or a person's prompt is queued on its input line
     /// and not entered yet (verification 3).

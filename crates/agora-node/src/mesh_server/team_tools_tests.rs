@@ -1454,3 +1454,361 @@ fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
     drop(node);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-15390: a node with the default policy whose agents are fake terminals with an input box; the notices' times are short.
+struct Fresh {
+    dir: PathBuf,
+    folder: PathBuf,
+    cfg: crate::daemon::NodeConfig,
+    node: crate::daemon::Node,
+}
+
+impl Fresh {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("agora-begins-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (manifests, folder) = (dir.join("manifests"), dir.join("repo"));
+        for d in [&manifests, &folder, &dir.join("data")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(
+            folder.join(crate::directory::METADATA),
+            r#"{"project_id":"06ab78a2-d589-4494-8a79-4d505677ef3e"}"#,
+        )
+        .unwrap();
+        let rule = |table: &str, regex: &str| {
+            format!("[[{table}]]\nid = \"{table}\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '{regex}'\nall = [{{ contains = \"BOOT-FOOTER\" }}]\n")
+        };
+        std::fs::write(
+        manifests.join("fresh.toml"),
+        format!(
+            "kind = \"fresh\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\ninput_box = '^>[^\\S\\n]*((?s:.*))$'\n{}{}{}[process]\nlaunch = [{:?}, \"--late-dialog\", \"box\", {:?}]\n[mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n",
+            rule("rules", "^>"),
+            rule("ready", "^>[^\\S\\n]*$"),
+            rule("typed", "^>[^\\S\\n]+\\S"),
+            crate::supervisor::fake_agent_bin::path(),
+            dir.join("keys").to_string_lossy(),
+        ),
+    )
+    .unwrap();
+        let cfg = crate::daemon::NodeConfig {
+            resume_all: false,
+            node_id: "leader-node".into(),
+            socket: dir.join("c.sock"),
+            data_dir: dir.join("data"),
+            worktree_root: dir.join("wt"),
+            manifests_dir: crate::supervisor::fake_agent_bin::guarded_manifests(manifests),
+            projects: vec![],
+            limits: Default::default(),
+        };
+        let node = crate::daemon::Node::start(&cfg).unwrap();
+        node.mesh.notices().set_timing(crate::mesh_notice::Timing {
+            grace: Duration::from_secs(1),
+            repeat: Duration::from_secs(300),
+            retry: Duration::from_secs(1),
+            quiet: Duration::from_secs(2),
+        });
+        Self {
+            dir,
+            folder,
+            cfg,
+            node,
+        }
+    }
+
+    /// An agent a person opened and gave nothing to do, past its startup window.
+    fn launch(&self) -> AgentId {
+        use crate::control::Client;
+        use agora_protocol::v1::{
+            self, command_ok::Result as Ok_, command_request::Command as Cmd,
+        };
+        let id = {
+            let mut c = Client::connect(&self.cfg.socket).unwrap();
+            let Some(Ok_::DirectoryInfo(info)) = c
+                .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                    path: self.folder.to_string_lossy().into_owned(),
+                    ..Default::default()
+                }))
+                .unwrap()
+                .unwrap()
+                .result
+            else {
+                panic!("the folder must be usable");
+            };
+            let Some(Ok_::AgentLaunch(r)) = c
+                .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                    path: info.path,
+                    project_id: info.project_id,
+                    kind: "fresh".into(),
+                    ..Default::default()
+                }))
+                .unwrap()
+                .unwrap()
+                .result
+            else {
+                panic!("the agent must start");
+            };
+            AgentId::new(r.agent_id)
+        };
+        self.wait("its box", &|| {
+            self.screen(&id).contains("BOOT-FOOTER") && self.node.mesh.is_registered(&id)
+        });
+        self.node.supervisor.lock().unwrap().startup_passed(&id);
+        id
+    }
+
+    fn screen(&self, id: &AgentId) -> String {
+        self.node
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(id)
+            .map(|t| t.snapshot().lines.join("\n"))
+            .unwrap_or_default()
+    }
+
+    fn audit(&self) -> String {
+        std::fs::read_to_string(self.cfg.data_dir.join(crate::mesh_notice::AUDIT_FILE))
+            .unwrap_or_default()
+    }
+
+    fn wait(&self, what: &str, f: &dyn Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(40);
+        while !f() {
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}: {}",
+                self.audit()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// t-15390 (ADR-0180 Amendment A): on a real node with the default policy, agents a person just opened and gave nothing to do. The
+/// direct message of the project's bound leader begins one of them. A developer's message, the leader's post to the channel, and the
+/// leader's message to a box with a person's half-typed text begin none, and that text stays as it was.
+#[test]
+fn the_bound_leaders_message_begins_a_fresh_agent_and_nobody_elses_does() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let env = Fresh::new("own");
+    env.node.mesh.set_team_writer(true);
+    let (lead, begun, asked, posted, half) = (
+        env.launch(),
+        env.launch(),
+        env.launch(),
+        env.launch(),
+        env.launch(),
+    );
+    env.node
+        .supervisor
+        .lock()
+        .unwrap()
+        .terminal(&half)
+        .unwrap()
+        .send_input(b"half a thought".to_vec())
+        .unwrap();
+    env.wait("the half-typed text", &|| {
+        env.screen(&half).contains("> half a thought")
+    });
+    let project = env
+        .node
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .agent_info(&begun)
+        .unwrap()
+        .project
+        .clone();
+    let lead_run = env
+        .node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id == lead)
+        .and_then(|v| v.run_id)
+        .unwrap();
+    let who = agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("leader-node"),
+        agent: lead.clone(),
+        first_run: agora_core::RunId::new(env.node.ledger.first_run(lead.as_str()).unwrap()),
+    };
+    env.node
+        .mesh
+        .change_team(
+            &TeamRequest {
+                project,
+                expected: 0,
+                identity: who.clone(),
+                command: TeamCommand::SetRole {
+                    role: Some(agora_core::team::Role::Leader),
+                    run: Some(agora_mesh::broker::team::ProvenRun {
+                        identity: who,
+                        run: agora_core::RunId::new(lead_run),
+                    }),
+                },
+            },
+            |_| true,
+        )
+        .unwrap();
+    let send = |from: &AgentId, to: &str| {
+        env.node
+            .mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .send_message(from, to, "begin with the tests", &[], None, now_ms())
+            .unwrap()
+    };
+    // The post and the other agent's message first, so their time is over by when the leader's message has begun its agent.
+    send(&lead, "#project");
+    send(&posted, asked.as_str());
+    send(&lead, half.as_str());
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!env.audit().contains(" typed"), "{}", env.audit());
+    send(&lead, begun.as_str());
+    env.wait("the leader's message begins it", &|| {
+        env.screen(&begun).contains("SUBMITTED: [Agora]")
+    });
+    std::thread::sleep(Duration::from_secs(4));
+    for id in [&asked, &posted, &half] {
+        let s = env.screen(id);
+        assert!(
+            !s.contains("[Agora]") && !s.contains("SUBMITTED:"),
+            "{}: {s}",
+            id.as_str()
+        );
+    }
+    assert!(
+        env.screen(&half).contains("> half a thought"),
+        "{}",
+        env.screen(&half)
+    );
+    assert_eq!(env.audit().matches(" typed").count(), 1, "{}", env.audit());
+    let dir = env.dir.clone();
+    drop(env);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A hub that says who leads only from the second ask on, and then late: the first one finds no link.
+struct LateHub(std::sync::atomic::AtomicUsize);
+
+impl RemoteLink for LateHub {
+    fn post(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &[String],
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        done(Ok(()));
+    }
+
+    fn board(
+        &self,
+        _: &str,
+        _: &str,
+        tool: &str,
+        _: &str,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+    ) {
+        if tool != "team_status" || self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return done(Err(BoardError::Link("node.offline")));
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            let answer = json!({"leader": {"node": "hubnode", "agent": "lead", "bound": true}});
+            done(Ok(BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(&answer).to_string(),
+            }));
+        });
+    }
+}
+
+/// t-15390: on a machine without a board of its own the leader is learnt from the hub, whose first answer may be missing or late. The
+/// leader's one message still begins a fresh agent once it is known, with no second message.
+#[test]
+fn a_leader_learnt_late_from_the_hub_still_begins_a_fresh_agent() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let env = Fresh::new("hub");
+    env.node
+        .mesh
+        .set_remote(Arc::new(LateHub(std::sync::atomic::AtomicUsize::new(0))));
+    let id = env.launch();
+    env.node
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .deliver_remote(
+            "hubnode",
+            "lead",
+            &id,
+            "begin with the tests",
+            &[],
+            now_ms(),
+        )
+        .unwrap();
+    env.wait("the leader's one message begins it", &|| {
+        env.screen(&id).contains("SUBMITTED: [Agora]")
+    });
+    let dir = env.dir.clone();
+    drop(env);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// t-15390: a leader the hub named stays known while the link is away, and "no leader" is not said while the first ask is on its way.
+#[test]
+fn a_known_leader_outlives_a_hub_that_does_not_answer() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-leader-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let hub = TeamHub::new(true);
+    server.set_remote(hub.clone());
+    let _a = server.register(agent("a", "p")).unwrap();
+    let a = [AgentId::new("a")];
+    let leader = Some(("hubnode".to_string(), "lead".to_string()));
+    server.leaders_of(&a);
+    assert!(!server.leader_just_asked(&a[0]), "answered");
+    // Its answer is a minute old, and now the link is away.
+    server.set_remote(Arc::new(LateHub(std::sync::atomic::AtomicUsize::new(0))));
+    server
+        .hub_leaders
+        .lock()
+        .unwrap()
+        .get_mut("p")
+        .unwrap()
+        .asked -= HUB_LEADER_FOR;
+    assert_eq!(server.leaders_of(&a), std::slice::from_ref(&leader));
+    assert_eq!(server.leaders_of(&a), [leader], "no answer is not a none");
+    // The first ask of another project, unanswered.
+    hub.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.set_remote(hub);
+    let _b = server.register(agent("b", "q")).unwrap();
+    let b = [AgentId::new("b")];
+    assert_eq!(server.leaders_of(&b), [None]);
+    assert!(server.leader_just_asked(&b[0]));
+    server
+        .hub_leaders
+        .lock()
+        .unwrap()
+        .get_mut("q")
+        .unwrap()
+        .asked -= HUB_LEADER_AGAIN;
+    assert_eq!(server.leaders_of(&b), [None]);
+    assert!(!server.leader_just_asked(&b[0]), "asked twice in vain");
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}
