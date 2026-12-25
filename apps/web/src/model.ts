@@ -82,6 +82,7 @@ export interface AgentTileModel {
   skipsPermissions?: boolean; // ADR-0059: started with an option that lets it act without asking (the "does not ask" badge)
   resumePermissionReason?: ResumePermissionReason;
   confinement?: 'off' | 'worktree' | 'worktree-offline'; // t-577: how its run is confined, when its machine said
+  leavesOpen?: import('./net/view').LeavesOpen; // t-10728: what its machine says that confinement leaves open there; none: nothing said
   confinementOnRestart?: 'off' | 'worktree' | 'worktree-offline'; // t-577: the level a new start would get now, when it differs
   account?: string; // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id), owner's window only
   launchSettings?: [string, string][]; // ADR-0123: the launch settings it was started with, as its machine applied them (t-4126: Restart…)

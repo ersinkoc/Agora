@@ -3347,7 +3347,8 @@ writes and reads each part and what an older version does: [the supplement](../r
   They come from the answers a start asks, so `none` for `confinement_offline` means that an offline start is refused there. Both are empty
   where no agent can be confined, and `confinement_sockets` always on Windows. The hub keeps only these words, from the node's latest start
   (`agora_protocol::machine_confinement_kept`), and every window that sees the machine gets them. They are the machine's, not a run's: a
-  window only takes away from an agent's label with them and never adds.
+  window only takes away from an agent's label with them and never adds: "no internet" for "no network" at `no_ip`, and a tooltip that this
+  protects against mistakes, not against an agent that tries to get out, at `abstract_only` and `none`.
 - **A standby's readiness** (t-13685): `StandbyReadyChanged` (Event 150, gated by `hub.standby_ready.v1`), kept in `NodeSnapshot.standby_ready`
   (40). The owner's full window only. Built (node and hub; the window's part follows): the node of a machine that has the standby role, or
   whose standby runs, looks every 30 s at what `agora status` looks at, and says a change, and the same answer again after an hour. `YES` is

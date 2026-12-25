@@ -246,9 +246,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - A TCP socket that calls `listen` without `bind` is bound to a free port without Landlock's check, and a process outside connects
     to it (measured on Linux 7.0).
   A full block would be an empty network namespace in
-  namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window's label
-  "Confined to its folder, no network" (`agent-confined-offline`) claims more than Linux does (agent-249's review S1). The machine says
-  since 2026-12-25 what it closes (`NodeSnapshot.confinement_offline` and `confinement_sockets`); the window does not show it yet.
+  namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window says
+  "Confined to its folder, no internet" on such a machine since 2026-12-25 (t-10728).
 - **The linker's identical-code folding for the Linux binary** (t-10993, 2026-12-19; a build setting, so a decision of its own, not
   option D). `-C link-arg=-Wl,--icf=all` with rust-lld (stable) makes the 474c794e4 `release-lto` binary 738,560 smaller (`.text`
   567,632, unwind tables 170,840): it folds 550 KB of identical code, 203 KB of it `prost`. `--icf=safe` folds nothing (byte-identical:

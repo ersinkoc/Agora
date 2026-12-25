@@ -124,6 +124,8 @@ export interface NodeV { hostname: string; displayName?: string; os: string; onl
   // ADR-0151 (t-10724): whether its confined agents get namespaces of their own, from its latest start (agentNamespaces.ts keeps
   // the fix only as one of the two commands); the fix reaches the owner's full window only. Undefined: not known.
   agentNamespaces?: AgentNamespaces;
+  // t-10728, ADR-0083 Amendment B: what confinement leaves open there, from its latest start. Undefined: nothing said.
+  leavesOpen?: LeavesOpen;
   // ADR-0041 Amendment C (t-3922): how it last reported it gates typing (machineTyping.ts), kept while it is offline and forgotten at
   // each new link until it says it again there, as the hub does; undefined: not known.
   typing?: MachineTyping;
@@ -224,6 +226,21 @@ export const confinementOf = (w: string | null | undefined): Confinement | undef
 export const confinesMoreOnRestart = (now: Confinement | undefined, next: Confinement | undefined): boolean => {
   const rank = (c: Confinement | undefined) => (c === 'worktree-offline' ? 2 : c === 'worktree' ? 1 : 0);
   return !!now && !!next && rank(next) > rank(now);
+};
+/** t-10728, ADR-0083 Amendment B: what a machine says its confinement leaves open, from `NodeSnapshot`/`NodeOnline`
+ *  `confinement_sockets` and `confinement_offline`. It only ever takes away from an agent's label: `full`, an empty word (an older
+ *  machine) and one this window does not know say nothing here, so the label stays as it is. */
+export interface LeavesOpen { localSockets?: true; offlineSockets?: true }
+export const leavesOpenOf = (sockets: string | null | undefined, offline: string | null | undefined): LeavesOpen | undefined => {
+  const o: LeavesOpen = {
+    ...(sockets === 'abstract_only' || sockets === 'none' ? { localSockets: true } : {}),
+    ...(offline === 'no_ip' ? { offlineSockets: true } : {}),
+  };
+  return o.localSockets || o.offlineSockets ? o : undefined;
+};
+const leavesOpenField = (n: { confinementSockets?: string | null; confinementOffline?: string | null }) => {
+  const o = leavesOpenOf(n.confinementSockets, n.confinementOffline);
+  return o ? { leavesOpen: o } : {};
 };
 /** ADR-0134 decision 4: an agent's account id as a machine gives it (`acct-` and 16 lowercase hex); anything else is no account. */
 const accountField = (id: string | null | undefined) => (id && /^acct-[0-9a-f]{16}$/.test(id) ? { account: id } : {});
@@ -701,6 +718,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(missingOf(n.missingProjects) ? { missingProjects: missingOf(n.missingProjects) } : {}),
       ...(rootStepOf(n.rootStepBuild, n.rootStepCommand) ? { rootStep: rootStepOf(n.rootStepBuild, n.rootStepCommand) } : {}),
       ...(agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) ? { agentNamespaces: agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) } : {}),
+      ...leavesOpenField(n),
       ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
       ...(num(n.certEndsAtMs) > 0 ? { certEndsMs: num(n.certEndsAtMs) } : {}),
       ...(jobsOf(n.jobs) ? { jobs: jobsOf(n.jobs) } : {}),
@@ -1066,6 +1084,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         ...(rootStepOf(b.rootStepBuild, b.rootStepCommand) ? { rootStep: rootStepOf(b.rootStepBuild, b.rootStepCommand) } : {}),
         // ADR-0151 (t-10724): so is the word on its agents' namespaces.
         ...(agentNamespacesOf(b.agentNamespaces, b.agentNamespacesFix) ? { agentNamespaces: agentNamespacesOf(b.agentNamespaces, b.agentNamespacesFix) } : {}),
+        // t-10728: so is what its confinement leaves open.
+        ...leavesOpenField(b),
         // ADR-0041 Amendment C: how it gates typing is its own report, said after its start; only a new link forgets it.
         ...(was?.typing ? { typing: was.typing } : {}),
         // t-6183: when its certificate ends is the hub's word, said by a snapshot only.
@@ -1892,6 +1912,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.resumePermissionReason,
       ...(a.confinement ? { confinement: a.confinement } : {}),
+      ...(a.confinement && a.confinement !== 'off' && node?.leavesOpen ? { leavesOpen: node.leavesOpen } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),
       ...(a.account ? { account: a.account } : {}),
       ...(a.launchSettings?.length ? { launchSettings: a.launchSettings.map((s): [string, string] => [s.id, s.value]) } : {}),

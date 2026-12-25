@@ -5240,6 +5240,8 @@ audit-action-session-end = Signed out a session
 ## t-577 (ADR-0047): how an agent's run is confined
 agent-confined-worktree = Confined to its folder
 agent-confined-offline = Confined to its folder, no network
+agent-confined-no-internet = Confined to its folder, no internet
+agent-confined-mistakes = On this machine this protects against mistakes, not against an agent that tries to get out.
 agent-confined-none = Not confined
 agent-confined-restart = This machine now confines { $kind } agents more. Start it again to apply.
 agent-confined-restart-short = restart to apply

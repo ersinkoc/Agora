@@ -27,6 +27,7 @@ import { contextLabel } from './sessionChoice';
 import { LimitChip } from './Quota';
 import { FinishedMark } from './FinishedMark';
 import { shownState } from './StateBadge';
+import { confinedWords } from './Confined';
 import './cardThemes.css';
 
 // The window's own way to write a token count (42,000 in English, 42.000 in Turkish), as the remaining count beside it is written.
@@ -156,7 +157,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     case 'reach': return reachWords(a);
     case 'permissions': return showsNoAsk(a) ? t('agent-does-not-ask') : undefined;
     case 'allowed': return a.alwaysAllowed?.length ? t('agent-always-allowed-short') : undefined;
-    case 'confined': return a.confinement && t(({ off: 'agent-confined-none', worktree: 'agent-confined-worktree', 'worktree-offline': 'agent-confined-offline' })[a.confinement]);
+    case 'confined': return a.confinement && t(confinedWords(a) ?? 'agent-confined-none');
     case 'held': return a.heldTooLong?.files ? t('held-too-long-files', { count: a.heldTooLong.files }) : undefined;
     case 'commits': return a.heldTooLong?.commits ? t('held-too-long-commits', { count: a.heldTooLong.commits }) : undefined;
     // t-13780: an ended agent the window cannot tell is said as neither.

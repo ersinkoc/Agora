@@ -5,14 +5,18 @@ import type { AgentTileModel } from '../model';
 import { confinesMoreOnRestart, kindWords, visible } from '../net/view';
 import { Tipped } from './Tip';
 
-const words = (c: AgentTileModel['confinement']) => (c === 'worktree' ? 'agent-confined-worktree' : c === 'worktree-offline' ? 'agent-confined-offline' : undefined);
+/** How the run is confined, never more than its machine closes: "no network" is "no internet" where local sockets stay open (t-10728). */
+export const confinedWords = (a: Pick<AgentTileModel, 'confinement' | 'leavesOpen'>) => (a.confinement === 'worktree' ? 'agent-confined-worktree'
+  : a.confinement === 'worktree-offline' ? (a.leavesOpen?.offlineSockets ? 'agent-confined-no-internet' : 'agent-confined-offline') : undefined);
 
-/** "Confined to its folder" (and ", no network"), with the restart note in its tooltip and name when a new start would confine more. */
-export function ConfinedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'confinement' | 'confinementOnRestart' | 'kind' | 'state'>; nested?: boolean }) {
-  const key = words(agent.confinement);
+/** "Confined to its folder" (and ", no network"), with the restart note in its tooltip and name when a new start would confine more, and
+ *  that it is no wall where the machine leaves local sockets open (ADR-0083 Amendment B). */
+export function ConfinedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'confinement' | 'confinementOnRestart' | 'leavesOpen' | 'kind' | 'state'>; nested?: boolean }) {
+  const key = confinedWords(agent);
   const more = confinesMoreOnRestart(agent.confinement, agent.confinementOnRestart);
   if (!key && !more) return null;
-  const note = more ? t('agent-confined-restart', { kind: visible(kindWords(agent.kind ?? '')) }) : '';
+  const note = [key && agent.leavesOpen?.localSockets && t('agent-confined-mistakes'),
+    more && t('agent-confined-restart', { kind: visible(kindWords(agent.kind ?? '')) })].filter(Boolean).join(' ');
   const label = key ? t(key) : t('agent-confined-none');
   const full = note ? `${label}. ${note}` : label;
   return (

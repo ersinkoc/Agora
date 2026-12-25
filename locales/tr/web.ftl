@@ -4946,6 +4946,8 @@ audit-action-session-end = Bir oturumu kapattı
 ## t-577 (ADR-0047): how an agent's run is confined
 agent-confined-worktree = Klasörüyle sınırlı
 agent-confined-offline = Klasörüyle sınırlı, ağ yok
+agent-confined-no-internet = Klasörüyle sınırlı, internet yok
+agent-confined-mistakes = Buradaki sınır yanlışlıklara karşı korur; dışarı çıkmaya çalışan bir ajanı durdurmaz.
 agent-confined-none = Sınırlı değil
 agent-confined-restart = Bu makine artık { $kind } ajanlarını daha sıkı sınırlıyor. Uygulamak için yeniden başlatın.
 agent-confined-restart-short = uygulamak için yeniden başlatın
