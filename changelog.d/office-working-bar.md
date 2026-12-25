@@ -1,0 +1,1 @@
+- In the 3D Office, a bar above each working agent makes it easier to see who is working from across campus, even with motion paused.

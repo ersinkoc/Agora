@@ -43,5 +43,7 @@ Both layouts show the same three machines, four projects, and 20 agents.
 
 ## 3D Office
 
+- In the campus view, a working agent has a wide, steady bar above its head. The shape distinguishes work from idle even with motion paused or reduced. Inside a floor, the small light leaves the monitor visible. See the [campus check](../reviews/2026-12-25-campus-working.md).
+
 - **Time** (`Follow my local time` default, **Day**, **Evening**, **Night**, remembered per device) smoothly shifts the sky, directional sun/moon lighting, and active building window glow without rebuilding the scene.
 - **Tour** steps the camera across up to eight visible stops (`Needs you` first, then `Working`, or online buildings when idle) with a caption and `N more in Places` when capped; `Esc`, any camera input, or **Stop tour** ends it, and `prefers-reduced-motion` cuts instead of flying.

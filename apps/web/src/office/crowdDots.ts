@@ -16,6 +16,13 @@ export const DOT_PARTS = [
 ] as const;
 export const DOT_STATE_PART = 2;
 
+// At campus distance a working figure carries a steady horizontal bar. Both renderers use
+// the same two transforms for the existing block, even with motion paused.
+const mark = DOT_PARTS[DOT_STATE_PART];
+const normalMark = new Matrix4().makeScale(...mark.size).setPosition(...mark.at);
+const workingMark = new Matrix4().makeScale(1.12, 0.24, 0.44).setPosition(0, 1.65, 0);
+export const campusMark = (working: boolean) => working ? workingMark : normalMark;
+
 export interface DotColours { body: Color; head: Color; state: Color }
 
 /**
@@ -48,9 +55,10 @@ export class CrowdDots {
 
   /** Moves agent `index`'s blocks to a figure standing at `position`, turned `heading` about the vertical, `scale` its size (a hot-desk
    *  bench's figures are smaller, t-6313 step 9). */
-  place(index: number, position: Vector3, heading: number, scale = 1) {
+  place(index: number, position: Vector3, heading: number, scale = 1, working = false) {
     this.turn.setFromAxisAngle(this.up, heading);
     this.base.compose(position, this.turn, this.size.setScalar(scale));
+    this.locals[DOT_STATE_PART] = campusMark(working);
     for (let i = 0; i < this.locals.length; i++) {
       this.mesh.setMatrixAt(index * this.locals.length + i, this.part.multiplyMatrices(this.base, this.locals[i]!));
     }

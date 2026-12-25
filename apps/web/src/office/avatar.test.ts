@@ -50,3 +50,28 @@ describe('avatar motion on campus and project views', () => {
     dispose();
   });
 });
+
+it('widens only the working campus mark and restores it on the next state change', () => {
+  const b = new Blocks();
+  for (const detail of [false, true]) {
+    const figure = avatar(b, palette, makeAgent('idle'), 0, true, detail);
+    const mark = figure.stateMark;
+    const matrix = new Matrix4();
+    mark.getMatrixAt(0, matrix);
+    const idle = matrix.clone();
+    figure.paint('working');
+    mark.getMatrixAt(0, matrix);
+    if (detail) expect(matrix.equals(idle)).toBe(true);
+    else expect(matrix.elements[0]).toBeGreaterThanOrEqual(1);
+    expect(mark.count).toBe(1);
+    figure.paint('needs-you');
+    expect(mark.visible).toBe(false);
+    expect(figure.halo.visible).toBe(true);
+    figure.paint('idle');
+    mark.getMatrixAt(0, matrix);
+    expect(mark.visible).toBe(true);
+    expect(matrix.equals(idle)).toBe(true);
+    figure.dispose();
+  }
+  b.dispose();
+});

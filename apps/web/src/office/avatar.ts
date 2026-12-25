@@ -1,4 +1,5 @@
 import { Group, Mesh, MeshBasicMaterial, TorusGeometry } from 'three';
+import { campusMark } from './crowdDots';
 import { avatarMotion } from './avatarMotion';
 import type { OfficeAgent } from './model';
 import type { Blocks, Palette } from './scenery';
@@ -130,6 +131,11 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     plain.visible = !needs;
     halo.visible = needs;
     if (!online) return;
+    if (!detail) {
+      plain.setMatrixAt(0, campusMark(state === 'working'));
+      plain.instanceMatrix.needsUpdate = true;
+      plain.boundingSphere = null;
+    }
     const now = p.states[state];
     if (needs) {
       haloMaterial.color.copy(now);

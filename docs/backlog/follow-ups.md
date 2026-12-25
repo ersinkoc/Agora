@@ -492,10 +492,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
-- **A working robot hardly moves at the distance the campus opens at** (t-12429, 2026-12-21, **design**). `e2e-office-project-walk` counted
-  2 to 5 changed pixels for a working agent between two pictures of the 3D Office's campus; nearly all the motion it sees is the light of
-  an agent that needs the person. From there a person can't tell working agents from idle ones by movement, only by the summary's
-  words. Decide whether a working robot should move more, or show something else that reads from afar.
 - **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
 - **A host's session switch in the middle of a run** (t-10435, ADR-0190, 2026-12-18). A host-mode run binds its first session id and
   refuses another (ADR-0118 decision 6). ADR-0118 Amendment B's switch on `resume` or `clear` needs a proof that the new id is this
@@ -510,9 +506,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
   of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
   figures' pace), so the maintainer's OK.
-- **The window does not say why a flow is paused yet** (ADR-0169 Amendment E decision 6, t-15282). The boards state it
-  (`TaskFlowRun.paused_why`); the window's sentences are being built.
-
 - **A full disk reaches an agent as "the board cannot be reached" (2026-12-24).** On a board its own machine keeps
   (`board.local_review`), `task_create` answers `board.unavailable` while the disk is full, so the agent waits for a link that is not
   the matter. Seen with 0.3.99 in a sandbox. A reason of its own needs an error code, so an ADR.

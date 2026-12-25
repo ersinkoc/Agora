@@ -92,6 +92,7 @@ Pencereler ve ekranlar karanlık, kat ışıkları gri, masalar ve bahçeler bo�
 
 Kat etiketi projenin ajanlarını aynı biçimde sayar. Bir ajan sizi bekliyorsa açık cephe boyunca ve pencerelerin altında ışık şeritleri yavaşça sarı renkte yanıp söner.
 **Hareketi duraklat** veya sistemin hareketi azaltma ayarı açıkken sarı ışık sabit kalır. Çalışan ajanların olduğu katlar çalışma rengini alır.
+Kampüste figürün üzerindeki geniş çizgi, ajanın çalıştığını gösterir. Hareketi duraklattığınızda da çizgi görünür.
 Masada ajanın adının altındaki satır durumu ve yaptığı işi gösterir. Burada bir istek, üstlendiği pano görevi veya son sohbet mesajının ilk satırı görünebilir.
 Bunlar yoksa o durumda ne kadar kaldığını görürsünüz. İşi olmayan ajanlar bahçede mola verir ve masa etiketinde bu belirtilir.
 Kattaki pano duvarının etiketi proje panosunun adını ve **Bekleyen**, **Yapılıyor**, **İnceleme** ve **Bitti** sütunlarındaki görev sayılarını sütun renkleriyle gösterir.

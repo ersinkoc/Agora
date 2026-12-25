@@ -89,3 +89,20 @@ describe('the campus crowd in one batch (t-6313 step 8)', () => {
     expect(geometryGone).toBe(1);
   });
 });
+
+it('keeps the working bar in the crowd batch, with the original mark on idle neighbours', () => {
+  const dots = crowd(2);
+  const position = new Vector3();
+  dots.place(0, position, 0, 1, true);
+  dots.place(1, position, 0);
+  const matrix = new Matrix4();
+  const width = (index: number) => {
+    dots.mesh.getMatrixAt(index * DOT_PARTS.length + DOT_STATE_PART, matrix);
+    return matrix.elements[0]!;
+  };
+  expect(width(0)).toBeGreaterThanOrEqual(1);
+  expect(width(1)).toBeCloseTo(DOT_PARTS[DOT_STATE_PART].size[0]);
+  dots.place(0, position, 0);
+  expect(width(0)).toBe(width(1));
+  expect(dots.mesh.count).toBe(2 * DOT_PARTS.length);
+});

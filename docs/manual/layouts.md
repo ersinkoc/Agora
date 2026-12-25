@@ -92,7 +92,9 @@ bottom of the campus and of a building chooses what these labels say: **Compact*
 chips of agents that need you. A floor keeps its own **Labels** choice for its desks. An offline machine's label says **Offline** and how many agents it had. Its building shows a large padlock sign at its front, dark windows,
 with grey floor lights, dark monitors and empty desks and gardens. A floor's label counts the same for its project. Its light strips
 along the open front and under the windows pulse gently in amber when an agent there needs you. The amber stays steady with
-**Pause motion** or reduced motion enabled. Floors where agents are working take the working colour. At a desk, the line under
+**Pause motion** or reduced motion enabled. Floors where agents are working take the working colour.
+On campus, a wide bar above a figure means the agent is working. It stays visible with motion paused.
+At a desk, the line under
 an agent's name shows its state and what it is doing, such as a request, the board task it took, or the first line of its latest chat
 message. Otherwise it shows how long the agent has been in that state. Agents with nothing to do take a break in the garden,
 and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet

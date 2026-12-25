@@ -1366,7 +1366,9 @@ export class OfficeScene {
       if (id !== follow) this.drawFigure(id, figure, time, moving, false);
     }
     if (this.dots) {
-      for (const { dot, human } of this.figures.values()) if (dot !== undefined) this.dots.place(dot, human.position, human.rotation.y);
+      for (const { dot, human, agent } of this.figures.values()) {
+        if (dot !== undefined) this.dots.place(dot, human.position, human.rotation.y, 1, agent.state === 'working');
+      }
       this.dots.flush();
     }
     this.stirring = this.stirNext;
