@@ -12,10 +12,11 @@ You can start Agora by hand without systemd.
 
 1. **Get the `agora` binary**: `curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh` on Linux and
    macOS, `irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex` in Windows PowerShell. Either checks the
-   release's checksum and signature, installs it for you and puts it on your `PATH` (README, "Install a release"). Or download a
+   release's checksum and signature, installs it for you and tries to add it to your `PATH` (README, "Install a release"). Or download a
    release yourself, or `cargo build --release -p agora`, and put it on your `PATH`.
    After installing, open a new terminal. In Bash or Zsh you can use the default install folder in the current terminal
    with `export PATH="$HOME/.local/bin:$PATH"`. Run `agora --version` to check the installed version.
+   In PowerShell, if the installer prints a command starting with `&`, copy the whole line, including the quotes.
    If the download command was missing, the pipe to `sh` can still finish successfully without installing anything.
    To uninstall later, follow [Remove Agora](guides/install.md#remove-agora).
 2. **Type `agora`** in a terminal, in the folder of a project if you like (a git checkout there is offered to your agents). The
@@ -27,7 +28,7 @@ You can start Agora by hand without systemd.
    ```
    `1` asks once more whether other machines of yours may connect (`y` makes the hub listen on your network, with this machine's
    name and addresses in its certificate; the default keeps it on this machine only). `2` keeps it on this machine. `3` asks for the hub's address and joins it
-   (the next section). For a new local setup, Agora also asks whether to bring agents back after a restart. Press Enter for yes. Your choices are kept in
+   (see [Add a second machine](#add-a-second-machine)). For a new local setup, Agora also asks whether to bring agents back after a restart. Press Enter for yes. Your choices are kept in
    `~/.agora/machine.toml` (readable by you only, never a secret).
    On Windows, the first start on your network shows Windows Firewall's prompt once: allow Agora on private networks, or other
    machines cannot reach the hub. `agora doctor` says whether the firewall lets them in. It reads the stored rules: it does not
@@ -47,6 +48,13 @@ You can start Agora by hand without systemd.
    show before you press Connect (it passes no sign-in code; the window signs in as the browser does). Without the app it says where
    to get it (the installers beside each release) and opens the browser. `agora doctor` says whether the app is installed.
    `agora --ui web|tui|desktop|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
+
+## Start your first agent
+
+Choose **Start an agent**, select the machine and working folder, pick an installed agent and choose **Start**. To try
+a terminal without a coding agent, choose **Shell**. A shell runs commands directly. For a coding agent, wait for
+its input box and ask it to describe the folder. See [Start an agent](guides/add-an-agent.md) for the trust check
+and [the first message](guides/add-an-agent.md#the-first-message) if you started a Helper.
 
 ## Open it from your phone, or run it on a server
 

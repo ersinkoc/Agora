@@ -4,6 +4,19 @@ The usage lines below are the same as `agora --help`; square brackets mean optio
 
 ## Start this machine
 
+After installing Agora, open a new terminal and run `agora --version` to check the program. Run `agora` to set up
+the machine. Choose **1** to start here, then press Enter to keep access local or answer `y` to let other machines
+connect. Choose **2** for this machine alone or **3** to join an existing Agora. Check the result with `agora status`.
+
+In the window, choose **Start an agent**. Pick a **Machine** and a **Working folder**. Choose **Known** or **Browse**,
+or type the path and choose **Use this folder**. The button may show the folder name. If asked, follow the trust
+instructions on that machine and compare the fingerprint with **Settings** → **Devices and trust** before confirming.
+Pick an installed agent and choose **Start**. Run `agora manual scripting` for the first message.
+
+The command line can show translated topic summaries. The full topics there are in English. For the offline manual,
+choose **Settings** → **About and updates** → **Open the manual for this version**. Download `manual-<version>.zip`
+from the release page and extract it. Open `index.html` for English or `tr/index.html` for Turkish.
+
 - `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Starts this machine's saved setup and opens its chosen window, starting Agora if needed.
 - `agora web` — Opens the browser window and starts this machine's Agora if it is stopped.
 - `agora desktop` — Opens the desktop window and starts this machine's Agora if it is stopped.

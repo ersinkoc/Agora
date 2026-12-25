@@ -795,7 +795,9 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   each after a look right before it (in one write for a kind that asks for it, `one_write`; see `agent-manifest.md`). Enter follows
   only after two later fresh looks in a row show the input box (`input_box`) holding exactly the typed prompt and nothing else, with
   no dialog or menu on screen (`[[typed]]`), see `agent-manifest.md`. A blocked screen, keys someone else typed into the box, or text
-  that does not show within a second leave it for the user. A kind without these rules never gets its first
+  that does not show within 60 seconds leave it for the user. If only the first characters went out and the box is
+  still empty after 15 seconds, the node can type those characters again at most twice, provided nothing else was
+  written to the terminal. A kind without these rules never gets its first
   prompt typed, and a prompt long enough to wrap where the kind's `input_box` reads one row is left for the user too. When it is not
   typed within 120 seconds, or not sent, that is recorded as an `AgentStartRefused` with `code = agent.blocked` (its `folder` holds
   the helper's id). t-6193: a kind's `[waits]` (see `agent-manifest.md`) can ask for the empty box to keep showing longer before the

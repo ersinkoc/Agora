@@ -13,19 +13,19 @@ a Git checkout, it appears under **Known** as `machine · folder`.
 
 ## 2. Choose the folder
 
-Choose a folder under **Known**, type its path and choose **Use this folder**, or use **Browse** to pick one. The
-agent uses that folder's files and current branch. Under **Options**, choose **Create an isolated working copy** to give the agent
-its own copy.
+Choose a folder under **Known**, type its path and choose **Use this folder**, or use **Browse** to pick one. On a
+narrow screen the button names the folder, for example **Use demo**. In a Git checkout the agent uses the current
+branch. To give it a separate copy, choose **Options** → **Create an isolated working copy**.
 
-**The first time only**, the window then says, in red, that the machine "has to trust this browser once before it starts agents
+If the machine does not yet trust this browser, the window says that the machine "has to trust this browser once before it starts agents
 from it", with the command to run there and a **Copy** button (the reason it gives reads differently in some versions):
 ```
 blackview has to trust this browser once before it starts agents from it, ... In a terminal on blackview, run this command,
 check that the fingerprint it shows matches the one in Settings > Devices and trust, and answer y. Then choose the folder again:
 agora node trust --from-hub
 ```
-When Agora on that machine is not on its `PATH`, the command reads `./agora node trust --from-hub`, to run in the folder the window
-names.
+If Agora is not on the machine's `PATH`, open the folder the window names. Copy the command exactly, including the
+program name and its prefix, such as `./agora` on Linux or macOS and `.\agora.exe` in PowerShell.
 This keeps your Agora safe: a machine runs only what a device you trust has signed. Do it now, on the machine named (here,
 `blackview`), in a terminal:
 ```
@@ -67,6 +67,21 @@ them. There **Asks for permission** is the default (the agent asks you before it
 The window opens the agent in a tab of its own: its name (such as `shell · amber`), its state (**Idle**, **Working**, **Needs you**),
 the machine, folder and branch, and the agent's terminal or chat. In **Agents** (on the bar on the left) it is listed under its
 project; **Machine** above that list groups the agents by machine instead. On **Home** it has a card of its own.
+
+## The first message
+
+For a chat agent, write a request and choose **Send**. In a terminal, finish any sign-in or setup first. To start
+with a saved request, open the command palette and choose **Start Helper**. Check **Settings** → **Helpers** for
+the preset's **First message**. If the window says the terminal cannot receive it, type it yourself when ready.
+
+Keep the window open. After a few seconds a waiting message appears in the agent's pane and on its own page. The window
+waits up to five minutes for the agent to be ready. If the text appears as unsent, check the terminal or chat first.
+**Send again** retries the request on a running agent. **Dismiss this copy** removes the text from the window.
+If delivery is uncertain or the input box may already contain part of the text, check there before typing anything.
+The window offers no retry in that case. Copy any text you still need before reloading or closing the window.
+
+An agent opened without a request can also begin when the project's leader writes directly to it.
+See `agora manual mesh` for the two-minute quiet period and the conditions.
 
 ## While it runs
 

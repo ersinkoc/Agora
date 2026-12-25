@@ -36,6 +36,22 @@ agora agent list
   `start-again`.
 - A state is one of these words: `working`, `blocked` (it waits for the person), `idle`, `done`, `unknown`.
 
+## The first message in the window
+
+For a chat agent, write a request and choose **Send**. In a terminal, finish signing in and wait for an empty input
+box. To use a saved first message, check **Settings** → **Helpers** → **First message** in the preset editor.
+Choose **Start Helper** from the command palette.
+
+- Keep this window open. After a few seconds the agent's pane and page show that the message is waiting. The window
+  waits up to five minutes for the agent to be ready.
+- If the message was not sent, you can copy the text. **Send again** retries on a running agent.
+  **Dismiss this copy** clears the text from this window.
+- If the agent may already have the message or part of it, check the terminal or conversation first. There is no
+  retry button in that case. Copy any text you need before reloading or closing the window.
+
+If you started a terminal agent without giving it any work, a direct message from the project's leader can start its
+first turn. Run `agora manual mesh` for the conditions.
+
 ## Start, prompt, wait, stop
 
 ```sh
@@ -56,8 +72,9 @@ agora agent resume agent-1 --again
   decides: `forbid` refuses it, `confined_only` allows it only for a confined agent. `--prompt TEXT` sends the agent its first
   instruction once it is ready, waiting at most 2 minutes for that (it says so on stderr while it waits). It prints a sentence with
   the new agent id; `agora agent list` shows the id as data. When the agent started but its first instruction could not be sent, it
-  still exits with 0 (the agent is running: do not start it again), says why on stderr and names the agent; send the instruction with
-  `agora agent prompt`.
+  still exits with 0 and names the running agent on stderr. Do not start a second agent. Check the conversation and the
+  terminal first. If part of the text is already in the input box, finish it there. Use `agora agent prompt` only if the
+  message did not arrive and the box is empty.
 - `agora agent prompt AGENT_ID TEXT` sends the text as the agent's next prompt. With `--wait` it waits until the agent leaves
   `working`. An agent in `blocked` is not sent the prompt: the command exits with 6. `--force` sends it anyway (for example to type
   the answer to a terminal agent's question).

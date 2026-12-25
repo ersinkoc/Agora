@@ -4,6 +4,21 @@ Aşağıdaki kullanım satırları `agora --help` ile aynıdır; köşeli ayraç
 
 ## Bu makineyi başlatın
 
+Kurulumdan sonra yeni bir terminal açıp `agora --version` ile programı kontrol edin. Makineyi ayarlamak için
+`agora` çalıştırın. Burada başlatmak için **1**’i seçin. Erişimi bu makineyle sınırlamak için Enter’a basın, diğer
+makinelerin bağlanmasına izin vermek için Türkçe soruya `e` yanıtını verin. Tek başına çalışacak bir makine için
+**2**’yi, mevcut bir Agora’ya katılmak için **3**’ü seçin. Sonucu `agora status` ile kontrol edin.
+
+Pencerede **Ajan başlat** seçeneğini açın. **Makine** ve **Çalışma klasörü** seçin. **Bilinen klasörler** veya
+**Göz at** ile bir klasör seçebilir ya da yolu yazıp **Bu klasörü kullan** düğmesine basabilirsiniz. Düğmede klasörün
+adı da görünebilir. Güven onayı istenirse o makinedeki adımları izleyin. Onaylamadan önce parmak izini **Ayarlar** →
+**Cihazlar ve güven** bölümündekiyle karşılaştırın. Kurulu bir ajan seçip **Başlat** düğmesine basın. İlk mesaj için
+**Ajanları kabuk betikleriyle yönetme** bölümüne bakın.
+
+`agora manual` konu özetlerini Türkçe gösterebilir. Komut satırında konuların tam metni İngilizcedir. Türkçe
+sayfalar için **Ayarlar** → **Hakkında ve güncellemeler** → **Bu sürümün kılavuzunu aç** yolunu izleyin.
+Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/index.html` dosyasını tarayıcınızda açın.
+
 - `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Bu makinenin kayıtlı kurulumunu başlatır ve seçilen pencereyi açar; gerekirse Agora'yı çalıştırır.
 - `agora web` — Tarayıcı penceresini açar; bu makinedeki Agora durmuşsa başlatır.
 - `agora desktop` — Masaüstü penceresini açar; bu makinedeki Agora durmuşsa başlatır.

@@ -105,7 +105,8 @@ Your Agora closes itself to new machines after one joins (`Your Agora is closed 
 
 ## 5. Start or restart the new machine
 
-On the new machine, run the command `agora join` told you to run. If it said to restart, run `agora down` first. Then run:
+On the new machine, follow the instructions printed by `agora join`. If it asks for a restart, run `agora down` first.
+Then start Agora once:
 ```
 agora
 ```

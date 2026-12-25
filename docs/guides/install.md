@@ -97,8 +97,7 @@ You can also start an agent in a plain folder without a separate worktree.
 If Git stops working, the local service waits five minutes before checking for changes in the background
 again. Starting an agent prompts an earlier check. You can still ask for changes during the wait.
 
-If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known
-folders** when you start an agent. You can also run this from any folder and choose a working folder later. Type:
+If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known** when you start an agent. You can also run this from any folder and choose a working folder later. Type:
 ```
 agora
 ```
@@ -149,6 +148,10 @@ outside Agora so closing the original terminal will not stop the services.
 3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. The
    line at the bottom left says "1 machine online" with a green dot. Choose it, or **Machines** on the bar on the left, to see your
    computer.
+
+For the offline manual, open **Settings** → **About and updates** → **Open the manual for this version**.
+On the release page, download `manual-<version>.zip`, extract it and open `index.html`. Choose **Türkçe** for the
+Turkish pages or open `tr/index.html` directly. The command-line topic text is in English.
 
 Next: [Start an agent](add-an-agent.md).
 

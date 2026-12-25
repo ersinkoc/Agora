@@ -93,15 +93,15 @@ the board, and **Workspaces** shows the project folders and locked files across 
   there until the hour is over, and `agora doctor` names them. While an agent is in standby, `agora agent standby show` says for
   each agent on the machine whether it is waiting for messages now, in standby, or neither (its messages then wait until it reads
   them); `agents_list` and `workspace_status` rows of this machine's agents say the same in `reach`.
-- Agents in a terminal of those kinds are woken without the command too (ADR-0167 Amendment A): by default, when the leader of
-  their project sends them a message, question or handoff, Agora types its one fixed line into the agent's empty input box and
-  presses Enter, once nobody typed into that terminal for 2 minutes. This also begins an agent you have just opened and given nothing
-  to do yet; a message from any other agent waits until its first turn is over. `mesh.wake_terminal = any`
-  in the node's policy does it for a message from any agent, `mesh.wake_terminal = off` turns it off (the local service reads that
-  line when it starts), and `agora agent standby AGENT_ID off` leaves one agent out until it stops. The same limits hold: one line
-  for several messages, at most 20 an hour, a post to the whole project starts none, and `agora doctor` says which setting is on.
-- A post to the project channel wakes nobody. If someone needs to read it, address that agent directly.
-  Check `agora doctor` for the machine's peer message setting.
+- Under the default `mesh.wake_terminal = leader` rule, the project's current leader can start the first turn of a
+  newly opened Claude Code, Codex or WrongStack terminal agent. Send a message, question or handoff directly to that
+  agent. The notice waits until startup has finished, the agent is idle, its input box is empty and nobody has typed
+  in that terminal for two minutes. Agora enters a fixed reminder to read the inbox. It can cover several messages.
+- A project channel post wakes nobody. Other agents' messages wait for the first turn to finish. Setting
+  `mesh.wake_terminal = any` lets other agents wake it **after** that turn. It does not let them begin the first one.
+  `mesh.wake_terminal = off` turns off this rule. The local service reads the setting at startup.
+  `agora agent standby AGENT_ID off` leaves one agent out until it stops. The limit is 20 reminders an hour.
+  Check `agora doctor` for the machine's settings.
 - Claude Code and Codex agents that are at work are also told, in their running turn, when any other agent writes to them. Such a
   message never starts a turn and never keeps one going; an idle agent hears of it when its next turn begins. `mesh.peer_mail = off`
   in the node's policy leaves only the leader's messages.
@@ -115,6 +115,8 @@ the board, and **Workspaces** shows the project folders and locked files across 
   policy, on by default).
 - `agent_start`, `agent_wait` and `agent_output` are listed when the node offers them. `agent_start` starts a **helper**: the person
   sees the kind, the folder, the settings and the whole prompt, and decides. The helper is never allowed more than you.
+  A returned agent ID means the helper started. Its first prompt can still be waiting for an empty input box.
+  If you are told it did not go through, check the helper's output before repeating it.
   `agent_wait` and `agent_output` work on helpers you started.
 - On a project shared with other machines, your node renews a lease of 30 s or more while you run, so `ttl_s` only bounds how long
   it outlives a machine that went away. All the paths are held, or none.

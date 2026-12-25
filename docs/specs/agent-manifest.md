@@ -410,8 +410,11 @@ constructed from the captured idle screens with text in the box (a capture of th
 How the text gets into the box: a program can be busy when its empty box shows, and open a dialog before it reads its input, whose keys
 the typed letters would then be. So the node looks once more right before the first byte, writes only if nothing else was written to the
 terminal since, and sends the first character alone: as a paste (`ESC[200~` … `ESC[201~`) where the program has pastes on (DECSET 2004),
-as a key where not. The rest is typed in one write only when the box, asked about that character, holds exactly it on an idle screen,
-within a second. Otherwise nothing more is typed and no Enter is sent (`reason = typed`). A text that starts with a sign other than `[`
+as a key where not. The rest is typed in one write only when the idle screen shows exactly those first characters in the box.
+The node waits up to one second for a notice after startup, 10 seconds for a prompt during startup and 60 seconds for a
+helper's first prompt. Otherwise it sends no Enter. During startup, if only the first characters went out, no dialog appeared
+and nobody else wrote, the answer is `not_ready`. The next try continues from those characters. For `typed`, check the box
+before doing anything else. A text that starts with a sign other than `[`
 sends its first word, typed, because one sign alone may be a shortcut (`?`, `@`). A text longer than `[paste_fold] over` goes in one write
 where the placeholder does not count its characters. `one_write = true` (`min_engine = 52`) asks for one write always, for a kind whose
 box joins a pasted character and typed ones in some other way, or when that is not known (Claude Code and Antigravity today): only the

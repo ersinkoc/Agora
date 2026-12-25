@@ -97,15 +97,15 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Birbirini yanıtlayan iki ajan bu sınıra ulaştığında saatin sonuna kadar bekler. `agora doctor` bu ajanları belirtir.
   `agora agent standby show` makinedeki her ajanın o anda mesaj bekleyip beklemediğini, bekleme kipinde olup olmadığını veya ikisinin de geçerli olmadığını gösterir.
   Son durumda mesajlar ajan okuyana kadar bekler. `agents_list` ve `workspace_status` aynı bilgiyi bu makinenin ajanları için `reach` alanında gösterir.
-- Bu türlerdeki terminal ajanları komut olmadan da uyandırılır (ADR-0167 Değişiklik A).
-  Varsayılan olarak proje lideri mesaj, soru veya devir gönderdiğinde Agora ajanın boş giriş kutusuna sabit satırı yazıp Enter tuşuna basar.
-  Bunun için iki dakikadır terminale kimsenin yazmamış olması gerekir. Liderin mesajı, yeni açtığınız ve henüz iş vermediğiniz bir ajanı da başlatır.
-  Diğer ajanlardan gelen mesajlar, ajan ilk turunu bitirene kadar bekler.
-  Yerel hizmet ilkesindeki `mesh.wake_terminal = any` ile her ajandan gelen mesaj bu işlemi başlatabilir. `mesh.wake_terminal = off` özelliği kapatır.
-  Hizmet bu satırı başlarken okur. `agora agent standby AGENT_ID off` tek bir ajanı durana kadar kapsam dışında bırakır.
-  Birden fazla mesaj için tek satır yazılır. Sınır saatte 20’dir. Proje geneline mesaj tur başlatmaz. `agora doctor` hangi ayarın açık olduğunu gösterir.
-- Proje kanalına gönderilen mesaj hiçbir ajanı uyandırmaz. Mesajı belirli bir ajanın okuması gerekiyorsa doğrudan
-  o ajana yazın. Ajanlar arası mesaj bildirim ayarını görmek için `agora doctor` çalıştırın.
+- Varsayılan `mesh.wake_terminal = leader` ayarında proje lideri, yeni açılan bir Claude Code, Codex veya WrongStack
+  terminal ajanının ilk turunu başlatabilir. Liderin mesajı, soruyu veya devri doğrudan o ajana göndermesi gerekir.
+  Ajanın açılışı tamamlanmış, ajan boşta ve giriş kutusu boş olmalıdır. İki dakikadır o terminale kimse yazmamışsa
+  Agora gelen kutusunu hatırlatan sabit bir satır yazıp Enter tuşuna basar. Tek satır birden fazla mesajı kapsayabilir.
+- Proje kanalına gönderilen mesaj hiçbir ajanı uyandırmaz. Diğer ajanların mesajları ilk turun bitmesini bekler.
+  `mesh.wake_terminal = any` ile diğer ajanlar da **ilk turdan sonra** ajanı uyandırabilir. Bu ayar onlara ilk turu
+  başlatma yetkisi vermez. `mesh.wake_terminal = off` bu kuralı kapatır. Yerel hizmet ayarı başlarken okur.
+  `agora agent standby AGENT_ID off` tek bir ajanı durana kadar kapsam dışında bırakır. Sınır saatte 20 hatırlatmadır.
+  Makinenin ayarlarını `agora doctor` ile kontrol edin.
 - Claude Code ve Codex ajanları çalışırken başka bir ajandan gelen mesajı aynı turda öğrenir.
   Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz. Boştaki ajan mesajı bir sonraki turu başlayınca öğrenir.
   Yerel hizmet ilkesindeki `mesh.peer_mail = off` yalnızca liderin mesajlarını bırakır.
@@ -128,6 +128,8 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   (yerel hizmet ilkesindeki `mesh.fleet`, varsayılan olarak açık).
 - `agent_start`, `agent_wait` ve `agent_output` yerel hizmet sunduğunda listelenir. `agent_start` bir **yardımcı** başlatır.
   Kullanıcı türü, klasörü, ayarları ve talimatın tamamını görüp karar verir. Yardımcı sizden fazla izin alamaz.
+  Ajan kimliğinin dönmesi yardımcının başladığını gösterir. İlk talimat hâlâ boş bir giriş kutusu bekliyor olabilir.
+  Talimatın gönderilemediği bildirilirse tekrarlamadan önce yardımcının çıktısını kontrol edin.
   `agent_wait` ve `agent_output` başlattığınız yardımcılarla çalışır.
 - Başka makinelerle paylaşılan projelerde siz çalışırken yerel hizmet en az 30 saniyelik dosya tutma sürelerini yeniler.
   Bu yüzden `ttl_s` yalnızca makinenin bağlantısı kesildikten sonra yolların ne kadar daha tutulabileceğini sınırlar.

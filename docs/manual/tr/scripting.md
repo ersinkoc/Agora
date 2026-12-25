@@ -35,6 +35,22 @@ agora agent list
   Yerel hizmet yeniden başladığında kesintiye uğradığını saptadığı ajanların dördüncü sütununda `interrupted`, beşincisinde `still-running`, `resume` veya `start-again` görünür.
 - Durum değerleri `working`, `blocked` (sizi bekliyor), `idle`, `done` ve `unknown` olabilir.
 
+## Pencerede ilk mesaj
+
+Sohbet ajanına isteğinizi yazıp **Gönder** düğmesine basın. Terminalde önce oturum açma işlemini tamamlayın ve
+boş giriş kutusunu bekleyin. Kayıtlı bir ilk mesaj kullanmak için **Ayarlar** → **Yardımcılar** bölümünde ilgili
+yardımcıyı düzenlerken **İlk mesaj** alanına bakın. Komut paletinden **Yardımcı başlat** seçeneğini kullanın.
+
+- Bu pencereyi açık tutun. Birkaç saniye sonra ajanın bölmesinde ve kendi sayfasında mesajın beklediğini görürsünüz.
+  Pencere ajanın hazır olması için en fazla beş dakika bekler.
+- Mesaj gönderilmediyse metni kopyalayabilirsiniz. **Yeniden gönder** çalışan ajana mesajı göndermeyi tekrar dener.
+  **Bu kopyayı kaldır** metni bu pencereden siler.
+- Mesajın tamamı veya bir kısmı ajana ulaşmış olabilirse önce terminali veya konuşmayı kontrol edin. Bu durumda
+  yeniden gönderme düğmesi görünmez. Pencereyi yenilemeden veya kapatmadan önce gereken metni kopyalayın.
+
+Henüz iş vermediğiniz bir terminal ajanının ilk turunu proje liderinin doğrudan mesajı başlatabilir. Koşullar için
+Mesh kılavuzuna bakın.
+
 ## Başlatma, talimat gönderme, bekleme ve durdurma
 
 ```sh
@@ -56,7 +72,8 @@ agora agent resume agent-1 --again
   `--prompt TEXT` ajan hazır olduğunda ilk talimatı gönderir. En fazla 2 dakika bekler ve beklerken stderr üzerinden bilgi verir.
   Komut yeni ajanın kimliğini bir cümle içinde gösterir. Kimliği veri olarak almak için `agora agent list` kullanın.
   Ajan başlar ama ilk talimat gönderilemezse komut yine 0 ile çıkar, stderr üzerinden nedeni ve ajanı bildirir.
-  Ajan çalıştığından tekrar başlatmayın. Talimatı `agora agent prompt` ile gönderin.
+  İkinci bir ajan başlatmayın. Önce konuşmayı ve terminali kontrol edin. Metnin bir bölümü giriş kutusundaysa orada
+  tamamlayın. Yalnızca mesaj ulaşmadıysa ve kutu boşsa `agora agent prompt` kullanın.
 - `agora agent prompt AGENT_ID TEXT` metni ajana bir sonraki talimat olarak gönderir. `--wait` ile ajan `working` durumundan çıkana kadar bekler.
   Ajan `blocked` durumundaysa talimat gönderilmez ve komut 6 ile çıkar. Örneğin terminal ajanının sorusuna yanıt yazmak için `--force` ile yine de gönderebilirsiniz.
 - `agora agent wait AGENT_ID` ajan `--until` ile belirttiğiniz durumlardan birine (`working`, `blocked`, `idle`, `done`) ulaşır ulaşmaz döner.
