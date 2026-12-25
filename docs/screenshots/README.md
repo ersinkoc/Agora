@@ -1,5 +1,32 @@
 # Screenshots
 
+## The window in 0.3.101
+
+The webshop project runs on two demo machines, Laptop and Build server. The examples use
+`agora-fake-agent` for Claude Code and Codex. The shell runs the sample project's tests.
+Each pair shows the English window in dark and light themes at 2×, with a 1440 × 900 desktop
+viewport and a 390 × 844 phone viewport.
+
+- **Home** shows the request to run the checkout tests and the agents at work.
+- **Agents** shows the shell beside the agent list and Team chat.
+- **Board** shows the price rounding change awaiting review.
+- **Team chat** opens the thread about shipping costs in the webshop room.
+- **Map** shows both machines in the 3D Office, in evening light and daylight.
+- **Phone** shows the same request above the list of agents grouped by machine.
+
+![](0.3.101/home-dark.png) ![](0.3.101/home-light.png)
+![](0.3.101/agents-dark.png) ![](0.3.101/agents-light.png)
+![](0.3.101/board-dark.png) ![](0.3.101/board-light.png)
+![](0.3.101/team-chat-dark.png) ![](0.3.101/team-chat-light.png)
+![](0.3.101/office-dark.png) ![](0.3.101/office-light.png)
+![](0.3.101/phone-dark.png) ![](0.3.101/phone-light.png)
+
+To repeat the capture, use the setup in `scripts/screenshots-readme.mjs` with a fresh demo for
+each `SHOTS_THEMES` value (`dark` and `light`) and an explicit output directory. In the capture
+copy, open `#/office` and wait for `.office-viewport canvas` at the old Office button step.
+Check the terminal and the map for local names and paths, then compress the PNGs with
+`pngquant` at 256 colours.
+
 ## The window in 0.3.87
 
 The window on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop", shared by both
@@ -20,7 +47,7 @@ Claude Code and Codex are the test agent (`agora-fake-agent`), and every name in
 - **Phone:** Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home,
   Needs you, Agents, Board and More.
 
-The repository README shows `home-dark.png`, `agents-light.png`, `board-dark.png`, `team-chat-light.png`, `office-dark.png` and
+The repository README for 0.3.87 showed `home-dark.png`, `agents-light.png`, `board-dark.png`, `team-chat-light.png`, `office-dark.png` and
 `phone-dark.png`. The pictures are reduced to 256 colours with libimagequant (the command is in the script's head), which leaves
 them looking the same at about 40 % of the size.
 
