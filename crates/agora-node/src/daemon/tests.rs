@@ -2160,6 +2160,34 @@ pub(super) mod announce_tests {
         assert_eq!(restated(Announce::Restart), [unread]);
     }
 
+    /// t-13685: the last word about the standby's readiness is said again by an announcement, so one lost with the rest is not wrong.
+    #[test]
+    fn an_announcement_restates_whether_a_standby_could_take_over() {
+        use agora_protocol::v1::{StandbyReady, StandbyReadyChanged};
+        let s = sink("standby-ready");
+        let restated = || {
+            let mark = s.next_seq() - 1;
+            s.announce_present(&[], &[], Announce::Present);
+            let ready = |b| match b {
+                Body::StandbyReadyChanged(r) => Some(r),
+                _ => None,
+            };
+            said(&s, mark)
+                .into_iter()
+                .filter_map(ready)
+                .collect::<Vec<_>>()
+        };
+        assert!(restated().is_empty(), "not said yet");
+        let is = |state: StandbyReady, reason: &str| StandbyReadyChanged {
+            state: state.into(),
+            reason: reason.into(),
+            checked_at_ms: 9,
+        };
+        s.standby_ready(is(StandbyReady::No, "no_commit"));
+        s.standby_ready(is(StandbyReady::Yes, ""));
+        assert_eq!(restated(), [is(StandbyReady::Yes, "")]);
+    }
+
     #[test]
     fn the_nodes_own_binary_is_named_only_when_its_folder_is_not_on_path() {
         // ADR-0069.

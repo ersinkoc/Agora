@@ -319,61 +319,135 @@ pub fn status_line(say: &Say, dir: &Path, running: bool, now_ms: u64) -> String 
     line_of(say, &Files::read(dir), dir, running, now_ms)
 }
 
+/// What a manual takeover here would meet ([`readiness`]).
+enum Readiness {
+    /// The copy cannot be taken, for the takeover's own words ([`unpromotable`]).
+    Copy(&'static str),
+    /// The folder a takeover fills is in use.
+    Folder(PathBuf),
+    NoCommit,
+    /// No usable saved address of the hub; `Signer`: one was refused, from a device this machine does not trust.
+    Address,
+    Signer,
+    /// The trust records, or this machine's connection details, cannot be read; `Terminal`: no owner's device here.
+    Trust,
+    Link,
+    Terminal,
+    /// Ready, with what is known of the updates the copy lacks.
+    Ready(Lag),
+}
+
 /// Only local prerequisites for a manual takeover. Do not open the live replica, probe the hub,
 /// or treat the node's saved address as proof of what the copy contains.
-pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64) -> String {
+fn readiness(home: &Path, data: &Path, dir: &Path, now: u64) -> Readiness {
     let files = Files::read(dir);
     if let Some(reason) = unpromotable(&files, dir) {
-        return say.text(
-            key!("status-takeover-refused"),
-            &[("reason", reason.into())],
-        );
+        return Readiness::Copy(reason);
     }
     let target = home.join("hub");
     if destination(&target).is_err() {
-        return say.text(
-            key!("status-takeover-folder"),
-            &[("dir", target.display().to_string().into())],
-        );
+        return Readiness::Folder(target);
     }
-    let text = |id| say.text(id, &[]);
     if files.acked.is_none() {
-        return text(key!("status-takeover-no-commit"));
+        return Readiness::NoCommit;
     }
     // A later refusal does not invalidate a previously accepted record. The node's status
     // names the refusal separately. Only explain it as a missing prerequisite if no record is usable.
     if !agora_node::hub_record::read(data).is_some_and(|r| r.epoch > 0 && !r.addresses.is_empty()) {
-        return text(match agora_node::hub_record::last_untrusted(data) {
+        return match agora_node::hub_record::last_untrusted(data) {
             Some((code, ..))
                 if code == agora_protocol::ErrorCode::DeviceTrustFileUnreadable.as_str() =>
             {
-                key!("status-takeover-trust")
+                Readiness::Trust
             }
-            Some(_) => key!("status-takeover-signer"),
-            None => key!("status-takeover-address"),
-        });
+            Some(_) => Readiness::Signer,
+            None => Readiness::Address,
+        };
     }
     if let Err(why) =
         crate::takeovercmd::owner_here(&home.join("tui-device.p8"), &home.join("link"), data, now)
     {
-        return text(match why {
-            crate::takeovercmd::Refusal::TrustFileUnreadable(_) => key!("status-takeover-trust"),
-            crate::takeovercmd::Refusal::OtherGroup => key!("status-takeover-link"),
-            _ => key!("status-takeover-terminal"),
-        });
+        return match why {
+            crate::takeovercmd::Refusal::TrustFileUnreadable(_) => Readiness::Trust,
+            crate::takeovercmd::Refusal::OtherGroup => Readiness::Link,
+            _ => Readiness::Terminal,
+        };
     }
-    match behind(
+    Readiness::Ready(behind(
         read_head(dir),
         files.acked,
         running_since(dir),
         head_on_stream(dir),
-    ) {
-        Lag::Known { positions: 0, .. } => text(key!("status-takeover-local")),
-        Lag::Known { positions, .. } | Lag::AtLeast { positions, .. } if positions > 0 => say.text(
-            key!("status-takeover-behind"),
-            &[("count", i64::try_from(positions).unwrap_or(i64::MAX).into())],
+    ))
+}
+
+/// [`readiness`] in words, for `agora status`.
+pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64) -> String {
+    let text = |id| say.text(id, &[]);
+    match readiness(home, data, dir, now) {
+        Readiness::Copy(reason) => say.text(
+            key!("status-takeover-refused"),
+            &[("reason", reason.into())],
         ),
-        _ => text(key!("status-takeover-unknown")),
+        Readiness::Folder(target) => say.text(
+            key!("status-takeover-folder"),
+            &[("dir", target.display().to_string().into())],
+        ),
+        Readiness::NoCommit => text(key!("status-takeover-no-commit")),
+        Readiness::Address => text(key!("status-takeover-address")),
+        Readiness::Signer => text(key!("status-takeover-signer")),
+        Readiness::Trust => text(key!("status-takeover-trust")),
+        Readiness::Link => text(key!("status-takeover-link")),
+        Readiness::Terminal => text(key!("status-takeover-terminal")),
+        Readiness::Ready(lag) => match lag {
+            Lag::Known { positions: 0, .. } => text(key!("status-takeover-local")),
+            Lag::Known { positions, .. } | Lag::AtLeast { positions, .. } if positions > 0 => say
+                .text(
+                    key!("status-takeover-behind"),
+                    &[("count", i64::try_from(positions).unwrap_or(i64::MAX).into())],
+                ),
+            _ => text(key!("status-takeover-unknown")),
+        },
+    }
+}
+
+/// t-13685: the same for the owner's window (`agora_node::standby_ready`), as a word of `StandbyReadyChanged.reason`: ready where
+/// `agora status` says so, whatever the copy lacks. `None`: this machine is no standby.
+pub(crate) fn ready_word(
+    home: &Path,
+    data: &Path,
+    dir: &Path,
+    now: u64,
+) -> agora_node::standby_ready::Found {
+    use crate::frontdoor::{holder, load, Role};
+    let standby = load(home).is_some_and(|m| m.has(Role::Standby.name()))
+        || holder(home, Role::Standby).is_some();
+    standby.then(|| {
+        Err(match readiness(home, data, dir, now) {
+            Readiness::Ready(_) => return Ok(()),
+            Readiness::Copy(reason) => copy_word(reason),
+            Readiness::Folder(_) => "folder",
+            Readiness::NoCommit => "no_commit",
+            Readiness::Address => "address",
+            Readiness::Signer => "signer",
+            Readiness::Trust => "trust",
+            Readiness::Link => "link",
+            Readiness::Terminal => "terminal",
+        })
+    })
+}
+
+/// The word for one of [`unpromotable`]'s reasons; empty for a copy it is not sure of, which has none.
+fn copy_word(reason: &str) -> &'static str {
+    match reason.strip_prefix("cli-takeover-standby-") {
+        Some("revoked") => "revoked",
+        Some("no-copy") => "no_copy",
+        Some("diverged") => "diverged",
+        Some("broken") => "broken",
+        Some("schema") => "schema",
+        Some("other-group") => "other_group",
+        Some("newer") => "newer",
+        _ => "",
     }
 }
 
@@ -3052,6 +3126,49 @@ mod tests {
             assert_eq!(could_take_over(&s.look(), &mut cache), previous);
             assert!(line().contains("saved address"));
         }
+    }
+
+    /// t-13685: the window's word is `agora status`'s answer, only on a machine that is a standby.
+    #[test]
+    fn the_word_for_the_owners_window_is_what_status_says() {
+        use prost::Message;
+        let s = Standby::new("ready-word");
+        s.trust(true);
+        write_state(&s.dir, "following", "");
+        let word = || ready_word(&s.root, &s.data, &s.dir, now_ms());
+        assert_eq!(word(), None, "no standby");
+        std::fs::write(
+            s.root.join("machine.toml"),
+            "roles = [\"node\", \"standby\"]\n",
+        )
+        .unwrap();
+        assert!(crate::frontdoor::load(&s.root).is_some());
+        assert_eq!(word(), Some(Err("address")));
+        let record = v1::HubRecord {
+            epoch: 1,
+            addresses: vec!["desk:7443".to_string()],
+            ..Default::default()
+        };
+        std::fs::write(
+            s.data.join(agora_node::hub_record::FILE),
+            record.encode_to_vec(),
+        )
+        .unwrap();
+        assert_eq!(word(), Some(Ok(())));
+        for (state, want) in [
+            ("diverged", "diverged"),
+            ("other_group", "other_group"),
+            ("older_epoch", "newer"),
+            ("copy_unreadable", "broken"),
+            ("withdrawal_replayed", ""),
+        ] {
+            write_state(&s.dir, state, "");
+            assert_eq!(word(), Some(Err(want)), "{state}");
+        }
+        write_state(&s.dir, "following", "");
+        std::fs::create_dir_all(&s.hub_dir).unwrap();
+        std::fs::write(s.hub_dir.join("ca.pem"), b"keep").unwrap();
+        assert_eq!(word(), Some(Err("folder")));
     }
 
     #[test]

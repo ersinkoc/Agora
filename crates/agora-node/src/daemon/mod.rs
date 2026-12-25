@@ -319,6 +319,8 @@ pub struct EventSink {
     /// ADR-0041 Amendment C (t-3922): how this node last said it gates typing, said again by every announcement. Held while that is
     /// recorded, as `trusted`.
     typing: Mutex<Option<v1::NodeTyping>>,
+    /// t-13685: whether this machine could take the hub over, as it was said last, kept and said again as `typing`.
+    standby_ready: Mutex<Option<v1::StandbyReadyChanged>>,
     /// ADR-0019 Amendment A (t-645): the update channel this node follows when it takes updates from its hub (`NodeOnline.update_channel`),
     /// empty otherwise.
     update_channel: Mutex<String>,

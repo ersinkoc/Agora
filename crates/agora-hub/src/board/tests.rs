@@ -511,6 +511,7 @@ mod board_tests {
                     root_step: None,
                     agent_namespaces: Default::default(),
                     typing: None,
+                    standby_ready: None,
                     cert_ends_at_ms: 0,
                     pauses: Vec::new(),
                     jobs: Vec::new(),

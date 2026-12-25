@@ -153,6 +153,7 @@ impl EventSink {
             hub_link: std::sync::atomic::AtomicU8::new(HubLinkState::None.byte()),
             trusted: Mutex::new(None),
             typing: Mutex::new(None),
+            standby_ready: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
             update_auto: Mutex::new((String::new(), String::new())),
             missing_projects: Mutex::new(Vec::new()),
@@ -733,6 +734,7 @@ impl EventSink {
                 self.restate(Body::NodeTyping(t.clone()));
             }
         }
+        self.restate_standby_ready();
         {
             let github = self.github.lock().unwrap_or_else(|e| e.into_inner());
             for report in github.values() {
@@ -1992,6 +1994,21 @@ impl EventSink {
         let last = self.typing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = &*last {
             self.restate(Body::NodeTyping(t.clone()));
+        }
+    }
+
+    /// t-13685: whether this machine, a standby, could take the hub over ([`crate::standby_ready`]).
+    pub fn standby_ready(&self, said: v1::StandbyReadyChanged) {
+        let mut last = self.standby_ready.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(said.clone());
+        self.record(Body::StandbyReadyChanged(said));
+    }
+
+    /// t-13685: the same again, for the reason [`Self::restate_typing`] gives. Nothing before the first report.
+    pub fn restate_standby_ready(&self) {
+        let last = self.standby_ready.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = &*last {
+            self.restate(Body::StandbyReadyChanged(s.clone()));
         }
     }
 

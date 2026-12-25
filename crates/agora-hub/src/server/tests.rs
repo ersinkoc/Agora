@@ -2669,6 +2669,97 @@ mod event_writer_tests {
         (node, link)
     }
 
+    /// t-13685: whether a standby could take over reaches the owner's full window alone, as an event and in the snapshot; what a link that
+    /// did not agree sends is stored blank.
+    #[tokio::test]
+    async fn a_standbys_readiness_is_for_the_owners_full_window_only() {
+        use crate::server::commands::owner_window_only;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let ready = v1::event::Body::StandbyReadyChanged(v1::StandbyReadyChanged {
+            state: v1::StandbyReady::No.into(),
+            reason: "no_commit".into(),
+            checked_at_ms: 9,
+        });
+        let mut links = Vec::new();
+        for (node, caps) in [
+            ("old", &[][..]),
+            (
+                "new",
+                &[agora_protocol::handshake::HUB_STANDBY_READY_V1][..],
+            ),
+        ] {
+            let (mut link, task) = open_link(&hub, node, caps).await;
+            let event = v1::Event {
+                producer_id: node.into(),
+                seq: 2,
+                at_ms: 2,
+                body: Some(ready.clone()),
+            };
+            let folder = v1::Event {
+                producer_id: node.into(),
+                seq: 3,
+                at_ms: 3,
+                body: Some(v1::event::Body::CheckoutDiscovered(
+                    v1::CheckoutDiscovered {
+                        checkout_id: "c1".into(),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/p".into(),
+                    },
+                )),
+            };
+            for payload in [
+                online(node, 1),
+                event.encode_to_vec(),
+                folder.encode_to_vec(),
+            ] {
+                link.send(&frame(STREAM_EVENTS, kinds::EVENT, payload))
+                    .await
+                    .unwrap();
+            }
+            links.push((link, task));
+        }
+        let stored = |node: &str, seq: u64| {
+            let rows = hub.subscribe(Some(0)).unwrap().backlog.all().unwrap();
+            rows.into_iter()
+                .find(|d| d.event.producer_id == node && d.event.seq == seq)
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while stored("old", 3).is_none() || stored("new", 3).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both rows applied");
+        assert!(stored("old", 2).unwrap().event.body.is_none());
+        let kept = stored("new", 2).unwrap();
+        assert_eq!(kept.event.body.as_ref(), Some(&ready));
+        assert!(owner_window_only(&kept.event));
+        let view = hub.view().0.clone();
+        let of = |snap: v1::Snapshot, node: &str| {
+            let n = snap.nodes.into_iter().find(|n| n.node_id == node).unwrap();
+            n.standby_ready.map(|s| (s.state(), s.reason))
+        };
+        let said = Some((v1::StandbyReady::No, "no_commit".to_string()));
+        assert_eq!(of(snapshot_for_client(&view, 9, true), "new"), said);
+        assert_eq!(of(snapshot_for_client(&view, 9, true), "old"), None);
+        assert_eq!(
+            of(snapshot_for_client(&view, 9, false), "new"),
+            None,
+            "a member"
+        );
+        let cut = crate::scope::Scope::from_view(["new/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(
+            of(snapshot_for_client(&cut, 9, true), "new"),
+            None,
+            "a scoped window"
+        );
+        for (link, task) in links {
+            drop(link);
+            let _ = task.await;
+        }
+    }
+
     /// ADR-0041 Amendment C (t-3922), the event paths: a typing report reaches a window live, from the store on a replay, and as a
     /// node's restatement after a resync (another row on the same link) through `send_shown`, which gives its reason to the owner's
     /// full window only. Only an agreed link's report is kept.

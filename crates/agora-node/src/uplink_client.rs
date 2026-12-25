@@ -150,6 +150,8 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_ACTIVITY_V1,
     // ADR-0041 Amendment C (t-3922): says how it gates typing (`NodeTyping`); a hub that did not agree gets it without its body.
     agora_protocol::handshake::NODE_TYPING_V1,
+    // t-13685: a standby machine says whether it could take the hub over (`StandbyReadyChanged`), the same way.
+    agora_protocol::handshake::HUB_STANDBY_READY_V1,
     // t-3741: takes a person's Team chat message (`MeshPost.from_person`) only from a hub that agreed, into the agent's inbox.
     agora_protocol::handshake::TEAM_CHAT_POST_V1,
     // ADR-0192 (t-10595): takes a copy of the owner's message to every agent with its mark (`MeshPost.broadcast`) only from a hub that

@@ -1969,6 +1969,16 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         note: agora_node::root_step::note_path(&h),
         named: confinementcmd::profile_program(),
     });
+    // t-13685: on a standby machine the node says whether it could take the hub over, as `agora status` finds it.
+    let (at, data) = (h.clone(), cfg.data_dir.clone());
+    agora_node::standby_ready::configure(move || {
+        standbyrun::ready_word(
+            &at,
+            &data,
+            &at.join("standby"),
+            agora_node::grants::now_ms(),
+        )
+    });
     // ADR-0210: before a pause a person is told whether this node starts by itself after a restart of the machine.
     agora_node::login_service::set_name(servicecmd::service_name(frontdoor::Role::Node));
     // ADR-0079: agents start through the terminal holder where there is one, so they outlive this node.

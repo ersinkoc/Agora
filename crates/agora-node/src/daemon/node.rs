@@ -2718,6 +2718,7 @@ impl Node {
                 .spawn(move || {
                     let mut said: Option<Vec<String>> = None;
                     let mut typing_said: Option<agora_protocol::v1::NodeTyping> = None;
+                    let mut standby = crate::standby_ready::Watch::default();
                     while !stop.load(Ordering::Acquire) {
                         let now = devices.trusted_ids(crate::grants::now_ms());
                         if said.as_ref() != Some(&now) {
@@ -2735,6 +2736,10 @@ impl Node {
                                 ev.node_typing(typing.clone());
                                 typing_said = Some(typing);
                             }
+                        }
+                        // t-13685: whether this machine, a standby, could take the hub over.
+                        if let Some(ready) = standby.due(crate::grants::now_ms()) {
+                            ev.standby_ready(ready);
                         }
                         rest(Duration::from_secs(2), &stop);
                     }

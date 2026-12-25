@@ -62,7 +62,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::MESH_UNREAD_BOX_V1,
     agora_protocol::handshake::MESH_WAKE_TURN_V1,
     agora_protocol::handshake::JOB_RESOURCES_V1,
-    agora_protocol::handshake::HUB_STANDBY_READY_V1,
     agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     agora_protocol::handshake::REMOTE_PROXY_V1,
     agora_protocol::handshake::HUB_REPLICA_MEMBERS_V1,
@@ -281,6 +280,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0041 Amendment C (t-3922 step 3): a node's `NodeTyping`, kept per machine in `NodeSnapshot.typing`, its reason for the
     // owner's full window only (`agora_hub::projection`, `scope` and `session` tests); a link that did not agree stores it blank.
     agora_protocol::handshake::NODE_TYPING_V1,
+    // t-13685: a standby machine's `StandbyReadyChanged`, kept per machine in `NodeSnapshot.standby_ready`, for the owner's full window
+    // only; a link that did not agree stores it blank.
+    agora_protocol::handshake::HUB_STANDBY_READY_V1,
     // t-3741 (the hub step): a person's Team chat post, handed to the agents of a node that agreed it as `MeshPost.from_person`
     // (`agora_hub::hub::team_chat`).
     agora_protocol::handshake::TEAM_CHAT_POST_V1,

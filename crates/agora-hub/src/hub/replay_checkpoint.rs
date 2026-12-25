@@ -26,7 +26,7 @@ use crate::projection::View;
 use crate::store::{EventStore, SqliteStore, StoreError};
 
 const MAGIC: &[u8] = b"agora-checkpoint\0";
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 /// How many events of the log a checkpoint is tied to: the ones at an eighth, two eighths ... of its position (the last is at it). A log
 /// that was replaced (an import, a restore) and happens to hold the same event at the position is still refused by the others.
 const ANCHORS: u64 = 8;
@@ -754,8 +754,8 @@ mod tests {
         assert_eq!(
             (FORMAT, sum.as_str()),
             (
-                10,
-                "a860bb1134602a8863dd1f6ddf81d4eb735a330cd6219fb41dfd78e6a44013d1"
+                11,
+                "25e71da2935d08ff4108a6e0d860dbe2b63de976b0bf3b92674a08c4438077be"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );

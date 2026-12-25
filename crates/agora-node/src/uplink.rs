@@ -198,6 +198,9 @@ impl Uplink {
         if replay == Replay::Resumed && agreed(agora_protocol::handshake::NODE_TYPING_V1) {
             self.sink.restate_typing();
         }
+        if replay == Replay::Resumed && agreed(agora_protocol::handshake::HUB_STANDBY_READY_V1) {
+            self.sink.restate_standby_ready();
+        }
         // ADR-0210: a hub that did not know of pauses until now got them without their body.
         if replay == Replay::Resumed && agreed(agora_protocol::handshake::AGENTS_PAUSE_V1) {
             self.sink.restate_pauses();

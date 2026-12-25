@@ -676,7 +676,7 @@ fn fitted_window_snapshot(
                 // The schema step of 2026-12-25: each is kept from its own hub step on.
                 confinement_sockets: String::new(),
                 confinement_offline: String::new(),
-                standby_ready: None,
+                standby_ready: n.standby_ready.clone().filter(|_| owner),
                 ssh_tunnel: None,
             })
             .collect(),
@@ -1306,6 +1306,13 @@ impl LegacyTasks {
 /// read leaves it not known, 0).
 fn with_live_facts(view: View, hub: &Hub) -> View {
     let mut view = with_live_standbys(view, hub);
+    // t-13685: only of a machine whose standby grant holds now; the hub keeps whatever a machine says of itself.
+    let said = view.nodes.iter_mut();
+    for (id, n) in said.filter(|(_, n)| n.standby_ready.is_some()) {
+        if !hub.standby_in_force(id, now_ms()) {
+            n.standby_ready = None;
+        }
+    }
     for p in view.nodes.values_mut().flat_map(|n| &mut n.pauses) {
         name_pause_person(hub, p);
     }
@@ -3722,6 +3729,50 @@ mod standby_snapshot_tests {
         };
         assert_eq!(shown(true), Some(grant("laptop", false, 2)));
         assert_eq!(shown(false), None);
+    }
+
+    /// t-13685: a machine's word that it could take over is shown while its standby grant holds: never one without a grant, and gone at
+    /// once with a withdrawal, on the same link.
+    #[test]
+    fn a_standbys_readiness_is_shown_only_while_its_grant_holds() {
+        use crate::replica::tests::{enrol, grant as sign, hub_with_standby, Scratch};
+        let dir = Scratch::new("ready-grant");
+        let (hub, owner) = hub_with_standby(&dir.0);
+        enrol(hub.store(), "stranger", "s-2", 1);
+        let shown = |node: &str| {
+            let mut view = hub.view().0.clone();
+            for id in ["laptop", "stranger"] {
+                for (seq, body) in [
+                    Body::NodeOnline(v1::NodeOnline {
+                        node_id: id.into(),
+                        ..Default::default()
+                    }),
+                    Body::StandbyReadyChanged(v1::StandbyReadyChanged {
+                        state: v1::StandbyReady::Yes.into(),
+                        reason: String::new(),
+                        checked_at_ms: 9,
+                    }),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    view.apply(&v1::Event {
+                        producer_id: id.into(),
+                        seq: seq as u64 + 1,
+                        at_ms: 1,
+                        body: Some(body),
+                    });
+                }
+            }
+            assert!(view.nodes[node].standby_ready.is_some(), "kept as said");
+            let nodes = snapshot_for_client(&with_live_facts(view, &hub), 0, true).nodes;
+            let n = nodes.into_iter().find(|n| n.node_id == node).unwrap();
+            n.standby_ready.map(|s| s.state())
+        };
+        assert_eq!(shown("laptop"), Some(v1::StandbyReady::Yes));
+        assert_eq!(shown("stranger"), None);
+        sign(&hub, &owner, "laptop", false, 20);
+        assert_eq!(shown("laptop"), None);
     }
 
     /// ADR-0157 Amendment A: the folders a machine could not open are in the owner's full snapshot only, within their caps, and each

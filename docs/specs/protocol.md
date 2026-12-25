@@ -3344,7 +3344,12 @@ writes and reads each part and what an older version does: [the supplement](../r
 - **What confinement really closes on a machine.** `confinement_sockets` (`full`, `abstract_only`, `none`; ADR-0083 Amendment B) and
   `confinement_offline` (`full`, `no_ip`, `none`; t-10728) in `NodeOnline` (17, 18) and `NodeSnapshot` (37, 39). Empty is not known.
 - **A standby's readiness** (t-13685): `StandbyReadyChanged` (Event 150, gated by `hub.standby_ready.v1`), kept in `NodeSnapshot.standby_ready`
-  (40). The owner's full window only.
+  (40). The owner's full window only. Built (node and hub; the window's part follows): the node of a machine that has the standby role, or
+  whose standby runs, looks every 30 s at what `agora status` looks at, and says a change, and the same answer again after an hour. `YES` is
+  where `agora status` says ready, whatever the copy lacks; an empty reason with `NO` is a copy it is not sure of; `UNSPECIFIED` says the
+  machine is no standby any more. The hub keeps the machine's own word only, a reason only with `NO` and only as `[a-z_]` of at most 64
+  bytes, keeps it while the machine is offline, and clears it at each new link, where the node says it again. In a snapshot it is given out
+  only while the machine's standby grant holds. The event is passed on as the machine said it, so a window shows it only beside a grant.
 - **Why an SSH machine is offline** (ADR-0032): `SshTunnelChanged` (Event 152), the hub's own word, sent only for a tunnel whose name is the machine's id and refused from a node; kept in
   `NodeSnapshot.ssh_tunnel` (41). The owner's full window only.
 - **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`.

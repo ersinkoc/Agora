@@ -98,10 +98,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
   security read of its own: the ledger names the agent's project.
-- **Show whether the standby can take over in the owner's window** (t-13685, **decision**). The window knows how recently
-  the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
-  which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window
-  needs an ADR and approval for an additive schema change so the standby can report a reason code and the time it checked.
+- **Show whether the standby can take over in the owner's window** (t-13685). The node says it and the hub keeps it for the owner's full
+  window (`NodeSnapshot.standby_ready`); the window does not show it yet, so the owner still checks with `agora status` there.
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
   team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card lost before
   [ADR-0125 Amendment D](../adr/0125-review-a-task-before-accepting-it.md) can stay "Doing" there with no way to remove it. A saved ordinary board now survives a restart;

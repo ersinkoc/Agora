@@ -88,6 +88,8 @@ pub struct NodeSession<S> {
     teams: bool,
     /// ADR-0041 Amendment C (t-3922): this link agreed on `node.typing.v1`, so a typing report is kept with its body.
     node_typing: bool,
+    /// t-13685: this link agreed on `hub.standby_ready.v1`, so a standby's readiness is kept with its body.
+    standby_ready: bool,
     jobs: bool,
     /// ADR-0210: this link agreed on `agents.pause.v1`, so a pause is kept with its body.
     pauses: bool,
@@ -176,6 +178,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             quota_routes: false,
             teams: false,
             node_typing: false,
+            standby_ready: false,
             jobs: false,
             pauses: false,
             unread_keys: false,
@@ -212,6 +215,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::JOB_V1);
+        self.standby_ready = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::HUB_STANDBY_READY_V1);
         self.node_typing = welcome
             .capabilities
             .iter()
@@ -409,6 +416,11 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             // ADR-0210: a pause that no node says in this shape reaches no window either.
             || matches!(&ev.body,Some(agora_protocol::v1::event::Body::AgentsPauseChanged(p))
                 if !self.pauses || !crate::projection::pauses::valid(p))
+            || (!self.standby_ready
+                && matches!(
+                    &ev.body,
+                    Some(agora_protocol::v1::event::Body::StandbyReadyChanged(_))
+                ))
             || (!self.node_typing
                 && matches!(
                     &ev.body,
@@ -597,6 +609,14 @@ pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
             let mut kept = ev.clone();
             if let Some(Body::NodeTyping(t)) = kept.body.as_mut() {
                 t.reason.clear();
+            }
+            Some(kept.encode_to_vec())
+        }
+        // t-13685: the same for a standby's reason.
+        Some(Body::StandbyReadyChanged(s)) if !crate::projection::standby_reason_kept(s) => {
+            let mut kept = ev.clone();
+            if let Some(Body::StandbyReadyChanged(s)) = kept.body.as_mut() {
+                s.reason.clear();
             }
             Some(kept.encode_to_vec())
         }

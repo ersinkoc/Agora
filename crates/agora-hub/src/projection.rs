@@ -81,6 +81,9 @@ pub struct NodeView {
     /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
     /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
     pub typing: Option<agora_protocol::v1::NodeTyping>,
+    /// t-13685: whether the machine, a standby, could take this hub over, as it said last (through [`standby_ready_kept`]); kept while
+    /// it is offline. `None`: not known, or no standby. The owner's full window only.
+    pub standby_ready: Option<agora_protocol::v1::StandbyReadyChanged>,
     /// t-6183 (M7.3): when the machine's newest unrevoked certificate ends (milliseconds), from the hub's own device rows; 0: not known.
     /// No event says it: the projection leaves it 0, and a window's snapshot is given it as it is sent (`server::client`).
     pub cert_ends_at_ms: u64,
@@ -110,6 +113,28 @@ pub(crate) fn typing_kept(
         kept.reason.clear();
     }
     kept
+}
+
+/// t-13685: whether a standby's report may be kept as it is: a reason only with `NO`, a word of at most 64 bytes of `[a-z_]`.
+pub(crate) fn standby_reason_kept(said: &agora_protocol::v1::StandbyReadyChanged) -> bool {
+    said.reason.is_empty()
+        || (said.state() == agora_protocol::v1::StandbyReady::No
+            && said.reason.len() <= 64
+            && said
+                .reason
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'_'))
+}
+
+/// t-13685: a standby's report as the hub keeps it: no reason that [`standby_reason_kept`] refuses; `None` for one that says nothing.
+pub(crate) fn standby_ready_kept(
+    said: &agora_protocol::v1::StandbyReadyChanged,
+) -> Option<agora_protocol::v1::StandbyReadyChanged> {
+    let mut kept = said.clone();
+    if !standby_reason_kept(said) {
+        kept.reason.clear();
+    }
+    (said.state() != agora_protocol::v1::StandbyReady::Unspecified).then_some(kept)
 }
 
 /// ADR-0197 (t-11275): the most children an `AgentResources` names, and a child's name at most (bytes), as the node sends them.
@@ -318,6 +343,7 @@ impl NodeView {
             root_step: None,
             agent_namespaces: Default::default(),
             typing: None,
+            standby_ready: None,
             cert_ends_at_ms: 0,
             jobs: Vec::new(),
             pauses: Vec::new(),
@@ -2143,6 +2169,7 @@ impl View {
                     // node that says it restates it on each new link). Its end keeps the last report, shown as last known.
                     if e.up {
                         n.typing = None;
+                        n.standby_ready = None;
                     }
                 }
                 if e.up && !stale {
@@ -2929,6 +2956,12 @@ impl View {
             Body::JobChanged(j) => self.job_changed(producer,j),
             Body::AgentsPauseChanged(p) => self.pause_changed(producer, p),
             // The schema step of 2026-12-25: nothing is kept of these until each one's hub step.
+            // t-13685: the newest report of the producer's own machine; one that says nothing clears it (no standby any more).
+            Body::StandbyReadyChanged(e) if producer != RESERVED_HUB_ID => {
+                if let Some(n) = self.nodes.get_mut(producer) {
+                    n.standby_ready = standby_ready_kept(e);
+                }
+            }
             Body::StandbyReadyChanged(_) | Body::JobResources(_) | Body::SshTunnelChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
@@ -5310,6 +5343,47 @@ pub(crate) mod tests {
             link("n1", true, NodeLinkReason::Replaced, 2, 5),
         ));
         assert_eq!(of(&v), Some(NodeTypingMode::Free));
+    }
+
+    /// t-13685: a standby's report is kept while it is offline, cleared by a new link and by "no standby", never taken from another
+    /// producer than the machine, and only a word of the hub's shape is kept as its reason.
+    #[test]
+    fn a_standbys_readiness_is_the_machines_own_and_ends_with_a_new_link() {
+        use agora_protocol::v1::{StandbyReady, StandbyReadyChanged};
+        let hub = RESERVED_HUB_ID;
+        let says = |state: StandbyReady, reason: &str| {
+            Body::StandbyReadyChanged(StandbyReadyChanged {
+                state: state.into(),
+                reason: reason.into(),
+                checked_at_ms: 9,
+            })
+        };
+        let of = |v: &View| {
+            let said = v.nodes.get("n1").and_then(|n| n.standby_ready.clone());
+            said.map(|s| (s.state(), s.reason, s.checked_at_ms))
+        };
+        let no = |reason: &str| Some((StandbyReady::No, reason.to_string(), 9));
+        let yes = Some((StandbyReady::Yes, String::new(), 9));
+        let mut v = View::default();
+        v.apply(&ev(hub, 1, link("n1", true, NodeLinkReason::Opened, 1, 1)));
+        v.apply(&ev("n1", 1, node_online("n1")));
+        assert_eq!(of(&v), None);
+        v.apply(&ev("n1", 2, says(StandbyReady::No, "no_commit")));
+        assert_eq!(of(&v), no("no_commit"));
+        v.apply(&ev("n1", 3, says(StandbyReady::No, "Run THIS now")));
+        assert_eq!(of(&v), no(""));
+        v.apply(&ev("n1", 4, says(StandbyReady::Yes, "folder")));
+        assert_eq!(of(&v), yes);
+        v.apply(&ev(hub, 2, says(StandbyReady::No, "link")));
+        v.apply(&ev("ghost", 1, says(StandbyReady::No, "link")));
+        assert_eq!(of(&v), yes, "another producer's word is not the machine's");
+        v.apply(&ev(hub, 3, link("n1", false, NodeLinkReason::Closed, 1, 2)));
+        assert_eq!(of(&v), yes, "last known");
+        v.apply(&ev(hub, 4, link("n1", true, NodeLinkReason::Opened, 2, 3)));
+        assert_eq!(of(&v), None, "a new link");
+        v.apply(&ev("n1", 5, says(StandbyReady::Yes, "")));
+        v.apply(&ev("n1", 6, says(StandbyReady::Unspecified, "")));
+        assert_eq!(of(&v), None, "no standby any more");
     }
 
     fn link(node: &str, up: bool, reason: NodeLinkReason, generation: u64, heard: u64) -> Body {
