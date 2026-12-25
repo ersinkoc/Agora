@@ -142,11 +142,10 @@ export function altImageKey(e: KeyLike, mac: boolean): string | undefined {
   return e.key === 'v' || e.key === 'V' ? '\x1bv' : undefined;
 }
 
-/** The images on a clipboard that holds images and no plain text (text always wins, as with a paste), else undefined: also when the
- *  browser refuses the read. Each is named for its place, since a clipboard image has no file name. */
+/** The images on a clipboard that holds images and no plain text (text always wins, as with a paste), else undefined. Each is named for its
+ *  place, since a clipboard image has no file name. A read the browser refuses throws. */
 export async function clipboardImages(c: Pick<Clipboard, 'read'>): Promise<File[] | undefined> {
-  let items: ClipboardItems;
-  try { items = await c.read(); } catch { return undefined; }
+  const items = await c.read();
   if (items.some((i) => i.types.includes('text/plain'))) return undefined;
   const files: File[] = [];
   for (const item of items) {

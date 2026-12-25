@@ -115,7 +115,10 @@ left out: notes.txt, big.png, b.pdf."; more: "… and 2 more"), then each reason
   - a pane that takes no images (a Shell, an agent of another kind, a machine without `agent.attach.v1`), Shift+Alt+V, AltGr (Ctrl+Alt,
     a typing key on many layouts) and any other key are left to the terminal as before, and the clipboard is not read. A page served over
     plain HTTP has no clipboard call, so Alt+V is unchanged there;
-  - tested in Chromium (e2e I9); Firefox, Safari and the desktop app's webviews are untested for the read, and fall back to `ESC v` when
+  - in the Linux desktop app, whose webview refuses the read, the app reads the image itself
+    ([ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md), `net/desktopClipboard.ts`): one PNG of at most 8 MiB, only when no
+    plain text is beside it. One that is too large is said as a dropped one is. Paste in the menu brings no image there;
+  - tested in Chromium (e2e I9); Firefox, Safari and the other webviews are untested for the read, and fall back to `ESC v` when
     it is missing or refused.
 
   On a Mac, Option+V types a character (Option is not Meta in the window), so it is left alone there; Command+V pastes an image.

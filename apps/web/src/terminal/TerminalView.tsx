@@ -189,7 +189,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       pendingPaste.current = question;
       setPasteQuestion(question);
     });
-    r.onImagePaste?.((files) => { if (renderer.current === r && sourceNow.current === source) takeImages.current(files); },
+    r.onImagePaste?.((files, refused) => { if (renderer.current === r && sourceNow.current === source) takeImages.current(files, refused); },
       () => imagesOnNow.current && renderer.current === r && sourceNow.current === source);
     r.setPrefs(terminalPrefs());
     r.mount(el);

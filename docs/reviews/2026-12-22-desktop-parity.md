@@ -17,7 +17,7 @@ cell is not known. Windows was not run in this round.
 | Full screen, `navigator.locks`, notifications, reading the clipboard, share | 12-22: the page reports each as present; none was used, see below | | |
 | Signs in with a passkey | 12-22: reported as present, but at an address (127.0.0.1) both browser engines answer SecurityError (F518130, a change waits for the maintainer) | | |
 | Picks a file to send | not tried, see below | 12-22: the system's dialog opens, a second time too, and a file reaches the page; choosing it by its full name was not driven | wry opens the system's panel on macOS |
-| Pastes into a terminal | not tried, see below | 12-22: Ctrl+Shift+V right; **Paste in the menu did nothing** (it names the keys now), **Alt+V sends no image**: the webview refuses the page the clipboard ([ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md): the app can read the image since t-15490, the window does not ask for it yet) | |
+| Pastes into a terminal | not tried, see below | 12-22: Ctrl+Shift+V right; **Paste in the menu did nothing** (it names the keys now), **Alt+V sends no image**: the webview refuses the page the clipboard ([ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md): mended by t-15490 for Alt+V) | |
 | A preview in the window | 12-19 | 12-19; 12-22: a blob click inside one keeps the window and saves nothing | |
 | Links and new windows go to the browser | 12-05, 12-06 | 12-05, 12-06 | Windows: seen the same days |
 | Saving from inside a preview's or a plugin's frame | | 12-22: nothing saved, the window stays | the frames have no `allow-downloads`, in a browser too |

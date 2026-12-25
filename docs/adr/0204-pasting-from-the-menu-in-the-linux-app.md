@@ -1,5 +1,5 @@
 # 0204. Pasting from the menu and pasting images in the Linux desktop app
-Status: Accepted 2026-12-25 (the maintainer, in agent-305's window), as recommended: images only, no text. The app's part is built (t-15490); the window's call follows.
+Status: Accepted 2026-12-25 (the maintainer, in agent-305's window), as recommended: images only, no text. Built (t-15490).
 Date: 2026-12-22
 
 Proposed by agent-69 for t-13191 (agent-305 read the design). It adds to ADR-0048 decision 2 (what the hub's page may ask the app).

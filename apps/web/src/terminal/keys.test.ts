@@ -271,11 +271,11 @@ describe('Alt+V for a clipboard image', () => {
     expect(files?.map((f) => [f.name, f.type, f.size])).toEqual([['clipboard-1.png', 'image/png', 6], ['clipboard-2.gif', 'image/gif', 6]]);
   });
 
-  it('takes nothing when there is plain text, no image, a refused read, or no image that can be read', async () => {
+  it('takes nothing when there is plain text, no image, or no image that can be read; a refused read throws', async () => {
     expect(await clipboardImages(board([item(['text/plain', 'image/png'])]))).toBeUndefined();
     expect(await clipboardImages(board([item(['text/html'])]))).toBeUndefined();
     expect(await clipboardImages(board([]))).toBeUndefined();
-    expect(await clipboardImages(board(new DOMException('', 'NotAllowedError')))).toBeUndefined();
+    await expect(clipboardImages(board(new DOMException('', 'NotAllowedError')))).rejects.toThrow();
     expect(await clipboardImages(board([item(['image/png'], true)]))).toBeUndefined();
     expect((await clipboardImages(board([item(['image/png'], true), item(['image/webp'])])))?.map((f) => f.name)).toEqual(['clipboard-1.webp']);
   });

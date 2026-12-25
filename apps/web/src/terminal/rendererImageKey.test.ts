@@ -58,21 +58,33 @@ const clipboard = (types: string[] | 'refused' | Promise<never>) => {
   } } });
 };
 let taken: File[][];
+let refusals: unknown[];
 let takes: boolean;
 const renderer = () => {
   const r = new XtermRenderer();
-  r.onImagePaste((files) => { taken.push(files); }, () => takes);
+  r.onImagePaste((files, refused) => { taken.push(files); refusals.push(refused); }, () => takes);
   return r;
+};
+
+// The desktop app around the page: its answer to `read_clipboard_image`, thrown when it is a string.
+let asked: string[];
+const app = (gives: Uint8Array | string | undefined) => {
+  asked = [];
+  Object.assign(window, gives === undefined ? { isTauri: undefined, __TAURI_INTERNALS__: undefined } : { isTauri: true, __TAURI_INTERNALS__: { invoke: async (cmd: string) => {
+    asked.push(cmd);
+    if (typeof gives === 'string') throw gives;
+    return gives.buffer;
+  } } });
 };
 
 // The terminal's own text field has the focus, as when a person types in it.
 beforeEach(() => {
-  xterm.input = []; reads = 0; taken = []; takes = true;
+  xterm.input = []; reads = 0; taken = []; refusals = []; takes = true;
   xterm.textarea = document.createElement('textarea');
   document.body.append(xterm.textarea);
   xterm.textarea.focus();
 });
-afterEach(() => { Reflect.deleteProperty(navigator, 'clipboard'); xterm.textarea?.remove(); vi.useRealTimers(); });
+afterEach(() => { app(undefined); Reflect.deleteProperty(navigator, 'clipboard'); xterm.textarea?.remove(); vi.useRealTimers(); });
 
 it('sends an image on the clipboard as a pasted one, and types nothing', async () => {
   clipboard(['image/png']);
@@ -157,4 +169,40 @@ it('gives the program ESC v when the clipboard has not answered in time, and dro
   await settle();
   expect(taken).toEqual([]);
   expect(xterm.input).toEqual(['\x1bv']);
+});
+
+// ADR-0204: the Linux desktop app's webview refuses the page's read.
+it('takes the image the desktop app reads when its webview refuses the read or has none', async () => {
+  app(new Uint8Array([1, 2, 3]));
+  clipboard('refused');
+  renderer();
+  expect(xterm.key?.(altV())).toBe(false);
+  await settle();
+  Reflect.deleteProperty(navigator, 'clipboard');
+  expect(xterm.key?.(altV())).toBe(false);
+  await settle();
+  expect(asked).toEqual(['read_clipboard_image', 'read_clipboard_image']);
+  expect(taken.map((f) => f.map((x) => [x.name, x.type, x.size]))).toEqual([[['clipboard-1.png', 'image/png', 3]], [['clipboard-1.png', 'image/png', 3]]]);
+  expect(xterm.input).toEqual([]);
+});
+
+it("asks the desktop app only after a refusal, says an image that is too large, and gives the program ESC v for the rest", async () => {
+  app(new Uint8Array([1]));
+  clipboard(['text/plain']);
+  renderer();
+  expect(xterm.key?.(altV())).toBe(false);
+  await settle();
+  expect(asked).toEqual([]);
+  expect(xterm.input).toEqual(['\x1bv']);
+  clipboard('refused');
+  app('clipboard.no_image');
+  expect(xterm.key?.(altV())).toBe(false);
+  await settle();
+  expect(xterm.input).toEqual(['\x1bv', '\x1bv']);
+  expect(taken).toEqual([]);
+  app('clipboard.too_large');
+  expect(xterm.key?.(altV())).toBe(false);
+  await settle();
+  expect(taken).toEqual([[]]);
+  expect(refusals).toEqual([['too-large']]);
 });

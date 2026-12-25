@@ -16,6 +16,9 @@ import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer } from './clipboard';
 import { PasteGate, type PasteConfirm } from './paste';
+import { inDesktopApp } from '../net/desktopShell';
+import type { DropRefusal } from '../net/desktopDrop';
+import { shellClipboardImage, type ClipboardImage } from '../net/desktopClipboard';
 import { ALT_IMAGE_WAIT_MS, altImageKey, clipboardImages, KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
 import { openLink, safeLink } from './links';
 import { type PluginLinkHost, type TerminalPluginLink, pluginLinkProvider } from './pluginLinks';
@@ -23,6 +26,9 @@ import { searchDecorations, toHex } from './searchColours';
 import { followMouseEncoding } from './mouse';
 import { TouchScroll, Wheel, type WheelAction } from './wheel';
 import { keepWidthsMeasured } from './widthCache';
+
+/** Images for the pane, and why others with them cannot go. */
+export type TakeImages = (files: File[], refused?: readonly DropRefusal[]) => void;
 
 export interface TerminalRenderer {
   mount(el: HTMLElement): void;
@@ -54,7 +60,7 @@ export interface TerminalRenderer {
   onPasteConfirm(cb: (text: string, decide: (paste: boolean) => void) => void): void;
   /** ADR-0199: where a paste of files with no text goes; a renderer without it ignores image pastes. */
   /** `takes` says whether the pane takes images now: only then does Alt+V read the clipboard (ADR-0199 step 4). */
-  onImagePaste?(cb: ((files: File[]) => void) | undefined, takes?: () => boolean): void;
+  onImagePaste?(cb: TakeImages | undefined, takes?: () => boolean): void;
   /** Whether the program asked for application cursor keys (DECCKM), which changes the bytes an arrow sends. */
   applicationCursor(): boolean;
   focus(): void;
@@ -143,7 +149,7 @@ export class XtermRenderer implements TerminalRenderer {
   private pasteGate = new PasteGate();
   private pasteCb: PasteConfirm | undefined;
   // ADR-0199 (t-11708): a paste with files and no text goes here, when the pane takes images.
-  private imagePasteCb: ((files: File[]) => void) | undefined;
+  private imagePasteCb: TakeImages | undefined;
   private imageKeyTakes: (() => boolean) | undefined;
   private findCb: (() => void) | undefined;
   private menuCb: ((x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void) | undefined;
@@ -438,19 +444,21 @@ export class XtermRenderer implements TerminalRenderer {
     const passed = altImageKey(e, MAC);
     const take = this.imagePasteCb;
     const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
-    if (passed !== undefined && !e.repeat && focused && take && this.imageKeyTakes?.() && typeof clipboard?.read === 'function') {
+    const read = typeof clipboard?.read === 'function';
+    if (passed !== undefined && !e.repeat && focused && take && this.imageKeyTakes?.() && (read || inDesktopApp())) {
       e.preventDefault();
       const signal = this.listeners.signal;
       let answered = false;
-      const answer = (files: File[] | undefined) => {
+      const answer = (image: ClipboardImage | undefined) => {
         if (answered || signal.aborted) return;
         answered = true;
         clearTimeout(timer);
-        if (files && this.imagePasteCb === take && this.imageKeyTakes?.()) take(files);
+        if (image && this.imagePasteCb === take && this.imageKeyTakes?.()) take(image.files, image.refused);
         else this.term.input(passed, true);
       };
       const timer = setTimeout(() => answer(undefined), ALT_IMAGE_WAIT_MS);
-      void clipboardImages(clipboard).then(answer);
+      // ADR-0204: where the webview refuses the page's read, the Linux desktop app reads the image.
+      void (read ? clipboardImages(clipboard).then((files) => files && { files, refused: [] }, () => shellClipboardImage()) : shellClipboardImage()).then(answer);
       return false;
     }
     const bytes = terminalKey(e, { mac: MAC, enhanced: this.keys.enhanced, focused });
@@ -681,7 +689,7 @@ export class XtermRenderer implements TerminalRenderer {
   onPasteConfirm(cb: PasteConfirm): void { this.pasteCb = cb; }
 
   /** ADR-0199: where a pasted image goes (the pane's upload); undefined: an image paste does nothing, as before. */
-  onImagePaste(cb: ((files: File[]) => void) | undefined, takes?: () => boolean): void { this.imagePasteCb = cb; this.imageKeyTakes = takes; }
+  onImagePaste(cb: TakeImages | undefined, takes?: () => boolean): void { this.imagePasteCb = cb; this.imageKeyTakes = takes; }
 
   applicationCursor(): boolean {
     return this.term.modes.applicationCursorKeysMode;
