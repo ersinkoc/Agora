@@ -5,7 +5,8 @@
 //! The system `ssh` is used, so keys, agents, `ProxyJump` and `~/.ssh/config` work as the user already set them up. The hub
 //! never prompts (`BatchMode`) and never trusts an unknown host key (`StrictHostKeyChecking=yes`).
 
-use std::process::{Command, Stdio};
+use std::io::Read;
+use std::process::{ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -102,6 +103,96 @@ pub fn ssh_args(m: &Machine, hub: &str) -> Vec<String> {
     a
 }
 
+/// Why a tunnel is not up, from what `ssh` said when it ended. The words are kept in `ssh-status`, so they never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The far machine refused the forward. `ssh` says the same for a port in use (a session of ours that was cut keeps it until the
+    /// far `sshd` gives it up) and for an `sshd` that forbids forwarding.
+    PortHeld,
+    SigninRefused,
+    /// The machine's key is not in `known_hosts`, or it is another one than before.
+    HostKey,
+    Unreachable,
+    Other,
+}
+
+impl Cause {
+    pub const ALL: [Self; 5] = [
+        Self::PortHeld,
+        Self::SigninRefused,
+        Self::HostKey,
+        Self::Unreachable,
+        Self::Other,
+    ];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::PortHeld => "port_held",
+            Self::SigninRefused => "signin_refused",
+            Self::HostKey => "host_key",
+            Self::Unreachable => "unreachable",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn of_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.word() == word)
+    }
+
+    /// `said` is the end of what `ssh` wrote to its standard error. Each line is looked at alone, the last one that says something
+    /// first: a machine's own greeting comes before it. The messages are OpenSSH's own, which it does not translate.
+    fn of(said: &str) -> Self {
+        said.lines()
+            .rev()
+            .find_map(|line| {
+                let line = line.trim().to_ascii_lowercase();
+                let has = |words: &[&str]| words.iter().any(|w| line.contains(w));
+                if has(&["remote port forwarding failed for listen port"]) {
+                    Some(Self::PortHeld)
+                } else if has(&["host key verification failed"]) {
+                    Some(Self::HostKey)
+                } else if has(&["permission denied (", "too many authentication failures"]) {
+                    Some(Self::SigninRefused)
+                } else if has(&[
+                    "could not resolve hostname",
+                    "connection refused",
+                    "connection timed out",
+                    "operation timed out",
+                    "no route to host",
+                    "network is unreachable",
+                    "host is down",
+                    "not responding",
+                    "connection reset by",
+                    "connection closed by",
+                    "broken pipe",
+                ]) {
+                    Some(Self::Unreachable)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(Self::Other)
+    }
+}
+
+/// How long the end of `ssh`'s words is waited for once it has ended.
+const SAID_WAIT: Duration = Duration::from_secs(1);
+
+/// How much of what `ssh` says is kept: its last words name why it ended.
+const SAID_BYTES: usize = 4096;
+
+/// Reads `from` to its end, so `ssh` never waits for a reader, and keeps the last [`SAID_BYTES`].
+fn last_words(mut from: ChildStderr) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 1024];
+    while let Ok(n @ 1..) = from.read(&mut buf) {
+        kept.extend_from_slice(&buf[..n]);
+        let over = kept.len().saturating_sub(SAID_BYTES);
+        kept.drain(..over);
+    }
+    kept
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     Connecting,
@@ -109,6 +200,7 @@ pub enum State {
     Up,
     /// The process ended (or could not start); it is tried again after `retry_ms`.
     Down {
+        cause: Cause,
         reason: String,
         retry_ms: u64,
     },
@@ -219,16 +311,20 @@ fn supervise(
     while !stop.load(Ordering::SeqCst) {
         on_state(&m.name, &State::Connecting);
         let started = Instant::now();
-        let reason = match Command::new(program)
+        let (cause, reason) = match Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
         {
-            Err(e) => e.to_string(),
+            Err(e) => (Cause::Other, e.to_string()),
             Ok(mut child) => {
                 on_child(&m.name, Some(child.id()));
+                let (tell, said) = std::sync::mpsc::channel();
+                if let Some(err) = child.stderr.take() {
+                    std::thread::spawn(move || tell.send(last_words(err)));
+                }
                 let mut up = false;
                 loop {
                     if stop.load(Ordering::SeqCst) {
@@ -240,13 +336,19 @@ fn supervise(
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             on_child(&m.name, None);
-                            break format!("ssh ended ({status})");
+                            // A program `ssh` left behind (a `ProxyCommand`, a shared connection) may keep the pipe open: only its
+                            // last words are then missing.
+                            let said = said.recv_timeout(SAID_WAIT).unwrap_or_default();
+                            break (
+                                Cause::of(&String::from_utf8_lossy(&said)),
+                                format!("ssh ended ({status})"),
+                            );
                         }
                         Err(e) => {
                             let _ = child.kill();
                             let _ = child.wait();
                             on_child(&m.name, None);
-                            break e.to_string();
+                            break (Cause::Other, e.to_string());
                         }
                         Ok(None) => {}
                     }
@@ -264,6 +366,7 @@ fn supervise(
         on_state(
             &m.name,
             &State::Down {
+                cause,
                 reason,
                 retry_ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
             },
@@ -318,6 +421,47 @@ mod tests {
             .windows(2)
             .any(|w| w == ["-R", "127.0.0.1:17443:127.0.0.1:7443"]));
         assert_eq!(&a[a.len() - 2..], ["--", "u@h"]);
+    }
+
+    /// t-15502: the messages are those of OpenSSH 9 and 10.
+    #[test]
+    fn what_ssh_said_last_becomes_one_fixed_word() {
+        for (said, cause) in [
+            (
+                "Error: remote port forwarding failed for listen port 17443\r\n",
+                Cause::PortHeld,
+            ),
+            ("u@h: Permission denied (publickey,password).", Cause::SigninRefused),
+            (
+                "Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures",
+                Cause::SigninRefused,
+            ),
+            (
+                "No ED25519 host key is known for h and you have requested strict checking.\nHost key verification failed.",
+                Cause::HostKey,
+            ),
+            (
+                "ssh: Could not resolve hostname h: Name or service not known",
+                Cause::Unreachable,
+            ),
+            ("ssh: connect to host h port 22: Connection refused", Cause::Unreachable),
+            ("ssh: connect to host h port 22: Connection timed out", Cause::Unreachable),
+            ("ssh: connect to host h port 22: No route to host", Cause::Unreachable),
+            ("Timeout, server h not responding.", Cause::Unreachable),
+            // A greeting that speaks of the same things does not count over what ssh itself said last.
+            (
+                "Connection refused? Call us.\nWarning: remote port forwarding failed for listen port 1",
+                Cause::PortHeld,
+            ),
+            ("something else", Cause::Other),
+            ("", Cause::Other),
+        ] {
+            assert_eq!(Cause::of(said), cause, "{said}");
+        }
+        for c in Cause::ALL {
+            assert_eq!(Cause::of_word(c.word()), Some(c));
+        }
+        assert_eq!(Cause::of_word("connecting"), None);
     }
 
     #[cfg(unix)]
@@ -402,6 +546,37 @@ mod tests {
                 waits.len() >= 2 && waits[0] == 20 && waits[1] == 40,
                 "{waits:?}"
             );
+        }
+
+        /// t-15502: the word comes from the end of what ssh said, however much it said, and a program that keeps its pipe open does
+        /// not hold the next dial up.
+        #[test]
+        fn the_cause_is_read_from_the_last_words_and_a_pipe_left_open_holds_nothing_up() {
+            for (tag, body, want) in [
+                (
+                    "said",
+                    "head -c 300000 /dev/zero | tr '\\0' 'x' >&2\necho >&2\necho 'Error: remote port forwarding failed for listen port 17443' >&2\nexit 255",
+                    Cause::PortHeld,
+                ),
+                ("open", "sleep 20 &\nexit 255", Cause::Other),
+            ] {
+                let dir = tmp(tag);
+                let program = fake(&dir, body);
+                let (tell, heard) = std::sync::mpsc::channel();
+                let tell = Mutex::new(tell);
+                let _d = Dialer::start(
+                    vec![Machine::new("box", "h", 17443).unwrap()],
+                    "127.0.0.1:7443",
+                    &program,
+                    quick(),
+                    Arc::new(move |_, st| {
+                        if let State::Down { cause, .. } = st {
+                            let _ = tell.lock().unwrap().send(*cause);
+                        }
+                    }),
+                );
+                assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(want), "{tag}");
+            }
         }
 
         /// mac/agent-40 (RM-08): the caller hears each ssh process's id when it starts and `None` once it was ended.

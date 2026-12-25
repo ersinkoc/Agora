@@ -738,6 +738,64 @@ fn a_machine_added_over_ssh_gets_a_tunnel_the_hub_keeps_open() {
     }
 }
 
+/// t-15502: a cut tunnel's far port is still held by its old session: the list and the hub's own output say so, not only that ssh ended.
+#[cfg(unix)]
+#[test]
+fn a_tunnel_whose_far_port_is_held_says_so() {
+    let root = tmp("ssh-held");
+    let hub_dir = root.join("hub");
+    let fake = root.join("fake-ssh");
+    let errors = root.join("errors");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\necho 'Error: remote port forwarding failed for listen port 17443' >&2\nexit 255\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        agora(&root, args)
+            .arg("--hub-dir")
+            .arg(&hub_dir)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["hub", "ssh", "add", "box", "user@box.example"])
+        .status
+        .success());
+    let hub = agora(
+        &root,
+        &["hub", "run", "--listen", "127.0.0.1:0", "--hub-dir"],
+    )
+    .arg(&hub_dir)
+    .env("AGORA_SSH", &fake)
+    .stdout(Stdio::null())
+    .stderr(std::fs::File::create(&errors).unwrap())
+    .spawn()
+    .unwrap();
+    let _hub = Proc(hub);
+    let held = "port 17443 on that machine is still held";
+    let t0 = Instant::now();
+    loop {
+        let listed = String::from_utf8_lossy(&run(&["hub", "ssh"]).stdout).into_owned();
+        // The list may be read while a dial is under way.
+        if listed.starts_with("box user@box.example 17443 down: ") && listed.contains(held) {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "never said: {listed}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Three dials later the hub's own output still says it once.
+    std::thread::sleep(Duration::from_secs(4));
+    let said = std::fs::read_to_string(&errors).unwrap();
+    assert_eq!(said.matches(held).count(), 1, "{said}");
+}
+
 #[cfg(unix)]
 #[test]
 fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_step() {

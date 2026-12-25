@@ -3044,11 +3044,16 @@ fn start_tunnels(
         })
     };
     Some(Dialer::start_watched(
-        machines,
+        machines.clone(),
         &hub,
         &program,
         Backoff::default(),
-        on_child_state(status, states),
+        on_child_state(
+            status,
+            states,
+            say.0.clone(),
+            machines.iter().map(|m| (m.name.clone(), m.port)).collect(),
+        ),
         on_child,
     ))
 }
@@ -3093,20 +3098,49 @@ pub(crate) fn end_left_tunnels(file: &Path, stopping: bool) {
     let _ = std::fs::remove_file(file);
 }
 
-/// What the tunnels' states are written as (`ssh-status`).
+/// What the tunnels' states are written as (`ssh-status`): `connecting`, `up` or `down <cause's word> <seconds to the next try> <how ssh
+/// ended>`. The hub's own output says why a tunnel is down once, and again only when the cause changed or it was up in between.
 fn on_child_state(
     status: std::path::PathBuf,
     states: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    catalog: agora_i18n::Catalog,
+    ports: std::collections::BTreeMap<String, u16>,
 ) -> agora_hub::ssh::OnState {
+    let (say, told) = (
+        Say(catalog),
+        std::sync::Mutex::new(std::collections::BTreeMap::new()),
+    );
     use agora_hub::ssh::State;
     {
         Arc::new(move |name, st| {
+            let mut told = told.lock().unwrap_or_else(|e| e.into_inner());
+            match st {
+                State::Down {
+                    cause, retry_ms, ..
+                } if told.insert(name.to_string(), *cause) != Some(*cause) => {
+                    let port = ports.get(name).copied().unwrap_or_default();
+                    say.err(
+                        key!("cli-hub-ssh-down-log"),
+                        &[
+                            ("name", name.into()),
+                            ("why", ssh_down(&say, *cause, port, retry_ms / 1000).into()),
+                        ],
+                    );
+                }
+                State::Up => {
+                    told.remove(name);
+                }
+                _ => {}
+            }
+            drop(told);
             let text = match st {
                 State::Connecting => "connecting".to_string(),
                 State::Up => "up".to_string(),
-                State::Down { reason, retry_ms } => {
-                    format!("down, retry in {} s: {reason}", retry_ms / 1000)
-                }
+                State::Down {
+                    cause,
+                    reason,
+                    retry_ms,
+                } => format!("down {} {} {reason}", cause.word(), retry_ms / 1000),
             };
             if let Ok(mut m) = states.lock() {
                 m.insert(name.to_string(), text);
@@ -3115,6 +3149,18 @@ fn on_child_state(
             }
         })
     }
+}
+
+/// Why the tunnel to a machine is down, for a person.
+fn ssh_down(say: &Say, cause: agora_hub::ssh::Cause, port: u16, retry_s: u64) -> String {
+    say.text(
+        key!("cli-hub-ssh-down"),
+        &[
+            ("cause", cause.word().into()),
+            ("port", port.to_string().into()),
+            ("seconds", retry_s.to_string().into()),
+        ],
+    )
 }
 
 /// `agora hub ssh` lists the machines the hub keeps a tunnel to, with the last state it wrote; `agora hub ssh add NAME
@@ -3145,6 +3191,13 @@ pub fn hub_ssh(say: &Say, o: &Opts) -> ExitCode {
                     .lines()
                     .find_map(|l| l.strip_prefix(&format!("{} ", m.name)))
                     .unwrap_or("not running");
+                // Another word than one of ours (a hub of an older version wrote the file) is shown as it stands.
+                let down = state.strip_prefix("down ").and_then(|rest| {
+                    let mut w = rest.split(' ');
+                    let cause = agora_hub::ssh::Cause::of_word(w.next()?)?;
+                    Some(ssh_down(say, cause, m.port, w.next()?.parse().ok()?))
+                });
+                let state = down.as_deref().unwrap_or(state);
                 if !crate::out_line(&format!("{} {} {} {state}", m.name, m.destination, m.port)) {
                     break;
                 }

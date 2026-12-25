@@ -1070,6 +1070,14 @@ cli-hub-plugins-install-changed = the catalog or the plugins installed on this A
 cli-hub-ssh-started = Keeping SSH tunnels open to { $count } machine(s) from { $file }.
 cli-hub-ssh-skipped = { $count } line(s) of { $file } were not understood and are ignored. Each line is `NAME DESTINATION [PORT]`.
 cli-hub-ssh-none = No SSH machines yet. Add one with "agora hub ssh add NAME DESTINATION".
+cli-hub-ssh-down-log = { $name }: { $why }
+cli-hub-ssh-down = { $cause ->
+        [port_held] down: port { $port } on that machine is still held, most likely by an earlier connection that was cut, or its SSH server does not allow port forwarding. Next try in { $seconds } s. An earlier connection ends by itself in time; ClientAliveInterval 15 and ClientAliveCountMax 3 in its sshd_config make that a minute.
+        [signin_refused] down: the machine refused the sign-in with your SSH key. Next try in { $seconds } s.
+        [host_key] down: the machine’s SSH host key is not in your known_hosts, or it changed. Sign in once with ssh yourself and check the key. Next try in { $seconds } s.
+        [unreachable] down: the machine cannot be reached. Next try in { $seconds } s.
+       *[other] down: ssh ended. Next try in { $seconds } s. Try the same destination with ssh yourself to see why.
+    }
 cli-hub-ssh-bad = That machine cannot be added. The name needs letters, digits, "." "_" or "-" and must be new; the destination cannot start with "-" or contain spaces.
 cli-hub-ssh-added = Added { $name } to { $file }. Restart your Agora to open its tunnel (the machine's host key must already be in your known_hosts). Then, on { $name }, copy your Agora’s CA ({ $ca }) and run: agora node enroll --hub wss://localhost:{ $port } --ca CA_FILE --code { $code } --id { $name }   (the code is valid for 10 minutes), then: agora node run --project PATH
 cli-hub-ssh-unknown = No SSH machine named { $name }. Add it first with "agora hub ssh add NAME DESTINATION".

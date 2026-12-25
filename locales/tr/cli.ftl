@@ -1014,6 +1014,14 @@ cli-hub-plugins-install-changed = siz yanıtlarken katalog ya da bu Agora'da kur
 cli-hub-ssh-started = { $file } dosyasındaki { $count } makineye SSH tünelleri açık tutuluyor.
 cli-hub-ssh-skipped = { $file } dosyasının { $count } satırı anlaşılamadı ve yok sayılıyor. Her satır `AD HEDEF [PORT]` olmalı.
 cli-hub-ssh-none = Henüz SSH makinesi yok. "agora hub ssh add AD HEDEF" ile ekleyin.
+cli-hub-ssh-down-log = { $name }: { $why }
+cli-hub-ssh-down = { $cause ->
+        [port_held] kapalı: o makinedeki { $port } portu hâlâ dolu; büyük olasılıkla kopan önceki bağlantı tutuyor ya da SSH sunucusu port yönlendirmeye izin vermiyor. { $seconds } sn sonra yeniden denenecek. Önceki bağlantı zamanla kendiliğinden kapanır; sshd_config dosyasındaki ClientAliveInterval 15 ve ClientAliveCountMax 3 bunu bir dakikaya indirir.
+        [signin_refused] kapalı: makine SSH anahtarınızla girişi reddetti. { $seconds } sn sonra yeniden denenecek.
+        [host_key] kapalı: makinenin SSH anahtarı known_hosts dosyanızda yok ya da değişmiş. Bir kez kendiniz ssh ile bağlanıp anahtarı denetleyin. { $seconds } sn sonra yeniden denenecek.
+        [unreachable] kapalı: makineye ulaşılamıyor. { $seconds } sn sonra yeniden denenecek.
+       *[other] kapalı: ssh sonlandı. { $seconds } sn sonra yeniden denenecek. Nedenini görmek için aynı hedefe kendiniz ssh ile bağlanmayı deneyin.
+    }
 cli-hub-ssh-bad = Bu makine eklenemez. Ad yalnızca harf, rakam, ".", "_" veya "-" içerebilir ve daha önce kullanılmamış olmalıdır; hedef "-" ile başlayamaz ve boşluk içeremez.
 cli-hub-ssh-added = { $name } makinesi { $file } dosyasına eklendi. Tünelini açmak için Agora'yı yeniden başlatın (makinenin sunucu anahtarı known_hosts dosyanızda olmalı). Sonra Agora'nın CA sertifikasını ({ $ca }) { $name } makinesine kopyalayıp orada şunu çalıştırın: agora node enroll --hub wss://localhost:{ $port } --ca CA_DOSYASI --code { $code } --id { $name }   (kod 10 dakika geçerli), ardından: agora node run --project YOL
 cli-hub-ssh-unknown = { $name } adında bir SSH makinesi yok. Önce "agora hub ssh add AD HEDEF" ile ekleyin.
