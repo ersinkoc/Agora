@@ -252,7 +252,7 @@ fn measure(
     git(&repo, &["add", "."])?;
     git(&repo, &["commit", "-q", "-m", "init"])?;
     let manifests = dir.join("manifests");
-    std::fs::create_dir_all(&manifests)?;
+    crate::hide_installed_host(&manifests)?;
     std::fs::write(manifests.join("shell.toml"), SHELL)?;
     std::fs::write(manifests.join("prompted.toml"), PROMPTED)?;
     let socket = dir.join("n.sock");

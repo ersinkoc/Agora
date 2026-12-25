@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # On Unix, run the Rust integration suites with inert coding-tool names ahead of the person's PATH.
 # Use the machine's normal Cargo lane and a private CARGO_TARGET_DIR for large suites.
-# First, and alone with `--text` (scripts/check-docs.sh runs that): no test file starts a node without the guard that hides the
+# First, and alone with `--text` (scripts/check-docs.sh runs that): no test file and no bench source starts a node without the guard that hides the
 # person's installed host program (`hide_installed_host` or `guarded_manifests`, crates/agora-fake-agent/support/mod.rs).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck disable=SC2016 # Perl's own variables.
-unguarded="$(find crates \( -path '*/tests/*.rs' -o -name '*tests.rs' \) -print0 | sort -z | xargs -0 perl -0777 -ne 'print "$ARGV: starts a node without fake_agent_bin::hide_installed_host\n" if !/hide_installed_host|guarded_manifests/
+unguarded="$({ find crates \( -path '*/tests/*.rs' -o -name '*tests.rs' \) -print0; find bench/src -name '*.rs' -print0; } | sort -z | xargs -0 perl -0777 -ne 'print "$ARGV: starts a node without fake_agent_bin::hide_installed_host\n" if !/hide_installed_host|guarded_manifests/
   && /"node",\s*"run"|"supervise",\s*"node"|(?<!\w)Node::start(_with(_holder|out\w*))?\(\s*[^)\s]/')"
 if [[ -n "$unguarded" ]]; then
   printf '%s\n' "$unguarded" >&2

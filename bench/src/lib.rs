@@ -41,6 +41,16 @@ pub trait Sink: Send + 'static {
     fn consume(&mut self, bytes: &[u8]);
 }
 
+/// A bench node's kinds folder, made with an entry that hides the machine's installed host program: a node asks that program for its
+/// version when it starts, and a measurement starts no real agent's program.
+fn hide_installed_host(manifests: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(manifests)?;
+    std::fs::write(
+        manifests.join("wrongstack.toml"),
+        "kind = \"wrongstack\"\ndisplay_name = \"WrongStack\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"agora-bench-no-real-agent-program\"]\n",
+    )
+}
+
 /// Names of built-in scenarios.
 pub const SCENARIOS: &[&str] = &["channel-throughput", "pty-vt-throughput", "terminals-20"];
 

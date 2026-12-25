@@ -148,7 +148,7 @@ pub fn run(terminals: usize, idle_for: Duration, commit: &str) -> std::io::Resul
     git(&repo, &["add", "."])?;
     git(&repo, &["commit", "-q", "-m", "init"])?;
     let manifests = dir.join("manifests");
-    std::fs::create_dir_all(&manifests)?;
+    crate::hide_installed_host(&manifests)?;
     std::fs::write(
         manifests.join("shell.toml"),
         "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
