@@ -148,6 +148,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora-mesh` joins them with a blank line in `TaskFlowRun.last_note`. Notes can contain blank lines too. Both views
   now label the continuation neutrally. A separate output field would let them put the entire note above the output
   and name the output with certainty when the writer supplies that field.
+- **The window does not say why an agent with an unsaved last state was not brought back** (t-15507, ADR-0060 Amendment D, schema).
+  The node's log names it, and the window shows it like any interrupted agent. A word `state_late` beside those of ADR-0205
+  (`AgentInterrupted.not_brought_back`) would say it. Take it with the next schema step.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
