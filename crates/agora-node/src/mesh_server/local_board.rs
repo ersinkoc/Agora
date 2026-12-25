@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 mod checkpoints;
 pub(super) mod flows;
 pub(super) mod history;
+mod pauses;
 mod promotion;
 pub(crate) mod rows_aside;
 mod task_transfers;
@@ -101,6 +102,8 @@ pub(super) struct LocalBoards {
     flows: BTreeMap<String, flows::ProjectFlows>,
     /// t-6003 S3b-3c: what each card in a flow shows (`LocalTaskBoardRow.flow_run`), by task id, as of the last commit.
     flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
+    /// Amendment E: what the file of the paused runs' reasons holds ([`pauses`]); `None` when that is not known.
+    pauses: Option<pauses::Reasons>,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
     history: history::History,
     /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
@@ -710,6 +713,7 @@ impl LocalBoards {
             teams: BTreeMap::new(),
             flows: BTreeMap::new(),
             flow_runs: BTreeMap::new(),
+            pauses: Some(pauses::Reasons::new()),
             history: history::History::new(),
             history_unread: false,
             team_writer: TEAM_WRITER,
@@ -821,6 +825,7 @@ impl LocalBoards {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
+                boards.pauses = pauses::restore(&boards.path, &mut boards.flows);
                 boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());
@@ -1886,6 +1891,7 @@ impl LocalBoards {
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
         self.note_flow_runs();
+        pauses::keep(&self.path, &self.flows, &mut self.pauses);
         self.row_bytes = row_sizes.values().sum();
         self.row_sizes = row_sizes;
         self.committed_rows = stored
@@ -4827,6 +4833,7 @@ mod tests {
                 given_agent: None,
                 review_task: Some(ids[1].as_str().to_owned()),
                 stopped: Vec::new(),
+                refused_why: None,
             },
         );
         one_more(&mut board, &mesh);

@@ -634,6 +634,7 @@ ledger names the level each run was started with, and a job of a run taken up fr
    Build note (2026-12-24, the project leader): a node or hub of an older release refuses a stored run that holds a field it does not
    know, which would set a whole board aside or stop the flow after going back a release. So a refused check's reason is kept beside the
    stored run, bound to that one pause; where it is missing or belongs to another pause, the word is `refused`.
+   Built (t-15282): the schema step, decisions 1 to 5 on the node, and the word's writers on both boards. The window's sentences follow.
 
 ### Security
 

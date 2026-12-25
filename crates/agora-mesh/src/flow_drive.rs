@@ -31,6 +31,32 @@ pub fn spent_notice(task: &str) -> String {
     format!("{SPENT_NOTICE}{task}")
 }
 
+/// ADR-0169 Amendment E decision 6: why the machine did not run a check, when it said one of these (`flow.check_refused` `reason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRefusal {
+    Confinement,
+    Checkout,
+    Start,
+}
+
+impl CheckRefusal {
+    pub const ALL: [Self; 3] = [Self::Confinement, Self::Checkout, Self::Start];
+
+    /// The word on the card (`TaskFlowRun.paused_why`), and the machine's own.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Confinement => "confinement",
+            Self::Checkout => "checkout",
+            Self::Start => "start",
+        }
+    }
+
+    /// `None` for any other word: a machine's text is never carried on.
+    pub fn of(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.word() == word)
+    }
+}
+
 /// What a project's flow has done since it was enabled, as its board keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowRuntime {
@@ -49,6 +75,9 @@ pub struct FlowRuntime {
     /// t-6653 (ADR-0169 decision 7): the tasks whose run the owner stopped under this flow, newest last, at most [`MAX_STOPPED`]. A
     /// `take` passes over them, so a card stopped while still open is never taken again by the same flow.
     pub stopped: Vec<String>,
+    /// Amendment E decision 6: while the run is paused over a check its machine refused, the reason when it gave one the card can say.
+    /// Never in the stored run, which an older release refuses with a field it does not know: a board keeps it beside.
+    pub refused_why: Option<CheckRefusal>,
 }
 
 /// The most stopped tasks a flow's run keeps ([`FlowRuntime::stopped`]); the oldest goes first.
@@ -78,6 +107,7 @@ impl FlowRuntime {
             given_agent: None,
             review_task: None,
             stopped: Vec::new(),
+            refused_why: None,
         }
     }
 
@@ -94,6 +124,7 @@ impl FlowRuntime {
         let review_task = self.review_task.take();
         self.task = None;
         self.given_agent = None;
+        self.refused_why = None;
         for id in std::iter::once(held.clone()).chain(review_task.clone()) {
             if !self.stopped.contains(&id) {
                 if self.stopped.len() == MAX_STOPPED {
@@ -143,6 +174,29 @@ impl FlowRuntime {
         }
     }
 
+    /// Amendment E decision 6: why the run is paused, as one word of `TaskFlowRun.paused_why`; empty when it is not. What stopped the whole
+    /// flow is said before what its run waits for: that is what the person can change.
+    pub fn paused_why(&self) -> &'static str {
+        let paused = self.run.as_ref().and_then(|r| r.paused);
+        match (self.state, paused) {
+            (FlowState::Enabled, None) => "",
+            (FlowState::Stopped, _) => "stopped",
+            (FlowState::Expired, _) => "expired",
+            (_, Some(why)) => match why {
+                Pause::TasksSpent => "tasks",
+                Pause::StepsSpent => "steps",
+                Pause::ChecksSpent => "checks",
+                Pause::Expired => "expired",
+                Pause::CheckLost => "lost",
+                Pause::Stopped => "stopped",
+                Pause::Inconsistent => "inconsistent",
+                Pause::Refused => self.refused_why.map_or("refused", CheckRefusal::word),
+            },
+            (FlowState::BudgetSpent, None) => "tasks",
+            (_, None) => "",
+        }
+    }
+
     /// t-6003 S3b-3c (ADR-0169 decision 7): what the card of the task in hand, and of the review task the flow made for it, shows.
     pub fn card(&self, statement: &v1::FlowStatement) -> v1::TaskFlowRun {
         let run = self.run.as_ref();
@@ -171,8 +225,11 @@ impl FlowRuntime {
             loop_count: run.map_or(0, |r| r.loop_count),
             last_note: run.map(card_note).unwrap_or_default(),
             state: state as i32,
-            // ADR-0169 Amendment E decision 6: not stated yet (the schema step).
-            paused_why: String::new(),
+            paused_why: if state == TaskFlowRunState::Paused {
+                self.paused_why().to_string()
+            } else {
+                String::new()
+            },
         }
     }
 }
@@ -199,8 +256,8 @@ fn card_note(run: &RunState) -> String {
 pub enum Checked {
     /// The check ran: its outcome, and its output's last part (untrusted, redacted by the machine) when there was any.
     Ran { outcome: bool, tail: Option<String> },
-    /// The machine refused it, or it ran past its time there.
-    Refused,
+    /// The machine refused it, or it ran past its time there; with the reason when it is one a card can say.
+    Refused(Option<CheckRefusal>),
     /// No answer will come (none in time, or the link to its machine went): as after a restart, the check is not sent again by itself.
     Lost,
 }
@@ -245,8 +302,9 @@ pub fn check_answered(
                 .then(|| vec![entry])
         }
         // Back at the check's step, so the owner's resume sends it again (t-6269).
-        Checked::Refused => {
+        Checked::Refused(why) => {
             run.refuse_check();
+            rt.refused_why = why;
             Some(Vec::new())
         }
         Checked::Lost => {
@@ -1078,6 +1136,76 @@ mod use_told_tests {
 #[allow(clippy::unwrap_used)]
 mod stop_tests {
     use super::*;
+
+    /// ADR-0169 Amendment E decision 6: each pause has its one word, a state that stopped the whole flow goes before it, and a run that
+    /// goes on has none. A refused check's reason is the machine's word only when it is one of the three, and is gone once the flow is
+    /// enabled again or the run is stopped, so a second pause never says the first one's.
+    #[test]
+    fn a_paused_run_says_why_in_one_word() {
+        let paused = |state, why| {
+            let mut rt = FlowRuntime::enabled([3; 32]);
+            rt.state = state;
+            rt.task = Some("t-1".into());
+            rt.run = Some(run_paused(why));
+            rt
+        };
+        for (why, word) in [
+            (Pause::TasksSpent, "tasks"),
+            (Pause::StepsSpent, "steps"),
+            (Pause::ChecksSpent, "checks"),
+            (Pause::Expired, "expired"),
+            (Pause::CheckLost, "lost"),
+            (Pause::Stopped, "stopped"),
+            (Pause::Inconsistent, "inconsistent"),
+            (Pause::Refused, "refused"),
+        ] {
+            assert_eq!(paused(FlowState::Enabled, Some(why)).paused_why(), word);
+            assert_eq!(
+                paused(FlowState::Stopped, Some(why)).paused_why(),
+                "stopped"
+            );
+            assert_eq!(
+                paused(FlowState::Expired, Some(why)).paused_why(),
+                "expired"
+            );
+        }
+        assert_eq!(paused(FlowState::Enabled, None).paused_why(), "");
+        assert_eq!(
+            paused(FlowState::BudgetSpent, Some(Pause::StepsSpent)).paused_why(),
+            "steps"
+        );
+        let mut rt = paused(FlowState::Enabled, Some(Pause::Refused));
+        for why in CheckRefusal::ALL {
+            assert_eq!(CheckRefusal::of(why.word()), Some(why));
+            rt.refused_why = Some(why);
+            assert_eq!(rt.paused_why(), why.word());
+        }
+        for other in ["", "Confinement", "busy", "refused", "<b>"] {
+            assert_eq!(CheckRefusal::of(other), None);
+        }
+        assert_eq!(
+            FlowRuntime::enabled_again([3; 32], Some(&rt)).refused_why,
+            None
+        );
+        assert!(rt.stop_task("t-1").is_some());
+        assert_eq!(rt.refused_why, None);
+    }
+
+    fn run_paused(why: Option<Pause>) -> RunState {
+        let flow = agora_core::flow::parse(
+            b"format = 1\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"take\"\n",
+        )
+        .unwrap();
+        let runner = Runner {
+            flow: &flow,
+            budget: Budget::resolve(0, 0, 0).unwrap(),
+            expires_at_ms: u64::MAX,
+            sends_reported_back: false,
+        };
+        let mut run = runner.start(&mut FlowUse::default());
+        run.paused = why;
+        run
+    }
 
     /// t-6653: the owner's Stop of one task's run ends that run, by the task or by the review task the flow made for it; both are kept
     /// for the next take to pass over, at most [`MAX_STOPPED`], the oldest first out; a task the flow does not hold stops nothing.

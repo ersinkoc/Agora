@@ -5051,7 +5051,7 @@ mod hub_tests {
         assert!(sent_phase(&hub));
         assert_eq!(
             crate::hub::checked_of(Some(&result(&other, true)), &run_id),
-            agora_mesh::flow_drive::Checked::Refused,
+            agora_mesh::flow_drive::Checked::Refused(None),
             "another check's result in the answer"
         );
         let Some(agora_mesh::flow_drive::Checked::Ran { tail, .. }) = Some(crate::hub::checked_of(
@@ -5127,7 +5127,9 @@ mod hub_tests {
         let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
         let refusal = v::CommandResponse {
             result: Some(v::command_response::Result::Err(
-                agora_protocol::Error::new(agora_protocol::ErrorCode::FlowCheckRefused).to_info(),
+                agora_protocol::Error::new(agora_protocol::ErrorCode::FlowCheckRefused)
+                    .with("reason", "confinement")
+                    .to_info(),
             )),
             ..Default::default()
         };
@@ -5139,6 +5141,11 @@ mod hub_tests {
         );
         assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::Refused));
         assert!(!sent_phase(&hub), "back at the check's step");
+        // Amendment E decision 6: the shared card says the machine's reason.
+        assert_eq!(
+            hub.boards.flow_runs_now("p")["t-1"].paused_why,
+            "confinement"
+        );
         // The owner enables the same flow again: the check is sent again, once.
         hub.shared_flow_command(&enable(3), "owner", now + 4_500)
             .unwrap()
@@ -5153,6 +5160,26 @@ mod hub_tests {
             .count();
         assert_eq!(again, 1, "the check sent again");
         assert!(sent_phase(&hub));
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // The hub started again on the same store still says the machine's reason.
+        let (hub, link, _rx, dir, c) = reported("check-refused-restart");
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(Some(&refusal), &run_id),
+            now + 4_000,
+        );
+        drop((link, hub));
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        assert_eq!(hub.load_enabled_flow_boards(now + 5_000), 1);
+        assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::Refused));
+        assert_eq!(
+            hub.boards.flow_runs_now("p")["t-1"].paused_why,
+            "confinement"
+        );
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 

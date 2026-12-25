@@ -818,7 +818,8 @@ impl MeshServer {
                             outcome: r.outcome,
                             tail: (!r.output_tail.is_empty()).then(|| r.output_tail.clone()),
                         },
-                        Err(_) => flow_drive::Checked::Refused,
+                        // The node's own word for a check it did not run; any other refusal says only that it was one.
+                        Err(e) => flow_drive::Checked::Refused(crate::flow_checks::why_refused(e)),
                     };
                     flow_drive::check_answered(
                         &mut rt,

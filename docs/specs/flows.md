@@ -211,6 +211,10 @@ after the store's commit, best effort (history is advisory): a crash in between,
 invents one; a line this release would not have written is dropped when the file is read, never the board. A window's `TaskRead` of the
 card carries them, oldest first, at most 32 a card and 4096 in all, and they go with their card. The person who enabled the flow is not
 named: the node knows the signing device, not the person. The owner's Stop of one task's run (`FlowStop.task_id`) writes its `stopped` line here too.
+A paused run's card also says why, as one word (`TaskFlowRun.paused_why`, Amendment E): what stopped the whole flow first, then what the
+run waits for, and for a check its machine refused the machine's reason (`confinement`, `checkout`, `start`). That reason alone is not
+part of the stored run, which an older release would refuse: a node keeps it in `local-task-board-pauses.json` beside the board's store,
+bound to that one pause, and a hub beside the run in the stored board. Where it is missing the word is `refused`.
 
 ## The hub's runner of a shared project
 

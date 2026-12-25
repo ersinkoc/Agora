@@ -4783,7 +4783,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   `tasks`, `steps`, `checks` (that part of the budget is spent), `expired`, `lost` (a check's answer will not come), `stopped`,
   `inconsistent`, `refused`, and for a check the machine refused, its reason: `confinement`, `checkout` or `start`. The run's writer
   states it: the node on its own board, the hub on a shared one. Empty or a word the reader does not know: the cause is not known, and
-  a window says only that the flow is paused, so there is no capability for it. No writer fills it yet (the schema step).
+  a window says only that the flow is paused, so there is no capability for it. What stopped the whole flow
+  is said before what its run waits for (a stopped flow says `stopped`).
+  A refused check's reason is kept beside the stored run, never in it, so an older release still reads the board: on a node in
+  `local-task-board-pauses.json`, bound to that one pause, on the hub as `refused_why` beside the flow's `run`. Without it: `refused`.
 - **`LocalTaskBoardRow.flow_run`** (12, `TaskFlowRun`, t-6003 S3b-3c): the same for a card of a machine's own board, filled by its node
   for the task a flow has in hand and the review task it made for it; the hub carries it into that card's `TaskSnapshot.flow_run`, and a
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and

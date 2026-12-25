@@ -3947,6 +3947,80 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         );
     }
 
+    /// ADR-0169 Amendment E decision 6: the card of a paused run says why, also after the node started again. The reason is in a file of its
+    /// own, never in the board's store; when that file is gone or damaged, or is left from an earlier pause, the card says `refused`.
+    #[test]
+    fn a_paused_run_says_why_over_a_restart_and_never_with_an_earlier_pauses_reason() {
+        let (n, _, _checks, on, _) = checking("flow-why", "exit 0");
+        let data = n.dir.join("data");
+        let file = data.join("local-task-board-pauses.json");
+        let checkout = n.dir.join("checkout");
+        let task = agent_task(&n, "work");
+        let why = |mesh: &crate::mesh_server::MeshServer| {
+            mesh.board_rows_for_test(true)
+                .into_iter()
+                .find(|r| r.task_id == task)
+                .and_then(|r| r.flow_run)
+                .map(|r| r.paused_why)
+        };
+        let after_a_restart = |tag: &str| {
+            let again = crate::mesh_server::MeshServer::new(
+                &n.dir.join(tag),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap();
+            again.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+            why(&Arc::new(again)).unwrap()
+        };
+        let enable = |version| {
+            let again = signed(
+                &n.owner,
+                "dev-1",
+                checked("exit 0"),
+                vec![role("developer", v1::TeamRole::Developer)],
+                version,
+                |s| s.name = "checked".into(),
+            );
+            info(&n, again).unwrap();
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        assert_eq!(why(&n.mesh).as_deref(), Some(""), "not paused");
+        // The check's folder is gone: the machine says `checkout`.
+        std::fs::remove_dir(&checkout).unwrap();
+        report(&n, &task);
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert_eq!(why(&n.mesh).as_deref(), Some("checkout"));
+        assert!(
+            !flow.to_string().contains("checkout"),
+            "nothing new in the store: {flow}"
+        );
+        assert_eq!(after_a_restart("r1"), "checkout");
+        // A crash between the two writes, and a damaged file: only the exact word is lost.
+        let kept = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(after_a_restart("r2"), "refused");
+        std::fs::write(&file, b"{\"refused\":").unwrap();
+        assert_eq!(after_a_restart("r3"), "refused");
+        std::fs::write(&file, &kept).unwrap();
+        assert_eq!(after_a_restart("r4"), "checkout");
+        // Enabled again and paused a second time, now by the machine's policy, which has no word of its own on a card. What the file
+        // held of the first pause says nothing of this one.
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        enable(3);
+        assert_eq!(why(&n.mesh).as_deref(), Some(""), "going on");
+        drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert_eq!(why(&n.mesh).as_deref(), Some("refused"));
+        std::fs::write(&file, &kept).unwrap();
+        assert_eq!(after_a_restart("r5"), "refused");
+        // And it runs on once the machine can run it.
+        std::fs::create_dir_all(&checkout).unwrap();
+        on.store(true, std::sync::atomic::Ordering::SeqCst);
+        enable(4);
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(why(&n.mesh), None);
+    }
+
     /// ADR-0169 decision 7: Stop ends the flow's check running here; its answer is dropped.
     #[test]
     fn a_stop_ends_the_flows_running_check() {
@@ -4089,7 +4163,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             .unwrap()
             .flow_run
             .unwrap();
-        assert_eq!(paused.state, v1::TaskFlowRunState::Paused as i32);
+        assert_eq!(
+            (paused.state, paused.paused_why.as_str()),
+            (v1::TaskFlowRunState::Paused as i32, "stopped")
+        );
         // Reported and the flow enabled again: the run ends with the card, which then shows none.
         n.mesh
             .board_change_for_test(P, |m| {

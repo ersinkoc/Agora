@@ -170,6 +170,8 @@ pub(super) fn restore(
                 given_agent: f.given_agent,
                 review_task: f.review_task,
                 stopped: f.stopped,
+                // Set from the file beside the store ([`super::pauses`]).
+                refused_why: None,
             },
         );
     }

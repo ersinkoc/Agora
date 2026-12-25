@@ -149,6 +149,13 @@ fn run_json(sha256: [u8; 32], flow: Option<&HubFlow>) -> Value {
         if let Ok(run) = serde_json::to_value(agora_mesh::flow_store::store_runtime(&f.run)) {
             stored["run"] = run;
         }
+        // Amendment E decision 6: beside the run, never in it: an older hub refuses a run with a field it does not know, and reads
+        // nothing here that it does not look for.
+        if let Some(why) = f.run.refused_why.filter(|_| {
+            f.run.run.as_ref().and_then(|r| r.paused) == Some(agora_core::flow_run::Pause::Refused)
+        }) {
+            stored["refused_why"] = json!(why.word());
+        }
         stored["by"] = json!(f.by);
     }
     stored
@@ -226,7 +233,7 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
         state,
         ..FlowRuntime::enabled(sha256)
     };
-    let run = match flow.get("run") {
+    let mut run = match flow.get("run") {
         // Stored before its runner (S3d-1a): nothing done yet.
         None => fresh(state),
         Some(run) => serde_json::from_value(run.clone())
@@ -237,6 +244,12 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
                 fresh(FlowState::Stopped)
             }),
     };
+    if run.run.as_ref().and_then(|r| r.paused) == Some(agora_core::flow_run::Pause::Refused) {
+        run.refused_why = flow
+            .get("refused_why")
+            .and_then(Value::as_str)
+            .and_then(agora_mesh::flow_drive::CheckRefusal::of);
+    }
     HubFlow { run, by }
 }
 
@@ -1146,6 +1159,46 @@ mod tests {
             t["flow"] = flow_json(&with_flow, Some(&flow(FlowState::Enabled))).unwrap();
             t
         };
+        // Amendment E decision 6: a paused run's reason is stored beside the run, never in it (an older hub refuses a run with a field it
+        // does not know, and ignores this one), and read back; none stored, or a word this hub does not know, leaves it unknown, and a
+        // run that is not paused over a refusal has none.
+        {
+            use agora_mesh::flow_drive::CheckRefusal;
+            let mut waiting = flow(FlowState::Enabled);
+            let text = agora_core::flow::parse(
+                b"format = 1\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"take\"\n",
+            )
+            .unwrap();
+            let runner = agora_core::flow_run::Runner {
+                flow: &text,
+                budget: agora_core::flow_run::Budget::resolve(0, 0, 0).unwrap(),
+                expires_at_ms: u64::MAX,
+                sends_reported_back: false,
+            };
+            waiting.run.run = Some(runner.start(&mut waiting.run.used));
+            let store = |f: &HubFlow| {
+                let mut t = team_json(&with_flow, None).unwrap();
+                t["flow"] = flow_json(&with_flow, Some(f)).unwrap();
+                t
+            };
+            let read = |t: Value| {
+                let t = json!({ "team": t });
+                flow_of(&t, &team_of(&t).unwrap()).unwrap().run
+            };
+            waiting.run.refused_why = Some(CheckRefusal::Start);
+            assert!(store(&waiting)["flow"].get("refused_why").is_none());
+            waiting.run.run.as_mut().unwrap().paused = Some(agora_core::flow_run::Pause::Refused);
+            let stored = store(&waiting);
+            assert_eq!(stored["flow"]["refused_why"], "start");
+            assert!(!stored["flow"]["run"].to_string().contains("start"));
+            assert_eq!(read(stored.clone()), waiting.run);
+            for other in [Value::Null, json!("later"), json!(7)] {
+                let mut t = stored.clone();
+                t["flow"]["refused_why"] = other;
+                let back = read(t);
+                assert_eq!((back.refused_why, back.paused_why()), (None, "refused"));
+            }
+        }
         let mut unknown = good.clone();
         unknown["flow"]["state"] = json!("running");
         let unknown = json!({ "team": unknown });

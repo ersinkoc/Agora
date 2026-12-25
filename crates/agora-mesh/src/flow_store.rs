@@ -327,6 +327,8 @@ pub fn restore_runtime(
         given_agent: s.given_agent,
         review_task: s.review_task,
         stopped: s.stopped,
+        // Kept beside the store by its board, which sets it.
+        refused_why: None,
     })
 }
 

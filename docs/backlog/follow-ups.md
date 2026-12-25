@@ -529,9 +529,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
   of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
   figures' pace), so the maintainer's OK.
-- **A paused flow does not say why** (ADR-0169 Amendment E decision 6, t-15282). The window says only "The flow is paused", though the
-  cause may be a spent budget, a stop, a lost check or one the machine refused. `TaskFlowRun.paused_why` is in the schema; its writers and
-  the window's sentences are being built.
+- **The window does not say why a flow is paused yet** (ADR-0169 Amendment E decision 6, t-15282). The boards state it
+  (`TaskFlowRun.paused_why`); the window's sentences are being built.
 
 - **A full disk reaches an agent as "the board cannot be reached" (2026-12-24).** On a board its own machine keeps
   (`board.local_review`), `task_create` answers `board.unavailable` while the disk is full, so the agent waits for a link that is not

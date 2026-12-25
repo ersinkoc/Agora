@@ -128,9 +128,17 @@ pub(crate) fn checked_of(
                     tail: (!tail.is_empty()).then_some(tail),
                 }
             }
-            _ => Checked::Refused,
+            _ => Checked::Refused(None),
         },
-        Some(command_response::Result::Err(_)) => Checked::Refused,
+        // Only the words a card can say are taken from the machine's answer, never its text.
+        Some(command_response::Result::Err(e)) => Checked::Refused(
+            (e.code == agora_protocol::ErrorCode::FlowCheckRefused.as_str())
+                .then(|| match e.params.get("reason")?.value.as_ref()? {
+                    v1::param_value::Value::Str(s) => agora_mesh::flow_drive::CheckRefusal::of(s),
+                    v1::param_value::Value::Int(_) => None,
+                })
+                .flatten(),
+        ),
     }
 }
 
@@ -1504,14 +1512,14 @@ impl Hub {
                     .is_err()
         });
         let answer = if stale {
-            agora_mesh::flow_drive::Checked::Refused
+            agora_mesh::flow_drive::Checked::Refused(None)
         } else {
             answer
         };
         let what = match &answer {
             agora_mesh::flow_drive::Checked::Ran { outcome: true, .. } => "passed",
             agora_mesh::flow_drive::Checked::Ran { .. } => "failed",
-            agora_mesh::flow_drive::Checked::Refused => "refused there",
+            agora_mesh::flow_drive::Checked::Refused(_) => "refused there",
             agora_mesh::flow_drive::Checked::Lost => "lost",
         };
         let mut run = before.run.clone();
