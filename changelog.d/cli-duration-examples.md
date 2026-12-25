@@ -1,1 +1,0 @@
-- The command line shows examples for incorrect time limits and cleanup ages, and explains when a prompt needs `--wait`.

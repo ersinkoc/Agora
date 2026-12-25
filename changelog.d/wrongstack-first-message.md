@@ -1,1 +1,0 @@
-- A first message now reaches a newly started WrongStack 1.8.24, and word of new messages reaches an idle one again. Its empty input box says something new, which Agora took for "not ready yet", so nothing was typed. Narrow WrongStack panes work too, and older versions work as before.

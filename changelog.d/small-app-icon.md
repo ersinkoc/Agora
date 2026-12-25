@@ -1,1 +1,0 @@
-- The 16 px app icon has thicker strokes so the letter is easier to see on the desktop and in browser tabs.

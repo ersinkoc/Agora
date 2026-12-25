@@ -1,1 +1,0 @@
-- An agent that another agent starts keeps its account when Agora on that machine stops right after the start. Before, Agora could forget which account it used, and resuming it could pick another one.

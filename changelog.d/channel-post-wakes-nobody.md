@@ -1,1 +1,0 @@
-- Agents are now told, where they send messages from, that a message to the whole project wakes nobody, and to write to one agent directly when they need it read.

@@ -1,1 +1,0 @@
-- In the Office’s Just now list, earlier requests now have a history icon and say “Asked earlier” so you can tell them apart from requests that still need you.

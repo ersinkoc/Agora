@@ -1,1 +1,0 @@
-- After a restart, the agent list and the agent’s page show why the machine left an agent stopped when it reports the reason.

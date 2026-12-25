@@ -1,1 +1,0 @@
-- When you edit agent names, account groups, projects or frame colours in two windows of the same browser, each window now picks up changes from the other without waiting for the next sync.

@@ -6,6 +6,104 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.101
+
+### In short
+- Agora now waits with the first message for an agent that is still loading, and tries again if it was not taken. WrongStack 1.8.24 should get its first message too.
+- A direct message from the project's leader can now begin an agent that was opened with nothing to do.
+- Flows go on after an update of Agora.
+- Removing a device now signs it out too. If a device has not connected since this update, also end its sign-in under "Where you're signed in".
+- After a restart you see why an agent did not come back.
+- The last screen of an ended terminal agent stays readable for up to 24 hours.
+- Claude Code and Codex agents at work hear at once when another agent writes to them.
+- Unsent words to Everyone and in Team chat survive leaving the room or a reload.
+- Many quiet agents cost less, most of all on Windows.
+
+### Before you update
+- If you go back to 0.3.100, a device you removed there stays signed in until you end its sign-in too.
+- If another machine keeps a standby copy of your Agora, update it too: until then its copy gets nothing new.
+- Update the machine that runs your Agora first, then the others, then reload open windows. A machine still on 0.3.100 gives no reason for an
+  agent that did not come back.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+- Known, and in earlier versions too: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards when Agora restarts, also after an update, while the window still shows them. Note open cards before you update. Projects shared by two or more machines are not affected.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.92 or older, or if you have not done it since: once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`. It replaces the program that holds the machine's agents. Agents with a saved session and chats can be resumed; unread messages between agents are not handed to the new run.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Devices and what you see after a restart
+- Removing a device in Settings > Devices and trust now also signs it out: it can no longer read or write to your agents. A device that has not
+  connected since this update may still be signed in; also end its sign-in under "Where you're signed in". Before, a removed device stayed
+  signed in until you ended it there too.
+  Before you confirm, you can see how many sign-ins will end and which other devices share them. After removal, you see how many ended.
+- After a restart, the agent list and the agent’s page show why the machine left an agent stopped when it reports the reason.
+- After a machine restarts, it now tells your Agora why an agent did not come back by itself: automatic resume does not cover it, it has no conversation to continue, it was brought back a short while ago, too many agents were waiting, or the resume was refused.
+- After a terminal agent ends, its last screen and recent output can still be read when you reload the window or open it on another device: for up to 24 hours, for the 16 agents that ended last, and until Agora restarts on that machine. They stay in that machine's memory and are never written to disk. On the phone, choose Last output in the agent’s summary.
+- An agent that another agent starts keeps its account when Agora on that machine stops right after the start. Before, Agora could forget which account it used, and resuming it could pick another one.
+- You can now resume a conversation after turning its folder into a Git repository or adding the first remote to an existing
+  repository. The agent stays in the project where the conversation began.
+- If a machine cannot offer a saved agent for Resume or Start again, the window now explains what to do if the machine no longer has the agent’s record.
+- On Windows, the very first start could stop with "Access is denied" when a second command opened Agora at the same moment.
+
+### Agents that work together
+- A newly opened agent, or a helper another agent opened, no longer stays idle with its first message unsent because it was still
+  loading. Agora now waits for it, and sends the message again if it was not taken. An agent opened with nothing to do begins when the
+  project's leader writes to it by name.
+- When a Helper’s first message has to wait, the agent’s pane shows it. If the message could not be sent, you can read
+  it and try again. If it may already be in the terminal, the window asks you to check there first.
+- A first message should now reach a newly started WrongStack 1.8.24, and word of new messages an idle one. Its empty input box says something new, which Agora took for "not ready yet", so nothing was typed. Narrow WrongStack panes work too, and older versions work as before. Checked against the program's own drawing code, not yet with a real start.
+- If a newer Claude Code writes the keys of a question or an offer with small letters ("esc to cancel"), the agent stays shown as waiting for you. Before, it could turn to idle after a few seconds.
+- A Claude Code or Codex agent at work is now told in its running turn when another agent writes to it, not only when its project's leader does. Such a message never starts a turn or keeps one going. `mesh.peer_mail = off` in the node's policy turns this off, and `agora doctor` shows the setting.
+- Agents are now told, where they send messages from, that a message to the whole project wakes nobody, and to write to one agent directly when they need it read.
+- A notice written while the computer clock of your Agora was ahead no longer hides the newer ones from your agents until that date.
+- When a flow's check has used up its number of loops, the flow now goes on to the step named for that. Before, it could go back into the loop instead.
+- A flow with a number that is too large is refused while you set it up. Before, the window showed it as valid and enabling it failed.
+- **Flows go on after an update.** A flow's check ran only for an agent that had been started since the machine's own last start, so after
+  each update the next check was refused and the flow waited until you started the agent again and turned the flow on again. Now the
+  check runs under the same limits the agent was started with. Where those limits have changed since, it is still refused.
+- A paused task now says why its flow paused and what the owner can do next, when the machine or your Agora gives a reason.
+  If a check lost its result, the card warns that starting the same flow again repeats the check.
+- Files shows that another agent holds a file also when its folder is written once with "ß" and once with "ss", as Agora itself treats them.
+
+### What you write is not lost
+- An unsent message to Everyone stays in this window when you leave the room and return. Audience, wake and deadline choices start fresh; a message whose delivery is uncertain is never restored.
+- If the page reloads while you send a Team chat message, you can check a copy against recent messages before sending again.
+- Pressing Escape in Preview used to lose your note. You can now select and copy the last note in the same session. A new selection starts without it.
+- When you edit agent names, account groups, projects or frame colours in two windows of the same browser, each window now picks up changes from the other without waiting for the next sync.
+- When you type more into a terminal than can be kept while its owner is asked for permission, what you typed after the part that was dropped is no longer sent on its own.
+
+### The window
+- An idle agent now has a half ring below its mark. A finished agent keeps the full ring, so the two are easier to tell apart without colour.
+- The Office's "Just now" list again says that an agent needs you when you had answered an earlier request of the same agent.
+- In the Office’s Just now list, earlier requests now have a history icon and say “Asked earlier” so you can tell them apart from requests that still need you.
+- On touch screens, task titles, the repository link and the machine’s agent list toggle are easier to tap.
+- On the phone, screen readers can now identify the open conversation or terminal by name.
+- On touch screens, Try again is easier to tap when an ended chat cannot be read.
+- Set up a flow shows “More steps below” when the font finishes loading and text wraps onto another line below the visible area.
+- Buttons, cards and dialogs now use the theme’s corner size on both sides. Chat bubbles keep their smaller trailing corner.
+- The 16 px app icon has thicker strokes so the letter is easier to see on the desktop and in browser tabs.
+- The desktop update notice now fits in the status bar so it leaves project actions accessible.
+- On a phone the update notice now fits below the top bar and leaves the project tabs visible.
+- An agent's activity line no longer shows a broken character where a long path or step was cut in the middle of an emoji.
+
+### In the terminal, and looking after Agora
+- `agora doctor` now says so when other people who sign in to the computer can open the folder where agents keep their copies of
+  your projects, and what to do about it. Before, a folder Agora could not close (one of another account, say) was named only in
+  the log.
+- The command line explains how to correct an unknown agent setting and how to check a release in a local folder.
+- The command line shows examples for incorrect time limits and cleanup ages, and explains when a prompt needs `--wait`.
+- When `--cwd` points to a missing folder or a file, the command line names the path and explains how to choose a working folder.
+- Agora reads a folder's Git changes every 15 seconds instead of 5 while none of its agents does anything, so many quiet agents in folders of
+  their own cost less, most of all on Windows. A file you change in your own editor beside a resting agent, or one that a silent background
+  build or script changes, can show up to about 15 seconds later; output, typing, a start, or an open view of the folder's changes keeps the
+  5 seconds.
+- A fetched price list now keeps the bundled estimates for models it no longer lists. Prices for models still listed use the fetched values.
+
 ## 0.3.100
 
 ### In short

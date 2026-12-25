@@ -1,1 +1,0 @@
-- An idle agent now has a half ring below its mark. A finished agent keeps the full ring, so the two are easier to tell apart without colour.

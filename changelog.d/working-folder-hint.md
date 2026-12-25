@@ -1,1 +1,0 @@
-- When `--cwd` points to a missing folder or a file, the command line names the path and explains how to choose a working folder.

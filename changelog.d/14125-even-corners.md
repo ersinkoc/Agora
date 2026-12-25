@@ -1,1 +1,0 @@
-- Buttons, cards and dialogs now use the theme’s corner size on both sides. Chat bubbles keep their smaller trailing corner.

@@ -1,1 +1,0 @@
-- If a machine cannot offer a saved agent for Resume or Start again, the window now explains what to do if the machine no longer has the agent’s record.

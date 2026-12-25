@@ -1,1 +1,0 @@
-- On Windows, the very first start could stop with "Access is denied" when a second command opened Agora at the same moment.

@@ -1,1 +1,0 @@
-- After a machine restarts, it now tells your Agora why an agent did not come back by itself: automatic resume does not cover it, it has no conversation to continue, it was brought back a short while ago, too many agents were waiting, or the resume was refused.

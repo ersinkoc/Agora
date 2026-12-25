@@ -1,1 +1,0 @@
-- When a flow's check has used up its number of loops, the flow now goes on to the step named for that. Before, it could go back into the loop instead.

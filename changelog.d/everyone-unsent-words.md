@@ -1,1 +1,0 @@
-- An unsent message to Everyone stays in this window when you leave the room and return. Audience, wake and deadline choices start fresh; a message whose delivery is uncertain is never restored.
