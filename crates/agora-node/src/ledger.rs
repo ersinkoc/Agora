@@ -49,6 +49,10 @@ pub const LEDGER_DIR: &str = "sessions";
 pub const LEDGER_FILE: &str = "ledger.json";
 /// ADR-0079 Amendment A: the second copy of [`LEDGER_FILE`] beside it.
 pub const LEDGER_COPY_FILE: &str = "ledger-last.json";
+/// ADR-0060 Amendment D: made while there is room, and renamed to [`LATE_FILE`] when the ledger cannot be written, which needs none.
+const NOT_LATE_FILE: &str = "ledger-kept";
+/// There from a ledger write that failed until one succeeded: a node that finds it at its start read a ledger that may be behind.
+const LATE_FILE: &str = "ledger-late";
 /// The copy follows at once when who runs, or whose stop was asked for, changed; else it is at most this old once the ledger was written.
 const COPY_AGE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// How long an interrupted agent is offered, and an ended one kept (ADR-0060: 14 days).
@@ -318,6 +322,9 @@ pub struct Entry {
     /// ADR-0079 Amendment A: read from the ledger's second copy, which may be a few minutes old, and not seen running since. Such an
     /// agent is taken up only as the very process this entry names. Kept in the file, for a node that ends before it took them up.
     pub from_copy: bool,
+    /// ADR-0060 Amendment D: the ledger was late when the node that ran it died, so it may have been stopped since: not brought back by
+    /// itself, until a person resumed it or started it again, or it was found running.
+    pub state_late: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -366,6 +373,9 @@ struct State {
     /// ADR-0079 Amendment A: made from the second copy at some start, so an agent it does not list may still be one of this node's.
     partial: bool,
     copied: Copied,
+    /// ADR-0060 Amendment D: the folder has [`LATE_FILE`]; it did not take that name when it should have, said in the log once.
+    late: bool,
+    late_refused: bool,
     /// Whether the clock may be trusted for an entry's age (F517953).
     sweep: crate::steady_clock::AgedSweep,
     next_id: u64,
@@ -431,6 +441,27 @@ impl State {
                 Some(at) => at.elapsed().as_millis() >= u128::from(RETRY_WRITE_MS),
                 None => c.at.is_none_or(|at| at.elapsed() >= COPY_AGE),
             }
+    }
+
+    /// ADR-0060 Amendment D: gives the file beside the ledger at `path` the name that says whether the ledger is late. Tried at every
+    /// write until it has it. When it cannot take it, all goes on as before and the log says so.
+    fn say_late(&mut self, path: &Path, late: bool) {
+        if self.late == late {
+            return;
+        }
+        let (from, to) = if late {
+            (NOT_LATE_FILE, LATE_FILE)
+        } else {
+            (LATE_FILE, NOT_LATE_FILE)
+        };
+        match std::fs::rename(path.with_file_name(from), path.with_file_name(to)) {
+            Ok(()) => (self.late, self.late_refused) = (late, false),
+            Err(e) => {
+                if !std::mem::replace(&mut self.late_refused, true) {
+                    crate::log_line!("ledger: {from} could not be renamed to {to}: {e}");
+                }
+            }
+        }
     }
 
     fn mark_kept_pending(&mut self, agent: String) {
@@ -926,6 +957,9 @@ impl Entry {
         if let (true, Some(o)) = (self.from_copy, v.as_object_mut()) {
             o.insert("from_copy".into(), json!(true));
         }
+        if let (true, Some(o)) = (self.state_late, v.as_object_mut()) {
+            o.insert("state_late".into(), json!(true));
+        }
         // ADR-0210: only for a paused agent, for the same reason.
         if let (Some(p), Some(o)) = (&self.pause, v.as_object_mut()) {
             o.insert("pause_id".into(), json!(p.id));
@@ -1052,6 +1086,7 @@ impl Entry {
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             stop_asked: flag(v, "stop_asked"),
             from_copy: flag(v, "from_copy"),
+            state_late: flag(v, "state_late"),
             not_brought_back: None,
             pause: Pause::from_json(v),
             start_grant_id: field(v, "start_grant_id"),
@@ -1511,7 +1546,11 @@ impl Ledger {
         let whole = complete
             && std::fs::read_dir(&dir)?
                 .all(|f| f.is_ok_and(|f| !f.file_name().to_string_lossy().starts_with(&aside)));
+        // The file goes back to its other name once the marks are written (the flush below).
+        state.late = std::fs::symlink_metadata(dir.join(LATE_FILE)).is_ok();
+        let late = state.late;
         for e in state.entries.values_mut() {
+            e.state_late |= late && !e.ended;
             if let Some(n) = id_number(&e.agent_id) {
                 state.next_id = state.next_id.max(n.saturating_add(1));
             }
@@ -1528,6 +1567,12 @@ impl Ledger {
             write: Arc::new(Mutex::new(())),
         };
         ledger.flush()?;
+        let not_late = dir.join(NOT_LATE_FILE);
+        if std::fs::symlink_metadata(&not_late).is_err() {
+            if let Err(e) = agora_platform::write_private(&not_late, b"") {
+                crate::log_line!("ledger: {NOT_LATE_FILE} not made: {e}");
+            }
+        }
         // Before accepting any launches, and only after successfully reading and persisting the ledger.
         if complete {
             crate::shared_items::sweep_prompt_pins(data_dir, &ledger.entries());
@@ -1668,6 +1713,14 @@ impl Ledger {
         now_ms: u64,
     ) -> bool {
         self.set_process_in(agent_id, None, p, since_ms, now_ms)
+    }
+
+    /// As a node that found its ledger late marks an agent (ADR-0060 Amendment D).
+    #[cfg(test)]
+    pub(crate) fn mark_state_late(&self, agent_id: &str, late: bool) {
+        if let Some(e) = self.st().entries.get_mut(agent_id) {
+            e.state_late = late;
+        }
     }
 
     /// The entry as a version from before runs were recorded left it.
@@ -2432,6 +2485,7 @@ impl Ledger {
         }
         e.interrupted_at_ms = 0;
         e.from_copy = false;
+        e.state_late = false;
         e.updated_at_ms = now_ms;
         st.dirty = true;
         true
@@ -2988,6 +3042,7 @@ impl Ledger {
             let unsaved = st.unsaved_ms.is_some();
             st.unsaved_ms = written.is_err().then(crate::grants::now_ms);
             st.copied.behind |= written.is_ok();
+            st.say_late(path, written.is_err());
             drop(st);
             // Operational log, not UI text: once when it begins and once when it ends.
             match &written {
@@ -3188,6 +3243,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 e.run = Some(run);
             }
             e.from_copy = false;
+            e.state_late = false;
             e.kind = bounded(&a.kind);
             e.project_id = bounded(&a.project_id);
             e.parent_agent_id = bounded(&a.parent_agent_id);
@@ -4031,6 +4087,89 @@ mod tests {
         let again = Ledger::open(&dir, 3).unwrap();
         assert!(again.get("agent-1").unwrap().ended);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ADR-0060 Amendment D: the node dies while the disk still refuses the ledger. The next one marks every agent the ledger has as not
+    /// ended, once, and a mark goes only when the agent runs again.
+    #[test]
+    fn a_node_that_died_with_its_ledger_late_marks_who_was_running() {
+        let dir = temp("late");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let folder = dir.join(LEDGER_DIR);
+        let is_late = || {
+            (
+                folder.join(LATE_FILE).exists(),
+                folder.join(NOT_LATE_FILE).exists(),
+            )
+        };
+        assert_eq!(is_late(), (false, true));
+        for id in ["agent-1", "agent-2", "agent-3"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        let exit = |id: &str| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: STOPPED_ON_REQUEST,
+                ..Default::default()
+            })
+        };
+        l.observe(&exit("agent-3"), 2);
+        // The disk refuses the ledger: here a folder stands where it goes.
+        let path = folder.join(LEDGER_FILE);
+        let kept = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        l.observe(&exit("agent-1"), 3);
+        assert_eq!(is_late(), (true, false));
+        drop(l);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, &kept).unwrap();
+
+        let l = Ledger::open(&dir, 4).unwrap();
+        let marks =
+            |l: &Ledger| -> Vec<bool> { l.entries().iter().map(|e| e.state_late).collect() };
+        assert_eq!(marks(&l), [true, true, false], "agent-3 had ended");
+        assert_eq!(is_late(), (false, true), "written: not late any more");
+        assert!(l.get("agent-1").unwrap().interrupted(), "still offered");
+        // The mark is the agent's, not that one start's.
+        drop(l);
+        let l = Ledger::open(&dir, 5).unwrap();
+        assert_eq!(marks(&l), [true, true, false]);
+        l.observe(&started("agent-1", "/wt/a", ""), 6);
+        drop(l);
+        let l = Ledger::open(&dir, 7).unwrap();
+        assert_eq!(marks(&l), [false, true, false]);
+    }
+
+    /// ADR-0060 Amendment D: a write that failed and then succeeded marks nobody, and neither does a home from before.
+    #[test]
+    fn a_ledger_that_was_late_for_a_while_marks_nobody() {
+        let dir = temp("late-while");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        let folder = dir.join(LEDGER_DIR);
+        let path = folder.join(LEDGER_FILE);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        l.observe(&started("agent-2", "/wt/a", ""), 2);
+        assert!(folder.join(LATE_FILE).exists());
+        std::fs::remove_dir(&path).unwrap();
+        l.flush().unwrap();
+        assert!(!folder.join(LATE_FILE).exists());
+        drop(l);
+        // As an earlier Agora left it: neither file there.
+        std::fs::remove_file(folder.join(NOT_LATE_FILE)).unwrap();
+        let l = Ledger::open(&dir, 3).unwrap();
+        assert_eq!(l.entries().len(), 2);
+        assert!(l.entries().iter().all(|e| !e.state_late));
+        // The name cannot be changed: the ledger goes on as before.
+        std::fs::remove_file(folder.join(NOT_LATE_FILE)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        l.observe(&started("agent-3", "/wt/a", ""), 4);
+        std::fs::remove_dir(&path).unwrap();
+        l.flush().unwrap();
+        assert_eq!(read_entries(&dir).unwrap().len(), 3);
     }
 
     /// ADR-0060 Amendment C: what the node says an ended agent offers a person: a restart while the ledger keeps the run, unless it
@@ -6141,13 +6280,13 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&file), 0o600);
-        // Nothing but the ledger and its copy in its folder: no temporary file left behind.
+        // Nothing but the ledger, its copy and the file that says it is not late in its folder: no temporary file left behind.
         let mut names: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
         names.sort();
-        assert_eq!(names, [LEDGER_COPY_FILE, LEDGER_FILE]);
+        assert_eq!(names, [NOT_LATE_FILE, LEDGER_COPY_FILE, LEDGER_FILE]);
     }
 
     #[test]
@@ -6359,7 +6498,7 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         names.sort();
-        assert_eq!(names, [LEDGER_COPY_FILE, LEDGER_FILE]);
+        assert_eq!(names, [NOT_LATE_FILE, LEDGER_COPY_FILE, LEDGER_FILE]);
     }
 
     #[test]

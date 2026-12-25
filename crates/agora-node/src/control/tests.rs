@@ -1604,6 +1604,15 @@ mod idempotency_tests {
             Some(ErrorCode::AgentNotInterrupted),
             "stopped on request"
         );
+        // ADR-0060 Amendment D: the ledger may not have its last state; only a person brings it back.
+        let ledger = n.ctx.ledger().unwrap();
+        ledger.mark_state_late("agent-6", true);
+        assert_eq!(
+            code(resume_agent(&n.ctx, "agent-6", false, false, true)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "its last state could not be written"
+        );
+        ledger.mark_state_late("agent-6", false);
         let r = resume_agent(&n.ctx, "agent-6", false, false, true);
         let running: Vec<AgentId> = n.ctx.sup().list().into_iter().map(|v| v.id).collect();
         for id in &running {

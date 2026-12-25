@@ -1093,7 +1093,8 @@ All additions; nothing published changed.
   by itself at this start: `not_covered` (its `resume` policy covers neither the kind nor the folder), `no_session` (it has no session
   id for it), `cooldown` (it brought it back by itself less than 10 minutes ago), `over_limit` (more agents waited than it brings back
   at one start) or `refused` (it tried, and `not_brought_back_code`, 14 and 73, is the refusal's error code, never its parameters).
-  Empty means not said: an older node, or an agent that still waits for its turn. A reader takes a word it does not know as empty. What
+  Empty means not said: an older node, an agent that still waits for its turn, or one whose last state the node could not write (ADR-0060
+  Amendment D; the node's log names it). A reader takes a word it does not know as empty. What
   is offered still follows `resumable`. The next `AgentStarted` clears both. The event said again with the same `interrupted_at_ms`
   changes only what it says of the stop (the reason, `resumable`, `still_running`, `folder`), not the agent's unread mark, claims or times;
   a `refused` that comes after the agent has started again changes nothing. The first four are in the node's first `AgentInterrupted`

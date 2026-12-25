@@ -2058,6 +2058,8 @@ fn resume_agent_who(
     let entry = ledger
         .get(agent_id)
         .filter(resumable)
+        // ADR-0060 Amendment D: its last state may not have been written; only a person brings it back.
+        .filter(|e| !(e.state_late && matches!(by, ResumeBy::Auto | ResumeBy::Mail)))
         .ok_or_else(not_interrupted)?;
     let id = AgentId::new(agent_id);
     let folder = PathBuf::from(&entry.folder);

@@ -183,9 +183,9 @@ offered, as before. After it the agent is a stopped one: Resume, and Start again
 node ignores the mark and does as before. This carries out Amendment C's rule that a stop is a no to anything automatic; no decision
 changes.
 
-## Amendment D (Proposed, 2026-12-22, t-13332): an agent whose last state could not be written is not brought back by itself
+## Amendment D (Accepted, 2026-12-25, t-13332): an agent whose last state could not be written is not brought back by itself
 
-Proposed by gmktec-ubuntu/agent-69 for the project leader. Nothing of it is built; it waits for the maintainer's decision.
+Proposed by gmktec-ubuntu/agent-69 on 2026-12-22. Accepted by the maintainer on 2026-12-25 (in agent-305's window). Built (t-15507).
 
 **What happens today.** Shown on 2026-12-22 on a small file system of its own (build of `c2ccd1305`, one run): 14 agents ran, a person
 stopped 11 of them while the node's disk was full, the node was killed, and there was room again. The ledger on disk still had all 14
@@ -217,6 +217,16 @@ file system of that kind, which needs root. On tmpfs it can be measured without.
 
 **Not chosen.** A reserve file that is given up when the disk is full would also save the events waiting in memory, but it takes space on
 every machine, and another program can take the room it gives up first.
+
+**Notes from the build** (t-15507); none changes the decision.
+
+- The two files are `data/sessions/ledger-kept` and `ledger-late`, both empty. The mark is `state_late` in the ledger. It also goes when the
+  agent is found running in its keeper.
+- The log names the agents it left. The window shows them like any interrupted agent, without a reason: the reasons of ADR-0205 are words of
+  the protocol, and a new one would be a schema step.
+- "Resume all" of a pause (ADR-0210) is a person's command and does not ask about the mark. A paused agent has ended and gets none.
+- The open question: on a full 24 MB image the rename works on APFS and HFS+ (macOS, measured 2026-12-25). ext4 and btrfs are still not
+  measured: mounting an image of theirs needs root.
 
 ## Amendment E (Proposed, 2026-12-24, t-14062): Stop ends an agent's process also when its program's name changed
 **What happens today.** The implementation note above says that a process whose program name (`comm`) differs from the recorded one is

@@ -636,6 +636,8 @@ pub(super) fn resume_round(
 pub(super) struct BringBack {
     pub(super) waiting: std::collections::VecDeque<String>,
     pub(super) left: Vec<(String, NotBroughtBack)>,
+    /// ADR-0060 Amendment D: whose last state may not be the last one; offered, and only the log says why.
+    pub(super) late: Vec<String>,
 }
 
 /// ADR-0060, ADR-0062 item 4: which of `interrupted` (in id order) this start brings back by itself. ADR-0205: and why not the others.
@@ -648,11 +650,15 @@ pub(super) fn bring_back(
 ) -> BringBack {
     let mut waiting = std::collections::VecDeque::new();
     let mut left = Vec::new();
+    let mut late = Vec::new();
     for e in interrupted {
         let why = if !auto_wanted(resume, resume_all, e, structured) {
             NotBroughtBack::NotCovered
         } else if e.session_id.is_empty() {
             NotBroughtBack::NoSession
+        } else if e.state_late {
+            late.push(e.agent_id.clone());
+            continue;
         } else if now_ms.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
             NotBroughtBack::Cooldown
         } else if waiting.len() >= AUTO_RESUME_TOTAL {
@@ -663,7 +669,11 @@ pub(super) fn bring_back(
         };
         left.push((e.agent_id.clone(), why));
     }
-    BringBack { waiting, left }
+    BringBack {
+        waiting,
+        left,
+        late,
+    }
 }
 
 /// ADR-0205: the node tried to bring `id` back and was refused: its interruption is said again with that code. Not when it runs or is
@@ -784,6 +794,7 @@ pub(super) fn still_wanted(
             ledger.get(id).is_some_and(|e| {
                 e.interrupted()
                     && !e.stop_asked
+                    && !e.state_late
                     && !e.session_id.is_empty()
                     && auto_wanted(resume, resume_all, &e, structured)
                     && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS

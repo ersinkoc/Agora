@@ -1425,6 +1425,44 @@ pub(super) mod announce_tests {
         assert_eq!(seen.len(), 4, "each reason was met: {seen:?}");
     }
 
+    /// ADR-0060 Amendment D: an agent whose last state could not be written is not brought back by itself, whatever the setting, neither
+    /// at once nor in a later round.
+    #[test]
+    fn an_agent_with_a_late_state_is_not_brought_back_by_itself() {
+        use crate::daemon::workers::{bring_back, still_wanted};
+        let dir = std::env::temp_dir().join(format!("agora-late-{}", std::process::id()));
+        let ledger = interrupted_ledger(&dir, &["agent-1", "agent-2"]);
+        for id in ["agent-1", "agent-2"] {
+            ledger.observe(
+                &Body::AgentSessionReported(v1::AgentSessionReported {
+                    agent_id: id.into(),
+                    session_id: "s-1".into(),
+                }),
+                5001,
+            );
+        }
+        let mut agents = ledger.interrupted();
+        assert_eq!(agents.len(), 2);
+        let ids = || vec!["agent-1".to_string(), "agent-2".to_string()];
+        let none = Default::default();
+        let before = bring_back(&agents, &none, true, &[], now_ms());
+        assert_eq!((Vec::from(before.waiting), before.late), (ids(), vec![]));
+        assert_eq!(
+            still_wanted(&ledger, ids(), &none, true, &[], now_ms()),
+            ids()
+        );
+        agents[0].state_late = true;
+        let chosen = bring_back(&agents, &none, true, &[], now_ms());
+        assert_eq!(Vec::from(chosen.waiting), ["agent-2"]);
+        assert_eq!(chosen.late, ["agent-1"]);
+        assert!(chosen.left.is_empty());
+        ledger.mark_state_late("agent-1", true);
+        assert_eq!(
+            still_wanted(&ledger, ids(), &none, true, &[], now_ms()),
+            ["agent-2"]
+        );
+    }
+
     /// ADR-0210: a node that stops says nothing more of its pauses: the stop it broke off reads as over, with agents "not stopped".
     #[test]
     fn a_node_on_its_way_down_says_no_state_of_a_pause() {

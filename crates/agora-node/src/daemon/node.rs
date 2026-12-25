@@ -634,7 +634,11 @@ impl Node {
         let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
         let carry_on = !resume.no_carry_on;
         let interrupted = ledger.interrupted();
-        let super::workers::BringBack { mut waiting, left } = super::workers::bring_back(
+        let super::workers::BringBack {
+            mut waiting,
+            left,
+            late,
+        } = super::workers::bring_back(
             &interrupted,
             &resume,
             cfg.resume_all,
@@ -652,6 +656,12 @@ impl Node {
             count(NotBroughtBack::Cooldown),
             count(NotBroughtBack::OverLimit)
         );
+        if !late.is_empty() {
+            crate::log_line!(
+                "resume: not brought back, the list of agents could not be written when they ran last: {}",
+                late.join(", ")
+            );
+        }
         for (id, why) in left {
             ledger.set_not_brought_back(&id, why);
         }
