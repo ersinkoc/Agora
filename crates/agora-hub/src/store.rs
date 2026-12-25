@@ -218,6 +218,10 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
 pub struct SqliteStore {
     #[cfg(test)]
     audit_insert_fail_once: std::sync::atomic::AtomicBool,
+    /// F518959: whether this hub's clock may end sign-ins and forget removals for good ([`Self::clock_confirmed`]).
+    clock: Mutex<agora_core::steady_clock::SteadyClock>,
+    #[cfg(test)]
+    clock_confirmed: std::sync::atomic::AtomicBool,
     /// Fair turn for window session checks that found the connection busy.
     access_turn: tokio::sync::Semaphore,
     /// Shared with the hub's checkpoint thread (`crate::checkpoint`), which holds it for the pass that lets the log start over.
@@ -233,6 +237,29 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// F518959: looks at the clock (`now_ms`, the wall clock now) and says whether what is over by it may go for good: only once it ran
+    /// evenly for a while ([`agora_core::steady_clock`]). Every use of a sign-in looks, so a hub in use knows soon after its start.
+    pub(crate) fn clock_confirmed(&self, now_ms: u64) -> bool {
+        #[cfg(test)]
+        if self
+            .clock_confirmed
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return true;
+        }
+        self.clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .look_at(now_ms, std::time::Instant::now())
+    }
+
+    /// A test's clock that is confirmed, or not, whatever times it passes.
+    #[cfg(test)]
+    pub(crate) fn confirm_clock(&self, confirmed: bool) {
+        self.clock_confirmed
+            .store(confirmed, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The database's lock, for the checkpoint thread, which can have the database open longer than this store.
     pub(crate) fn shared_lock(&self) -> Option<std::sync::Arc<std::fs::File>> {
         self._open.clone()
@@ -925,6 +952,9 @@ impl SqliteStore {
             )?;
         }
         Ok(Self {
+            clock: Mutex::default(),
+            #[cfg(test)]
+            clock_confirmed: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             audit_insert_fail_once: std::sync::atomic::AtomicBool::new(false),
             access_turn: tokio::sync::Semaphore::new(1),

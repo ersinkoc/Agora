@@ -26,6 +26,23 @@ pub const MAX_REVOCATIONS_PER_USER: usize = 256;
 /// A revocation is kept this long, then forgotten: every endorsement signed before it has long expired (at most 90 days), so
 /// forgetting it cannot bring a device back.
 pub const REVOCATION_KEPT_MS: u64 = 400 * 24 * 60 * 60 * 1000;
+/// Forgets the revocations older than that by the clock at `now_ms`; none until the clock is `confirmed` (F518959), for a record gone by
+/// one look at a clock that reads ahead never comes back, and one kept longer only goes on refusing its device.
+fn drop_old_revocations(
+    tx: &rusqlite::Connection,
+    now_ms: u64,
+    confirmed: bool,
+) -> Result<(), Error> {
+    if confirmed {
+        tx.execute(
+            "DELETE FROM device_revocations WHERE issued_ms < ?1",
+            [to_i64(now_ms.saturating_sub(REVOCATION_KEPT_MS))],
+        )
+        .map_err(|e| store_error(e.into()))?;
+    }
+    Ok(())
+}
+
 /// How far a registration's `signed_at_ms` may be from the hub's clock, and an ask's.
 const REGISTER_SKEW_MS: u64 = 10 * 60 * 1000;
 const ASK_SKEW_MS: u64 = 5 * 60 * 1000;
@@ -688,6 +705,7 @@ impl<'a> Devices<'a> {
         if r.issued_at_ms > now_ms.saturating_add(ASK_SKEW_MS) {
             return Err(invalid("issued_at_ms"));
         }
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         Self::own_in(&tx, user, &r.device_id, false)?;
@@ -696,11 +714,7 @@ impl<'a> Devices<'a> {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.device_id.as_str()));
         }
-        tx.execute(
-            "DELETE FROM device_revocations WHERE issued_ms < ?1",
-            [to_i64(now_ms.saturating_sub(REVOCATION_KEPT_MS))],
-        )
-        .map_err(|e| store_error(e.into()))?;
+        drop_old_revocations(&tx, now_ms, confirmed)?;
         let kept: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM device_revocations r JOIN user_devices d ON d.device_id = r.device_id WHERE d.user_id = ?1",
@@ -813,6 +827,7 @@ impl<'a> Devices<'a> {
         &self,
         now_ms: u64,
     ) -> Result<(Vec<DeviceEndorsement>, Vec<DeviceRevocation>), Error> {
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         tx.execute(
@@ -820,11 +835,7 @@ impl<'a> Devices<'a> {
             [to_i64(now_ms)],
         )
         .map_err(|e| store_error(e.into()))?;
-        tx.execute(
-            "DELETE FROM device_revocations WHERE issued_ms < ?1",
-            [to_i64(now_ms.saturating_sub(REVOCATION_KEPT_MS))],
-        )
-        .map_err(|e| store_error(e.into()))?;
+        drop_old_revocations(&tx, now_ms, confirmed)?;
         let endorsements = tx
             .prepare("SELECT payload FROM device_endorsements ORDER BY id")
             .and_then(|mut s| {
@@ -1146,6 +1157,7 @@ pub(crate) mod tests {
         d.record_revocation("owner", &r, 21).unwrap();
         assert_eq!(d.for_machines(21).unwrap().1.len(), 1);
         assert_eq!(d.list_for("owner").unwrap()[1].revoked_ms, 20);
+        store.confirm_clock(true);
         // Forgotten after 400 days; a revoked device can be deleted from the list, a live one cannot.
         assert!(d
             .for_machines(21 + REVOCATION_KEPT_MS)
@@ -1247,6 +1259,9 @@ pub(crate) mod tests {
             .unwrap();
         let boundary = 10 + REVOCATION_KEPT_MS;
         assert_eq!(devices.for_machines(boundary).unwrap().1.len(), 1);
+        // F518959: one look at a clock that is not confirmed forgets nothing.
+        assert_eq!(devices.for_machines(boundary + 1).unwrap().1.len(), 1);
+        store.confirm_clock(true);
         println!("CONTROL OK");
 
         assert!(devices.for_machines(boundary + 1).unwrap().1.is_empty());
@@ -1276,6 +1291,7 @@ pub(crate) mod tests {
             devices
                 .record_revocation("owner", &old.revoke("old", "new", 10), 10)
                 .unwrap();
+            store.confirm_clock(true);
             store
         }
 

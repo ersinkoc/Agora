@@ -67,6 +67,25 @@ pub(crate) fn drop_ended_pairs(tx: &rusqlite::Connection) -> rusqlite::Result<us
     )
 }
 
+/// F518959: every session over by the clock at `now_ms` goes when the clock is `confirmed`. Until then it is held: kept with its end
+/// negated, so every reader takes it as ended, and [`SignIn::check`] judges it again once the clock is confirmed. A clock that reads
+/// weeks ahead for a moment then signs nobody out for good, and one set back brings no ended session back by itself (F386).
+fn end_over(tx: &rusqlite::Connection, now_ms: u64, confirmed: bool) -> rusqlite::Result<()> {
+    if confirmed {
+        tx.execute(
+            "DELETE FROM sessions WHERE abs(expires_ms) <= ?1",
+            [to_i64(now_ms)],
+        )?;
+        drop_ended_pairs(tx)?;
+    } else {
+        tx.execute(
+            "UPDATE sessions SET expires_ms = -expires_ms WHERE expires_ms > 0 AND expires_ms <= ?1",
+            [to_i64(now_ms)],
+        )?;
+    }
+    Ok(())
+}
+
 /// The most of a sign-in's origin a session keeps (its browser's name is the caller's to write).
 const MAX_ORIGIN: usize = 256;
 
@@ -228,6 +247,7 @@ impl<'a> SignIn<'a> {
     /// audit row names (the client's address and browser).
     pub fn exchange(&self, code: &str, now_ms: u64, origin: &str) -> Result<String, SignInError> {
         let token = new_token()?;
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = self.store.lock()?;
         let tx = crate::store::write_tx(&mut conn)?;
         let code_hash = hash(code);
@@ -253,11 +273,7 @@ impl<'a> SignIn<'a> {
             "DELETE FROM signin_codes WHERE code_hash = ?1",
             [&code_hash],
         )?;
-        tx.execute(
-            "DELETE FROM sessions WHERE expires_ms <= ?1",
-            [to_i64(now_ms)],
-        )?;
-        drop_ended_pairs(&tx)?;
+        end_over(&tx, now_ms, confirmed)?;
         tx.execute(
             "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -296,13 +312,10 @@ impl<'a> SignIn<'a> {
         origin: &str,
     ) -> Result<String, SignInError> {
         let token = new_token()?;
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = self.store.lock()?;
         let tx = crate::store::write_tx(&mut conn)?;
-        tx.execute(
-            "DELETE FROM sessions WHERE expires_ms <= ?1",
-            [to_i64(now_ms)],
-        )?;
-        drop_ended_pairs(&tx)?;
+        end_over(&tx, now_ms, confirmed)?;
         tx.execute(
             "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -321,6 +334,7 @@ impl<'a> SignIn<'a> {
 
     /// Is this a live session?
     pub fn check(&self, token: &str, now_ms: u64) -> bool {
+        let confirmed = self.store.clock_confirmed(now_ms);
         let Ok(mut conn) = self.store.lock() else {
             return false;
         };
@@ -328,14 +342,19 @@ impl<'a> SignIn<'a> {
         let Ok(tx) = crate::store::write_tx(&mut conn) else {
             return false;
         };
-        let ok = Self::check_in_tx(&tx, &hash, now_ms);
+        let ok = Self::check_in_tx(&tx, &hash, now_ms, confirmed);
         if tx.commit().is_err() {
             return false;
         }
         ok
     }
 
-    fn check_in_tx(tx: &rusqlite::Transaction<'_>, hash: &[u8], now_ms: u64) -> bool {
+    fn check_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        hash: &[u8],
+        now_ms: u64,
+        confirmed: bool,
+    ) -> bool {
         let expires_ms = tx
             .query_row(
                 "SELECT expires_ms FROM sessions WHERE token_hash = ?1",
@@ -348,10 +367,26 @@ impl<'a> SignIn<'a> {
         let Some(expires_ms) = expires_ms else {
             return false;
         };
-        if expires_ms <= to_i64(now_ms) {
-            let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]);
-            let _ = drop_ended_pairs(tx);
+        let held = expires_ms < 0;
+        let expires_ms = expires_ms.saturating_abs();
+        if expires_ms <= to_i64(now_ms) || (held && !confirmed) {
+            if confirmed {
+                let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]);
+                let _ = drop_ended_pairs(tx);
+            } else if !held {
+                // F518959: refused, and held until the clock is confirmed ([`end_over`]).
+                let _ = tx.execute(
+                    "UPDATE sessions SET expires_ms = -expires_ms WHERE token_hash = ?1",
+                    [hash],
+                );
+            }
             return false;
+        }
+        if held {
+            let _ = tx.execute(
+                "UPDATE sessions SET expires_ms = ?2 WHERE token_hash = ?1",
+                params![hash, expires_ms],
+            );
         }
         // Use extends the session: once less than half of its time is left it runs a full term again from now.
         if expires_ms - to_i64(now_ms) < to_i64(SESSION_TTL_MS / 2) {
@@ -365,8 +400,9 @@ impl<'a> SignIn<'a> {
 
     /// What the holder of this session may do (ADR-0049); `None` for a session that is not live or whose person was removed.
     pub fn access(&self, token: &str, now_ms: u64) -> Option<crate::users::Access> {
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = self.store.lock().ok()?;
-        Self::access_in(&mut conn, token, now_ms)
+        Self::access_in(&mut conn, token, now_ms, confirmed)
     }
 
     /// The outer option says whether the store was available for a decision.
@@ -376,18 +412,20 @@ impl<'a> SignIn<'a> {
         token: &str,
         now_ms: u64,
     ) -> Option<Option<crate::users::Access>> {
+        let confirmed = self.store.clock_confirmed(now_ms);
         let mut conn = match self.store.try_lock() {
             Ok(Some(conn)) => conn,
             Ok(None) => return None,
             Err(_) => return Some(None),
         };
-        Some(Self::access_in(&mut conn, token, now_ms))
+        Some(Self::access_in(&mut conn, token, now_ms, confirmed))
     }
 
     fn access_in(
         conn: &mut rusqlite::Connection,
         token: &str,
         now_ms: u64,
+        confirmed: bool,
     ) -> Option<crate::users::Access> {
         let hash = token_hash(token);
         let tx = conn.unchecked_transaction().ok()?;
@@ -406,7 +444,7 @@ impl<'a> SignIn<'a> {
         }
         drop(tx);
         let tx = crate::store::write_tx(conn).ok()?;
-        if !Self::check_in_tx(&tx, &hash, now_ms) {
+        if !Self::check_in_tx(&tx, &hash, now_ms, confirmed) {
             let _ = tx.commit();
             return None;
         }
@@ -1389,6 +1427,8 @@ mod tests {
         ];
         for (way, left, end) in ways {
             let store = SqliteStore::open_in_memory().unwrap();
+            // F518959: an ended one goes only by a confirmed clock.
+            store.confirm_clock(true);
             put(&store, "gone");
             put(&store, "keep");
             end(&store, "gone", "keep");
@@ -1631,6 +1671,55 @@ mod tests {
             println!("PROBLEM CONFIRMED");
         }
         assert!(!actual);
+    }
+
+    /// F518959: a clock that reads past a session's end for a moment holds it, whether the session is used then or only somebody signs in:
+    /// refused until the clock is confirmed, whatever it reads, and then judged by it.
+    #[test]
+    fn a_clock_that_reads_ahead_for_a_moment_signs_nobody_out_for_good() {
+        let count = |store: &SqliteStore| -> i64 {
+            let conn = store.lock().unwrap();
+            conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+                .unwrap()
+        };
+        for used_then in [true, false] {
+            let store = SqliteStore::open_in_memory().unwrap();
+            let signin = si(&store);
+            let session = signin.start_session(0).unwrap();
+            let ahead = SESSION_TTL_MS + 5;
+            if used_then {
+                assert!(!signin.check(&session, ahead));
+                assert!(signin.access(&session, ahead).is_none());
+            } else {
+                signin.start_session(ahead).unwrap();
+            }
+            // Set back, and not confirmed: not accepted, and no reader takes it as live.
+            assert!(!signin.check(&session, 1), "{used_then}");
+            assert!(signin.access(&session, 1).is_none());
+            assert!(signin.own_sessions(&session, 1).unwrap().is_none());
+            store.confirm_clock(true);
+            assert!(signin.check(&session, 2), "{used_then}");
+            assert!(signin.access(&session, 2).is_some());
+            store.confirm_clock(false);
+            assert!(signin.check(&session, 3), "and is an ordinary one again");
+        }
+        // Held, and the confirmed clock says it is over: gone, by its use and by a sign-in.
+        for used_then in [true, false] {
+            let store = SqliteStore::open_in_memory().unwrap();
+            let signin = si(&store);
+            let session = signin.start_session(0).unwrap();
+            assert!(!signin.check(&session, SESSION_TTL_MS));
+            assert_eq!(count(&store), 1);
+            store.confirm_clock(true);
+            if used_then {
+                assert!(!signin.check(&session, SESSION_TTL_MS + 1));
+                assert_eq!(count(&store), 0);
+            } else {
+                signin.start_session(SESSION_TTL_MS + 1).unwrap();
+                assert_eq!(count(&store), 1, "only the new one");
+            }
+            assert!(!signin.check(&session, 1));
+        }
     }
 
     #[test]

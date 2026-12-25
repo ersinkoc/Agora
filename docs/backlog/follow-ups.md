@@ -687,11 +687,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   by testing reserved credit for the pane that just received a key, with an ADR first if this changes ADR-0139.
   Keep stream order, the credit limit and the final output of every pane. WHITE's heavy runs show CPU governor stalls.
 - **A repository literally named `repo.git` folds into `repo`** (ADR-0115, 2026-12-15; suspected, no reported case). `fold_project_id` strips a lowercase `.git` as the transport suffix, so `owner/repo.git.git` and `owner/repo` become one project id. A fix that kept the literal name was pushed (366764f5c) and taken back: the web's fold, the TUI's board test and ADR-0115 all say a `.git` spelling names the same project, so the fix has to change the Rust and TypeScript folds and their tests together, with the ADR's wording.
-- **Sign-ins and removed devices still go by one look at the hub's clock** (F518959 round, 2026-12-23, read, not run; a decision). A hub
-  whose clock reads ahead of a session's end deletes it at its next use, and all such sessions at the next sign-in (30 days), and drops
-  the record that a device was removed after 400 days. Deleting an ended session is on purpose (F386: it must not come back when the
-  clock is set back), so everyone signs in again after such a moment. Proposal (agent-305): the sweep of all ended sessions at a sign-in
-  waits for a trusted clock and until then only refuses them; the one session that is used and has ended is still deleted. The node's webhook receipts also read one clock, but only one slot is reused, and only when all are full.
+- **What still goes by one look at the hub's clock** (F518959 round, 2026-12-23; read, not run). Sign-ins and removed devices no longer
+  do. A window that is open, or opens, while the clock is wrong still forgets its own sign-in when the hub refuses it (`onRejected`,
+  `apps/web/src/App.tsx`), so that browser asks for a sign-in although the hub kept the old one. A device's endorsement that looks ended
+  is deleted at once. The node's webhook receipts read one clock too, but only one slot is reused, and only when all are full.
 - **Show why a job did not finish and whether it has a memory cap** (t-13310). The submitting agent can check
   [`job_status`](../manual/mesh.md). The window shows **Did not finish** under **Ended**. The node
   says both in `JobChanged` (`reason`, `memory_cap_bytes`) and the hub keeps them; the window's part is left.
