@@ -4274,6 +4274,11 @@ mod server_tests {
         drop(client);
         drop(server);
         let (server, mut client) = open();
+        assert_eq!(
+            server.release_unadopted_local_board_claims(),
+            0,
+            "a board that moved is no failure at the start"
+        );
         server.commit_local_promotion(&accept, authority).unwrap();
         assert!(server.board_join("p", false).is_err());
         assert_eq!(

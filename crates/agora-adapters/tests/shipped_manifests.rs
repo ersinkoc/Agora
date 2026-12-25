@@ -261,6 +261,8 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             || name == "answered"
             || name == "ready_shell"
             || name == "ready_shell_manual"
+            || name == "ready_monitor"
+            || name == "ready_background_tasks"
             || name == "ready_manual"
             || name == "ready_manual_statusline"
             || name == "ready_manual_statusline_linux"
@@ -271,9 +273,14 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             || name.starts_with("ready_status_3@"))
             && !in_shell_only;
         let typed_text = match name.split('@').next() {
-            Some("typed" | "typed_manual_statusline" | "typed_status_2" | "typed_status_3") => {
-                Some("write the tests")
-            }
+            Some(
+                "typed"
+                | "typed_manual_statusline"
+                | "typed_status_2"
+                | "typed_status_3"
+                | "typed_monitor"
+                | "typed_background_tasks",
+            ) => Some("write the tests"),
             Some("typed_manual") => Some(MANUAL_TEXT),
             Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
                 Some(MESH_NOTICE)
@@ -440,6 +447,63 @@ fn claude_shell_footer_without_a_mode_requires_the_same_ready_and_typed_shapes()
         term.feed(b"\r\nEsc to cancel");
         assert!(ready.detect(&term).is_none());
         assert!(typed.detect(&term).is_none());
+    }
+}
+
+/// t-15498: what the footer counts in place of the mode hint, one kind of thing or several, and a dialog's key hints in capitals or in
+/// small letters: a box under one is neither ready nor typed.
+#[test]
+fn claude_counts_of_background_work_are_ready_and_no_dialog_is() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("claude-code.toml")).unwrap()).unwrap();
+    let ready = Detector::ready(&manifest);
+    let typed = Detector::typed(&manifest);
+    let bar = "─".repeat(60);
+    let screen = |text: &str, footer: &str, more: &str| {
+        let mut term = AlacrittyTerminal::new(Size {
+            cols: 120,
+            rows: 40,
+        });
+        term.feed(format!("{bar}\r\n❯ {text}\r\n{bar}\r\n  {footer}{more}").as_bytes());
+        (ready.detect(&term).is_some(), typed.detect(&term).is_some())
+    };
+    let counts = [
+        "1 shell",
+        "1 monitor",
+        "2 shells, 1 monitor",
+        "3 background tasks",
+    ];
+    for count in counts {
+        for mode in ["", "⏵⏵ auto mode on · ", "⏸ manual mode on · "] {
+            let footer = format!("{mode}{count}");
+            let menu = format!("{footer} · ↓ to manage");
+            assert_eq!(screen("", &menu, ""), (true, false), "{menu}");
+            assert_eq!(screen("hello", &footer, ""), (false, true), "{footer}");
+            let busy = format!("{footer} · esc to interrupt · ↓ to manage");
+            assert_eq!(screen("", &busy, ""), (false, false), "{busy}");
+        }
+    }
+    let modes = [
+        "⏵⏵ auto mode on (shift+tab to cycle)",
+        "⏸ manual mode on",
+        "⏸ manual mode on · ? for shortcuts",
+        "⏵⏵ auto mode on · 1 shell",
+    ];
+    for footer in modes {
+        assert!(screen("", footer, "").0, "{footer}");
+        for hint in ["Esc", "esc", "Enter", "enter"] {
+            let does = if hint.eq_ignore_ascii_case("esc") {
+                "cancel"
+            } else {
+                "confirm"
+            };
+            let more = format!("\r\n{hint} to {does}");
+            for text in ["", "hello"] {
+                let got = screen(text, footer, &more);
+                assert_eq!(got, (false, false), "{footer}: {hint} to {does}");
+            }
+        }
     }
 }
 

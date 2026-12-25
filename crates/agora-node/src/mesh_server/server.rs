@@ -276,19 +276,29 @@ impl MeshServer {
         result
     }
 
-    pub(crate) fn release_unadopted_local_board_claims(&self) {
+    /// Gives back the claims of agents that did not come back, on each board this machine keeps. How many boards could not be settled.
+    pub(crate) fn release_unadopted_local_board_claims(&self) -> usize {
+        let mut unsettled = 0;
         if let Some(boards) = self
             .local_boards
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
         {
-            let projects: Vec<_> = boards.projects().map(str::to_owned).collect();
+            // One that moved to the shared board is settled there and takes no change here.
+            let projects: Vec<_> = boards
+                .projects()
+                .filter(|project| {
+                    boards.board_state(project) != agora_protocol::v1::LocalTaskBoardState::Promoted
+                })
+                .map(str::to_owned)
+                .collect();
             for project in projects {
                 if let Err(error) = boards.mutate(&self.mesh, &project, |mesh| {
                     mesh.release_orphans();
                     Ok(())
                 }) {
+                    unsettled += 1;
                     crate::log_line!(
                         "local board: could not settle orphaned claims: {}",
                         error.code.as_str()
@@ -300,6 +310,7 @@ impl MeshServer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .release_plain_orphans();
+        unsettled
     }
 
     pub(crate) fn has_local_boards(&self) -> bool {
