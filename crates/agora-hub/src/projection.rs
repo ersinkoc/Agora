@@ -84,6 +84,9 @@ pub struct NodeView {
     /// t-13685: whether the machine, a standby, could take this hub over, as it said last (through [`standby_ready_kept`]); kept while
     /// it is offline. `None`: not known, or no standby. The owner's full window only.
     pub standby_ready: Option<agora_protocol::v1::StandbyReadyChanged>,
+    /// ADR-0032: why the SSH tunnel this hub holds to the machine is down, as the hub said last; `None`: it is up, there is none, or the
+    /// machine has connected since. The owner's full window only.
+    pub ssh_tunnel: Option<agora_protocol::v1::SshTunnelChanged>,
     /// t-6183 (M7.3): when the machine's newest unrevoked certificate ends (milliseconds), from the hub's own device rows; 0: not known.
     /// No event says it: the projection leaves it 0, and a window's snapshot is given it as it is sent (`server::client`).
     pub cert_ends_at_ms: u64,
@@ -367,6 +370,7 @@ impl NodeView {
             agent_namespaces: Default::default(),
             typing: None,
             standby_ready: None,
+            ssh_tunnel: None,
             cert_ends_at_ms: 0,
             jobs: Vec::new(),
             pauses: Vec::new(),
@@ -2197,6 +2201,7 @@ impl View {
                     if e.up {
                         n.typing = None;
                         n.standby_ready = None;
+                        n.ssh_tunnel = None;
                     }
                 }
                 if e.up && !stale {
@@ -3011,6 +3016,12 @@ impl View {
             Body::StandbyReadyChanged(e) if producer != RESERVED_HUB_ID => {
                 if let Some(n) = self.nodes.get_mut(producer) {
                     n.standby_ready = standby_ready_kept(e);
+                }
+            }
+            // ADR-0032: the hub's own word only.
+            Body::SshTunnelChanged(e) if producer == RESERVED_HUB_ID => {
+                if let Some(n) = self.nodes.get_mut(&e.node_id) {
+                    n.ssh_tunnel = Some(e).filter(|e| !e.reason.is_empty()).cloned();
                 }
             }
             Body::StandbyReadyChanged(_) | Body::JobResources(_) | Body::SshTunnelChanged(_) => {}

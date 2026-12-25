@@ -828,6 +828,59 @@ impl Hub {
         Ok(stale.len())
     }
 
+    /// ADR-0032: the SSH tunnel to machine `name` is down for `cause` and dialed again at `retry_at_ms` (`down`), or it is up (`None`).
+    /// Recorded for a machine of that id only, and only when the reason (or the port held) is another one than the last: a tunnel that
+    /// fails again and again for the same reason writes one event, so its `retry_at_ms` is that of the first try. A hub that stepped down
+    /// writes nothing. Returns whether it recorded.
+    pub fn record_ssh_tunnel(
+        &self,
+        name: &str,
+        down: Option<(crate::ssh::Cause, u16, u64)>,
+        now_ms: u64,
+    ) -> Result<bool, StoreError> {
+        if self.superseded().is_some() {
+            return Ok(false);
+        }
+        let mut said = agora_protocol::v1::SshTunnelChanged {
+            node_id: name.to_string(),
+            ..Default::default()
+        };
+        if let Some((cause, port, retry_at_ms)) = down {
+            said.reason = cause.word().into();
+            if cause == crate::ssh::Cause::PortHeld {
+                said.port = port.into();
+            }
+            said.retry_at_ms = retry_at_ms;
+        }
+        let mut g = self.lock();
+        let Some(n) = g.view.nodes.get(name) else {
+            return Ok(false);
+        };
+        let last = n.ssh_tunnel.as_ref();
+        if last.map_or(("", 0), |l| (l.reason.as_str(), l.port))
+            == (said.reason.as_str(), said.port)
+        {
+            return Ok(false);
+        }
+        self.emit(&mut g, Body::SshTunnelChanged(said), now_ms)?;
+        Ok(true)
+    }
+
+    /// ADR-0032: at the start of serving, a reason kept for a machine this hub holds no tunnel to any more (`held`: those it does) is taken
+    /// back.
+    pub fn settle_ssh_tunnels(&self, held: &[&str], now_ms: u64) -> Result<(), StoreError> {
+        let gone: Vec<String> = {
+            let g = self.lock();
+            let kept = g.view.nodes.iter().filter(|(_, n)| n.ssh_tunnel.is_some());
+            let gone = kept.filter(|(id, _)| !held.contains(&id.as_str()));
+            gone.map(|(id, _)| id.clone()).collect()
+        };
+        for id in &gone {
+            self.record_ssh_tunnel(id, None, now_ms)?;
+        }
+        Ok(())
+    }
+
     /// A test records the hub's own fact as the hub does.
     #[cfg(test)]
     pub(crate) fn emit_for_test(&self, body: Body, now_ms: u64) -> Result<(), StoreError> {

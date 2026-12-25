@@ -677,7 +677,7 @@ fn fitted_window_snapshot(
                 confinement_sockets: String::new(),
                 confinement_offline: String::new(),
                 standby_ready: n.standby_ready.clone().filter(|_| owner),
-                ssh_tunnel: None,
+                ssh_tunnel: n.ssh_tunnel.clone().filter(|_| owner),
             })
             .collect(),
         checkouts: view
@@ -3745,6 +3745,70 @@ mod standby_snapshot_tests {
         };
         assert_eq!(shown(true), Some(grant("laptop", false, 2)));
         assert_eq!(shown(false), None);
+    }
+
+    /// ADR-0032: why a machine's SSH tunnel is down: once for one reason however often it fails, only for a machine of that id, gone when
+    /// it is up, when the machine connects or when the tunnel is no longer held; in the owner's full snapshot and events only.
+    #[test]
+    fn why_a_tunnel_is_down_is_said_once_and_to_the_owner_only() {
+        use crate::ssh::Cause;
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let link = |up: bool, generation: u64| {
+            Body::NodeLink(v1::NodeLink {
+                node_id: "vps".into(),
+                up,
+                generation,
+                ..Default::default()
+            })
+        };
+        let online = Body::NodeOnline(v1::NodeOnline {
+            node_id: "vps".into(),
+            ..Default::default()
+        });
+        hub.emit_for_test(online, 1).unwrap();
+        hub.emit_for_test(link(true, 1), 1).unwrap();
+        hub.emit_for_test(link(false, 1), 2).unwrap();
+        let shown = |owner: bool| {
+            let nodes = snapshot_for_client(&hub.view().0, 0, owner).nodes;
+            let n = nodes.into_iter().find(|n| n.node_id == "vps").unwrap();
+            n.ssh_tunnel.map(|t| (t.reason, t.port, t.retry_at_ms))
+        };
+        let say = |down| hub.record_ssh_tunnel("vps", down, 5).unwrap();
+        assert!(!say(None), "nothing to take back");
+        assert!(say(Some((Cause::PortHeld, 17443, 100))));
+        assert!(!say(Some((Cause::PortHeld, 17443, 200))), "the same again");
+        assert_eq!(shown(true), Some(("port_held".into(), 17443, 100)));
+        assert_eq!(shown(false), None, "a member");
+        let view = hub.view().0.clone();
+        let cut = crate::scope::Scope::from_view(["vps/p".into()].into(), &view).filter_view(&view);
+        let scoped = snapshot_for_client(&cut, 0, true).nodes;
+        assert!(
+            scoped.iter().all(|n| n.ssh_tunnel.is_none()),
+            "a scoped window"
+        );
+        assert!(say(Some((Cause::Unreachable, 17443, 300))));
+        assert_eq!(shown(true), Some(("unreachable".into(), 0, 300)));
+        assert!(say(None), "up");
+        assert_eq!(shown(true), None);
+        // The machine came another way: the reason is over, and said again when it is gone and the tunnel fails once more.
+        assert!(say(Some((Cause::HostKey, 17443, 400))));
+        hub.emit_for_test(link(true, 2), 6).unwrap();
+        assert_eq!(shown(true), None);
+        assert!(say(Some((Cause::HostKey, 17443, 500))));
+        hub.settle_ssh_tunnels(&["vps"], 7).unwrap();
+        assert!(shown(true).is_some(), "still held");
+        hub.settle_ssh_tunnels(&["other"], 7).unwrap();
+        assert_eq!(shown(true), None);
+        let other = Some((Cause::Other, 17443, 0));
+        assert!(
+            !hub.record_ssh_tunnel("a-name", other, 8).unwrap(),
+            "no such machine"
+        );
+        let said = v1::Event {
+            body: Some(Body::SshTunnelChanged(Default::default())),
+            ..Default::default()
+        };
+        assert!(crate::server::commands::owner_window_only(&said));
     }
 
     /// t-13685: a machine's word that it could take over is shown while its standby grant holds: never one without a grant, and gone at

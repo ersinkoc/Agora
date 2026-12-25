@@ -953,7 +953,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             if crate::remotecmd::exposure(addr.ip()).public {
                 say.out(key!("remote-public-warning"), &[("cause", "listen".into())]);
             }
-            let _tunnels = start_tunnels(say, &dir, addr);
+            let _tunnels = start_tunnels(say, &dir, addr, &state.hub);
             if has_web {
                 say.out(
                     key!("cli-hub-web"),
@@ -2988,11 +2988,17 @@ fn start_tunnels(
     say: &Say,
     dir: &Path,
     listen: std::net::SocketAddr,
+    serving: &Arc<agora_hub::hub::Hub>,
 ) -> Option<agora_hub::ssh::Dialer> {
     use agora_hub::ssh::{parse_machines, Backoff, Dialer};
     let file = dir.join("ssh-machines");
-    let text = std::fs::read_to_string(&file).ok()?;
-    let (machines, skipped) = parse_machines(&text);
+    let text = std::fs::read_to_string(&file);
+    let (machines, skipped) = parse_machines(text.as_deref().unwrap_or_default());
+    let held: Vec<&str> = machines.iter().map(|m| m.name.as_str()).collect();
+    if let Err(e) = serving.settle_ssh_tunnels(&held, server::now_ms()) {
+        agora_hub::log_line!("ssh.reasons_unsettled[reason={e:?}]");
+    }
+    text.ok()?;
     let name = file.display().to_string();
     if skipped > 0 {
         say.err(
@@ -3056,17 +3062,18 @@ fn start_tunnels(
             let _ = agora_platform::write_private(&children, format!("{owner}{all}").as_bytes());
         })
     };
+    let written = on_child_state(
+        status,
+        states,
+        say.0.clone(),
+        machines.iter().map(|m| (m.name.clone(), m.port)).collect(),
+    );
     Some(Dialer::start_watched(
         machines.clone(),
         &hub,
         &program,
         Backoff::default(),
-        on_child_state(
-            status,
-            states,
-            say.0.clone(),
-            machines.iter().map(|m| (m.name.clone(), m.port)).collect(),
-        ),
+        tunnel_reasons(Arc::clone(serving), &machines, written),
         on_child,
     ))
 }
@@ -3109,6 +3116,34 @@ pub(crate) fn end_left_tunnels(file: &Path, stopping: bool) {
         let _ = agora_platform::terminate_if_started(pid, start);
     }
     let _ = std::fs::remove_file(file);
+}
+
+/// `next`, and why each tunnel is down kept by the hub for the owner's window (`SshTunnelChanged`).
+fn tunnel_reasons(
+    hub: Arc<agora_hub::hub::Hub>,
+    machines: &[agora_hub::ssh::Machine],
+    next: agora_hub::ssh::OnState,
+) -> agora_hub::ssh::OnState {
+    use agora_hub::ssh::State;
+    let ports: std::collections::BTreeMap<String, u16> =
+        machines.iter().map(|m| (m.name.clone(), m.port)).collect();
+    Arc::new(move |name, st| {
+        next(name, st);
+        let now = server::now_ms();
+        let down = match st {
+            State::Up => None,
+            State::Down {
+                cause, retry_ms, ..
+            } => {
+                let port = ports.get(name).copied().unwrap_or_default();
+                Some((*cause, port, now.saturating_add(*retry_ms)))
+            }
+            State::Connecting | State::Unguarded(_) => return,
+        };
+        if let Err(e) = hub.record_ssh_tunnel(name, down, now) {
+            agora_hub::log_line!("ssh.reason_unsaved[reason={e:?}]");
+        }
+    })
 }
 
 /// What the tunnels' states are written as (`ssh-status`): `connecting`, `up` or `down <cause's word> <seconds to the next try> <how ssh
@@ -6177,6 +6212,57 @@ mod tests {
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(agora_hub::projection::PUBLISHED_CAPABILITIES.contains(&c));
         assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// ADR-0032: a tunnel's fall is kept by the hub with its cause and the time of the next try, and taken back when it is up; what it does
+    /// in between says nothing, and the state file is written as before.
+    #[test]
+    fn the_hub_keeps_why_a_tunnel_is_down() {
+        use agora_hub::ssh::{Cause, Machine, State};
+        use agora_hub::store::EventStore;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let online = agora_protocol::v1::Event {
+            producer_id: "vps".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(agora_protocol::v1::event::Body::NodeOnline(
+                agora_protocol::v1::NodeOnline {
+                    node_id: "vps".into(),
+                    ..Default::default()
+                },
+            )),
+        };
+        store
+            .append("vps", 1, 1, &prost::Message::encode_to_vec(&online))
+            .unwrap();
+        let hub = Arc::new(agora_hub::hub::Hub::open(store).unwrap());
+        let written = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&written);
+        let on = tunnel_reasons(
+            Arc::clone(&hub),
+            &[Machine::new("vps", "me@vps", 17443).unwrap()],
+            Arc::new(move |_, _| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }),
+        );
+        let kept = || hub.view().0.nodes["vps"].ssh_tunnel.clone();
+        let from = server::now_ms();
+        on("vps", &State::Connecting);
+        assert!(kept().is_none());
+        let down = State::Down {
+            cause: Cause::PortHeld,
+            reason: "exit 255".into(),
+            retry_ms: 4_000,
+        };
+        on("vps", &down);
+        let said = kept().unwrap();
+        assert_eq!((said.reason.as_str(), said.port), ("port_held", 17443));
+        assert!(said.retry_at_ms >= from + 4_000);
+        on("vps", &State::Connecting);
+        assert!(kept().is_some(), "still down until it is up");
+        on("vps", &State::Up);
+        assert!(kept().is_none());
+        assert_eq!(written.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 
     /// ADR-0086 Amendment D and t-3558: the hub agrees on the replica head and the group's members with a standby that offers them; no node

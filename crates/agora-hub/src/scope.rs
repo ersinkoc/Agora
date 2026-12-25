@@ -708,6 +708,8 @@ impl Scope {
                 n.agent_namespaces.1.clear();
                 // t-13685: whether it could take the hub over is the owner's full window's only.
                 n.standby_ready = None;
+                // ADR-0032: so is why its tunnel is down.
+                n.ssh_tunnel = None;
                 // ADR-0041 Amendment C (t-3922): the same for the reason a machine gives for gating typing; its mode stays.
                 if let Some(t) = n.typing.as_mut() {
                     t.reason.clear();

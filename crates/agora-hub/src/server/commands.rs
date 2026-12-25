@@ -1888,6 +1888,7 @@ pub(super) fn owner_window_only(event: &v1::Event) -> bool {
                 | v1::event::Body::StandbyGrantChanged(_)
                 | v1::event::Body::StandbyFollowingChanged(_)
                 | v1::event::Body::StandbyReadyChanged(_)
+                | v1::event::Body::SshTunnelChanged(_)
                 | v1::event::Body::TeamStatementRefused(_)
                 | v1::event::Body::TeamGiveRefused(_)
         )

@@ -234,7 +234,7 @@ use super::{
 use agora_protocol::v1::{
     AgentActivity, AgentCommands, AgentResources, AgentSessionConfig, AgentSessionOptions,
     AgentState, AgentsPauseChanged, BrowserSeen, DiskUsage, JobChanged, NodeTyping,
-    StandbyReadyChanged,
+    SshTunnelChanged, StandbyReadyChanged,
 };
 
 snap_pb!(
@@ -248,7 +248,8 @@ snap_pb!(
     JobChanged,
     AgentsPauseChanged,
     NodeTyping,
-    StandbyReadyChanged
+    StandbyReadyChanged,
+    SshTunnelChanged
 );
 snap_enum!(AgentState);
 
@@ -290,6 +291,7 @@ snap_struct!(NodeView {
     agent_namespaces,
     typing,
     standby_ready,
+    ssh_tunnel,
     pauses,
     cert_ends_at_ms,
     jobs

@@ -3351,7 +3351,9 @@ writes and reads each part and what an older version does: [the supplement](../r
   bytes, keeps it while the machine is offline, and clears it at each new link, where the node says it again. In a snapshot it is given out
   only while the machine's standby grant holds. The event is passed on as the machine said it, so a window shows it only beside a grant.
 - **Why an SSH machine is offline** (ADR-0032): `SshTunnelChanged` (Event 152), the hub's own word, sent only for a tunnel whose name is the machine's id and refused from a node; kept in
-  `NodeSnapshot.ssh_tunnel` (41). The owner's full window only.
+  `NodeSnapshot.ssh_tunnel` (41). The owner's full window only. Built (hub; the window's part follows): said once for a reason, however often
+  the tunnel fails for it, so `retry_at_ms` is of the first try and says nothing once it is past; taken back when the tunnel is up, when the
+  machine connects (the link's own event says that), and at the start of a hub that no longer holds the tunnel.
 - **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`. The hub
   keeps them now (one row for each `browser_id`, plain ids of at most 64 bytes; gone with `BrowserGone`, the agent's process and a start of
   its node) and shows them as the events: to an owner and to the person who started the agent. A node that agreed on the capability says a
