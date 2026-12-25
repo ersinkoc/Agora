@@ -82,7 +82,12 @@ try {
   // The pane asks the page whether it carries the inspector when it loads: Select element is quiet (aria-disabled) until it answers.
   // A page with the inspector: the button acts (no aria-disabled) once the page answered.
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Select an element' && !b.hasAttribute('aria-disabled') && b.getAttribute('aria-pressed') === 'false' && !b.className.includes('ghost')), undefined, { timeout: 8000 });
+  // The inspector answers at most 10 messages a second (protocol.mjs) and a selection costs three, so selections start 500 ms apart:
+  // faster than any person, and never the eleventh message, which it leaves unanswered.
+  let armed = 0;
   const arm = async () => {
+    await page.waitForTimeout(Math.max(0, armed + 500 - Date.now()));
+    armed = Date.now();
     await select.click();
     await pane.getByText('Pick an element in the preview.', { exact: false }).waitFor();
     await app.evaluate((el, parentOrigin) => {
