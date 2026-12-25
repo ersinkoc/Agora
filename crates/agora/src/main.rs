@@ -2393,7 +2393,8 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
 const FIRST_PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Sends a new agent its first instruction. A terminal agent whose input box is not showing yet refuses it (`agent.blocked`,
-/// `reason = not_ready`, nothing typed), so it is sent again every half second until it is taken or [`FIRST_PROMPT_WAIT`] passes.
+/// `reason = not_ready`: nothing typed, or only its first characters, which the node's next try goes on from), so it is sent again
+/// every half second until it is taken or [`FIRST_PROMPT_WAIT`] passes.
 /// `false`, with the node's reason said, when it was not sent.
 fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool {
     let until = std::time::Instant::now() + FIRST_PROMPT_WAIT;

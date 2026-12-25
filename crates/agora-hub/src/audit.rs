@@ -679,6 +679,37 @@ fn db(e: rusqlite::Error) -> StoreError {
     StoreError(e.to_string())
 }
 
+/// A row and its link in the chain, in the caller's write transaction.
+fn insert_linked(
+    tx: &rusqlite::Transaction<'_>,
+    session: &str,
+    at_ms: u64,
+    who: &str,
+    action: &str,
+    outcome: &str,
+    target: &Target<'_>,
+) -> rusqlite::Result<i64> {
+    tx.execute(
+        "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
+                            forward_id, port)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![to_i64(at_ms), who, session, action, target.node, outcome,
+                target.project_id, target.agent_id, target.requested_device_id,
+                target.forward_id, target.port],
+    )?;
+    let id = tx.last_insert_rowid();
+    crate::audit_chain::link_new_row(tx, id)?;
+    Ok(id)
+}
+
+/// What an owner's change of access did, for its row ([`Audit::owner_change`]).
+pub(crate) struct Changed {
+    pub target: String,
+    pub outcome: &'static str,
+    /// It only takes access away: it stands also when its row cannot be written.
+    pub takes_away: bool,
+}
+
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
@@ -811,6 +842,82 @@ impl<'a> Audit<'a> {
         }
     }
 
+    /// A change of who may get in, and its row, in one transaction (t-13611). `change` makes it and says what it did (`None`: nothing).
+    /// A row that cannot be written is tried once more with its change. After that, access is not given without a row; access taken
+    /// away stays taken, and `notice` (or the log) says that the row is missing.
+    pub(crate) fn owner_change<T, E>(
+        &self,
+        at_ms: u64,
+        action: &str,
+        notice: Option<&dyn Fn()>,
+        change: impl Fn(&rusqlite::Transaction<'_>) -> Result<(T, Option<Changed>), E>,
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
+        let mut again = true;
+        loop {
+            let mut conn = self.store.lock()?;
+            let tx = crate::store::write_tx(&mut conn)?;
+            let (value, changed) = change(&tx)?;
+            let Some(changed) = changed else {
+                tx.commit()?;
+                return Ok(value);
+            };
+            // The commit counts too: a full disk can show only there.
+            let Err(error) = self
+                .owner_row(&tx, at_ms, action, &changed)
+                .and_then(|()| tx.commit().map_err(db))
+            else {
+                return Ok(value);
+            };
+            if std::mem::take(&mut again) {
+                continue;
+            }
+            if !changed.takes_away {
+                return Err(error.into());
+            }
+            break;
+        }
+        let value = {
+            let mut conn = self.store.lock()?;
+            let tx = crate::store::write_tx(&mut conn)?;
+            let (value, _) = change(&tx)?;
+            tx.commit()?;
+            value
+        };
+        if let Some(notice) = notice {
+            notice();
+        } else {
+            crate::log_line!("audit.row_missing[action={action}]");
+        }
+        Ok(value)
+    }
+
+    fn owner_row(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        at_ms: u64,
+        action: &str,
+        changed: &Changed,
+    ) -> Result<(), StoreError> {
+        #[cfg(test)]
+        if self.store.take_audit_insert_failure_for_test() {
+            return Err(StoreError("injected audit insert failure".into()));
+        }
+        insert_linked(
+            tx,
+            "",
+            at_ms,
+            "owner",
+            action,
+            changed.outcome,
+            &Target::of_node(&changed.target),
+        )
+        .map(|_| ())
+        .map_err(db)
+    }
+
     /// CLI owner changes run in their own process: report a missing audit to that terminal, after the effect has committed.
     /// Refusals take one write only so unauthenticated input cannot multiply database work.
     pub fn record_owner_action(
@@ -865,17 +972,8 @@ impl<'a> Audit<'a> {
         // The row and its link in one write transaction (ADR-0086 Amendment B): the lock first, as the chain's head is read.
         let mut conn = self.store.lock().map_err(AuditWriteError::store)?;
         let tx = crate::store::write_tx(&mut conn).map_err(AuditWriteError::sqlite)?;
-        tx.execute(
-            "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
-                                forward_id, port)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![to_i64(at_ms), who, session, action, target.node, outcome,
-                    target.project_id, target.agent_id, target.requested_device_id,
-                    target.forward_id, target.port],
-        )
-        .map_err(AuditWriteError::sqlite)?;
-        let id = tx.last_insert_rowid();
-        crate::audit_chain::link_new_row(&tx, id).map_err(AuditWriteError::sqlite)?;
+        let id = insert_linked(&tx, session, at_ms, who, action, outcome, target)
+            .map_err(AuditWriteError::sqlite)?;
         tx.commit().map_err(AuditWriteError::sqlite)?;
         drop(conn);
         // K18: a decision on its way is remembered with its row until its answer says how it ended; one the hub refused or could not

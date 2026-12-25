@@ -8,6 +8,7 @@
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+use crate::audit::Changed;
 use crate::store::{SqliteStore, StoreError};
 
 /// What every metrics token starts with: recognisable in a config file and by a secret scanner.
@@ -117,15 +118,14 @@ impl<'a> MetricsTokens<'a> {
         self
     }
 
-    fn audit_change(&self, at_ms: u64, action: &str, name: &str) {
-        crate::audit::Audit::new(self.store).record_owner_action(
-            at_ms,
-            action,
-            name,
-            "ok",
-            true,
-            self.audit_missing,
-        );
+    /// Makes `change` and writes its row in the same transaction ([`crate::audit::Audit::owner_change`]).
+    fn change<T>(
+        &self,
+        at_ms: u64,
+        action: &str,
+        change: impl Fn(&rusqlite::Transaction<'_>) -> Result<(T, Option<Changed>), TokenError>,
+    ) -> Result<T, TokenError> {
+        crate::audit::Audit::new(self.store).owner_change(at_ms, action, self.audit_missing, change)
     }
 
     /// Makes a token called `name` and returns it: the only time it exists in the clear. `expires_ms` is when it stops working
@@ -145,73 +145,75 @@ impl<'a> MetricsTokens<'a> {
             "{PREFIX}{}",
             raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn)?;
-        let existing: Option<(Vec<u8>, i64, i64)> = tx
-            .query_row(
-                "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
-                [name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        if existing.is_some_and(|(token_hash, expires, revoked)| {
-            !is_retired(&token_hash) && revoked == 0 && (expires == 0 || expires > to_i64(now_ms))
-        }) {
-            return Err(TokenError::Exists);
-        }
-        tx.execute("DELETE FROM metrics_tokens WHERE name = ?1", [name])?;
-        let expires_i64 = match expires_ms {
-            None => 0,
-            Some(0) => -1,
-            Some(ms) => to_i64(ms),
-        };
-        tx.execute(
-            "INSERT INTO metrics_tokens (name, token_hash, created_ms, expires_ms, last_used_ms, revoked_ms)
-             VALUES (?1, ?2, ?3, ?4, 0, 0)",
-            params![name, hash(&token), to_i64(now_ms), expires_i64],
-        )?;
-        tx.commit()?;
-        drop(conn);
-        self.audit_change(now_ms, "metrics_token.create", name);
+        self.change(now_ms, "metrics_token.create", |tx| {
+            let existing: Option<(Vec<u8>, i64, i64)> = tx
+                .query_row(
+                    "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
+                    [name],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if existing.is_some_and(|(token_hash, expires, revoked)| {
+                !is_retired(&token_hash) && revoked == 0 && (expires == 0 || expires > to_i64(now_ms))
+            }) {
+                return Err(TokenError::Exists);
+            }
+            tx.execute("DELETE FROM metrics_tokens WHERE name = ?1", [name])?;
+            let expires_i64 = match expires_ms {
+                None => 0,
+                Some(0) => -1,
+                Some(ms) => to_i64(ms),
+            };
+            tx.execute(
+                "INSERT INTO metrics_tokens (name, token_hash, created_ms, expires_ms, last_used_ms, revoked_ms)
+                 VALUES (?1, ?2, ?3, ?4, 0, 0)",
+                params![name, hash(&token), to_i64(now_ms), expires_i64],
+            )?;
+            let row = Changed {
+                target: name.to_string(),
+                outcome: "ok",
+                takes_away: false,
+            };
+            Ok(((), Some(row)))
+        })?;
         Ok(token)
     }
 
     /// Ends the token called `name`. `false` when no live token has that name.
     pub fn revoke(&self, name: &str, now_ms: u64) -> Result<bool, TokenError> {
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn)?;
-        let row: Option<(Vec<u8>, i64, i64)> = tx
-            .query_row(
-                "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
-                [name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let Some((token_hash, expires, revoked)) = row else {
-            return Ok(false);
-        };
-        if is_retired(&token_hash) || revoked != 0 {
-            return Ok(false);
-        }
-        if expires != 0 && expires <= to_i64(now_ms) {
-            tx.execute(
-                "UPDATE metrics_tokens SET token_hash = ?2 WHERE name = ?1 AND token_hash = ?3",
-                params![name, retired_hash(&token_hash), token_hash],
-            )?;
-            tx.commit()?;
-            return Ok(false);
-        }
-        let n = tx.execute(
-            "UPDATE metrics_tokens SET revoked_ms = ?2 WHERE name = ?1 AND revoked_ms = 0
+        self.change(now_ms, "metrics_token.revoke", |tx| {
+            let row: Option<(Vec<u8>, i64, i64)> = tx
+                .query_row(
+                    "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
+                    [name],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((token_hash, expires, revoked)) = row else {
+                return Ok((false, None));
+            };
+            if is_retired(&token_hash) || revoked != 0 {
+                return Ok((false, None));
+            }
+            if expires != 0 && expires <= to_i64(now_ms) {
+                tx.execute(
+                    "UPDATE metrics_tokens SET token_hash = ?2 WHERE name = ?1 AND token_hash = ?3",
+                    params![name, retired_hash(&token_hash), token_hash],
+                )?;
+                return Ok((false, None));
+            }
+            let n = tx.execute(
+                "UPDATE metrics_tokens SET revoked_ms = ?2 WHERE name = ?1 AND revoked_ms = 0
              AND (expires_ms = 0 OR expires_ms > ?3)",
-            params![name, to_i64(now_ms.max(1)), to_i64(now_ms)],
-        )?;
-        tx.commit()?;
-        drop(conn);
-        if n > 0 {
-            self.audit_change(now_ms, "metrics_token.revoke", name);
-        }
-        Ok(n > 0)
+                params![name, to_i64(now_ms.max(1)), to_i64(now_ms)],
+            )?;
+            let row = (n > 0).then(|| Changed {
+                target: name.to_string(),
+                outcome: "ok",
+                takes_away: true,
+            });
+            Ok((n > 0, row))
+        })
     }
 
     /// Every token, oldest first.

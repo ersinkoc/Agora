@@ -3,6 +3,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use crate::audit::Changed;
 use crate::store::{SqliteStore, StoreError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,15 +104,14 @@ impl<'a> Users<'a> {
         self
     }
 
-    fn audit_change(&self, at_ms: u64, action: &str, target: &str, outcome: &str) {
-        crate::audit::Audit::new(self.store).record_owner_action(
-            at_ms,
-            action,
-            target,
-            outcome,
-            true,
-            self.audit_missing,
-        );
+    /// Makes `change` and writes its row in the same transaction ([`crate::audit::Audit::owner_change`]).
+    fn change<T>(
+        &self,
+        at_ms: u64,
+        action: &str,
+        change: impl Fn(&rusqlite::Transaction<'_>) -> Result<(T, Option<Changed>), StoreError>,
+    ) -> Result<T, StoreError> {
+        crate::audit::Audit::new(self.store).owner_change(at_ms, action, self.audit_missing, change)
     }
 
     /// Adds a person. The name is what people see; the id (a slug of it, made unique) is what sessions refer to.
@@ -136,47 +136,50 @@ impl<'a> Users<'a> {
         } else {
             base
         };
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn)?;
-        // The ids the hub itself writes (`owner` for the owner's sessions and audit rows, `hub` for the shared board) are never a person's.
-        let reserved = |id: &str| matches!(id, "owner" | "hub");
-        // The devices a removed person registered stay listed under their id (the owner may still revoke them, ADR-0061), so that id
-        // is never given to someone else: the new person would get them as theirs, and machines would be offered them (audit F910).
-        // Nor is one with rows a person's settings or plugin grants left behind (removing a person deletes them; a database from
-        // another build, or one edited by hand, may still hold some): a new person never inherits another's themes or grants.
-        let mut id = base.clone();
-        let mut n = 1;
-        while reserved(&id)
-            || tx
-                .query_row(
-                    "SELECT 1 FROM users WHERE id = ?1
+        self.change(now_ms, "user.add", |tx| {
+            // The ids the hub itself writes (`owner` for the owner's sessions and audit rows, `hub` for the shared board) are never a person's.
+            let reserved = |id: &str| matches!(id, "owner" | "hub");
+            // The devices a removed person registered stay listed under their id (the owner may still revoke them, ADR-0061), so that id
+            // is never given to someone else: the new person would get them as theirs, and machines would be offered them (audit F910).
+            // Nor is one with rows a person's settings or plugin grants left behind (removing a person deletes them; a database from
+            // another build, or one edited by hand, may still hold some): a new person never inherits another's themes or grants.
+            let mut id = base.clone();
+            let mut n = 1;
+            while reserved(&id)
+                || tx
+                    .query_row(
+                        "SELECT 1 FROM users WHERE id = ?1
                      UNION ALL SELECT 1 FROM grants WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_devices WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_settings WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_settings_tags WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM plugin_grants WHERE user_id = ?1 LIMIT 1",
-                    [&id],
-                    |_| Ok(()),
-                )
-                .optional()
-                .map_err(db)?
-                .is_some()
-        {
-            n += 1;
-            id = format!("{base}-{n}");
-        }
-        tx.execute(
-            "INSERT INTO users (id, name, role, created_ms) VALUES (?1, ?2, ?3, ?4)",
-            params![id, name, role.as_str(), to_i64(now_ms)],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
-        drop(conn);
-        self.audit_change(now_ms, "user.add", &id, role.as_str());
-        Ok(User {
-            id,
-            name: name.into(),
-            role,
+                        [&id],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .is_some()
+            {
+                n += 1;
+                id = format!("{base}-{n}");
+            }
+            tx.execute(
+                "INSERT INTO users (id, name, role, created_ms) VALUES (?1, ?2, ?3, ?4)",
+                params![id, name, role.as_str(), to_i64(now_ms)],
+            )
+            .map_err(db)?;
+            let row = Changed {
+                target: id.clone(),
+                outcome: role.as_str(),
+                takes_away: false,
+            };
+            let user = User {
+                id,
+                name: name.into(),
+                role,
+            };
+            Ok((user, Some(row)))
         })
     }
 
@@ -217,28 +220,39 @@ impl<'a> Users<'a> {
     /// Changes a role. Sessions are kept: the hub asks for the role on every command, and ends an open connection whose role or
     /// grants changed when it next checks (once a second, `server::serve_client_as`), so a demotion cannot wait for a session to expire.
     pub fn set_role(&self, id: &str, role: Role) -> Result<bool, StoreError> {
-        let conn = self.store.lock()?;
-        let n = conn
-            .execute(
+        let rank = |r: Role| match r {
+            Role::Viewer => 0,
+            Role::Member => 1,
+            Role::Owner => 2,
+        };
+        self.change(crate::server::now_ms(), "user.role", |tx| {
+            let before: Option<String> = tx
+                .query_row("SELECT role FROM users WHERE id = ?1", [id], |r| r.get(0))
+                .optional()
+                .map_err(db)?;
+            let Some(before) = before else {
+                return Ok((false, None));
+            };
+            tx.execute(
                 "UPDATE users SET role = ?2 WHERE id = ?1",
                 params![id, role.as_str()],
             )
             .map_err(db)?;
-        drop(conn);
-        if n > 0 {
-            self.audit_change(crate::server::now_ms(), "user.role", id, role.as_str());
-        }
-        Ok(n > 0)
+            let row = Changed {
+                target: id.to_string(),
+                outcome: role.as_str(),
+                takes_away: Role::parse(&before).is_some_and(|b| rank(role) < rank(b)),
+            };
+            Ok((true, Some(row)))
+        })
     }
 
     /// Removes a person and every session and unused sign-in code of theirs.
     pub fn remove(&self, id: &str) -> Result<bool, StoreError> {
-        let n = {
-            let mut conn = self.store.lock()?;
-            let tx = crate::store::write_tx(&mut conn)?;
+        self.change(crate::server::now_ms(), "user.remove", |tx| {
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])
                 .map_err(db)?;
-            crate::signin::drop_ended_pairs(&tx).map_err(db)?;
+            crate::signin::drop_ended_pairs(tx).map_err(db)?;
             tx.execute("DELETE FROM signin_codes WHERE user_id = ?1", [id])
                 .map_err(db)?;
             tx.execute("DELETE FROM grants WHERE user_id = ?1", [id])
@@ -262,13 +276,13 @@ impl<'a> Users<'a> {
             let n = tx
                 .execute("DELETE FROM users WHERE id = ?1", [id])
                 .map_err(db)?;
-            tx.commit().map_err(db)?;
-            n
-        };
-        if n > 0 {
-            self.audit_change(crate::server::now_ms(), "user.remove", id, "ok");
-        }
-        Ok(n > 0)
+            let row = (n > 0).then(|| Changed {
+                target: id.to_string(),
+                outcome: "ok",
+                takes_away: true,
+            });
+            Ok((n > 0, row))
+        })
     }
 
     /// Who holds this session token and what they may do: the owner when the session names no person, nothing when the person is gone.
@@ -333,69 +347,61 @@ impl<'a> Users<'a> {
     pub fn grant(&self, id: &str, node: &str, project: &str) -> Result<bool, StoreError> {
         let project = agora_core::fold_project_id(project);
         let project = project.as_ref();
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn)?;
-        let known = tx
-            .query_row("SELECT 1 FROM users WHERE id = ?1", [id], |_| Ok(()))
-            .optional()
-            .map_err(db)?
-            .is_some();
-        if !known {
-            return Ok(false);
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO grants (user_id, node, project) VALUES (?1, ?2, ?3)",
-            params![id, node, project],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
-        drop(conn);
-        self.audit_change(
-            crate::server::now_ms(),
-            "user.grant",
-            &format!("{id} {node}/{project}"),
-            "ok",
-        );
-        Ok(true)
+        self.change(crate::server::now_ms(), "user.grant", |tx| {
+            let known = tx
+                .query_row("SELECT 1 FROM users WHERE id = ?1", [id], |_| Ok(()))
+                .optional()
+                .map_err(db)?
+                .is_some();
+            if !known {
+                return Ok((false, None));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO grants (user_id, node, project) VALUES (?1, ?2, ?3)",
+                params![id, node, project],
+            )
+            .map_err(db)?;
+            let row = Changed {
+                target: format!("{id} {node}/{project}"),
+                outcome: "ok",
+                takes_away: false,
+            };
+            Ok((true, Some(row)))
+        })
     }
 
     /// Takes a project of a machine back from a person. ADR-0115: every row that names it, in whatever case an older build stored a
     /// GitHub, GitLab, Bitbucket or Codeberg path, so no row spelled otherwise keeps the access.
     pub fn revoke(&self, id: &str, node: &str, project: &str) -> Result<bool, StoreError> {
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn)?;
-        let stored: Vec<String> = {
-            let mut st = tx
-                .prepare("SELECT project FROM grants WHERE user_id = ?1 AND node = ?2")
-                .map_err(db)?;
-            let rows = st
-                .query_map(params![id, node], |r| r.get::<_, String>(0))
-                .map_err(db)?;
-            rows.collect::<Result<_, _>>().map_err(db)?
-        };
-        let mut n = 0;
-        for p in stored
-            .iter()
-            .filter(|p| agora_core::same_project(p, project))
-        {
-            n += tx
-                .execute(
-                    "DELETE FROM grants WHERE user_id = ?1 AND node = ?2 AND project = ?3",
-                    params![id, node, p],
-                )
-                .map_err(db)?;
-        }
-        tx.commit().map_err(db)?;
-        drop(conn);
-        if n > 0 {
-            self.audit_change(
-                crate::server::now_ms(),
-                "user.revoke",
-                &format!("{id} {node}/{project}"),
-                "ok",
-            );
-        }
-        Ok(n > 0)
+        self.change(crate::server::now_ms(), "user.revoke", |tx| {
+            let stored: Vec<String> = {
+                let mut st = tx
+                    .prepare("SELECT project FROM grants WHERE user_id = ?1 AND node = ?2")
+                    .map_err(db)?;
+                let rows = st
+                    .query_map(params![id, node], |r| r.get::<_, String>(0))
+                    .map_err(db)?;
+                rows.collect::<Result<_, _>>().map_err(db)?
+            };
+            let mut n = 0;
+            for p in stored
+                .iter()
+                .filter(|p| agora_core::same_project(p, project))
+            {
+                n += tx
+                    .execute(
+                        "DELETE FROM grants WHERE user_id = ?1 AND node = ?2 AND project = ?3",
+                        params![id, node, p],
+                    )
+                    .map_err(db)?;
+            }
+            let row = (n > 0).then(|| Changed {
+                target: format!("{id} {node}/{project}"),
+                outcome: "ok",
+                takes_away: true,
+            });
+            Ok((n > 0, row))
+        })
     }
 
     pub fn grants_of(&self, id: &str) -> Result<Vec<String>, StoreError> {
@@ -598,6 +604,66 @@ mod tests {
             rows.iter().filter(|row| row.action == "user.role").count(),
             1
         );
+    }
+
+    /// t-13611: access is given only together with its row in the activity log, and taken away also without one, which is said. The rows'
+    /// chain holds after both.
+    #[test]
+    fn access_is_given_only_with_its_row_and_taken_away_without_one() {
+        use crate::metrics_token::MetricsTokens;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let said = std::cell::Cell::new(0);
+        let notice = || said.set(said.get() + 1);
+        let users = Users::new(&store).on_missing_audit(&notice);
+        let tokens = MetricsTokens::new(&store).on_missing_audit(&notice);
+        let eda = users.add("Eda", Role::Member, 1).unwrap().id;
+        let can = users.add("Can", Role::Member, 1).unwrap().id;
+        assert!(users.grant(&eda, "laptop", "path:/a").unwrap());
+        tokens.create("old", 1, None).unwrap();
+        let rows = || crate::audit::Audit::new(&store).list(0, None, 100).unwrap();
+        assert_eq!(rows().len(), 4);
+
+        let sql = |text: &str| store.lock().unwrap().execute_batch(text).unwrap();
+        sql("CREATE TRIGGER no_rows BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no rows'); END;");
+        assert!(users.add("Ada", Role::Viewer, 2).is_err());
+        assert!(users.grant(&can, "laptop", "path:/a").is_err());
+        assert!(users.set_role(&eda, Role::Owner).is_err());
+        assert!(users.set_role(&eda, Role::Member).is_err(), "the same role");
+        assert!(tokens.create("new", 2, None).is_err());
+        assert_eq!(said.get(), 0);
+        let people = || -> Vec<(String, Role)> {
+            let list = users.list().unwrap();
+            list.into_iter().map(|u| (u.id, u.role)).collect()
+        };
+        let both = vec![(can.clone(), Role::Member), (eda.clone(), Role::Member)];
+        let mut now = people();
+        now.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(now, both);
+        assert!(users.grants_of(&can).unwrap().is_empty());
+        assert_eq!(tokens.list().unwrap().len(), 1);
+
+        assert!(users.set_role(&eda, Role::Viewer).unwrap());
+        assert_eq!(said.get(), 1);
+        assert!(users.revoke(&eda, "laptop", "path:/a").unwrap());
+        assert_eq!(said.get(), 2);
+        assert!(users.remove(&can).unwrap());
+        assert_eq!(said.get(), 3);
+        assert!(tokens.revoke("old", 3).unwrap());
+        assert_eq!(said.get(), 4);
+        assert_eq!(people(), [(eda.clone(), Role::Viewer)]);
+        assert!(users.grants_of(&eda).unwrap().is_empty());
+        assert!(tokens.list().unwrap().iter().all(|t| t.revoked_ms > 0));
+        assert_eq!(rows().len(), 4);
+        // Nothing to take away: nothing said.
+        assert!(!users.remove(&can).unwrap());
+        assert_eq!(said.get(), 4);
+
+        sql("DROP TRIGGER no_rows;");
+        assert!(users.set_role(&eda, Role::Member).unwrap());
+        assert!(users.remove(&eda).unwrap());
+        assert_eq!(rows().len(), 6);
+        assert_eq!(said.get(), 4);
+        assert!(crate::audit_chain::verify(&store.lock().unwrap()).is_ok());
     }
 
     /// ADR-0119: a solo hub carries helper starts between machines; a team hub only once its owner turned them on.
