@@ -2,11 +2,11 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.20.1"
+version = "2026.12.25.1"
 min_engine = 47
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
-input_box = '^─{20,}\n›[^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^›[^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
+input_box = '^─{20,}\n[›»][^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^[›»][^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
 
 # t-6193: Codex 0.176 folds a text of more than 1000 characters typed at once into `[Pasted Content N chars]`, N its characters (1001
 # folds, 1000 does not; `typed_pasted.screen`), and now and then shows the first few characters before it (`typed_pasted_prefix.screen`:
@@ -344,7 +344,7 @@ id = "prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = '^\s*› '
+regex = '^\s*[›»][ \t⠁⠂⠄⠈⠐⠠⡀⢀]'
 
 # ADR-0057: the input box shows its placeholder (it is empty) above the shortcuts footer: only then does the node type a helper's
 # first prompt. Stricter than `prompt_box`, whose `› ` also marks the selected row of a menu.
@@ -355,7 +355,9 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 # t-6321: after its first turn Codex's empty box says "Ask a follow-up question" (both strings are in the 0.175 program), so an agent that
 # had worked once was never woken.
-regex = '^›[^\S\n]+(?:Ask Codex to do anything|Ask a follow-up question)[^\S\n]*$'
+# t-15451 (Codex 0.179): the box's sign is `»` with the effort "ultra" (`idle_ultra_0179@80x24`), and on a terminal with 24-bit colour a
+# new task with an Astra model has small stars around the placeholder for up to 15 s (`idle_stars_0179@80x24`); the first key ends them.
+regex = '^[›»][ \t⠁⠂⠄⠈⠐⠠⡀⢀]+(?:Ask Codex to do anything|Ask a follow-up question)[ \t⠁⠂⠄⠈⠐⠠⡀⢀]*$'
 all = [{ contains = "? for shortcuts" }]
 not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
 
@@ -366,10 +368,10 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 # The shortcuts footer is checked two lines under the box (the status line between), not anywhere on screen.
-regex = '^›[^\S\n]+\S[^\n]*\n[^\n]*\n[^\n]*\? for shortcuts[^\n]*\z'
+regex = '^[›»][^\S\n]+\S[^\n]*\n[^\n]*\n[^\n]*\? for shortcuts[^\n]*\z'
 all = [{ contains = "? for shortcuts" }]
 # A numbered row (`› 1. …`) is a menu's selection, not typed text.
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^[›»][^\S\n]+[0-9]+\. ' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
 
 [[typed]]
 id = "typed_framed_prompt_box"
@@ -381,8 +383,8 @@ region = "bottom_non_empty_lines(12)"
 # t-6321 (gmktec's codex 0.175, live screens): the status line under the frame wraps onto a second indented row in a narrow pane
 # (`typed_wrapped@80x30`), and the warning row may carry more before it (`Goal stalled (/goal resume) · ⚠ 2 warnings`,
 # `typed_wrapped@128x24`). Neither matched, so a notice was typed and never entered.
-regex = '^─{20,}\n›[^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n {2}\S[^\n]*)?(?:\n[^\S\n]*(?:[^\n]* · )?⚠ [0-9]+ warnings? · f2 to view)?)?\z'
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
+regex = '^─{20,}\n[›»][^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n {2}\S[^\n]*)?(?:\n[^\S\n]*(?:[^\n]* · )?⚠ [0-9]+ warnings? · f2 to view)?)?\z'
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^[›»][^\S\n]+[0-9]+\. ' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
 
 [[typed]]
 id = "typed_unframed_prompt_box"
@@ -392,8 +394,8 @@ region = "bottom_non_empty_lines(12)"
 # Codex 0.174 without the frame (t-2311, `typed_unframed@120x24.screen`): text in the composer hides the shortcuts, so the box is the
 # second-to-last line, over the status line and the optional warning only. Neither rule above matched it, so a notice was typed and
 # never entered. Two `›` rows in a row are not one box.
-regex = '^›[^\S\n]+\S[^\n]*\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?\z'
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^›[^\n]*\n›' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
+regex = '^[›»][^\S\n]+\S[^\n]*\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?\z'
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^[›»][^\S\n]+[0-9]+\. ' }, { regex = '^[›»][^\n]*\n[›»]' }, { regex = '^[^\S\n]*\? [0-9]+ questions?[^\S\n]*$' }]
 
 # ADR-0166: the tool's own updater, run by the node only for a codex the owner installed outside Agora's folder, at the owner's signed
 # word. Checked on blackview (2026-12-10): `codex update`; `codex --version` prints `codex-cli 0.175.0`.

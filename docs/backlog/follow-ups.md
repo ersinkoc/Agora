@@ -8,6 +8,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A first message is refused while a tall panel stands under WrongStack's box** (t-15451). `[[ready]]` and `[[typed]]` in
+  `manifests/agents/wrongstack.toml` read the last 12 non-empty lines, the state rules 24. A swarm or fleet panel of about eight rows
+  pushes the box out of the 12. A fresh start shows none. Try 24 lines with a captured panel, and check that an old box in the
+  conversation is not taken for the real one. For a run in host mode, `agora/report_state` says `session_start` and idle, a steadier
+  sign than the words on the box, which WrongStack may change again.
+- **Start screens nobody has captured** (t-15451, from reading the programs' files). Claude Code 2.1.357: its input box and footers
+  (the newest box we hold is from 2.1.346) and the offer "Try the new fullscreen renderer?" at the start. WrongStack 1.8.24 and
+  Codex 0.179: the `*_1824@*` and `*_0179@*` fixtures are written from the drawing code. Codex in a pane too narrow for
+  `? for shortcuts`, or with that key unbound, is never seen as ready.
+
 - **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
 
 - **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
