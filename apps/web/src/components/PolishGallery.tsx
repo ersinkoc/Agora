@@ -14,7 +14,7 @@ import { LinkChip } from './LinkChip';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { FlowContext } from '../flows/flowSource';
 import { FlowPage } from '../flows/FlowPage';
-import { BoardFlowLine } from '../flows/FlowBoard';
+import { BoardFlowLine, TaskFlowSection } from '../flows/FlowBoard';
 import { demoFlowRuns, fixedFlowSource } from '../flows/flowDemo';
 import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
@@ -362,6 +362,9 @@ export function PolishGallery() {
         <div data-polish-flow-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
           <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
         </div>
+        {new URLSearchParams(location.search).get('demo-flow') === 'paused' && <div className="max-w-4xl">
+          <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost' } }} />
+        </div>}
         <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
       </FlowContext.Provider>
       <FlowContext.Provider value={manyFlows}>

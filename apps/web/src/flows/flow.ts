@@ -2,6 +2,7 @@
 // the file's order, each edge naming its target by index. The window draws a flow's steps as sentences, a card's place in a run as a
 // short phrase, and never shows the TOML names of role slots outside Edit as text (agent-224's review): a slot reads as the role or
 // agent it is bound to, or as its own name in plain words. Pure: no I/O.
+import type { PauseReason } from './flowPause';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
@@ -157,6 +158,11 @@ export interface TaskFlowRun {
   /** The last edge's note: the flow's text, and a check's output when the edge asks for it. Untrusted. */
   lastNote?: string;
   state: 'running' | 'waiting' | 'paused' | 'ended';
+  pausedWhy?: PauseReason;
+}
+
+export function pauseExplanation(run: TaskFlowRun): string | undefined {
+  return run.state === 'paused' && run.pausedWhy ? t(`flow-pause-${run.pausedWhy}`) : undefined;
 }
 
 export type RunTone = 'plain' | 'working' | 'needs';
@@ -166,7 +172,10 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
   const index = flow ? flow.steps.findIndex((s) => s.id === run.stepId) : -1;
   const step = index >= 0 && flow ? flow.steps[index] : undefined;
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
-  if (run.state === 'paused') return { text: t('flow-run-paused'), tone: 'plain', icon: 'paused', title };
+  if (run.state === 'paused') {
+    const why = pauseExplanation(run);
+    return { text: t('flow-run-paused'), tone: 'plain', icon: 'paused', title: why ? `${title}\n${why}` : title };
+  }
   if (run.state === 'ended') return { text: run.loopCount > 0 ? t('flow-run-ended-back', { count: run.loopCount }) : t('flow-run-ended'), tone: 'plain', icon: 'ended', title };
   if (!step || !flow) return { text: t('flow-run-in', { flow: run.name }), tone: 'plain', icon: 'take', title };
   switch (step.kind) {

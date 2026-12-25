@@ -7,7 +7,9 @@ import { BoardFlowLine, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } 
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, type FlowSource } from './flowSource';
-import { blockedByFlow } from './flow';
+import { pauseReason } from './flowPause';
+import { setLanguage } from '../i18n';
+import { blockedByFlow, pauseExplanation } from './flow';
 import { BoardColumns, BoardView } from '../components/BoardView';
 
 const AT = new Date(2026, 11, 11, 14, 0).getTime();
@@ -306,4 +308,53 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(host.querySelector('[data-flow-list]')).toBeNull();
     expect(host.querySelector('[data-flow-chosen]')).not.toBeNull();
   });
+});
+
+it('keeps the short label and step title, and explains the pause in both the title and open card', () => {
+  const run = { ...runs.get(1)!, state: 'paused' as const, pausedWhy: 'lost' as const };
+  mount(fixedFlowSource('p', AT), <>
+    <FlowRunLine flowKey="p" run={run} />
+    <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />
+  </>);
+  const line = host.querySelector<HTMLElement>('[data-flow-run]')!;
+  expect(line.textContent).toContain('The flow is paused');
+  expect(line.title).toContain('Flow lead-dev-review, step 2');
+  const why = host.querySelector('[data-flow-pause-reason]')?.textContent;
+  expect(why).toMatch(/result.*check.*again/s);
+  expect(line.title).toContain(why);
+});
+
+it('does not guess at the reason on an older paused card', () => {
+  const run = { ...runs.get(1)!, state: 'paused' as const };
+  mount(fixedFlowSource('p', AT), <>
+    <FlowRunLine flowKey="p" run={run} />
+    <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />
+  </>);
+  expect(host.querySelector('[data-flow-pause-reason]')).toBeNull();
+  expect(host.querySelector('[data-flow-run]')?.getAttribute('title')).toBe('Flow lead-dev-review, step 2: Give it to Developer');
+});
+
+it('explains a pause without Details, even without a last note', () => {
+  const run = { ...runs.get(2)!, state: 'paused' as const, pausedWhy: 'lost' as const };
+  mount(fixedFlowSource('p', AT), <FlowNoteFold run={run} />);
+  expect(host.querySelector('[data-flow-pause-reason]')?.textContent).toContain('repeats that check');
+  expect(host.querySelector('details')).toBeNull();
+});
+
+it('has words in both languages for every known cause and only while paused', () => {
+  const run = runs.get(2)!;
+  try {
+    for (const word of ['tasks', 'steps', 'checks', 'expired', 'lost', 'stopped', 'inconsistent', 'refused', 'confinement', 'checkout', 'start']) {
+      const pausedWhy = pauseReason(word);
+      expect(pausedWhy).toBe(word);
+      expect(pauseExplanation({ ...run, pausedWhy })).toBeUndefined();
+      const paused = { ...run, state: 'paused' as const, pausedWhy };
+      setLanguage('en');
+      const en = pauseExplanation(paused);
+      expect(en).toContain('owner');
+      setLanguage('tr');
+      expect(pauseExplanation(paused)).not.toBe(en);
+      expect(pauseExplanation(paused)).not.toContain('flow-pause-');
+    }
+  } finally { setLanguage('en'); }
 });

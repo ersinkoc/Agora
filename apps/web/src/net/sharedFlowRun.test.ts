@@ -54,3 +54,18 @@ describe('a shared card\'s flow run in the window', () => {
     expect(card(v)?.flowRun?.stepId).toBe('hold');
   });
 });
+
+it('takes a known pause reason from the snapshot or live writer and drops it on resume', () => {
+  const flowRun = { ...run('tests', 3), pausedWhy: 'lost' };
+  const v = fromSnapshot({ pos: 1, tasks: [{ taskId: 't-1', projectId, title: 'Port', flowRun }] });
+  expect(card(v)?.flowRun?.pausedWhy).toBe('lost');
+  const update = (pos: number, state: number, pausedWhy: string) => {
+    const next = { ...flowRun, state, pausedWhy };
+    applyEvent(v, pos, { producerId: 'hub', body: 'taskChanged', taskChanged: changed(next) });
+    return card(v)?.flowRun;
+  };
+  expect(update(2, 3, 'checkout')?.pausedWhy).toBe('checkout');
+  expect(update(3, RUNNING, 'lost')?.pausedWhy).toBeUndefined();
+  expect(update(4, 3, '__proto__')?.pausedWhy).toBeUndefined();
+  expect(update(5, 3, 'new-code')?.pausedWhy).toBeUndefined();
+});

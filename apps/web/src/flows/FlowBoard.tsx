@@ -11,7 +11,7 @@ import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
-import { blockedByFlow, isBackEdge, loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
+import { blockedByFlow, isBackEdge, loopMax, pauseExplanation, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -222,6 +222,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
   const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
   const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
   const back = sameFlow ? backEdgeInto(sameFlow, run.stepId) : undefined;
+  const why = pauseExplanation(run);
   const [note, output] = splitNote(run.lastNote);
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
@@ -232,6 +233,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
       </div>
       <dl className="flow-kv">
         <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>
+        {why && <><dt>{t('flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
@@ -250,18 +252,20 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
 /** A card with no Details (a machine's own board, t-6003 S3b-3c-3): its run's last note, and the check's output after it, folded under its
  *  run line, so why a run went back or paused is in the window. */
 export function FlowNoteFold({ run }: { run: TaskFlowRun }) {
+  const why = pauseExplanation(run);
   const [note, output] = splitNote(run.lastNote);
-  if (!note && !output) return null;
-  return (
-    <details className="flow-note" data-flow-note="">
+  if (!why && !note && !output) return null;
+  return <>
+    {why && <p className="flow-note m-0 wrap-anywhere" data-flow-pause-reason="">{why}</p>}
+    {(note || output) && <details className="flow-note" data-flow-note="">
       <summary className="flow-note__head">{t('flow-section-note')}</summary>
       {note && <p dir="auto" className="m-0 whitespace-pre-wrap wrap-anywhere">{visibleText(note)}</p>}
       {output && <div className="flow-output">
         <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
         <pre dir="auto">{visibleText(output)}</pre>
       </div>}
-    </details>
-  );
+    </details>}
+  </>;
 }
 
 /** A note with a check's output after it: the runner puts the output after a blank line (ADR-0169 decision 1). */

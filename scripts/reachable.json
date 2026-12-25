@@ -1,5 +1,8 @@
 {
   "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. A hash may use {project} for the scratch project's encoded id. The phoneRestart list runs on the phone after an added node was restarted, so an agent it ran is interrupted (t-14016). The startStandby step starts the tablet peer’s disposable standby copy after the grant. The pluginLink step opens a matching terminal link in an isolated demo window and checks the receiving panel. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps (\"wait\": how many ms it may take, 6000 if not given: a node's first readings of its agents take about 20 s), with an optional \"minHeight\" in CSS pixels; \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
+  "pausedFlow": [
+    {"id": "gallery.flow-pause", "steps": [{"hash": "#/gallery"}], "expect": "[data-flow-section] [data-flow-pause-reason]:has-text('repeats that check')", "wait": 60000}
+  ],
   "preview": [
     {"id": "preview.escaped-note", "steps": [{"hash": "#/preview"}, {"previewNote": true}, {"fill": ".preview-review textarea:not([readonly])", "text": "Shorter label"}, {"key": "Escape"}, {"click": "[data-preview-note] summary"}], "expect": "[data-preview-note] textarea[readonly]:has-text('Shorter label')"}
   ],

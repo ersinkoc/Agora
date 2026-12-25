@@ -246,3 +246,11 @@ describe('a machine board that holds the project\'s team alone stands in for the
     expect(JSON.stringify(card?.review)).not.toContain('owner');
   });
 });
+
+it('reads the reason on a paused local card', () => {
+  const view = fromSnapshot({ pos: 8, localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision, state: writable }] });
+  const flowRun = { name: 'checked', flowSha256: new Uint8Array(32), stepId: 'tests',
+    state: agora.v1.TaskFlowRunState.TASK_FLOW_RUN_STATE_PAUSED, pausedWhy: 'start' };
+  applyEvent(view, 9, event('alpha', { revision: revision.add(1), upsert: { taskId: 't-1', title: 'work', flowRun } }));
+  expect(boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0]?.flowRun?.pausedWhy).toBe('start');
+});

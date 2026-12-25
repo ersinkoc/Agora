@@ -2,6 +2,7 @@
 // does not know, it is no run at all: the card shows nothing rather than guess. And a board's flow as its writer last changed it
 // (`FlowChanged`), kept by the view since this window opened.
 import { agora } from '../gen/agora.js';
+import { pauseReason } from '../flows/flowPause';
 import type { FlowBinding, TaskFlowRun } from '../flows/flow';
 import type { FlowState } from '../flows/flowSource';
 import { FLOW_BUDGET_DEFAULT, type SpecialistPin } from './flowEnable';
@@ -19,7 +20,9 @@ const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padSt
 export function flowRunOf(r: agora.v1.TaskFlowRun.$Properties | null | undefined): TaskFlowRun | undefined {
   const state = r?.state != null ? STATES[r.state] : undefined;
   if (!r || !state || !r.name || !r.stepId || r.flowSha256?.length !== 32) return undefined;
-  return { name: r.name, sha: hex(r.flowSha256), stepId: r.stepId, loopCount: r.loopCount ?? 0, ...(r.lastNote ? { lastNote: r.lastNote } : {}), state };
+  const pausedWhy = state === 'paused' ? pauseReason(r.pausedWhy) : undefined;
+  return { name: r.name, sha: hex(r.flowSha256), stepId: r.stepId, loopCount: r.loopCount ?? 0,
+    ...(r.lastNote ? { lastNote: r.lastNote } : {}), state, ...(pausedWhy ? { pausedWhy } : {}) };
 }
 
 /** A flow's last change as the window saw it. `statement` only in the owner's windows. */

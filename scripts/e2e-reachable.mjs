@@ -299,6 +299,17 @@ try {
     if (!lost) errors.push('t-14016: the restart peer started no agent');
   }
 
+  // A paused run from the demo, independent of the connected machine and the other phone walks.
+  if (list.pausedFlow.some(row => !only || row.id.startsWith(only))) {
+    const mobile = page;
+    page = await phone.newPage();
+    collectPageErrors(page, errors);
+    await page.goto(`${origin}/?demo-flow=paused#/gallery`);
+    await walk(list.pausedFlow, 'phone');
+    await page.close();
+    page = mobile;
+  }
+
   // Keep the touch context. A narrow sidebar on a tablet uses the desktop shell.
   if (list.tablet.some(row => !only || row.id.startsWith(only))) {
     await page.setViewportSize({ width: 768, height: 1024 });
