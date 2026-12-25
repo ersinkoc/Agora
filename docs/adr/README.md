@@ -227,3 +227,4 @@ Date: YYYY-MM-DD
 | 0209 | A conversation started in a plain folder goes on after the folder becomes a repository | Accepted |
 | 0210 | A person pauses all agents before a restart, and they go on afterwards | Accepted |
 | 0211 | Unread mail follows a conversation resumed after a full restart | Accepted |
+| 0212 | A machine that joins another Agora starts a clean record | Accepted |
