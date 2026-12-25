@@ -45,11 +45,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
 - **A full inbox has no words of its own** (t-14036, **decision**: a new error code). A post refused because the receiver's inbox has no
   room says `mesh.rate_limited` ("too many messages"), so the sender waits a minute for something that a minute does not change.
-- **A kept chat agent's queued prompts end with the node that held them** (F519067, run in `hold_node_pipes.rs`
-  `a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart`). Over a plain update the holder keeps the agent alive, but the
-  next node does not hold the earlier node's queue: a prompt waiting behind the turn is dropped with its words and "Send again", never
-  sent by itself. Keeping the queue over a node's restart (seconds, the agent alive) needs its order and "never sent twice" designed
-  first; until then the person decides with "Send again" (agent-305, 2026-12-23).
+- **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
+  [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
 - **A queued task prompt over a node's restart on a hub's shared board: not run** (F519067). On a board the node keeps
   (`board.local_review`) the task is open again and its prompt is never sent (`hold_node_pipes.rs`
   `a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart`); whether a shared board's claim stays with the kept agent
@@ -687,9 +684,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the record that a device was removed after 400 days. Deleting an ended session is on purpose (F386: it must not come back when the
   clock is set back), so everyone signs in again after such a moment. Proposal (agent-305): the sweep of all ended sessions at a sign-in
   waits for a trusted clock and until then only refuses them; the one session that is used and has ended is still deleted. The node's webhook receipts also read one clock, but only one slot is reused, and only when all are full.
-- **The window cannot say that a job runs without a memory limit, or why one ended** (t-13310 round, 2026-12-22; read). `JobChanged` has no
-  field for the cap or the reason, so the window shows `Ended` alone; the agent is told both by `job_status`. A way: two fields appended to
-  the message (schema: the maintainer's OK).
+- **Show why a job did not finish and whether it has a memory cap** (t-13310). The submitting agent can check
+  [`job_status`](../manual/mesh.md). The window shows **Did not finish** under **Ended**. Adding the reason and
+  cap to `JobChanged` needs the maintainer's approval.
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
 - **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.

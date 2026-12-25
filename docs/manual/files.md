@@ -115,7 +115,9 @@ and which other devices share them. This window stays signed in. Your machines s
 device. Check the count shown after removal. If it is zero or missing, open **Sign-in and lock** to check for older
 sign-ins and end them there.
 
-A message that could not be sent after you queued it stays in the conversation as **Not sent**. Choose **Send again** to return its words to the message box.
+A chat agent can keep working through an update even if a message waiting behind its current turn was never sent.
+After a restart, look in the conversation for **Not sent**. Choose **Send again** to put the saved text back in the
+message box. Check the ending and reattach any missing images before you send it.
 
 The same browser tab keeps unsent chat words and images through a page reload, including one for an update. These drafts are not exported with the files above. Waiting images share a 1.5 MiB allowance across drafts; when an image cannot be kept, the update notice warns before reloading or names the affected chat. Signing in as another person or to another hub clears saved drafts. Terminal settings and cleared agents also update at once in another window of the same browser.
 

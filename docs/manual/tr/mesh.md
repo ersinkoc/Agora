@@ -192,6 +192,10 @@ jobs.uncapped = on
 - Windows’ta işler ve alt süreçleri normalin altında işlemci önceliğiyle çalışır. Bu süreçler için ayrıca çok düşük disk önceliği istenir.
   İşi iptal ettiğinizde veya süre dolduğunda gruptaki tüm süreçler, ayrı başlatılan alt süreçler de dahil, sonlanır.
   Windows sınırı aşan bellek isteklerini reddeder. Bu durumu ele alan bir program çalışmaya devam edebilir.
+- **Bitenler** bölümünde **Bitmedi** yazıyorsa işi başlatan ajandan o işin `job_id` değeriyle `job_status` çağırmasını
+  isteyin. `reason` alanında `time_limit` veya `memory_cap` gibi bir neden görebilirsiniz. Başlamış bir işte
+  `memory_cap_bytes` işletim sisteminin uyguladığı bellek sınırını gösterir. `null` ise işletim sistemi sınır koymamıştır.
+  macOS’ta Agora yine de ayarlanan sınıra ulaştığında işi durdurabilir.
 - Bir işin tüm günlüğü `<data>/jobs/<ajan>/` altında bir gün (hepsi için 1 GiB) tutulur, yolu `job_status`'ta verilir. Ajanın
   çalışma kopyasına hiçbir şey yazılmaz.
 - Bir iş ajanının ortamını alır, fazlasını asla: terminal ajanı başlatılırken neyi aldıysa onu, yapılandırılmış ajan ise adaptörüyle

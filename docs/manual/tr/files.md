@@ -117,7 +117,9 @@ ve bu oturumları başka hangi cihazların kullandığına bakın. Bu pencerenin
 cihazdan gelen yanıtları artık kabul etmez. Kaldırdıktan sonra kapatılan oturum sayısına bakın. Sayı sıfırsa veya
 görünmüyorsa **Oturum ve kilit** bölümünden eski oturumları kontrol edip kapatın.
 
-Sıraya aldığınız bir mesaj gönderilemezse konuşmada **Gönderilmedi** olarak kalır. **Yeniden gönder** ile metnini mesaj kutusuna geri alın.
+Güncelleme sırasında sohbet ajanı çalışmayı sürdürse bile sırasını bekleyen bir mesaj gönderilmemiş olabilir.
+Yeniden başlatma sonrasında konuşmada **Gönderilmedi** işaretini arayın. **Yeniden gönder** ile saklanan metni mesaj
+kutusuna geri alın. Göndermeden önce metnin sonunu kontrol edin ve eksik resimleri yeniden ekleyin.
 
 Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
 
