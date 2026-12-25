@@ -307,13 +307,15 @@ export function stoppedReachOf(reach: string | null | undefined, reason: string 
 /** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
  *  runs ahead shows a time in the future as now); none at 0. Amendment B: with its keys, each once, at most as many as the count and
  *  64; a node without `mesh.unread_keys.v1` sends none. */
-export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number, keys?: readonly Num[] | null, wake?: number | null, outcome?: number | null, box?: number | null): AgentV['unread'] {
+export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number, keys?: readonly Num[] | null, wake?: number | null, outcome?: number | null, box?: number | null, turn?: number | null): AgentV['unread'] {
   const c = Math.max(0, Math.floor(count ?? 0));
   if (c <= 0) return undefined;
   const k = unreadKeysOf(keys, Math.min(c, MAX_UNREAD_KEYS));
   // The five known UnreadWakeReason values are the numeric selectors in agent-unread-wait and agent-unread-why.
   // t-14604: what stands in an idle agent's way (UnreadBox: text in its box, a terminal too narrow) is 6 and 7 there, and says more.
   const reason = box === 1 || box === 2 ? box + 5 : wake && wake >= 1 && wake <= 5 && Number.isInteger(wake) ? wake : undefined;
+  // ADR-0190 Amendment E: a run that said itself that its wake began a turn (UnreadWakeTurn 1) reads as a host's "started" (1).
+  outcome ||= turn === 1 ? 1 : 0;
   return { count: c, sinceMs: Math.min(num(sinceMs), now), ...(reason ? { reason } : {}), ...(outcome === 1 || outcome === 2 ? { outcome } : {}), ...(k.length ? { keys: k } : {}) };
 }
 
@@ -708,7 +710,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     });
   }
   for (const a of s.agents ?? []) {
-    const unread = a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys, a.unreadWakeReason, a.unreadWakeOutcome, a.unreadBox);
+    const unread = a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys, a.unreadWakeReason, a.unreadWakeOutcome, a.unreadBox, a.unreadWakeTurn);
     const line = a.running && a.agentId ? activityOf(a.activity, Date.now()) : undefined;
     if (line && a.agentId) (v.activity ??= new Map()).set(a.agentId, line);
     v.agents.set(a.agentId ?? '', {
@@ -1300,7 +1302,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'agentUnreadChanged': {
       const b = e.agentUnreadChanged;
       const a = v.agents.get(q(b.agentId));
-      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys, b.wakeReason, b.wakeOutcome, b.box);
+      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys, b.wakeReason, b.wakeOutcome, b.box, b.wakeTurn);
       break;
     }
     // ADR-0175 decision 6 (t-6332 slice C): as the hub keeps it, for a running agent of the machine that says it; anything but words

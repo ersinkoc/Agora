@@ -118,6 +118,28 @@ it('takes a known wake outcome from a snapshot or the reporting node and clears 
   expect(outcome()).toBeUndefined();
 });
 
+it('reads a run that said its wake began a turn as started, and lets a host answer for itself', () => {
+  const v = fromSnapshot({ agents: [
+    { agentId: 'n/a', nodeId: 'n', kind: 'k', running: true, unreadMessages: 2, unreadWakeTurn: 1 },
+  ] });
+  const outcome = () => tiles(v)[0]?.unreadWakeOutcome;
+  expect(outcome()).toBe(1);
+  const mail = (pos: number, more: object) => applyEvent(v, pos, {
+    producerId: 'n', body: 'agentUnreadChanged', agentUnreadChanged: { agentId: 'a', count: 2, ...more },
+  });
+  mail(1, {});
+  expect(outcome()).toBeUndefined();
+  mail(2, { wakeTurn: 1 });
+  expect(outcome()).toBe(1);
+  mail(3, { wakeTurn: 1, wakeOutcome: 2 });
+  expect(outcome()).toBe(2);
+  // A value from a newer machine says nothing here.
+  mail(4, { wakeTurn: 2 });
+  expect(outcome()).toBeUndefined();
+  mail(5, { count: 0, wakeTurn: 1 });
+  expect(outcome()).toBeUndefined();
+});
+
 it('drops only the reason on a link change and ignores an older link closing', () => {
   const v = emptyView();
   const link = (pos: number, up: boolean, generation: number) => applyEvent(v, pos, { producerId: 'hub', body: 'nodeLink', nodeLink: { nodeId: 'n', up, generation } });
