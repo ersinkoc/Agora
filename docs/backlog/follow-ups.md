@@ -496,14 +496,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Check the first frame of the desktop window on Linux and Windows** (t-12496). On a dark system, look for a white
   flash before the page appears. The colour set in `ground.rs` fixed it on macOS (16/16 starts). The other two systems
   still need a measurement.
-- **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
-  `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
-  its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
-  step. It changes the services' lifecycle: an ADR first (agent-224's answer to the t-6046 design note, item 4).
-- **The window learns of a root step only at the services' next start** (t-6046, ADR-0151 Amendment A, 2026-12-11). The node reads
-  `agora update`'s note when it says `NodeOnline` (its start and a resync), so between an update run in a terminal and the next restart
-  of the services the machine's card says nothing; a restart before the install shows the step, one after it shows none. Saying it
-  sooner needs a message a running node can send (NodeOnline resets the hub's view of the node): its own amendment.
+- **Restart after a manual Linux install** (t-6046). [The commands manual](../manual/commands.md) covers the restart.
+  Letting the supervisor restart itself and the node when the program changes needs an ADR on the services' lifecycle.
+- **Show the Linux administrator step sooner** (t-6046). The machine reports it at start and resync. Reporting it while
+  running needs an amendment to ADR-0151 and a new message because `NodeOnline` resets the hub's view of the machine.
 - **Codex's added context reached the rollout, but the reply didn't use it** (t-6330, ADR-0175 decision 1, 2026-12-12). On codex-cli
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
   did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs

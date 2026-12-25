@@ -109,7 +109,7 @@ Aşağıdaki kullanım satırları `agora --help` ile aynıdır; köşeli ayraç
 ## Pencereler, güncellemeler ve eklentiler
 
 - `agora tui [--hub HOST:PORT --ca FILE --code CODE] [--hub-dir DIR]` — Çalışan Agora'ya terminal penceresi açar; ajanlarını değiştirmez.
-- `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — İmzalı güncellemeyi denetler veya kurar; yönetici güncelleyiciyi kurduysa yerel ajan hizmeti ve yedek kopya yeniden başlar, diğer durumda yeni program sonraki açılışta kullanılır.
+- `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — İmzalı güncellemeyi denetler veya kurar. Yerel hizmet ve yedek kopya yeniden başladığında yeni programı kullanır.
 - `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Bu makinedeki ajan bağdaştırıcılarını kurar, günceller, listeler veya kaldırır; onları hemen çalıştırmaz.
 - `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Bu makineye imzalı listeden bir ajan programı kurar; programı başlatmaz.
 - `agora agent source add FILE` — Bu makinenin ajan programı listesine kaynak ekler; çalışan Agora'ya bağlanmaz.
@@ -117,6 +117,17 @@ Aşağıdaki kullanım satırları `agora --help` ile aynıdır; köşeli ayraç
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Bu makinede eklenti oluşturur, denetler veya paketler; çalışan Agora'ya bağlanmaz (ayrıntı: `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Bu makinenin kurulumunu ve bağlantılarını denetler; çalışan Agora'yı değiştirmez.
 - `agora manual [TOPIC] [--json]` — Bir kılavuz konusunu veya konu listesini yazdırır; çalışan Agora'yı değiştirmez.
+
+**Linux güncellemesini tamamlama.** `agora update` sürümü Linux güncelleyicisinin sırasına aldıysa ilerlemeyi `agora doctor`
+ile izleyin. Güncelleyici kurulumdan sonra çalışan yerel hizmeti ve yedek kopyayı yeniden başlatmayı dener.
+
+Komut elle kurulum istiyorsa önce yöneticinin ekrandaki kurulum komutunu çalıştırmasını isteyin. Ardından Agora’yı
+çalıştıran hesapla, verilen `systemctl --user restart` komutunu hizmet adlarıyla birlikte eksiksiz çalıştırın. Yalnızca
+yeniden başlatma komutu görünüyorsa kopya zaten kurulmuştur.
+
+Terminalden güncelleme yaptıktan sonra hizmet başlayana veya yeniden bağlanıp durumunu gönderene kadar makine kartında
+eski bilgiler görünebilir. Çalışan sürümü öğrenmek için o makinede `agora status` çalıştırın. Korumalı kopya hâlâ eski
+sürümdeyse yalnızca yeniden başlatmak onu güncellemez. Kalan adımlar için `agora doctor` çalıştırın.
 
 ## Ajanlar veya Agora başlatır; elle çalıştırmanız gerekmez
 

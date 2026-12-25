@@ -109,7 +109,7 @@ The usage lines below are the same as `agora --help`; square brackets mean optio
 ## Windows, updates and extensions
 
 - `agora tui [--hub HOST:PORT --ca FILE --code CODE] [--hub-dir DIR]` — Opens a terminal window onto the running Agora without changing its agents.
-- `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — Checks or installs a signed update; where an administrator installed the updater, it restarts the local agent service and standby copy, otherwise the new program is used at their next start.
+- `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — Checks for or installs a signed update. The local service and standby copy use the new program after they restart.
 - `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Installs, updates, lists or removes agent adapters on this machine without running them now.
 - `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Installs one agent program from a signed list on this machine without starting it.
 - `agora agent source add FILE` — Adds a source for this machine's agent program list without contacting the running Agora.
@@ -117,6 +117,17 @@ The usage lines below are the same as `agora --help`; square brackets mean optio
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
 - `agora manual [TOPIC] [--json]` — Prints a manual topic or its list without changing the running Agora.
+
+**Finishing a Linux update.** If `agora update` queues the release for the Linux updater, follow its progress with
+`agora doctor`. After installation the updater tries to restart the running local service and standby copy.
+
+If the command asks for a manual installation, have an administrator run the install command shown. Then use the account
+that runs Agora to run the full `systemctl --user restart` command shown, including the service names. If only the
+restart command appears, the copy is already installed.
+
+After an update from a terminal, the machine card can be out of date until the service starts or reconnects and sends its
+state again. Run `agora status` on that machine to check the running version. If the protected copy is still behind,
+restarting alone will not update it. Run `agora doctor` to see what remains.
 
 ## Started by agents or Agora; no need to run manually
 
