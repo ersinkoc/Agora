@@ -1994,6 +1994,26 @@ fn there(path: &Path) -> Result<bool, StoreError> {
 /// that and not a restore. It says something only while the lock is held: one that a killed process left behind means nothing, and the
 /// next to have the lock removes it.
 const MAKING: &str = ".making";
+
+/// Whether the [`MAKING`] marker `marker` is there. On Windows a look at the marker while its maker removes it can answer "access denied"
+/// (`a_new_database_opened_by_several_at_once_is_made_once` failed so in 11 of 60 runs on WHITE): such an answer is asked again within
+/// [`LOCK_WAIT`], and only one that lasts is said, as any other error is.
+fn marker_there(marker: &Path) -> Result<bool, StoreError> {
+    let end = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match marker.try_exists() {
+            Ok(there) => return Ok(there),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && std::time::Instant::now() < end =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+}
+
 /// How long an open waits for another process that makes the database or brings it up to date: a new one waits for a slow disk, an older
 /// one has steps added to a history of any size.
 const MAKING_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
@@ -2034,7 +2054,7 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
             }
             Ok(None) => {
                 // Waited for here and not only in the caller's open: when that process dies midway, this one makes it.
-                if there(&beside(path, MAKING))? {
+                if marker_there(&beside(path, MAKING))? {
                     most = MAKING_WAIT;
                 }
                 std::thread::sleep(pause);
@@ -2162,11 +2182,11 @@ fn open_shared(path: &Path) -> Result<Option<std::fs::File>, StoreError> {
         looks += 1;
         let marker = beside(path, MAKING);
         // Looked at before the wait too: the other process may end right after it, its marker gone when this one looks again.
-        let making = there(&marker)?;
+        let making = marker_there(&marker)?;
         let held = match lock_of(path, false) {
             Ok(Some(held)) => Some(held),
             // F518963: not a restore: another process makes the database or brings it up to date, and this one goes on when it has.
-            Ok(None) if (making || there(&marker)?) && start.elapsed() < MAKING_WAIT => {
+            Ok(None) if (making || marker_there(&marker)?) && start.elapsed() < MAKING_WAIT => {
                 looks -= 1;
                 continue;
             }
