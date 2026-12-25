@@ -73,6 +73,17 @@ it('keeps a review across reconnects and isolates navigation, sign-ins, devices 
   }
 });
 
+it('shows the browsers of the machines that are there, and those of one that was away again when it is back', async () => {
+  const b = (node: string) => ({ node, agentId: `${node}/a`, browserId: 'b-1', kind: 'chromium', headed: true, devtoolsPort: 9222, allowOrigins: '*', atMs: 1 });
+  const live = (online: boolean) => ({ forwards: [], browsers: [b('laptop'), b('server')], nodes: new Map([['laptop', { online: true }], ['server', { online }]]) }) as unknown as View;
+  const api = { command: vi.fn() } as unknown as Live;
+  const nodes = () => [got?.state.browsers?.map((x) => x.node), got?.state.suggestions.map((x) => x.node)];
+  await act(async () => { root.render(<Probe api={api} live={live(false)} nodes="laptop" />); });
+  expect(nodes()).toEqual([['laptop'], ['laptop']]);
+  await act(async () => { root.render(<Probe api={api} live={live(true)} nodes={'laptop\nserver'} />); });
+  expect(nodes()).toEqual([['laptop', 'server'], ['laptop', 'server']]);
+});
+
 describe('the window asks the machines for their previews', () => {
   it('only once the Preview pane is shown, and once per machine', async () => {
     const command = vi.fn(async () => ({ previewList: { forwards: [] } }));

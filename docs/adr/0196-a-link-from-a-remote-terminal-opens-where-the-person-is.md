@@ -409,7 +409,8 @@ From the D2 node step (t-11594, the window's pane is the next step):
   that runs `chromium` as its program): Close never stops the agent.
 - **Measured** on an M-series Mac with a headless Chrome in the tree: the first scan, which reads the arguments, took 4.3 ms, and a scan
   after it 0.12 ms, with the tree walk included. A round on a machine with no browser reads no arguments at all.
-- **Said again.** The hub keeps no view of browsers, so the node says each browser still running again under its own `browser_id` every
+- **Said again.** *Superseded 2026-12-25 (t-11594): the hub keeps them in `AgentSnapshot.browsers`, and where hub and node agree on
+  `browser.seen.kept.v1` each is said once. What follows holds for an older hub or node.* The hub keeps no view of browsers, so the node says each browser still running again under its own `browser_id` every
   5 minutes (at most 4 per agent; every event is written to the node's log and the hub's store, so it is rare: 288 a day for one
   browser). A window opened after a browser started learns of it within that, and a window replaces what it holds by `browser_id`.
   A hub view (a field on the agent's snapshot) would show it at once; it is a schema change and waits for the maintainer. A browser gone is said once, and a window that missed it forgets the browser when its machine goes offline.

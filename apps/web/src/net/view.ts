@@ -50,7 +50,7 @@ import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import { applyOffer, type OpenUrlOffer } from './openUrl';
-import { applyBrowserGone, applyBrowserSeen, dropBrowsersOf, type OpenBrowser } from './browsers';
+import { applyBrowserGone, applyBrowserSeen, browsersFromSnapshot, dropBrowsersOf, type OpenBrowser } from './browsers';
 import type { InstallFinished } from './agentInstall';
 import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
@@ -162,6 +162,11 @@ function dropJobs(v: View, key: string): void {
   const agent = key.slice(at + 1);
   const kept = n.jobs.filter((j) => j.agentId !== agent);
   if (kept.length !== n.jobs.length) n.jobs = kept.length ? kept : undefined;
+}
+
+/** t-11594: the browsers of a machine or an agent go with its start and its end, as on the hub, and not with a lost link. */
+function dropBrowsers(v: View, of: string): void {
+  if (v.browsers?.length) v.browsers = dropBrowsersOf(v.browsers, of);
 }
 
 export function missingOf(folders: readonly string[] | null | undefined): string[] | undefined {
@@ -622,7 +627,7 @@ export interface View {
   // ADR-0196 (B): the addresses agents asked to open, offered to the person who started them (the hub sends them only there), oldest
   // first; a renewal replaces its offer.
   openUrlOffers?: OpenUrlOffer[];
-  // ADR-0196 (D2): the real browsers the machines say run in their agents' process trees; a machine says each again every 5 minutes.
+  // ADR-0196 (D2): the real browsers the machines say run in their agents' process trees, also of a machine that is offline now.
   browsers?: OpenBrowser[];
   // ADR-0142: how the latest agent installs ended (the owner's window), newest last; a machine speaks for itself only.
   installsFinished?: InstallFinished[];
@@ -738,6 +743,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     const unread = a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys, a.unreadWakeReason, a.unreadWakeOutcome, a.unreadBox, a.unreadWakeTurn);
     const line = a.running && a.agentId ? activityOf(a.activity, Date.now()) : undefined;
     if (line && a.agentId) (v.activity ??= new Map()).set(a.agentId, line);
+    if (a.browsers?.length) v.browsers = browsersFromSnapshot(v.browsers ?? [], a.nodeId ?? '', a.agentId ?? '', a.browsers);
     v.agents.set(a.agentId ?? '', {
       launchProjectId: a.projectId ?? '',
       nodeId: a.nodeId ?? '', worktreeId: a.worktreeId ?? '', kind: a.kind ?? '', state: a.state ?? 0,
@@ -1049,6 +1055,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     case 'nodeOnline': {
       const b = e.nodeOnline;
+      dropBrowsers(v, b.nodeId);
       // The node's process started: what it ran before is gone, and its waiting approvals are lost.
       // F1421: an ended agent can be asked nothing; its settings and commands go, as after `agentExited` (a later snapshot has none).
       for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) {
@@ -1180,8 +1187,6 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'nodeOffline': {
       const n = v.nodes.get(e.nodeOffline.nodeId);
       if (n) n.online = false;
-      // A machine that goes away says nothing of the browsers it ran.
-      if (v.browsers?.length) v.browsers = dropBrowsersOf(v.browsers, e.nodeOffline.nodeId);
       break;
     }
     case 'checkoutDiscovered': {
@@ -1243,6 +1248,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const b = e.agentStarted;
       // ADR-0197 (t-12005): an id started again in another project takes none of its jobs there, as the hub drops them.
       const before = v.agents.get(q(b.agentId));
+      dropBrowsers(v, q(b.agentId));
       if (before?.launchProjectId !== undefined && before.launchProjectId !== (b.projectId ?? '')) dropJobs(v, q(b.agentId));
       if (b.worktreeId) v.agentWorkspaces.delete(q(b.agentId));
       // A new run of an id: whether it has a terminal is told again by the `terminalOpened` that follows (or not at all).
@@ -1515,6 +1521,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         nodeId: producer, worktreeId: q(''), kind: b.kind ?? '', state: 4, reported: false, running: false, sinceMs: 0, tokens: 0,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
       };
+      dropBrowsers(v, key);
       a.running = false;
       a.runId = undefined;
       a.state = 4 /* done */;
@@ -1534,6 +1541,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     case 'agentExited': {
       dropSkipCards(v, q(e.agentExited.agentId));
+      dropBrowsers(v, q(e.agentExited.agentId));
       const a = v.agents.get(q(e.agentExited.agentId));
       if (a) {
         // Office state time: an end said twice (an agent already done) keeps the first end's time, as the hub's projection does.

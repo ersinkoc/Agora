@@ -2053,9 +2053,9 @@ nothing published changed.
 - **`BrowserSeen`** (`Event` 144, capability `browser.seen.v1`: `agent_id`, `browser_id`, `kind`
   `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none or not yet seen to listen, `allow_origins`: the value of its `--remote-allow-origins`, empty when the flag is absent, as an older node says; a browser refuses a DevTools WebSocket whose `Origin` is not on it, so a window offers View only for a Chromium browser with a DevTools port and `*` as a whole item in the list) and **`BrowserGone`** (`Event` 145: `agent_id`,
   `browser_id`): a browser's root process appeared in an agent's tree, and ended. The node tells it from the program's name and
-  arguments only, never its environment. These events reach the same people as an offer. The hub keeps no view of them, so the node says
-  each browser still running again with the same `browser_id` every 5 minutes (a stored event each time: 288 a day for one browser, at
-  most 4 per agent); a receiver replaces what it holds by `browser_id`.
+  arguments only, never its environment. These events reach the same people as an offer. A receiver replaces
+  what it holds by `browser_id`. To a hub without `browser.seen.kept.v1` the node says each browser still running again every 5 minutes
+  (a stored event each time: 288 a day for one browser, at most 4 per agent); a hub with it keeps them (*Browsers in the snapshot*, below).
   **View** opens the page served by the browser's own listener. The forward carries the preview's origin, including a port
   assigned when Preview opens, or the desktop app's local mirror origin. A browser launched earlier cannot predict that port.
   The window never suggests widening the list. A wildcard lets any page the person visits drive that browser.
@@ -3363,8 +3363,8 @@ writes and reads each part and what an older version does: [the supplement](../r
 - **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`. The hub
   keeps them now (one row for each `browser_id`, plain ids of at most 64 bytes; gone with `BrowserGone`, the agent's process and a start of
   its node) and shows them as the events: to an owner and to the person who started the agent. A node that agreed on the capability says a
-  browser again only after a start or an announcement, not every 5 minutes. **Nobody states it yet**: it goes out with the window that
-  reads the field, for a window that does not would lose the browsers that started before it opened.
+  browser again only after a start or an announcement, not every 5 minutes, and not after a lost link. A window lets go of them at those same
+  events, never when the machine goes offline, and shows none of a machine that is away.
 - **The public name of a proxy** (ADR-0067 Amendment B): `RemoteProxy` (CommandRequest 244) and `RemoteProxyResult` (CommandOk 119), under
   `remote.proxy.v1`, the unscoped owner's, for the node on the hub's machine. **Signed bytes** (ES256, 64 bytes): `agora-remote-proxy-v1`, NUL,
   `F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)`, `operation` as `proxy-on` or `proxy-off`, the nonce

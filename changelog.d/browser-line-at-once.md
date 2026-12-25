@@ -1,0 +1,1 @@
+- A window you open or reload shows at once that an agent has a browser open on its machine. Until now that line could take up to five minutes to appear.

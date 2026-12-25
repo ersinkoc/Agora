@@ -2063,6 +2063,8 @@ where
     // on `BrowserClose`.
     if agora_platform::BROWSERS_SUPPORTED {
         capabilities.push(agora_protocol::handshake::BROWSER_SEEN_V1);
+        // t-11594: and says each once, not every 5 minutes, to a hub that keeps them.
+        capabilities.push(agora_protocol::handshake::BROWSER_SEEN_KEPT_V1);
     }
     // ADR-0088 Amendment B (t-11655): this node withdraws a suggestion it made when the port stops listening (`PreviewSuggestionGone`);
     // it says none while the owner has `preview.notice_ports = off`, as it suggests none.

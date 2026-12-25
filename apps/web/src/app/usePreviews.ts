@@ -93,11 +93,13 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     const offers = (live.openUrlOffers ?? []).filter((o) => o.expiresAtMs > now && !offersDismissed.has(offerKey(o)));
     // A loopback offer is a port of the agent's machine: the Preview pane shows its card (A1), and its line in the pane says Preview.
     const fromOpen = offers.filter((o) => o.loopback).map((o): PreviewSuggestion => ({ node: o.node, agentId: o.agentId, port: o.port, note: '', atMs: o.atMs, fromOpen: true }));
-    const suggestions = ofRunningAgents(withBrowserPorts([...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))], live.browsers ?? []),
+    // A machine that is away can close none, and its ports answer nothing: its browsers show again with it.
+    const browsers = (live.browsers ?? []).filter((b) => live.nodes?.get(b.node)?.online);
+    const suggestions = ofRunningAgents(withBrowserPorts([...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))], browsers),
       (agentId) => live.agents?.get(agentId)?.running)
       .filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, announced: seen, suggestions, offers, browsers: live.browsers ?? [], unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
+      state: { forwards, announced: seen, suggestions, offers, browsers, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
       actions: {
         take: async (o: OpenUrlOffer) => {
           try {

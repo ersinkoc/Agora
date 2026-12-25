@@ -1,6 +1,7 @@
-// ADR-0196 (D2): a real browser runs in an agent's process tree on its machine. The machine says it when it starts (and again every 5
-// minutes while it runs, since the hub keeps no view of it) and when it ends. The window keeps what the machine said: which agent's tree, the
-// browser's family, whether it draws a window, and its DevTools port when it has one.
+// ADR-0196 (D2): a real browser runs in an agent's process tree on its machine. The machine says it when it starts and when it
+// ends, and the hub keeps it with the agent (`AgentSnapshot.browsers`, t-11594), so a window opened later has it too. The window keeps what
+// the machine said (which agent's tree, the browser's family, whether it draws a window, its DevTools port) and lets go of it exactly
+// when the hub does: a machine that agreed with the hub says nothing again after a lost link.
 
 export interface OpenBrowser {
   node: string;
@@ -19,7 +20,7 @@ export interface OpenBrowser {
 }
 
 /** How many browsers a window keeps (a machine says at most 4 per agent). */
-export const MAX_BROWSERS = 64;
+export const MAX_BROWSERS = 256;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 
@@ -69,7 +70,13 @@ export function applyBrowserGone(list: readonly OpenBrowser[], producer: string,
   return list.filter((x) => !sameBrowser(x, producer, agent, id));
 }
 
-/** `list` without what a machine said: a machine that goes offline says nothing of its browsers' ends. */
-export function dropBrowsersOf(list: readonly OpenBrowser[], node: string): OpenBrowser[] {
-  return list.filter((b) => b.node !== node);
+/** `list` without the browsers of a machine whose node started, or of an agent that started or ended (`<node>/<agent>`). */
+export function dropBrowsersOf(list: readonly OpenBrowser[], of: string): OpenBrowser[] {
+  return list.filter((b) => b.node !== of && b.agentId !== of);
+}
+
+/** The browsers of an agent in a snapshot, oldest first as the hub keeps them. It says no times: they count as older than any heard
+ *  live, so none is new (Preview's mark) and the newest stays the one Close ends. `agentId` is the hub-wide id, here and in each. */
+export function browsersFromSnapshot(list: readonly OpenBrowser[], node: string, agentId: string, wires: readonly SeenWire[]): OpenBrowser[] {
+  return wires.reduce((l: OpenBrowser[], w, i) => applyBrowserSeen(l, node, { ...w, agentId: agentId.slice(node.length + 1) }, i + 1), [...list]);
 }

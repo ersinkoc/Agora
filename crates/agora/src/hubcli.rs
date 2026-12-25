@@ -59,7 +59,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
     // The schema step of 2026-12-25: each leaves this list with its own build step.
-    agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     agora_protocol::handshake::REMOTE_PROXY_V1,
 ];
 
@@ -107,6 +106,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0196 (D2, t-11594): the hub relays `BrowserSeen` and `BrowserGone` of an agent to its owner and the person who started it, and
     // the owner's `BrowserClose` to a node that offers it (one that can read a process's arguments).
     agora_protocol::handshake::BROWSER_SEEN_V1,
+    // t-11594: the hub keeps them for a window that opens later (`AgentSnapshot.browsers`), so the node need not say each again.
+    agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     // ADR-0088 Amendment B (t-11655, the hub step): the hub relays a node's `PreviewSuggestionGone` (Event 148) to the owner and the
     // person who started the agent, as it relays `PreviewSuggested`; a node's event reaches it with its body only on a link that agreed.
     agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
@@ -6015,6 +6016,15 @@ mod tests {
     #[test]
     fn the_hub_agrees_on_a_withdrawn_suggestion() {
         let c = agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!NOT_YET_ON_THE_HUB.contains(&c));
+    }
+
+    /// t-11594: the hub agrees that it keeps an agent's browsers; a node that says them offers it.
+    #[test]
+    fn the_hub_agrees_that_it_keeps_the_browsers() {
+        let c = agora_protocol::handshake::BROWSER_SEEN_KEPT_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
         assert!(!NOT_YET_ON_THE_HUB.contains(&c));
