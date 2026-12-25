@@ -1847,24 +1847,26 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
 
 /// ADR-0060: ends the process of an interrupted agent that outlived the node (only when it is still the recorded process: one that has
 /// ended, or a pid now used by another process, is not signalled), forgets it, and says the agent is interrupted again, now without
-/// `still_running`. While it runs it is never forgotten: under another program name than the recorded one it is not ended (ADR-0060) and
-/// the stop is refused with its number, so the person can end it on the machine.
+/// `still_running`. Its program may have another name than the recorded one (ADR-0060 Amendment E): it is ended as what it is now. One that
+/// could not be ended stays recorded, so it is still listed and can be stopped again.
 pub(super) fn stop_survivor(
     ctx: &ControlContext,
     ledger: &crate::ledger::Ledger,
     agent_id: &str,
 ) -> Result<(), Error> {
     if let Some(p) = ledger.get(agent_id).and_then(|e| e.process()) {
-        let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "unassigned");
-        if !agora_platform::kill_process_if_same(&p).map_err(internal)?
-            && crate::spawn_record::runs_as(&p, &agora_platform::process_identity)
-                .map_err(internal)?
-                .is_some()
-        {
-            return Err(Error::new(ErrorCode::AgentStillRunning)
-                .with("agent_id", agent_id)
-                .with("reason", "renamed")
-                .with("pid", p.pid.to_string().as_str()));
+        use crate::spawn_record::{end_as_it_is, runs_as, Ending};
+        let identity = &agora_platform::process_identity;
+        let left = match runs_as(&p, identity) {
+            Ok(Some(now)) => matches!(
+                end_as_it_is(now, identity, &agora_platform::kill_process_if_same),
+                Ending::Runs(_)
+            ),
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        if left {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "unassigned"));
         }
     }
     ledger.set_process(agent_id, None, 0, crate::daemon::now_ms());

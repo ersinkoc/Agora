@@ -51,7 +51,7 @@ agent's pid, process group and process start time (read in `agora-platform`: `/p
 not needed on Windows, where the agents' job object ends them with the node). At the next start an interrupted entry whose pid still
 runs with the same start time is reported `still_running`: Resume is refused (`agent.still_running`) until the owner stops it
 (`agent.stop` ends exactly that process, its group when it leads one) or leaves it. A pid whose start time differs belongs to another
-process and is never touched; neither is one whose boot (Linux `boot_id`) or program name (`comm`) differs from the recorded one, so
+process and is never touched; neither is one whose boot (Linux `boot_id`) or program name (`comm`; until Amendment E) differs from the recorded one, so
 a ledger written by someone else cannot point a stop at another program. A node dropped in-process (tests, an embedding) ends its
 agents itself. `agora node` had no signal handler when this was decided; since ADR-0104 O2 it catches `SIGTERM` (Unix) to record and write what it
 held, and still ends no agent: under systemd's default `KillMode=control-group` its agents die with it anyway; a plain `kill` of the
@@ -228,7 +228,10 @@ every machine, and another program can take the room it gives up first.
 - The open question: on a full 24 MB image the rename works on APFS and HFS+ (macOS, measured 2026-12-25). ext4 and btrfs are still not
   measured: mounting an image of theirs needs root.
 
-## Amendment E (Proposed, 2026-12-24, t-14062): Stop ends an agent's process also when its program's name changed
+## Amendment E (Accepted, 2026-12-25, t-14062): Stop ends an agent's process also when its program's name changed
+
+Accepted by the maintainer on 2026-12-25 (in agent-305's window). Built (t-15508).
+
 **What happens today.** The implementation note above says that a process whose program name (`comm`) differs from the recorded one is
 never touched. A launcher can replace itself with the agent's program after the node wrote the name down: the pid, the start time and
 the boot stay the same, only the name changes. When such an agent outlives its node, it is listed as still running and its Stop is
@@ -254,3 +257,6 @@ On Linux a wrong match needs the pid to come round again within the same tick. O
 to land on the same microsecond or 100 ns unit.
 
 **Not changed.** Shared items and jobs compare the name in their own code; the same reasoning fits them, but they are a separate step.
+
+**From the build** (t-15508). The window and the CLI keep their words for the refusal with the process number: a machine with an earlier version
+still answers with it.

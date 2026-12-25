@@ -1,0 +1,1 @@
+- An agent that went on running after Agora's service was killed, under another program name than the one written down, is ended by Stop. Before, Stop was refused and you had to end its process on that machine yourself.

@@ -431,8 +431,39 @@ pub(crate) fn runs_as(
     }
 }
 
-/// How often [`reconcile`] tries to end one process whose name changes under it.
+/// How often [`end_as_it_is`] tries to end one process whose name changes under it.
 const END_TRIES: usize = 3;
+
+/// What came of [`end_as_it_is`].
+pub(crate) enum Ending {
+    /// It was ended.
+    Ended,
+    /// It is surely gone.
+    Gone,
+    /// It still runs, or may: as it was last seen.
+    Runs(ProcessIdentity),
+}
+
+/// Ends the process `now`, whose identity was read just before. `end` ends only the very process it is given, its name too. A launcher
+/// that hands over to the agent's program between the look and the end has another name by then: the end is refused, so the process is
+/// looked at again and ended as what it is now.
+pub(crate) fn end_as_it_is(
+    mut now: ProcessIdentity,
+    identity: &impl Fn(u32) -> io::Result<ProcessIdentity>,
+    end: &impl Fn(&ProcessIdentity) -> io::Result<bool>,
+) -> Ending {
+    for _ in 0..END_TRIES {
+        if end(&now).unwrap_or(false) {
+            return Ending::Ended;
+        }
+        match runs_as(&now, identity) {
+            Ok(None) => return Ending::Gone,
+            Ok(Some(again)) if again.name != now.name => now = again,
+            Ok(Some(_)) | Err(_) => break,
+        }
+    }
+    Ending::Runs(now)
+}
 
 /// What [`reconcile`] did with one row whose process still ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,9 +486,6 @@ pub enum Reconciled {
 /// another process. A process that is surely gone is let go. Returns what was done with each that ran, and (t-6472, F2694) the rows
 /// whose process still runs, or may, but could not be handled now (the ledger not written, the end refused, its identity not to be
 /// read), for the next start.
-///
-/// `end` ends only the very process it is given, its name too. A launcher that hands over to the agent's program between the look and
-/// the end has another name by then: the end is refused, so the process is looked at again and ended as what it is now.
 pub fn reconcile(
     rows: Vec<Spawned>,
     ledger: &crate::ledger::Ledger,
@@ -472,7 +500,7 @@ pub fn reconcile(
         if taken_up.contains(&row.agent.as_str()) {
             continue;
         }
-        let mut now = match runs_as(&row.process, &identity) {
+        let now = match runs_as(&row.process, &identity) {
             Ok(Some(now)) => now,
             Ok(None) => continue,
             Err(_) => {
@@ -498,35 +526,27 @@ pub fn reconcile(
                 None => Reconciled::Adopted,
             },
         };
-        let mut tries = END_TRIES;
-        loop {
-            tries -= 1;
-            let handled = if outcome == Reconciled::Adopted {
-                ledger.set_process(&row.agent, Some(now.clone()), row.before_ms, now_ms)
+        // Kept as it was last seen, so the tick's look ([`SpawnRecord::settle`]) still finds it.
+        let kept = if outcome == Reconciled::Adopted {
+            if ledger.set_process(&row.agent, Some(now.clone()), row.before_ms, now_ms) {
+                None
             } else {
-                end(&now).unwrap_or(false)
-            };
-            if handled {
-                done.push((row.agent, outcome));
-                break;
-            }
-            match runs_as(&now, &identity) {
-                Ok(None) => break,
-                Ok(Some(again)) => {
-                    let renamed = again.name != now.name;
-                    now = again;
-                    if renamed && tries > 0 {
-                        continue;
-                    }
+                match runs_as(&now, &identity) {
+                    Ok(None) => continue,
+                    Ok(Some(now)) => Some(now),
+                    Err(_) => Some(now),
                 }
-                Err(_) => {}
             }
-            // Kept as it was last seen, so the tick's look ([`SpawnRecord::settle`]) still finds it.
-            left.push(Spawned {
-                process: now,
-                ..row
-            });
-            break;
+        } else {
+            match end_as_it_is(now, &identity, &end) {
+                Ending::Ended => None,
+                Ending::Gone => continue,
+                Ending::Runs(now) => Some(now),
+            }
+        };
+        match kept {
+            None => done.push((row.agent, outcome)),
+            Some(process) => left.push(Spawned { process, ..row }),
         }
     }
     (done, left)
