@@ -1511,11 +1511,27 @@ fn noting() -> Vec<String> {
 #[cfg(unix)]
 #[test]
 fn a_keeper_that_answers_late_costs_no_agent() {
+    late_costs_no_agent("late", &noting());
+}
+
+/// The same with a start larger than a system's own socket buffer takes from a holder that reads nothing (macOS 8 KiB; Linux about
+/// 98 KiB in the link's pieces): it goes out whole all the same, so the answer is waited for and the link is not given up.
+#[cfg(unix)]
+#[test]
+fn a_large_start_to_a_late_keeper_costs_no_agent() {
+    let mut launch = noting();
+    // One argument the agent never looks at; Linux takes at most 128 KiB in one.
+    launch.push("x".repeat(120_000));
+    late_costs_no_agent("big", &launch);
+}
+
+#[cfg(unix)]
+fn late_costs_no_agent(tag: &str, launch: &[String]) {
     if !holder_here() {
         return;
     }
     let _serial = serial();
-    let rig = Rig::new("late", &noting());
+    let rig = Rig::new(tag, launch);
     let node = rig.node();
     let ids = [rig.launch(&node), rig.launch(&node)];
     for id in &ids {

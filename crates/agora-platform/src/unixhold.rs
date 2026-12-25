@@ -675,6 +675,44 @@ pub(crate) fn hung_up(sock: RawFd) -> io::Result<bool> {
     }
 }
 
+/// Raises `sock`'s `SO_SNDBUF` to `bytes`, or to the largest half of it the system takes; not asked when it has as much. Linux
+/// grants at most `net.core.wmem_max` without saying so (less than there was only where `wmem_default` is set above it),
+/// macOS refuses what is over `kern.ipc.maxsockbuf`.
+pub(crate) fn grow_send_buffer(sock: RawFd, bytes: usize) {
+    let mut now: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `now` and `len` outlive the call and `len` is the size of `now`; a bad descriptor is an error, not undefined.
+    let read = unsafe {
+        libc::getsockopt(
+            sock,
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            (&mut now as *mut libc::c_int).cast(),
+            &mut len,
+        )
+    };
+    if read != 0 {
+        return;
+    }
+    let mut want = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    while want > now {
+        // SAFETY: `want` outlives the call and its size is passed.
+        let set = unsafe {
+            libc::setsockopt(
+                sock,
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&want as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if set == 0 {
+            return;
+        }
+        want /= 2;
+    }
+}
+
 /// Waits until `sock` is writable (or in error or hung up), at most `timeout`. `Ok(false)` on the time running out.
 pub(crate) fn wait_writable(sock: RawFd, timeout: std::time::Duration) -> io::Result<bool> {
     wait_writable_polling(sock, timeout, libc::c_int::MAX)

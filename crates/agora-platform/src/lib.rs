@@ -3281,6 +3281,16 @@ impl LocalStream {
         }
     }
 
+    /// Asks for room for `bytes` sent and not yet read by the peer, so that a frame of that size goes out whole while the peer reads
+    /// nothing. Not asked where there is as much already, and best effort: a system may grant less, and the send then waits as before. Unix:
+    /// `SO_SNDBUF`, the sender's limit alone. Windows: nothing, the pipe's buffers are set where it is made.
+    pub fn grow_send_buffer(&self, bytes: usize) {
+        #[cfg(unix)]
+        unixhold::grow_send_buffer(std::os::fd::AsRawFd::as_raw_fd(&self.inner), bytes);
+        #[cfg(windows)]
+        let _ = bytes;
+    }
+
     /// The process at the other end (on a listener's accepted stream: the client that connected).
     pub fn peer(&self) -> io::Result<Peer> {
         #[cfg(unix)]

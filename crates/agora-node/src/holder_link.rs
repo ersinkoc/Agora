@@ -1956,6 +1956,12 @@ impl std::fmt::Debug for KeptSpawn {
 /// How long the node waits for the holder's answer to begin.
 const REPLY_WAIT: Duration = Duration::from_secs(10);
 
+/// Room asked for on the node's side of the link. A holder that reads nothing for a while must still take a whole start (its command and
+/// environment), so that the node waits for the answer ([`LinkError::Late`], ADR-0202); a frame that does not go out within
+/// [`FRAME_TIMEOUT`] costs the link and its agents. Measured with [`SEND_PIECE`] pieces to a peer that reads nothing: Linux takes about
+/// 98 KiB by default and 964 KiB with this.
+const REQUEST_ROOM: usize = 1 << 20;
+
 /// ADR-0202 decision 1: what the answer the holder still owes is about, and so what must be done with it when it comes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Owed {
@@ -2076,6 +2082,7 @@ impl Client {
     /// As [`Self::connect`] with another version (tests of the mismatch rule). `Refused(VersionMismatch, v)` carries the holder's.
     pub fn connect_with_version(socket: &Path, version: u16) -> Result<Self, LinkError> {
         let mut stream = agora_platform::local_connect(socket)?;
+        stream.grow_send_buffer(REQUEST_ROOM);
         stream.set_read_timeout(Some(REPLY_WAIT))?;
         stream.set_write_timeout(Some(WRITE_SLICE))?;
         write_frame(&mut stream, &Request::Hello { version }.encode(), None)?;

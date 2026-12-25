@@ -245,7 +245,9 @@ next frame's.
   later ones, and a `PipeWrite` counts as given or not. An end that could not be asked is then carried out, and the last window size sent. A pipe
   agent's reader and writer wait; a line whose answer is owed is never sent twice. The agents are lost only when the holder's process
   ended, the link closed or failed inside an answer, or the holder says it does not know them. A node that ends meanwhile closes the
-  link; the next one takes the agents up, and ends a late start's agent, which no ledger line names.
+  link; the next one takes the agents up, and ends a late start's agent, which no ledger line names. The request itself must have gone
+  out: a frame that does not within 5 s still costs the link. So the node asks for 1 MiB of send buffer on its side when it connects
+  (Unix), and a start with a large environment goes out whole to a holder that reads nothing.
 - **A holder that never answers (ADR-0202 decision 2):** when it is still there 10 s after that signal, `agora down --agents` itself ends
   the agents the node's ledger names in this holder (`agora-node/src/keeper_end.rs`). An agent is proved by its recorded process (pid,
   start time, boot); its process group is listed first, each member is asked to end, and after 5 s each one still running is ended by
