@@ -27,7 +27,8 @@
 // second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
 // on the old version beside the new hub; then lin. After each step: the same agent processes, conversations, terminals (their first
 // line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
-// `agora doctor`, `agora agent list`.
+// `agora doctor`, `agora agent list`. Before it all, on Linux and macOS, a first try fails: the new hub takes the store and then hangs,
+// and the old one must come back by itself and lose nothing.
 //
 // What it does not show: systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
@@ -428,8 +429,43 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
 
+    // A first try that fails: the new hub takes the store and serves, then answers nothing more. The old hub's supervisor waits its
+    // minute, puts the old program back and starts it, on the store the new one had. The program's file is here a script of two turns:
+    // the first ends as a hub that hands over to an update, the second is the new hub, without the word to its supervisor that it is up.
+    const hangs = async () => {
+      console.log(`\n######## desk: ${NEW} hangs as the hub and is put back by itself`);
+      const prog = desk.service, kept = await rowsOf(), run = `${desk.home}/run`, said = `${W}/hang.log`, mine = sha256(prog);
+      fs.copyFileSync(prog, `${prog}.previous`);
+      fs.writeFileSync(`${prog}.next`, `#!/bin/sh
+if [ ! -e '${W}/hang.1' ]; then
+  : > '${W}/hang.1'; umask 077
+  printf 'version=%s\\nsha256=%s\\nprevious=%s\\n' '${NEW}' '${sha256(`${P}/new`)}' '${prog}.previous' > '${run}/hub.update'
+  exit 75
+fi
+env -u AGORA_SUPERVISOR -u AGORA_SUPERVISOR_PID -u AGORA_PROGRAM '${P}/new' "$@" & hub=$!
+echo "new $hub" >> '${said}'
+while [ ! -e '${W}/hang.2' ]; do sleep 0.1; done
+kill -9 $hub; wait $hub 2>/dev/null; echo hangs >> '${said}'
+exec sleep 600
+`, { mode: 0o755 });
+      fs.renameSync(`${prog}.next`, prog);
+      const at = Date.now(), old = +read(`${run}/hub.version`).split(' ')[1]; process.kill(old, 'SIGKILL');
+      const served = await until(async () => read(said).includes('new ') && await listening(), 60, 50); await sleep(1500); // the killed hub is a crash, which its supervisor waits 30 s after
+      fs.writeFileSync(`${W}/hang.2`, ''); check(`put back: ${NEW} had the store and served before it hung`, !!served && !!await until(() => read(said).includes('hangs'), 10), logOf('desk-hub').slice(-900));
+      check(`put back: the hub's program is ${OLD} again`, !!await until(() => sha256(prog) === mine, 100), logOf('desk-hub').slice(-900));
+      const up = await desk.runs('hub', OLD, at) && await until(listening, 30); check(`put back: ${OLD} serves again on the store ${NEW} had`, !!up, logOf('desk-hub').slice(-900));
+      if (!up) throw new Error('the hub that was put back does not serve');
+      console.log(`TIME  the hub was away for ${Date.now() - at} ms, 30 s of it the wait after a crash and a minute the wait for the new one`);
+      await until(() => !shut, 60); await sleep(4000); check('put back: the open window is connected again by itself', !shut);
+      const now = await rowsOf(kept), keys = Object.keys(kept).filter((k) => /:(events|user_settings|settings|users|devices|audit)$/.test(k));
+      check(`put back: nothing written before is lost (${keys.map((k) => `${k} ${kept[k].size}`).join(', ')})`, keys.length > 2 && keys.every((k) => !lost(kept[k], now[k]).length), JSON.stringify(keys.map((k) => lost(kept[k], now[k])[0])));
+      check('put back: the same agent processes', agents() === was, `${was} / ${agents()}`); await messages('put back'); await look('put back');
+    };
+
     const updated = async () => {
       await look('before'); await top('before'); await messages('before'); was = agents(); check('all ten agent processes', was.split(',').length === 10, was);
+
+      if (!WIN) await hangs();
 
       console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
       // The message for `q` and `lq` waits unread behind the notice of a role, which up to 0.3.99 hid it, and itself, from the next start.
