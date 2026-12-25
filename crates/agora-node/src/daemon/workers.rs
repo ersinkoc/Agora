@@ -1002,6 +1002,8 @@ impl Drop for Node {
         self.mesh.freeze_lease_renewals();
         // ADR-0079: the inboxes as they are now, for the agents the holder keeps (the writer's next pass may not come).
         self.mesh.flush_inboxes();
+        // The one-machine board likewise: a card answered as made since its writer's last pass (t-15228).
+        self.mesh.flush_kept_tasks();
         let began = Instant::now();
         // Shutdown safety: `agora node`'s stop may be an OS shutdown's, which may not wait for the whole deadline: the usage, the ledger and
         // the event log are written first, and again below with what the drain adds. The conversation keeps its one last batch after
@@ -1072,6 +1074,8 @@ impl Drop for Node {
             }
             // Nearly always over by now: they ended beside all the above.
             self.wait_jobs(began + JOBS_WAIT);
+            // The agents' mesh answered during all of the above: the cards made or changed meanwhile, last.
+            self.mesh.flush_kept_tasks();
             // The process ends right after: the other threads (a Git or device watcher may wait on a slow command) are not waited for,
             // and as with `crash` the supervisor, which owns the agents' processes, is never dropped, so none is ended.
             std::mem::forget(supervisor);
@@ -1172,9 +1176,10 @@ impl Node {
 
     /// K19 (shutdown safety): listens for the OS's shutdown notice (`agora_platform::watch_os_shutdown`; Linux: logind's delay lock).
     /// From the notice on, an agent's end is the shutdown's doing, as after a stop request ([`crate::ledger::Ledger::stops_when`]), and
-    /// while the shutdown waits the node writes what its stop writes first: the agents' inboxes, the usage, the ledger and the event
-    /// log, synced. The node keeps running; the stop request that follows (`SIGTERM`) stops it as before, with the conversation's last
-    /// batch. `who` and `why` are the words the OS shows for the hold (`systemd-inhibit --list`). An error where there is no such notice;
+    /// while the shutdown waits the node writes what its stop writes first: the agents' inboxes, the one-machine board, the usage, the
+    /// ledger and the event log, synced. The node keeps running; the stop request that follows (`SIGTERM`) stops it as before, with the
+    /// conversation's last batch. `who` and `why` are the words the OS shows for the hold (`systemd-inhibit --list`). An error where
+    /// there is no such notice;
     /// nothing changes then.
     pub fn watch_os_shutdown(&self, who: &str, why: &str) -> io::Result<()> {
         let (ledger, events, mesh) = (
@@ -1188,6 +1193,7 @@ impl Node {
             why,
             Box::new(move || {
                 mesh.flush_inboxes();
+                mesh.flush_kept_tasks();
                 events.flush_all_usage();
                 let _ = ledger.flush_all();
                 let _ = events.sync();

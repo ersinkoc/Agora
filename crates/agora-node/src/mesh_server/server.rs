@@ -1445,6 +1445,20 @@ impl MeshServer {
         flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail);
     }
 
+    /// Writes the one-machine board as it is now (`kept-tasks.json`), when a store is open and something changed. For the stops that end
+    /// the process with its agents running: nothing drops the mesh there, so the write in its `Drop` does not come.
+    pub(crate) fn flush_kept_tasks(&self) {
+        // The writer's order: kept_tasks -> broker.
+        if let Some(store) = self
+            .kept_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            store.flush(&self.mesh, &self.shares, true);
+        }
+    }
+
     pub(crate) fn has_handoffs(&self) -> bool {
         self.handoffs
             .lock()
@@ -5013,14 +5027,7 @@ impl Drop for MeshServer {
         }
         // The last ordinary board snapshot precedes `unregister`: a kept agent's claim survives
         // this node process even though its old broker entry is about to leave.
-        if let Some(store) = self
-            .kept_tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
-            store.flush(&self.mesh, &self.shares, true);
-        }
+        self.flush_kept_tasks();
         // ADR-0079: what entered the inboxes since the writer's last pass is written before the agents leave the broker below.
         let writer = self
             .inbox_writer

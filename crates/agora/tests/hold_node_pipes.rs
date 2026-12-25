@@ -442,6 +442,42 @@ fn a_plain_one_machine_board_keeps_a_held_agents_claim_over_a_node_restart() {
     assert_eq!(rows[0]["owner"], id, "{rows}");
 }
 
+/// As `agora node` stops for `agora down`, a restart and an update: its agents go on, so the process ends without ending the mesh
+/// ([`Node::stop_keeping_agents`]). The one-machine board's file is written every half second; a card made since the last pass was
+/// answered as made and lost, as only the mesh's own end wrote the file once more.
+#[test]
+fn a_card_made_right_before_the_node_stops_is_in_the_kept_board() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("plain-board-stop");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    let make = |title: &str| {
+        let answer = mesh_call(
+            &socket,
+            "task_create",
+            serde_json::json!({ "title": title }),
+        )
+        .expect("the mesh answers");
+        assert!(answer.to_string().contains("task_id"), "{answer}");
+    };
+    let file = rig.root.join("data").join("kept-tasks.json");
+    let kept = |title: &str| std::fs::read_to_string(&file).is_ok_and(|t| t.contains(title));
+    // The writer has just been: its next pass is about half a second away, longer than the card and the stop below take.
+    make("made early");
+    wait_for("the board's file", || kept("made early"));
+    make("made at the last moment");
+    node.stop_keeping_agents();
+    assert!(
+        kept("made at the last moment"),
+        "the card was answered as made and is not in the board's file: {:?}",
+        std::fs::read_to_string(&file)
+    );
+}
+
 /// F519067, agent-305's question 2: a dispatched task's prompt waits behind a kept chat agent's turn when its node restarts (the
 /// project's own board kept over it). Once the turn ends, the task is open again and its prompt was never sent; the notice that
 /// drops it keeps no words.

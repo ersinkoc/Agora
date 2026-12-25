@@ -738,6 +738,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **A one-machine board's card can still be lost in its last moments** (t-15228, found in the 0.3.102 rehearsal). The answer to the
+  agent comes before the write: the file is written every half second and twice during a stop. A crash, a kill or a power cut loses the
+  changes since the last pass. At a normal stop the agents' mesh still answers between the last write and the process's end: with a card
+  every 20 ms, the last one answered was missing after each of 12 stops (Linux, debug build). Closing it means no answer after the last
+  write, or a write before each answer.
 - **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
   then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
   Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.
