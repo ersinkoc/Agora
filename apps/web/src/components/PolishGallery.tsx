@@ -1,5 +1,6 @@
 import { useEffect, useId } from 'react';
 import { GiveNotices, GiveRefusedCards, type GiveNoticesUi } from './GiveRefusedCard';
+import { LinuxUpdateCheck } from './MachineUpdate';
 import { PartUpdated, UpdatedToast } from './UpdatedNotice';
 import { t } from '../i18n';
 import { drafts } from '../plugins/drafts';
@@ -455,6 +456,7 @@ export function PolishGallery() {
       <div data-polish-updated className="grid max-w-2xl gap-3">
         <div className="h-40 rounded-l border border-line bg-surface-0"><PartUpdated /></div>
         <UpdatedToast inline onClose={() => {}} />
+        <p className="m-0 text-sm"><LinuxUpdateCheck /></p>
         {/* t-13424: before Reload, a chat left whose waiting images a reload would not keep, with the way to it. */}
         <UpdatedToast inline onClose={() => {}} notKept={['prompt:gallery/agent-1']} agents={[{ id: 'gallery/agent-1', name: 'claude · amber' }]} onOpen={() => {}} />
       </div>

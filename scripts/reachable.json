@@ -271,6 +271,7 @@
     {"id": "phone.tap.machine-agents", "steps": [{"hash": "#/gallery"}], "expect": "[data-machines] .machine-card > details.grid > summary", "minHeight": 44},
     {"id": "phone.tap.repository", "steps": [{"hash": "#/gallery/github"}], "expect": "[data-github-demo=read-only] header a", "minHeight": 44},
     {"id": "gallery.flow-limits", "steps": [{"hash": "#/gallery"}], "expect": "[data-flow-list-row] .flow-list__brief", "wait": 60000},
+    {"id": "gallery.linux-update-check", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-updated] [data-linux-update-check]:has-text('agora status')", "wait": 60000},
     {"id": "gallery.update-left-images", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-updated] [data-updated-left-images-open]", "wait": 60000},
     {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.idle-ring", "steps": [{"hash": "#/gallery"}], "expect": "[data-ring-samples] [data-ring=idle] circle[stroke-dasharray][transform='rotate(0 16 16)']", "wait": 60000},

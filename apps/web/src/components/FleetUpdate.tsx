@@ -9,7 +9,7 @@ import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
-import { updateFailureText } from './MachineUpdate';
+import { restartStatus, updateFailureText } from './MachineUpdate';
 
 // ADR-0019 Amendment A decision 8 (t-645 step 3): updating the whole fleet from the window. The dialog lists the machines that can move
 // (name, version now and new, the agents that keep running) and the hub's version, each one chosen; Cancel is focused. Then one machine
@@ -128,7 +128,8 @@ export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMac
     switch (s.state) {
       case 'waiting': return t(phase === 'choose' ? 'fleet-update-row-ready' : 'fleet-update-row-waiting');
       case 'sending': return t('machine-update-stage-sent');
-      case 'updating': return t(`machine-update-stage-${(s.stage ?? 'sent').replace('_', '-')}`);
+      case 'updating': return s.stage === 'restarting' ? restartStatus(live(s.machine.id), s.offer.version, s.since)
+        : t(`machine-update-stage-${(s.stage ?? 'sent').replace('_', '-')}`);
       case 'done': return t('machine-update-done', { version: s.offer.version });
       case 'skipped': return t('fleet-update-row-skipped', { version: s.offer.version });
       case 'failed': return s.code === 'stale' ? t('fleet-update-row-stale') : updateFailureText(s.code ?? 'error', s.offer, hubVersion);

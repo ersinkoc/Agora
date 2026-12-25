@@ -168,3 +168,22 @@ describe('updating the whole fleet', () => {
     expect(text()).toContain('went back to the version it ran');
   });
 });
+
+it('shows a slow Linux restart only for the live step and forgets the hint on refusal', async () => {
+  const update = vi.fn(async (_node: string) => {});
+  show(ids.map(id => m(id)), update);
+  await settle();
+  await act(async () => { button(/^Update 3 machines/)!.click(); });
+  const restarting = m('a', { update: { version: offer.version, stage: 'restarting', code: '', atMs: 10 } });
+  vi.useFakeTimers();
+  try {
+    show([restarting, m('b'), m('c')], update);
+    act(() => { vi.advanceTimersByTime(90_000); });
+    expect(text()).toContain('agora status');
+    show([m('b'), m('c')], update);
+    expect(text()).not.toContain('agora status');
+    show([m('a', { update: { version: offer.version, stage: 'refused', code: 'error', atMs: 12 } }), m('b'), m('c')], update);
+    expect(text()).not.toContain('agora status');
+    expect(update).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});

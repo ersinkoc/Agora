@@ -176,3 +176,36 @@ describe('updating a machine', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('went back to the version it ran');
   });
 });
+
+it('only suggests checking a Linux restart that stays online on the old version past the normal wait', async () => {
+  const update = vi.fn(async () => {});
+  const a = actions(update);
+  const old = machine({ os: 'Linux', releaseTarget: 'x86_64-unknown-linux-gnu' });
+  const restarting = { ...old, update: { version: offer.version, stage: 'restarting' as const, code: '', atMs: 1 } };
+  show(old, a);
+  await settle();
+  await act(async () => { button(/^Update to 0/)!.click(); });
+  vi.useFakeTimers();
+  try {
+    for (const other of [{ ...restarting, os: 'macos' }, { ...restarting, os: 'windows' },
+      { ...restarting, build: undefined }, { ...restarting, update: { ...restarting.update, version: '0.3.48' } }]) {
+      show(other, a);
+      act(() => { vi.advanceTimersByTime(100_000); });
+      expect(text()).not.toContain('agora status');
+    }
+    show(restarting, a);
+    act(() => { vi.advanceTimersByTime(89_999); });
+    expect(text()).not.toContain('agora status');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(text()).toContain('agora status');
+    show({ ...restarting, online: false }, a);
+    expect(text()).not.toContain('agora status');
+    show(restarting, a);
+    expect(text()).not.toContain('agora status');
+    show({ ...restarting, build: offer.version }, a);
+    act(() => { vi.advanceTimersByTime(100_000); });
+    expect(text()).not.toContain('agora status');
+    expect(text()).toContain('The machine runs 0.3.50 now.');
+    expect(update).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});

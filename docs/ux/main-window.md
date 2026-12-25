@@ -537,6 +537,11 @@ plain words, a put-back, a release the hub no longer keeps, or, when the hub run
 node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) is never offered. Screens:
 `screens/machine-update-{dark,light}.png`, `screens/machine-update-sent-{dark,light}.png`.
 
+If a Linux machine reports a restart for this update and stays online on an older version for another 90 seconds,
+the single-machine and fleet dialogs suggest running `agora status` on that machine to check whether an administrator
+needs to finish the update. The window measures the wait locally. Going offline ends the hint. The hint never retries
+an update or advances the fleet.
+
 **A Mac that does not come back** (t-601): a new Agora program on a Mac may need macOS's Local Network permission again, and until it
 has it the machine cannot reach a hub on the local network, so it says nothing. The window only infers it: a Mac that is out of reach,
 whose last word was *restarting* into a version it has not come back with, for longer than the supervisor's start wait plus 30 s

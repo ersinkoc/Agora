@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { compareVersions, localNetworkHint, updatable, updateErrorKey, UPDATE_OUTCOME, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { compareVersions, localNetworkHint, UPDATE_START_WAIT_MS, versionShape, updatable, updateErrorKey, UPDATE_OUTCOME, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { errorText, refusalOf, refusalSentence, UNCERTAIN, type Refusal } from '../net/errorText';
 import type { AgentTileModel } from '../model';
 import { updateAgentsLines } from '../net/nodeRestart';
@@ -26,6 +26,30 @@ export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: 
   return compareVersions(offer.version, hubVersion) > 0
     ? t('machine-update-err-hub-older', { from: hubVersion, version: offer.version })
     : t('machine-update-err-not-available', { version: offer.version });
+}
+
+export function LinuxUpdateCheck() {
+  return <span data-linux-update-check="">{t('machine-update-linux-check')}</span>;
+}
+
+// A restart is reported before the installer takes over. The window cannot tell why an older
+// version is still running. Count continuous online time here, independent of the machine's clock.
+function RestartWait() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), UPDATE_START_WAIT_MS + 30_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow ? <LinuxUpdateCheck /> : t('machine-update-stage-restarting');
+}
+
+export function restartStatus(machine: MachineModel | undefined, version: string, since: number | undefined) {
+  const progress = machine?.update;
+  return machine?.online && machine.os.toLowerCase() === 'linux' && machine.build && versionShape(machine.build)
+    && compareVersions(machine.build, version) < 0 && progress?.stage === 'restarting'
+    && progress.version === version && progress.atMs > (since ?? 0)
+    ? <RestartWait key={progress.atMs} />
+    : t('machine-update-stage-restarting');
 }
 
 // ADR-0019 Amendment A (t-645): updating one machine from the window. Before anything is sent the dialog says what will happen: the
@@ -91,6 +115,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
       ? failureText(progress.code)
       : updated
         ? t('machine-update-done', { version: offer.version })
+        : progress?.stage === 'restarting' ? restartStatus(machine, offer.version, since.current)
         : t(`machine-update-stage-${(progress?.stage ?? 'sent').replace('_', '-')}`);
   // Away while it restarts is expected; before that, the machine went out of reach with the update asked.
   const away = sent && !machine.online && !updated && !refused && progress?.stage !== 'restarting';

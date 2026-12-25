@@ -1,0 +1,1 @@
+- If a Linux machine stays online on the older version for 90 seconds after announcing an update restart, the window now explains how to check whether an administrator needs to finish the update.

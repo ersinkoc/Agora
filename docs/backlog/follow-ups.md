@@ -699,11 +699,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
   preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
   hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
-- **A release that waits for a dead root updater is installed only when an administrator acts, and the window does not say so** (F519250,
-  gmktec 2026-12-23: the watcher died with "Too many open files" on taking up 0.3.97). `agora update`, `agora status` and `agora doctor`
-  say it now. The window's update button still ends without a word on why the version stays: its machine card would need the state of the
-  root updater from the node (a new field, so an ADR). An option for the updater itself: a systemd timer beside the path unit, which needs no
-  inotify instance and takes a waiting release up within its period; it makes the root setup larger, so it is not done.
+- **Report a stalled Linux updater to the window** (F519250). On gmktec on 2026-12-23 the watcher stopped with
+  "Too many open files" while installing 0.3.97. After 90 seconds online on an older version following a restart report,
+  the window now suggests checking `agora status`. Only the machine can confirm that an administrator must act.
+  Reporting that state to the window needs a field and an ADR. A systemd timer could take up a waiting release even
+  if the path unit stopped, at the cost of a larger setup.
 - **An update that raises the hub store's version leaves no way back for the put-back** (t-15214, 2026-12-24). When a new hub does not say
   it is up within 60 seconds, its supervisor puts the previous program back (`crates/agora/src/supervise.rs` `HubUpdater::put_back`), and
   that one refuses a store file of a higher `SCHEMA_VERSION`: the hub stays down until a person restores a backup. The version is still
