@@ -105,6 +105,12 @@ impl Rig {
 
     /// [`Self::launch`] with these launch options, each confirmed (as the window does for one that skips permissions).
     fn launch_with(&self, node: &Node, options: &[&str]) -> String {
+        self.try_launch(node, options)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    /// [`Self::launch_with`], a refused start as its error.
+    fn try_launch(&self, node: &Node, options: &[&str]) -> Result<String, v1::ErrorInfo> {
         let mut c = Client::connect(node.socket().unwrap()).expect("control");
         let info = match c
             .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
@@ -128,11 +134,10 @@ impl Rig {
                 confirmed_launch_options: options.iter().map(|o| (*o).to_string()).collect(),
                 ..Default::default()
             }))
-            .unwrap()
-            .unwrap()
+            .unwrap()?
             .result
         {
-            Some(Ok_::AgentLaunch(r)) => r.agent_id,
+            Some(Ok_::AgentLaunch(r)) => Ok(r.agent_id),
             other => panic!("{other:?}"),
         }
     }
@@ -1430,10 +1435,294 @@ fn down_agents_ends_what_a_silent_keeper_keeps_and_names_what_it_cannot_prove() 
         "{text}"
     );
     assert!(
-        text.contains(&format!("Sent nothing to agent {second}")) && text.contains(&other.to_string()),
+        text.contains(&format!("Sent nothing to agent {second}"))
+            && text.contains(&other.to_string()),
         "{text}"
     );
     assert!(text.contains("Ended the agents' keeper"), "{text}");
+}
+
+/// The holder's process id, from its file.
+#[cfg(unix)]
+fn keeper_of(rig: &Rig) -> u32 {
+    std::fs::read_to_string(rig.hold_pid_file())
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.parse().ok())
+        .expect("the holder's pid")
+}
+
+/// A holder stopped with `SIGSTOP`, going on when dropped, however the test ends.
+#[cfg(unix)]
+struct Stopped(u32);
+
+#[cfg(unix)]
+impl Stopped {
+    fn new(pid: u32) -> Self {
+        let done = Command::new("kill")
+            .args(["-STOP", &pid.to_string()])
+            .status();
+        assert!(done.expect("kill").success());
+        Self(pid)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .args(["-CONT", &self.0.to_string()])
+            .status();
+    }
+}
+
+#[cfg(unix)]
+fn stop_agent(node: &Node, id: &str) -> Result<(), v1::ErrorInfo> {
+    Client::connect(node.socket().unwrap())
+        .expect("control")
+        .call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: id.into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .map(|_| ())
+}
+
+/// The processes that ever began as an agent of `rig` ([`noting`]).
+#[cfg(unix)]
+fn noted(rig: &Rig) -> Vec<u32> {
+    std::fs::read_to_string(rig.folder.join("began"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
+
+/// An agent that notes its process and then answers each line it is given.
+#[cfg(unix)]
+fn noting() -> Vec<String> {
+    agent(
+        "echo $$ >> began; echo ready; while read a; do echo got-$a; done",
+        "",
+    )
+}
+
+/// ADR-0202 decision 1: a holder that answers late costs nobody an agent. Its agents run on and can be typed to; a start and a stop are
+/// refused with a reason, at once after the first; the agent of the start whose answer came late is ended; then all works as before.
+#[cfg(unix)]
+#[test]
+fn a_keeper_that_answers_late_costs_no_agent() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("late", &noting());
+    let node = rig.node();
+    let ids = [rig.launch(&node), rig.launch(&node)];
+    for id in &ids {
+        wait_for("ready", || screen(&node, id).contains("ready"));
+    }
+    let pids = ids.each_ref().map(|id| pid_of(&node, id));
+    let keeper = keeper_of(&rig);
+    let stopped = Stopped::new(keeper);
+
+    // Three starts at once, all before anything is known to be late: one asks the holder, and the others, which wait for the link
+    // meanwhile, end with it. None asks once more or waits a time of its own.
+    let asked = Instant::now();
+    std::thread::scope(|s| {
+        let starts = [(); 3].map(|()| s.spawn(|| rig.try_launch(&node, &[])));
+        for start in starts {
+            let refused = start.join().unwrap().expect_err("a late holder");
+            assert_eq!(refused.code, "agent.keeper_late", "{refused:?}");
+            assert_eq!(
+                refused.params.get("since").and_then(|p| p.value.clone()),
+                Some(v1::param_value::Value::Str("short".into()))
+            );
+        }
+    });
+    assert!(asked.elapsed() < Duration::from_secs(18), "waited twice");
+    let asked = Instant::now();
+    for r in [
+        rig.try_launch(&node, &[]).map(|_| ()),
+        stop_agent(&node, &ids[0]),
+    ] {
+        assert_eq!(r.expect_err("still late").code, "agent.keeper_late");
+    }
+    assert!(asked.elapsed() < Duration::from_secs(5), "waited again");
+    for id in &ids {
+        type_into(&node, id, &format!("one{ENTER}"));
+        wait_for("its answer while the holder is late", || {
+            screen(&node, id).contains("got-one")
+        });
+    }
+    // Past the 10 s in which the old link was given up, with the ticks that found the agents ended then.
+    std::thread::sleep(Duration::from_secs(3));
+    drop(stopped);
+
+    // The late start's agent is ended, and the first start that is taken after it runs in the holder.
+    let third = {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            match rig.try_launch(&node, &[]) {
+                Ok(id) => break id,
+                Err(e) if e.code == "agent.keeper_late" && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+    };
+    wait_for("the third agent", || {
+        screen(&node, &third).contains("ready")
+    });
+    assert!(held(&node, &third), "it did not run in the holder");
+    let third_pid = pid_of(&node, &third);
+    assert_eq!(keeper_of(&rig), keeper);
+    for (id, pid) in ids.iter().zip(pids) {
+        assert!(alive(pid), "an agent was ended");
+        assert_eq!(pid_of(&node, id), pid, "started again");
+    }
+    // Only the late start's agent may have begun beside the three, and it is gone.
+    assert!(noted(&rig).len() <= 4, "a second start was asked");
+    for p in noted(&rig) {
+        assert!(
+            pids.contains(&p) || p == third_pid || !alive(p),
+            "a process of a refused start runs on"
+        );
+    }
+    stop_agent(&node, &ids[0]).expect("a stop after it");
+    wait_for("the stopped agent to end", || !alive(pids[0]));
+    assert!(alive(pids[1]));
+}
+
+/// ADR-0202 decision 1: a node that ends while its holder is late leaves the agents to the next one, which takes them all up; the agent
+/// of a start whose answer nobody waited for runs on for nobody.
+#[cfg(unix)]
+#[test]
+fn a_node_that_ends_while_its_keeper_is_late_leaves_the_agents_to_the_next() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("lateend", &noting());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("ready", || screen(&node, &id).contains("ready"));
+    let pid = pid_of(&node, &id);
+    wait_for("the holder in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    let stopped = Stopped::new(keeper_of(&rig));
+    let refused = rig.try_launch(&node, &[]).expect_err("a late holder");
+    assert_eq!(refused.code, "agent.keeper_late", "{refused:?}");
+    drop(node);
+    drop(stopped);
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), pid, "taken up");
+    type_into(&node, &id, &format!("one{ENTER}"));
+    wait_for("its answer", || screen(&node, &id).contains("got-one"));
+    wait_for("the late start's agent to end", || {
+        noted(&rig).iter().all(|p| *p == pid || !alive(*p))
+    });
+}
+
+/// ADR-0210 beside a holder that does not answer (ADR-0202 decision 1): no agent is said to be paused, since it runs on; none is ended
+/// when the holder answers again, and a new pause stops them.
+#[cfg(unix)]
+#[test]
+fn a_pause_beside_a_silent_keeper_says_that_no_agent_was_stopped() {
+    use agora_node::pause::{Pause, Phase, Row};
+    use agora_node::pause_run::{Ask, Person};
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("latepause", &noting());
+    let node = rig.node();
+    let ids = [rig.launch(&node), rig.launch(&node)];
+    for id in &ids {
+        wait_for("ready", || screen(&node, id).contains("ready"));
+    }
+    let pids = ids.each_ref().map(|id| pid_of(&node, id));
+    let run = std::sync::Arc::clone(node.supervisor.lock().unwrap().pauses());
+    let pause = |name: &str| {
+        let ask = Ask {
+            id: name.into(),
+            scope: None,
+            by: Person {
+                id: "person:p".into(),
+                name: "P".into(),
+            },
+            text: String::new(),
+            off_text: String::new(),
+            go_on: false,
+            wait: Duration::from_secs(600),
+        };
+        assert_eq!(run.open(ask, Instant::now()), Ok(true));
+        wait_for("the agents seen", || run.rows(name).len() == 2);
+        run.change(name, Pause::stop_now).unwrap();
+        wait_for("the end of the pause's stops", || {
+            let rows = run.rows(name);
+            rows.len() == 2
+                && rows
+                    .iter()
+                    .all(|r| matches!(r.1, Row::Paused | Row::NotStopped))
+        });
+        run.rows(name)
+    };
+    let stopped = Stopped::new(keeper_of(&rig));
+    let rows = pause("p1");
+    assert!(rows.iter().all(|r| r.1 == Row::NotStopped), "{rows:?}");
+    drop(stopped);
+    std::thread::sleep(Duration::from_secs(1));
+    for id in &ids {
+        type_into(&node, id, &format!("one{ENTER}"));
+        wait_for("its answer", || screen(&node, id).contains("got-one"));
+    }
+    assert!(pids.into_iter().all(alive));
+    wait_for("the first pause's end", || {
+        run.phase("p1") != Some(Phase::Stopping)
+    });
+    let rows = pause("p2");
+    assert!(rows.iter().all(|r| r.1 == Row::Paused), "{rows:?}");
+    wait_for("both ended", || !pids.into_iter().any(alive));
+}
+
+/// ADR-0202 decision 1 point 4: a holder that ends while it is late is gone, as one that ends at any other time.
+#[cfg(unix)]
+#[test]
+fn a_keeper_that_ends_while_it_is_late_is_gone() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("lategone", &noting());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("ready", || screen(&node, &id).contains("ready"));
+    let first = pid_of(&node, &id);
+    let keeper = keeper_of(&rig);
+    let stopped = Stopped::new(keeper);
+    let refused = rig.try_launch(&node, &[]).expect_err("a late holder");
+    assert_eq!(refused.code, "agent.keeper_late", "{refused:?}");
+    let done = Command::new("kill")
+        .args(["-KILL", &keeper.to_string()])
+        .status();
+    assert!(done.expect("kill").success());
+    std::mem::forget(stopped);
+    wait_for("the agent started again", || {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .agent_pids()
+            .iter()
+            .any(|(a, p)| a.as_str() == id && *p != first)
+    });
+    let second = rig.launch(&node);
+    wait_for("a start after it", || {
+        screen(&node, &second).contains("ready")
+    });
 }
 
 /// A node that started, ran an agent and stopped; then `change` is done to what the next node will find; then a node starts. Returns the

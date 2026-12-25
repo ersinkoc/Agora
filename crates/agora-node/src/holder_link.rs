@@ -237,6 +237,10 @@ pub enum LinkError {
     /// was not all written (a frame cut short is never served). Nothing can have started, so the caller may try again with the same
     /// login. The link itself may be left with a part of a frame: it is not used again.
     NotSent(io::Error),
+    /// ADR-0202 decision 1: the holder has not answered in time. The link is whole and stays open. `true`: this request went out and
+    /// its answer is owed ([`Client::read_owed`]), so the holder may still carry it out; `false`: another request's answer is owed and
+    /// this one was not sent.
+    Late(bool),
     /// t-6783 (Unix): this home's holder speaks only link version 1 or 2 (the version it said), below the proof of ADR-0137. It is
     /// not taken; it and the agents it keeps run on until `agora down --agents` or a reboot ends them.
     TooOld(u16),
@@ -257,6 +261,7 @@ impl std::fmt::Display for LinkError {
             Self::Closed => write!(f, "holder link: closed"),
             Self::NotHolder => write!(f, "holder link: not this user's holder"),
             Self::NotSent(e) => write!(f, "holder link: not sent: {e}"),
+            Self::Late(asked) => write!(f, "holder link: late (asked: {asked})"),
             Self::TooOld(v) => write!(
                 f,
                 "holder link: holder speaks only link version {v}, refused"
@@ -1944,9 +1949,60 @@ impl std::fmt::Debug for KeptSpawn {
 /// How long the node waits for the holder's answer to begin.
 const REPLY_WAIT: Duration = Duration::from_secs(10);
 
+/// ADR-0202 decision 1: what the answer the holder still owes is about, and so what must be done with it when it comes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Owed {
+    /// Its answer changes nothing the node keeps.
+    #[default]
+    Nothing,
+    /// A start of this agent, or its `Keep`: already reported as failed, so an agent that did start is ended.
+    Start(String),
+    /// This pipe agent's output: the holder counts the lines as given, so they go to its reader.
+    PipeRead(String),
+    /// One line of this pipe agent's input.
+    PipeWrite(String),
+}
+
+impl Owed {
+    fn of(request: &Request) -> Self {
+        match request {
+            Request::Start(s) => Self::Start(s.agent.clone()),
+            Request::StartPassing { start, .. }
+            | Request::StartAgent { start, .. }
+            | Request::StartConfined { start, .. } => Self::Start(start.agent.clone()),
+            Request::StartPipe(s) | Request::StartPipePassing { start: s, .. } => {
+                Self::Start(s.agent.clone())
+            }
+            Request::StartKept {
+                start: KeptStart::Terminal { start, .. },
+                ..
+            } => Self::Start(start.agent.clone()),
+            Request::StartStep { agent, .. } | Request::Keep { agent } => {
+                Self::Start(agent.clone())
+            }
+            Request::PipeRead { agent } => Self::PipeRead(agent.clone()),
+            Request::PipeWrite { agent, .. } => Self::PipeWrite(agent.clone()),
+            _ => Self::Nothing,
+        }
+    }
+}
+
+/// ADR-0202 decision 1: the owed answer, once it came.
+pub enum Late {
+    /// Nothing to do: a refusal, or an answer about nothing the node keeps.
+    Nothing,
+    /// This agent was started or kept by a request the node reported as failed.
+    Started(String),
+    Lines(String, PipeData),
+    /// Whether the holder took the line.
+    Written(String, bool),
+}
+
 /// A node's connection to its holder.
 pub struct Client {
     stream: LocalStream,
+    /// What the last request was about; after [`LinkError::Late`], what the holder's next answer is about.
+    owed: Owed,
     /// The holder's own process (pid and start time): what the ledger records (decision 9) and the node watches (decision 8).
     pub holder_pid: u32,
     pub holder_start: u64,
@@ -2084,6 +2140,7 @@ impl Client {
                 }
                 Ok(Self {
                     stream,
+                    owed: Owed::Nothing,
                     holder_pid,
                     holder_start,
                     version: spoken,
@@ -2097,12 +2154,47 @@ impl Client {
         }
     }
 
-    fn read_reply(stream: &mut LocalStream) -> Result<(Reply, Option<TerminalHandle>), LinkError> {
-        // Nothing read within the wait is the holder not answering.
-        match read_frame(stream, REPLY_WAIT)? {
+    /// The answer to `request`, which went out whole. No byte of it within the wait is [`LinkError::Late`]: it is owed from then on.
+    fn read_reply(
+        &mut self,
+        request: &Request,
+    ) -> Result<(Reply, Option<TerminalHandle>), LinkError> {
+        match read_frame(&mut self.stream, REPLY_WAIT)? {
             Some((payload, t)) => in_band(Reply::decode(&payload)?, t),
-            None => Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut))),
+            None => {
+                self.owed = Owed::of(request);
+                Err(LinkError::Late(true))
+            }
         }
+    }
+
+    /// ADR-0202 decision 1: waits up to `wait` for the answer owed since [`LinkError::Late`]; `None` when no byte of it came. Whatever
+    /// came with it (a terminal, Windows handles) is taken in and closed here.
+    pub fn read_owed(&mut self, wait: Duration) -> Result<Option<Late>, LinkError> {
+        let Some((payload, beside)) = read_frame(&mut self.stream, wait)? else {
+            return Ok(None);
+        };
+        let (reply, _terminal) = in_band(Reply::decode(&payload)?, beside)?;
+        let refused = matches!(reply, Reply::Refused { .. });
+        if let Reply::SpawnedKept {
+            pid,
+            process,
+            job,
+            terminal,
+            ..
+        } = &reply
+        {
+            let _ = agora_platform::KeptCopies::import(self.holder_pid, *pid, *process, *job);
+            if !terminal.is_empty() {
+                let _ = TerminalHandle::import(terminal);
+            }
+        }
+        Ok(Some(match (std::mem::take(&mut self.owed), reply) {
+            (Owed::Start(agent), _) if !refused => Late::Started(agent),
+            (Owed::PipeRead(agent), Reply::PipeData(lines)) => Late::Lines(agent, lines),
+            (Owed::PipeWrite(agent), _) => Late::Written(agent, !refused),
+            _ => Late::Nothing,
+        }))
     }
 
     /// ADR-0160 Amendment A (t-6584 step 4): asks the holder to run a confined terminal start's step, with the node's image, the step's
@@ -2154,7 +2246,7 @@ impl Client {
             rows,
         };
         write_frame_beside(&mut self.stream, &request.encode(), beside)?;
-        match Self::read_reply(&mut self.stream)?.0 {
+        match self.read_reply(&request)?.0 {
             Reply::Spawned { agent: a, pid } if a == agent && pid != 0 => Ok(pid),
             Reply::Refused {
                 code,
@@ -2201,7 +2293,7 @@ impl Client {
             return Err(LinkError::Refused(Refusal::NotHere, self.version));
         }
         write_frame_beside(&mut self.stream, &payload, beside)?;
-        match Self::read_reply(&mut self.stream)?.0 {
+        match self.read_reply(&request)?.0 {
             Reply::Spawned { agent: a, pid } if a == agent && pid != 0 => Ok(pid),
             Reply::Refused {
                 code,
@@ -2231,7 +2323,7 @@ impl Client {
             &request.encode(),
             &handles.iter().collect::<Vec<_>>(),
         )?;
-        match Self::read_reply(&mut self.stream)?.0 {
+        match self.read_reply(&request)?.0 {
             Reply::Refused { code, .. } => Ok(code == Refusal::BadRequest),
             _ => Err(LinkError::Malformed("answer to the confined-start probe")),
         }
@@ -2263,7 +2355,7 @@ impl Client {
             agent: agent.to_string(),
         };
         write_frame_beside(&mut self.stream, &request.encode(), beside)?;
-        match Self::read_reply(&mut self.stream)?.0 {
+        match self.read_reply(&request)?.0 {
             Reply::Ok => Ok(()),
             Reply::Refused {
                 code,
@@ -2282,12 +2374,12 @@ impl Client {
         beside: &[&TerminalHandle],
     ) -> Result<Reply, LinkError> {
         write_frame_beside(&mut self.stream, &request.encode(), beside)?;
-        Ok(Self::read_reply(&mut self.stream)?.0)
+        Ok(self.read_reply(request)?.0)
     }
 
     fn call(&mut self, request: &Request) -> Result<(Reply, Option<TerminalHandle>), LinkError> {
         write_frame(&mut self.stream, &request.encode(), None)?;
-        let (reply, terminal) = Self::read_reply(&mut self.stream)?;
+        let (reply, terminal) = self.read_reply(request)?;
         if let Reply::Refused {
             code,
             holder_version,
@@ -2320,7 +2412,7 @@ impl Client {
         for part in VtPart::split(agent, pid, data) {
             write_frame(&mut self.stream, &Request::SaveVt(part).encode(), None)?;
         }
-        match Self::read_reply(&mut self.stream)?.0 {
+        match self.read_reply(&Request::List)?.0 {
             Reply::Ok => Ok(()),
             Reply::Refused {
                 code,
@@ -2482,7 +2574,7 @@ impl Client {
             })
         })?;
         token.sent();
-        let (reply, _) = Self::read_reply(&mut self.stream)?;
+        let (reply, _) = self.read_reply(&frame)?;
         let (agent, pid, process, job, job_name, terminal) = match reply {
             Reply::SpawnedKept {
                 agent,
@@ -2585,7 +2677,7 @@ impl Client {
                 other => io::Error::other(other.to_string()),
             })
         })?;
-        let (reply, terminal) = Self::read_reply(&mut self.stream)?;
+        let (reply, terminal) = self.read_reply(request)?;
         if let Reply::Refused {
             code,
             holder_version,
@@ -2609,7 +2701,7 @@ impl Client {
         write_frame(&mut self.stream, &Request::AttachPipes.encode(), None)?;
         let mut held = Vec::new();
         loop {
-            match Self::read_reply(&mut self.stream)?.0 {
+            match self.read_reply(&Request::AttachPipes)?.0 {
                 Reply::PipeData(p) => held.push(p),
                 Reply::AttachDone { count } if count as usize == held.len() => return Ok(held),
                 Reply::Refused {

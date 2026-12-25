@@ -222,6 +222,17 @@ next frame's.
   The signal goes only to the process the note names by pid and start time (`agora_platform::terminate_if_started`:
   on Linux through a pidfd opened before the start time is compared, so a pid given to another process meanwhile is never signalled;
   elsewhere the check, then the signal), and `agora down` stops the node's lock holder the same way.
+- **A holder that answers late (ADR-0202 decision 1):** when no byte of an answer came within 10 s the node keeps the link and remembers
+  which answer it is owed (`LinkError::Late`, `HolderSession::late`). A thread of its own (`held-late`) waits for it; it never opens a
+  second link. Every other request meanwhile is answered "late" at once and not sent, so there is never more than one owed answer. A
+  start, resume or stop of a person is refused with `agent.keeper_late`; an automatic restart waits and spends no attempt; a helper that would end with its parent runs on and
+  stays listed. A pause (ADR-0210) first asks the holder and says of an agent whose holder is late that it was not stopped. No agent is
+  run in the node because its holder is late. What the owed answer is about is settled when it comes, before the link is used again: the agent of
+  a start or `Keep` (already reported as failed) is ended and released, the lines of a `PipeRead` go to the agent's reader before any
+  later ones, and a `PipeWrite` counts as given or not. An end that could not be asked is then carried out, and the last window size sent. A pipe
+  agent's reader and writer wait; a line whose answer is owed is never sent twice. The agents are lost only when the holder's process
+  ended, the link closed or failed inside an answer, or the holder says it does not know them. A node that ends meanwhile closes the
+  link; the next one takes the agents up, and ends a late start's agent, which no ledger line names.
 - **A holder that never answers (ADR-0202 decision 2):** when it is still there 10 s after that signal, `agora down --agents` itself ends
   the agents the node's ledger names in this holder (`agora-node/src/keeper_end.rs`). An agent is proved by its recorded process (pid,
   start time, boot); its process group is listed first, each member is asked to end, and after 5 s each one still running is ended by
@@ -762,7 +773,7 @@ step's spawn handed to the holder (`agora_platform::spawn_confined_through_holde
    as every held terminal agent, with the master for its output and the holder for its status and signals.
 5. **Failures:** a failed check, a `Keep` refused, or a terminal the node cannot read sends `Stop` and `Release` (ending a starting
    agent, which no `List` shows) and fails the start.
-6. **A link that fails** (an answer lost after the holder acted, say a `Keep` it made) breaks the node's session, and the node closes
+6. **A link that fails** (not an answer that is only late, ADR-0202 decision 1, above; say one lost after the holder made a `Keep`) breaks the node's session, and the node closes
    that link at once, not when the session's last user lets it go. The holder sees its node gone and ends what was starting. The
    node's next session attaches and ends what the holder still keeps that this node no longer tracks, as for any agent of a broken
    link. A debug build can lose every `Keep` answer on purpose (`AGORA_TEST_LOSE_KEEP_REPLY`) for the test that proves it.

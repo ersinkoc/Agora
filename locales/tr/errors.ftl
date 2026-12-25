@@ -361,6 +361,10 @@ task-dispatch_limited = Son bir dakikada ajanlara { $limit } kez görev vermeyi 
 # t-935: changed with the English text; needs a native read.
 agent-program_missing = { $kind } başlamadı: bu makine { $program } programını PATH içinde bulamıyor. Programı oraya kurun ya da o makinedeki Agora'yı { $program } komutunun çalıştığı bir terminalden başlatın.
 agent-node_restart_needed = { $kind } başlamadı: bu makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanları kendi ad alanlarını alamıyor. Agora'yı yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmeti), sonra ajanı yeniden başlatın.
+agent-keeper_late = { $since ->
+    [long] Bu yapılmadı: bu makine iki dakikadan uzun süredir ajan başlatıp durduramıyor. Ajanları çalışmaya devam ediyor. Böyle kalırsa orada agora down --agents çalıştırın: bütün ajanlarını sonlandırır. Sonra agora çalıştırın.
+   *[other] Bu yapılmadı: bu makine şu anda yavaş, ajan başlatıp durduramıyor. Ajanları çalışmaya devam ediyor. Birazdan yeniden deneyin.
+  }
 theme-catalog_off = Agora'nızda topluluk tema kataloğu kapalı. Sahibi agora hub themes on ile açabilir.
 theme-not_found = Tema kataloğunda { $id } adlı bir tema yok. Son güncellemede kaldırılmış olabilir. Güncel listeden bir tema seçin.
 plugin-not_found = Agora'nızda { $plugin_id } eklentisinin bu sürümü kurulu değil.

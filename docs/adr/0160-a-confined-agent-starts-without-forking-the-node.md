@@ -413,6 +413,8 @@ pushed.
   - On macOS (step 7), `node_start_step`'s held terminal tests run on a real node: the agent is the holder's child, the system says it
     is sandboxed, a write outside its folder is refused, it outlives its node, the next node takes it up still sandboxed and removes its
     Git file, a lost `Keep` answer ends it; and `agora-platform`'s `confined_start_macos` runs the holder's start on real terminals.
+    (Since ADR-0202 decision 1 an answer that is only late no longer gives the link up: that one agent is ended when it comes, and the
+    others go on. An answer lost on a link that failed still ends it so.)
   - **"Not proved yet" (the AppArmor attachment).** Measured on gmktec for a node's own start (f65a35be9). With step 8, CI's namespace
     job runs `node_start_step`'s held tests under the root-owned profiled program (`AGORA_STEP_NODE_PROGRAM`). Under
     `AGORA_STEP_EXPECT_NAMESPACES`, a held agent must show a user namespace of its own, so the next CI run proves or refutes it for a

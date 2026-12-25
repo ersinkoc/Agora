@@ -483,6 +483,12 @@ pub(super) fn stop_one(
 ) -> Option<Row> {
     let id = AgentId::new(agent);
     wait_while_starting(ctx, &id);
+    // ADR-0202 decision 1: whoever reads "paused" may restart the machine, so an agent whose keeper does not answer is not said to be
+    // stopped. It is asked first, with no lock held: the refusal below knows only a keeper that was found late before.
+    let keeper = ctx.sup().keeper_of(&id);
+    if let Some(keeper) = keeper {
+        keeper.ask();
+    }
     // Without a ledger nothing could bring it back.
     let Some(ledger) = ctx.ledger() else {
         return Some(Row::NotStopped);
@@ -499,7 +505,7 @@ pub(super) fn stop_one(
         }
     }
     // The lock is let go before the process ends (up to 6 s), as at a stop by hand.
-    let stopped = ctx.sup().stop_detached(&id);
+    let stopped = ctx.sup().stop_unless_late(&id);
     match stopped {
         Ok((events, ending)) => {
             ending.finish();

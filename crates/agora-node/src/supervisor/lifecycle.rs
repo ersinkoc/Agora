@@ -1102,7 +1102,11 @@ impl Supervisor {
             .get(id)
             .is_some_and(|e| e.restart_at.is_some_and(|t| now >= t));
         if due {
-            if !crate::stop_or_shutdown() && self.scopes_answered(id, events) {
+            // ADR-0202 decision 1: it waits for a holder that is late, and spends no attempt on it.
+            if !crate::stop_or_shutdown()
+                && !self.keeper_is_late()
+                && self.scopes_answered(id, events)
+            {
                 self.restart_when_its_folder_answers(id, now, events);
             }
             return;
@@ -1575,6 +1579,11 @@ impl Supervisor {
                 events.extend(session_report(&entry.agent));
                 self.publish_run(id);
             }
+            // The holder became late while it was asked: tried again when it answers, and not counted.
+            Err(SupervisorError::KeeperLate(_)) => {
+                entry.restarts = entry.restarts.saturating_sub(1);
+                entry.restart_at = Some(now);
+            }
             Err(_) => could_not_start(id, entry, &self.cfg.restart, now, events),
         }
     }
@@ -1766,6 +1775,18 @@ impl Supervisor {
             .iter()
             .cloned()
             .collect()
+    }
+
+    /// ADR-0202 decision 1: [`Self::stop_detached`] for a request that says what became of the agent. While the agent's keeper owes an
+    /// answer it is refused under the same guard, before anything of the agent is taken apart: its end would only be owed.
+    pub fn stop_unless_late(
+        &mut self,
+        id: &AgentId,
+    ) -> Result<(Vec<SupervisorEvent>, Ending), SupervisorError> {
+        match self.keeper_late(id) {
+            Some(late) => Err(late),
+            None => self.stop_detached(id),
+        }
     }
 
     /// t-6088: [`Self::stop`] with what ends the agent's process left to its caller: an adapter's session stop and its end (up to 6 s),
@@ -2258,9 +2279,12 @@ fn after_passing_try(e: &LinkError) -> PassingTry {
         }
         // t-6783: a holder too old to take is refused at its hello, before anything is sent, so nothing started.
         LinkError::Refused(..) | LinkError::TooOld(_) => PassingTry::Again,
-        LinkError::Io(_) | LinkError::Closed | LinkError::Malformed(_) | LinkError::NotHolder => {
-            PassingTry::Fail
-        }
+        // ADR-0202 decision 1: nothing was sent (`false`), or the answer is owed; the caller says which it is (`SupervisorError::KeeperLate`).
+        LinkError::Late(_)
+        | LinkError::Io(_)
+        | LinkError::Closed
+        | LinkError::Malformed(_)
+        | LinkError::NotHolder => PassingTry::Fail,
     }
 }
 

@@ -2315,6 +2315,48 @@ fn a_node_stops_in_time_while_its_holder_does_not_answer() {
     });
 }
 
+/// ADR-0202 decision 1: a holder stopped for longer than the node waits for an answer costs a chat agent nothing: what it said meanwhile
+/// arrives once, in order (the holder counts the lines of the late answer as given), and a message sent meanwhile is delivered once.
+#[test]
+fn a_chat_goes_on_through_a_keeper_that_answers_late() {
+    // The holder is paused with `SIGSTOP` (Unix).
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("latechat", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let pid = pid_of(&node, &id);
+    let socket = node.socket().unwrap().to_path_buf();
+    let first = command(&socket, prompt_command(&id, "hold:one")).unwrap();
+    assert!(first.is_ok(), "{first:?}");
+    wait_for("the first turn's words", || agent_said(&node, &id, "one"));
+    let entries = chat(&node, &id).len();
+    let paused = Paused::new(holder_pid(&rig));
+    // The rest of the turn is written while the holder does not read it.
+    std::fs::write(rig.folder.join("go.txt"), "go").expect("go");
+    std::thread::sleep(Duration::from_secs(13));
+    assert!(alive(pid));
+    assert_eq!(chat(&node, &id).len(), entries, "nothing can have come yet");
+    drop(paused);
+    wait_for("the end of the turn", || {
+        rig.folder.join("later.txt").exists() && state_of(&node, &id) == Some(AgentState::Idle)
+    });
+    prompt(&node, &id, "after");
+    wait_for("the answer after it", || agent_said(&node, &id, "after"));
+    assert_eq!(pid_of(&node, &id), pid, "started again");
+    assert!(held(&node, &id));
+    let said = chat(&node, &id);
+    for text in ["one", "after"] {
+        let times = said
+            .iter()
+            .filter(|e| e.role == v1::ChatRole::Agent as i32 && e.text.contains(text))
+            .count();
+        assert_eq!(times, 1, "{text}: {said:#?}");
+    }
+}
+
 /// A command through the node's control socket at `socket`, as a window's would come (`Err` only when the socket failed).
 fn command(socket: &Path, cmd: Cmd) -> std::io::Result<Result<v1::CommandOk, v1::ErrorInfo>> {
     Client::connect(socket)?.call(cmd)

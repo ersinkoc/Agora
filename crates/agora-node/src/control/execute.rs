@@ -1108,7 +1108,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             wait_while_starting(ctx, &id);
             // t-6088: the supervisor is let go before the agent's process ends (an adapter's stop takes up to 6 s), so no other command
             // waits behind it; the guard is this statement's alone.
-            let stopped_now = ctx.sup().stop_detached(&id);
+            let stopped_now = ctx.sup().stop_unless_late(&id);
             // ADR-0060: an interrupted agent whose process outlived the node is stopped by ending exactly that process.
             if let (Err(SupervisorError::NotFound(_)), Some(ledger)) = (&stopped_now, &ctx.ledger) {
                 // Also when its old process has ended since it was announced still running: the stop then signals nothing and
@@ -1175,7 +1175,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 // t-6088 B1c: a helper whose adapter is starting is put back (or, its parent now stopped, ended) first.
                 wait_while_starting(ctx, &h);
                 // One that ended meanwhile is simply not stopped again. Its ending runs with the lock let go, as the parent's.
-                let helper = ctx.sup().stop_detached(&h);
+                // One whose keeper is late stays as it is, listed and marked above (ADR-0202 decision 1).
+                let helper = ctx.sup().stop_unless_late(&h);
                 if let Ok((events, ending)) = helper {
                     ending.finish();
                     stopped.push((h, events));

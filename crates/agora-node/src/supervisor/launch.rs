@@ -178,9 +178,15 @@ pub(super) fn launch_adapter_with(
     }
     // ADR-0093: an adapter the node does not confine is run by the holder when this node has one (so it outlives the node), and by the
     // node itself when it cannot be: exactly as before.
+    // ADR-0202 decision 1: one that would run in the holder is refused while that is late, before a route is chosen and again below.
+    let asked = holder.filter(|_| hold || config.sandbox.is_none());
+    keeper_answers(asked)?;
     let (mut adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
         // The holder takes only an adapter without a sandbox.
-        Some(started) => (started?, Confinement::Unconfined),
+        Some(started) => (
+            started.map_err(|e| unless_late(asked, e))?,
+            Confinement::Unconfined,
+        ),
         None => {
             let confined = config.sandbox.is_some() && enforceable;
             let spawn_err =
@@ -190,8 +196,11 @@ pub(super) fn launch_adapter_with(
                 .map(|hub| launch_held_confined_adapter(agent, &config, hub));
             let adapter = match through {
                 Some(HeldConfinedAdapter::Kept(adapter)) => adapter,
-                Some(HeldConfinedAdapter::Here(started)) => started.map_err(spawn_err)?,
+                Some(HeldConfinedAdapter::Here(started)) => started
+                    .map_err(spawn_err)
+                    .map_err(|e| unless_late(asked, e))?,
                 Some(HeldConfinedAdapter::NotTried) | None => {
+                    keeper_answers(asked)?;
                     Adapter::spawn(&config).map_err(spawn_err)?
                 }
             };
@@ -340,6 +349,22 @@ fn confined_sign_in(params: Vec<(&'static str, String)>) -> Vec<(&'static str, S
         .into_iter()
         .filter(|(k, _)| *k == "methods")
         .collect()
+}
+
+/// ADR-0202 decision 1: the refusal of a start through `hub` while its holder owes an answer.
+pub(super) fn keeper_answers(hub: Option<&Arc<HolderHub>>) -> Result<(), SupervisorError> {
+    match hub.and_then(|h| h.late()) {
+        Some(late) => Err(SupervisorError::KeeperLate(late)),
+        None => Ok(()),
+    }
+}
+
+/// The reason of a start that failed with `e`: the holder that became late meanwhile, where `e` has no reason of its own.
+pub(super) fn unless_late(hub: Option<&Arc<HolderHub>>, e: SupervisorError) -> SupervisorError {
+    match &e {
+        SupervisorError::Spawn(_) => keeper_answers(hub).err().unwrap_or(e),
+        _ => e,
+    }
 }
 
 /// ADR-0160 Amendment A (t-6584 step 6): what [`launch_held_confined_adapter`] did.

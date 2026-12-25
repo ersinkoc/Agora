@@ -524,6 +524,9 @@ static LATE_WATCHERS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 /// `adapter.no_answer` with this wait (ADR-0110).
 const ADAPTER_CALL_WAIT: Duration = Duration::from_secs(10);
 
+/// ADR-0202 decision 1: from here on `agent.keeper_late` also names the way out (`agora down --agents`).
+const KEEPER_LATE_LONG: Duration = Duration::from_secs(120);
+
 /// A request to an adapter that is made AFTER the supervisor's lock is let go: [`AdapterCall::run`] waits for the adapter's answer
 /// (up to ten seconds), so an adapter that does not answer stalls only its own caller, never the node's tick or another agent's
 /// command. Taken under the lock (which checks everything that can be checked without the adapter), run without it.
@@ -813,6 +816,8 @@ pub enum SupervisorError {
     /// t-4575: a confined start with namespaces failed while this node's own program file was replaced since it started: `kind`.
     /// Nothing was started.
     NodeRestartNeeded(String),
+    /// ADR-0202 decision 1: the holder has owed an answer for this long, so nothing is started or stopped through it. Its agents run on.
+    KeeperLate(Duration),
     /// t-5903: the node began to stop while a start made its worktree without the lock (`node`): nothing was started, and the
     /// worktree was given back.
     ShuttingDown(String),
@@ -989,6 +994,14 @@ impl SupervisorError {
             Self::NodeRestartNeeded(k) => {
                 Error::new(ErrorCode::AgentNodeRestartNeeded).with("kind", k.as_str())
             }
+            Self::KeeperLate(since) => Error::new(ErrorCode::AgentKeeperLate).with(
+                "since",
+                if *since >= KEEPER_LATE_LONG {
+                    "long"
+                } else {
+                    "short"
+                },
+            ),
             Self::ShuttingDown(node) => {
                 Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str())
             }

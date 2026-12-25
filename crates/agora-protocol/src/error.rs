@@ -394,6 +394,9 @@ pub enum ErrorCode {
     /// started (an update under the running node), which the AppArmor profile that gives the namespaces may no longer cover. Restarting
     /// the node is the way out.
     AgentNodeRestartNeeded,
+    /// ADR-0202 decision 1: the machine's agent keeper has not answered for more than 10 s, so no agent there is started or stopped for
+    /// now; the agents go on. `since` is `short`, or `long` after two minutes.
+    AgentKeeperLate,
     /// ADR-0196 (B): an agent's open (`agora open-url`) or the person's take of its offer (`OpenUrlTake`) was refused; `reason` says why.
     OpenUrlRefused,
     /// ADR-0196 (D2): the browser a `BrowserClose` names has ended, is not the process it was said to be, or is no longer in that agent's tree.
@@ -665,6 +668,7 @@ impl ErrorCode {
         ErrorCode::HubEventDivergent,
         ErrorCode::MeshOutsideAgent,
         ErrorCode::AgentNodeRestartNeeded,
+        ErrorCode::AgentKeeperLate,
         ErrorCode::OpenUrlRefused,
         ErrorCode::BrowserGone,
         ErrorCode::Internal,
@@ -931,6 +935,7 @@ impl ErrorCode {
             ErrorCode::HubEventDivergent => "hub.event_divergent",
             ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
             ErrorCode::AgentNodeRestartNeeded => "agent.node_restart_needed",
+            ErrorCode::AgentKeeperLate => "agent.keeper_late",
             ErrorCode::OpenUrlRefused => "open_url.refused",
             ErrorCode::BrowserGone => "browser.gone",
             ErrorCode::Internal => "internal",
@@ -1215,6 +1220,7 @@ impl ErrorCode {
             ErrorCode::HubEventDivergent => &["seq"],
             ErrorCode::MeshOutsideAgent => &[],
             ErrorCode::AgentNodeRestartNeeded => &["kind"],
+            ErrorCode::AgentKeeperLate => &["since"],
             ErrorCode::OpenUrlRefused => &["reason"],
             ErrorCode::BrowserGone => &[],
             ErrorCode::Internal => &["incident_id"],

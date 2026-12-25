@@ -352,6 +352,10 @@ enroll-renew_refused = This machine could not renew its certificate ({ $reason }
 task-dispatch_limited = You tried to give { $limit } tasks to agents in the last minute. Wait a moment, then try again.
 agent-program_missing = { $kind } did not start: this machine cannot find { $program } in its PATH. Install it there, or start Agora on that machine from a terminal where { $program } runs.
 agent-node_restart_needed = { $kind } did not start: Agora on this machine was updated while it was running, so its confined agents cannot get their namespaces. Restart Agora (agora down, then agora, or its login service), then start the agent again.
+agent-keeper_late = { $since ->
+    [long] This was not done: for more than two minutes this machine has not been able to start or stop agents. Its agents go on. If it stays that way, run agora down --agents there: that ends all its agents. Then run agora.
+   *[other] This was not done: this machine is slow just now and cannot start or stop agents. Its agents go on. Try again in a moment.
+  }
 theme-catalog_off = The community theme catalog is off in your Agora. Its owner can turn it on with agora hub themes on.
 theme-not_found = The theme catalog has no theme { $id }. It may have been removed at the last update. Choose a theme from the current list.
 plugin-not_found = Your Agora reports that plugin { $plugin_id } is not installed in this version.

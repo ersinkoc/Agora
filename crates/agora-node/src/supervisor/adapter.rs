@@ -13,10 +13,12 @@ impl Supervisor {
         letting_go: bool,
     ) {
         let policy = self.cfg.restart;
+        // ADR-0202 decision 1: a restart waits for a holder that is late, and spends no attempt on it.
+        let letting_go_or_late = letting_go || self.keeper_is_late();
         let due: Vec<AgentId> = self
             .adapters
             .iter()
-            .filter(|(_, e)| !letting_go && e.restart_at.is_some_and(|t| now >= t))
+            .filter(|(_, e)| !letting_go_or_late && e.restart_at.is_some_and(|t| now >= t))
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
@@ -625,6 +627,11 @@ impl Supervisor {
                 events.push(SupervisorEvent::Started { agent: id.clone() });
                 events.extend(session_report(&e.agent));
                 self.publish_run(id);
+            }
+            // As for a terminal agent (`restarted_terminal`): tried again when the holder answers, and not counted.
+            Err(SupervisorError::KeeperLate(_)) => {
+                e.restarts = e.restarts.saturating_sub(1);
+                e.restart_at = Some(now);
             }
             Err(_) => schedule_adapter_restart(id, e, now, &policy, None, events),
         }

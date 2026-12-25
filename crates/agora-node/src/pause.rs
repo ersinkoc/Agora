@@ -67,7 +67,7 @@ pub enum Row {
     NeedsYou,
     /// Stopped by the pause; it can go on later.
     Paused,
-    /// It runs on: who was paused could not be written down, so it was not stopped.
+    /// It runs on, so it was not stopped: who was paused could not be written down, or its keeper does not answer (ADR-0202).
     NotStopped,
     /// It was paused and runs again.
     Resumed,

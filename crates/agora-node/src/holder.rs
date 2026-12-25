@@ -61,6 +61,9 @@ fn request_name(closure: &'static str) -> &'static str {
 fn late_line(what: &str, took: Duration, failed: Option<&LinkError>) -> Option<String> {
     let secs = took.as_secs_f32();
     match failed {
+        Some(LinkError::Late(true)) => Some(format!(
+            "holder: no answer to {what} within {secs:.1} s, its agents go on and the answer is waited for"
+        )),
         Some(LinkError::Io(e))
             if matches!(
                 e.kind(),
@@ -76,9 +79,51 @@ fn late_line(what: &str, took: Duration, failed: Option<&LinkError>) -> Option<S
     }
 }
 
-/// One connection to the holder. Every call goes through one lock, and a failed link marks it broken for good: [`Self::gone`].
+/// ADR-0202 decision 1: the link, or what is kept while the holder owes an answer. One lock owns both, so a request that waited for
+/// the link finds it away and never becomes a second owed answer.
+#[derive(Default)]
+struct Link {
+    /// `None` while [`HolderSession::wait_out`] has it (the holder is late), and once the link failed then.
+    client: Option<Client>,
+    /// Agents to end, or whose end is to be released, first thing when it answers: a cleanup that could not be asked.
+    ends: Vec<String>,
+    /// Lines the owed answer to a pipe read brought: the holder counts them as given.
+    lines: std::collections::HashMap<String, crate::holder_link::PipeData>,
+    /// Whether the holder took the line the owed answer was about.
+    written: std::collections::HashMap<String, bool>,
+    /// The last size asked for (Windows: only the holder can resize), sent when it answers.
+    sizes: std::collections::HashMap<String, (u16, u16)>,
+}
+
+impl Link {
+    fn owe_end(&mut self, agent: &str) {
+        if !self.ends.iter().any(|a| a == agent) {
+            self.ends.push(agent.to_owned());
+        }
+    }
+
+    /// Drops what an owed answer brought for a run of `agent` that is over: its next run has the same id.
+    fn forget_late(&mut self, agent: &str) {
+        self.lines.remove(agent);
+        self.written.remove(agent);
+    }
+}
+
+/// How long the thread that waits for an owed answer waits at a time: after each it looks whether the node still uses the session.
+const LATE_SLICE: Duration = Duration::from_millis(200);
+/// The wait between two looks of a pipe agent's reader or writer while the holder is late.
+const LATE_LOOK: Duration = Duration::from_millis(40);
+/// How often one owed end is tried before it is left to the log.
+const LATE_ENDS: u32 = 3;
+
+/// One connection to the holder. Every call goes through one lock, and a failed link marks it broken for good: [`Self::gone`]. An
+/// answer that is late is not a failed link (ADR-0202 decision 1): [`Self::late`].
 pub struct HolderSession {
-    client: Mutex<Client>,
+    link: Mutex<Link>,
+    /// Since when the holder is late: written only by who holds `link`, and readable while a request still waits there.
+    late_since: Mutex<Option<Instant>>,
+    /// This session, for the thread that waits for an owed answer: it never keeps the session, and so the link, open by itself.
+    me: std::sync::Weak<HolderSession>,
     checks: Arc<EndQueue>,
     watch: ProcessWatch,
     broken: AtomicBool,
@@ -141,9 +186,35 @@ fn test_lose_keep_reply() -> bool {
     false
 }
 
+/// What a late holder is as an [`io::Error`]: nothing else on the link gives this kind.
+const LATE: io::ErrorKind = io::ErrorKind::ResourceBusy;
+
+/// ADR-0202 decision 1: ends `agent` on the link that just answered, whatever became of it: still starting (in no list), running or
+/// ended. `false` when it did not end in time.
+fn end_owed(client: &mut Client, agent: &str) -> Result<bool, LinkError> {
+    let settled = |r: Result<(), LinkError>| match r {
+        Err(LinkError::Refused(..)) => Ok(()),
+        other => other,
+    };
+    settled(client.stop(agent, true))?;
+    let end = Instant::now() + END_WAIT;
+    loop {
+        match client.list()?.into_iter().find(|a| a.agent == agent) {
+            None => return Ok(true),
+            Some(AgentInfo {
+                state: AgentState::Exited { .. },
+                ..
+            }) => return settled(client.release(agent)).map(|()| true),
+            Some(_) if Instant::now() >= end => return Ok(false),
+            Some(_) => std::thread::sleep(Duration::from_millis(30)),
+        }
+    }
+}
+
 fn to_io(e: LinkError) -> io::Error {
     match e {
         LinkError::Io(e) => e,
+        LinkError::Late(_) => io::Error::from(LATE),
         other => io::Error::other(other.to_string()),
     }
 }
@@ -159,33 +230,204 @@ impl HolderSession {
         self.broken.load(Ordering::Acquire) || self.watch.ended()
     }
 
-    fn client(&self) -> MutexGuard<'_, Client> {
-        self.client.lock().unwrap_or_else(|e| e.into_inner())
+    fn link(&self) -> MutexGuard<'_, Link> {
+        self.link.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0202 decision 1: how long the holder has owed an answer; `None` while it answers. Its agents run on.
+    pub fn late(&self) -> Option<Duration> {
+        if self.gone() {
+            return None;
+        }
+        self.late_since().map(|since| since.elapsed())
+    }
+
+    /// Asks the holder something small, so that one that does not answer is known to be late ([`Self::late`]). Waits for up to the link's
+    /// 10 s then, and not at all once it is known. Never under the supervisor's lock.
+    pub(crate) fn ask(&self) {
+        let _ = self.call(|c| c.list());
+    }
+
+    fn late_since(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.late_since.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn call<R>(&self, f: impl FnOnce(&mut Client) -> Result<R, LinkError>) -> Result<R, LinkError> {
+        self.call_on(&mut self.link(), f)
+    }
+
+    fn call_on<R>(
+        &self,
+        link: &mut Link,
+        f: impl FnOnce(&mut Client) -> Result<R, LinkError>,
+    ) -> Result<R, LinkError> {
         if self.gone() {
             return Err(LinkError::Closed);
         }
         let what = request_name(std::any::type_name_of_val(&f));
-        let mut client = self.client();
+        let Some(client) = link.client.as_mut() else {
+            return Err(LinkError::Late(false));
+        };
         let asked = Instant::now();
-        let r = f(&mut client);
+        let r = f(client);
         if let Some(line) = late_line(what, asked.elapsed(), r.as_ref().err()) {
             crate::log_line!("{line}, holder_pid={}", self.pid);
         }
-        if matches!(
-            r,
-            Err(LinkError::Io(_)
+        match &r {
+            Err(LinkError::Late(true)) => self.hand_over(link),
+            Err(
+                LinkError::Io(_)
                 | LinkError::Closed
                 | LinkError::Malformed(_)
-                | LinkError::NotSent(_))
-        ) {
-            // ADR-0160 Amendment A (agent-246's read of t-6584 step 4): the link is closed at once, not when the last holder of this
-            // session lets go, so the holder sees its node gone (it ends what was starting) and the node's next session can attach
-            // and end what it no longer tracks ([`HolderHub::session`]).
+                | LinkError::NotSent(_),
+            ) => {
+                // ADR-0160 Amendment A (agent-246's read of t-6584 step 4): the link is closed at once, not when the last holder of
+                // this session lets go, so the holder sees its node gone (it ends what was starting) and the node's next session can
+                // attach and end what it no longer tracks ([`HolderHub::session`]).
+                self.broken.store(true, Ordering::Release);
+                let _ = client.shutdown();
+            }
+            _ => {}
+        }
+        r
+    }
+
+    /// ADR-0202 decision 1: the link goes to a thread of its own, which waits for the owed answer. Without a thread the link is given
+    /// up, as it was for every late answer before.
+    fn hand_over(&self, link: &mut Link) {
+        let Some(client) = link.client.take() else {
+            return;
+        };
+        *self.late_since() = Some(Instant::now());
+        let me = self.me.clone();
+        if std::thread::Builder::new()
+            .name("held-late".into())
+            .spawn(move || Self::wait_out(&me, client))
+            .is_err()
+        {
+            // The closure, and the link in it, was dropped: closed.
             self.broken.store(true, Ordering::Release);
-            let _ = client.shutdown();
+        }
+    }
+
+    /// Waits for the owed answer and settles it, then gives the link back. Ends, closing the link, when the holder ended, the link
+    /// failed, or nobody uses the session any more.
+    fn wait_out(me: &std::sync::Weak<Self>, mut client: Client) {
+        let mut tries = 0;
+        loop {
+            let answer = client.read_owed(LATE_SLICE);
+            let Some(session) = me.upgrade() else {
+                return;
+            };
+            let failed = |e: LinkError| {
+                crate::log_line!("holder: late, then {e}, holder_pid={}", session.pid);
+                session.broken.store(true, Ordering::Release);
+            };
+            match answer {
+                Ok(None) if session.watch.ended() => return failed(LinkError::Closed),
+                Ok(None) => continue,
+                Ok(Some(answer)) => {
+                    let mut link = session.link();
+                    match answer {
+                        crate::holder_link::Late::Started(agent) => link.owe_end(&agent),
+                        crate::holder_link::Late::Lines(agent, lines) => {
+                            link.lines.insert(agent, lines);
+                        }
+                        crate::holder_link::Late::Written(agent, took) => {
+                            link.written.insert(agent, took);
+                        }
+                        crate::holder_link::Late::Nothing => {}
+                    }
+                }
+                Err(e) => return failed(e),
+            }
+            // Named, so the lock it may hold goes before the session does.
+            let settled = session.settle(&mut client, &mut tries);
+            match settled {
+                // The link is given back under the same lock that saw nothing left to do.
+                Ok(mut link) => {
+                    let since = session.late_since().take();
+                    let took = since.map_or(0.0, |s| s.elapsed().as_secs_f32());
+                    link.client = Some(client);
+                    drop(link);
+                    crate::log_line!(
+                        "holder: it answers again after {took:.1} s, holder_pid={}",
+                        session.pid
+                    );
+                    return;
+                }
+                // Late again, over one of the ends: its answer is owed now.
+                Err(LinkError::Late(_)) => {}
+                Err(e) => return failed(e),
+            }
+        }
+    }
+
+    /// Asks what could not be asked while the holder was late: ends, then sizes. Returns the lock once nothing is left.
+    fn settle(
+        &self,
+        client: &mut Client,
+        tries: &mut u32,
+    ) -> Result<MutexGuard<'_, Link>, LinkError> {
+        loop {
+            let mut link = self.link();
+            if let Some(agent) = link.ends.first().cloned() {
+                drop(link);
+                let ended = end_owed(client, &agent);
+                let late = matches!(ended, Err(LinkError::Late(_)));
+                *tries += 1;
+                match ended {
+                    Ok(true) => {}
+                    Err(e) if !late => return Err(e),
+                    // Asked again: at once, or after the answer that is owed now.
+                    _ if *tries < LATE_ENDS && late => return Err(LinkError::Late(true)),
+                    _ if *tries < LATE_ENDS => continue,
+                    // Named here, since nothing else follows it.
+                    _ => crate::log_line!(
+                        "holder: agent {agent} could not be ended after a late answer, holder_pid={}",
+                        self.pid
+                    ),
+                }
+                *tries = 0;
+                let mut link = self.link();
+                link.ends.retain(|a| *a != agent);
+                link.forget_late(&agent);
+                drop(link);
+                if late {
+                    return Err(LinkError::Late(true));
+                }
+                continue;
+            }
+            let Some(agent) = link.sizes.keys().next().cloned() else {
+                return Ok(link);
+            };
+            let size = link.sizes.remove(&agent);
+            drop(link);
+            if let Some((cols, rows)) = size {
+                match client.resize(&agent, cols, rows) {
+                    // An agent that ended meanwhile has no size.
+                    Ok(()) | Err(LinkError::Refused(..)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+
+    /// ADR-0202 decision 1: `agent` is to be ended (or its end released) when the late holder answers. `false` when it is not late:
+    /// the caller asks it then.
+    fn owe_end(&self, agent: &str) -> bool {
+        let mut link = self.link();
+        let late = link.client.is_none() && !self.gone();
+        if late {
+            link.owe_end(agent);
+        }
+        late
+    }
+
+    /// Notes the end of `agent` for later when `r` says that the holder is late.
+    fn or_owe_end<R>(&self, agent: &str, r: Result<R, LinkError>) -> Result<R, LinkError> {
+        if matches!(r, Err(LinkError::Late(_))) {
+            self.owe_end(agent);
         }
         r
     }
@@ -303,7 +545,9 @@ impl HolderSession {
             crate::log_line!("AGORA_TEST_LOSE_KEEP_REPLY: dropped");
             // What a link that fails after the holder kept the agent looks like: the session breaks and its link is closed.
             self.broken.store(true, Ordering::Release);
-            let _ = self.client().shutdown();
+            if let Some(client) = &self.link().client {
+                let _ = client.shutdown();
+            }
             return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
         }
         kept
@@ -316,10 +560,12 @@ impl HolderSession {
             Err(LinkError::Refused(crate::holder_link::Refusal::UnknownAgent, _)) => Ok(()),
             other => other,
         };
-        gone(self.stop(agent, true))?;
-        // A kept agent's end is collected before it can be released; a starting one is forgotten by the `Stop` already.
-        self.end_agent(agent).map_err(LinkError::Io)?;
-        gone(self.release(agent))
+        let ended = gone(self.stop(agent, true)).and_then(|()| {
+            // A kept agent's end is collected before it can be released; a starting one is forgotten by the `Stop` already.
+            self.end_agent_on(agent)?;
+            gone(self.release(agent))
+        });
+        self.or_owe_end(agent, ended)
     }
 
     /// ADR-0118 Amendment E: see [`Client::run_token`].
@@ -333,7 +579,7 @@ impl HolderSession {
     }
 
     pub(crate) fn supports_vt(&self) -> bool {
-        self.client().version >= crate::holder_link::LINK_VERSION_VT
+        self.link_version >= crate::holder_link::LINK_VERSION_VT
     }
 
     /// Starts an agent in the holder: its pid and its terminal, ready to read (the master is close-on-exec).
@@ -387,12 +633,46 @@ impl HolderSession {
         self.call(|c| c.start_pipe(request))
     }
 
+    /// The lines no node had. What the owed answer to an earlier read brought comes first (ADR-0202 decision 1), under the one lock, so
+    /// no later line is read before it.
     fn pipe_read(&self, agent: &str) -> Result<crate::holder_link::PipeData, LinkError> {
-        self.call(|c| c.pipe_read(agent))
+        let mut link = self.link();
+        if let Some(lines) = link.lines.remove(agent) {
+            return Ok(lines);
+        }
+        self.call_on(&mut link, |c| c.pipe_read(agent))
     }
 
-    fn pipe_write(&self, agent: &str, line: &[u8]) -> Result<(), LinkError> {
-        self.call(|c| c.pipe_write(agent, line))
+    /// Gives the holder one line, waiting while it is late (ADR-0202 decision 1: the lines are one ordered stream, and a hole would
+    /// break it) until `stop`: a line whose answer is owed is not sent again.
+    fn pipe_write(&self, agent: &str, line: &[u8], stop: &AtomicBool) -> Result<(), LinkError> {
+        let mut asked = false;
+        loop {
+            {
+                let mut link = self.link();
+                match link.written.remove(agent) {
+                    Some(true) if asked => return Ok(()),
+                    Some(false) if asked => {
+                        return Err(LinkError::Refused(Refusal::Failed, self.link_version))
+                    }
+                    _ if asked && link.client.is_some() => {
+                        // Its answer came and said nothing of a line.
+                        return Err(LinkError::Malformed("late answer to write (pipe)"));
+                    }
+                    _ => {}
+                }
+                if !asked {
+                    match self.call_on(&mut link, |c| c.pipe_write(agent, line)) {
+                        Err(LinkError::Late(sent)) => asked = sent,
+                        other => return other,
+                    }
+                }
+            }
+            if self.gone() || stop.load(Ordering::Acquire) {
+                return Err(LinkError::Closed);
+            }
+            std::thread::sleep(LATE_LOOK);
+        }
     }
 
     /// ADR-0093: the two ends of a pipe agent the holder runs, as the adapter host reads and writes them. `fresh` and `dropped` are what
@@ -404,6 +684,8 @@ impl HolderSession {
         dropped: u64,
         pid: u32,
     ) -> agora_adapters::host::HeldIo {
+        // A new run: nothing of it was read or written yet, so what is kept under its id is an earlier run's.
+        self.link().forget_late(agent);
         let stop = Arc::new(AtomicBool::new(false));
         let dropped = Arc::new(AtomicU64::new(dropped));
         let ready = Arc::new(AtomicBool::new(false));
@@ -419,6 +701,7 @@ impl HolderSession {
                 session: Arc::clone(self),
                 agent: agent.to_string(),
                 line: Vec::new(),
+                stop: Arc::clone(&stop),
             }),
             output: Box::new(PipeReader {
                 session: Arc::clone(self),
@@ -446,24 +729,29 @@ impl HolderSession {
     /// and ends when that was its last). `Ok` also when the holder does not know it. `Err` when that could not be settled (the link
     /// failed, or it did not end in time): nothing is known of it then.
     pub fn end_agent(&self, agent: &str) -> io::Result<()> {
+        self.or_owe_end(agent, self.end_agent_on(agent))
+            .map_err(to_io)
+    }
+
+    fn end_agent_on(&self, agent: &str) -> Result<(), LinkError> {
         let end = Instant::now() + END_WAIT;
         let mut stopped = false;
         loop {
-            let list = self.call(|c| c.list()).map_err(to_io)?;
+            let list = self.call(|c| c.list())?;
             match list.into_iter().find(|a| a.agent == agent) {
                 None => return Ok(()),
                 Some(AgentInfo {
                     state: AgentState::Exited { .. },
                     ..
-                }) => return self.release(agent).map_err(to_io),
+                }) => return self.release(agent),
                 Some(_) => {}
             }
             if !stopped {
-                self.stop(agent, true).map_err(to_io)?;
+                self.stop(agent, true)?;
                 stopped = true;
             }
             if Instant::now() >= end {
-                return Err(io::Error::from(io::ErrorKind::TimedOut));
+                return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -507,6 +795,7 @@ impl HolderSession {
             agent: agent.to_string(),
             end: Arc::default(),
             released: AtomicBool::new(false),
+            let_go: AtomicBool::new(false),
         })
     }
 }
@@ -580,6 +869,11 @@ impl Read for PipeReader {
                     self.failures = 0;
                     d
                 }
+                // ADR-0202 decision 1: late is not an end. Looked again until it answers, the holder ends or the node lets go.
+                Err(LinkError::Late(_)) => {
+                    std::thread::sleep(LATE_LOOK);
+                    continue;
+                }
                 Err(e) => {
                     self.failures += 1;
                     if read_error_ends(&e, self.failures) {
@@ -635,6 +929,8 @@ struct PipeWriter {
     session: Arc<HolderSession>,
     agent: String,
     line: Vec<u8>,
+    /// The node lets go of the agent: a line that waits for a late holder is not sent any more.
+    stop: Arc<AtomicBool>,
 }
 
 impl Write for PipeWriter {
@@ -648,7 +944,11 @@ impl Write for PipeWriter {
                 self.line.clear();
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
-            if self.session.pipe_write(&self.agent, &line).is_err() {
+            if self
+                .session
+                .pipe_write(&self.agent, &line, &self.stop)
+                .is_err()
+            {
                 return Err(io::Error::from(io::ErrorKind::BrokenPipe));
             }
         }
@@ -671,6 +971,9 @@ struct AgentLink {
     end: Arc<EndCheck>,
     /// The agent was given back to the holder (sent once, after its end was handed to the terminal).
     released: AtomicBool,
+    /// ADR-0202 decision 1: the agent was told to end while the holder was late, and is ended when it answers
+    /// ([`HolderSession::owe_end`]). Nothing waits for that: its end is then not known here.
+    let_go: AtomicBool,
 }
 
 /// How long the terminal's actor waits for the holder's answer to "has it ended?" before it goes on with the output and takes the
@@ -744,6 +1047,8 @@ impl EndQueue {
             });
         for (agent, check) in batch {
             *check.lock() = match &result {
+                // Late: asked again at the next check.
+                Err(e) if e.kind() == LATE => EndState::Idle,
                 Err(e) => EndState::Unknown(e.kind()),
                 Ok(states) => match states.get(&agent) {
                     Some(AgentState::Running) => EndState::Idle,
@@ -814,18 +1119,36 @@ impl EndCheck {
 
 impl HeldControl for AgentLink {
     fn signal(&self, signal: HeldSignal) -> io::Result<()> {
-        self.session
-            .call(|c| c.signal(&self.agent, signal))
-            .map_err(to_io)
+        let sent = self.session.call(|c| c.signal(&self.agent, signal));
+        // Its terminal is being let go of, so nobody would collect or release it later: that is owed too.
+        if signal == HeldSignal::Kill
+            && matches!(sent, Err(LinkError::Late(_)))
+            && self.session.owe_end(&self.agent)
+        {
+            self.let_go.store(true, Ordering::Release);
+            return Ok(());
+        }
+        sent.map_err(to_io)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        self.session
-            .call(|c| c.resize(&self.agent, cols, rows))
-            .map_err(to_io)
+        let mut link = self.session.link();
+        match self
+            .session
+            .call_on(&mut link, |c| c.resize(&self.agent, cols, rows))
+        {
+            Err(LinkError::Late(_)) => {
+                link.sizes.insert(self.agent.clone(), (cols, rows));
+                Ok(())
+            }
+            other => other.map_err(to_io),
+        }
     }
 
     fn exit_status(&self) -> io::Result<Option<ExitStatus>> {
+        if self.let_go.load(Ordering::Acquire) {
+            return Err(io::Error::from(LATE));
+        }
         let session = Arc::clone(&self.session);
         let status = self
             .end
@@ -837,7 +1160,9 @@ impl HeldControl for AgentLink {
         // next node to read. Sent here, before the terminal reports the end, so a restart under the same id finds the holder free of
         // it; the terminal's output is over by then, so a holder that hangs on it holds only the end (as before), not the output.
         if status.is_some() && !self.released.swap(true, Ordering::AcqRel) {
-            let _ = self.session.release(&self.agent);
+            let _ = self
+                .session
+                .or_owe_end(&self.agent, self.session.release(&self.agent));
         }
         Ok(status)
     }
@@ -930,8 +1255,13 @@ fn open(
     } else {
         Vec::new()
     };
-    let session = Arc::new(HolderSession {
-        client: Mutex::new(client),
+    let session = Arc::new_cyclic(|me| HolderSession {
+        link: Mutex::new(Link {
+            client: Some(client),
+            ..Link::default()
+        }),
+        late_since: Mutex::new(None),
+        me: me.clone(),
         checks: Arc::default(),
         watch,
         broken: AtomicBool::new(false),
@@ -1219,6 +1549,17 @@ impl HolderHub {
             .is_some_and(|s| s.confined_kept.load(Ordering::Acquire))
     }
 
+    /// ADR-0202 decision 1: how long the holder in use has owed an answer; `None` while it answers or there is none.
+    pub fn late(&self) -> Option<Duration> {
+        self.live()?.late()
+    }
+
+    /// The session in use.
+    pub(crate) fn live(&self) -> Option<Arc<HolderSession>> {
+        let current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        current.clone().filter(|s| !s.gone())
+    }
+
     /// The holder's process, as the ledger records it, while a live session exists.
     pub fn identity(&self) -> Option<(u32, u64)> {
         self.current
@@ -1375,6 +1716,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-0202 decision 1: what a late answer brought for one run is never the next run's, and another agent's stays.
+    #[test]
+    fn late_answers_are_dropped_with_the_run_they_are_of() {
+        let data = |pid| crate::holder_link::PipeData {
+            info: AgentInfo {
+                agent: "a".into(),
+                pid,
+                state: AgentState::Running,
+            },
+            dropped: 0,
+            eof: false,
+            seen: Vec::new(),
+            fresh: vec![b"old".to_vec()],
+        };
+        let mut link = Link::default();
+        link.lines.insert("a".into(), data(1));
+        link.written.insert("a".into(), true);
+        link.lines.insert("b".into(), data(2));
+        link.forget_late("a");
+        assert!(!link.lines.contains_key("a") && link.written.is_empty());
+        assert!(link.lines.contains_key("b"));
     }
 
     /// ADR-0162 (b) step 1b: a holder of link version 4 or later takes the login on a descriptor; every older one in the environment.

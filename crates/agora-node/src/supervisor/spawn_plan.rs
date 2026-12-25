@@ -392,6 +392,21 @@ fn spawn_planned(
     p: Planned,
     folder: Option<&agora_platform::HeldFolder>,
 ) -> Result<TerminalHandle, SupervisorError> {
+    let asked = p.kind != crate::manifests::SHELL_KIND;
+    let hub = p
+        .holder
+        .clone()
+        .or_else(|| p.confined_holder.clone().filter(|_| asked));
+    // ADR-0202 decision 1: refused before a route is chosen, so the agent never runs in the node only because its holder is slow.
+    super::launch::keeper_answers(hub.as_ref())?;
+    spawn_routed(p, folder, hub.as_ref()).map_err(|e| super::launch::unless_late(hub.as_ref(), e))
+}
+
+fn spawn_routed(
+    p: Planned,
+    folder: Option<&agora_platform::HeldFolder>,
+    asked: Option<&Arc<crate::holder::HolderHub>>,
+) -> Result<TerminalHandle, SupervisorError> {
     let Planned {
         id,
         kind,
@@ -469,6 +484,10 @@ fn spawn_planned(
             super::lifecycle::HeldConfined::Here(started) => here = Some(started),
             super::lifecycle::HeldConfined::NotTried => {}
         }
+    }
+    // A route not taken because the holder did not answer its question is no reason to start the agent here.
+    if here.is_none() {
+        super::launch::keeper_answers(asked)?;
     }
     let mut started = match (here, folder) {
         (Some(started), _) => started,

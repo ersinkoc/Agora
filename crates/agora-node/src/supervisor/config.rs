@@ -408,6 +408,34 @@ impl Supervisor {
         (ids, self.holder.as_ref().and_then(|h| h.identity()))
     }
 
+    /// ADR-0202 decision 1: whether the holder in use owes an answer.
+    pub(super) fn keeper_is_late(&self) -> bool {
+        self.holder.as_ref().is_some_and(|h| h.late().is_some())
+    }
+
+    /// The holder's session `id` runs through; `None` when it runs in the node itself.
+    pub(crate) fn keeper_of(
+        &self,
+        id: &AgentId,
+    ) -> Option<std::sync::Arc<crate::holder::HolderSession>> {
+        let held = self
+            .agents
+            .get(id)
+            .and_then(|e| e.terminal.as_ref())
+            .is_some_and(TerminalHandle::is_held)
+            || self
+                .adapters
+                .get(id)
+                .is_some_and(|e| e.running && e.adapter.as_ref().is_some_and(Adapter::is_held));
+        self.holder.as_ref().filter(|_| held)?.live()
+    }
+
+    /// ADR-0202 decision 1: the refusal of a stop of `id`, which runs in a holder that owes an answer. `None` when it can be asked.
+    pub fn keeper_late(&self, id: &AgentId) -> Option<SupervisorError> {
+        let late = self.keeper_of(id)?.late()?;
+        Some(SupervisorError::KeeperLate(late))
+    }
+
     /// ADR-0093: for each adapter agent that runs in the holder, what a later node needs to take it up and cannot ask: the adapter's
     /// own session id and the capabilities it declared. The node writes them to the ledger.
     /// t-9709: with the run each was read for, so the ledger binds it to that run and never writes it over a newer launch's (one
