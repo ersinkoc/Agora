@@ -4,6 +4,7 @@ import { whoOf } from '../net/attention';
 import { desktopNotifyPrefs, flush as flushApp, gate as gateApp, notifiable, sendToApp, shellEvents, type ShellEvent } from '../net/desktopNotify';
 import type { AttentionItem } from '../net/fleet';
 import { changes, finishedMarks, type Seen } from '../net/finished';
+import { readMarks } from '../net/readMarks';
 import { onScreen } from '../net/onScreen';
 import { audible, flush, gate, inFront, openGate, soundPrefs, type Gate, type SoundEvent, type SoundKind, type SoundPresence, type SoundVolume } from '../net/sounds';
 import { SAFE } from '../plugins/safe';
@@ -62,6 +63,12 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
     const s = seen.current;
     if (!s || ev.agent === undefined) return true;
     return ev.kind === 'needs-you' ? s.asking.has(ev.agent) : s.states.get(ev.agent) === 'idle' || s.states.get(ev.agent) === 'finished';
+  };
+
+  // The marks of agents the person looked at in another window since they came to rest.
+  const readElsewhere = () => {
+    const read = latest.current.agents.filter((a) => finishedMarks.has(a.id) && !!a.since && readMarks.seenSince(a.id, a.since)).map((a) => a.id);
+    if (read.length > 0) finishedMarks.apply({ seen: new Set(read) });
   };
 
   const gateRef = useRef<Gate>(openGate());
@@ -142,6 +149,8 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
     seen.current = c.next;
     const p = where();
     finishedMarks.apply({ finished: c.finished, resumed: c.resumed, gone: c.gone, seen: inFront(p) ? onScreen.get().visible : undefined });
+    readMarks.takeBack(c.resumed);
+    readElsewhere();
     const evs = c.events.filter((ev) => audible(ev, soundPrefs.get(), soundPrefs.muted(), p, latest.current.safe));
     if (evs.length > 0) run(gate(gateRef.current, evs, Date.now()));
     if (latest.current.inApp) {
@@ -153,5 +162,15 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
 
   // Looking at an agent takes its mark away: its view on screen while the window is in front.
   useEffect(() => { if (front) finishedMarks.apply({ seen: screen.visible }); }, [front, screen]);
+
+  // t-13484: and in the person's other windows. Said once for each time it came to rest, whatever clock its machine has.
+  const told = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!front || !ready) return;
+    const looked = agents.filter((a) => screen.visible.has(a.id) && (a.state === 'idle' || a.state === 'finished') && !!a.since && told.current.get(a.id) !== a.since);
+    for (const a of looked) told.current.set(a.id, a.since!);
+    readMarks.add('seen', looked.filter((a) => !readMarks.seenSince(a.id, a.since!)).map((a) => a.id));
+  }, [front, screen, agents, ready]);
+  useEffect(() => readMarks.subscribe(readElsewhere), []); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

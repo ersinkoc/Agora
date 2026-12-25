@@ -15,8 +15,8 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 | An agent stopped while the phone writes to it | the phone says Finished at once; the box is gone, and the words typed there with it | right, but the words are lost |
 | An agent stopped while the phone has its Files open | nothing changes until Files is closed | right |
 | An agent renamed | the other window, left open, had the old name 15 s later; it asks when it comes back into view or its link returns | as built |
-| An agent finished and was looked at | the phone keeps its own "New" mark | as built |
-| A closed agent cleared from the list | it stays in the other window's list | as built |
+| An agent finished and was looked at | the phone keeps its own "New" mark | as built; shared since t-13484 |
+| A closed agent cleared from the list | it stays in the other window's list | as built; shared since t-13484 |
 | The phone's device removed | its answers are refused, but **it stays signed in and its message reached the agent; the question before removing did not say so** (both) | F518661 |
 | The removed phone answers a request | **"does not trust this device yet", with the command to trust it** | F518662 |
 | The phone signed out | its sign-in page after 1.4 s, the same place after signing in again; its unsent words are gone (both) | right |
@@ -55,7 +55,7 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 
 ## Decisions
 
-- Should "New" marks and cleared agents be the person's, on all devices, instead of each window's?
+- Should "New" marks and cleared agents be the person's, on all devices, instead of each window's? Yes (2026-12-25); built in t-13484.
 - Should removing a device end its sign-ins too? The hub does not know which sign-in belongs to which device today. [ADR-0203](../adr/0203-removing-a-device-signs-it-out.md)
   proposes how.
 

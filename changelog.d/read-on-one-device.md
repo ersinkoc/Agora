@@ -1,0 +1,1 @@
+- An agent you looked at on one device no longer says **New** on your others, and closed agents you clear from the list on your phone leave it on your computer too.

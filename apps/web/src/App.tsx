@@ -164,6 +164,7 @@ import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
+import { readMarksSync } from './net/readMarks';
 import { attachFrameColours, frameColoursSync } from './net/frameColoursSync';
 import { projectsSync } from './net/projectsSync';
 import { accountsSync } from './net/accountsSync';
@@ -1190,16 +1191,23 @@ export function App() {
   useEffect(() => { presetsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0156 Amendment A: which machines the person called one account in Usage, on the same terms.
   useEffect(() => { accountsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  // t-13484: what the person has read, on the same terms.
+  useEffect(() => { readMarksSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
     const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
-    return () => document.removeEventListener('visibilitychange', back);
+    // What was read (t-13484) also when the window only gains or loses the focus: a desk's window stays in view while the person reads on
+    // their phone. Leaving sends what waits.
+    const marks = () => { void readMarksSync.refresh(); };
+    const on = ['focus', 'blur', 'visibilitychange'] as const;
+    on.forEach((e) => window.addEventListener(e, marks));
+    return () => { document.removeEventListener('visibilitychange', back); on.forEach((e) => window.removeEventListener(e, marks)); };
   }, []);
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); }
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); void readMarksSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);

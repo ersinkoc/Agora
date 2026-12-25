@@ -10,6 +10,7 @@ import type { AgentTileModel, UiState } from '../model';
 import { attentionList } from '../net/fleet';
 import { finishedMarks } from '../net/finished';
 import { onScreen } from '../net/onScreen';
+import { readMarks } from '../net/readMarks';
 import { SOUND_GAP_MS, soundPrefs, type SoundKind } from '../net/sounds';
 import { AgentAlerts, type PagePresence } from './AgentAlerts';
 import { AgentTile } from './AgentTile';
@@ -44,6 +45,7 @@ beforeEach(() => {
   localStorage.clear();
   soundPrefs.reset();
   finishedMarks.set([]);
+  readMarks.reset();
   played.length = 0;
   page = { visible: false, focused: false };
   (window as unknown as { AudioContext?: unknown }).AudioContext = FakeAudio;
@@ -238,5 +240,48 @@ describe('the choices', () => {
     act(() => item?.click());
     soundPrefs.reset();
     expect(soundPrefs.isMuted('m/a')).toBe(true);
+  });
+});
+
+describe('what the person read in another window (t-13484)', () => {
+  const NOW = 1_700_000_000_000;
+  const marked = () => host.querySelectorAll('[data-finished-unseen]').length;
+  const look = (id?: string) => act(() => { page = { visible: !!id, focused: !!id }; if (id) onScreen.publish(screenOwner, { focused: id, visible: new Set([id]) }); else onScreen.withdraw(screenOwner); window.dispatchEvent(new Event('focus')); });
+  beforeEach(() => { vi.setSystemTime(NOW); });
+
+  it('takes the mark away, only for the rest it was looked at in', () => {
+    draw([agent('a', 'working', { since: NOW - 9000 })]);
+    draw([agent('a', 'idle', { since: NOW })]);
+    expect(marked()).toBe(1);
+    act(() => readMarks.add('seen', ['a'], NOW - 1));
+    expect(marked()).toBe(1);
+    act(() => readMarks.add('seen', ['a'], NOW + 5));
+    expect(marked()).toBe(0);
+    draw([agent('a', 'working', { since: NOW + 10 })]);
+    draw([agent('a', 'idle', { since: NOW + 20 })]);
+    expect(marked()).toBe(1);
+  });
+
+  it('is said once for each rest looked at, never for one at work or behind another window', () => {
+    let said = 0;
+    const off = readMarks.subscribe(() => { said++; });
+    draw([agent('a', 'working', { since: NOW - 9000 })]);
+    look('a');
+    expect(said).toBe(0);
+    draw([agent('a', 'idle', { since: NOW - 10 })]);
+    draw([agent('a', 'idle', { since: NOW - 10 })]);
+    expect([said, readMarks.seenSince('a', NOW - 10)]).toEqual([1, true]);
+    // At work again: the look that still waits to be sent is taken back.
+    draw([agent('a', 'working', { since: NOW })]);
+    expect([said, readMarks.seenSince('a', 1)]).toEqual([2, false]);
+    look();
+    draw([agent('a', 'idle', { since: NOW + 1 })]);
+    expect(said).toBe(2);
+    // A machine whose clock runs ahead: once, not for ever.
+    look('a');
+    draw([agent('a', 'idle', { since: NOW + 9e6 })]);
+    draw([agent('a', 'idle', { since: NOW + 9e6 })]);
+    expect(said).toBe(4);
+    off();
   });
 });

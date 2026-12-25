@@ -981,7 +981,12 @@ sign: everything it says is on screen too.
   again or waits on the person, and when it leaves the list. It uses the Finished green and its check only, never amber and never a bar
   ([visual-language.md](visual-language.md)), so it cannot be read as "needs you", which keeps its amber dot and floor (ADR-0113). Its
   words, "Finished while you were away. Open it to clear this mark.", are its tooltip and what a screen reader says. The marks are memory
-  only: a reload is a new look at everything. Screens: `docs/ux/screens/finished-mark-{dark,light}.png`,
+  only: a reload is a new look at everything. A look also takes the mark away in the person's other windows (t-13484, `net/readMarks.ts`):
+  the hub keeps when each agent was last looked at, for the person only. A window sends its looks together after 15 seconds or when it is
+  left, not one whose agent works again by then, and reads when it is looked at again or its link returns. Closed agents cleared on the
+  phone, or on a hub that cannot forget them, go in the other windows the same way. An older hub leaves each window its own.
+  A look's time is the hub's and the turn's end is the machine's, not corrected: with a machine whose clock is behind by more than its
+  last turn took, a look at the turn before counts for the new one in another window. Screens: `docs/ux/screens/finished-mark-{dark,light}.png`,
   `docs/ux/screens/sounds-settings-{dark,light}.png`. Tests: `net/sounds.test.ts`, `net/finished.test.ts`,
   `components/agentAlerts.test.tsx`.
 - **In the desktop app** (M6.7; ADR-0048 Amendment A, Accepted): **App notifications**, a card in Settings shown only inside

@@ -2,6 +2,7 @@
 // heard the safe-mode key and drawn the theme and the language; a browser with no session signed in on the entry's own screen first.
 import { initThemeSync } from './themes/sync';
 import { initAgentNamesSync } from './net/agentNamesSync';
+import { initReadMarksSync } from './net/readMarks';
 import { initFrameColoursSync } from './net/frameColoursSync';
 import { initProjectsSync } from './net/projectsSync';
 import { initPresetsSync } from './net/presetsSync';
@@ -32,6 +33,7 @@ export function startWindow(): void {
   initProjectsSync();
   initPresetsSync();
   initAccountsSync();
+  initReadMarksSync();
   // The plugins this browser loaded (none in safe mode).
   void pluginStore.start();
   // The commands of the plugins loaded and allowed `commands.add` (ADR-0114 Amendment B), in the palette and Settings > Keyboard.

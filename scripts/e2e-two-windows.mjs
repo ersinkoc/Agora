@@ -1,12 +1,14 @@
 // t-13484: a computer and a phone open on one hub never tell different stories about a request.
 //   F518660: both answer the same request at once. Whoever came second is told what it became, not "The request was not valid
 //   (field: approval_id)", and the words stay behind when they go to another place.
+//   What was looked at on the phone is not new on the computer.
 //   ADR-0203: removing the phone ends its sign-in. The computer stays signed in.
 //   F518663: the explanation of a refused answer stays, also when the window hears of the lost trust only after the refusal.
 // Only agora-fake-agent. See browser-harness.mjs for prerequisites; E2E_ENGINE=webkit runs it as an iPhone's engine.
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { checkA11y, collectPageErrors, startStack } from './browser-harness.mjs';
+import { dirname, join } from 'node:path';
+import { checkA11y, collectPageErrors, root, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 const webkit = process.env.E2E_ENGINE === 'webkit';
 const shots = process.env.AGORA_SCREENSHOTS;
@@ -18,8 +20,11 @@ const SETTLED_MS = 1500;
 
 let stack;
 try {
-  stack = await startStack({ viewport: { width: 1280, height: 860 } });
-  const { page: desk, start, origin, run, work, errors } = stack;
+  const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  stack = await startStack({ viewport: { width: 1280, height: 860 }, manifests: {
+    'holds.toml': `kind = "holds"\ndisplay_name = "Holds"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n`,
+  } });
+  const { page: desk, start, origin, run, work, proj, errors } = stack;
   await start('Fake chat agent');
   const chat = new URL(desk.url()).hash;
   await desk.waitForSelector('form textarea');
@@ -73,6 +78,27 @@ try {
     check(!LATE.test(home) && !WRONG.test(home), 'and Home does not say it again');
     await go(loser, chat);
   }
+
+  // 1b. t-13484: an agent finishes while nobody looks; looking at it on the phone takes the mark away on the computer. The two pages are
+  //     told by hand that they gained or lost the focus, since a test browser gives it to both.
+  const NEW = '[data-finished-unseen]';
+  const leave = (page) => page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  const other = run(['agent', 'start', 'holds', '--cwd', proj]).match(/agent-\d+/)[0];
+  for (const page of [desk, phone]) await go(page, '#/');
+  await desk.locator(`[data-agent-row$="/${other}"]`).first().waitFor();
+  await goPlace(desk, 'Home');
+  await wait(1500);
+  run(['agent', 'prompt', other, 'hold']);
+  check(await desk.locator(NEW).first().waitFor({ timeout: 40000 }).then(() => true, () => false), 'an agent that finished unseen is marked on the computer');
+  await go(phone, `#/agent/${encodeURIComponent(`laptop/${other}`)}`);
+  await phone.waitForSelector('form textarea');
+  await wait(500);
+  check(await desk.locator(NEW).count() > 0, 'and still is until the computer is looked at again');
+  await leave(phone);
+  await wait(1000);
+  await desk.evaluate(() => window.dispatchEvent(new Event('focus')));
+  check(await desk.locator(NEW).first().waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false), 'read on the phone, it is not new on the computer');
+  for (const page of [desk, phone]) { await go(page, chat); await page.waitForSelector('form textarea'); }
 
   // 2. The computer removes the phone.
   await go(desk, '#/device/devices');
