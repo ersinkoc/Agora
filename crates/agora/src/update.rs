@@ -695,6 +695,8 @@ fn fetch_with_manifest(
 
 /// How long a downloaded program may take to say its version.
 const VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long it may take to say the holder link version it speaks (t-15499): it said its version already, so it runs here.
+const LINK_VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The version the program at `file` says it is (the word after `Agora` in its `--version` line), or `None` when it says none in
 /// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
@@ -723,12 +725,68 @@ pub(crate) fn installed_version(file: &Path) -> Option<String> {
 /// An error means that the program did not start.
 fn start_version(file: &Path) -> std::io::Result<Option<String>> {
     let mut cmd = Command::new(file);
-    cmd.arg("--version")
-        .env("AGORA_LANG", "en")
-        .stdin(Stdio::null())
+    cmd.arg("--version").env("AGORA_LANG", "en");
+    Ok(output_of(cmd, VERSION_WAIT)?.and_then(|out| version_in(&out)))
+}
+
+/// t-15499: the holder link version the checked program at `file` speaks. It gets no environment (on Windows only the system's folder,
+/// without which no program starts well), so it knows no home, and a program that answers anything but a number (a release from before
+/// the question) gives `None`.
+fn link_version(file: &Path) -> Option<u16> {
+    let mut cmd = Command::new(file);
+    cmd.args(["hold", crate::hold::LINK_VERSION_ARG]);
+    cmd.env_clear();
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        cmd.env("SystemRoot", system);
+    }
+    output_of(cmd, LINK_VERSION_WAIT).ok()??.trim().parse().ok()
+}
+
+/// t-15499: said before the program is replaced: agents run in a holder older than the new program. `file` is that program, checked;
+/// one that does not answer is taken to speak what this program does.
+fn say_older_keeper(say: &Say, home: &Path, file: &Path, version: &str) {
+    use agora_node::holder_note::{read_identity, Place};
+    let speaks = link_version(file);
+    // ADR-0079 Amendment B: an earlier release that does not know the question does not know the second place either. A later one that gave
+    // no answer (a slow disk) knows it.
+    if speaks.is_none() && crate::releasehost::newer_version(env!("CARGO_PKG_VERSION"), version) {
+        if let Some((_, _, agents)) = read_identity(home, Place::Second).filter(|k| k.2 > 0) {
+            say.out(
+                key!("cli-update-keeper-unknown"),
+                &[
+                    ("count", i64::try_from(agents).unwrap_or(i64::MAX).into()),
+                    ("version", version.to_string().into()),
+                    ("current", env!("CARGO_PKG_VERSION").into()),
+                ],
+            );
+            return;
+        }
+    }
+    let newest = speaks.unwrap_or(agora_node::holder_link::LINK_VERSION_NEWEST);
+    let older = agora_node::holder_note::older_keepers(home, newest);
+    if !older.is_empty() {
+        let agents: usize = older.iter().map(|k| k.1).sum();
+        let pids: Vec<String> = older.iter().map(|k| k.0.to_string()).collect();
+        say.out(
+            key!("cli-update-keeper-older"),
+            &[
+                ("count", i64::try_from(agents).unwrap_or(i64::MAX).into()),
+                ("pid", pids.join(", ").into()),
+                (
+                    "keepers",
+                    i64::try_from(pids.len()).unwrap_or(i64::MAX).into(),
+                ),
+            ],
+        );
+    }
+}
+
+/// What `cmd` wrote to its output, when it ended within `wait` and wrote text; an error means that it did not start.
+fn output_of(mut cmd: Command, wait: std::time::Duration) -> std::io::Result<Option<String>> {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let end = std::time::Instant::now() + VERSION_WAIT;
+    let end = std::time::Instant::now() + wait;
     // A program just written can be "busy" while a child that some thread of this process forked before the file was closed has not
     // exec'd yet (ETXTBSY): tried again until the same limit (F2451's review).
     let mut child = loop {
@@ -759,7 +817,7 @@ fn start_version(file: &Path) -> std::io::Result<Option<String>> {
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
         if std::io::Read::read_to_string(&mut stdout, &mut out).is_ok() {
-            return Ok(version_in(&out));
+            return Ok(Some(out));
         }
     }
     Ok(None)
@@ -1181,6 +1239,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         if let Ok(meta) = download.program.metadata() {
             room_for(say, &beside, meta.len())?;
         }
+        say_older_keeper(say, &home(), &download.program, &wanted);
         std::fs::copy(&download.program, &beside)
             .and_then(|_| agora_platform::replace_program(&beside, &exe))
             .map(|second| (download, second))
@@ -1777,6 +1836,34 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout).into_owned()
             + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    /// t-15499: the checked program is asked with no environment; only a number is an answer, and one that hangs is ended in time.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_says_its_link_version_as_a_number_or_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-link-version-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("program");
+        let answers = |script: &str| {
+            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            link_version(&program)
+        };
+        assert_eq!(
+            answers("[ \"$1 $2\" = 'hold link-version' ] && echo 12"),
+            Some(12)
+        );
+        assert_eq!(answers("echo \"${HOME:-7}\""), Some(7));
+        assert_eq!(answers("echo 'Unknown command'; exit 2"), None);
+        assert_eq!(answers("echo -1"), None);
+        assert_eq!(answers("echo 99999999"), None);
+        let asked = std::time::Instant::now();
+        assert_eq!(answers("exec /bin/sleep 60"), None);
+        assert!(asked.elapsed() < std::time::Duration::from_secs(30));
+        assert_eq!(link_version(&dir.join("none")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The case of [`a_busy_program_is_run_once_it_is_free_within_the_limit`], run by it in a process of its own.

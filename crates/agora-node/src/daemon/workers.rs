@@ -2552,10 +2552,29 @@ pub(super) fn take_up_held(
     cfg: &NodeConfig,
     spawned: &[crate::spawn_record::Spawned],
 ) -> Vec<(AgentId, Option<String>)> {
+    let mut taken_up = Vec::new();
+    // ADR-0079 Amendment B decision 4: each holder is judged alone; the ledger says which one has an agent.
+    for (session, held, pipes) in hub.attach_existing() {
+        taken_up.extend(take_up_of(
+            hub, sup, ledger, cfg, spawned, &session, held, pipes,
+        ));
+    }
+    taken_up
+}
+
+/// [`take_up_held`] for the agents of one holder.
+#[allow(clippy::too_many_arguments)]
+fn take_up_of(
+    hub: &std::sync::Arc<crate::holder::HolderHub>,
+    sup: &mut Supervisor,
+    ledger: &crate::ledger::Ledger,
+    cfg: &NodeConfig,
+    spawned: &[crate::spawn_record::Spawned],
+    session: &std::sync::Arc<crate::holder::HolderSession>,
+    held: Vec<crate::holder_link::Held>,
+    pipes: Vec<crate::holder_link::HeldPipe>,
+) -> Vec<(AgentId, Option<String>)> {
     use crate::holder_link::AgentState as Held;
-    let Some((session, held, pipes)) = hub.attach_existing() else {
-        return Vec::new();
-    };
     let mut taken_up = Vec::new();
     let mut ended = Vec::new();
     // t-11636 slice 5c: a taken-up agent whose record says it was kept but names no job (a name that did not read): the sweep cannot
@@ -2645,7 +2664,7 @@ pub(super) fn take_up_held(
             .adopt_held(
                 restore,
                 h,
-                &session,
+                session,
                 held_since(since_ms),
                 Instant::now(),
                 crate::supervisor::KeptRun {
@@ -2803,7 +2822,7 @@ pub(super) fn take_up_held(
         let held_pid = p.info.pid;
         let confined = confined_take_up(&entry, held_pid, session.pid);
         if sup
-            .adopt_held_pipe(restore, reattach, p, &session, confined, Instant::now())
+            .adopt_held_pipe(restore, reattach, p, session, confined, Instant::now())
             .is_err()
         {
             ended_pipes.push(gone(&id));
@@ -2886,8 +2905,8 @@ pub(super) fn take_up_held(
             swept.failed
         );
     }
-    if !crate::holder::HolderHub::end_unadopted_all(&session, ended, ended_pipes) {
-        hub.retire_session();
+    if !crate::holder::HolderHub::end_unadopted_all(session, ended, ended_pipes) {
+        hub.retire_session(session);
     }
     taken_up
 }
@@ -3001,7 +3020,7 @@ fn test_pass_records_nothing() -> bool {
 pub(super) fn record_running(
     ledger: &crate::ledger::Ledger,
     v: &crate::supervisor::AgentView,
-    held: &(Vec<AgentId>, Option<(u32, u64)>),
+    held: &crate::supervisor::HeldAgents,
     now_ms: u64,
 ) {
     if test_pass_records_nothing() {
@@ -3011,7 +3030,7 @@ pub(super) fn record_running(
     // t-9709: an adapter whose run cannot be told (its process not readable) gets none of these.
     let run_known = v.terminal || run.is_some();
     if run_known {
-        let holder = held.1.filter(|_| held.0.contains(&v.id));
+        let holder = held.1.get(&v.id).copied();
         ledger.set_holder_in(id, run, holder, now_ms);
     }
     // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).

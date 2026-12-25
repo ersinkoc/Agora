@@ -1741,6 +1741,8 @@ pub struct PolicyOffers {
     /// ADR-0160 Amendment B: this node keeps its confined terminal agents (not its adapters) through a restart, on the evidence of its
     /// keeper session (`holder::holder_confined_terminals_offered`). Never together with `holder_confined`.
     pub holder_confined_terminals: bool,
+    /// t-15499: agents of this machine run in a holder from an earlier version ([`crate::holder::HolderConfined::older_keeper`]).
+    pub older_keeper: bool,
     /// ADR-0196 (B): this machine offers its agents' opens in the window (`links.open_in = window`).
     pub open_url: bool,
 }
@@ -1762,6 +1764,7 @@ fn offers_for(
         holder_confined: holder.is_some_and(crate::holder::HolderConfined::offered),
         holder_confined_terminals: holder
             .is_some_and(crate::holder::HolderConfined::terminals_offered),
+        older_keeper: holder.is_some_and(crate::holder::HolderConfined::older_keeper),
         open_url: crate::open_url::offered_for(state_dir),
     }
 }
@@ -1779,6 +1782,13 @@ fn holder_confined_capability(offers: &PolicyOffers) -> Option<&'static str> {
 fn holder_confined_terminals_capability(offers: &PolicyOffers) -> Option<&'static str> {
     (offers.holder_confined_terminals && !offers.holder_confined)
         .then_some(agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1)
+}
+
+/// t-15499: `node.keeper.older.v1` while the dial's offers say agents run in an older holder; never in the fixed list.
+fn older_keeper_capability(offers: &PolicyOffers) -> Option<&'static str> {
+    offers
+        .older_keeper
+        .then_some(agora_protocol::handshake::NODE_KEEPER_OLDER_V1)
 }
 
 /// Resolves once the connection the hub took has been up for [`OFFERS_STEADY`] and the machine's policy now offers something
@@ -2073,6 +2083,7 @@ where
     // window's restart and update dialogs count them as kept on this machine only then.
     capabilities.extend(holder_confined_capability(&offers));
     capabilities.extend(holder_confined_terminals_capability(&offers));
+    capabilities.extend(older_keeper_capability(&offers));
     // ADR-0067 Amendment A3 (t-6760): offered only where the program installed the runner and the policy allows it.
     if offers.remote_access {
         capabilities.push(agora_protocol::handshake::REMOTE_ACCESS_V1);
@@ -5700,6 +5711,52 @@ mod tests {
         assert!(!CAPABILITIES.contains(&WORD));
         // A node with no probe never offers it.
         assert!(!offers_for(None, None).holder_confined_terminals);
+    }
+
+    /// t-15499: the word is offered while an older holder keeps an agent, and goes with it.
+    #[test]
+    fn a_node_offers_its_older_keeper_only_while_it_keeps_an_agent() {
+        use crate::holder::{HolderConfined, HolderHub, HolderSetup};
+        use agora_protocol::handshake::NODE_KEEPER_OLDER_V1 as WORD;
+        if !agora_platform::HOLDER_BUILT {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("agora-older-offer-{}", std::process::id()));
+        agora_platform::ensure_private_dir(&home.join("run")).unwrap();
+        let hub = Arc::new(HolderHub::new(HolderSetup {
+            home: home.clone(),
+            exe: std::path::PathBuf::from("agora"),
+        }));
+        let probe = HolderConfined::new(false, Some(hub));
+        let offered = || older_keeper_capability(&offers_for(None, Some(&probe)));
+        let me = std::process::id();
+        let start = agora_platform::process_start_time(me).unwrap();
+        let keeps = |agents: usize| {
+            let text = format!("{me} {start} {agents}\n");
+            std::fs::write(
+                crate::holder_note::info_path(&home, crate::holder_note::Place::First),
+                text,
+            )
+            .unwrap();
+        };
+        let newest = crate::holder_link::LINK_VERSION_NEWEST;
+        assert_eq!(offered(), None);
+        keeps(2);
+        crate::holder_note::write(&home, crate::holder_note::Place::First, newest, me, start);
+        assert_eq!(offered(), None);
+        crate::holder_note::write(
+            &home,
+            crate::holder_note::Place::First,
+            newest - 1,
+            me,
+            start,
+        );
+        assert_eq!(offered(), Some(WORD));
+        keeps(0);
+        assert_eq!(offered(), None);
+        assert!(!CAPABILITIES.contains(&WORD));
+        assert_eq!(older_keeper_capability(&offers_for(None, None)), None);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// ADR-0175 decision 5 (t-6332): a node with a mesh offers to keep the hub's team statement, team writer or not; one without a mesh

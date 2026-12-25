@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
 import type { AgentTileModel } from '../model';
-import { HOLDER_CONFINED_CAPABILITY, HOLDER_CONFINED_TERMINALS_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
+import { HOLDER_CONFINED_CAPABILITY, HOLDER_CONFINED_TERMINALS_CAPABILITY, KEEPER_OLDER_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, keeperOlder, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
 import { applyEvent, emptyView, machines } from './view';
 
 interface Case { name: string; node_id: string; expires_at_ms: number; nonce: string; signed_hex: string }
@@ -63,6 +63,21 @@ describe('a machine\'s restart from the window', () => {
     const many = Array.from({ length: 50 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
     applyEvent(v, 2, { producerId: 'hub', seq: 2, body: 'nodeCapabilitiesChanged', nodeCapabilitiesChanged: { nodeId: 'n1', generation: 3, capabilities: { names: [...many, HOLDER_CONFINED_TERMINALS_CAPABILITY] } } } as never);
     expect(machines(v).find((x) => x.id === 'n1')?.capabilities).toContain(HOLDER_CONFINED_TERMINALS_CAPABILITY);
+  });
+
+  it('says that agents run in an older keeper only while an online machine says so (t-15499)', () => {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'hub', seq: 1, body: 'nodeLink', nodeLink: { nodeId: 'n1', up: true, generation: 3, reason: 1 } } as never);
+    const older = () => keeperOlder(machines(v).find((x) => x.id === 'n1')!);
+    const says = (seq: number, names: string[]) =>
+      applyEvent(v, seq, { producerId: 'hub', seq, body: 'nodeCapabilitiesChanged', nodeCapabilitiesChanged: { nodeId: 'n1', generation: 3, capabilities: { names } } } as never);
+    expect(older()).toBe(false);
+    const many = Array.from({ length: 50 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    says(2, [...many, KEEPER_OLDER_CAPABILITY]);
+    expect(older()).toBe(true);
+    says(3, many);
+    expect(older()).toBe(false);
+    expect(keeperOlder({ online: false, capabilities: [KEEPER_OLDER_CAPABILITY] })).toBe(false);
   });
 
   it('says each refusal and what happens to the agents in words', () => {

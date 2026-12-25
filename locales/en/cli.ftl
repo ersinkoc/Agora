@@ -539,9 +539,18 @@ doctor-manifest-older = The manifests folder holds an older description of { $de
 doctor-holder-refused = This machine's agent keeper (process { $pid }) uses link version { $version }, which this Agora no longer accepts, so Agora does not use it. It and { $detail ->
     [one] the 1 agent it keeps
    *[other] the { $detail } agents it keeps
-} go on running, but Agora no longer sees them, and until it ends, new agents run without a keeper (a restart of the local service resumes them rather than keeping them). Run "agora down --agents" when you can stop them, then "agora".
-doctor-holder-no-tokens = This machine's agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running, but those that run through a restart of Agora here no longer report their own state afterwards, and WrongStack agents cannot be woken for messages. This also holds for agents you start now. To replace the keeper, run "agora down --agents", then "agora". This ends every agent on this machine, so do it when you can stop them.
-doctor-holder-link-legacy = The agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running. To give them a current keeper, run "agora down --agents" when you can stop them, then "agora".
+} go on running, but Agora no longer sees them. { $beside ->
+    [yes] Agents you start from now on get a new keeper. Run "agora down --agents" when you can stop every agent on this machine, then "agora", to end the ones Agora cannot see.
+   *[no] Until it ends, new agents run without a keeper (a restart of the local service resumes them rather than keeping them). Run "agora down --agents" when you can stop them, then "agora".
+}
+doctor-holder-no-tokens = { $beside ->
+    [yes] An agent keeper that runs here (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running, but those that run through a restart of Agora here no longer report their own state afterwards, and WrongStack agents cannot be woken for messages. You need not do anything: agents you start from now on get a new keeper, and this one ends by itself with its last agent. To move one agent over, start it again when it is idle.
+   *[no] This machine's agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running, but those that run through a restart of Agora here no longer report their own state afterwards, and WrongStack agents cannot be woken for messages. This also holds for agents you start now. To replace the keeper, run "agora down --agents", then "agora". This ends every agent on this machine, so do it when you can stop them.
+}
+doctor-holder-link-legacy = The agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running. { $beside ->
+    [yes] Agents you start from now on get a new keeper, and this one ends by itself with its last agent. To move one agent over, start it again when it is idle.
+   *[no] To give them a current keeper, run "agora down --agents" when you can stop them, then "agora".
+}
 doctor-agent-list = The signed list of agents to install that came with Agora is good for { $detail ->
     [one] 1 more day
    *[other] { $detail } more days
@@ -1262,6 +1271,20 @@ cli-update-version-unknown = The download did not say which version it is (it ma
 cli-update-same = This is already Agora { $version }.
 cli-update-available-named = Agora { $version } is available (this is { $current }). Run "agora update --version { $version }" to install it.
 cli-update-older = Installing { $version }, which is older than this program ({ $current }), because it was asked for by name.
+cli-update-keeper-older = { $count ->
+    [one] 1 of the agents that run here keeps running, in an agent keeper from an earlier version (process { $pid }). After Agora restarts here, it may know that agent's state only from its screen.
+   *[other] { $count } of the agents that run here keep running, in an agent keeper from an earlier version (process { $pid }). After Agora restarts here, it may know their state only from their screens.
+} { $keepers ->
+    [one] That keeper ends
+   *[other] Each of those keepers ends
+} by itself with the last agent it has. You need not do anything.
+cli-update-keeper-unknown = { $count ->
+    [one] 1 agent runs in an agent keeper that { $version } does not know. It keeps running, but { $version } cannot open its terminal, and "agora down --agents" of { $version } does not end it.
+   *[other] { $count } agents run in an agent keeper that { $version } does not know. They keep running, but { $version } cannot open their terminals, and "agora down --agents" of { $version } does not end them.
+} Install { $current } again to have { $count ->
+    [one] it
+   *[other] them
+} back.
 cli-update-needs-key = The release has to be signed: save its key as release-key in the Agora folder (or pass --release-key FILE), or accept a checksum only with --unsigned. Nothing was changed.
 cli-update-host-refused = Not taken from { $host }, release { $version }: { $why ->
     [signature] its signature did not check out.
@@ -1426,7 +1449,10 @@ status-agents = agents running: { $count }
 status-holder-refused = this machine's agent keeper (process { $pid }) is too old and not used: { $count ->
     [one] the 1 agent it keeps runs
    *[other] the { $count } agents it keeps run
-} on unseen until "agora down --agents"; new agents run without a keeper meanwhile
+} on unseen until "agora down --agents"; { $beside ->
+    [yes] new agents get a new keeper
+   *[no] new agents run without a keeper meanwhile
+}
 status-node-not-answering = It does not answer right now. If this stays, run `agora doctor`.
 status-agents-held = agents that keep running if you restart it: { $count }
 status-agents-kept = agents still running without the local service: { $count } (`agora` brings them back, `agora down --agents` stops them)
@@ -1468,6 +1494,7 @@ down-agents-stopped = { $count ->
 down-holder = agents' keeper
 down-holder-silent = The agents' keeper does not answer. Ending its agents directly.
 down-holder-forced = Ended the agents' keeper.
+down-holder-unproved = An agents' keeper answers in { $path }, but it could not be confirmed which process it is. It and its agents were left alone. Run agora and stop those agents there.
 down-agent-ended = Ended agent { $agent } (process { $pid }).
 down-agent-unproved = Sent nothing to agent { $agent }: it could not be confirmed that process { $pid } is still the one started for it. Its terminal closes with the keeper, so it may have ended. Look at that process, and end it yourself if it is the agent.
 down-agent-running = Agent { $agent } (process { $pid }) is still running after being told to end.

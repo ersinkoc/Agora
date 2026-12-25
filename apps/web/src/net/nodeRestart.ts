@@ -87,6 +87,12 @@ export const HOLDER_CONFINED_CAPABILITY = 'node.holder.confined.v1';
  *  of its keeper's session). Never offered with [`HOLDER_CONFINED_CAPABILITY`], which says both and wins if a list holds both. */
 export const HOLDER_CONFINED_TERMINALS_CAPABILITY = 'node.holder.confined_terminals.v1';
 
+/** t-15499: agents of the machine run in a holder an earlier version started. Offered only while they do; it goes with the last of them. */
+export const KEEPER_OLDER_CAPABILITY = 'node.keeper.older.v1';
+
+export const keeperOlder = (m: Pick<MachineModel, 'online' | 'capabilities'>): boolean =>
+  m.online && m.capabilities?.includes(KEEPER_OLDER_CAPABILITY) === true;
+
 /** F2662 (t-6439, t-6589): how many of a machine's running agents stop when its Agora restarts or updates, on any system: those
  *  confined to their folder, which the node starts itself and which end with it, unless the machine says its holder keeps them
  *  ([`HOLDER_CONFINED_CAPABILITY`]). Never more than the machine says run. */

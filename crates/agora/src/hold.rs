@@ -17,14 +17,14 @@ use std::time::{Duration, Instant};
 
 use agora_i18n::key;
 use agora_node::holder_link::{
-    agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
+    agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_in,
     write_frame, AgentInfo, AgentState, KeptStart, PipeData, Refusal, Reply, ReportToken, Request,
     StartPipeRequest, StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION,
     LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_TOKEN,
     LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
 };
-use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
+use agora_node::holder_note::{info_path, Place};
 use agora_platform::{
     ExitStatus, HeldBuffer, HeldProcess, HeldSignal, HeldTerminal, LineWriter, LocalListener,
     LocalStream, PassedFd, Peer, PipeLines, ProcessWatch, PtyConfig, QueueError, TerminalHandle,
@@ -62,8 +62,20 @@ fn with_terminal(reply: &Reply, terminal: &[u8]) -> Option<Reply> {
     }
 }
 
+/// `agora hold link-version`: the newest link version this program speaks (t-15499).
+pub(crate) const LINK_VERSION_ARG: &str = "link-version";
+
 /// `agora hold`.
 pub(crate) fn hold(say: &Say, opts: &Opts) -> ExitCode {
+    hold_in(say, opts, Place::First)
+}
+
+/// `agora hold second`: a holder beside one from an earlier version (ADR-0079 Amendment B).
+pub(crate) fn hold_second(say: &Say, opts: &Opts) -> ExitCode {
+    hold_in(say, opts, Place::Second)
+}
+
+fn hold_in(say: &Say, opts: &Opts, place: Place) -> ExitCode {
     // First of all: what the starter handed this process (its pipes, its logs) is nobody's business here, and an agent must never get it.
     agora_platform::close_inherited_descriptors();
     crate::raise_open_files("hold");
@@ -79,7 +91,7 @@ pub(crate) fn hold(say: &Say, opts: &Opts) -> ExitCode {
     let _ = agora_platform::catch_stop_requests();
     let lock = Role::Node.lock(&home);
     let admit: Admit = Box::new(move |peer| admit_by_lock(&lock, peer));
-    match Holder::open(&home, admit).map(Holder::run) {
+    match Holder::open_in(&home, place, admit).map(Holder::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             say.err(key!("hold-failed"), &[("message", e.to_string().into())]);
@@ -134,9 +146,10 @@ pub(crate) fn setup_for_node(home: &Path) -> Option<agora_node::holder::HolderSe
     })
 }
 
-/// The running holder of `home` and how many agents it keeps running; `None` when there is none (the file is stale, or missing).
-pub(crate) fn read_info(home: &Path) -> Option<(u32, usize)> {
-    read_identity(home).map(|(pid, _, agents)| (pid, agents))
+/// The running holder in `place` of `home` and how many agents it keeps running; `None` when there is none (the file is stale, or
+/// missing).
+pub(crate) fn read_info(home: &Path, place: Place) -> Option<(u32, usize)> {
+    read_identity(home, place).map(|(pid, _, agents)| (pid, agents))
 }
 
 /// Decides, from the kernel's record of who connected, whether a peer may use the holder: the verified start time, or `None`.
@@ -310,6 +323,8 @@ pub(crate) struct Holder {
     start: u64,
     /// The home, for `run/hold.pid`, and the count it last said.
     home: PathBuf,
+    /// Which of the home's two places this holder has (ADR-0079 Amendment B).
+    place: Place,
     published: Option<usize>,
     /// The most agents it keeps (#983): [`MAX_HELD_AGENTS`], as many as one `List` reply can name; lower only in tests.
     capacity: usize,
@@ -341,11 +356,16 @@ fn listen(socket: &Path) -> std::io::Result<LocalListener> {
 }
 
 impl Holder {
-    /// Makes the home's `run` folder (owner-only) and listens on its socket.
+    #[cfg(test)]
     pub(crate) fn open(home: &Path, admit: Admit) -> std::io::Result<Self> {
-        let socket: PathBuf = socket_path(home);
-        if let Some(dir) = socket.parent() {
-            agora_platform::ensure_private_dir(dir)?;
+        Self::open_in(home, Place::First, admit)
+    }
+
+    /// Makes the home's `run` folder (owner-only) and listens on its socket.
+    pub(crate) fn open_in(home: &Path, place: Place, admit: Admit) -> std::io::Result<Self> {
+        let socket: PathBuf = socket_in(home, place);
+        for dir in [Place::First.dir(home), place.dir(home)] {
+            agora_platform::ensure_private_dir(&dir)?;
         }
         let listener = listen(&socket)?;
         listener.set_nonblocking(true)?;
@@ -372,6 +392,7 @@ impl Holder {
             pid,
             start,
             home: home.to_path_buf(),
+            place,
             published: None,
             capacity: MAX_HELD_AGENTS,
             #[cfg(test)]
@@ -383,8 +404,8 @@ impl Holder {
     /// Serves until nothing is left to keep: a holder that held agents and has none left, after a node took the last.
     pub(crate) fn run(mut self) {
         while self.tick() {}
-        let _ = std::fs::remove_file(info_path(&self.home));
-        let _ = std::fs::remove_file(key_path(&socket_path(&self.home)));
+        let _ = std::fs::remove_file(info_path(&self.home, self.place));
+        let _ = std::fs::remove_file(key_path(&socket_in(&self.home, self.place)));
     }
 
     /// Says (in `run/hold.pid`) how many agents run, when that changed. A failed write is only a stale count.
@@ -393,7 +414,9 @@ impl Holder {
             + self.pipes.iter().filter(|a| a.exit.is_none()).count();
         if self.published != Some(running) {
             let text = format!("{} {} {running}\n", self.pid, self.start);
-            if agora_platform::write_private(&info_path(&self.home), text.as_bytes()).is_ok() {
+            if agora_platform::write_private(&info_path(&self.home, self.place), text.as_bytes())
+                .is_ok()
+            {
                 self.published = Some(running);
             }
         }
@@ -556,7 +579,7 @@ impl Holder {
             }
             self.detach();
         }
-        if !agora_node::holder_link::version_spoken(version) {
+        if !speaks(version) {
             refuse(&mut stream, Refusal::VersionMismatch);
             return;
         }
@@ -1746,6 +1769,15 @@ fn received(agent: &str, env: &str, beside: Option<TerminalHandle>) -> Option<Pa
     }
 }
 
+/// Whether this holder speaks link `version`; a test's one, in a debug build, no more than it is told ([`agora_node::holder::TEST_SPEAKING_ENV`]).
+fn speaks(version: u16) -> bool {
+    let told = std::env::var(agora_node::holder::TEST_SPEAKING_ENV)
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|v| v.parse::<u16>().ok());
+    agora_node::holder_link::version_spoken(version) && told.is_none_or(|newest| version <= newest)
+}
+
 fn refuse(stream: &mut LocalStream, code: Refusal) {
     let reply = Reply::Refused {
         code,
@@ -1758,6 +1790,7 @@ fn refuse(stream: &mut LocalStream, code: Refusal) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use agora_node::holder_link::socket_path;
     use agora_node::holder_link::LINK_VERSION_PROOF;
     use agora_node::holder_link::{LINK_VERSION_CONFINED, LINK_VERSION_KEPT};
 
@@ -2291,16 +2324,19 @@ mod tests {
         }
         let pid = std::process::id();
         let start = agora_platform::process_start_time(pid).unwrap();
-        let note = info_path(&own);
+        let note = info_path(&own, Place::First);
         agora_platform::write_private(&note, format!("{pid} {start} 1\n").as_bytes()).unwrap();
         agora_platform::link_dir(&own.join("run"), &linked_run.join("run")).unwrap();
-        std::os::unix::fs::symlink(&note, info_path(&linked_note)).unwrap();
+        std::os::unix::fs::symlink(&note, info_path(&linked_note, Place::First)).unwrap();
 
-        let direct = read_identity(&own);
-        let via_links = (read_identity(&linked_run), read_identity(&linked_note));
+        let direct = read_identity(&own, Place::First);
+        let via_links = (
+            read_identity(&linked_run, Place::First),
+            read_identity(&linked_note, Place::First),
+        );
         let stale = format!("{pid} {} 1\n", start + 1);
         agora_platform::write_private(&note, stale.as_bytes()).unwrap();
-        let mismatched_start = read_identity(&own);
+        let mismatched_start = read_identity(&own, Place::First);
         std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(direct, Some((pid, start, 1)));
@@ -3073,7 +3109,7 @@ mod tests {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod kept_tests {
     use super::*;
-    use agora_node::holder_link::LINK_VERSION_KEPT;
+    use agora_node::holder_link::{socket_path, LINK_VERSION_KEPT};
 
     /// Only this module is serialized. Other threads can reuse a closed handle number immediately.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());

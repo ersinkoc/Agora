@@ -29,7 +29,7 @@ import { RenameMachine } from './RenameMachine';
 import { AGENTS_PAUSE_CAPABILITY } from '../net/agentsPause';
 import { PauseAgentsDialog, PausePanel, type PauseActions } from './PauseAgents';
 import { RestartMachine } from './RestartMachine';
-import { restartable } from '../net/nodeRestart';
+import { keeperOlder, restartable } from '../net/nodeRestart';
 import { ForgetMachines } from './ForgetMachines';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
@@ -415,6 +415,10 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
     </p>}
     {focused && show('overview') && start}
     {(show('overview') || part === 'updates') && m.pauses?.map((p) => <PausePanel key={p.id} machine={m} pause={p} agents={agents} now={now} actions={owner || p.projectId ? pauses : undefined} live={linkLive} />)}
+    {/* t-15499: said while it is so, on the card and on the machine's page, and gone by itself with the older keeper's last agent. */}
+    {show('overview') && keeperOlder(m) && <Callout tone="info" icon="clock" title={t('machine-keeper-older-title')}>
+      <span className="text-xs">{t('machine-keeper-older')}</span>
+    </Callout>}
     {focused && <div className={`machine-management${part ? ' machine-management--part' : ''}`}>
       {show('permissions') && <MachineFlow key={m.id} machine={m} owner={owner} live={linkLive} />}
       {(show('settings') || show('updates')) && <div className="grid min-w-0 content-start gap-3">

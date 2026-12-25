@@ -168,6 +168,10 @@ next frame's.
   the restart of an agent that crashed, whose end the node collected first, can meet a holder that is closing but has not exited yet.
   Once it has, the node starts a new holder and the restart succeeds (#951: before, that first restart failed and one crash cost two
   restarts from the give-up budget). The same applies to a pipe agent (below).
+- **A link that failed while the holder runs on** (ADR-0079 Amendment B): the holder may still run every agent this node had there or asked
+  it to start. None of those starts anywhere, in either holder or in the node, before that holder was taken again and its copy ended. The
+  node takes it again on a thread of its own. A restart waits for it and spends no attempt; a start asked by a person waits up to three
+  seconds and is then refused (`agent.keeper_late`). An agent that was never there does not wait for it while the other holder can take it.
 - **After the start:** the node reads and writes the master it received itself; nothing passes through the holder per byte. Its copies
   of the master and of the link are close-on-exec. Resize and the foreground process use the master directly; a signal and the agent's
   end go over the link (`Signal`/`Stop`, `List` then `Release`). A terminal's exit is polled (the actor looks about once a second,
@@ -215,6 +219,14 @@ next frame's.
   restart rule then applies (a new holder is started on the next start, or the node runs it). The group-member listing of decision 8
   (`SIGTERM` then `SIGKILL` to every recorded member) is **not built**: the node closes its copies of the masters (the kernel's hangup)
   and nothing more.
+- **Two holders (ADR-0079 Amendment B):** a home has two places, `run/` and `run/2/`, each with its own `hold.sock`, `hold.key`, `hold.pid`,
+  `hold.link` and `hold.log` (the second holder is `agora hold second`). The node keeps a session per place (`HolderHub`). A new agent
+  goes to a holder of the newest link version this node speaks; when none runs and a place is free, one is started there, `run/` first. An
+  older holder gets no new agent and ends with its last one. A holder is started beside another only from two seconds after the node wrote
+  `run/node.version`, so never while its supervisor may put the previous program back, and only where the second socket's path fits a
+  Unix address. With an older holder in each place, new agents go to the newer of them. At the node's start each holder's agents are taken
+  up or ended by the ledger's lines that name that holder. A late or failed holder counts for its own agents only. `agora down --agents`
+  proves and ends each holder alone; the counts of `agora down` and `agora status` are of both.
 - **`agora down`:** stops the node and hub as before; the holder keeps running. The holder writes `run/hold.pid` (`pid start agents`)
   whenever the number of running agents changes; `agora down` says how many keep running and `agora status` counts them while the
   node is down. `agora down --agents` sends the holder `SIGTERM`: it asks every agent's group to end, kills what remains after 3
@@ -226,7 +238,8 @@ next frame's.
   which answer it is owed (`LinkError::Late`, `HolderSession::late`). A thread of its own (`held-late`) waits for it; it never opens a
   second link. Every other request meanwhile is answered "late" at once and not sent, so there is never more than one owed answer. A
   start, resume or stop of a person is refused with `agent.keeper_late`; an automatic restart waits and spends no attempt; a helper that would end with its parent runs on and
-  stays listed. A pause (ADR-0210) first asks the holder and says of an agent whose holder is late that it was not stopped. No agent is
+  stays listed. A pause (ADR-0210) first asks the holder and says of an agent whose holder is late that it was not stopped; for a
+  holder that goes silent between that question and the stop, the agent's end is owed and it counts as paused. No agent is
   run in the node because its holder is late. What the owed answer is about is settled when it comes, before the link is used again: the agent of
   a start or `Keep` (already reported as failed) is ended and released, the lines of a `PipeRead` go to the agent's reader before any
   later ones, and a `PipeWrite` counts as given or not. An end that could not be asked is then carried out, and the last window size sent. A pipe
@@ -461,11 +474,20 @@ For a holder it refused as too old it writes the version the holder said, under 
 `run/hold.pid` (checked against the running process; nothing is written when they do not match), and logs it once per holder. The reader
 checks that the process ID in the note still has that start time. For version 1 or 2, `agora doctor` prints `holder-refused` (a warning,
 exit status unchanged) with the process ID, the version and the number of agents it keeps (from `run/hold.pid`), which run on unseen,
-and says to run `agora down --agents`, then `agora`; `agora status` prints the same in a line under the node. On Unix `agora doctor` also
+and says to run `agora down --agents`, then `agora`, to end them; `agora status` prints the same in a line under the node. On Unix `agora doctor` also
 prints `holder-link-legacy` for version 3 once a kind gets its login by descriptor ("Passing a login" below), with the process ID, version
 and upgrade instructions (ADR-0137). For any other holder below version 9 it prints `holder-no-tokens` (t-12464): it takes no report token,
 so after the node's next restart the agents it keeps no longer report their own state and a host run is not woken, also one started since;
-`mesh-host-restarted` then says that a new start does not last (`mesh-host-restarted-keeper`). On macOS the node also notes a keeper that answered the confined-start probe `NotHere` (one from before step 7) in `run/hold.nostep` (`pid start`), and `agora doctor` prints `confined-held-no-step-keeper` for it while that process runs. These checks only read the notes.
+where no second holder has room, `mesh-host-restarted` then says that a new start does not last (`mesh-host-restarted-keeper`). Each of
+these lines says that new agents get a new holder and the old one ends by itself, or, without that room (`beside` = `no`), what to run. On macOS the node also notes a keeper that answered the confined-start probe `NotHere` (one from before step 7) in `run/hold.nostep` (`pid start`), and `agora doctor` prints `confined-held-no-step-keeper` for it while that process runs. These checks only read the notes.
+
+**An older holder and an update (t-15499).** `agora update` says before it replaces the program that agents run in a holder older than
+the new program, how many, and that the holder ends by itself with its last agent. It asks the downloaded program, after its signature
+checked out, with `agora hold link-version`: no environment, 5 seconds, and only a number is an answer. A release without that command
+gives none, and the holder is then compared with the program that runs the update; such a release does not know `run/2/` either, so when
+agents run there the command says instead that the release cannot open their terminals or end them all and that installing this version again brings them back. A node offers `node.keeper.older.v1` while an older
+holder keeps an agent, compared with its own newest link version, and the owner's window says so on the machine and in **Update to X**.
+The window's node cannot know before the download that a later release speaks a newer link; the machine says it after the update.
 
 ## Terminals inside the frame (Windows, M2.6)
 

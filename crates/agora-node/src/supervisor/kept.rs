@@ -396,7 +396,7 @@ impl KeptSteps for SessionSteps<'_> {
         // (`HolderHub::end_unadopted_all`).
         let until = Instant::now() + GONE_WAIT;
         loop {
-            if self.hub.session().is_some() {
+            if self.hub.reopen(self.session) {
                 return true;
             }
             if Instant::now() >= until {
@@ -415,7 +415,7 @@ impl KeptSteps for SessionSteps<'_> {
     }
 
     fn reopen(&mut self) {
-        let _ = self.hub.session();
+        self.hub.reopen(self.session);
     }
 
     fn now(&self) -> Instant {

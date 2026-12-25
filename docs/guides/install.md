@@ -304,7 +304,9 @@ versions never pick one up by themselves.
   the stable channel (the default) is never offered a preview and never applies one.
 - **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`
   (or remove the line). Let your agents read their messages first: 0.3.99 and older versions lose the unread ones behind a notice that
-  an agent's role changed or its task was handed on. Going back to 0.3.100 or older on the hub's machine needs no
+  an agent's role changed or its task was handed on. Agents that run in a second keeper (`agora update` says so before it changes
+  anything) keep running, but 0.3.101 cannot open their terminals and its `agora down --agents` does not end them. Install the newer
+  version again to have them back, or end all agents with `agora down --agents` before you go back. Going back to 0.3.100 or older on the hub's machine needs no
   database backup, but there a removed device stays signed in until you end its sign-in too.
 
 On its first start with 0.3.77, the hub reads its full history. It saves a private copy of its state
@@ -426,9 +428,9 @@ transaction once the installed release is newer than the pending version.
   `agora-standby` on a machine that keeps a standby copy. The restarted local service reconnects to the agents held by the keeper.
   Check [which confined agents keep running](keep-confined-agents-running.md) before you restart.
   An agent keeps what it reports itself (Claude Code's hooks, for example) through the restart when the keeper that holds it (the
-  small program that keeps agents running through a restart) is of this version or later. The keeper is replaced only once no agent
-  runs on that machine, so after an update this holds for agents started after all agents had stopped once. Any other agent shows
-  the state read from its screen until it is started again.
+  small program that keeps agents running through a restart) is of this version or later. After an update, agents you
+  start go to a new keeper beside the older one, which ends by itself with its last agent; nothing has to be stopped for it. An agent in
+  the older keeper shows the state read from its screen until it is started again.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.
 - **When the computer restarts, shuts down or you log off**, Agora writes what it knows about each agent first, and the agents
   stop with the computer. Nothing of Agora runs again until you log in (or run `agora`). Then the agents that can continue their own

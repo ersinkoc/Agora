@@ -1,5 +1,5 @@
 # 0079. A terminal holder keeps agents alive when the node stops
-Status: Accepted; Amendment A Accepted 2026-12-25, built
+Status: Accepted; Amendment A Accepted 2026-12-25, built; Amendment B Accepted 2026-12-25
 Date: 2026-11-15
 Accepted: 2026-11-15 (the maintainer's explicit message in the merger chat, accepting the ADRs listed by number (#613 ADR-0060 Amendment A, #614 ADR-0078, #615 ADR-0080, #616 ADR-0079): they accepted all of them). The open questions' proposed answers stand.
 Built (Linux service unit): the node's `agora service` unit has `KillMode=process`, so stopping or restarting it signals only the supervisor and the holder and its agents keep running (the hub's unit keeps `control-group`); `agora service install` rewrites a unit Agora wrote earlier (and reloads systemd, never restarts); the service uses it after `systemctl --user restart`.
@@ -299,6 +299,86 @@ withdrawn start grant; both files damaged; a clean-up that removes nothing after
   sweeps that need a whole ledger stay off; an agent known to have ended is cleaned up as before.
 - A withdrawn start grant still counts as withdrawn (`start_grants.rs`, a test of its own), so such an entry is taken up like any other.
 - `version` in both files is still 1.
+
+## Amendment B: a new holder starts beside an old one (2026-12-25)
+
+Status: Accepted 2026-12-25 (the maintainer's yes, relayed by agent-305, told of the risk of going back to an earlier version by hand;
+agent-305 read this text). Built with t-15499.
+
+**The problem.** Decision 7 takes a new holder version only when no agent runs. The holder does end with its last agent, and the next start
+makes one from the program in place; but every new agent goes into the holder that runs, so on a machine that always has an agent the
+old holder never ends. Its agents, and every new one, then miss what a later link version brought: below version 9 an agent that runs
+through a restart of the node no longer reports its own state. The one way out is `agora down --agents`, which ends every agent, and a
+person has to know it.
+
+**Decision.**
+
+1. **Two places.** A home has two places for a holder: `run/`, as today, and `run/2/`, with the same files (socket, key, `hold.pid`,
+   `hold.link`) and the same rights. Each holder has its own key and proof (ADR-0137) and admits only the node with the role lock, as
+   today. No frame of the link changes, and an old holder is not asked for anything new. A Unix socket's path may have at most 104
+   bytes on macOS (108 on Linux): when the longer one does not fit there is no second place, and agents start in the holder that runs, as
+   today. No start is refused for it.
+2. **Where an agent starts.** A holder is *current* when it speaks the newest link version this node speaks. A new agent, and one that is
+   resumed or restarted, goes to the current holder; when there is none and a place is free, one is started there, `run/` first. An older
+   holder gets no new agent. It ends with its last one, as today, and its place is free again. No agent is moved or ended for this.
+   The choice is made under one lock, so two starts at once make one new holder. A holder that is just ending with its last agent is
+   given no new one: the start then takes the next choice, once.
+3. **Not while the update can be put back.** Until the node has said that it started (`run/node.version`), its supervisor may put the
+   previous program back by itself. Until two seconds after that (the supervisor looks ten times a second) new agents go to the holder
+   that runs, as today. The node goes by its own note, so a supervisor from an earlier version, which goes on over the update, will do.
+4. **The node's start** takes up the agents of both places. The ledger already names each agent's holder by pid and start time, so an
+   agent is taken up only from the holder that has it. What a node does not take up is ended as today, judged for each holder alone.
+5. **One holder in trouble is not the other's.** A late answer (ADR-0202) or a failed link counts for that holder and its agents: when the
+   old one is late, agents still start in the new one. *Note, 2026-12-25 (agent-305's review of t-15499):* an agent that was in a holder
+   whose link failed, its process running on, starts again only once that holder was taken again and ended its copy; the others do not
+   wait for it ([holder-link.md](../specs/holder-link.md)).
+
+**A third version while both places are in use.** No third place is made. New agents go to the holder with the newest link version of the
+two, as they do today with the only one, and doctor and the window go on saying that it is older. When either holder ends with its
+last agent, a current one is started in its place at the next start.
+
+**Going back to an earlier version by hand.** An earlier version knows `run/` only.
+
+- The agents in `run/2/` keep running in their holder, which reads their terminals as it does whenever no node is attached. The earlier
+  version does not see that holder, so it ends nothing in it.
+- It shows them as interrupted with their process still running, and refuses to resume one (`agent.still_running`, ADR-0060) or to forget
+  one while the process it recorded (pid, start time, boot) runs. So a conversation is not started twice. This rests on the ledger's
+  line, which the current version writes as before.
+- **Tried with the released 0.3.101** (Linux, 2026-12-25; a scratch home, two chat agents and a terminal agent of `agora-fake-agent` and a
+  shell, their holder's files moved to `run/2/` between two nodes). Its start, twice, ended none of them and gave none of their ids
+  away; `resume = auto` for their kinds and folder tried both chat agents and was refused (`agent.still_running`), as was a resume by
+  hand; a new agent got a holder in `run/` and an id of its own. A stop by hand ended the one agent it named, which could then be
+  resumed. Tried again with the build itself, a keeper of link version 8 in `run/` and one of 9 in `run/2/`, two agents each: the same;
+  0.3.101's `agora down --agents` ended the two in `run/` and left the other two, and the new version's ended those.
+  *macOS and Windows, the same day:* a keeper of the released 0.3.92 (link version 8) in `run/` and one of the build in `run/2/`, two agents
+  each (terminal agents on macOS; terminal agents, then a terminal and a chat agent on Windows), 0.3.101 in between, and a node killed instead
+  of stopped, 0.3.101's on both systems and the build's on Windows: the same, with every agent's process unchanged throughout. Not tried:
+  `agora update` itself between these versions, and the desktop app.
+- Until the current version is back, nobody can type to them from Agora, and that version's `agora down --agents` does not end them (a
+  stop of the single agent does). The current version, once back, takes them up again.
+- It happens only when a person asks for it: `agora update --version` with an earlier version, or a program put in place by hand. The
+  command says, before it changes anything, how many agents run in `run/2/`, that the earlier version cannot open their terminals or end them all, and
+  that installing the current one again brings them back. Doctor counts them too. That holder ends with its last agent and a new one
+  prefers `run/`, so the state passes; how long that takes depends on the agents.
+
+**`agora down --agents` with two holders.** Each place is proved alone, as the one is today: the holder by the pid and start time in its own
+`hold.pid`, checked again right before the signal (a pidfd on Linux); a holder that never answers by ADR-0202 decision 2, where only the
+agents whose ledger line names that very holder are ended, each proved by its own process. A place whose holder cannot be proved is
+named and left alone, the other one is still ended, and the exit code is 1. `agora down` and `agora status` count the agents of both,
+and doctor names each holder that is older.
+
+**Cost.** One more small process while old agents run out. Nothing on a machine whose holder is current.
+
+**Alternatives.** *Only saying it* (slice 1 of t-15499 does): the person still has to end every agent. *Moving an agent to the new holder*: the
+holder is the parent of its agents and has their exit status, and Windows cannot hand over a pseudoconsole. *Two holders on one socket*: an
+earlier version would reach either, by chance.
+
+**Tests.** On all three systems, with a holder that speaks an older link version: a new agent starts beside it and both sets answer; the
+old holder ends with its last agent and no agent changes its process; a restarted node takes up both sets; no second holder before
+the release is recorded as started; two starts at once make one; a start while the old holder ends with its last agent; a home whose path is
+too long for the second socket; a third version starts none; an old holder that is stopped (`SIGSTOP`) does not hold up a start;
+`agora down --agents` with one holder silent, and with one that cannot be proved; and the last released program started on a home with
+both places: it ends nothing, resumes nothing that runs, and the current one takes everything up after it.
 
 ## Status of the build (2026-12-13, t-6778)
 

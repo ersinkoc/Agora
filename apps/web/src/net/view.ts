@@ -71,9 +71,9 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
   // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
-  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192), job.v1 for a machine's Jobs (ADR-0197), and agents.pause.v1 for
-  // "Pause all agents…" (ADR-0210).
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1', JOB_CAPABILITY, AGENTS_PAUSE_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // that restart, and whether agents run in an older keeper (t-15499). Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience
+  // (ADR-0192), job.v1 for a machine's Jobs (ADR-0197), and agents.pause.v1 for "Pause all agents…" (ADR-0210).
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'node.keeper.older.v1', 'mesh.broadcast.v1', 'team_chat.post.v1', JOB_CAPABILITY, AGENTS_PAUSE_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

@@ -536,6 +536,7 @@ impl Supervisor {
             cfg,
             holder,
             confined_holder,
+            keepers: self.holder.clone(),
             terminal: self.cfg.terminal,
             launch_file,
             scoped,
@@ -662,7 +663,7 @@ impl Supervisor {
                 return;
             }
             if session.gone() {
-                let _ = hub.session();
+                hub.reopen(&session);
             }
         };
         let failed = |why: &str| HeldConfined::Here(Err(std::io::Error::other(why.to_string())));
@@ -1104,7 +1105,7 @@ impl Supervisor {
         if due {
             // ADR-0202 decision 1: it waits for a holder that is late, and spends no attempt on it.
             if !crate::stop_or_shutdown()
-                && !self.keeper_is_late()
+                && !self.keeper_is_late(id)
                 && self.scopes_answered(id, events)
             {
                 self.restart_when_its_folder_answers(id, now, events);

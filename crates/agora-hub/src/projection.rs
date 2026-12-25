@@ -227,6 +227,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_HOLDER_CONFINED_V1,
     // ADR-0160 Amendment B (t-10836): and that a macOS node keeps its confined terminal agents, not its adapters.
     agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1,
+    // t-15499: the window says where agents run in a holder from an earlier version.
+    agora_protocol::handshake::NODE_KEEPER_OLDER_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0155 slice 2 (t-2128): the window offers the leader's permission on a machine's own board only where that machine keeps it.
@@ -5182,6 +5184,13 @@ pub(crate) mod tests {
             published_capabilities(&names),
             ["node.holder.confined_terminals.v1", "node.restart.v1"]
         );
+    }
+
+    /// t-15499: the window learns which machines have agents in a holder from an earlier version.
+    #[test]
+    fn the_window_learns_which_machines_have_an_older_keeper() {
+        let names = [agora_protocol::handshake::NODE_KEEPER_OLDER_V1.to_string()];
+        assert_eq!(published_capabilities(&names), ["node.keeper.older.v1"]);
     }
 
     /// ADR-0166 (t-5518, found by the Linux real-updater run): the window learns which machines run agents' own updaters, so Settings →

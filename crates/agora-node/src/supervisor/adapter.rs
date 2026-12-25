@@ -14,11 +14,12 @@ impl Supervisor {
     ) {
         let policy = self.cfg.restart;
         // ADR-0202 decision 1: a restart waits for a holder that is late, and spends no attempt on it.
-        let letting_go_or_late = letting_go || self.keeper_is_late();
         let due: Vec<AgentId> = self
             .adapters
             .iter()
-            .filter(|(_, e)| !letting_go_or_late && e.restart_at.is_some_and(|t| now >= t))
+            .filter(|(id, e)| {
+                !letting_go && e.restart_at.is_some_and(|t| now >= t) && !self.keeper_is_late(id)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {

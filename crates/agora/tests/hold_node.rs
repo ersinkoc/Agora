@@ -17,6 +17,8 @@ use agora_core::AgentId;
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
 use agora_node::holder::HolderSetup;
+use agora_node::holder_link::LINK_VERSION_NEWEST;
+use agora_node::holder_note::{read_identity, Place};
 use agora_node::supervisor::NodeLimits;
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 
@@ -149,13 +151,9 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        // What a test left running: the holder named in its file, ended with its agents (never by name or pattern).
-        if let Ok(text) = std::fs::read_to_string(self.hold_pid_file()) {
-            if let Some(pid) = text
-                .split_whitespace()
-                .next()
-                .and_then(|p| p.parse::<u32>().ok())
-            {
+        // What a test left running: the holders named in their files, ended with their agents (never by name or pattern).
+        for place in Place::ALL {
+            if let Some((pid, _, _)) = read_identity(&self.root, place) {
                 let _ = agora_platform::terminate_process(pid);
             }
         }
@@ -634,8 +632,8 @@ fn an_agent_outlives_its_node_and_the_next_node_takes_it_up_with_the_output_writ
         screen(&node, &id).contains("got-two")
     });
     // The holder is the same process.
-    let (_, holder) = node.supervisor.lock().unwrap().held_agents();
-    assert!(holder.is_some());
+    let (_, holders) = node.supervisor.lock().unwrap().held_agents();
+    assert_eq!(holders.len(), 1);
 }
 
 /// t-577: a run the holder kept through a node restart whose policy now confines its agents more runs as it was launched; the ledger
@@ -720,6 +718,8 @@ fn a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing
         .unwrap()
         .held_agents()
         .1
+        .into_values()
+        .next()
         .expect("the holder's identity");
     // Once on Windows CI (run 46295241674, 1aa60f2e) Idle did not come within 20 s, never here: the failure says what was there.
     let end = Instant::now() + Duration::from_secs(20);
@@ -3461,4 +3461,390 @@ fn a_keeper_silent_at_the_nodes_start_does_not_lose_its_agents_at_the_next_launc
     assert_eq!(pid_of(&node, &id), first, "the same process, taken up");
     type_into(&node, &id, &format!("one{ENTER}"));
     wait_for("its answer", || screen(&node, &id).contains("got-one"));
+}
+
+/// The process of the keeper in `place`, and how many agents it says it has.
+fn keeper_in(rig: &Rig, place: Place) -> Option<(u32, usize)> {
+    read_identity(&rig.root, place).map(|(pid, _, agents)| (pid, agents))
+}
+
+/// The keeper `id` runs in, as the node says.
+fn keeper_for(node: &Node, id: &str) -> Option<u32> {
+    let sup = node.supervisor.lock().unwrap();
+    let (_, keepers) = sup.held_agents();
+    keepers.get(&AgentId::new(id)).map(|k| k.0)
+}
+
+/// `node` says it started, and the wait after that is over.
+fn started(node: &Node) {
+    node.holder_hub().expect("a hub").allow_beside();
+    std::thread::sleep(Duration::from_millis(2100));
+}
+
+/// An agent that says `up` and answers each line it is given.
+fn answering() -> Vec<String> {
+    agent(
+        "echo up; while read a; do echo got-$a; done",
+        "echo up& for /l %i in (1,1,9999) do (set /p a=& echo got-!a!)",
+    )
+}
+
+/// Each of `ids` answers what is typed to it.
+fn all_answer(node: &Node, ids: &[&String], word: &str) {
+    for id in ids {
+        type_into(node, id, &format!("{word}{ENTER}"));
+        wait_for("its answer", || {
+            screen(node, id).contains(&format!("got-{word}"))
+        });
+    }
+}
+
+/// ADR-0079 Amendment B (t-15499): beside a keeper from an earlier version a new one is started for new agents, once the node said that it
+/// started and only one for two starts at once. A next node takes up the agents of both; the older keeper ends with its last agent; no
+/// agent changes its process.
+#[test]
+fn new_agents_start_in_a_new_keeper_beside_an_older_one_which_ends_with_its_last_agent() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("beside", &answering());
+    let node = rig.node();
+    node.holder_hub()
+        .expect("a hub")
+        .start_speaking(LINK_VERSION_NEWEST - 1);
+    let old = rig.launch(&node);
+    wait_for("up", || screen(&node, &old).contains("up"));
+    drop(node);
+
+    let node = rig.node();
+    let first = keeper_in(&rig, Place::First).expect("a keeper").0;
+    // Until the node said that it started, its release may still be put back: the keeper that runs takes the agent.
+    let early = rig.launch(&node);
+    assert_eq!(keeper_for(&node, &early), Some(first));
+    assert!(keeper_in(&rig, Place::Second).is_none());
+    started(&node);
+    let (a, b) = std::thread::scope(|s| {
+        let (a, b) = (s.spawn(|| rig.launch(&node)), s.spawn(|| rig.launch(&node)));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let second = keeper_for(&node, &a).expect("a keeper");
+    assert_ne!(second, first);
+    assert_eq!(keeper_for(&node, &b), Some(second));
+    assert_eq!(keeper_for(&node, &old), Some(first));
+    wait_for("each keeper's count", || {
+        keeper_in(&rig, Place::First) == Some((first, 2))
+            && keeper_in(&rig, Place::Second) == Some((second, 2))
+    });
+    let all = [&old, &early, &a, &b];
+    all_answer(&node, &all, "one");
+    let pids = all.map(|id| pid_of(&node, id));
+    wait_for("the ledger", || {
+        all.iter().all(|id| {
+            let holder = keeper_for(&node, id);
+            node.ledger
+                .get(id)
+                .is_some_and(|e| Some(e.holder_pid) == holder && e.process().is_some())
+        })
+    });
+    drop(node);
+
+    let node = rig.node();
+    assert_eq!(all.map(|id| pid_of(&node, id)), pids);
+    assert_eq!(
+        all.map(|id| keeper_for(&node, id)),
+        [first, first, second, second].map(Some)
+    );
+    all_answer(&node, &all, "two");
+    // One of the older keeper's agents goes, then its last one.
+    for id in [&old, &early] {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .stop(&AgentId::new(id.clone()))
+            .expect("stop");
+    }
+    wait_for("the older keeper's end", || !alive(first));
+    let next = rig.launch(&node);
+    assert_eq!(keeper_for(&node, &next), Some(second));
+    all_answer(&node, &[&a, &b], "three");
+    assert_eq!([&a, &b].map(|id| pid_of(&node, id)), [pids[2], pids[3]]);
+}
+
+/// ADR-0079 Amendment B: with a keeper from an earlier version in each place no third one is made; new agents go to the newer of the two.
+#[test]
+fn no_third_keeper_is_made() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("third", &up_and_wait());
+    let node = rig.node();
+    let speak = |v: u16| node.holder_hub().expect("a hub").start_speaking(v);
+    speak(LINK_VERSION_NEWEST - 2);
+    let oldest = rig.launch(&node);
+    speak(LINK_VERSION_NEWEST - 1);
+    started(&node);
+    let older = rig.launch(&node);
+    speak(0);
+    let new = rig.launch(&node);
+    let keepers = Place::ALL.map(|p| keeper_in(&rig, p).expect("a keeper").0);
+    assert_ne!(keepers[0], keepers[1]);
+    assert_eq!(keeper_for(&node, &oldest), Some(keepers[0]));
+    assert_eq!(keeper_for(&node, &older), Some(keepers[1]));
+    assert_eq!(keeper_for(&node, &new), Some(keepers[1]));
+}
+
+/// ADR-0079 Amendment B decision 5: an older keeper that does not answer holds up no start, and `agora down --agents` ends both keepers with
+/// every agent, the silent one by force.
+#[cfg(unix)]
+#[test]
+fn an_older_keeper_that_is_silent_holds_up_neither_a_start_nor_the_others_end() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("besidesilent", &up_and_wait());
+    let node = rig.node();
+    let hub = node.holder_hub().expect("a hub");
+    hub.start_speaking(LINK_VERSION_NEWEST - 1);
+    let old = rig.launch(&node);
+    hub.start_speaking(0);
+    started(&node);
+    let first = keeper_of(&rig);
+    let stopped = Stopped::new(first);
+    let asked = Instant::now();
+    let new = rig.launch(&node);
+    assert!(
+        asked.elapsed() < Duration::from_secs(8),
+        "it waited for the older keeper"
+    );
+    let second = keeper_for(&node, &new).expect("a keeper");
+    assert_ne!(second, first);
+    let pids = [&old, &new].map(|id| pid_of(&node, id));
+    wait_for("both in the ledger", || {
+        [&old, &new].iter().all(|id| {
+            node.ledger
+                .get(id)
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+        })
+    });
+    drop(node);
+    std::fs::remove_file(rig.root.join("run/node.lock")).expect("lock");
+    let (ok, text) = agora(&rig, &["down", "--agents"]);
+    drop(stopped);
+    assert_eq!(
+        [first, second, pids[0], pids[1]].map(alive),
+        [false; 4],
+        "{text}"
+    );
+    assert!(ok, "{text}");
+}
+
+/// ADR-0079 Amendment B: `agora down --agents` names a keeper whose record does not name it and leaves it and its agents alone; the
+/// other one ends all the same.
+#[cfg(unix)]
+#[test]
+fn down_agents_leaves_a_keeper_it_cannot_prove_and_ends_the_other() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("besideunproved", &up_and_wait());
+    let node = rig.node();
+    let hub = node.holder_hub().expect("a hub");
+    hub.start_speaking(LINK_VERSION_NEWEST - 1);
+    let old = rig.launch(&node);
+    hub.start_speaking(0);
+    started(&node);
+    let new = rig.launch(&node);
+    let keepers = [&old, &new].map(|id| keeper_for(&node, id).expect("a keeper"));
+    assert_ne!(keepers[0], keepers[1]);
+    let pids = [&old, &new].map(|id| pid_of(&node, id));
+    wait_for("each keeper's count", || {
+        Place::ALL
+            .iter()
+            .all(|p| keeper_in(&rig, *p).is_some_and(|k| k.1 == 1))
+    });
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::remove_file(rig.root.join("run/node.lock")).expect("lock");
+    let note = agora_node::holder_note::info_path(&rig.root, Place::Second);
+    let right = std::fs::read_to_string(&note).expect("the note");
+    let (pid, start, kept) = read_identity(&rig.root, Place::Second).expect("a keeper");
+    std::fs::write(&note, format!("{pid} {} {kept}\n", start + 1)).expect("the note");
+
+    let (ok, text) = agora(&rig, &["down", "--agents"]);
+    let now = [keepers[0], pids[0], keepers[1], pids[1]].map(alive);
+    std::fs::write(&note, right).expect("the note");
+    let (after, last) = agora(&rig, &["down", "--agents"]);
+    assert_eq!(now, [false, false, true, true], "{text}");
+    assert!(!ok, "one was left: {text}");
+    assert!(
+        text.contains(&*Place::Second.dir(&rig.root).to_string_lossy()),
+        "{text}"
+    );
+    assert!(after, "{last}");
+    assert!(![keepers[1], pids[1]].into_iter().any(alive), "{last}");
+}
+
+/// ADR-0079 Amendment B: a home whose path leaves no room for the second place's socket has no second keeper: agents start in the one that
+/// runs, as before.
+#[cfg(unix)]
+#[test]
+fn a_home_with_no_room_for_a_second_keeper_goes_on_with_the_first() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    // The first place's socket fits by two bytes, so one byte more in the rig's count does not matter; the second's is two longer.
+    let room = |tag: &str| {
+        let home = std::env::temp_dir().join(format!("agora-hn-{tag}-{}-0", std::process::id()));
+        agora_platform::local_socket_fits(&home.join("run/hold.sock.."))
+    };
+    let mut tag = String::from("p");
+    assert!(
+        room(&tag),
+        "the folder for temporary files is too deep for this test"
+    );
+    while room(&format!("{tag}p")) {
+        tag.push('p');
+    }
+    tag.push('p');
+    let rig = Rig::new(&tag, &up_and_wait());
+    let socket = |p| agora_node::holder_link::socket_in(&rig.root, p);
+    assert!(agora_platform::local_socket_fits(&socket(Place::First)));
+    assert!(!agora_platform::local_socket_fits(&socket(Place::Second)));
+    let node = rig.node();
+    let hub = node.holder_hub().expect("a hub");
+    hub.start_speaking(LINK_VERSION_NEWEST - 1);
+    let old = rig.launch(&node);
+    hub.start_speaking(0);
+    started(&node);
+    let new = rig.launch(&node);
+    assert!(held(&node, &new));
+    assert_eq!(keeper_for(&node, &new), keeper_for(&node, &old));
+    assert!(keeper_in(&rig, Place::Second).is_none());
+}
+
+/// ADR-0079 Amendment B decision 2: an agent that starts while the older keeper ends with its last one runs in a keeper all the same, before
+/// and after a second one may be made.
+#[test]
+fn an_agent_that_starts_while_the_older_keeper_ends_gets_a_keeper() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("besideends", &up_and_wait());
+    let node = rig.node();
+    let hub = node.holder_hub().expect("a hub");
+    for round in 0..4 {
+        if round == 2 {
+            started(&node);
+        }
+        hub.start_speaking(LINK_VERSION_NEWEST - 1);
+        let old = rig.launch(&node);
+        wait_for("up", || screen(&node, &old).contains("up"));
+        let (first, pid) = (
+            keeper_for(&node, &old).expect("a keeper"),
+            pid_of(&node, &old),
+        );
+        hub.start_speaking(0);
+        let new = std::thread::scope(|s| {
+            let stop = s.spawn(|| {
+                node.supervisor
+                    .lock()
+                    .unwrap()
+                    .stop(&AgentId::new(old.clone()))
+                    .expect("stop");
+            });
+            let new = rig.launch(&node);
+            stop.join().unwrap();
+            new
+        });
+        assert!(
+            held(&node, &new),
+            "round {round}: it did not run in a keeper"
+        );
+        wait_for("up", || screen(&node, &new).contains("up"));
+        assert!(!alive(pid));
+        node.supervisor
+            .lock()
+            .unwrap()
+            .stop(&AgentId::new(new))
+            .expect("stop");
+        wait_for("both keepers' end", || {
+            !alive(first) && Place::ALL.iter().all(|p| keeper_in(&rig, *p).is_none())
+        });
+    }
+}
+
+/// t-15499 (agent-305's review): the link to a keeper fails while the keeper and its agents live on. An agent that was in it starts again only
+/// once that keeper ended its copy, so never two run for one id; the other keeper's agents keep their processes, and a new agent does not
+/// wait. `older`: the older keeper's link fails, else the newer one's.
+fn a_failed_link_makes_no_second_copy(older: bool) {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    // Each process adds its own number to a file.
+    let rig = Rig::new(
+        if older { "lostold" } else { "lostnew" },
+        &agent(
+            "echo $$ >> pids; echo up; while read a; do echo got-$a; done",
+            "echo up& for /l %i in (1,1,9999) do (set /p a=& echo got-!a!)",
+        ),
+    );
+    let node = rig.node();
+    let hub = node.holder_hub().expect("a hub");
+    hub.start_speaking(LINK_VERSION_NEWEST - 1);
+    let old = rig.launch(&node);
+    hub.start_speaking(0);
+    started(&node);
+    let new = rig.launch(&node);
+    let (lost, other) = if older { (&old, &new) } else { (&new, &old) };
+    let kept = pid_of(&node, other);
+    let first = pid_of(&node, lost);
+    let session = hub.holding(lost).expect("its session");
+    assert_ne!(Some(session.pid), keeper_for(&node, other));
+    session.break_link();
+    // Nobody asks for the agent in it: a new one starts at once.
+    let asked = Instant::now();
+    let third = rig.launch(&node);
+    assert!(asked.elapsed() < Duration::from_secs(3), "it waited");
+    let end = Instant::now() + Duration::from_secs(40);
+    let running = || {
+        let sup = node.supervisor.lock().unwrap();
+        let pids = sup.agent_pids();
+        pids.into_iter()
+            .find(|(a, _)| a.as_str() == lost)
+            .map(|(_, p)| p)
+    };
+    loop {
+        let now = running().filter(|p| *p != first && alive(*p));
+        if now.is_some() {
+            assert!(!alive(first), "two processes run for one agent");
+            break;
+        }
+        assert!(Instant::now() < end, "it did not start again");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(pid_of(&node, other), kept, "the other keeper's agent");
+    all_answer(&node, &[&old, &new, &third], "after");
+    #[cfg(unix)]
+    {
+        let pids = std::fs::read_to_string(rig.folder.join("pids")).expect("pids");
+        let living = pids.lines().filter(|p| p.parse().is_ok_and(alive)).count();
+        assert_eq!(living, 3, "one process for each agent: {pids}");
+    }
+}
+
+#[test]
+fn an_agent_whose_older_keepers_link_fails_never_runs_twice() {
+    a_failed_link_makes_no_second_copy(true);
+}
+
+#[test]
+fn an_agent_whose_newer_keepers_link_fails_never_runs_twice() {
+    a_failed_link_makes_no_second_copy(false);
 }

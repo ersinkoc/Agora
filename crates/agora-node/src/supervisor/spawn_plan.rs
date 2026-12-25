@@ -144,6 +144,8 @@ pub(super) struct Planned {
     /// ADR-0160 Amendment A (t-6584 step 4): the holder to ask to run a confined terminal agent's step (`sandbox.hold = on`), so it
     /// outlives the node; it is started by the node when the holder cannot.
     pub(super) confined_holder: Option<Arc<HolderHub>>,
+    /// This node's holders, wherever this start runs: none may still have a copy of the agent.
+    pub(super) keepers: Option<Arc<HolderHub>>,
     pub(super) terminal: TerminalOptions,
     pub(super) launch_file: Option<crate::gitconfig::LaunchFile>,
     pub(super) scoped: bool,
@@ -399,6 +401,7 @@ fn spawn_planned(
         .or_else(|| p.confined_holder.clone().filter(|_| asked));
     // ADR-0202 decision 1: refused before a route is chosen, so the agent never runs in the node only because its holder is slow.
     super::launch::keeper_answers(hub.as_ref())?;
+    super::launch::no_copy_in_a_keeper(p.keepers.as_ref(), &p.id)?;
     spawn_routed(p, folder, hub.as_ref()).map_err(|e| super::launch::unless_late(hub.as_ref(), e))
 }
 
@@ -414,6 +417,7 @@ fn spawn_routed(
         mut cfg,
         holder,
         confined_holder,
+        keepers: _,
         terminal,
         launch_file,
         scoped,
@@ -580,7 +584,7 @@ fn give_token(
     let Some(token) = token.and_then(crate::holder_link::ReportToken::from_hex) else {
         return;
     };
-    let Some(session) = hub.session() else {
+    let Some(session) = hub.holding(id.as_str()) else {
         return;
     };
     if let Err(e) = session.run_token(id.as_str(), t.pid(), &token) {

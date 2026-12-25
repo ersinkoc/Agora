@@ -688,6 +688,23 @@ pub fn limit_unsent(socket: &impl SocketHandle, bytes: u32) -> io::Result<bool> 
     }
 }
 
+/// Whether `path` is short enough for [`local_listen`]: a Unix socket's address has 108 bytes on Linux and 104 on macOS, the end mark
+/// included; a Windows pipe's name is made from the path and always fits.
+pub fn local_socket_fits(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: a plain C struct of numbers, for which all zeroes is a value.
+        let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        path.as_os_str().as_bytes().len() < address.sun_path.len()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 /// Listen on a local socket at `path`, readable and writable only by the current user. A stale socket file
 /// left by a crashed process is replaced; one that another process still serves is an error
 /// (`AddrInUse`).

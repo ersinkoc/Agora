@@ -3118,6 +3118,8 @@ machine-update-agents-others-keep = { $count ->
     [one] The other 1 keeps running.
    *[other] The other { $count } keep running.
 }
+machine-keeper-older-title = Some agents here run on a part of Agora from an earlier version
+machine-keeper-older = They keep running. After Agora restarts on this machine, it may know their state only from their screens. The older part ends by itself with the last agent it has; you need not do anything.
 machine-update-restarts = The machine restarts Agora on it; the new version takes its agents up again. If the new version does not start, the machine goes back to the one it runs now.
 machine-update-hub-here = This machine also runs your Agora, from the same Agora home: your Agora keeps running, and when both use the same program it starts with { $version } the next time it starts.
 machine-update-hub-note = If this machine also runs your Agora, both use one program: your Agora keeps running and starts with { $version } the next time it starts.

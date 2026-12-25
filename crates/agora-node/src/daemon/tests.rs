@@ -3024,7 +3024,10 @@ mod process_record_tests {
             v.held_confined = (level != "off").then_some((true, None));
             v
         };
-        let held = |pid: u32| (vec![AgentId::new("agent-1")], Some((pid, 7)));
+        let held = |pid: u32| {
+            let id = AgentId::new("agent-1");
+            (vec![id.clone()], std::iter::once((id, (pid, 7))).collect())
+        };
         let seen = || {
             let e = ledger.get("agent-1").unwrap();
             (
@@ -3095,7 +3098,10 @@ mod process_record_tests {
             assert_eq!(at_start.account.as_deref(), Some(account));
             // Any write makes the file again.
             std::fs::remove_file(&file).unwrap();
-            let held = (vec![agent.clone()], Some((20, 7)));
+            let held = (
+                vec![agent.clone()],
+                std::iter::once((agent.clone(), (20, 7))).collect(),
+            );
             record_running(&ledger, &v, &held, 3);
             record_new_processes(
                 &ledger,

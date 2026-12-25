@@ -1188,6 +1188,17 @@ cli-update-version-unknown = İndirilen dosya hangi sürüm olduğunu söylemedi
 cli-update-same = Bu zaten Agora { $version }.
 cli-update-available-named = Agora { $version } hazır (şu an { $current } kullanılıyor). Kurmak için "agora update --version { $version }" çalıştırın.
 cli-update-older = { $version } kuruluyor; bu, bu programdan ({ $current }) eski bir sürüm, ama adıyla istendi.
+cli-update-keeper-older = { $count ->
+    [one] Burada çalışan ajanlardan 1 tanesi, önceki bir sürümden kalan ajan koruyucusunda (işlem { $pid }) çalışmaya devam eder. Agora burada yeniden başladıktan sonra o ajanın durumunu yalnızca ekranından bilebilir.
+   *[other] Burada çalışan ajanlardan { $count } tanesi, önceki bir sürümden kalan ajan koruyucusunda (işlem { $pid }) çalışmaya devam eder. Agora burada yeniden başladıktan sonra durumlarını yalnızca ekranlarından bilebilir.
+} { $keepers ->
+    [one] O koruyucu
+   *[other] O koruyuculardan her biri
+}, içindeki son ajanla birlikte kendiliğinden kapanır. Bir şey yapmanız gerekmez.
+cli-update-keeper-unknown = { $count ->
+    [one] 1 ajan, { $version } sürümünün tanımadığı bir ajan koruyucusunda çalışıyor. Çalışmaya devam eder, ama { $version } terminalini açamaz ve onun "agora down --agents" komutu bu ajanı sonlandırmaz.
+   *[other] { $count } ajan, { $version } sürümünün tanımadığı bir ajan koruyucusunda çalışıyor. Çalışmaya devam ederler, ama { $version } terminallerini açamaz ve onun "agora down --agents" komutu bu ajanları sonlandırmaz.
+} Yeniden görmek için { $current } sürümünü tekrar kurun.
 cli-update-needs-key = Yayının imzalı olması gerekir: açık anahtarını Agora klasörüne release-key adıyla kaydedin (ya da --release-key DOSYA verin). Yalnızca sağlama toplamıyla yetinmek için --unsigned kullanın. Hiçbir şey değişmedi.
 cli-update-host-refused = { $host } adresinden alınmadı, { $version } sürümü: { $why ->
     [signature] imzası doğrulanamadı.
@@ -1349,7 +1360,10 @@ status-agents = çalışan ajan: { $count }
 status-holder-refused = bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) çok eski ve kullanılmıyor: { $count ->
     [one] tuttuğu 1 ajan
    *[other] tuttuğu { $count } ajan
-} "agora down --agents" komutuna kadar görünmeden çalışmaya devam eder; bu arada yeni ajanlar koruyucusuz çalışır
+} "agora down --agents" komutuna kadar görünmeden çalışmaya devam eder; { $beside ->
+    [yes] yeni ajanlar yeni bir koruyucuya girer
+   *[no] bu arada yeni ajanlar koruyucusuz çalışır
+}
 status-node-not-answering = Şu anda yanıt vermiyor. Bu durum sürerse `agora doctor` çalıştırın.
 status-agents-held = yeniden başlatırsanız çalışmaya devam edecek ajan: { $count }
 status-agents-kept = Yerel hizmet olmadan çalışmaya devam eden ajan: { $count } (`agora` onları geri alır, `agora down --agents` durdurur)
@@ -1382,13 +1396,14 @@ down-lock-busy = Süreç durdu, ama başka bir süreç { $path } dosyasını 10 
 down-nothing = Durdurulacak bir şey yok: `agora` şu anda çalışan hiçbir şey başlatmamış.
 down-agents-kept = { $count } ajan çalışmaya devam ediyor. `agora` onları geri alır; `agora down --agents` durdurur.
 down-agents-stopped = { $count } ajan durduruldu.
-down-holder = ajanların tutucusu
-down-holder-silent = Ajanların tutucusu yanıt vermiyor. Ajanları doğrudan sonlandırılıyor.
-down-holder-forced = Ajanların tutucusu sonlandırıldı.
+down-holder = ajanların koruyucusu
+down-holder-silent = Ajanların koruyucusu yanıt vermiyor. Ajanları doğrudan sonlandırılıyor.
+down-holder-forced = Ajanların koruyucusu sonlandırıldı.
+down-holder-unproved = { $path } klasöründe bir ajan koruyucusu yanıt veriyor ama hangi süreç olduğu doğrulanamadı. Ona ve ajanlarına dokunulmadı. agora komutunu çalıştırıp o ajanları orada durdurun.
 down-agent-ended = { $agent } ajanı sonlandırıldı (süreç { $pid }).
-down-agent-unproved = { $agent } ajanına bir şey gönderilmedi: { $pid } numaralı sürecin hâlâ onun için başlatılan süreç olduğu doğrulanamadı. Terminali tutucuyla birlikte kapanır, bu yüzden sona ermiş olabilir. O sürece bakın, ajan oysa kendiniz sonlandırın.
+down-agent-unproved = { $agent } ajanına bir şey gönderilmedi: { $pid } numaralı sürecin hâlâ onun için başlatılan süreç olduğu doğrulanamadı. Terminali koruyucuyla birlikte kapanır, bu yüzden sona ermiş olabilir. O sürece bakın, ajan oysa kendiniz sonlandırın.
 down-agent-running = { $agent } ajanı (süreç { $pid }) sonlandırılması istendiği hâlde hâlâ çalışıyor.
-down-agents-unknown = Hangi ajanları tuttuğu okunamadı, bu yüzden hiçbir şey sonlandırılmadı. Tutucuyu kendiniz sonlandırabilirsiniz (süreç { $pid }); Linux ve macOS'ta ajanları onsuz çalışmaya devam edebilir.
+down-agents-unknown = Hangi ajanları tuttuğu okunamadı, bu yüzden hiçbir şey sonlandırılmadı. Koruyucuyu kendiniz sonlandırabilirsiniz (süreç { $pid }); Linux ve macOS'ta ajanları onsuz çalışmaya devam edebilir.
 service-description = Oturum açtığınızda Agora { $role } sürecini başlatır (ve çalışır tutar).
 service-unsupported = Oturum açınca Agora'yı başlatma bu sistemde henüz yok. Oturum açtıktan sonra `agora` ile başlatın.
 service-registering = { $role } oturum açtığınızda başlasın diye "{ $name }" kaydediliyor. Çalıştırdığı komut: { $command }
@@ -1526,9 +1541,18 @@ doctor-credential-refused = Politika { $detail } için { $names } adlarını lis
 doctor-holder-refused = Bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) bağlantı protokolünün { $version }. sürümünü kullanıyor; bu Agora o sürümü artık kabul etmediği için onu kullanmıyor. Koruyucu ve { $detail ->
     [one] tuttuğu 1 ajan
    *[other] tuttuğu { $detail } ajan
-} çalışmaya devam eder, ama Agora onları artık görmez; koruyucu bitene kadar yeni ajanlar da koruyucusuz çalışır (yerel hizmet yeniden başlarsa çalışır halde tutulmaz, sürdürülür). Durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
-doctor-holder-no-tokens = Bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder, ama Agora burada yeniden başlarken çalışır durumda olanlar sonrasında kendi durumlarını bildiremez ve WrongStack ajanları mesaj için uyandırılamaz. Bu, şimdi başlatacağınız ajanlar için de geçerlidir. Koruyucuyu değiştirmek için "agora down --agents", sonra "agora" komutunu çalıştırın. Bu, bu makinedeki bütün ajanları sonlandırır; onları durdurabileceğiniz bir zamanda yapın.
-doctor-holder-link-legacy = Ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder. Onlara güncel bir koruyucu vermek için, durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
+} çalışmaya devam eder, ama Agora onları artık görmez. { $beside ->
+    [yes] Bundan sonra başlattığınız ajanlar yeni bir koruyucuya girer. Agora'nın göremediği ajanları sonlandırmak için, bu makinedeki bütün ajanları durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
+   *[no] Koruyucu bitene kadar yeni ajanlar da koruyucusuz çalışır (yerel hizmet yeniden başlarsa çalışır halde tutulmaz, sürdürülür). Durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
+}
+doctor-holder-no-tokens = { $beside ->
+    [yes] Burada çalışan bir ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder, ama Agora burada yeniden başlarken çalışır durumda olanlar sonrasında kendi durumlarını bildiremez ve WrongStack ajanları mesaj için uyandırılamaz. Bir şey yapmanız gerekmez: bundan sonra başlattığınız ajanlar yeni bir koruyucuya girer, bu da son ajanıyla birlikte kendiliğinden biter. Bir ajanı yeni koruyucuya geçirmek için onu boştayken yeniden başlatın.
+   *[no] Bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder, ama Agora burada yeniden başlarken çalışır durumda olanlar sonrasında kendi durumlarını bildiremez ve WrongStack ajanları mesaj için uyandırılamaz. Bu, şimdi başlatacağınız ajanlar için de geçerlidir. Koruyucuyu değiştirmek için "agora down --agents", sonra "agora" komutunu çalıştırın. Bu, bu makinedeki bütün ajanları sonlandırır; onları durdurabileceğiniz bir zamanda yapın.
+}
+doctor-holder-link-legacy = Ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder. { $beside ->
+    [yes] Bundan sonra başlattığınız ajanlar yeni bir koruyucuya girer, bu da son ajanıyla birlikte kendiliğinden biter. Bir ajanı yeni koruyucuya geçirmek için onu boştayken yeniden başlatın.
+   *[no] Onlara güncel bir koruyucu vermek için, durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
+}
 doctor-agent-list = Agora ile gelen imzalı kurulabilir ajan listesi { $detail ->
     [one] 1 gün daha
    *[other] { $detail } gün daha

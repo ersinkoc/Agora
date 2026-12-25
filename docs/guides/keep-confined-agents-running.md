@@ -68,5 +68,6 @@ when confinement is enabled. With the default `sandbox` policy of `off`, or on W
 - “Confined agents start in the local service” means keeping is off. Check the `sandbox.hold` line and any
   warning about a policy line the machine could not understand.
 - “The agent keeper running now” warns that an older keeper cannot handle these starts yet. This includes
-  a Mac keeper that refused a confined start. Wait for its agents to finish. If you can stop all of them,
+  a Mac keeper that refused a confined start. You see it only where a new keeper cannot start beside the old one (the
+  path of the data folder is too long). Wait for its agents to finish. If you can stop all of them,
   run `agora down --agents`, then `agora`.

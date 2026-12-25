@@ -181,6 +181,7 @@ pub(super) fn launch_adapter_with(
     // ADR-0202 decision 1: one that would run in the holder is refused while that is late, before a route is chosen and again below.
     let asked = holder.filter(|_| hold || config.sandbox.is_none());
     keeper_answers(asked)?;
+    no_copy_in_a_keeper(holder, agent)?;
     let (mut adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
         // The holder takes only an adapter without a sandbox.
         Some(started) => (
@@ -359,6 +360,19 @@ pub(super) fn keeper_answers(hub: Option<&Arc<HolderHub>>) -> Result<(), Supervi
     }
 }
 
+/// Before `agent` starts, wherever that is ([`HolderHub::make_free`]).
+pub(super) fn no_copy_in_a_keeper(
+    hub: Option<&Arc<HolderHub>>,
+    agent: &AgentId,
+) -> Result<(), SupervisorError> {
+    use crate::holder::NotFree;
+    match hub.map_or(Ok(()), |h| h.make_free(agent.as_str())) {
+        Ok(()) => Ok(()),
+        Err(NotFree::Late(late)) => Err(SupervisorError::KeeperLate(late)),
+        Err(NotFree::Refused) => Err(SupervisorError::Spawn("holder kept the agent".into())),
+    }
+}
+
 /// The reason of a start that failed with `e`: the holder that became late meanwhile, where `e` has no reason of its own.
 pub(super) fn unless_late(hub: Option<&Arc<HolderHub>>, e: SupervisorError) -> SupervisorError {
     match &e {
@@ -448,7 +462,7 @@ pub(super) fn launch_held_confined_adapter(
             return;
         }
         if session.gone() {
-            let _ = hub.session();
+            hub.reopen(&session);
         }
     };
     let failed = |why: &str| HeldConfinedAdapter::Here(Err(std::io::Error::other(why.to_string())));

@@ -958,6 +958,14 @@ fn main() -> ExitCode {
         let rest: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
         return agora_platform::copy_step(&rest);
     }
+    // t-15499: asked by `agora update` of a program it checked: a number and nothing else, before anything here reads a home.
+    if std::env::args_os()
+        .skip(1)
+        .eq(["hold", hold::LINK_VERSION_ARG])
+    {
+        println!("{}", agora_node::holder_link::LINK_VERSION_NEWEST);
+        return ExitCode::SUCCESS;
+    }
     // A role started by its supervisor ends with it (ADR-0062 item 8); first, before any thread exists, as it changes the environment.
     agora_platform::end_with_supervisor();
     if std::env::args().nth(1).as_deref() == Some("acp-bridge") {
@@ -1212,6 +1220,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         }),
         // ADR-0079: the terminal holder, started by the node (not by people, so not in the usage page).
         ["hold"] => Box::new(hold::hold),
+        ["hold", agora_node::holder::SECOND_ARG] => Box::new(hold::hold_second),
         ["agent", "start"] => Box::new(agent_start),
         ["project", "init"] => Box::new(project_init),
         ["agent", "stop"] => Box::new(agent_stop),
@@ -1698,10 +1707,14 @@ fn open_files_checks_here(home: &std::path::Path) -> Vec<agora_node::doctor::Che
     let services: Vec<(&str, u32)> = [
         ("node", frontdoor::role_process(home, frontdoor::Role::Node)),
         ("hub", frontdoor::role_process(home, frontdoor::Role::Hub)),
-        ("keeper", agora_node::holder_note::keeper_process(home)),
     ]
     .into_iter()
     .filter_map(|(name, pid)| Some((name, pid?)))
+    .chain(
+        agora_node::holder_note::keeper_processes(home)
+            .into_iter()
+            .map(|pid| ("keeper", pid)),
+    )
     .collect();
     agora_node::doctor::open_files_checks(&services, agora_platform::open_files_of)
 }
@@ -2038,12 +2051,18 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // update, whether or not a hub is reached.
     let run_dir = h.join("run");
     let started_dir = run_dir.clone();
+    let keepers = node.holder_hub();
     supervise::say_started(move || {
         agora_node::updates::write_started(
             &started_dir,
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
-        )
+        )?;
+        // ADR-0079 Amendment B decision 3: the release stays, so a new keeper may start beside one from an earlier version.
+        if let Some(keepers) = &keepers {
+            keepers.allow_beside();
+        }
+        Ok(())
     });
     // ...and how the update the previous node handed over went (done, or put back by the supervisor).
     node.updates.report_previous();

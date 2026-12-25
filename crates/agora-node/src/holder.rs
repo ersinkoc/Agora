@@ -17,8 +17,10 @@ use std::time::{Duration, Instant};
 
 use agora_platform::{ExitStatus, HeldControl, HeldSignal, ProcessWatch, TerminalHandle};
 
+use crate::holder_note::Place;
+
 use crate::holder_link::{
-    socket_path, AgentInfo, AgentState, Client, Held, LinkError, Refusal, LINK_VERSION_PIPES,
+    socket_in, AgentInfo, AgentState, Client, Held, LinkError, Refusal, LINK_VERSION_PIPES,
     MAX_FRAME,
 };
 pub use crate::holder_link::{HeldPipe, StartPipeRequest, StartRequest};
@@ -145,6 +147,17 @@ pub struct HolderSession {
     /// ADR-0160 Amendment B decision 2: this session has kept a confined terminal agent: a `StartConfined` it answered, or a held confined
     /// agent the node took up from its record after the fresh check. The evidence belongs to the session: a new session has none.
     confined_kept: AtomicBool,
+    /// ADR-0079 Amendment B: the agents this node talks to through this session, each with when it began to (a count, all sessions
+    /// together): [`HolderHub::holding`].
+    mine: Mutex<std::collections::HashMap<String, u64>>,
+    /// The agents a start of which was asked here, whatever was answered: when the link fails first, the holder may run one all the same
+    /// ([`HolderHub::make_free`]).
+    asked: Mutex<std::collections::HashSet<String>>,
+    /// The holder kept no agent when this session began and none went to it yet: it ends only with a last agent, so the next one is its,
+    /// whatever link version it speaks.
+    unused: AtomicBool,
+    /// Which of the home's two places the holder is in.
+    place: Place,
     /// The node's home, where the keeper's note for `agora doctor` is left ([`crate::holder_note::note_no_confined_start`]).
     home: PathBuf,
 }
@@ -286,6 +299,8 @@ impl HolderSession {
                 // attach and end what it no longer tracks ([`HolderHub::session`]).
                 self.broken.store(true, Ordering::Release);
                 let _ = client.shutdown();
+                // On Windows `shutdown` ends only this side: the holder sees the end, and takes the node's next link, when the handle closes.
+                link.client = None;
             }
             _ => {}
         }
@@ -456,7 +471,9 @@ impl HolderSession {
                 let _ = self.runs_confined.set(answer);
                 if !answer && self.link_version >= crate::holder_link::LINK_VERSION_CONFINED {
                     // A keeper from before step 7: its link version passes the doctor's check, so the doctor reads this note instead.
-                    crate::holder_note::note_no_confined_start(&self.home, self.pid, self.start);
+                    crate::holder_note::note_no_confined_start(
+                        &self.home, self.place, self.pid, self.start,
+                    );
                 }
                 answer
             }
@@ -477,6 +494,7 @@ impl HolderSession {
         plan: &agora_platform::HeldStartPlan,
         beside: &[&TerminalHandle],
     ) -> Result<u32, LinkError> {
+        self.note_asked(agent);
         let pid = self.call(|c| c.start_confined(agent, plan, beside))?;
         self.confined_kept.store(true, Ordering::Release);
         Ok(pid)
@@ -491,6 +509,7 @@ impl HolderSession {
         pass_env: Option<String>,
         token: &agora_platform::HolderToken,
     ) -> Result<crate::holder_link::KeptSpawn, LinkError> {
+        self.note_asked(&request.agent);
         self.call(|c| {
             let pushed = token
                 .push(&self.watch, self.start)
@@ -517,6 +536,7 @@ impl HolderSession {
         rows: u16,
         beside: &[&TerminalHandle],
     ) -> Result<u32, LinkError> {
+        self.note_asked(agent);
         self.call(|c| c.start_step(agent, cols, rows, beside))
     }
 
@@ -526,6 +546,7 @@ impl HolderSession {
         agent: &str,
         beside: &[&TerminalHandle],
     ) -> Result<u32, LinkError> {
+        self.note_asked(agent);
         self.call(|c| c.start_step_pipes(agent, beside))
     }
 
@@ -544,13 +565,21 @@ impl HolderSession {
             #[cfg(debug_assertions)]
             crate::log_line!("AGORA_TEST_LOSE_KEEP_REPLY: dropped");
             // What a link that fails after the holder kept the agent looks like: the session breaks and its link is closed.
-            self.broken.store(true, Ordering::Release);
-            if let Some(client) = &self.link().client {
-                let _ = client.shutdown();
-            }
+            self.break_link();
             return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
         }
         kept
+    }
+
+    /// Test hook: the holder answers, and the node cannot read the answer: the link fails as any does ([`Self::call_on`]) while the holder
+    /// and its agents live on.
+    #[doc(hidden)]
+    pub fn break_link(&self) {
+        let _ = self.call(|c| {
+            c.list().and(Err::<(), _>(LinkError::Malformed(
+                "test: unreadable answer",
+            )))
+        });
     }
 
     /// ADR-0160 Amendment A: ends a confined start the node did not keep, whether it is still starting (in no list, so
@@ -605,6 +634,7 @@ impl HolderSession {
         if pass.is_some() && !self.passing {
             return Err(LinkError::Refused(Refusal::BadRequest, 0));
         }
+        self.note_asked(&request.agent);
         let started = self.call(|c| c.start_terminal(request, terminal_agent, pass));
         if started.is_ok() && self.lose_reply.swap(false, Ordering::AcqRel) {
             // The agent runs in the holder; the node never learns it (what a link that fails after the start looks like).
@@ -622,6 +652,7 @@ impl HolderSession {
         if !self.pipes || !self.passing {
             return Err(LinkError::Refused(Refusal::BadRequest, 0));
         }
+        self.note_asked(&request.agent);
         self.call(|c| c.start_pipe_passing(request, pass))
     }
 
@@ -630,6 +661,7 @@ impl HolderSession {
         if !self.pipes {
             return Err(LinkError::Refused(Refusal::BadRequest, 0));
         }
+        self.note_asked(&request.agent);
         self.call(|c| c.start_pipe(request))
     }
 
@@ -785,11 +817,50 @@ impl HolderSession {
 
     /// Tells the holder an ended agent's status and output were taken (it forgets it, and ends when that was its last agent).
     pub fn release(&self, agent: &str) -> Result<(), LinkError> {
-        self.call(|c| c.release(agent))
+        self.call(|c| c.release(agent))?;
+        self.forget(agent);
+        Ok(())
+    }
+
+    fn asked(&self) -> MutexGuard<'_, std::collections::HashSet<String>> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn note_asked(&self, agent: &str) {
+        self.asked().insert(agent.to_owned());
+    }
+
+    /// The holder has nothing of `agent` any more.
+    fn forget(&self, agent: &str) {
+        self.mine().remove(agent);
+        self.asked().remove(agent);
+    }
+
+    /// Whether the holder may still run `agent` when nothing more can be asked of it through this session.
+    fn may_have(&self, agent: &str) -> bool {
+        self.mine().contains_key(agent) || self.asked().contains(agent)
+    }
+
+    fn mine(&self) -> MutexGuard<'_, std::collections::HashMap<String, u64>> {
+        self.mine.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a new agent goes to this holder rather than to another one that could be started.
+    fn takes_new(&self, newest: u16) -> bool {
+        self.link_version >= newest || self.unused.load(Ordering::Acquire)
+    }
+
+    /// When this node began to talk to `agent` through this session; `None`: it does not.
+    fn began(&self, agent: &str) -> Option<u64> {
+        self.mine().get(agent).copied()
     }
 
     /// The control a held agent's terminal asks the holder through.
     pub fn control_of(self: &Arc<Self>, agent: &str) -> Arc<dyn HeldControl> {
+        static BEGAN: AtomicU64 = AtomicU64::new(0);
+        let now = BEGAN.fetch_add(1, Ordering::Relaxed);
+        self.mine().insert(agent.to_owned(), now);
+        self.unused.store(false, Ordering::Release);
         Arc::new(AgentLink {
             session: Arc::clone(self),
             agent: agent.to_string(),
@@ -1190,11 +1261,12 @@ struct Opened {
 
 fn open(
     setup: &HolderSetup,
+    place: Place,
     lose_reply: &Arc<AtomicBool>,
     below_passing: bool,
     spare: Option<&Spare>,
 ) -> Result<Opened, Why> {
-    let socket = socket_path(&setup.home);
+    let socket = socket_in(&setup.home, place);
     let end = Instant::now() + BUSY_WAIT;
     // `Busy` is "try again" (the holder has not noticed that the node before this one is gone yet), never "a second node exists".
     let mut client = loop {
@@ -1219,7 +1291,7 @@ fn open(
             // t-6783: a holder of link version 1 or 2 is not taken. It and its agents run on unseen; the note names it for
             // `agora doctor` and `agora status`, which say how to end it. Said in the log once per holder.
             Err(LinkError::TooOld(version)) => {
-                if crate::holder_note::note_refused(&setup.home, version) {
+                if crate::holder_note::note_refused(&setup.home, place, version) {
                     crate::log_line!(
                         "holder: refused this home's agent keeper: it speaks only link version {version}; it and its agents run on \
                          until `agora down --agents`"
@@ -1249,7 +1321,7 @@ fn open(
     let link_version = client.version;
     let client_passing = login_route(link_version) == LoginRoute::Descriptor;
     // What `agora doctor` and `agora status` cannot ask (the holder admits only the node): the version agreed, as a note.
-    crate::holder_note::write(&setup.home, client.version, pid, start);
+    crate::holder_note::write(&setup.home, place, client.version, pid, start);
     let pipes = if pipes_ok {
         client.attach_pipes().map_err(|_| Why::Other)?
     } else {
@@ -1273,6 +1345,10 @@ fn open(
         link_version,
         runs_confined: std::sync::OnceLock::new(),
         confined_kept: AtomicBool::new(false),
+        mine: Mutex::default(),
+        asked: Mutex::default(),
+        unused: AtomicBool::new(held.is_empty() && pipes.is_empty()),
+        place,
         home: setup.home.clone(),
     });
     Ok(Opened {
@@ -1285,34 +1361,114 @@ fn open(
 /// Starts `agora hold` detached, in a session of its own: never bound to its starter (a holder that died with the node would defeat
 /// it). `Err` when it cannot be started that way (`setsid` refused; on Windows a job that refuses the breakaway: never a holder inside
 /// the supervisor's kill-on-close job, ADR-0079 decision 2), which is "no holder here".
-fn start_holder(setup: &HolderSetup) -> io::Result<u32> {
-    let run = setup.home.join("run");
+fn start_holder(setup: &HolderSetup, place: Place, speaking: u16) -> io::Result<u32> {
+    agora_platform::ensure_private_dir(&Place::First.dir(&setup.home))?;
+    let run = place.dir(&setup.home);
     agora_platform::ensure_private_dir(&run)?;
     let mut cmd = std::process::Command::new(&setup.exe);
-    cmd.arg("hold").arg("--home").arg(&setup.home);
+    cmd.arg("hold");
+    if place == Place::Second {
+        cmd.arg(SECOND_ARG);
+    }
+    cmd.arg("--home").arg(&setup.home);
+    if speaking != 0 {
+        cmd.env(TEST_SPEAKING_ENV, speaking.to_string());
+    }
     Ok(agora_platform::spawn_detached_unbound(&mut cmd, &run.join("hold.log"))?.pid)
+}
+
+/// Tests, in debug builds only: the newest link version a holder speaks ([`HolderHub::start_speaking`]).
+#[doc(hidden)]
+pub const TEST_SPEAKING_ENV: &str = "AGORA_TEST_HOLD_SPEAKS";
+
+/// `agora hold second`: the holder takes the home's second place (ADR-0079 Amendment B).
+pub const SECOND_ARG: &str = "second";
+
+/// How long after this node said that it started ([`HolderHub::allow_beside`]) a holder may be started beside an older one: its
+/// supervisor, which looks ten times a second, no longer puts the previous program back by then.
+const BESIDE_AFTER: Duration = Duration::from_secs(2);
+
+/// How long a start waits for a holder whose link failed to be taken again ([`HolderHub::make_free`]).
+const FREE_WAIT: Duration = Duration::from_secs(3);
+
+/// Why an agent cannot start yet ([`HolderHub::make_free`]).
+pub(crate) enum NotFree {
+    /// The holder that may have it has not answered for this long.
+    Late(Duration),
+    /// The holder that has it did not end it.
+    Refused,
+}
+
+/// One place's holder, as this node uses it.
+#[derive(Default)]
+struct Seat {
+    session: Option<Arc<HolderSession>>,
+    /// No new attempt before this (a holder that could not be reached).
+    unavailable_until: Option<Instant>,
 }
 
 #[derive(Default)]
 struct HubState {
-    session: Option<Arc<HolderSession>>,
-    /// No new attempt before this (a holder that could not be started or reached).
-    unavailable_until: Option<Instant>,
+    seats: [Seat; 2],
 }
 
-/// The node's holder: finds the running one, or starts one when an agent needs it, and says "none" when it cannot.
+/// What can be read without waiting for a start in progress.
+#[derive(Default)]
+struct Current {
+    sessions: [Option<Arc<HolderSession>>; 2],
+    /// Sessions whose link failed, each since when, while their holder's process runs on: it may still run their agents
+    /// ([`HolderHub::make_free`]).
+    lost: Vec<(Arc<HolderSession>, Instant)>,
+    /// No holder is started before this: one could not be, or could not be used.
+    no_start_until: Option<Instant>,
+}
+
+impl Current {
+    fn live(&self) -> impl Iterator<Item = &Arc<HolderSession>> {
+        self.sessions.iter().flatten().filter(|s| !s.gone())
+    }
+
+    /// Puts the sessions that failed out of use.
+    fn drop_gone(&mut self) {
+        for at in &mut self.sessions {
+            if let Some(s) = at.take_if(|s| s.gone()) {
+                self.lost.push((s, Instant::now()));
+            }
+        }
+        self.lost.retain(|(s, _)| !s.watch.ended());
+    }
+
+    fn may_start(&self) -> bool {
+        self.no_start_until.is_none_or(|t| Instant::now() >= t)
+    }
+}
+
+/// The node's holders: finds the running ones, or starts one when an agent needs it, and says "none" when it cannot. ADR-0079
+/// Amendment B: a new agent goes to a holder of the newest link version, started beside an older one that keeps its agents until their end.
 pub struct HolderHub {
     setup: HolderSetup,
     state: Mutex<HubState>,
-    /// The session in use, readable without waiting for a start in progress (the supervision tick asks which holder agents are in).
-    current: Mutex<Option<Arc<HolderSession>>>,
+    /// The sessions in use, readable without waiting for a start in progress (the supervision tick asks which holder agents are in).
+    current: Mutex<Current>,
+    /// When this node said that it started ([`Self::allow_beside`]).
+    up_since: std::sync::OnceLock<Instant>,
+    /// A thread takes the holders whose link failed again ([`Self::settle`]).
+    settling: AtomicBool,
     lose_reply: Arc<AtomicBool>,
     /// Test hook ([`HolderHub::speak_below_passing`]): connect as a node of link version 3 at most.
     below_passing: AtomicBool,
+    /// Test hook ([`HolderHub::start_speaking`]), 0: off.
+    start_speaking: std::sync::atomic::AtomicU16,
     /// t-11636 slice 4b: kept agents' grants waiting for their job to end (the supervision tick asks, [`Self::kept_ends`]).
     kept_ends: crate::kept::KeptEnds,
     /// t-13472 ([`Self::spare`]).
     spare: std::sync::OnceLock<Box<Spare>>,
+}
+
+/// Whether a second holder can be started beside an older one here: its socket's path fits this system's limit.
+pub fn room_beside(home: &std::path::Path) -> bool {
+    agora_platform::HOLDER_BUILT
+        && agora_platform::local_socket_fits(&socket_in(home, Place::Second))
 }
 
 impl HolderHub {
@@ -1320,9 +1476,12 @@ impl HolderHub {
         Self {
             setup,
             state: Mutex::new(HubState::default()),
-            current: Mutex::new(None),
+            current: Mutex::default(),
+            up_since: std::sync::OnceLock::new(),
+            settling: AtomicBool::new(false),
             lose_reply: Arc::new(AtomicBool::new(false)),
             below_passing: AtomicBool::new(false),
+            start_speaking: std::sync::atomic::AtomicU16::new(0),
             kept_ends: crate::kept::KeptEnds::default(),
             spare: std::sync::OnceLock::new(),
         }
@@ -1347,13 +1506,50 @@ impl HolderHub {
         self.below_passing.store(true, Ordering::Release);
     }
 
-    /// The session is not to be used any more (an agent it handed over could not be settled): the next start tries again after
-    /// [`BACKOFF`], ending whatever the holder still holds that this node does not track.
-    pub fn retire_session(&self) {
+    /// Test hook: the holders this hub starts speak link version `newest` at most, as an earlier release's (debug builds only).
+    #[doc(hidden)]
+    pub fn start_speaking(&self, newest: u16) {
+        self.start_speaking.store(newest, Ordering::Release);
+    }
+
+    /// `session` is not to be used any more (an agent it handed over could not be settled): the next start tries its holder again after
+    /// [`BACKOFF`], ending whatever that still holds that this node does not track.
+    pub fn retire_session(&self, session: &HolderSession) {
         let mut st = self.st();
-        st.session = None;
-        st.unavailable_until = Some(Instant::now() + BACKOFF);
-        self.set_current(None);
+        let seat = &mut st.seats[session.place as usize];
+        if seat
+            .session
+            .as_ref()
+            .is_some_and(|s| s.start == session.start && s.pid == session.pid)
+        {
+            seat.session = None;
+            seat.unavailable_until = Some(Instant::now() + BACKOFF);
+            let mut current = self.current();
+            current.drop_gone();
+            current.sessions[session.place as usize] = None;
+        }
+    }
+
+    /// ADR-0079 Amendment B decision 3: this node said that it started, so its supervisor keeps the release: from [`BESIDE_AFTER`] on a
+    /// holder may be started beside an older one. Never called: agents go to the holder that runs, whatever it speaks.
+    pub fn allow_beside(&self) {
+        let _ = self.up_since.set(Instant::now());
+    }
+
+    fn beside_allowed(&self) -> bool {
+        self.up_since
+            .get()
+            .is_some_and(|t| t.elapsed() >= BESIDE_AFTER)
+            && room_beside(&self.setup.home)
+    }
+
+    /// The link version a holder has to speak to get a new agent.
+    fn newest(&self) -> u16 {
+        if self.below_passing.load(Ordering::Acquire) {
+            crate::holder_link::LINK_VERSION_PROOF
+        } else {
+            crate::holder_link::LINK_VERSION_NEWEST
+        }
     }
 
     /// Test hook: the next agent the holder starts for this node is started but its answer is lost.
@@ -1364,18 +1560,28 @@ impl HolderHub {
 
     /// Never start a holder for a shutdown. Only the existing authenticated link can accept this run.
     pub(crate) fn save_vt(&self, agent: &str, pid: u32, data: &[u8]) {
-        let session = self
-            .current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(session) = session {
+        if let Some(session) = self.holding(agent) {
             let _ = session.call(|c| c.save_vt(agent, pid, data));
         }
     }
 
-    fn set_current(&self, s: Option<Arc<HolderSession>>) {
-        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = s;
+    fn current(&self) -> MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The live session `agent` is in; the latest when it was in both.
+    pub fn holding(&self, agent: &str) -> Option<Arc<HolderSession>> {
+        let current = self.current();
+        let mut found: Option<(u64, &Arc<HolderSession>)> = None;
+        for s in current.live() {
+            if let Some(at) = s
+                .began(agent)
+                .filter(|at| found.is_none_or(|(f, _)| *at > f))
+            {
+                found = Some((at, s));
+            }
+        }
+        found.map(|(_, s)| Arc::clone(s))
     }
 
     /// Ends every agent a new attach handed over that this node does not track (ending a running one, releasing an ended one), so none
@@ -1416,106 +1622,267 @@ impl HolderHub {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// At the node's start: attaches to the holder that is already running (what a node before this one left), with the terminals and
-    /// output it holds. `None` when no holder runs or it cannot be used (then agents run in the node).
-    pub fn attach_existing(&self) -> Option<(Arc<HolderSession>, Vec<Held>, Vec<HeldPipe>)> {
-        if !agora_platform::HOLDER_BUILT {
-            return None;
-        }
-        let mut st = self.st();
-        match open(
+    fn open(&self, place: Place, spare: Option<&Spare>) -> Result<Opened, Why> {
+        open(
             &self.setup,
+            place,
             &self.lose_reply,
             self.below_passing.load(Ordering::Acquire),
-            None,
-        ) {
-            Ok(Opened {
-                session,
-                held,
-                pipes,
-            }) => {
-                st.session = Some(Arc::clone(&session));
-                self.set_current(Some(Arc::clone(&session)));
-                Some((session, held, pipes))
-            }
-            Err(_) => None,
-        }
+            spare,
+        )
     }
 
-    /// A live session for a new agent: the one the node has, or a new one, starting the holder when none runs. `None` when there is no
-    /// holder to be had, which makes the caller run the agent itself.
+    fn take(&self, st: &mut HubState, session: &Arc<HolderSession>) {
+        let at = session.place as usize;
+        st.seats[at] = Seat {
+            session: Some(Arc::clone(session)),
+            unavailable_until: None,
+        };
+        self.current().sessions[at] = Some(Arc::clone(session));
+    }
+
+    /// At the node's start: attaches to the holders that are already running (what a node before this one left), each with the terminals
+    /// and output it holds. Empty when none runs or none can be used (then agents run in the node).
+    pub fn attach_existing(&self) -> Vec<(Arc<HolderSession>, Vec<Held>, Vec<HeldPipe>)> {
+        if !agora_platform::HOLDER_BUILT {
+            return Vec::new();
+        }
+        let mut st = self.st();
+        Place::ALL
+            .into_iter()
+            .filter_map(|place| {
+                let opened = self.open(place, None).ok()?;
+                self.take(&mut st, &opened.session);
+                Some((opened.session, opened.held, opened.pipes))
+            })
+            .collect()
+    }
+
+    /// A live session for a new agent: of a holder with the newest link version, started when none runs and a place is free; else of an
+    /// older one that runs. `None` when there is no holder to be had, which makes the caller run the agent itself.
     pub fn session(&self) -> Option<Arc<HolderSession>> {
         if !agora_platform::HOLDER_BUILT {
             return None;
         }
-        let mut st = self.st();
-        if let Some(s) = st.session.as_ref().filter(|s| !s.gone()) {
+        let newest = self.newest();
+        // Not behind the lock below, under which a holder that does not answer may be asked (decision 5).
+        if let Some(s) = self.current().live().find(|s| s.takes_new(newest)) {
             return Some(Arc::clone(s));
         }
-        st.session = None;
-        self.set_current(None);
-        if st.unavailable_until.is_some_and(|t| Instant::now() < t) {
-            return None;
-        }
-        let session = match open(
-            &self.setup,
-            &self.lose_reply,
-            self.below_passing.load(Ordering::Acquire),
-            self.spare.get().map(|s| s.as_ref()),
-        ) {
-            Ok(Opened {
-                session: s,
-                held,
-                pipes,
-            }) => {
-                // A holder that still holds agents this node does not track (its own link broke while the holder lived: the node
-                // already counts them ended): they are ended, not left attached and unread, and the session is used only if all were.
-                if Self::end_unadopted_all(&s, held, pipes) {
-                    Some(s)
-                } else {
-                    None
-                }
-            }
-            Err(Why::Spared) => {
-                // Operational log, not UI text.
-                crate::log_line!(
-                    "holder: it keeps agents this node could not take up at its start (it did not answer then): they run on and are \
-                     taken up at the next start; agents started now run in the node"
-                );
-                None
-            }
-            Err(Why::Other) => None,
-            Err(Why::NoHolder) => self.start_and_open(),
+        // Chosen under one lock, so two starts at once make one holder.
+        let mut st = self.st();
+        self.drop_gone(&mut st);
+        let current = |st: &HubState| {
+            st.seats
+                .iter()
+                .filter_map(|s| s.session.clone())
+                .find(|s| s.takes_new(newest))
         };
-        match session {
+        if let Some(s) = current(&st) {
+            return Some(s);
+        }
+        let mut free = None;
+        for place in Place::ALL {
+            if st.seats[place as usize].session.is_some() {
+                continue;
+            }
+            match self.reopen_in(&mut st, place) {
+                Ok(Some(s)) if s.link_version >= newest => return Some(s),
+                Err(Why::NoHolder) => free = free.or(Some(place)),
+                _ => {}
+            }
+        }
+        let older = st
+            .seats
+            .iter()
+            .filter_map(|s| s.session.clone())
+            .max_by_key(|s| s.link_version);
+        // The second place is only for a holder beside one that has the first.
+        let free = free.filter(|p| {
+            self.current().may_start()
+                && ((*p == Place::First && older.is_none()) || self.beside_allowed())
+        });
+        let Some(place) = free else {
+            return older;
+        };
+        match self.start_and_open(place) {
             Some(s) => {
-                st.unavailable_until = None;
-                st.session = Some(Arc::clone(&s));
-                self.set_current(Some(Arc::clone(&s)));
+                self.take(&mut st, &s);
                 Some(s)
             }
             None => {
-                st.unavailable_until = Some(Instant::now() + BACKOFF);
-                None
+                self.current().no_start_until = Some(Instant::now() + BACKOFF);
+                older
             }
         }
     }
 
-    fn start_and_open(&self) -> Option<Arc<HolderSession>> {
-        let pid = start_holder(&self.setup).ok()?;
+    fn drop_gone(&self, st: &mut HubState) {
+        for seat in &mut st.seats {
+            seat.session.take_if(|s| s.gone());
+        }
+        self.current().drop_gone();
+    }
+
+    /// Before `agent` starts anywhere: no holder runs a copy of it from before. One that has it ends it; one whose link failed while its
+    /// process runs on is taken again first ([`Self::settle`]), and only a start of an agent it may have waits for that. An error when
+    /// that could not be settled: the start is then not made, so two copies never run.
+    pub(crate) fn make_free(self: &Arc<Self>, agent: &str) -> Result<(), NotFree> {
+        let end = Instant::now() + FREE_WAIT;
+        loop {
+            if let Some(since) = self.unsettled(agent) {
+                if Instant::now() >= end {
+                    return Err(NotFree::Late(since));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let Some(had) = self.holding(agent) else {
+                return Ok(());
+            };
+            if let Some(late) = had.late() {
+                return Err(NotFree::Late(late));
+            }
+            if had.end_agent(agent).is_ok() {
+                had.forget(agent);
+                return Ok(());
+            }
+            // Its link failed or it ended meanwhile: looked at again above. One that lives and did not end the agent has it still.
+            if !had.gone() {
+                return Err(had.late().map_or(NotFree::Refused, NotFree::Late));
+            }
+        }
+    }
+
+    /// Since when a holder that may run `agent` could not be asked, its process running on. Starts [`Self::settle`] for any such holder.
+    pub(crate) fn unsettled(self: &Arc<Self>, agent: &str) -> Option<Duration> {
+        let (any, since) = {
+            let mut current = self.current();
+            current.drop_gone();
+            let since = current
+                .lost
+                .iter()
+                .find(|(s, _)| s.may_have(agent))
+                .map(|(_, since)| since.elapsed());
+            (!current.lost.is_empty(), since)
+        };
+        if any {
+            self.settle();
+        }
+        since
+    }
+
+    /// Takes the holders whose link failed again, on a thread of its own, until none is left: one that does not answer holds up nobody
+    /// who does not need it.
+    fn settle(self: &Arc<Self>) {
+        if self.settling.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        let run = move || loop {
+            let Some(hub) = me.upgrade() else {
+                return;
+            };
+            if crate::stop_or_shutdown() || !hub.settle_once() {
+                hub.settling.store(false, Ordering::Release);
+                return;
+            }
+            drop(hub);
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        if std::thread::Builder::new()
+            .name("held-settle".into())
+            .spawn(run)
+            .is_err()
+        {
+            self.settling.store(false, Ordering::Release);
+        }
+    }
+
+    /// `true` while a holder is still to be taken again.
+    fn settle_once(&self) -> bool {
+        let mut st = self.st();
+        self.drop_gone(&mut st);
+        let places: Vec<Place> = self.current().lost.iter().map(|(s, _)| s.place).collect();
+        for place in places {
+            if st.seats[place as usize].session.is_none() {
+                let _ = self.reopen_in(&mut st, place);
+            }
+        }
+        !self.current().lost.is_empty()
+    }
+
+    /// After `broken` failed: takes its holder again, when it still runs, which ends what it keeps that this node does not track.
+    /// `true` once a holder can have none of it: it was taken again, or no holder runs there.
+    pub(crate) fn reopen(&self, broken: &HolderSession) -> bool {
+        let mut st = self.st();
+        self.drop_gone(&mut st);
+        if st.seats[broken.place as usize].session.is_some() {
+            return true;
+        }
+        matches!(
+            self.reopen_in(&mut st, broken.place),
+            Ok(Some(_)) | Err(Why::NoHolder)
+        )
+    }
+
+    /// Takes the holder that runs in `place`, which has no session. `Ok(None)`: it is not asked again yet, or keeps what could not be
+    /// ended.
+    fn reopen_in(
+        &self,
+        st: &mut HubState,
+        place: Place,
+    ) -> Result<Option<Arc<HolderSession>>, Why> {
+        if st.seats[place as usize]
+            .unavailable_until
+            .is_some_and(|t| Instant::now() < t)
+        {
+            return Ok(None);
+        }
+        let taken = match self.open(place, self.spare.get().map(|s| s.as_ref())) {
+            // A holder that still holds agents this node does not track (its own link broke while the holder lived: the node
+            // already counts them ended): they are ended, not left attached and unread, and the session is used only if all were.
+            Ok(o) => Ok(Self::end_unadopted_all(&o.session, o.held, o.pipes).then_some(o.session)),
+            Err(why) => Err(why),
+        };
+        match &taken {
+            Ok(Some(s)) => {
+                self.take(st, s);
+                // What it had of an earlier session's agents was ended.
+                self.current()
+                    .lost
+                    .retain(|(l, _)| (l.pid, l.start) != (s.pid, s.start));
+            }
+            Err(Why::NoHolder) => {}
+            _ => st.seats[place as usize].unavailable_until = Some(Instant::now() + BACKOFF),
+        }
+        if matches!(taken, Err(Why::Spared)) {
+            // Operational log, not UI text.
+            crate::log_line!(
+                "holder: it keeps agents this node could not take up at its start (it did not answer then): they run on and are \
+                 taken up at the next start"
+            );
+        }
+        taken
+    }
+
+    fn start_and_open(&self, place: Place) -> Option<Arc<HolderSession>> {
+        let pid = start_holder(
+            &self.setup,
+            place,
+            self.start_speaking.load(Ordering::Acquire),
+        )
+        .ok()?;
         let end = Instant::now() + START_WAIT;
         loop {
-            match open(
-                &self.setup,
-                &self.lose_reply,
-                self.below_passing.load(Ordering::Acquire),
-                None,
-            ) {
+            match self.open(place, None) {
                 Ok(Opened {
                     session: s,
                     held,
                     pipes,
-                }) if held.is_empty() && pipes.is_empty() => return Some(s),
+                }) if held.is_empty() && pipes.is_empty() => {
+                    return Some(s);
+                }
                 Err(Why::NoHolder) if Instant::now() < end => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
@@ -1528,46 +1895,42 @@ impl HolderHub {
         }
     }
 
-    /// The link version agreed with the holder, while a live session exists.
+    /// The link version agreed with the holder, while a live session exists; the lower one of two, so nothing is said of all this
+    /// node's agents that is true of the newer holder's only.
     pub fn link_version(&self) -> Option<u16> {
-        self.current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|s| !s.gone())
-            .map(|s| s.link_version)
+        self.current().live().map(|s| s.link_version).min()
     }
 
-    /// ADR-0160 Amendment B decision 2: whether the live session has kept a confined terminal agent ([`HolderSession::start_confined`] or
+    /// ADR-0160 Amendment B decision 2: whether a live session has kept a confined terminal agent ([`HolderSession::start_confined`] or
     /// [`HolderSession::note_confined_kept`]). `false` with no live session.
     pub fn confined_kept(&self) -> bool {
-        self.current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|s| !s.gone())
-            .is_some_and(|s| s.confined_kept.load(Ordering::Acquire))
+        self.current()
+            .live()
+            .any(|s| s.confined_kept.load(Ordering::Acquire))
     }
 
-    /// ADR-0202 decision 1: how long the holder in use has owed an answer; `None` while it answers or there is none.
+    /// ADR-0202 decision 1: how long the holder a new agent would go to has owed an answer; `None` while it answers, there is none, or
+    /// another can be started beside it (ADR-0079 Amendment B decision 5).
     pub fn late(&self) -> Option<Duration> {
-        self.live()?.late()
+        let newest = self.newest();
+        let beside = self.beside_allowed();
+        let current = self.current();
+        let new = current.live().find(|s| s.takes_new(newest)).cloned();
+        if let Some(s) = new {
+            drop(current);
+            return s.late();
+        }
+        if beside && current.may_start() && current.live().count() < Place::ALL.len() {
+            return None;
+        }
+        let older = current.live().max_by_key(|s| s.link_version).cloned();
+        drop(current);
+        older.and_then(|s| s.late())
     }
 
-    /// The session in use.
-    pub(crate) fn live(&self) -> Option<Arc<HolderSession>> {
-        let current = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        current.clone().filter(|s| !s.gone())
-    }
-
-    /// The holder's process, as the ledger records it, while a live session exists.
-    pub fn identity(&self) -> Option<(u32, u64)> {
-        self.current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|s| !s.gone())
-            .map(|s| (s.pid, s.start))
+    /// The process of the holder `agent` is in, as the ledger records it, while that has a live session.
+    pub fn identity_for(&self, agent: &str) -> Option<(u32, u64)> {
+        self.holding(agent).map(|s| (s.pid, s.start))
     }
 }
 
@@ -1629,6 +1992,15 @@ impl HolderConfined {
             agora_platform::HOLDER_RUNS_STEP && self.hub.is_some(),
             self.hub.as_ref().and_then(|h| h.link_version()),
         )
+    }
+
+    /// t-15499: whether agents run in a holder that speaks an older link than this build, for `node.keeper.older.v1`: read from the
+    /// holder's own notes, so a holder this node refuses counts too.
+    pub fn older_keeper(&self) -> bool {
+        self.hub.as_ref().is_some_and(|h| {
+            let newest = crate::holder_link::LINK_VERSION_NEWEST;
+            !crate::holder_note::older_keepers(&h.setup.home, newest).is_empty()
+        })
     }
 
     /// [`holder_confined_terminals_offered`], read at each dial and while a link is up, like [`Self::offered`].

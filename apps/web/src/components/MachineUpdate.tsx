@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { compareVersions, localNetworkHint, UPDATE_START_WAIT_MS, versionShape, updatable, updateErrorKey, UPDATE_OUTCOME, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { errorText, refusalOf, refusalSentence, UNCERTAIN, type Refusal } from '../net/errorText';
 import type { AgentTileModel } from '../model';
-import { updateAgentsLines } from '../net/nodeRestart';
+import { keeperOlder, updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -154,6 +154,10 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
             <div><dt>{t('machine-update-agents')}</dt><dd>{updateAgentsLines(machine, agents).map(([key, count]) => t(key, { count })).join(' ')}</dd></div>
           </dl>
           <p className="m-0">{t('machine-update-restarts')}</p>
+          {keeperOlder(machine) && <div className="grid gap-1" data-keeper-older>
+            <p className="m-0 font-medium">{t('machine-keeper-older-title')}</p>
+            <p className="muted m-0">{t('machine-keeper-older')}</p>
+          </div>}
           {hubMachine === machine.id
             ? <p className="m-0">{t('machine-update-hub-here', { version: offer.version })}</p>
             : hubMachine === undefined && <p className="muted m-0">{t('machine-update-hub-note', { version: offer.version })}</p>}

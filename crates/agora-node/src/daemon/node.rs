@@ -28,6 +28,14 @@ fn checkouts_of(projects: &[PathBuf]) -> Vec<Result<git::CheckoutInfo, git::GitE
 }
 
 impl Node {
+    /// The hub of this node's terminal holders, when it may use one.
+    pub fn holder_hub(&self) -> Option<Arc<crate::holder::HolderHub>> {
+        self.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .holder_hub()
+    }
+
     pub fn start(cfg: &NodeConfig) -> Result<Self, NodeError> {
         Self::start_with_event_cap(cfg, EVENT_BUFFER_BYTES)
     }

@@ -158,6 +158,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
   exits and preserve the deadlines for retries, approvals and restarts. Compare the
   [measured response times](../design/performance.md#how-much-of-the-idle-node-goes-to-the-inbox-writer-t-13360).
+- **A start can wait behind a keeper that does not answer** (t-15499; as before it). When a keeper's link failed, it is silent, and no keeper of
+  the newest version runs, the start of another agent waits up to 10 s for it, once in 30 s.
 - **Agents of a keeper that was silent at the node's start wait for the next start** (t-13472). They run on and are shown as interrupted,
   still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
   of the start (hooks files, kept sessions, job recipes) to spare them first. The window cannot say either of this truthfully yet:

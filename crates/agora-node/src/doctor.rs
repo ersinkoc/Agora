@@ -468,11 +468,15 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         // ADR-0160 Amendment A: whether confined agents start through the holder (and outlive the node's restart).
         out.extend(hold_check(std::env::consts::OS, policy.sandbox.hold()));
         // The default-on commit: a keeper still running from before link version 7 cannot start confined agents, so until it is
-        // replaced they start in the local service although the policy holds them.
+        // replaced they start in the local service although the policy holds them. Not said when a newer one runs beside it or can
+        // be started there (t-15499): agents that start now go to that one.
+        let beside = crate::holder::room_beside(&inputs.agora_home);
         out.extend(hold_keeper_check(
             std::env::consts::OS,
-            policy.sandbox.hold(),
-            crate::holder_note::running_holder(&inputs.agora_home).map(|h| (h.pid, h.version)),
+            policy.sandbox.hold() && !beside,
+            crate::holder_note::running_holders(&inputs.agora_home)
+                .map(|h| (h.pid, h.version))
+                .min_by_key(|h| h.1),
             crate::holder_note::keeper_without_confined_start(&inputs.agora_home),
         ));
         out.extend(shm_check(namespaces));
@@ -1867,43 +1871,52 @@ pub fn holder_checks_with(home: &Path, descriptor_logins: bool) -> Vec<Check> {
         LINK_VERSION_PROOF
     };
 
-    let Some(holder) = crate::holder_note::running_holder(home) else {
-        return Vec::new();
+    // t-15499: whether agents that start from now on get a holder of this version (the wording says what to do about the old one).
+    let beside = if crate::holder::room_beside(home) {
+        "yes"
+    } else {
+        "no"
     };
     let mut checks = Vec::new();
-    // t-6783: a holder of link version 1 or 2 is refused (the node's note names it). It and its agents run on, unseen, until
-    // `agora down --agents` or a reboot.
-    if let Some(refused) = holder.as_refused(home) {
-        // The detail is the count of agents it keeps (a number, for the sentence's plural).
-        let mut c = check("holder-refused", Status::Warn, refused.kept.to_string());
-        c.args.push(("pid", refused.pid.to_string()));
-        c.args.push(("version", refused.version.to_string()));
-        checks.push(c);
-        return checks;
-    }
-    if !agora_platform::HOLDER_PROOF_REQUIRED && holder.version < legacy_below {
-        let mut legacy = check(
-            "holder-link-legacy",
-            Status::Warn,
-            holder.version.to_string(),
-        );
-        legacy.args.push(("pid", holder.pid.to_string()));
-        checks.push(legacy);
-    } else if holder.version < LINK_VERSION_TOKEN {
-        let mut old = check("holder-no-tokens", Status::Warn, holder.version.to_string());
-        old.args.push(("pid", holder.pid.to_string()));
-        checks.push(old);
+    for holder in crate::holder_note::running_holders(home) {
+        // t-6783: a holder of link version 1 or 2 is refused (the node's note names it). It and its agents run on, unseen, until
+        // `agora down --agents` or a reboot.
+        if let Some(refused) = holder.as_refused(home) {
+            // The detail is the count of agents it keeps (a number, for the sentence's plural).
+            let mut c = check("holder-refused", Status::Warn, refused.kept.to_string());
+            c.args.push(("pid", refused.pid.to_string()));
+            c.args.push(("version", refused.version.to_string()));
+            c.args.push(("beside", beside.to_string()));
+            checks.push(c);
+            continue;
+        }
+        if !agora_platform::HOLDER_PROOF_REQUIRED && holder.version < legacy_below {
+            let mut legacy = check(
+                "holder-link-legacy",
+                Status::Warn,
+                holder.version.to_string(),
+            );
+            legacy.args.push(("pid", holder.pid.to_string()));
+            legacy.args.push(("beside", beside.to_string()));
+            checks.push(legacy);
+        } else if holder.version < LINK_VERSION_TOKEN {
+            let mut old = check("holder-no-tokens", Status::Warn, holder.version.to_string());
+            old.args.push(("pid", holder.pid.to_string()));
+            old.args.push(("beside", beside.to_string()));
+            checks.push(old);
+        }
     }
     checks
 }
 
 /// t-12464: under a keeper that is too old ([`holder_checks`] named it), starting an agent again helps only until the node's next restart,
-/// so `mesh-host-restarted` becomes `mesh-host-restarted-keeper`, whose sentence says so.
+/// so `mesh-host-restarted` becomes `mesh-host-restarted-keeper`, whose sentence says so. Not where a new start gets a keeper of this
+/// version beside the old one (t-15499): there it does last.
 pub fn say_keeper_first(checks: &mut [Check]) {
-    if !checks
-        .iter()
-        .any(|c| matches!(c.id, "holder-no-tokens" | "holder-link-legacy"))
-    {
+    if !checks.iter().any(|c| {
+        matches!(c.id, "holder-no-tokens" | "holder-link-legacy")
+            && c.args.contains(&("beside", "no".to_string()))
+    }) {
         return;
     }
     for c in checks {
@@ -4106,17 +4119,27 @@ mod tests {
     /// t-12464: "start it again" alone would send the person in a circle while the keeper is too old.
     #[test]
     fn a_host_run_lost_under_an_old_keeper_is_said_with_the_keeper() {
-        let ids = |keeper: Option<&'static str>| {
+        let ids_with = |keeper: Option<&'static str>, beside: &str| {
             let mut checks = vec![check("mesh-host-restarted", Status::Warn, "agent-7")];
-            checks.extend(keeper.map(|id| check(id, Status::Warn, "8")));
+            checks.extend(keeper.map(|id| {
+                let mut c = check(id, Status::Warn, "8");
+                c.args.push(("beside", beside.to_string()));
+                c
+            }));
             say_keeper_first(&mut checks);
             (checks[0].id, checks[0].detail.clone())
         };
+        let ids = |keeper| ids_with(keeper, "no");
         assert_eq!(ids(None), ("mesh-host-restarted", "agent-7".into()));
         for keeper in ["holder-no-tokens", "holder-link-legacy"] {
             assert_eq!(
                 ids(Some(keeper)),
                 ("mesh-host-restarted-keeper", "agent-7".into())
+            );
+            // A new start gets a keeper of this version beside the old one: starting it again is the whole answer.
+            assert_eq!(
+                ids_with(Some(keeper), "yes"),
+                ("mesh-host-restarted", "agent-7".into())
             );
         }
     }

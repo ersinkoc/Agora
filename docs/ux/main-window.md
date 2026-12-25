@@ -547,7 +547,9 @@ from the hub (`node.update.v1`) and names its release target and update channel,
 than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version
 now and the new one, the channel, how many agents keep running (and how many confined to their folder stop, as for a restart, none on a machine that offers
 `node.holder.confined.v1`, and only the adapters on one that offers `node.holder.confined_terminals.v1`), and that the machine restarts its node (and goes back to the version it
-runs if the new one does not start). **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
+runs if the new one does not start). While agents of the machine run in a keeper from an earlier version (`node.keeper.older.v1`, t-15499)
+the dialog, the machine's card and its Overview also say that they keep running, that Agora may know their state only from their screens
+after a restart, and that the older part ends by itself with its last agent. **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
 release and sends it. The dialog names the machine by its id too when that differs from its name, and, since the window does not know
 which machine runs the hub, always says that on the hub's machine the hub shares the program and starts with the new version next time
 (decision 9). What is shown is frozen when the dialog opens, so it stays through the machine's restart (it says when the machine is out

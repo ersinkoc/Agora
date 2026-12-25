@@ -227,6 +227,9 @@ pub const NODE_HOLDER_CONFINED_V1: &str = "node.holder.confined.v1";
 /// answered, or a take-up whose check passed); the hub publishes it, and the window's dialogs then count such a machine's confined
 /// terminal agents as kept and its confined adapters as stopping.
 pub const NODE_HOLDER_CONFINED_TERMINALS_V1: &str = "node.holder.confined_terminals.v1";
+/// t-15499: agents on this machine run in a holder an earlier version started, which speaks an older holder link than the node. Offered
+/// only while such a holder keeps an agent; the hub publishes it, and the window says what it means. It allows nothing.
+pub const NODE_KEEPER_OLDER_V1: &str = "node.keeper.older.v1";
 /// ADR-0019 Amendment D (t-6172): the hub restarts into the program it runs on its owner's word (`HubRestartPlain`), under
 /// `agora supervise hub`. Named in the schema step; offered by nobody until the hub step.
 pub const HUB_RESTART_PLAIN_V1: &str = "hub.restart.plain.v1";
@@ -481,6 +484,7 @@ pub const NAMED: &[&str] = &[
     NODE_RESTART_V1,
     NODE_HOLDER_CONFINED_V1,
     NODE_HOLDER_CONFINED_TERMINALS_V1,
+    NODE_KEEPER_OLDER_V1,
     HUB_RESTART_PLAIN_V1,
     NODE_RENAME_V1,
     FLOW_V1,

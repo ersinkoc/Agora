@@ -102,6 +102,9 @@ pub(super) fn saved_ask_binding(root: &Path, agent: &str) -> Option<String> {
     agora_adapters::inject::ask_binding_in_settings(&text)
 }
 
+/// The held agents, and of each its holder's process where that is known ([`Supervisor::held_agents`]).
+pub type HeldAgents = (Vec<AgentId>, std::collections::HashMap<AgentId, (u32, u64)>);
+
 impl Supervisor {
     /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).
     pub fn set_hooks_root(&mut self, root: PathBuf) {
@@ -384,15 +387,15 @@ impl Supervisor {
         self.worktree_hook = Some(hook);
     }
 
-    /// The holder this node uses, if any (tests).
-    #[doc(hidden)]
+    /// This node's terminal holders, if any.
     pub fn holder_hub(&self) -> Option<std::sync::Arc<HolderHub>> {
         self.holder.clone()
     }
 
-    /// ADR-0079 decision 9: the agents whose process is the holder's, and the holder's process (pid and start time), for the ledger.
-    pub fn held_agents(&self) -> (Vec<AgentId>, Option<(u32, u64)>) {
-        let ids = self
+    /// ADR-0079 decision 9: the agents whose process is a holder's, and each one's holder (pid and start time) while that has a live
+    /// session, for the ledger.
+    pub fn held_agents(&self) -> HeldAgents {
+        let ids: Vec<AgentId> = self
             .agents
             .iter()
             .filter(|(_, e)| e.terminal.as_ref().is_some_and(TerminalHandle::is_held))
@@ -405,12 +408,26 @@ impl Supervisor {
                     .map(|(id, _)| id.clone()),
             )
             .collect();
-        (ids, self.holder.as_ref().and_then(|h| h.identity()))
+        let holders = ids
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.holder_of(id)?)))
+            .collect();
+        (ids, holders)
     }
 
-    /// ADR-0202 decision 1: whether the holder in use owes an answer.
-    pub(super) fn keeper_is_late(&self) -> bool {
-        self.holder.as_ref().is_some_and(|h| h.late().is_some())
+    /// The holder `id` runs in: its pid and start time.
+    fn holder_of(&self, id: &AgentId) -> Option<(u32, u64)> {
+        self.holder.as_ref()?.identity_for(id.as_str())
+    }
+
+    /// ADR-0202 decision 1: whether a start of `id` has to wait for a holder that owes an answer: the one a new agent would go to, or
+    /// the one that may still have `id`.
+    pub(super) fn keeper_is_late(&self, id: &AgentId) -> bool {
+        self.holder.as_ref().is_some_and(|h| {
+            h.late().is_some()
+                || h.holding(id.as_str()).is_some_and(|s| s.late().is_some())
+                || h.unsettled(id.as_str()).is_some()
+        })
     }
 
     /// The holder's session `id` runs through; `None` when it runs in the node itself.
@@ -427,7 +444,7 @@ impl Supervisor {
                 .adapters
                 .get(id)
                 .is_some_and(|e| e.running && e.adapter.as_ref().is_some_and(Adapter::is_held));
-        self.holder.as_ref().filter(|_| held)?.live()
+        self.holder.as_ref().filter(|_| held)?.holding(id.as_str())
     }
 
     /// ADR-0202 decision 1: the refusal of a stop of `id`, which runs in a holder that owes an answer. `None` when it can be asked.
@@ -462,7 +479,7 @@ impl Supervisor {
     pub fn held_adapter_snapshot(&self, id: &AgentId) -> Option<HeldAdapterSnapshot> {
         let e = self.adapters.get(id).filter(|e| e.running)?;
         let adapter = e.adapter.as_ref().filter(|a| a.is_held())?;
-        let holder = self.holder.as_ref().and_then(|h| h.identity())?;
+        let holder = self.holder_of(id)?;
         let run = e.run_id?;
         let process = agora_platform::process_identity(adapter.pid()).ok()?;
         if super::held_run_of(&process) != Some(run) {
@@ -488,7 +505,7 @@ impl Supervisor {
         if !terminal.is_held() {
             return None;
         }
-        let holder = self.holder.as_ref().and_then(|h| h.identity())?;
+        let holder = self.holder_of(id)?;
         let process = agora_platform::process_identity(terminal.pid()).ok()?;
         let view = self.list().into_iter().find(|v| &v.id == id)?;
         let run = view.run_id?;

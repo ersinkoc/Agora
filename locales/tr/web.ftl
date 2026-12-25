@@ -2989,6 +2989,8 @@ machine-update-agents-others-keep = { $count ->
     [one] Diğer 1 ajanı çalışmaya devam eder.
    *[other] Diğer { $count } ajanı çalışmaya devam eder.
 }
+machine-keeper-older-title = Buradaki bazı ajanlar Agora'nın önceki bir sürümünden kalan parçada çalışıyor
+machine-keeper-older = Çalışmaya devam ederler. Agora bu makinede yeniden başladıktan sonra durumlarını yalnızca ekranlarından bilebilir. Eski parça, içindeki son ajanla birlikte kendiliğinden kapanır; bir şey yapmanız gerekmez.
 machine-update-restarts = Makine üzerindeki Agora'yı yeniden başlatır; yeni sürüm ajanları yeniden üstlenir. Yeni sürüm başlamazsa makine şu an çalıştırdığı sürüme geri döner.
 machine-update-hub-here = Bu makine Agora'nızı da aynı Agora klasöründen çalıştırıyor: Agora'nız çalışmaya devam eder ve ikisi aynı programı kullanıyorsa bir sonraki açılışında { $version } ile başlar.
 machine-update-hub-note = Agora'nız da bu makinede çalışıyorsa ikisi aynı programı kullanır: Agora'nız çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.

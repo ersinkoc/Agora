@@ -19,6 +19,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use agora_i18n::{key, Arg};
+use agora_node::holder_note::Place;
 use agora_node::link_state::{self, LinkState};
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 use agora_tui::client::{sign_in, Hub, Session, Update};
@@ -2711,7 +2712,9 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 }
                 if let Agents::Running(n) = agents {
                     detail(say, key!("status-agents"), &[("count", n.into())]);
-                } else if let Some((_, n)) = crate::hold::read_info(&h).filter(|(_, n)| *n > 0) {
+                } else if let Some(n) =
+                    Some(agora_node::holder_note::agents_kept(&h)).filter(|n| *n > 0)
+                {
                     // ADR-0079: the node is not running, the agents are; or it runs and does not say how many.
                     detail(
                         say,
@@ -2753,6 +2756,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         &[
                             ("count", (refused.kept as i64).into()),
                             ("pid", refused.pid.to_string().into()),
+                            (
+                                "beside",
+                                if agora_node::holder::room_beside(&h) {
+                                    "yes"
+                                } else {
+                                    "no"
+                                }
+                                .into(),
+                            ),
                         ],
                     );
                 }
@@ -2914,11 +2926,11 @@ pub(crate) fn stop_role(
 
 /// ADR-0079: what `agora down` does about the terminal holder, after the node is stopped. The holder keeps the agents running
 /// (plain `agora down` says how many); with `agents` it is asked to end them (`SIGTERM`: it ends every agent's group, then itself).
+///
+/// ADR-0079 Amendment B: a home can have two holders. Each is proved and ended alone, so one that cannot be ended does not keep the other.
 fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
-    let Some((pid, start, running)) = crate::hold::read_identity(h) else {
-        return false;
-    };
     if !agents {
+        let running = agora_node::holder_note::agents_kept(h);
         if running == 0 {
             return false;
         }
@@ -2928,6 +2940,46 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
         );
         return true;
     }
+    let mut any = false;
+    let mut stopped = None;
+    for place in Place::ALL {
+        match stop_holder_in(say, h, place, code) {
+            Stopped::Nothing => {}
+            Stopped::Said => any = true,
+            Stopped::Agents(n) => stopped = Some(stopped.unwrap_or(0) + n),
+        }
+    }
+    if let Some(n) = stopped {
+        say.out(key!("down-agents-stopped"), &[("count", (n as i64).into())]);
+    }
+    any || stopped.is_some()
+}
+
+/// What [`stop_holder_in`] did.
+enum Stopped {
+    /// No holder there, or it was not ended (said).
+    Nothing,
+    /// Something was ended, and each part said.
+    Said,
+    /// The holder ended with this many agents.
+    Agents(usize),
+}
+
+/// Ends the holder in one place with its agents.
+fn stop_holder_in(say: &Say, h: &Path, place: Place, code: &mut ExitCode) -> Stopped {
+    let Some((pid, start, running)) = crate::hold::read_identity(h, place) else {
+        // Its note names no process that runs. A holder that answers all the same is another one than the note says: never guessed at.
+        let until = Instant::now() + Duration::from_secs(1);
+        let socket = agora_node::holder_link::socket_in(h, place);
+        if agora_platform::local_connect_until(&socket, until).is_ok() {
+            say.err(
+                key!("down-holder-unproved"),
+                &[("path", place.dir(h).display().to_string().into())],
+            );
+            *code = ExitCode::from(1);
+        }
+        return Stopped::Nothing;
+    };
     let failed = |code: &mut ExitCode, reason: Arg| {
         say.err(
             key!("down-failed"),
@@ -2947,12 +2999,12 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
     // Only the holder `hold.pid` names (its pid and start time), never a process given its pid since (t-832).
     if let Err(e) = agora_platform::terminate_if_started(pid, start) {
         failed(code, e.to_string().into());
-        return false;
+        return Stopped::Nothing;
     }
     // The holder gives its agents a few seconds before it kills them.
     let end = Instant::now() + Duration::from_secs(10);
     let left = || {
-        crate::hold::read_info(h).is_some()
+        crate::hold::read_info(h, place).is_some()
             || kept
                 .iter()
                 .any(|(c, start)| agora_platform::process_start_time(*c) == Some(*start))
@@ -2960,18 +3012,18 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
     while left() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
     }
-    if crate::hold::read_info(h).is_some() {
-        return end_silent_holder(say, h, (pid, start), code);
+    if crate::hold::read_info(h, place).is_some() {
+        return if end_silent_holder(say, h, (pid, start), code) {
+            Stopped::Said
+        } else {
+            Stopped::Nothing
+        };
     }
     if left() {
         failed(code, say.text(key!("down-still-running"), &[]).into());
-        return false;
+        return Stopped::Nothing;
     }
-    say.out(
-        key!("down-agents-stopped"),
-        &[("count", (running as i64).into())],
-    );
-    true
+    Stopped::Agents(running)
 }
 
 /// ADR-0202 decision 2: the holder was asked to end and is still there: its agents are ended here, each one named, then the holder.

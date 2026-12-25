@@ -404,6 +404,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0160 Amendment B (t-10836): and that a macOS node keeps its confined terminal agents, not its adapters; a node offers it only on
     // the evidence of its keeper session.
     agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1,
+    // t-15499: publishes to windows that a node has agents in a holder from an earlier version; offered only while it has.
+    agora_protocol::handshake::NODE_KEEPER_OLDER_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
     // connections itself (its own `PreviewConnect`; a window's stays refused).
     "preview.v1",
@@ -6336,6 +6338,14 @@ mod tests {
     #[test]
     fn the_hub_agrees_on_a_node_keeping_its_confined_terminals() {
         let c = agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// t-15499: the hub agrees on a node's word that agents run in a holder from an earlier version, offered only while they do.
+    #[test]
+    fn the_hub_agrees_on_a_node_with_an_older_keeper() {
+        let c = agora_protocol::handshake::NODE_KEEPER_OLDER_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }

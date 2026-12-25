@@ -51,6 +51,8 @@ pub const LINK_VERSION_KEPT: u16 = 8;
 /// holder made, and `TerminalToken` (79), the holder handing it back right before that agent's terminal in its answer to `Attach`.
 /// Nothing of version 8 changes.
 pub const LINK_VERSION_TOKEN: u16 = 9;
+/// The newest version this build speaks. A holder below it is an older one (t-15499).
+pub const LINK_VERSION_NEWEST: u16 = LINK_VERSION_TOKEN;
 
 /// The start of every kept job's name; 32 lowercase hex digits follow (`agora_platform`'s `new_kept_job`).
 pub const KEPT_JOB_PREFIX: &str = "Local\\agora-keep-";
@@ -217,7 +219,12 @@ pub const WRITE_SLICE: Duration = Duration::from_secs(1);
 
 /// Where the holder of the Agora home `home` listens (a `0700` folder, a `0600` socket).
 pub fn socket_path(home: &Path) -> PathBuf {
-    home.join("run").join("hold.sock")
+    socket_in(home, crate::holder_note::Place::First)
+}
+
+/// [`socket_path`] of the holder in `place` (ADR-0079 Amendment B).
+pub fn socket_in(home: &Path, place: crate::holder_note::Place) -> PathBuf {
+    place.dir(home).join("hold.sock")
 }
 
 /// What went wrong on the link.

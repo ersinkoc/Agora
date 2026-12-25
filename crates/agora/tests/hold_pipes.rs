@@ -821,7 +821,10 @@ fn doctor_names_a_refused_version_two_holder() {
         home: home.clone(),
         exe: AGORA.into(),
     });
-    assert!(node.attach_existing().is_none(), "a v2 holder is not taken");
+    assert!(
+        node.attach_existing().is_empty(),
+        "a v2 holder is not taken"
+    );
     holder.join().expect("fake holder");
     assert_eq!(
         agora_node::holder_note::refused_holder(&home),
@@ -846,7 +849,13 @@ fn doctor_names_a_refused_version_two_holder() {
                 && line.contains("agora down --agents")),
         "doctor did not name the refused holder {pid} with link v2: {out}"
     );
-    agora_node::holder_note::write(&home, LINK_VERSION_PIPES, pid, start + 1);
+    agora_node::holder_note::write(
+        &home,
+        agora_node::holder_note::Place::First,
+        LINK_VERSION_PIPES,
+        pid,
+        start + 1,
+    );
     assert!(
         agora_node::doctor::holder_checks_with(&home, false).is_empty(),
         "stale note"
@@ -860,19 +869,40 @@ fn doctor_names_a_refused_version_two_holder() {
             .map(|c| c.id)
             .collect::<Vec<_>>()
     };
-    agora_node::holder_note::write(&home, LINK_VERSION_PROOF, pid, start);
+    agora_node::holder_note::write(
+        &home,
+        agora_node::holder_note::Place::First,
+        LINK_VERSION_PROOF,
+        pid,
+        start,
+    );
     assert_eq!(ids(false), ["holder-no-tokens"], "v3, no kind passes");
     assert_eq!(ids(true), ["holder-link-legacy"], "v3, a kind passes");
     for version in [LINK_VERSION_PASS, LINK_VERSION_TOKEN - 1] {
-        agora_node::holder_note::write(&home, version, pid, start);
+        agora_node::holder_note::write(
+            &home,
+            agora_node::holder_note::Place::First,
+            version,
+            pid,
+            start,
+        );
         for descriptor_logins in [false, true] {
             assert_eq!(ids(descriptor_logins), ["holder-no-tokens"], "v{version}");
         }
     }
     let old = &agora_node::doctor::holder_checks_with(&home, true)[0];
     assert_eq!(old.detail, (LINK_VERSION_TOKEN - 1).to_string());
-    assert_eq!(old.args, [("pid", pid.to_string())]);
-    agora_node::holder_note::write(&home, LINK_VERSION_TOKEN, pid, start);
+    assert_eq!(
+        old.args,
+        [("pid", pid.to_string()), ("beside", "yes".to_string())]
+    );
+    agora_node::holder_note::write(
+        &home,
+        agora_node::holder_note::Place::First,
+        LINK_VERSION_TOKEN,
+        pid,
+        start,
+    );
     for descriptor_logins in [false, true] {
         assert!(ids(descriptor_logins).is_empty(), "v9 holder");
     }
@@ -947,7 +977,10 @@ fn a_new_node_takes_a_running_version_3_holder_without_passing() {
         home: home.clone(),
         exe: AGORA.into(),
     });
-    let (session, held, pipes) = node.attach_existing().expect("the v3 holder is taken");
+    let (session, held, pipes) = node
+        .attach_existing()
+        .pop()
+        .expect("the v3 holder is taken");
     assert!(held.is_empty() && pipes.is_empty());
     assert_eq!(session.link_version, LINK_VERSION_PROOF);
     assert!(!session.passing);
