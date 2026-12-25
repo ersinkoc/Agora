@@ -1,0 +1,1 @@
+- If a newer Claude Code writes the keys of a question or an offer with small letters ("esc to cancel"), the agent stays shown as waiting for you. Before, it could turn to idle after a few seconds.

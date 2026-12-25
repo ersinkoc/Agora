@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.24.1"
+version = "2026.12.25.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D). Engine 49: `[[hooks.event]] ask` and `[hooks] ask_max_s` (ADR-0200 layer 1).
 min_engine = 52
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
@@ -287,7 +287,8 @@ id = "permission_prompt"
 state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
-all = [{ contains = "Do you want to proceed?" }, { contains = "Esc to cancel" }]
+all = [{ contains = "Do you want to proceed?" }]
+any = [{ contains = "Esc to cancel" }, { contains = "esc to cancel" }]
 not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # Questions the person answers in a menu, captured on Claude Code 2.1.336 (t-1109). Each has a selected row `❯ 1. …` that
@@ -314,12 +315,15 @@ all = [{ contains = "Would you like to proceed?" }, { contains = "Yes, and" }]
 not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # Any other confirm dialog, such as the new MCP server menu (`menu.screen`); after `trust_prompt`, which says the same state.
+# t-15451: like the trust and question dialogs of 2.1.351, this one, the offer below and the permission prompt above are read with
+# a capital or a small letter (`*_lower_case.screen`, the older captures with that one change).
 [[rules]]
 id = "confirm_dialog"
 state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
-all = [{ contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
+all = [{ contains = "nter to confirm" }]
+any = [{ contains = "Esc to cancel" }, { contains = "esc to cancel" }]
 not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # A first-run offer whose footer declines instead of cancelling, such as "Make auto mode your default permission mode?" with
@@ -330,7 +334,8 @@ id = "confirm_decline_dialog"
 state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
-all = [{ contains = "Enter to confirm" }, { contains = "Esc to decline" }]
+all = [{ contains = "nter to confirm" }]
+any = [{ contains = "Esc to decline" }, { contains = "esc to decline" }]
 not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 [[rules]]
