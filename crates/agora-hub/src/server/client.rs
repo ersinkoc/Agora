@@ -829,7 +829,8 @@ fn fitted_window_snapshot(
                 unread_wake_turn: 0,
                 unread_box: 0,
                 kept: 0,
-                browsers: Vec::new(),
+                // t-11594: only what [`with_live_facts`] left for this window.
+                browsers: a.browsers.clone(),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
@@ -1304,13 +1305,28 @@ impl LegacyTasks {
 /// What a window's snapshot says that no event does, read as it is sent: how each standby follows ([`with_live_standbys`]) and, t-6183
 /// (M7.3), when each machine's newest certificate ends, from the hub's own device rows (one read per snapshot; a store that cannot be
 /// read leaves it not known, 0).
-fn with_live_facts(view: View, hub: &Hub) -> View {
+///
+/// t-11594: the browsers of an agent go to an owner and to the person who started it, as their events do
+/// (`commands::preview_visible`); `user` is nobody for a view several windows share.
+fn with_live_facts(view: View, hub: &Hub, owner: bool, user: Option<&str>) -> View {
     let mut view = with_live_standbys(view, hub);
     // t-13685: only of a machine whose standby grant holds now; the hub keeps whatever a machine says of itself.
     let said = view.nodes.iter_mut();
     for (id, n) in said.filter(|(_, n)| n.standby_ready.is_some()) {
         if !hub.standby_in_force(id, now_ms()) {
             n.standby_ready = None;
+        }
+    }
+    if !owner {
+        for (id, a) in view
+            .agents
+            .iter_mut()
+            .filter(|(_, a)| !a.browsers.is_empty())
+        {
+            let own = id.strip_prefix(&format!("{}/", a.node_id)).unwrap_or(id);
+            if user.is_none() || hub.started_by(&a.node_id, own).as_deref() != user {
+                a.browsers.clear();
+            }
         }
     }
     for p in view.nodes.values_mut().flat_map(|n| &mut n.pauses) {
@@ -2014,7 +2030,7 @@ where
     let clone_inbox = clone_inbox.insert(hub.clone_watch().open(&current.user));
     if let Some((view, pos)) = snapshot {
         activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
-        let view = with_live_facts(view, hub);
+        let view = with_live_facts(view, hub, owner, Some(&current.user));
         scope = send_window_snapshot(
             &mut conn,
             &current,
@@ -2249,7 +2265,7 @@ where
                     Some(refresh) => refresh,
                     None => {
                         let (view, pos) = hub.view();
-                        let view = with_live_facts(view, hub);
+                        let view = with_live_facts(view, hub, owner, None);
                         let refresh = Arc::new(legacy_refresh(&view, pos, owner, hub_local));
                         hub.keep_legacy_refresh(Arc::clone(&refresh));
                         refresh
@@ -2264,7 +2280,7 @@ where
             } else {
                 let (view, pos) = hub.view();
                 activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
-                let view = with_live_facts(view, hub);
+                let view = with_live_facts(view, hub, owner, Some(&current.user));
                 scope = send_window_snapshot(
                     &mut conn,
                     &current,
@@ -3765,7 +3781,8 @@ mod standby_snapshot_tests {
                 }
             }
             assert!(view.nodes[node].standby_ready.is_some(), "kept as said");
-            let nodes = snapshot_for_client(&with_live_facts(view, &hub), 0, true).nodes;
+            let nodes =
+                snapshot_for_client(&with_live_facts(view, &hub, true, None), 0, true).nodes;
             let n = nodes.into_iter().find(|n| n.node_id == node).unwrap();
             n.standby_ready.map(|s| s.state())
         };
@@ -4046,7 +4063,7 @@ mod standby_snapshot_tests {
             [("laptop".into(), 0), ("vps".into(), 0)],
             "no event says it"
         );
-        let live = with_live_facts(view.clone(), &hub);
+        let live = with_live_facts(view.clone(), &hub, true, None);
         let laptop = 5000 + crate::ca::DEVICE_CERT_MS;
         assert_eq!(
             end(&live, true),
@@ -4066,10 +4083,54 @@ mod standby_snapshot_tests {
         );
         e.revoke("laptop", 6000).unwrap();
         assert_eq!(
-            end(&with_live_facts(view, &hub), true)[0],
+            end(&with_live_facts(view, &hub, true, None), true)[0],
             ("laptop".into(), 0),
             "revoked"
         );
+    }
+
+    /// t-11594: the browsers of an agent in a snapshot go where their events go: to an owner, and to the person who started the agent;
+    /// a view that several of a hub's other windows share has none.
+    #[test]
+    fn a_snapshots_browsers_are_an_owners_and_the_starters() {
+        use crate::store::SqliteStore;
+        use v1::event::Body;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let users = "INSERT INTO users (id, name, role, created_ms) VALUES ('eda', 'Eda', 'member', 1), ('ali', 'Ali', 'member', 1)";
+        hub.store().lock().unwrap().execute(users, []).unwrap();
+        hub.note_starter("n1", "a", &hub.starter("eda").unwrap());
+        let mut view = View::default();
+        let says = [
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: "a".into(),
+                node_id: "n1".into(),
+                ..Default::default()
+            }),
+            Body::BrowserSeen(v1::BrowserSeen {
+                agent_id: "a".into(),
+                browser_id: "b-1".into(),
+                ..Default::default()
+            }),
+        ];
+        for (seq, body) in (1..).zip(says) {
+            let event = v1::Event {
+                producer_id: "n1".into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            };
+            view.apply_at(seq, &event);
+        }
+        let ids = |owner: bool, user: Option<&str>| {
+            let live = with_live_facts(view.clone(), &hub, owner, user);
+            let agent = snapshot_for_client(&live, 9, owner).agents.remove(0);
+            let ids = agent.browsers.iter().map(|b| b.browser_id.clone());
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(ids(true, Some("owner")), ["b-1"]);
+        assert_eq!(ids(false, Some("eda")), ["b-1"]);
+        assert!(ids(false, Some("ali")).is_empty());
+        assert!(ids(false, None).is_empty(), "a shared view");
     }
 }
 

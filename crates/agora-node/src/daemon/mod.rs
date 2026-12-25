@@ -349,6 +349,12 @@ pub struct EventSink {
     /// ADR-0197 (t-11275): the last hub link agreed on `agent.resources.v1`, so the node reads and records what its agents use
     /// ([`EventSink::resources_link`]). Set and kept as [`Self::unread_link`] is.
     resources_link: AtomicBool,
+    /// t-11594: the last hub link agreed on `browser.seen.kept.v1`, so the hub keeps each agent's browsers. Set and kept as
+    /// [`Self::unread_link`] is.
+    browsers_kept_link: AtomicBool,
+    /// t-11594: the hub may hold none of the browsers said so far (the link just agreed, or an agent's start or an announcement cleared
+    /// them), so the next round says each again ([`EventSink::browsers_renew`]).
+    browsers_again: AtomicBool,
     /// t-10646: the agents whose `AgentStarted` was logged since the last look at the unread counts and reach
     /// ([`EventSink::take_started`]). A launch logs its start on the control thread, after the run is in the supervisor's list, so a
     /// look in between can tell the hub a value before that start, which drops it (the agent is unknown or stopped there) and then

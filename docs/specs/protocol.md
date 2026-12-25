@@ -3352,7 +3352,11 @@ writes and reads each part and what an older version does: [the supplement](../r
   only while the machine's standby grant holds. The event is passed on as the machine said it, so a window shows it only beside a grant.
 - **Why an SSH machine is offline** (ADR-0032): `SshTunnelChanged` (Event 152), the hub's own word, sent only for a tunnel whose name is the machine's id and refused from a node; kept in
   `NodeSnapshot.ssh_tunnel` (41). The owner's full window only.
-- **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`.
+- **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`. The hub
+  keeps them now (one row for each `browser_id`, plain ids of at most 64 bytes; gone with `BrowserGone`, the agent's process and a start of
+  its node) and shows them as the events: to an owner and to the person who started the agent. A node that agreed on the capability says a
+  browser again only after a start or an announcement, not every 5 minutes. **Nobody states it yet**: it goes out with the window that
+  reads the field, for a window that does not would lose the browsers that started before it opened.
 - **The public name of a proxy** (ADR-0067 Amendment B): `RemoteProxy` (CommandRequest 244) and `RemoteProxyResult` (CommandOk 119), under
   `remote.proxy.v1`, the unscoped owner's, for the node on the hub's machine. **Signed bytes** (ES256, 64 bytes): `agora-remote-proxy-v1`, NUL,
   `F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)`, `operation` as `proxy-on` or `proxy-off`, the nonce

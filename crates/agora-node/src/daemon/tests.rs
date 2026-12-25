@@ -417,6 +417,38 @@ pub(super) mod announce_tests {
         }
     }
 
+    /// t-11594: towards a hub that did not agree to keep browsers, an unchanged one is said again as always; one that did hears it once,
+    /// and once more after an agent started, which clears what the hub kept, or after a link that did not agree.
+    #[test]
+    fn browsers_are_renewed_only_towards_a_hub_that_does_not_keep_them() {
+        use crate::browser_notice::Renew;
+        let s = sink("browsers-kept");
+        let started = |id: &str| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(s.browsers_renew(), Renew::Late, "no link yet");
+        s.set_browsers_kept_link(false);
+        s.record(started("1"));
+        assert_eq!(s.browsers_renew(), Renew::Late, "it does not say the word");
+        s.set_browsers_kept_link(true);
+        assert_eq!(s.browsers_renew(), Renew::Now);
+        assert_eq!(s.browsers_renew(), Renew::Never);
+        // The same hub again.
+        s.set_browsers_kept_link(true);
+        assert_eq!(s.browsers_renew(), Renew::Never);
+        s.record(started("2"));
+        assert_eq!(s.browsers_renew(), Renew::Now);
+        assert_eq!(s.browsers_renew(), Renew::Never);
+        // A hub without the word, then one with it: what the first heard does not count for the second.
+        s.set_browsers_kept_link(false);
+        assert_eq!(s.browsers_renew(), Renew::Late);
+        s.set_browsers_kept_link(true);
+        assert_eq!(s.browsers_renew(), Renew::Now);
+    }
+
     /// ADR-0171 (t-5890 step 2b): a clone's progress lines are kept for the hub link only while it agreed on `git.clone.v1`, at most
     /// `CLONE_LINES`, and a link that did not agree drops what was kept.
     #[test]

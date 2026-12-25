@@ -1430,10 +1430,11 @@ pub(super) fn notice_browsers(
                         .collect()
                 };
                 ports.look(&mut found, below);
-                let changes = browsers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .round(found, Instant::now());
+                let changes = browsers.lock().unwrap_or_else(|e| e.into_inner()).round(
+                    found,
+                    Instant::now(),
+                    events.browsers_renew(),
+                );
                 for (agent, id) in &changes.gone {
                     events.browser_gone(agent, id);
                 }

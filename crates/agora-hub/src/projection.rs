@@ -164,6 +164,29 @@ pub(crate) fn resources_kept(
     Some(kept)
 }
 
+/// t-11594: the most browsers kept for an agent, as many as its node shows (ADR-0196 D2).
+pub const AGENT_BROWSERS: usize = 4;
+
+/// t-11594: a node's word about a browser as the hub keeps it: its id short and plain, its port a port, its list of origins at most 256
+/// visible ASCII characters or empty. `None` for one that names no browser in that shape.
+pub(crate) fn browser_kept(
+    e: &agora_protocol::v1::BrowserSeen,
+) -> Option<agora_protocol::v1::BrowserSeen> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if e.browser_id.is_empty()
+        || e.browser_id.len() > 64
+        || !e.browser_id.bytes().all(plain)
+        || e.devtools_port > u32::from(u16::MAX)
+    {
+        return None;
+    }
+    let mut kept = e.clone();
+    if kept.allow_origins.len() > 256 || !kept.allow_origins.bytes().all(|b| b.is_ascii_graphic()) {
+        kept.allow_origins.clear();
+    }
+    Some(kept)
+}
+
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
 /// uses it.
 pub const PUBLISHED_CAPABILITIES: &[&str] = &[
@@ -502,6 +525,9 @@ pub struct AgentView {
     /// that outlived its tree), as [`resources_kept`] keeps it; cleared with the unread count, so a stopped agent shows none. Kept
     /// while its machine is offline, as its other last-known state; never from another machine.
     pub resources: Option<agora_protocol::v1::AgentResources>,
+    /// t-11594: the real browsers in its process tree now (`BrowserSeen` with no later `BrowserGone`), at most [`AGENT_BROWSERS`], as
+    /// [`browser_kept`] keeps each; cleared with its process.
+    pub browsers: Vec<agora_protocol::v1::BrowserSeen>,
     /// t-6322 (ADR-0167 Amendment B, step 2b-2b): a run started from dormancy (its node said `resume` for the agent, and it was
     /// resumed for mail) carries the claims of its dormant runs: the run position where it first went dormant. Cleared by a run that did
     /// not come from dormancy, a person's stop or a forget, so a carry never rides on past them.
@@ -2057,6 +2083,7 @@ impl View {
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
                     a.resources = None;
+                    a.browsers.clear();
                     // ADR-0161: an agent the node does not take up has no line any more. One it takes up keeps its line: the end of
                     // the old link already dropped what that link set, and this start can come after the new link sent the line
                     // again (read after a gap), which the node sends once per link.
@@ -2429,6 +2456,7 @@ impl View {
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
                         resources: None,
+                        browsers: Vec::new(),
                         carried_since,
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
@@ -2514,6 +2542,7 @@ impl View {
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
                         resources: None,
+                        browsers: Vec::new(),
                         carried_since: None,
                         first_run: None,
                         state_since_ms: ev.at_ms,
@@ -2534,6 +2563,7 @@ impl View {
                 a.mesh_reach.clear();
                 a.mesh_reach_reason.clear();
                 a.resources = None;
+                a.browsers.clear();
                 a.drop_activity(&mut self.activity_version);
                 a.session.config = None;
                 a.session.commands = None;
@@ -2735,6 +2765,7 @@ impl View {
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
                     a.resources = None;
+                    a.browsers.clear();
                     a.drop_activity(&mut self.activity_version);
                 }
             }
@@ -2951,6 +2982,26 @@ impl View {
                     if let Some(kept) = resources_kept(e) {
                         a.resources = Some(kept);
                     }
+                }
+            }
+            // t-11594: the browsers in a running agent's tree. A fifth is not kept: the node shows at most four.
+            Body::BrowserSeen(e) => {
+                let agent = self.agents.get_mut(&q(&e.agent_id));
+                let agent = agent.filter(|a| a.node_id == producer && a.running);
+                if let (Some(a), Some(mut kept)) = (agent, browser_kept(e)) {
+                    kept.agent_id = q(&e.agent_id);
+                    let known = a.browsers.iter().position(|b| b.browser_id == kept.browser_id);
+                    if let Some(i) = known {
+                        a.browsers[i] = kept;
+                    } else if a.browsers.len() < AGENT_BROWSERS {
+                        a.browsers.push(kept);
+                    }
+                }
+            }
+            Body::BrowserGone(e) => {
+                let agent = self.agents.get_mut(&q(&e.agent_id));
+                if let Some(a) = agent.filter(|a| a.node_id == producer) {
+                    a.browsers.retain(|b| b.browser_id != e.browser_id);
                 }
             }
             Body::JobChanged(j) => self.job_changed(producer,j),
@@ -3215,10 +3266,8 @@ impl View {
             | Body::PreviewSuggested(_)
             | Body::PreviewSuggestionGone(_)
             | Body::PreviewChanged(_)
-            // ADR-0196: an offer and a browser change no view of the hub's (schema step).
+            // ADR-0196: an offer changes no view of the hub's (schema step).
             | Body::OpenUrlOffered(_)
-            | Body::BrowserSeen(_)
-            | Body::BrowserGone(_)
             | Body::AgentStartRefused(_) => {}
         }
     }
@@ -6286,6 +6335,77 @@ pub(crate) mod tests {
             }),
         ));
         assert_eq!(shown(&v), "");
+    }
+
+    /// t-11594: the browsers in an agent's tree, from its own machine only: at most four, one row for each id, gone with the browser, with
+    /// the agent's process and at its next start; nothing the hub cannot show plainly.
+    #[test]
+    fn an_agents_browsers_are_kept_while_they_and_it_run() {
+        use agora_protocol::v1::{BrowserGone, BrowserSeen};
+        let seen = |id: &str, port: u32, origins: &str| {
+            Body::BrowserSeen(BrowserSeen {
+                agent_id: "a".into(),
+                browser_id: id.into(),
+                devtools_port: port,
+                allow_origins: origins.into(),
+                ..Default::default()
+            })
+        };
+        let gone = |id: &str| {
+            Body::BrowserGone(BrowserGone {
+                agent_id: "a".into(),
+                browser_id: id.into(),
+            })
+        };
+        let shown = |v: &View| -> Vec<(String, u32, String)> {
+            let of = |b: &BrowserSeen| {
+                assert_eq!(b.agent_id, "n1/a", "as a snapshot names the agent");
+                (
+                    b.browser_id.clone(),
+                    b.devtools_port,
+                    b.allow_origins.clone(),
+                )
+            };
+            v.agents["n1/a"].browsers.iter().map(of).collect()
+        };
+        let row = |id: &str, port: u32, origins: &str| (id.to_string(), port, origins.to_string());
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        v.apply(&ev("n1", 2, seen("b-1", 0, "")));
+        v.apply(&ev("n1", 3, seen("b-1", 9222, "*")));
+        assert_eq!(shown(&v), [row("b-1", 9222, "*")]);
+        // Another machine's word, and what is no browser's shape.
+        v.apply(&ev("n2", 4, gone("b-1")));
+        v.apply(&ev("n1", 4, seen("", 1, "")));
+        v.apply(&ev("n1", 5, seen("b 2", 1, "")));
+        v.apply(&ev("n1", 6, seen(&"b".repeat(65), 1, "")));
+        v.apply(&ev("n1", 7, seen("b-1", 70_000, "")));
+        assert_eq!(shown(&v), [row("b-1", 9222, "*")]);
+        // A list of origins it cannot show goes alone.
+        v.apply(&ev("n1", 8, seen("b-1", 9222, "a b")));
+        assert_eq!(shown(&v), [row("b-1", 9222, "")]);
+        for (seq, id) in [(9, "b-2"), (10, "b-3"), (11, "b-4"), (12, "b-5")] {
+            v.apply(&ev("n1", seq, seen(id, 0, "")));
+        }
+        assert_eq!(shown(&v).len(), AGENT_BROWSERS);
+        v.apply(&ev("n1", 13, gone("b-1")));
+        assert_eq!(shown(&v)[0].0, "b-2");
+        // The end clears them, and an ended agent takes none.
+        v.apply(&ev(
+            "n1",
+            14,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                ..Default::default()
+            }),
+        ));
+        v.apply(&ev("n1", 15, seen("b-9", 0, "")));
+        assert_eq!(shown(&v), []);
+        // The machine's node starts again: nothing of the last run is left.
+        v.apply(&ev("n1", 16, started("a")));
+        v.apply(&ev("n1", 17, seen("b-1", 0, "")));
+        v.apply(&ev("n1", 18, node_online("n1")));
+        assert_eq!(shown(&v), []);
     }
 
     /// ADR-0197 step 3 (t-11275): what an agent uses, from `AgentResources`: kept for a running agent of the producer as

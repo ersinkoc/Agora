@@ -556,6 +556,7 @@ mod board_tests {
                     always_allowed: Vec::new(),
                     runs_inside: String::new(),
                     shared_items: Vec::new(),
+                    browsers: Vec::new(),
                     unread_messages: 0,
                     unread_since_ms: 0,
                     unread_keys: Vec::new(),

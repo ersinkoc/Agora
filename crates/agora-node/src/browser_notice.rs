@@ -18,7 +18,7 @@ use agora_platform::{Listener, ProcessInfo, Reach};
 pub const EVERY: Duration = crate::preview_notice::EVERY;
 /// The most browsers one agent shows; any more are not looked at.
 pub const PER_AGENT: usize = 4;
-/// How often a browser still running is said again under its own id. The hub keeps no view of browsers, so a window opened after one
+/// How often a browser still running is said again under its own id, to a hub that does not keep them (t-11594). Such a hub keeps no view of browsers, so a window opened after one
 /// started learns of it from this, within this long. Every event is written to the node's log and the hub's store, so it is rare: at
 /// most 288 a day for each browser, and 4 browsers for each agent.
 pub const RENEW: Duration = Duration::from_secs(300);
@@ -189,6 +189,25 @@ pub struct Changes {
     pub gone: Vec<(AgentId, String)>,
 }
 
+/// When a browser that did not change is said again ([`Browsers::round`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renew {
+    /// After [`RENEW`]: the hub keeps no browsers.
+    Late,
+    Never,
+    Now,
+}
+
+impl Renew {
+    fn due(self, since: Duration) -> bool {
+        match self {
+            Renew::Late => since >= RENEW,
+            Renew::Never => false,
+            Renew::Now => true,
+        }
+    }
+}
+
 struct Tracked {
     id: String,
     root: BrowserRoot,
@@ -206,7 +225,10 @@ impl Browsers {
     /// One round over what the scan found: a browser not said yet is [`Seen`] under a new id (`b-N`, never a process id), one that
     /// is no longer found is gone, and one said [`RENEW`] ago or more is said again under its id. At most [`PER_AGENT`] per agent, the
     /// oldest first.
-    pub fn round(&mut self, mut found: Vec<Found>, now: Instant) -> Changes {
+    ///
+    /// t-11594: a hub that keeps them (`browser.seen.kept.v1`) needs no renewal (`renew`: [`Renew::Never`]); it hears each again when what
+    /// it kept may be gone ([`Renew::Now`]).
+    pub fn round(&mut self, mut found: Vec<Found>, now: Instant, renew: Renew) -> Changes {
         found.sort_by(|a, b| (&a.agent, a.started, a.pid).cmp(&(&b.agent, b.started, b.pid)));
         let mut shown: HashMap<AgentId, usize> = HashMap::new();
         found.retain(|f| {
@@ -233,7 +255,7 @@ impl Browsers {
         for f in found {
             let key = (f.agent.clone(), f.pid, f.started);
             match self.live.get_mut(&key) {
-                Some(t) if t.root == f.root && now.duration_since(t.said) < RENEW => {}
+                Some(t) if t.root == f.root && !renew.due(now.duration_since(t.said)) => {}
                 Some(t) => {
                     t.root = f.root.clone();
                     t.said = now;
@@ -472,6 +494,19 @@ mod tests {
         vec![pid]
     }
 
+    /// t-11594: a hub that keeps the browsers hears one again only when it may have lost it, under the same id.
+    #[test]
+    fn a_hub_that_keeps_browsers_gets_no_renewals() {
+        let mut b = Browsers::default();
+        b.round(vec![found(1, 100, 5)], t0(), Renew::Never);
+        let late = t0() + RENEW * 3;
+        let quiet = b.round(vec![found(1, 100, 5)], late, Renew::Never);
+        assert_eq!(quiet, Changes::default());
+        let c = b.round(vec![found(1, 100, 5)], late, Renew::Now);
+        assert_eq!((c.seen.len(), c.gone.len()), (1, 0));
+        assert_eq!(c.seen[0].browser_id, "b-1");
+    }
+
     #[test]
     fn a_chosen_port_is_the_one_port_the_browser_listens_on() {
         let all = [asked(10, 0), asked(11, 0), asked(12, 0), found(1, 13, 1)];
@@ -504,7 +539,10 @@ mod tests {
         for i in 0..4 {
             let listening = if i < 2 { vec![] } else { vec![on(10, 9222)] };
             let (port, _) = look(&mut ports, &[asked(10, 9222)], &listening, alone);
-            for s in b.round(vec![asked(10, port[0])], t0() + EVERY * i).seen {
+            for s in b
+                .round(vec![asked(10, port[0])], t0() + EVERY * i, Renew::Late)
+                .seen
+            {
                 said.push((i, s.browser_id, s.root.devtools_port));
             }
         }
@@ -659,16 +697,19 @@ mod tests {
     #[test]
     fn a_browser_is_seen_once_and_gone_when_it_ends() {
         let mut b = Browsers::default();
-        let c = b.round(vec![found(1, 100, 5)], t0());
+        let c = b.round(vec![found(1, 100, 5)], t0(), Renew::Late);
         assert_eq!(c.seen.len(), 1);
         assert_eq!(c.seen[0].browser_id, "b-1");
         assert!(c.gone.is_empty());
-        assert_eq!(b.round(vec![found(1, 100, 5)], t0()), Changes::default());
-        let c = b.round(vec![], t0());
+        assert_eq!(
+            b.round(vec![found(1, 100, 5)], t0(), Renew::Late),
+            Changes::default()
+        );
+        let c = b.round(vec![], t0(), Renew::Late);
         assert_eq!(c.gone, [(a(1), "b-1".to_string())]);
         // The next one is a new browser, with a new id.
         assert_eq!(
-            b.round(vec![found(1, 101, 9)], t0()).seen[0].browser_id,
+            b.round(vec![found(1, 101, 9)], t0(), Renew::Late).seen[0].browser_id,
             "b-2"
         );
     }
@@ -676,16 +717,23 @@ mod tests {
     #[test]
     fn a_browser_still_running_is_said_again_under_its_id_after_the_renew_time() {
         let mut b = Browsers::default();
-        b.round(vec![found(1, 100, 5)], t0());
+        b.round(vec![found(1, 100, 5)], t0(), Renew::Late);
         let soon = t0() + RENEW - Duration::from_secs(1);
-        assert_eq!(b.round(vec![found(1, 100, 5)], soon), Changes::default());
+        assert_eq!(
+            b.round(vec![found(1, 100, 5)], soon, Renew::Late),
+            Changes::default()
+        );
         let later = t0() + RENEW;
-        let c = b.round(vec![found(1, 100, 5)], later);
+        let c = b.round(vec![found(1, 100, 5)], later, Renew::Late);
         assert_eq!(c.seen.len(), 1);
         assert_eq!(c.seen[0].browser_id, "b-1");
         // The renewal restarts the wait.
         assert_eq!(
-            b.round(vec![found(1, 100, 5)], later + Duration::from_secs(5)),
+            b.round(
+                vec![found(1, 100, 5)],
+                later + Duration::from_secs(5),
+                Renew::Late
+            ),
             Changes::default()
         );
     }
@@ -693,8 +741,8 @@ mod tests {
     #[test]
     fn a_pid_the_system_gave_to_another_program_is_a_new_browser() {
         let mut b = Browsers::default();
-        b.round(vec![found(1, 100, 5)], t0());
-        let c = b.round(vec![found(1, 100, 77)], t0());
+        b.round(vec![found(1, 100, 5)], t0(), Renew::Late);
+        let c = b.round(vec![found(1, 100, 77)], t0(), Renew::Late);
         assert_eq!(c.gone.len(), 1);
         assert_eq!(c.seen.len(), 1);
         assert_eq!(c.seen[0].browser_id, "b-2");
@@ -703,10 +751,10 @@ mod tests {
     #[test]
     fn a_devtools_port_that_appears_later_is_said_again_under_the_same_id() {
         let mut b = Browsers::default();
-        b.round(vec![found(1, 100, 5)], t0());
+        b.round(vec![found(1, 100, 5)], t0(), Renew::Late);
         let mut f = found(1, 100, 5);
         f.root = root(9222);
-        let c = b.round(vec![f], t0());
+        let c = b.round(vec![f], t0(), Renew::Late);
         assert_eq!(c.seen.len(), 1);
         assert_eq!(c.seen[0].browser_id, "b-1");
         assert_eq!(c.seen[0].root.devtools_port, 9222);
@@ -718,19 +766,19 @@ mod tests {
         let all: Vec<Found> = (0..6)
             .map(|i| found(1, 100 + i, 10 + u64::from(i)))
             .collect();
-        let c = b.round(all.clone(), t0());
+        let c = b.round(all.clone(), t0(), Renew::Late);
         assert_eq!(c.seen.len(), PER_AGENT);
         assert!(c.seen.iter().all(|s| s.agent == a(1)));
         // Another agent has its own four.
         let mut more = all;
         more.extend((0..2).map(|i| found(2, 200 + i, 1)));
-        assert_eq!(b.round(more, t0()).seen.len(), 2);
+        assert_eq!(b.round(more, t0(), Renew::Late).seen.len(), 2);
     }
 
     #[test]
     fn a_lookup_finds_the_process_a_browser_was_said_as() {
         let mut b = Browsers::default();
-        b.round(vec![found(1, 100, 5)], t0());
+        b.round(vec![found(1, 100, 5)], t0(), Renew::Late);
         assert_eq!(b.lookup(&a(1), "b-1"), Some((100, 5)));
         assert_eq!(b.lookup(&a(2), "b-1"), None);
         assert_eq!(b.lookup(&a(1), "b-9"), None);

@@ -128,6 +128,8 @@ impl EventSink {
             unread_keys_link: std::sync::atomic::AtomicBool::new(false),
             reach_link: std::sync::atomic::AtomicBool::new(false),
             resources_link: std::sync::atomic::AtomicBool::new(false),
+            browsers_kept_link: std::sync::atomic::AtomicBool::new(false),
+            browsers_again: std::sync::atomic::AtomicBool::new(false),
             started: Mutex::new(std::collections::BTreeSet::new()),
             process_run_id: Self::new_process_run_id(),
             set_aside,
@@ -509,6 +511,25 @@ impl EventSink {
     /// link strips the body for any other, `agora_protocol::gated_events::for_link`).
     pub fn resources_link(&self) -> bool {
         self.resources_link.load(Ordering::Acquire)
+    }
+
+    /// t-11594: the hub link's welcome said whether both sides agreed on `browser.seen.kept.v1`.
+    pub fn set_browsers_kept_link(&self, agreed: bool) {
+        if !self.browsers_kept_link.swap(agreed, Ordering::AcqRel) && agreed {
+            self.browsers_again.store(true, Ordering::Release);
+        }
+    }
+
+    /// t-11594: when the round that runs now says an unchanged browser again. What is asked for while it runs waits for the next one.
+    pub(crate) fn browsers_renew(&self) -> crate::browser_notice::Renew {
+        use crate::browser_notice::Renew;
+        if !self.browsers_kept_link.load(Ordering::Acquire) {
+            Renew::Late
+        } else if self.browsers_again.swap(false, Ordering::AcqRel) {
+            Renew::Now
+        } else {
+            Renew::Never
+        }
     }
 
     /// ADR-0197: what one running agent uses, said when it moved ([`crate::agent_resources::Sampler`]).
@@ -1203,6 +1224,8 @@ impl EventSink {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(logged);
+            // t-11594: a start clears what the hub keeps of the agent's browsers.
+            self.browsers_again.store(true, Ordering::Release);
         }
         recorded
     }

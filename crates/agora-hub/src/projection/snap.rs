@@ -233,11 +233,13 @@ use super::{
 };
 use agora_protocol::v1::{
     AgentActivity, AgentCommands, AgentResources, AgentSessionConfig, AgentSessionOptions,
-    AgentState, AgentsPauseChanged, DiskUsage, JobChanged, NodeTyping, StandbyReadyChanged,
+    AgentState, AgentsPauseChanged, BrowserSeen, DiskUsage, JobChanged, NodeTyping,
+    StandbyReadyChanged,
 };
 
 snap_pb!(
     AgentActivity,
+    BrowserSeen,
     AgentResources,
     AgentCommands,
     AgentSessionConfig,
@@ -377,6 +379,7 @@ snap_struct!(AgentView {
     mesh_reach,
     mesh_reach_reason,
     resources,
+    browsers,
     carried_since,
     first_run,
     state_since_ms,

@@ -809,6 +809,7 @@ mod idempotency_tests {
                 },
             }],
             std::time::Instant::now(),
+            crate::browser_notice::Renew::Late,
         );
         n.ctx.browsers = Some(Arc::clone(&table));
         // Not said, another agent's, and said but its agent does not run here: all `browser.gone`, and this process is untouched.
