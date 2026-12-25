@@ -1,0 +1,1 @@
+- When messages wait for an idle agent in a terminal and Agora cannot tell it, the agent's unread count now says why: text stands in its input box, or its terminal is too narrow. The count's tooltip says what to do.

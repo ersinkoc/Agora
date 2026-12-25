@@ -134,3 +134,25 @@ it('drops only the reason on a link change and ignores an older link closing', (
   link(8, true, 4);
   expect(v.agents.get('n/a')?.unread?.reason).toBeUndefined();
 });
+
+it('says what stands in an idle agent’s way in place of the reason, from a snapshot or its node, and clears it with the link', () => {
+  const v = fromSnapshot({ agents: [
+    { agentId: 'n/a', nodeId: 'n', kind: 'k', running: true, unreadMessages: 2, unreadBox: 1 },
+  ] });
+  const reason = () => tiles(v)[0]?.unreadWakeReason;
+  expect(reason()).toBe(6);
+  const mail = (pos: number, box: number, wakeReason = 0) => applyEvent(v, pos, {
+    producerId: 'n', body: 'agentUnreadChanged', agentUnreadChanged: { agentId: 'a', count: 2, box, wakeReason },
+  });
+  mail(1, 2, 4);
+  expect(reason()).toBe(7);
+  mail(2, 99, 4);
+  expect(reason()).toBe(4);
+  const link = (pos: number, up: boolean) => applyEvent(v, pos, { producerId: 'hub', body: 'nodeLink', nodeLink: { nodeId: 'n', up, generation: 9 } });
+  link(3, true);
+  mail(4, 1);
+  expect(reason()).toBe(6);
+  link(5, false);
+  expect(reason()).toBeUndefined();
+  expect(unreadOf(0, 0, 0, [], 0, 0, 1)).toBeUndefined();
+});

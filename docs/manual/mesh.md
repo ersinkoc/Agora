@@ -122,7 +122,8 @@ the board, and **Workspaces** shows the project folders and locked files across 
 - On a project shared with other machines, your node renews a lease of 30 s or more while you run, so `ttl_s` only bounds how long
   it outlives a machine that went away. All the paths are held, or none.
 
-If a terminal agent misses a notice, run `agora doctor` on its machine. A warning about an occupied
+If a terminal agent misses a notice, its unread count in the window says why when Agora knows it: text in its input box, or a
+terminal too narrow. You can also run `agora doctor` on its machine. A warning about an occupied
 input box names the agents whose last notice was skipped to preserve text already there. Open the
 terminal and check the draft before sending or clearing anything. Ask the agent to read its inbox.
 A second warning names agents whose terminal is too narrow even for the short notice: make it at least

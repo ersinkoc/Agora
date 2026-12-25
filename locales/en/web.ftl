@@ -5704,6 +5704,8 @@ agent-unread-reason-word = { $reason ->
     [2] Leader only
     [3] First turn needed
     [4] Busy
+    [6] Text in its input box
+    [7] Terminal too narrow
    *[5] Wake off
 }
 agent-unread-wait = { agent-unread } · { agent-unread-reason-word }
@@ -5719,6 +5721,8 @@ agent-unread-why = { $reason ->
     [2] Only the leader can wake this agent
     [3] Wait for the first turn to finish
     [4] The agent is busy or someone is typing
+    [6] Text stands in its input box, so Agora cannot tell it. Send or clear that text in its terminal
+    [7] Its terminal is too narrow for Agora to tell it. Make it at least 40 columns wide
    *[5] Message wake-ups are off
 }
 agent-unread-outcome = { $outcome ->

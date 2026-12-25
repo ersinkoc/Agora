@@ -113,3 +113,15 @@ it('explains why messages wait without losing the open action or widening a nest
   expect(host.textContent).toBe('3 unread');
   expect(host.querySelector('[data-unread]')?.getAttribute('title')).toContain('No leader');
 });
+
+it('says that text stands in the agent’s input box, or that its terminal is too narrow, and what to do', () => {
+  const says = (reason: number) => {
+    act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeReason: reason }} />));
+    return [host.textContent, host.querySelector('[data-unread]')!.getAttribute('aria-label')];
+  };
+  expect(says(6)).toEqual(['3 unread · Text in its input box', '3 Team chat messages it has not read yet. Text stands in its input box, so Agora cannot tell it. Send or clear that text in its terminal']);
+  expect(says(7)).toEqual(['3 unread · Terminal too narrow', '3 Team chat messages it has not read yet. Its terminal is too narrow for Agora to tell it. Make it at least 40 columns wide']);
+  setLanguage('tr');
+  expect(says(6)[0]).toBe('3 okunmamış · Giriş kutusunda yazı var');
+  expect(says(7)[0]).toBe('3 okunmamış · Terminali çok dar');
+});

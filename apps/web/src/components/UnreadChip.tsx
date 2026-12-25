@@ -33,7 +33,7 @@ type Wake = Pick<AgentTileModel, 'unreadWakeReason' | 'unreadWakeOutcome'>;
 
 /** The latest acknowledged wake and the current estimate of why mail waits are independent. */
 export function wakeDetails({ unreadWakeReason: reason, unreadWakeOutcome: outcome }: Wake): string {
-  const why = reason && reason >= 1 && reason <= 5 ? t('agent-unread-why', { reason }) : '';
+  const why = reason && reason >= 1 && reason <= 7 ? t('agent-unread-why', { reason }) : '';
   return [why, outcome ? t('agent-unread-outcome', { outcome }) : ''].filter(Boolean).join('. ');
 }
 

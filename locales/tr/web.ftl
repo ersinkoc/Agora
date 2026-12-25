@@ -5407,6 +5407,8 @@ agent-unread-reason-word = { $reason ->
     [2] Yalnızca lider
     [3] İlk tur bekleniyor
     [4] Meşgul
+    [6] Giriş kutusunda yazı var
+    [7] Terminali çok dar
    *[5] Uyandırma kapalı
 }
 agent-unread-wait = { agent-unread } · { agent-unread-reason-word }
@@ -5422,6 +5424,8 @@ agent-unread-why = { $reason ->
     [2] Yalnızca lider uyandırabilir
     [3] İlk turun bitmesi bekleniyor
     [4] Ajan meşgul veya biri yazıyor
+    [6] Giriş kutusunda yazı duruyor, bu yüzden Agora ona haber veremiyor. Terminalinde o yazıyı gönderin veya silin
+    [7] Terminali, Agora’nın ona haber vermesi için çok dar. En az 40 sütun genişliğe getirin
    *[5] Mesajla uyandırma kapalı
 }
 agent-unread-outcome = { $outcome ->
