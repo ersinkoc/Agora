@@ -32,8 +32,17 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     };
     std::thread::sleep(std::time::Duration::from_secs(loads));
     let mut input = io::stdin().lock();
-    if mode == "flush" && input.read(&mut [0u8; 64])? == 0 {
-        return Ok(());
+    if mode == "flush" {
+        // A paste is thrown away whole: a console hands it over in pieces, and its end alone would stand before all that follows.
+        let mut thrown: Vec<u8> = Vec::new();
+        while START.starts_with(&thrown) || (thrown.starts_with(START) && !thrown.ends_with(END)) {
+            let mut piece = [0u8; 64];
+            let n = input.read(&mut piece)?;
+            if n == 0 {
+                return Ok(());
+            }
+            thrown.extend_from_slice(&piece[..n]);
+        }
     }
     let mut held: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
