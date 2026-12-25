@@ -76,7 +76,7 @@ fn asking(s: &Snapshot) -> HashSet<String> {
 
 /// A closed agent finished only when its program exited by itself with status 0 (`apps/web/src/net/finished.ts`, `endedCleanly`).
 fn ended_cleanly(a: &AgentSnapshot) -> bool {
-    a.running || (a.exit_code == Some(0) && !a.interrupted)
+    a.running || (a.exit_code == Some(0) && !a.interrupted && !crate::render::paused(a))
 }
 
 /// What an alert is about.

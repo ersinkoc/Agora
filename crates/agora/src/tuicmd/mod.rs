@@ -128,7 +128,7 @@ fn resume_key(
     let Some(a) = snapshot
         .agents
         .iter()
-        .find(|a| a.agent_id == selected && a.interrupted && !a.running)
+        .find(|a| a.agent_id == selected && agora_tui::render::waits_for_resume(a))
     else {
         *armed = None;
         return ResumeKey::NotInterrupted;
@@ -152,7 +152,7 @@ fn resume_key(
     }
 }
 
-/// ADR-0060: Resume (or, with `fresh`, Start again) the selected agent, which its machine reported interrupted. Signed by this
+/// ADR-0060: Resume (or, with `fresh`, Start again) the selected agent, which its machine reported interrupted or a pause stopped (ADR-0210). Signed by this
 /// terminal's key for exactly that agent and choice.
 fn resume(
     say: &Say,
@@ -164,7 +164,7 @@ fn resume(
     let Some(a) = snapshot
         .agents
         .iter()
-        .find(|a| a.agent_id == selected && a.interrupted && !a.running)
+        .find(|a| a.agent_id == selected && agora_tui::render::waits_for_resume(a))
     else {
         return say.text(key!("tui-resume-not-interrupted"), &[]);
     };

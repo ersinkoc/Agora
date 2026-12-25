@@ -138,10 +138,24 @@ fn leads(a: &AgentSnapshot) -> bool {
     a.running && a.team_role == TeamRole::Leader as i32
 }
 
-/// ADR-0060: what an interrupted agent's row says: it stopped with its machine, and `u` resumes it (or `U` starts it again).
+/// ADR-0210: a pause of its machine or project stopped this agent, and a person may bring it back.
+pub const fn paused(a: &AgentSnapshot) -> bool {
+    !a.running && a.paused_at_ms > 0 && a.restartable
+}
+
+/// The agent waits for a person to bring it back: it stopped with its machine (ADR-0060) or a pause stopped it (ADR-0210).
+pub const fn waits_for_resume(a: &AgentSnapshot) -> bool {
+    !a.running && (a.interrupted || paused(a))
+}
+
+/// ADR-0060, ADR-0210: what the row of an agent that waits says: why it stopped, and `u` resumes it (or `U` starts it again).
 pub fn interrupted_text(a: &AgentSnapshot, t: Text<'_>) -> String {
     t(
-        if a.still_running {
+        if paused(a) && a.resumable {
+            key!("tui-paused-resume")
+        } else if paused(a) {
+            key!("tui-paused-again")
+        } else if a.still_running {
             key!("tui-interrupted-running")
         } else if a.resumable {
             key!("tui-interrupted-resume")
@@ -420,8 +434,8 @@ pub fn render_with_signs(
             // A helper sits under the agent that started it (ADR-0057) and says so.
             let indent = "  ".repeat(depth);
             let by = started_by(a, s, t).map_or_else(String::new, |by| format!("  {by}"));
-            // ADR-0060: stopped with its machine; the keys that bring it back.
-            let by = if a.interrupted && !a.running {
+            // ADR-0060, ADR-0210: stopped with its machine or paused; the keys that bring it back.
+            let by = if waits_for_resume(a) {
                 format!("{by}  · {}", interrupted_text(a, t))
             } else {
                 by
@@ -1801,6 +1815,32 @@ mod tests {
             !quiet.contains("tui-hint-answer") && quiet.contains("done!"),
             "{quiet}"
         );
+    }
+
+    /// ADR-0210: only a paused agent a person may bring back; one that runs again keeps nothing of it.
+    #[test]
+    fn an_agent_a_pause_stopped_says_so_and_how_to_bring_it_back() {
+        let t = |key: &str, _: &[(&str, Arg)]| key.to_string();
+        let mut a = AgentSnapshot {
+            paused_at_ms: 7,
+            restartable: true,
+            resumable: true,
+            exit_code: Some(1),
+            ..Default::default()
+        };
+        assert!(paused(&a) && waits_for_resume(&a));
+        assert_eq!(interrupted_text(&a, &t), "tui-paused-resume");
+        assert_eq!(
+            crate::split::state_text(&Snapshot::default(), &a, &t),
+            "tui-paused"
+        );
+        a.resumable = false;
+        assert_eq!(interrupted_text(&a, &t), "tui-paused-again");
+        a.running = true;
+        assert!(!paused(&a) && !waits_for_resume(&a));
+        a.running = false;
+        a.restartable = false;
+        assert!(!waits_for_resume(&a));
     }
 
     #[test]

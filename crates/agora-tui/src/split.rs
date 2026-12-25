@@ -334,7 +334,9 @@ fn tree(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Vec<Row> {
             } else {
                 format!("{}↳ ", "  ".repeat(depth - 1))
             };
-            let note = if a.interrupted && !a.running {
+            let note = if crate::render::paused(a) {
+                format!("  · {}", t(key!("tui-paused"), &[]))
+            } else if a.interrupted && !a.running {
                 format!("  · {}", t(key!("tui-interrupted"), &[]))
             } else {
                 String::new()
@@ -719,10 +721,12 @@ pub(crate) fn shown_state(s: &Snapshot, a: &AgentSnapshot) -> AgentState {
     }
 }
 
-/// An agent's state in words, as its tree row says it: interrupted, failed or finished (not running), offline (its machine is: what it
+/// An agent's state in words, as its tree row says it: paused, interrupted, failed or finished (not running), offline (its machine is: what it
 /// last did is not known now, so it never looks idle or waiting), else what it reported.
 pub fn state_text(s: &Snapshot, a: &AgentSnapshot, t: Text<'_>) -> String {
-    if a.interrupted && !a.running {
+    if crate::render::paused(a) {
+        t(key!("tui-paused"), &[])
+    } else if a.interrupted && !a.running {
         t(key!("tui-interrupted"), &[])
     } else if !a.running {
         t(ended_word(a), &[])
@@ -767,9 +771,13 @@ pub fn app_rows_with_signs(
         let unreachable = a.running && machine_offline(s, &a.node_id);
         // The narrow tree cannot fit the inspector's full explanation. Only offer actions
         // that are available, and never advertise a write to a viewer (ADR-0106).
-        let state = if !viewer && a.interrupted && !a.running && !a.still_running {
+        let state = if !viewer && crate::render::waits_for_resume(a) && !a.still_running {
             t(
-                if a.resumable {
+                if crate::render::paused(a) && a.resumable {
+                    key!("tui-tree-paused")
+                } else if crate::render::paused(a) {
+                    key!("tui-tree-paused-again")
+                } else if a.resumable {
                     key!("tui-tree-resume")
                 } else {
                     key!("tui-tree-again")
@@ -1108,7 +1116,7 @@ pub fn details_with_signs(
             if let Some(by) = crate::render::started_by(a, s, t) {
                 lines.push(by);
             }
-            if a.interrupted && !a.running {
+            if crate::render::waits_for_resume(a) {
                 lines.push(crate::render::interrupted_text(a, t));
             }
             let badge = crate::render::badge_with_session(a, t, "", signs.shows(a));
@@ -1285,7 +1293,7 @@ pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Stri
             let away = a.running && machine_offline(s, &a.node_id);
             let by = crate::render::started_by(a, s, t)
                 .map_or_else(String::new, |by| format!("  · {by}"));
-            let by = if a.interrupted && !a.running {
+            let by = if crate::render::waits_for_resume(a) {
                 format!("{by}  · {}", crate::render::interrupted_text(a, t))
             } else {
                 by

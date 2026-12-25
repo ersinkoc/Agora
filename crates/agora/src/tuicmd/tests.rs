@@ -1212,6 +1212,25 @@ mod forget_tests {
         );
     }
 
+    /// ADR-0210: a paused agent comes back with the same keys; one that ended otherwise does not.
+    #[test]
+    fn a_paused_agent_takes_the_resume_key() {
+        let agent = |id: &str, paused_at_ms: u64| agora_protocol::v1::AgentSnapshot {
+            agent_id: id.into(),
+            restartable: true,
+            resumable: true,
+            paused_at_ms,
+            ..Default::default()
+        };
+        let snap = Snapshot {
+            agents: vec![agent("n/agent-1", 7), agent("n/agent-2", 0)],
+            ..Default::default()
+        };
+        let key = |id: &str| resume_key(&snap, id, b'u', &mut None, Instant::now());
+        assert_eq!(key("n/agent-1"), ResumeKey::Confirm { fresh: false });
+        assert_eq!(key("n/agent-2"), ResumeKey::NotInterrupted);
+    }
+
     #[test]
     fn u_and_u_shifted_each_need_the_same_key_twice_and_u_never_starts_a_new_session() {
         let agent = |id: &str, resumable: bool| agora_protocol::v1::AgentSnapshot {

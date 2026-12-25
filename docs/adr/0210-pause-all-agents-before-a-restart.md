@@ -205,6 +205,7 @@ hub only to be asked and to show the state.
   is `agent`, the group that exists, not a new `agents`. The TUI shows the state and Resume; its own dialog can follow.
   As built: the command follows the pause and asks when the time is over; `--yes` answers only the first question. `agora agent pause
   --cancel PAUSE_ID` cancels, since a machine may have no window at hand.
+  The TUI says "paused" on the agent's row and in its details; `u` resumes one agent and `U` starts it again. It has no Resume all.
 - **Words** (en / tr), in `locales/`:
 
 | English | Turkish |

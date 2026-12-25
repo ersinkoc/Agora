@@ -348,6 +348,8 @@ mod tests {
             ("tui-app-mouse-on", "mouse on (m releases it to select text)"),
             ("tui-app-tabs-waiting", "3 waiting · Ctrl-] N"),
             ("tui-interrupted-resume", "stopped with its machine · u resume · U start again"),
+            ("tui-paused-resume", "paused · u resume · U start again"),
+            ("tui-tree-paused", "paused u/U"),
             ("tui-app-cmd-next", "Go to the next agent that needs you"),
             ("tui-app-cmd-again", "Start the selected agent again (U)"),
             ("tui-app-cmd-last-reply", "Copy last reply… (Shift+R)"),
