@@ -4,6 +4,7 @@
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use agora_node::pause_run::{Ask, PauseRun, Person};
 use agora_node::supervisor::NodeLimits;
 use agora_protocol::v1::event::Body;
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+use serde_json::{json, Value};
 
 struct Env {
     root: PathBuf,
@@ -56,6 +58,24 @@ impl Env {
         );
         // The node learns no conversation of it.
         manifest("plain", String::new());
+        // The test speaks for this one on its mesh, through a relay of the agent's own.
+        let relay = argv("relay", &["--relay"]);
+        let again = argv("relay", &["--relay", "--resume", "{session_id}"]);
+        std::fs::write(
+            root.join("manifests/relay.toml"),
+            format!("kind = \"relay\"\ndisplay_name = \"relay\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = {relay}\n[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n[resume]\nargv = {again}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n"),
+        )
+        .unwrap();
+        // Chat kinds: the fake adapter stands where the ACP bridge does. The second one cannot load a conversation.
+        for (kind, more) in [("chat", None), ("chat-new", Some("--no-load"))] {
+            let mut command = vec![fake_agent_bin::path(), "--adapter".into(), "--turns".into()];
+            command.extend(more.map(String::from));
+            std::fs::write(
+                root.join(format!("manifests/{kind}.toml")),
+                format!("kind = \"{kind}\"\ndisplay_name = \"{kind}\"\nversion = \"1\"\nmin_engine = 53\n[adapter]\ncommand = {}\n[structured]\nacp = {{ argv = [\"none\"] }}\n[resume]\ncontinue = \"Carry on.\"\n", serde_json::to_string(&command).unwrap()),
+            )
+            .unwrap();
+        }
         let mut e = Self { root, node: None };
         e.restart();
         e
@@ -114,6 +134,63 @@ impl Env {
     fn code(&self, agent: &str) -> String {
         let entry = self.node().ledger.get(agent).unwrap();
         entry.paused().unwrap().code.clone()
+    }
+
+    /// Starts a chat agent and leaves it in the middle of a turn, or with none begun.
+    fn chat_agent(&self, kind: &str, folder: &str, works: bool) -> String {
+        let id = self.launch(kind, folder);
+        wait("its conversation", || {
+            let entry = self.node().ledger.get(&id);
+            entry.is_some_and(|e| !e.session_id.is_empty() && e.last_state == "idle")
+        });
+        if works {
+            let prompt = Cmd::AgentPrompt(v1::AgentPrompt {
+                agent_id: id.clone(),
+                text: "hold:busy".into(),
+                ..Default::default()
+            });
+            let mut c = Client::connect(self.node().socket().unwrap()).unwrap();
+            c.call(prompt).unwrap().unwrap();
+            wait("its work", || {
+                self.node().ledger.get(&id).unwrap().last_state == "working"
+            });
+        }
+        id
+    }
+
+    /// How often Agora told `agent` to carry on, as its conversation shows it, and how often the agent heard it as Agora's words.
+    fn told(&self, agent: &str) -> (usize, usize) {
+        let said = format!("{:?}", self.node().chat.snapshot(&AgentId::new(agent)));
+        assert!(!said.contains("INPUT_SOURCE_USER"), "{said}");
+        let notes = said.matches("agent.told_to_carry_on").count();
+        let heard = said.matches("source:INPUT_SOURCE_MESH").count();
+        assert_eq!(said.matches("Carry on.").count(), heard, "its answer only");
+        (notes, heard)
+    }
+
+    /// What `agent` is answered when it calls a tool of its mesh.
+    fn tool(&self, agent: &str, name: &str, args: Value) -> Value {
+        let own = self.node().mesh.socket_path(&AgentId::new(agent));
+        let base = own.parent().unwrap().parent().unwrap();
+        // A relay opens once its agent has started.
+        let path = base.join("r").join(own.file_name().unwrap());
+        wait("its mesh", || agora_platform::local_connect(&path).is_ok());
+        let mut w = agora_platform::local_connect(&path).unwrap();
+        let r = w.try_clone().unwrap();
+        r.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(r);
+        let mut call = |method: &str, params: Value| -> Value {
+            let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            writeln!(w, "{ask}").unwrap();
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+        call("initialize", json!({"protocolVersion": "2025-06-18"}));
+        let answer = call("tools/call", json!({"name": name, "arguments": args}));
+        let result = &answer["result"];
+        assert_ne!(result["isError"], true, "{result}");
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 
     fn events(&self) -> Vec<Body> {
@@ -495,6 +572,66 @@ fn agents_go_on_by_themselves_only_after_a_restart_of_the_machine() {
     assert!(left.code.is_empty(), "without a conversation: not tried");
 }
 
+/// ADR-0210 section 7: the card of a project on this machine alone stays the paused agent's over a restart of the machine and is its own when
+/// it goes on. Paused again and then stopped by a person, it gives the card back.
+#[test]
+fn a_paused_agents_card_is_its_own_again_after_a_restart_of_the_machine() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("card");
+    let id = env.launch("relay", "work");
+    let made = env.tool(&id, "task_create", json!({"title": "parser"}));
+    let task = json!({"task_id": made["task_id"]});
+    env.tool(&id, "task_claim", task.clone());
+    let owner = |env: &Env, asks: &str| {
+        let rows = env.tool(asks, "task_list", task.clone());
+        rows[0]["owner"].clone()
+    };
+    assert_eq!(owner(&env, &id), id.as_str());
+    env.pause_to(true);
+    env.restart_machine();
+    wait("its return", || env.runs(&id));
+    assert_eq!(owner(&env, &id), id.as_str());
+
+    wait("the end of the pause", || !env.pauses().any());
+    env.pause();
+    let other = env.launch("relay", "work");
+    assert_eq!(owner(&env, &other), id.as_str());
+    let stop = Cmd::AgentStop(v1::AgentStop {
+        agent_id: id.clone(),
+        ..Default::default()
+    });
+    let mut c = Client::connect(env.node().socket().unwrap()).unwrap();
+    c.call(stop).unwrap().unwrap();
+    assert!(owner(&env, &other).is_null());
+}
+
+/// The same card when a person stops the agent for good after the node started again, which knows it from its ledger only.
+#[test]
+fn a_paused_agent_stopped_after_a_restart_gives_its_card_back() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("card-stop");
+    let id = env.launch("relay", "work");
+    let made = env.tool(&id, "task_create", json!({"title": "parser"}));
+    let task = json!({"task_id": made["task_id"]});
+    env.tool(&id, "task_claim", task.clone());
+    env.pause();
+    env.restart();
+    let other = env.launch("relay", "work");
+    let owner = |env: &Env| env.tool(&other, "task_list", task.clone())[0]["owner"].clone();
+    assert_eq!(owner(&env), id.as_str());
+    let stop = Cmd::AgentStop(v1::AgentStop {
+        agent_id: id.clone(),
+        ..Default::default()
+    });
+    let mut c = Client::connect(env.node().socket().unwrap()).unwrap();
+    c.call(stop).unwrap().unwrap();
+    assert!(owner(&env).is_null());
+}
+
 /// One try: an agent that was refused waits for a person, also through the machine's next restart.
 #[test]
 fn an_agent_refused_when_going_on_by_itself_is_not_tried_again() {
@@ -586,6 +723,52 @@ fn a_refused_resume_all_leaves_no_carry_on_behind() {
     assert_eq!(env.files("carried"), 0);
 }
 
+/// ADR-0060 Amendment A, item 4: a chat agent that was in a turn gets its kind's sentence as a prompt once its conversation is loaded,
+/// shown as Agora's. One that was idle does not, nor one whose agent opened a new conversation, nor one a person resumes alone.
+#[test]
+fn a_chat_agent_that_was_in_a_turn_is_told_to_carry_on() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("chat");
+    let busy = env.chat_agent("chat", "busy", true);
+    let idle = env.chat_agent("chat", "idle", false);
+    let empty = env.chat_agent("chat-new", "empty", true);
+    let alone = env.chat_agent("chat", "alone", true);
+    env.pause();
+    env.restart();
+    let mut c = Client::connect(env.node().socket().unwrap()).unwrap();
+    let resume = Cmd::AgentResume(v1::AgentResume {
+        agent_id: alone.clone(),
+        ..Default::default()
+    });
+    c.call(resume).unwrap().unwrap();
+    let run = env.pauses();
+    assert_eq!(run.ask_resume("p1", None), Ok(true));
+    wait("the end of the pause", || !run.any());
+    wait("its answer", || env.told(&busy) == (1, 1));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(env.told(&busy), (1, 1), "once");
+    for id in [&idle, &empty, &alone] {
+        assert!(env.runs(id));
+        assert_eq!(env.told(id), (0, 0), "{id}");
+    }
+}
+
+/// The same after the node alone was cut off, with nobody pausing anything: `--resume auto` brings the agent back and tells it once.
+#[test]
+fn a_chat_agent_cut_off_in_a_turn_is_told_to_carry_on_once() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("chat-cut");
+    let id = env.chat_agent("chat", "work", true);
+    env.restart();
+    wait("its answer", || env.told(&id) == (1, 1));
+    let sent = env.node().ledger.get(&id).unwrap();
+    assert!(sent.continue_sent_ms > 0 && !env.node().ledger.wants_continue(&id));
+}
+
 /// A command that reads the manifests again (this one starts nothing).
 fn reload(env: &Env) {
     let mut c = Client::connect(env.node().socket().unwrap()).unwrap();
@@ -594,4 +777,94 @@ fn reload(env: &Env) {
         ..Default::default()
     });
     assert!(c.call(nothing).unwrap().is_err());
+}
+
+/// ADR-0210 section 7: mail for a paused agent is kept, what it had not read and what comes, over a refused try and a restart of the
+/// node. Its next run reads it all and never the pause's own message. Who writes hears once that it is paused; nothing brings it back.
+#[test]
+fn a_paused_agents_mail_waits_for_its_next_run() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("mail");
+    let id = env.launch("relay", "work");
+    let early = env.launch("relay", "work");
+    let write = |env: &Env, from: &str, body: &str| {
+        env.tool(from, "send_message", json!({"to": id, "body": body}));
+    };
+    write(&env, &early, "before");
+    env.pause();
+
+    let writer = env.launch("relay", "work");
+    let told = |env: &Env| {
+        let all = env.tool(&writer, "inbox", json!({})).to_string();
+        all.matches("notice=unread count=1 route=none reason=paused")
+            .count()
+    };
+    write(&env, &writer, "during");
+    wait("the word that it is paused", || told(&env) == 1);
+    let list = env.tool(&writer, "agents_list", json!({}));
+    let rows = list.as_array().unwrap();
+    let row = rows.iter().find(|r| r["agent_id"] == id.as_str());
+    let row = row.unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(
+        (&row["state"], &row["reach"], &row["reach_reason"]),
+        (&json!("paused"), &json!("none"), &json!("paused"))
+    );
+
+    // Its kind cannot be started: it joined its mesh, and waits in the pause again.
+    let file = env.root.join("manifests/relay.toml");
+    let good = std::fs::read_to_string(&file).unwrap();
+    let program = serde_json::to_string(&fake_agent_bin::path()).unwrap();
+    std::fs::write(&file, good.replace(&program, "\"/nowhere/at-all\"")).unwrap();
+    reload(&env);
+    assert_eq!(env.pauses().ask_resume("p1", None), Ok(true));
+    wait("the refusal", || !env.code(&id).is_empty());
+    std::fs::write(&file, good).unwrap();
+    write(&env, &writer, "after the refusal");
+    assert!(!env.runs(&id), "no mail brings it back");
+
+    env.restart();
+    let late = env.launch("relay", "work");
+    write(&env, &late, "after the restart");
+    assert!(!env.runs(&id));
+    assert_eq!(env.pauses().ask_resume("p1", None), Ok(true));
+    wait("its return", || env.runs(&id));
+    let mail = env.tool(&id, "inbox", json!({})).to_string();
+    for body in ["before", "during", "after the refusal", "after the restart"] {
+        assert_eq!(
+            mail.matches(&format!("\"{body}\"")).count(),
+            1,
+            "{body}: {mail}"
+        );
+    }
+    assert!(!mail.contains("SAVE YOUR WORK"), "{mail}");
+}
+
+/// A person who stops a paused agent for good takes its mail too: who wrote hears that it is gone, and nobody writes to it any more.
+#[test]
+fn a_paused_agent_stopped_by_a_person_takes_no_more_mail() {
+    if !supported() {
+        return;
+    }
+    for restarted in [false, true] {
+        let mut env = Env::new(if restarted { "gone-again" } else { "gone" });
+        let id = env.launch("relay", "work");
+        env.pause();
+        if restarted {
+            env.restart();
+        }
+        let writer = env.launch("relay", "work");
+        env.tool(&writer, "send_message", json!({"to": id, "body": "hello"}));
+        let mut c = Client::connect(env.node().socket().unwrap()).unwrap();
+        let stop = Cmd::AgentStop(v1::AgentStop {
+            agent_id: id.clone(),
+            ..Default::default()
+        });
+        c.call(stop).unwrap().unwrap();
+        let list = env.tool(&writer, "agents_list", json!({}));
+        let rows = list.as_array().unwrap();
+        assert!(rows.iter().all(|r| r["agent_id"] != id.as_str()), "{list}");
+        assert!(!env.node().mesh.is_dormant(&AgentId::new(&id)));
+    }
 }

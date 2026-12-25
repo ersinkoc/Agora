@@ -319,6 +319,14 @@ the machine's `mesh.wake_resume` covers brings it back (under `leader`, its lead
 and in no `#channel`, and an `ask` or a dispatch to it is refused with `mesh.recipient_unknown`. An agent that ended and is not dormant
 is not listed and has no reach: its mail is refused.
 
+**Mail for a paused agent (ADR-0210).** An agent a pause stopped is kept as a dormant one is (next paragraph): its inbox and read mark stay
+for 7 days, also over a restart of the node, and direct mail for it is filed. Three things differ. Nothing in this section brings it back,
+whatever `mesh.wake_resume` says: a person does, or the machine's setting after a restart. Its tasks and locks stay its own
+(ADR-0210 section 7). Its row says `state` `paused`, `reach` `none` and `reach_reason` `paused`, and each sender of what comes for it is told
+once and at once `notice=unread count=<n> route=none reason=paused`; the sender of mail it held unread hears the same after ten
+minutes. Only its next run reads the mail. When a person stops or forgets it, or after the 7 days, the mail goes and its senders get `notice=gone
+route=resume reason=ended`. The hub hands no task to a paused agent.
+
 **Resume for mail (Amendment B, t-6322).** The node policy line `mesh.wake_resume = off | leader | any` (default `leader`; any other
 value and an unreadable policy file are `off`; read when the node starts) is the owner's consent to resume an agent of this machine
 whose run **ended by itself** (its process exited, or the node gave up restarting it; the session ledger keeps why each run ended,

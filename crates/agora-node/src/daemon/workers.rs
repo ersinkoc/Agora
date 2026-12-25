@@ -806,6 +806,7 @@ pub(super) fn mail_resume_round(
     let notices = mesh.notices();
     // Step 2b-2a: dormant agents kept past their time are dropped through the board.
     mesh.sweep_dormants();
+    mesh.sweep_paused();
     // t-6452: senders on other machines left untold are told once the hub link carries notices again.
     mesh.retell_gone();
     // t-13886: and those whose unread mail a start deleted.
@@ -816,6 +817,11 @@ pub(super) fn mail_resume_round(
     }
     mesh.tell_lost(now_ms());
     for (agent, arrivals) in mesh.take_dormant_arrivals() {
+        // ADR-0210: mail brings no paused agent back; who wrote it hears that it waits.
+        if mesh.waits_in_a_pause(&agent) {
+            mesh.tell_paused(&agent);
+            continue;
+        }
         // t-6321's look never waits for the hub: asked now, its answer is kept by the time the grace is over.
         if notices.wake_resume() == WakeTerminal::Leader {
             let _ = mesh.leader_of_dormant(&agent);
@@ -829,7 +835,7 @@ pub(super) fn mail_resume_round(
                 .is_some_and(|p| pauses.holds_project(&p))
     };
     for due in state.take_due(now, held) {
-        if !mesh.is_dormant(&due.agent) {
+        if !mesh.is_dormant(&due.agent) || mesh.waits_in_a_pause(&due.agent) {
             state.forget(&due.agent);
             continue;
         }
@@ -1709,7 +1715,11 @@ pub(super) fn look_for_notices(
         crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
         // t-6413 (ADR-0167 Amendment B decision 1): the owner's off for an agent kept dormant for mail drops it, and the ledger keeps
         // the no, so neither its mail nor a node's restart brings it back.
-        if outcome == crate::mesh_standby::Outcome::Off && mesh.is_dormant(&id) {
+        // One that waits in a pause stays Paused: only a stop of it is a no to its going on (ADR-0210).
+        if outcome == crate::mesh_standby::Outcome::Off
+            && mesh.is_dormant(&id)
+            && !mesh.waits_in_a_pause(&id)
+        {
             ledger.end_by_request(id.as_str(), now_ms());
             mesh.forget_dormant(&id);
         }

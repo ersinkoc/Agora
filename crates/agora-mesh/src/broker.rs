@@ -482,6 +482,10 @@ pub const REACH_NONE: &str = "none";
 /// t-6322 (ADR-0167 Amendment B point 7): its run ended by itself and it is dormant: its mail is kept, and a direct item the machine's
 /// `mesh.wake_resume` covers brings it back (under `leader`, its leader's items, as [`REACH_WAKE`] reads).
 pub const REACH_RESUME: &str = "resume";
+/// ADR-0210: a paused agent's mail is kept, and only a person brings it back: its reach is [`REACH_NONE`] with this reason.
+pub const REASON_PAUSED: &str = "paused";
+/// ADR-0210: the state a paused agent's row says ([`Mesh::listed_agents`]).
+pub const STATE_PAUSED: &str = "paused";
 /// t-6322: the state a dormant agent's row says ([`Mesh::listed_agents`]): ended, not working, idle or waiting.
 pub const STATE_ENDED: &str = "ended";
 /// t-6321: why a run's reach is [`REACH_NONE`]: its kind is given no mesh tools and nothing connected to its mesh socket.
@@ -909,6 +913,8 @@ pub struct Mesh {
     /// t-6322 (ADR-0167 Amendment B): agents whose run ended by itself and that may be resumed for mail: who they were, and until when
     /// their inbox is kept. Their inbox and read mark stay in `inboxes` and `read_marks`; they are in no list and in no `#channel`.
     dormant: BTreeMap<AgentId, (AgentInfo, u64)>,
+    /// ADR-0210: agents a person's pause stopped, by their project, and until when their tasks stay their own. Mail wakes none of them.
+    paused: BTreeMap<AgentId, (String, u64)>,
     /// t-6322: direct items filed into a dormant inbox since the node last asked: how many, and the newest one's number.
     dormant_arrivals: BTreeMap<AgentId, DormantArrivals>,
     /// ADR-0192: the messages to every agent filed here, `(broadcast id, recipient)` with when, so a copy that comes again is filed once.
@@ -972,6 +978,7 @@ impl Mesh {
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
             dormant: BTreeMap::new(),
+            paused: BTreeMap::new(),
             dormant_arrivals: BTreeMap::new(),
             broadcasts_seen: BTreeMap::new(),
             told: BTreeMap::new(),
@@ -1404,6 +1411,8 @@ impl Mesh {
         // t-6322: a dormant agent coming back (a resume keeps its id) finds its kept inbox and read mark where they were.
         self.dormant.remove(&info.id);
         self.dormant_arrivals.remove(&info.id);
+        // ADR-0210: a paused agent that runs again goes on with the tasks and locks it kept.
+        self.paused.remove(&info.id);
         self.inboxes.open(&info.id);
         self.agents.insert(info.id.clone(), info);
     }
@@ -1563,11 +1572,11 @@ impl Mesh {
     }
 
     /// t-6402 (ADR-0175 decision 6): the agents dormant at `now_ms`, each with the time its inbox is kept until (one value per time it
-    /// went dormant, so the node's reach feed tells each such time once).
+    /// went dormant, so the node's reach feed tells each such time once). Not the paused ones: mail resumes none of them.
     pub fn dormant_now(&self, now_ms: u64) -> Vec<(AgentId, u64)> {
         self.dormant
             .iter()
-            .filter(|(_, (_, until))| *until > now_ms)
+            .filter(|(id, (_, until))| *until > now_ms && !self.waits_in_a_pause(id))
             .map(|(id, (_, until))| (id.clone(), *until))
             .collect()
     }
@@ -1878,7 +1887,11 @@ impl Mesh {
     /// ADR-0210: the leases `agent` holds now end at `until_ms`, sooner or later than they would have: it waits in a pause and nobody
     /// renews them. Their ids stay.
     pub fn end_leases_at(&mut self, agent: &AgentId, until_ms: u64, now_ms: u64) {
-        let ttl = until_ms.saturating_sub(now_ms);
+        if until_ms <= now_ms {
+            self.release_agent_leases(agent, now_ms);
+            return;
+        }
+        let ttl = until_ms - now_ms;
         for table in self.leases.values_mut() {
             let held = table.all().iter().filter(|l| &l.holder == agent);
             let held: Vec<String> = held
@@ -1894,6 +1907,51 @@ impl Mesh {
                     }));
                 }
             }
+        }
+    }
+
+    /// ADR-0210: `agent` of `project` is stopped by a pause: when it leaves, its tasks stay its own until `tasks_until_ms` and its leases
+    /// until `leases_until_ms`. The same said again changes nothing. [`Self::register`] and [`Self::forget_paused`] end it.
+    pub fn keep_paused(
+        &mut self,
+        agent: &AgentId,
+        project: &str,
+        tasks_until_ms: u64,
+        leases_until_ms: u64,
+        now_ms: u64,
+    ) {
+        if self.paused.contains_key(agent) {
+            return;
+        }
+        self.paused
+            .insert(agent.clone(), (project.to_string(), tasks_until_ms));
+        self.end_leases_at(agent, leases_until_ms, now_ms);
+    }
+
+    /// ADR-0210: `agent` waits in a pause and does not run: no mail brings it back.
+    pub fn waits_in_a_pause(&self, agent: &AgentId) -> bool {
+        self.paused.contains_key(agent) && !self.agents.contains_key(agent)
+    }
+
+    /// The project of `agent`, paused (kept past its time and not dropped yet too).
+    pub fn paused_project(&self, agent: &AgentId) -> Option<String> {
+        self.paused.get(agent).map(|(project, _)| project.clone())
+    }
+
+    /// The paused agents whose tasks were kept long enough: the caller gives them back through its board.
+    pub fn expired_paused(&self, now_ms: u64) -> Vec<AgentId> {
+        let over = self
+            .paused
+            .iter()
+            .filter(|(_, (_, until))| *until <= now_ms);
+        over.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// ADR-0210: nothing is kept for `agent` as a paused one any more. What it holds, if it does not run, goes back.
+    pub fn forget_paused(&mut self, agent: &AgentId, now_ms: u64) {
+        if self.paused.remove(agent).is_some() && !self.agents.contains_key(agent) {
+            self.release_agent_leases(agent, now_ms);
+            self.release_agent_claims(agent);
         }
     }
 
@@ -1934,7 +1992,7 @@ impl Mesh {
         // An accepted answer remains the live caller's until it polls or cancels, even after the responder exits.
         self.asks
             .retain(|_, a| &a.from != agent && (&a.to != agent || a.answer.is_some()));
-        if !self.retained_lease_runs.contains_key(agent) {
+        if !self.retained_lease_runs.contains_key(agent) && !self.paused.contains_key(agent) {
             self.release_agent_leases(agent, now_ms);
         }
         self.release_agent_claims(agent);
@@ -1972,6 +2030,9 @@ impl Mesh {
 
     /// Releases an agent's claims without changing its registration or inbox.
     pub fn release_agent_claims(&mut self, agent: &AgentId) {
+        if self.paused.contains_key(agent) {
+            return;
+        }
         let owned: Vec<TaskId> = self
             .tasks
             .iter()
@@ -2029,8 +2090,13 @@ impl Mesh {
                         && !self.agents.contains_key(*id)
                         && project.is_none_or(|p| info.project == p)
                 })
-                .map(|(_, (info, _))| AgentInfo {
-                    state: STATE_ENDED.into(),
+                .map(|(id, (info, _))| AgentInfo {
+                    state: if self.waits_in_a_pause(id) {
+                        STATE_PAUSED
+                    } else {
+                        STATE_ENDED
+                    }
+                    .into(),
                     ..info.clone()
                 }),
         );
@@ -3327,7 +3393,9 @@ impl Mesh {
     /// its `Stop` hook), `wake` (its run is
     /// enrolled in standby: a direct item starts a turn) or `unread` (neither: it is only counted until the agent reads its inbox).
     pub fn reach(&self, agent: &AgentId) -> &'static str {
-        if self.dormant.contains_key(agent) && !self.agents.contains_key(agent) {
+        if self.waits_in_a_pause(agent) {
+            REACH_NONE
+        } else if self.dormant.contains_key(agent) && !self.agents.contains_key(agent) {
             REACH_RESUME
         } else if self.no_route.contains_key(agent) {
             REACH_NONE
@@ -3341,7 +3409,11 @@ impl Mesh {
     }
 
     /// t-6321: why `agent`'s reach is [`REACH_NONE`] ([`REASON_NO_MESH_TOOL`]); `None` for any other reach.
+    /// ([`REASON_PAUSED`] for a paused one).
     pub fn reach_reason(&self, agent: &AgentId) -> Option<&'static str> {
+        if self.waits_in_a_pause(agent) {
+            return Some(REASON_PAUSED);
+        }
         self.no_route.get(agent).copied()
     }
 
@@ -3801,6 +3873,12 @@ impl Mesh {
             .filter(|(_, (agent, _))| agent.project == project)
             .map(|(id, entry)| (id.clone(), entry.clone()))
             .collect();
+        candidate.paused = self
+            .paused
+            .iter()
+            .filter(|(_, (of, _))| of == project)
+            .map(|(id, entry)| (id.clone(), entry.clone()))
+            .collect();
         candidate.created = self
             .created
             .iter()
@@ -4103,6 +4181,7 @@ impl Mesh {
                     if (!plain_only || !self.durable_board(&t.project))
                         && !self.agents.contains_key(a)
                         && !self.dormant.contains_key(a)
+                        && !self.paused.contains_key(a)
                         && self.retained_claims.get(id) != Some(a) =>
                 {
                     Some((id.clone(), a.clone()))
@@ -8414,6 +8493,36 @@ mod tests {
             ),
             ("mac/x", "mac", false, true)
         );
+    }
+
+    /// ADR-0210: a paused agent's mail is kept as a dormant one's is, and no word says that mail resumes it: not its row, not its reach,
+    /// not the feed for the hub. When it runs again it is as any other.
+    #[test]
+    fn a_paused_agent_takes_mail_and_nothing_says_that_mail_resumes_it() {
+        let mut m = mesh();
+        for a in ["a", "b"] {
+            m.register(agent(a, "p", "n1"));
+        }
+        let week = 7 * 24 * 3_600_000;
+        m.keep_paused(&id("b"), "p", week, 1, 0);
+        assert!(!m.waits_in_a_pause(&id("b")), "it runs still");
+        m.leave_dormant(&id("b"), "stopped", 0, week);
+        assert!(m.waits_in_a_pause(&id("b")));
+        m.send_message(&id("a"), "b", "hi", &[], None, 1).unwrap();
+        let rows = m.listed_agents(Some("p"), 1);
+        let row = rows.iter().find(|r| r.id == id("b")).unwrap();
+        assert_eq!(row.state, STATE_PAUSED);
+        assert_eq!(m.reach(&id("b")), REACH_NONE);
+        assert_eq!(m.reach_reason(&id("b")), Some(REASON_PAUSED));
+        assert!(m.dormant_now(1).is_empty());
+        let told = m.dormant_overdue(&id("b"), 1, false);
+        assert_eq!(told.len(), 1);
+        assert_eq!(m.unwoken_reason(&told[0]), Some(REASON_PAUSED));
+        m.register(agent("b", "p", "n1"));
+        assert_ne!(m.reach(&id("b")), REACH_NONE);
+        assert_eq!(m.reach_reason(&id("b")), None);
+        let mail = m.inbox(&id("b"), None, 10).unwrap();
+        assert!(mail.iter().any(|x| x.body == "hi"));
     }
 
     /// t-6322 (ADR-0167 Amendment B point 7): a dormant agent is listed, ended, with the reach `resume`, in its project only and until

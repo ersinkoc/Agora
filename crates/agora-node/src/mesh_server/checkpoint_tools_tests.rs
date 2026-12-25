@@ -313,6 +313,121 @@ fn a_task_handed_to_a_dormant_agent_goes_back_to_the_board_when_it_is_dropped() 
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// ADR-0210 section 7: on this machine's own boards, kept with a review ("p") or without one ("q"), an agent a pause stopped keeps its card and
+/// its lock; its next run goes on with both. The card goes back when a person stops it for good or when it was paused seven days ago, also
+/// over a restart of the node; the lock after two hours.
+#[test]
+fn a_paused_agent_keeps_its_card_and_its_lock_on_this_machines_boards() {
+    use crate::ledger::{Ledger, Pause, STOPPED_ON_REQUEST};
+    use agora_protocol::v1::{self, event::Body};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (day, now) = (24 * 60 * 60 * 1000, now_ms());
+    let owner = |c: &mut Client, task: &str| {
+        let rows = c.tool("task_list", json!({"task_id": task})).unwrap();
+        let row = rows.as_array().and_then(|r| r.first().cloned());
+        row.unwrap_or_else(|| rows["tasks"][0].clone())["owner"].clone()
+    };
+    // Paused `at`; another agent looks on.
+    let paused = |project: &str, name: &str, at: u64| {
+        let dir = std::env::temp_dir().join(format!("paused-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".to_owned()].into());
+        let (a, ledger) = (AgentId::new("a"), Ledger::in_memory());
+        let started = v1::AgentStarted {
+            agent_id: "a".into(),
+            project_id: project.into(),
+            kind: "fake".into(),
+            run_id: vec![1; 16],
+            ..Default::default()
+        };
+        ledger.observe(&Body::AgentStarted(started), at);
+        let mut own = Client::new(&server.register(agent("a", project)).unwrap());
+        let seen = Client::new(&server.register(agent("b", project)).unwrap());
+        let card = own.tool("task_create", json!({"title": "parser"})).unwrap();
+        let task = card["task_id"].as_str().unwrap().to_owned();
+        own.tool("task_claim", json!({"task_id": task})).unwrap();
+        let lease = json!({"paths": ["src/a.rs"], "ttl_s": 60});
+        let lease = own.tool("lease_acquire", lease).unwrap()["lease_id"].clone();
+        let mark = Pause {
+            id: "p-1".into(),
+            go_on: false,
+            busy: false,
+            boot: String::new(),
+            code: String::new(),
+        };
+        assert!(ledger.pause_stop("a", &mark, at).unwrap());
+        let ended = v1::AgentExited {
+            agent_id: "a".into(),
+            exit_code: STOPPED_ON_REQUEST,
+            ..Default::default()
+        };
+        ledger.observe(&Body::AgentExited(ended), at);
+        drop(own);
+        server.leave_ended(&a, "stopped", &ledger);
+        (dir, server, ledger, seen, task, lease)
+    };
+    let take = json!({"paths": ["src/a.rs"], "ttl_s": 60});
+    for project in ["p", "q"] {
+        let (dir, server, _, mut b, task, lease) = paused(project, project, now);
+        let a = AgentId::new("a");
+        assert_eq!(owner(&mut b, &task), "a");
+        let claim = json!({"task_id": task});
+        assert!(b.tool("task_claim", claim).is_err(), "nobody else takes it");
+        assert_eq!(
+            b.tool("lease_acquire", take.clone()).unwrap_err(),
+            "lease.held"
+        );
+        let mut own = Client::new(&server.register(agent("a", project)).unwrap());
+        assert_eq!(owner(&mut own, &task), "a");
+        own.tool("lease_release", json!({"lease_id": lease}))
+            .unwrap();
+        b.tool("lease_acquire", take.clone()).unwrap();
+        drop(own);
+        server.unregister(&a);
+        assert!(owner(&mut b, &task).is_null(), "that run was not paused");
+        drop((b, server));
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (dir, server, _, mut b, task, _) = paused(project, "stop", now);
+        server.sweep_paused();
+        assert_eq!(owner(&mut b, &task), "a");
+        server.forget_paused(&a);
+        assert!(
+            owner(&mut b, &task).is_null(),
+            "a person stopped it for good"
+        );
+        b.tool("lease_acquire", take.clone()).unwrap();
+        drop((b, server));
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (dir, server, _, mut b, task, _) = paused(project, "week", now - 8 * day);
+        b.tool("lease_acquire", take.clone()).unwrap();
+        assert_eq!(owner(&mut b, &task), "a");
+        server.sweep_paused();
+        assert!(owner(&mut b, &task).is_null(), "seven days are over");
+        drop((b, server));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    // The node starts again: with the pause in its ledger the card stays, without one it is open.
+    for known in [true, false] {
+        let (dir, server, ledger, b, task, _) = paused("p", "again", now);
+        drop((b, server));
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".to_owned()].into());
+        if known {
+            server.restore_paused(&ledger, "n");
+        }
+        server.release_unadopted_local_board_claims();
+        let mut b = Client::new(&server.register(agent("b", "p")).unwrap());
+        assert_eq!(owner(&mut b, &task) == "a", known);
+        drop((b, server));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// ADR-0130 Amendment C (t-6547): `project_notices` is listed while messages may cross nodes. Sent only to a hub that agreed on
 /// `board.project_notices.v1`, for the caller's own project (the registration's) and stamped with the connection's run; the hub's answer
 /// reaches the agent as written. Without the agreement (an older hub, or a reconnect to one that no longer agrees) the tool error

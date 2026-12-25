@@ -1,7 +1,7 @@
 kind = "opencode-acp"
 display_name = "OpenCode"
-version = "2026.12.20.1"
-min_engine = 47
+version = "2026.12.25.1"
+min_engine = 53
 
 # L2: opencode as an Agent Client Protocol server over stdio (`opencode acp`, seen in opencode 1.1.59's `--help` on macOS). Not yet
 # run through `agora acp-bridge` against the real program: the macOS agent is asked to do that before this counts as verified.
@@ -65,3 +65,8 @@ contains = "ctrl+p commands"
 # ADR-0199: how an image the person pastes or drops reaches this kind. `opencode acp` 2.4.5 answers `initialize` with `promptCapabilities.image: true` (measured 2026-12-20, ADR-0199).
 [paste]
 image = "acp"
+
+# ADR-0060 Amendment A, item 4: sent once as a prompt when the node itself brings back an agent that was working and its conversation was
+# loaded (ACP `session/load`); the conversation shows that Agora said it. The same words as the terminal kinds'.
+[resume]
+continue = "This session was cut off by a restart of the machine or of Agora. Before anything else, check the state of what you were doing (the files, the running tasks, git status), then carry on where you stopped."

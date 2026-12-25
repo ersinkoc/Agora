@@ -2177,9 +2177,8 @@ fn structured(
     notices: &Notices,
     attempt: &Attempt,
 ) -> Outcome {
-    let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
     let call = {
-        let mut s = lock();
+        let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
         // ADR-0167: a standby wake goes only to the run the owner enrolled, checked again under the lock it is prepared under; the
         // call it makes is bound to that adapter, so a restart after this check cannot redirect it.
         if attempt.standby
@@ -2198,10 +2197,30 @@ fn structured(
         }
         Err(_) => return Outcome::Skipped(Skip::Failed),
     };
+    match tell(sup, chat, &attempt.agent, call, crate::chat::INBOX_NOTICE) {
+        true => Outcome::Sent,
+        false => Outcome::Skipped(Skip::Failed),
+    }
+}
+
+/// Makes `call`, a prompt of the node's own to a structured agent between turns; its conversation shows the notice `code` in place of a
+/// prompt entry. Whether it went out: when not, nothing of it stays.
+pub(crate) fn tell(
+    sup: &Mutex<Supervisor>,
+    chat: &crate::chat::ChatBoard,
+    agent: &AgentId,
+    call: crate::supervisor::AdapterCall,
+    code: &'static str,
+) -> bool {
+    let failed = |generation| {
+        sup.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .adapter_send_failed(agent, generation);
+    };
     let generation = call.generation();
-    let entry = chat.push_inbox_notice(&attempt.agent, crate::daemon::now_ms());
+    let entry = chat.push_told_notice(agent, code, crate::daemon::now_ms());
     match call.run() {
-        Ok(()) => Outcome::Sent,
+        Ok(()) => true,
         Err(crate::supervisor::SupervisorError::NoAnswer {
             kind,
             waited_ms,
@@ -2209,20 +2228,14 @@ fn structured(
             ..
         }) => {
             // ADR-0110 decision 6: a prompt the adapter did not answer in time may be held by it: it stays, marked as not confirmed.
-            chat.unconfirmed(
-                &attempt.agent,
-                entry,
-                &kind,
-                waited_ms,
-                crate::daemon::now_ms(),
-            );
-            lock().adapter_send_failed(&attempt.agent, generation);
-            Outcome::Sent
+            chat.unconfirmed(agent, entry, &kind, waited_ms, crate::daemon::now_ms());
+            failed(generation);
+            true
         }
         Err(_) => {
-            chat.retract(&attempt.agent, entry);
-            lock().adapter_send_failed(&attempt.agent, generation);
-            Outcome::Skipped(Skip::Failed)
+            chat.retract(agent, entry);
+            failed(generation);
+            false
         }
     }
 }

@@ -1971,7 +1971,7 @@ mod board_tests {
     }
 
     /// t-6322 (step 2b-2b): a queued task acceptance is sent to its parent while it runs, or while it is dormant on its node for the
-    /// run the acceptance names; a stopped one without the word, or another run, waits.
+    /// run the acceptance names, or waits in a pause (ADR-0210); a stopped one without the word, or another run, waits.
     #[test]
     fn a_task_acceptance_is_sent_to_a_dormant_parent_for_its_run() {
         let mut v = view(&["alpha", "beta"]);
@@ -1991,6 +1991,16 @@ mod board_tests {
         assert!(!pending.ready(&v), "stopped, no word");
         v.agents.get_mut("beta/a").unwrap().mesh_reach = agora_mesh::broker::REACH_RESUME.into();
         assert!(pending.ready(&v), "dormant for its run");
+        {
+            let beta = v.agents.get_mut("beta/a").unwrap();
+            beta.mesh_reach = String::new();
+            beta.paused = Some(crate::projection::pauses::PausedView {
+                at_ms: 1,
+                pause_id: "p-1".into(),
+                code: String::new(),
+            });
+        }
+        assert!(pending.ready(&v), "paused: its node keeps its mail too");
         v.agents.get_mut("beta/a").unwrap().run_id = Some([8; 16]);
         assert!(!pending.ready(&v), "another run");
     }

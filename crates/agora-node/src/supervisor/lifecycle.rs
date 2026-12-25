@@ -1999,6 +1999,15 @@ impl Supervisor {
         self.agents.get(id).is_some_and(|e| e.carried_on)
     }
 
+    /// ADR-0060 Amendment A, item 4: the sentence the chat agent `id`, resumed just now, gets as a prompt: its kind's, and only when the
+    /// conversation asked for was loaded. A new one, which a bridge opens for an agent that cannot load, has nothing to carry on.
+    pub(crate) fn carry_on_prompt(&self, id: &AgentId) -> Option<String> {
+        let e = self.adapters.get(id)?;
+        let loaded = e.agent.session.as_deref() == Some(e.session_id.as_str());
+        let resume = self.kinds.get(&e.agent.kind)?.manifest.resume.as_ref()?;
+        resume.continue_text.clone().filter(|_| loaded)
+    }
+
     /// ADR-0060: takes back a [`restore`](Self::restore) whose resume failed, so the agent stays only in the ledger. Also
     /// lets go of an agent's ended run: for a new session of it, and when the person forgets it. A running one is left as it is.
     pub fn unrestore(&mut self, id: &AgentId) {

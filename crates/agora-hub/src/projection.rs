@@ -514,6 +514,12 @@ impl AgentView {
             && self.run_id.is_some()
     }
 
+    /// Its node keeps the mail of its last run for its next one: dormant, or stopped by a pause (ADR-0210).
+    pub(crate) fn mail_kept(&self) -> bool {
+        self.dormant()
+            || (self.paused.is_some() && !self.running && !self.forgotten && self.run_id.is_some())
+    }
+
     /// The claims this agent keeps on a shared board at a task changed at board position `pos` (ADR-0124 Amendment A): while it runs,
     /// awaits its start, or (t-6322, step 2b-2b) is dormant on its node, and not forgotten, for a claim no older than its run, or no
     /// older than where it first went dormant when its run was resumed for mail ([`Self::carried_since`]). A paused agent keeps its run's

@@ -55,7 +55,8 @@ use serde::Deserialize;
 /// 51: `[host] answers`, a host whose approvals are answered from the window over its prompt's own connection (ADR-0190
 /// Amendment C, host protocol version 3, t-12314).
 /// 52: `one_write`, a kind whose box must get a prompt's text in one write, never its first character alone.
-pub const ENGINE_VERSION: u32 = 52;
+/// 53: `[resume]` with only `continue`, the sentence a chat kind (`[structured] acp`) gets as a prompt (ADR-0060 Amendment A, item 4).
+pub const ENGINE_VERSION: u32 = 53;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -194,6 +195,8 @@ pub struct Process {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Resume {
+    /// The command that continues a terminal agent's session. Empty only for a chat kind that gives nothing but `continue` (engine 53).
+    #[serde(default)]
     pub argv: Vec<String>,
     /// ADR-0060 Amendment A: the resume command with a first message, for a tool that takes one (`claude --resume {session_id}
     /// "{continue}"`): `{session_id}` and `{continue}` are replaced, and the message is one argument, never part of a shell string. Used
@@ -207,7 +210,8 @@ pub struct Resume {
     #[serde(default)]
     pub fresh_argv: Vec<String>,
     /// The sentence `{continue}` stands for: that the session was cut off by a restart, to check the state of what it was doing first
-    /// and then carry on. Words are data, so they live here and not in the node's Rust.
+    /// and then carry on. Words are data, so they live here and not in the node's Rust. Alone in `[resume]` (a chat kind, engine 53) it is
+    /// sent as a prompt once the conversation is loaded.
     #[serde(default, rename = "continue")]
     pub continue_text: Option<String>,
     /// ADR-0118 Amendment D: arguments added to `argv` and `continue_argv` (never `fresh_argv`) so the resumed conversation goes on
@@ -1613,10 +1617,27 @@ fn fork_args_ok(args: &[String]) -> bool {
         })
 }
 
+/// A `[resume] continue` sentence: one plain line that cannot be read as an option or as a placeholder.
+fn sentence_ok(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= MAX_CONTINUE_BYTES
+        && !text.starts_with('-')
+        && !text.contains(['{', '}'])
+        && !text.chars().any(char::is_control)
+}
+
 impl Resume {
     /// ADR-0060 Amendment A: `continue_argv` and `continue` go together; the sentence is one plain line that cannot be read as an option
-    /// or as a placeholder; `continue_argv` carries both placeholders, `{continue}` as an argument of its own.
-    fn validate(&self) -> Result<(), ManifestError> {
+    /// or as a placeholder; `continue_argv` carries both placeholders, `{continue}` as an argument of its own. `chat`: the kind has no
+    /// terminal and this engine's sentence alone (item 4), so `[resume]` may hold only `continue`.
+    fn validate(&self, chat: bool) -> Result<(), ManifestError> {
+        let commands = [&self.argv, &self.continue_argv, &self.fresh_argv];
+        if chat && commands.iter().all(|c| c.is_empty()) && self.fork_args.is_empty() {
+            return match self.continue_text.as_deref() {
+                Some(text) if sentence_ok(text) => Ok(()),
+                _ => Err(invalid("resume.continue")),
+            };
+        }
         if !spawnable_argv(&self.argv) || !self.argv.iter().any(|a| a.contains("{session_id}")) {
             return Err(invalid("resume.argv"));
         }
@@ -1648,12 +1669,7 @@ impl Resume {
         let Some(text) = text else {
             return Err(invalid("resume.continue"));
         };
-        let sentence_ok = !text.trim().is_empty()
-            && text.len() <= MAX_CONTINUE_BYTES
-            && !text.starts_with('-')
-            && !text.contains(['{', '}'])
-            && !text.chars().any(char::is_control);
-        if !sentence_ok {
+        if !sentence_ok(text) {
             return Err(invalid("resume.continue"));
         }
         let has = |needle: &str| {
@@ -2181,7 +2197,8 @@ impl Manifest {
             return Err(invalid("process.names"));
         }
         if let Some(r) = &self.resume {
-            r.validate()?;
+            let acp = self.structured.as_ref().is_some_and(|s| s.acp.is_some());
+            r.validate(acp && self.process.launch.is_empty() && self.min_engine >= 53)?;
             if !r.fork_args.is_empty() && self.min_engine < 41 {
                 return Err(invalid("resume.fork_args"));
             }
@@ -5856,6 +5873,38 @@ mod continue_tests {
         assert!(bad(&format!(
             "{ARGV}continue_argv = [\"\", \"{{session_id}}\", \"{{continue}}\"]\n{t}"
         )));
+    }
+
+    /// Item 4: a chat kind may give the sentence alone. No other kind may, nor an engine that would not know it.
+    #[test]
+    fn only_a_chat_kind_gives_the_sentence_alone() {
+        let kind = |engine: u32, body: &str, resume: &str| {
+            Manifest::parse(&format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n{body}[resume]\n{resume}"))
+        };
+        let chat = "[structured]\nacp = { argv = [\"k\", \"acp\"] }\n";
+        let says = "continue = \"Carry on.\"\n";
+        let r = kind(53, chat, says).unwrap().resume.unwrap();
+        assert_eq!(r.continue_text.as_deref(), Some("Carry on."));
+        assert!(r.argv.is_empty() && r.continue_argv.is_empty());
+        let refused = |engine, body: &str, resume: &str, wrong: &str| {
+            let got = kind(engine, body, resume);
+            assert!(
+                matches!(&got, Err(ManifestError::Invalid { field }) if field == wrong),
+                "{body}{resume}: {got:?}"
+            );
+        };
+        refused(52, chat, says, "resume.argv");
+        let terminal = "[process]\nlaunch = [\"k\"]\n";
+        refused(53, terminal, says, "resume.argv");
+        refused(53, &format!("{terminal}{chat}"), says, "resume.argv");
+        refused(53, "[adapter]\ncommand = [\"k\"]\n", says, "resume.argv");
+        // Nothing, a sentence that is none, and a command beside it.
+        refused(53, chat, "", "resume.continue");
+        refused(53, chat, "continue = \"--yolo\"\n", "resume.continue");
+        let both = format!("{says}continue_argv = [\"k\", \"{{session_id}}\", \"{{continue}}\"]\n");
+        refused(53, chat, &both, "resume.argv");
+        let fork = format!("{says}fork_args = [\"{{new_session_id}}\"]\n");
+        refused(53, chat, &fork, "resume.argv");
     }
 }
 

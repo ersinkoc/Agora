@@ -427,7 +427,10 @@ impl Node {
                     .ok()?;
                 Some(agora_adapters::inject::Endpoint { command, socket })
             }));
-            sup.set_abort_hook(Box::new(move |id| for_abort.unregister(id)));
+            let abort_ledger = Arc::clone(&ledger);
+            sup.set_abort_hook(Box::new(move |id| {
+                for_abort.start_failed(id, &abort_ledger)
+            }));
         }
 
         // ADR-0079: agents the holder kept running while no node was there are this node's again, before anything is called
@@ -534,6 +537,7 @@ impl Node {
         {
             let running: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             mesh.restore_dormants(&ledger, &cfg.node_id, &running);
+            mesh.restore_paused(&ledger, &cfg.node_id);
             // F518769: who ran when the node went and does not now is said gone to those that do.
             mesh.say_gone_while_away(&ledger, &cfg.node_id, &running, &stopped);
         }
@@ -1275,11 +1279,12 @@ impl Node {
             // A start that fails after the launch hook ran also drops what it was given: its servers' file, its skills, its launch ids.
             let for_abort = Arc::clone(&mesh);
             let shared_abort = Arc::clone(&shared);
+            let abort_ledger = Arc::clone(&ledger);
             supervisor
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .set_abort_hook(Box::new(move |id| {
-                    for_abort.unregister(id);
+                    for_abort.start_failed(id, &abort_ledger);
                     shared_abort.agent_ended(id.as_str());
                 }));
             // ADR-0088: an agent's `preview_suggest` becomes `PreviewSuggested`, bounded per agent; the node's own notice

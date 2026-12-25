@@ -1160,10 +1160,11 @@ impl ChatBoard {
     }
 
     /// ADR-0167: the node's own fixed notice that it told the agent to read its Inbox (`mesh.inbox_notice`, no parameters), in place
-    /// of a prompt entry: the person did not send it. Returns its id, which [`Self::retract`] names if the notice did not go out.
-    pub fn push_inbox_notice(&self, agent: &AgentId, at_ms: u64) -> u64 {
+    /// of a prompt entry: the person did not send it. ADR-0060 Amendment A: likewise that it told the agent to carry on
+    /// ([`CARRY_ON_NOTICE`]). Returns its id, which [`Self::retract`] names if the notice did not go out.
+    pub fn push_told_notice(&self, agent: &AgentId, code: &'static str, at_ms: u64) -> u64 {
         let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), at_ms);
-        n.code = INBOX_NOTICE.into();
+        n.code = code.into();
         self.insert_cut(agent, n, Vec::new())
     }
 

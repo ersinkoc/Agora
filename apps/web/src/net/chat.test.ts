@@ -82,8 +82,11 @@ describe('resume markers (ADR-0089 decision 5)', () => {
     const mark = (code: string): ChatLine => ({ id: 1, atMs: 0, role: 'agent', kind: 'notice', text: '', path: '', code });
     expect(noticeText(mark('agent.resumed'), t)).toContain('goes on here');
     expect(noticeText(mark('agent.started_again'), t)).toContain('kept on the machine');
+    // ADR-0060 Amendment A: Agora's words, never shown as the person's.
+    expect(noticeText(mark('agent.told_to_carry_on'), t)).toContain('Agora told the agent');
     setLanguage('tr');
     expect(noticeText(mark('agent.resumed'), t)).toContain('devam');
+    expect(noticeText(mark('agent.told_to_carry_on'), t)).toContain('Agora, ajana');
     setLanguage('en');
   });
 });

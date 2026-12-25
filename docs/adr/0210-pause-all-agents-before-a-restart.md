@@ -312,7 +312,13 @@ Written with the node's step (2026-12-25):
 - **The two hours are written into the locks once**, when the hub hears of the stop, by the hub's clock. A resync that says the stop again
   does not begin them anew. A hub that ends between the two leaves the locks their old, shorter end.
 - **The seven days of a claim** are counted from the time the machine gave the stop, and looked at when the board is next used.
+- **On a machine's own boards the node does the same** (kept with a review or without one): the paused agent's cards stay its own for 7 days, also
+  over a restart of the node, and its next run goes on with them; a person who stops or forgets it gives them back at once. Its locks end 2 hours
+  after the stop, or with the node's process: they are kept in memory, and after a restart of the machine nobody else of it runs either.
 - **A role in the project's team ends with the run**, as at any stop: a person or the leader gives it again.
+- **Mail is kept the way ADR-0167 keeps it for an agent whose run ended by itself**, not in ADR-0211's list of interrupted agents: mail that comes
+  during the pause has to be filed as well. The kept inbox is that of the run that ended. A resume that is refused after the agent had
+  joined the mesh puts it back into the pause with its mail and cards. A sender hears `reason=paused` once.
 - **Not tried: a real restart of a machine** with paused agents, on any of the three systems. Step 7 does it.
 
 ## Notes from the build plan (2026-12-24)
@@ -348,6 +354,10 @@ Read beside the code of that day, agreed with agent-305. The decision above stan
 - **Order:** the schema lands after steps 1, 2 and the first half of 4 (everything but the stop) have run privately, so a field that is missing
   is found before the numbers are used. Step 4 is then split: the stop and Resume all by hand first, with the CLI; going on by themselves
   and the "carry on" sentence after that.
+- **The chat agents' sentence** is `[resume] continue` alone in a chat kind's manifest (engine 53). It goes only when the agent loaded the
+  conversation it was asked for. One that opened a new conversation has nothing to carry on and stays idle. The conversation shows it as
+  the notice `agent.told_to_carry_on`; the adapter gets it with source `INPUT_SOURCE_MESH`, as every prompt of the node's own. A single
+  Resume by a person never sends it.
 
 ## Relation to other decisions
 

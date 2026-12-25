@@ -1045,6 +1045,7 @@ notice-adapter-restarting = The agent stopped unexpectedly. Agora is starting it
 notice-agent-resumed = The conversation goes on here; what is above is from before it was resumed.
 notice-agent-started_again = Started again as a new session. The earlier conversation is kept on the machine.
 notice-mesh-inbox_notice = Agora told the agent that messages from other agents are waiting for it.
+notice-agent-told_to_carry_on = Agora told the agent to check where it stopped, then carry on.
 notice-adapter-gave_up = The agent stopped unexpectedly again after { $restarts } restarts (last exit code { $exit_code }), so Agora stopped starting it again. Start a new agent to go on.
 notice-adapter-gave_up-no_code = The agent stopped unexpectedly again after { $restarts } restarts, so Agora stopped starting it again. Start a new agent to go on.
 notice-other = The agent sent a notice this window cannot display.

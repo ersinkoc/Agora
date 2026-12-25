@@ -2419,7 +2419,9 @@ impl MeshServer {
                 .map(|o| {
                     // t-6459 (F2682): a dormant agent's run ended; its kept mail waits for a resume.
                     let why = m.unwoken_reason(&o);
-                    let how = if m.is_dormant(&o.recipient, now_ms) {
+                    let how = if m.waits_in_a_pause(&o.recipient) {
+                        Some(("none", agora_mesh::broker::REASON_PAUSED))
+                    } else if m.is_dormant(&o.recipient, now_ms) {
                         Some(("resume", "ended"))
                     } else if let Some(w @ ("different_leader" | "no_leader")) = why {
                         Some(("none", w))
@@ -2470,7 +2472,23 @@ impl MeshServer {
     /// machine through its machine), with `notice=gone route=resume reason=<reason>` and the count. Returns how many were told. t-6452:
     /// one on another machine while the hub link carries no notices is kept untold, and told by [`Self::retell_gone`] once it does.
     pub fn tell_gone(&self, agent: &AgentId, reason: &str) -> usize {
-        use agora_mesh::broker::{WaitNotice, WaitWord};
+        self.tell_senders(agent, agora_mesh::broker::WaitWord::Gone, "resume", reason)
+    }
+
+    /// ADR-0210: each sender of mail that waits for paused `agent` is told once, at once, that it is paused: its mail is kept.
+    pub fn tell_paused(&self, agent: &AgentId) -> usize {
+        use agora_mesh::broker::{WaitWord, REASON_PAUSED};
+        self.tell_senders(agent, WaitWord::Unread, "none", REASON_PAUSED)
+    }
+
+    fn tell_senders(
+        &self,
+        agent: &AgentId,
+        word: agora_mesh::broker::WaitWord,
+        route: &str,
+        reason: &str,
+    ) -> usize {
+        use agora_mesh::broker::WaitNotice;
         let link = self.notice_remote();
         let now_ms = now_ms();
         // t-6452: senders on other machines are found also while the link carries no notices: theirs are kept untold for then.
@@ -2482,7 +2500,7 @@ impl MeshServer {
         let told: Vec<_> = found
             .into_iter()
             .filter_map(|o| {
-                let notice = WaitNotice::new(WaitWord::Gone, o.count, "resume", reason)?;
+                let notice = WaitNotice::new(word, o.count, route, reason)?;
                 Some((o, notice))
             })
             .collect();
@@ -4260,6 +4278,9 @@ impl MeshServer {
         ledger: &crate::ledger::Ledger,
     ) {
         let now = now_ms();
+        if self.leave_paused(agent, reason, ledger) {
+            return;
+        }
         let typed_at = self
             .agents
             .lock()
@@ -4428,6 +4449,119 @@ impl MeshServer {
         was
     }
 
+    /// ADR-0210 section 7: `agent`, when a pause stops it, leaves the mesh and keeps its cards on this machine's boards, its locks
+    /// ([`Mesh::keep_paused`]) and its mail, that of the run that ended ([`Self::go_dormant`]). So does one whose resume from the
+    /// pause failed after it had joined. `false`, and nothing done, for an agent its ledger entry names no pause of.
+    pub fn leave_paused(
+        &self,
+        agent: &AgentId,
+        reason: &'static str,
+        ledger: &crate::ledger::Ledger,
+    ) -> bool {
+        let Some(entry) = ledger.get(agent.as_str()).filter(|e| e.pause.is_some()) else {
+            return false;
+        };
+        let left = {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.waits_in_a_pause(agent) && mesh.dormant_project(agent).is_some()
+        };
+        // The stop and the exit it caused both come here: the second one finds it done.
+        if left {
+            return true;
+        }
+        self.keep_paused(&entry);
+        match entry.run {
+            Some(run) => {
+                let until = entry.updated_at_ms.saturating_add(DORMANT_KEEP_MS);
+                self.go_dormant(agent, reason, run, until);
+            }
+            None => self.unregister_because(agent, reason),
+        }
+        true
+    }
+
+    /// A start of `agent` failed after it had joined: it leaves the mesh. One that was to go on from a pause waits in it as before.
+    pub fn start_failed(&self, agent: &AgentId, ledger: &crate::ledger::Ledger) {
+        if !self.leave_paused(agent, "left", ledger) {
+            self.unregister(agent);
+        }
+    }
+
+    /// Whether `agent` waits in a pause ([`agora_mesh::broker::Mesh::waits_in_a_pause`]).
+    pub fn waits_in_a_pause(&self, agent: &AgentId) -> bool {
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        mesh.waits_in_a_pause(agent)
+    }
+
+    fn keep_paused(&self, e: &crate::ledger::Entry) {
+        let project = agora_core::fold_project_id(&e.project_id);
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep_paused(
+                &AgentId::new(&e.agent_id),
+                &project,
+                e.updated_at_ms.saturating_add(DORMANT_KEEP_MS),
+                e.updated_at_ms.saturating_add(PAUSED_LOCKS_MS),
+                now_ms(),
+            );
+    }
+
+    /// ADR-0210: at the node's start, before the boards settle the claims of agents that are gone: every agent that waits in a pause
+    /// keeps its cards and its mail, whatever `mesh.wake_resume` says. Its locks went with the process before this one.
+    pub fn restore_paused(&self, ledger: &crate::ledger::Ledger, node: &str) {
+        for entry in ledger.paused() {
+            self.keep_paused(&entry);
+            if let Some(run) = entry.run {
+                let until = entry.updated_at_ms.saturating_add(DORMANT_KEEP_MS);
+                self.restore_dormant(ended_info(&entry, node), run, until);
+            }
+        }
+    }
+
+    /// ADR-0210: `agent` waits in no pause any more and does not run (a person stopped or forgot it, or its cards were kept long
+    /// enough): what it held goes back, through the board where the board is written, and its mail goes ([`Self::forget_dormant`]).
+    pub fn forget_paused(&self, agent: &AgentId) {
+        if self.waits_in_a_pause(agent) {
+            self.forget_dormant(agent);
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (project, durable) = {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(project) = mesh.paused_project(agent) else {
+                return;
+            };
+            let durable = mesh.durable_board(&project);
+            (project, durable)
+        };
+        let now = now_ms();
+        if let (Some(boards), true) = (boards.as_mut(), durable) {
+            if let Err(error) = boards.mutate(&self.mesh, &project, |m| {
+                m.forget_paused(agent, now);
+                Ok(())
+            }) {
+                crate::log_line!(
+                    "local board: could not settle a paused agent's claims: {}",
+                    error.code.as_str()
+                );
+            }
+        }
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget_paused(agent, now);
+    }
+
+    /// ADR-0210: gives back the cards of agents that were paused seven days ago; they stay paused.
+    pub fn sweep_paused(&self) {
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let over = mesh.expired_paused(now_ms());
+        drop(mesh);
+        for agent in &over {
+            self.forget_paused(agent);
+        }
+    }
+
     /// t-6322 (step 2b-2a): drops each dormant agent kept past its time as [`Self::forget_dormant`] does (its senders told, what it
     /// held given back through the board). Returns how many.
     pub fn sweep_dormants(&self) -> usize {
@@ -4458,16 +4592,11 @@ impl MeshServer {
             if notices.standby_declined(&id, Some(run)) {
                 continue;
             }
-            let info = AgentInfo {
-                id,
-                kind: e.kind.clone(),
-                node: node.to_string(),
-                project: e.project_id.clone(),
-                label: e.agent_id.clone(),
-                worktree: e.folder.clone(),
-                state: "idle".into(),
-            };
-            self.restore_dormant(info, run, e.updated_at_ms.saturating_add(DORMANT_KEEP_MS));
+            self.restore_dormant(
+                ended_info(&e, node),
+                run,
+                e.updated_at_ms.saturating_add(DORMANT_KEEP_MS),
+            );
         }
     }
 
@@ -4934,6 +5063,8 @@ const INBOX_FLUSH_EVERY: Duration = Duration::from_millis(50);
 
 /// t-6322 (ADR-0167 Amendment B point 3): how long a run that ended by itself is kept dormant for mail after it ended.
 pub const DORMANT_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// ADR-0210 section 7: how long a paused agent's locks stay its own.
+const PAUSED_LOCKS_MS: u64 = 2 * 60 * 60 * 1000;
 
 /// t-11462 (ADR-0167 Amendment C point 2): a run that ends by itself this soon after the person's last input to it (a typed `exit`,
 /// `/exit` or Ctrl-D) is the person's close, never resumed for mail.
@@ -5210,4 +5341,17 @@ fn spare_runs(ledger: &crate::ledger::Ledger) -> Vec<[u8; 16]> {
         .filter(|e| !e.process_gone())
         .filter_map(|e| e.run)
         .collect()
+}
+
+/// Who the agent of an ended ledger entry was, for the mail kept for it.
+fn ended_info(e: &crate::ledger::Entry, node: &str) -> AgentInfo {
+    AgentInfo {
+        id: AgentId::new(&e.agent_id),
+        kind: e.kind.clone(),
+        node: node.to_string(),
+        project: e.project_id.clone(),
+        label: e.agent_id.clone(),
+        worktree: e.folder.clone(),
+        state: "idle".into(),
+    }
 }

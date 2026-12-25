@@ -3321,7 +3321,8 @@ node offers it yet. The messages are in `schema/agora/v1/pause.proto`, the two s
   them.
 - **What a paused agent holds.** On a board shared between machines it keeps its tasks for 7 days, over restarts of its machine and of the hub,
   and its next run on that machine goes on with them. Its locks end 2 hours after the hub heard of the stop, whatever end they had, and
-  keep their ids. A stop that does not say `paused` gives both back, as before.
+  keep their ids. A stop that does not say `paused` gives both back, as before. On a machine's own boards the node keeps both the same way; there
+  the locks end with the node's process too.
 
 Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`, `node.resource_limit` (`paused_agents`, `pauses`), `node.policy_denied`
 (`resume.after_pause`; `pause.authorization` on a node that trusts no device). Fixtures: `schema/fixtures/agents-pause/`.

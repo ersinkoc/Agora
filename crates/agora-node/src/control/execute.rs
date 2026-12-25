@@ -1142,6 +1142,9 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     .is_some_and(|e| e.paused().is_some())
                 {
                     ledger.end_by_request(id.as_str(), crate::daemon::now_ms());
+                    if let Some(mesh) = &ctx.mesh {
+                        mesh.forget_paused(&id);
+                    }
                     return Ok(ok_empty());
                 }
             }
@@ -1822,6 +1825,7 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
     // t-6322 (ADR-0167 Amendment B): a forgotten agent is never resumed for mail: what was kept for it goes.
     if let Some(mesh) = &ctx.mesh {
         mesh.forget_dormant(&id);
+        mesh.forget_paused(&id);
         mesh.forget_job_inbox(&id);
     }
     // Written, and the files removed, after the lock is let go (no disk work under the supervisor's lock). No take-up comes meanwhile
@@ -2264,7 +2268,7 @@ fn resume_agent_who(
     // ADR-0211: a resume that continues the conversation (decided above, after every check) may take the inbox a start kept for the
     // agent: this launch gets the one token for it, given back when the launch ends without taking it.
     let kept = KeptResume::begin(ctx, &id, new_session);
-    let (events, views, has_terminal, carried) = {
+    let (events, views, has_terminal, mut carried, sentence) = {
         let mut sup = ctx.sup();
         // t-6088 B3: judged and prepared under the lock, its process started without it, then put back under it again.
         // ADR-0108: checked again under the supervisor's lock, under which a forget drops the agent from the ledger: a forget that came
@@ -2357,6 +2361,10 @@ fn resume_agent_who(
                     sup.list(),
                     sup.terminal(&id).is_some(),
                     sup.carried_on(&id),
+                    // Read before the tick takes the new run's own session report.
+                    (carry_on && !new_session)
+                        .then(|| sup.carry_on_prompt(&id))
+                        .flatten(),
                 )
             }
             Err(failed) => {
@@ -2380,12 +2388,6 @@ fn resume_agent_who(
         if !new_session && view.launch_settings.len() < entry.launch_settings.len() {
             crate::log_line!("resume: {agent_id} unsupported launch settings omitted");
         }
-    }
-    if carried {
-        ledger.mark_continue_sent(agent_id, crate::daemon::now_ms());
-        crate::log_line!(
-            "resume: {agent_id} was working when it stopped; its resume carried the kind's \"carry on\" message"
-        );
     }
     if new_session {
         ledger.forget_session(agent_id, crate::daemon::now_ms());
@@ -2450,6 +2452,24 @@ fn resume_agent_who(
         }
         // Its first reports may have been recorded before the start just said, as for a new start.
         ev.say_session_after_start(&ctx.supervisor, &id, None);
+    }
+    // ADR-0060 Amendment A, item 4: a chat agent gets the sentence as a prompt, once its start is said. Not into a turn that runs: then
+    // somebody is there already.
+    if let Some(text) = sentence {
+        let call = ctx.sup().adapter_submit_between_turns(&id, &text, true);
+        let code = crate::chat::CARRY_ON_NOTICE;
+        carried = call.ok().flatten().is_some_and(|call| {
+            crate::mesh_notice::tell(&ctx.supervisor, &ctx.chat, &id, call, code)
+        });
+        if !carried {
+            crate::log_line!("resume: {agent_id}: its \"carry on\" message was not sent");
+        }
+    }
+    if carried {
+        ledger.mark_continue_sent(agent_id, crate::daemon::now_ms());
+        crate::log_line!(
+            "resume: {agent_id} was working when it stopped; its resume carried the kind's \"carry on\" message"
+        );
     }
     ctx.wake_git();
     // t-13898: a helper the start refused because this agent did not run is tried once more now that it does.
@@ -3086,10 +3106,15 @@ fn wire_account_status(status: crate::accounts::Status) -> v1::AccountStatus {
 /// dropped, and the end is recorded.
 pub(super) fn stopped_on_request(ctx: &ControlContext, id: &AgentId, events: &[SupervisorEvent]) {
     if let Some(mesh) = &ctx.mesh {
-        if mesh.is_dormant(id) {
-            mesh.forget_dormant(id);
+        // ADR-0210: one a pause stops keeps what it holds and its mail; one a person stops while it waits gives both back.
+        let paused = ctx.ledger.as_ref();
+        if !paused.is_some_and(|l| mesh.leave_paused(id, "stopped", l)) {
+            mesh.forget_paused(id);
+            if mesh.is_dormant(id) {
+                mesh.forget_dormant(id);
+            }
+            mesh.unregister_because(id, "stopped");
         }
-        mesh.unregister_because(id, "stopped");
     }
     if let Some(s) = &ctx.spawn {
         s.agent_ended(id);

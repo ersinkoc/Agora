@@ -54,6 +54,7 @@
 //! With `--relay-session` it carries a test's connections to the mesh socket its `session/start` names (`relay::start_for_session`).
 //!
 //! With `--cuts` it declares `chat.cuts` (ADR-0111: it reports every cut it makes); `cut:` reports its cut either way.
+//! With `--no-load` it opens a new session where it was asked to resume one, as the ACP bridge does for an agent that cannot load.
 //! With `--turns` it declares `turns` (it reports its turns), so the node queues a prompt sent while one runs.
 //! With `--modes` the adapter also declares `set_mode` and `config`, reports four modes (`default`, `plan`, `turbo` whose words do not say
 //! whether it asks, and `bypassPermissions`) and a boolean option `auto_approve`, and says what it was told to apply by appending
@@ -215,7 +216,10 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                 if std::env::args().any(|a| a == "--relay-session") {
                     crate::relay::start_for_session(&servers);
                 }
-                let resumed = params.get("resumeSessionId").and_then(Value::as_str);
+                let resumed = params
+                    .get("resumeSessionId")
+                    .and_then(Value::as_str)
+                    .filter(|_| !std::env::args().any(|a| a == "--no-load"));
                 session = resumed.map_or_else(|| "s-1".to_string(), str::to_string);
                 reply(out, json!({"sessionId": session}))?;
                 // A resumed session is the agent's own session again: it reports the same native id it was asked to resume.
