@@ -39,6 +39,43 @@ pub(crate) fn any_registered() -> bool {
     })
 }
 
+/// Whether a login service that starts this Agora folder (`h`) is registered for either role.
+pub(crate) fn registered_here(h: &Path) -> bool {
+    [Role::Hub, Role::Node, Role::Standby].into_iter().any(|r| {
+        let name = service_name(r);
+        matches!(
+            agora_platform::service_status(&name),
+            Ok(ServiceState::Installed { .. })
+        ) && matches!(agora_platform::service_foreign(&name), Ok(None))
+            && other_folder(h, &name).is_none()
+    })
+}
+
+/// Whose the hub's login service is, for a machine that may run the hub of the folder `h`.
+pub(crate) enum HubService {
+    /// None, this folder's own, or the system did not say.
+    Free,
+    /// Agora's, for this other folder.
+    OtherFolder(std::path::PathBuf),
+    /// Not written by Agora: its file.
+    Foreign(std::path::PathBuf),
+}
+
+/// [`HubService`], without a word. Only reads.
+pub(crate) fn hub_service(h: &Path) -> HubService {
+    let name = service_name(Role::Hub);
+    if !matches!(
+        agora_platform::service_status(&name),
+        Ok(ServiceState::Installed { .. })
+    ) {
+        return HubService::Free;
+    }
+    if let Ok(Some(path)) = agora_platform::service_foreign(&name) {
+        return HubService::Foreign(path);
+    }
+    other_folder(h, &name).map_or(HubService::Free, HubService::OtherFolder)
+}
+
 /// What is registered to start at login for the roles this machine runs (F519301).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AtLogin {

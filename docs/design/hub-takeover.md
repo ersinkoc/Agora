@@ -287,7 +287,8 @@ until the person opens the new one (ADR-0086 section 5, stated there).
 - **What it does.**
   - It imports (`import_db`, the old database kept aside), runs `Hub::take_over`, and writes
     `<hub dir>/hub-record-epoch<E>.bin`.
-  - It does not start a service: it says how to start the hub on that address, and the `agora node follow` line. That line is for
+  - Without a terminal, or when the person answers no to Amendment F's question, it does not start a service: it says how to start the
+    hub on that address, and the `agora node follow` line. That line is for
     this machine's own node too, which still pins the old CA; once it follows, it carries the proof to the old hub in its `Hello`.
     It is also for machines that cannot find the new hub.
 

@@ -217,6 +217,7 @@ mod storagecheck;
 mod supervise;
 mod tailscale;
 mod takeovercmd;
+mod takeoverkeep;
 mod takeoverpartcmd;
 mod taskcmd;
 mod teamcmd;

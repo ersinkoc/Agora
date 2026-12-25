@@ -126,7 +126,9 @@ while the original hub was running.
    `agora hub takeover --from FILE --listen ADDRESS:PORT` using the export and an address the other machines
    can reach. Check the old hub's name, the export date, the new addresses and the list of machines
    that would have to join again before confirming.
-2. Keep the signed record file the takeover produces. On a replacement that joined as a machine, start
+   Then it asks whether this machine should run your Agora from now on. `y` saves that, starts the hub, and
+   makes this machine follow the record: go on with step 3. Enter is no.
+2. Keep the signed record file the takeover produces. If you answered no, start
    the hub with `agora hub run --listen ADDRESS:PORT` using the address from step 1. Keep that terminal
    open. Closing it stops the hub. After a restart, run the same command again. If you used a custom
    folder, include the same `--hub-dir DIR` each time. Use `agora` alone only if the machine is already

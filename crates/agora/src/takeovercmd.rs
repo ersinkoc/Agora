@@ -14,6 +14,7 @@ use agora_hub::store::SqliteStore;
 use agora_i18n::key;
 use agora_protocol::{Error, ErrorCode};
 
+use crate::takeoverkeep::Taken;
 use crate::{home, Opts, Say};
 
 fn bad(say: &Say) -> ExitCode {
@@ -239,7 +240,13 @@ pub fn hub_takeover(say: &Say, o: &Opts) -> ExitCode {
         return bad(say);
     };
     match take_over_from(say, o, src, &Source::Export, None) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(taken) if crate::takeoverkeep::asked(say, &taken) => {
+            crate::takeoverkeep::keep(say, o, crate::frontdoor::load(&home()), &taken)
+        }
+        Ok(taken) => {
+            crate::takeoverkeep::say_done(say, &taken);
+            ExitCode::SUCCESS
+        }
         Err(code) => code,
     }
 }
@@ -328,14 +335,15 @@ fn ago_s(at_ms: u64) -> u64 {
 }
 
 /// Step 3's takeover from the state at `src` (an export, or the standby copy's export): `Ok` once this machine holds the next epoch's
-/// record; `Err` with the exit code otherwise (a decline is `Err(SUCCESS)`: nothing happened, as the person chose).
+/// record; `Err` with the exit code otherwise (a decline is `Err(SUCCESS)`: nothing happened, as the person chose). How the hub is
+/// started from here is the caller's to say (`takeoverkeep`).
 pub(crate) fn take_over_from(
     say: &Say,
     o: &Opts,
     src: &Path,
     source: &Source,
     stage: Option<&mut crate::standbyrun::Made>,
-) -> Result<(), ExitCode> {
+) -> Result<Taken, ExitCode> {
     let interactive = std::io::stdin().is_terminal();
     // `--yes` stands for the typed name only where nobody can type it, and names what it takes over (`--old-hub`), as the person types
     // it.
@@ -680,7 +688,11 @@ pub(crate) fn take_over_from(
     for n in &keyless {
         say.out(key!("cli-takeover-keyless"), &[("name", shown(n).into())]);
     }
+    // ADR-0086 Amendment F: whether the person is asked, once this is done, if the hub runs here from now on.
+    let mut ask = false;
     if interactive {
+        // Not for a first step past a newer hub that is lost (`told`): machines refuse that record, and its hub is not to be started.
+        ask = told.is_none() && crate::takeoverkeep::plan(say, &home(), &target, &listen, &o.names);
         let question = say.text(
             key!("cli-takeover-question"),
             &[("old", shown(&before.hub_name).into())],
@@ -805,35 +817,15 @@ pub(crate) fn take_over_from(
                 ("file", file.display().to_string().into()),
             ],
         );
-    } else {
-        let h = home();
-        // Compare paths as written. An alias can safely fall back to the explicit command.
-        let start = if crate::frontdoor::load(&h)
-            .is_some_and(|m| m.has("hub") && m.hub_dir == dir && m.hub_listen == listen)
-        {
-            key!("cli-takeover-start-configured")
-        } else if dir == h.join("hub") {
-            key!("cli-takeover-start-here")
-        } else {
-            key!("cli-takeover-start-folder")
-        };
-        let startup = say.text(
-            start,
-            &[
-                ("listen", listen.into()),
-                ("dir", dir.display().to_string().into()),
-            ],
-        );
-        say.out(
-            key!("cli-takeover-done"),
-            &[
-                ("epoch", (record.epoch as i64).into()),
-                ("file", file.display().to_string().into()),
-                ("startup", startup.into()),
-            ],
-        );
     }
-    Ok(())
+    Ok(Taken {
+        epoch: record.epoch,
+        file,
+        dir,
+        listen,
+        names: o.names.clone(),
+        ask,
+    })
 }
 
 /// What an unattended takeover from this machine's standby copy reads, for [`auto_refusal`] (ADR-0086 Amendment E, t-3558 S6a).

@@ -1,0 +1,1 @@
+- After you move your Agora to another machine with `agora hub takeover`, it asks once whether that machine should run it from now on. Yes starts it there, also after a restart, and that machine follows the new address by itself. No, or Enter, leaves everything as before.

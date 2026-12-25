@@ -689,7 +689,7 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
 
 ## Amendment F. Keep the hub role after a manual takeover
 
-Status: Proposed (t-13359, F518370, awaiting the maintainer's decision)
+Status: Accepted (the maintainer, 2026-12-25, decisions row 24)
 Date: 2026-12-22
 
 A replacement that joined as a node still has only that role after a manual takeover from an export or a standby copy.
@@ -722,3 +722,25 @@ A saved role grants no authority to reuse another machine's identity or to overr
 hub identity on two machines. The partition limit in section 4 remains. A disconnected old hub can still serve its own
 earlier epoch until it learns of the takeover. Test reconnection and restart on both sides, a failed role write, a service
 conflict, refusal of the extra prompt, unattended takeover and a move back before shipping this change.
+
+### As built: the replacement machine (t-15509, 2026-12-25)
+
+`crates/agora/src/takeoverkeep.rs`, for `--from EXPORT` and `--from-standby`. The old machine's side is its own step.
+
+- **When it is asked.** Only at a terminal, only for a takeover typed by hand, and only after the signed record is in force and its file
+  written. Without a terminal, with `--yes` and in an automatic takeover nothing new is asked or said. Nor in a first step past a newer
+  hub that is lost (an export older than the record this machine follows): machines refuse that record, so its hub is not to be started. Enter, any other word, three
+  answers that came too fast and a terminal that went away are a no. A no saves and starts nothing and ends with the words of before.
+- **What the machine's settings mean.** No hub role: asked. The hub role on this folder and this address: nothing to ask, `agora` starts
+  it. The hub role on this folder with another address: asked, and a yes saves the takeover's address, since that is what the record
+  names. The hub role on another folder, a hub login service that starts another folder or that Agora did not write, and a
+  `machine.toml` that cannot be read: a conflict, named before the old hub's name is typed, and not asked.
+- **The names saved** are the ones given with `--name`, which are the ones the record was signed with, so the hub that starts carries the
+  record's addresses. Names an earlier hub role of the same folder had are not kept.
+- **A yes** saves `machine.toml` once (with `--from-standby` the standby role goes in the same write), starts the hub, and has this
+  machine's node follow the record. The steps are the automatic takeover's (`takeoverkeep::serve`). The login service is used when one
+  that starts this folder is registered for any role; otherwise Agora's own supervisor starts it, and the first run's question about
+  starting at login comes once more. The hub counts as started when it answers at its address with this folder's certificate and the
+  record in force there is the signed epoch.
+- **A step that fails** is named, with the command that runs this folder's hub in a terminal. Nothing is signed again: `agora`, or that
+  command, starts the hub on the record that is there.

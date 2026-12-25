@@ -9,11 +9,17 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_services.rs"]
+mod login_services;
+#[path = "support/takeover_setup.rs"]
+mod takeover_setup;
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use login_services::{fake_bin, no_login_service};
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
@@ -34,83 +40,6 @@ fn agora(home: &Path, args: &[&str]) -> Command {
     c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
     no_login_service(&mut c, home);
     c
-}
-
-/// Every command, the hub's and `Drop`'s included, runs with no login service anywhere, beside its scratch home (t-3488): a fake
-/// `systemctl` first on `PATH` that knows no unit (Linux), and a fake Task Scheduler program, `AGORA_SCHTASKS` (taken by debug builds,
-/// Windows), that lists no task and refuses every change. On macOS (t-6052), debug builds take `AGORA_LAUNCH_AGENTS`, an empty scratch
-/// folder, and `AGORA_LAUNCHCTL`, a fake that answers the login session but knows no job and refuses every change. The real systemctl,
-/// the real Task Scheduler and the Mac's own LaunchAgents and launchd (where this machine's own `agora-node` job may be registered) are
-/// never reached. Each call of the fake scheduler and the fake launchctl is logged; see [`scheduler_left_alone`].
-fn no_login_service(c: &mut Command, home: &Path) {
-    let fake = fake_bin(home);
-    let ctl = fake.join("systemctl");
-    if !ctl.exists() {
-        std::fs::write(
-            &ctl,
-            "#!/bin/sh
-echo not-found
-exit 1
-",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
-    let scheduler = fake.join("schtasks.cmd");
-    if !scheduler.exists() {
-        // `/query /fo csv /nh` (the task list) answers with no task; `/query /tn <name> /xml` and every change fail.
-        std::fs::write(
-            &scheduler,
-            "@echo off
-echo %*>>\"%~dp0schtasks.log\"
-if /i \"%~1\"==\"/query\" if /i \"%~2\"==\"/fo\" exit /b 0
-exit /b 1
-",
-        )
-        .unwrap();
-    }
-    let launchctl = fake.join("launchctl");
-    if !launchctl.exists() {
-        // `print gui/<uid>` (the login session) answers; `print gui/<uid>/<label>` knows no job; every change fails.
-        std::fs::write(
-            &launchctl,
-            "#!/bin/sh
-echo \"$*\" >>\"$(dirname \"$0\")/launchctl.log\"
-case \"$*\" in
-  \"print gui/\"*/*) exit 113;;
-  \"print gui/\"*) exit 0;;
-esac
-exit 1
-",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&launchctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
-    let launch_agents = fake.join("LaunchAgents");
-    std::fs::create_dir_all(&launch_agents).unwrap();
-    let path = std::env::join_paths(std::iter::once(fake.clone()).chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
-    .unwrap();
-    c.env("PATH", path)
-        .env("AGORA_SCHTASKS", &scheduler)
-        .env("AGORA_LAUNCHCTL", &launchctl)
-        .env("AGORA_LAUNCH_AGENTS", &launch_agents);
-}
-
-/// The folder of the fake login service programs: beside the scratch homes, which all share one parent.
-fn fake_bin(home: &Path) -> PathBuf {
-    let fake = home.parent().unwrap().join("fake-bin");
-    std::fs::create_dir_all(&fake).unwrap();
-    fake
 }
 
 /// The fake scheduler was asked for nothing but its task list and task files: no task was made, run, ended or deleted; the fake
@@ -1693,6 +1622,50 @@ fn a_standby_stops_while_reconnecting_to_a_silent_hub() {
     let (ok, out) = rig.m.agora(&["down"]);
     drop(silent);
     assert!(ok && !rig.m.standby_running(), "{out}");
+}
+
+/// ADR-0086 Amendment F: the takeover from the standby copy typed at a terminal. Enter leaves the machine a node whose hub the person
+/// starts; yes writes the settings once, without the standby and with the hub, which then answers with the record that was signed.
+#[test]
+fn a_takeover_from_the_copy_asks_whether_the_hub_stays_here() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    for yes in [false, true] {
+        let rig = AutoRig::new(if yes { "keep-copy" } else { "keep-copy-no" });
+        let listen = rig.listen();
+        let typed: &[u8] = if yes { b"y\r" } else { b"\r" };
+        let (ok, seen, came) = takeover_setup::at_a_terminal(
+            &rig.laptop,
+            &[
+                "hub",
+                "takeover",
+                "--from-standby",
+                "--listen",
+                &listen,
+                "--name",
+                "laptop.example",
+            ],
+            &[
+                (takeover_setup::OLD_NAME, b"blackview\r"),
+                (takeover_setup::FROM_NOW_ON, typed),
+                ("Start Agora when you log in?", b"n\r"),
+            ],
+            |_| (),
+        );
+        assert!(ok, "{seen}");
+        assert_eq!(came, if yes { 3 } else { 2 }, "{seen}");
+        let saved = std::fs::read_to_string(rig.laptop.join("machine.toml")).unwrap();
+        assert!(!saved.contains("standby"), "{saved}");
+        assert_eq!(saved.contains("\"hub\""), yes, "{saved}");
+        assert_eq!(seen.contains("Keep this terminal open"), !yes, "{seen}");
+        assert!(seen.contains("The last standby copy is kept"), "{seen}");
+        let there = std::net::TcpStream::connect(("127.0.0.1", rig.port)).is_ok();
+        assert_eq!(there, yes, "{seen}");
+        let kept = agora_node::hub_record::epoch(&rig.laptop.join("data"));
+        assert_eq!(kept, if yes { 2 } else { 0 }, "{seen}");
+        scheduler_left_alone(&rig.laptop);
+    }
 }
 
 /// While the person reads the takeover's question, this machine's node takes the record of another machine's takeover: the right name

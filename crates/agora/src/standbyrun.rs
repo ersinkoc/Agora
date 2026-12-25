@@ -1207,25 +1207,46 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         &crate::takeovercmd::Source::Standby(facts),
         Some(&mut made),
     ) {
-        Ok(()) => {
+        Ok(taken) => {
             drop(made);
+            let mut machine = machine;
+            // ADR-0086 Amendment F: asked before the standby role goes, so the settings are written once.
+            let keep = auto_epoch.is_none() && crate::takeoverkeep::asked(say, &taken);
+            if auto_epoch.is_none() && !keep {
+                crate::takeoverkeep::say_done(say, &taken);
+            }
             // This machine is the hub now: it keeps no standby copy any more (the last one stays, named). A role left registered or
             // listed would start the standby again against the old hub: said, with what is left to do.
             let mut left = false;
-            if let Some(mut m) = machine.filter(|m| m.has("standby")) {
+            if let Some(m) = machine.as_mut().filter(|m| m.has("standby")) {
                 let mut code = ExitCode::SUCCESS;
-                let removed = crate::servicecmd::remove_own_role(say, &h, &m, role, &mut code);
+                let removed = crate::servicecmd::remove_own_role(say, &h, m, role, &mut code);
                 m.roles.retain(|r| r != "standby");
-                let saved = crate::frontdoor::save(&h, &m);
-                left = removed == crate::servicecmd::Removed::Failed || saved.is_err();
+                left = removed == crate::servicecmd::Removed::Failed;
+                // Kept here: saved below together with the hub role.
+                if !keep || left {
+                    left |= crate::frontdoor::save(&h, m).is_err();
+                }
             }
             say.out(
                 key!("cli-takeover-standby-done"),
                 &[("dir", dir.display().to_string().into())],
             );
             if left {
+                // Nothing more is set up beside a standby that may still start: how to run the hub by hand is said instead.
+                if keep {
+                    crate::takeoverkeep::say_done(say, &taken);
+                }
                 say.err(key!("cli-takeover-standby-role-left"), &[]);
                 return ExitCode::from(1);
+            }
+            if keep {
+                let code = crate::takeoverkeep::keep(say, o, machine, &taken);
+                // Its settings could not be saved, so they still name the standby.
+                if crate::frontdoor::load(&h).is_some_and(|m| m.has("standby")) {
+                    say.err(key!("cli-takeover-standby-role-left"), &[]);
+                }
+                return code;
             }
             if let Some(epoch) = auto_epoch {
                 if !serve_after_auto(say, o, &hub_dir, epoch) {
@@ -1832,44 +1853,27 @@ fn takeover_args(
 
 /// ADR-0086 Amendment E (t-3558 S6b): after an automatic takeover nobody is there to start the hub or to follow it, so: this machine's
 /// roles name the hub, on the takeover's listen and folder; the hub starts as the machine's other roles do (its login service when it
-/// has them, else under its own supervisor); and this machine's node follows the new record. Each step that fails is said and audited
-/// (`hub.takeover_auto_after[step=…]`); the record stays, since nothing can undo it. `false` when one failed.
+/// has them, else under its own supervisor); and this machine's node follows the new record ([`crate::takeoverkeep::serve`]). Each step
+/// that fails is said and audited (`hub.takeover_auto_after[step=…]`); the record stays, since nothing can undo it. `false` when one
+/// failed.
 fn serve_after_auto(say: &Say, o: &Opts, hub_dir: &Path, epoch: u64) -> bool {
     let h = crate::home();
-    let mut failed: Vec<&'static str> = Vec::new();
     let mut m = crate::frontdoor::load(&h).unwrap_or_else(|| crate::frontdoor::Machine::joined(&h));
     if !m.has("hub") {
         m.roles.push("hub".into());
     }
     m.hub_listen = o.listen.clone().unwrap_or_default();
     m.hub_dir = hub_dir.to_path_buf();
-    if crate::frontdoor::save(&h, &m).is_err() {
-        failed.push("roles");
-    } else {
-        // A login service that cannot be set up (one that starts another folder's hub, t-13285) must not leave the network without a
-        // hub: it starts under its own supervisor then.
-        let started = (crate::servicecmd::any_registered()
-            && crate::servicecmd::install_role(say, &h, crate::frontdoor::Role::Hub)
-                == ExitCode::SUCCESS)
-            || crate::frontdoor::ensure(say, &h, &m, crate::frontdoor::Role::Hub, None).is_ok();
-        if !started {
-            failed.push("hub_start");
-        }
-    }
-    let file = hub_dir.join(format!("hub-record-epoch{epoch}.bin"));
-    let followed = agora_node::hub_record::read_file(&file).is_some_and(|r| {
-        let follow = Opts {
-            positional: vec![file.display().to_string()],
-            yes: true,
-            fingerprints: vec![r.ca_fingerprint],
+    let failed = crate::takeoverkeep::serve(
+        say,
+        &crate::takeoverkeep::Serve {
+            home: &h,
+            machine: &m,
+            record: &hub_dir.join(format!("hub-record-epoch{epoch}.bin")),
             data: o.data.clone(),
-            ..Opts::default()
-        };
-        crate::followcmd::node_follow(say, &follow) == ExitCode::SUCCESS
-    });
-    if !followed {
-        failed.push("node_follow");
-    }
+            service: crate::servicecmd::any_registered(),
+        },
+    );
     if failed.is_empty() {
         return true;
     }

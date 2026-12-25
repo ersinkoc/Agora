@@ -4,95 +4,21 @@
 //! and writes the record file `agora node follow` takes. Everything it can check is checked before anything changes.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-use agora_hub::hub::Hub;
 use agora_hub::store::{EventStore, SqliteStore};
 use agora_protocol::v1::HubRecord;
 use prost::Message;
 
+#[path = "support/login_services.rs"]
+mod login_services;
+#[path = "support/takeover_setup.rs"]
+mod takeover_setup;
+
+use takeover_setup::{at_a_terminal, setup, Setup, FROM_NOW_ON, OLD_NAME};
+
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
-
-struct Setup {
-    root: PathBuf,
-    home: PathBuf,
-    export: PathBuf,
-    old_ca: String,
-    device_id: String,
-}
-
-/// The old hub (its CA, its record of epoch 1 signed by the terminal key, the owner's device, an enrolled machine without a recorded
-/// key) exported; and this machine: its terminal key, its node joined to the old hub (the CA pinned) and trusting that key as the
-/// owner's (`owner_marked`). `with_record`: whether the old hub had confirmed a record.
-fn setup(name: &str, owner_marked: bool, with_record: bool) -> Setup {
-    let root = std::env::temp_dir().join(format!("agora-takeover-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let home = root.join("home");
-    std::fs::create_dir_all(home.join("link")).unwrap();
-    std::fs::create_dir_all(home.join("data")).unwrap();
-    let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
-    std::fs::write(home.join("tui-device.p8"), &pkcs8).unwrap();
-    let old_ca = agora_hub::ca::Ca::generate("blackview")
-        .unwrap()
-        .cert_pem()
-        .to_string();
-    // The old hub.
-    let old = root.join("old.db");
-    let hub = Hub::open(SqliteStore::open(&old).unwrap()).unwrap();
-    agora_hub::devices::Devices::new(hub.store())
-        .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
-        .unwrap();
-    if with_record {
-        let mut r = HubRecord {
-            group_id: hub.group_id().unwrap(),
-            epoch: 1,
-            serial: 1,
-            hub_name: "blackview".into(),
-            addresses: vec!["blackview.local:7443".into()],
-            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(&old_ca).unwrap(),
-            ca_cert_pem: old_ca.clone(),
-            issued_at_ms: 1,
-            signer_device_id: device.id.clone(),
-            ..Default::default()
-        };
-        r.signature = device
-            .sign(&agora_protocol::hub_record::signed_message(&r))
-            .unwrap();
-        hub.publish_hub_record(r, 1).unwrap();
-    }
-    drop(hub);
-    // A machine enrolled before keys were recorded.
-    rusqlite::Connection::open(&old)
-        .unwrap()
-        .execute(
-            "INSERT INTO devices (serial, node_id, enrolled_ms) VALUES ('ab', 'old-laptop', 1)",
-            [],
-        )
-        .unwrap();
-    let export = root.join("blackview.export");
-    SqliteStore::open(&old).unwrap().export_to(&export).unwrap();
-    // This machine's node.
-    std::fs::write(home.join("link").join("ca.pem"), &old_ca).unwrap();
-    std::fs::write(home.join("link").join("node-id"), "mac").unwrap();
-    std::fs::write(home.join("link").join("url"), "wss://blackview.local:7443").unwrap();
-    agora_node::device_trust::confirm(
-        &home
-            .join("data")
-            .join(agora_node::approvals::TRUSTED_DEVICES_FILE),
-        &device.id,
-        &device.public_key(),
-        owner_marked,
-    )
-    .unwrap();
-    Setup {
-        root,
-        home,
-        export,
-        old_ca,
-        device_id: device.id.clone(),
-    }
-}
 
 fn takeover(s: &Setup, extra: &[&str]) -> (i32, String) {
     let hub_dir = s.root.join("hub");
@@ -262,7 +188,8 @@ fn a_takeover_is_refused_before_anything_changes() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
-/// The takeover from `export` into `hub_dir` at a terminal: once it asks, `meanwhile` runs, then `typed` is the answer.
+/// The takeover from `export` into `hub_dir` at a terminal: once it asks, `meanwhile` runs, then `typed` is the answer. The question
+/// whether this machine runs the hub from now on (ADR-0086 Amendment F) is answered with Enter, which is no.
 fn at_the_question(
     s: &Setup,
     export: &Path,
@@ -270,42 +197,30 @@ fn at_the_question(
     meanwhile: impl FnOnce(),
     typed: &[u8],
 ) -> (bool, String) {
-    use agora_platform::{spawn, PtyConfig};
-    use std::time::{Duration, Instant};
-    let mut cfg = PtyConfig::new(vec![
-        AGORA.into(),
-        "hub".into(),
-        "takeover".into(),
-        "--from".into(),
-        export.display().to_string(),
-        "--listen".into(),
-        "192.0.2.10:7443".into(),
-        "--name".into(),
-        "mac.example".into(),
-        "--hub-dir".into(),
-        hub_dir.display().to_string(),
-    ]);
-    cfg.env
-        .push(("AGORA_HOME".into(), s.home.display().to_string()));
-    cfg.env.push(("AGORA_LANG".into(), "en".into()));
-    let mut p = spawn(&cfg).expect("spawn takeover");
-    let mut seen = String::new();
-    let end = Instant::now() + Duration::from_secs(20);
-    while !seen.contains("type the previous machine’s name") {
-        assert!(Instant::now() < end, "never asked; got: {seen:?}");
-        if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
-            seen.push_str(&String::from_utf8_lossy(&chunk));
-        }
-    }
-    meanwhile();
-    // An answer sooner than a person could read is ignored (the prompt's own rule).
-    std::thread::sleep(Duration::from_millis(900));
-    p.write_input(typed).unwrap();
-    let status = p.wait().unwrap();
-    while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
-        seen.push_str(&String::from_utf8_lossy(&chunk));
-    }
-    (status.success(), seen)
+    let args = [
+        "hub",
+        "takeover",
+        "--from",
+        export.to_str().unwrap(),
+        "--listen",
+        "192.0.2.10:7443",
+        "--name",
+        "mac.example",
+        "--hub-dir",
+        hub_dir.to_str().unwrap(),
+    ];
+    let mut meanwhile = Some(meanwhile);
+    let (ok, seen, _) = at_a_terminal(
+        &s.home,
+        &args,
+        &[(OLD_NAME, typed), (FROM_NOW_ON, b"\r")],
+        |step| {
+            if let Some(f) = meanwhile.take().filter(|_| step == 0) {
+                f();
+            }
+        },
+    );
+    (ok, seen)
 }
 
 /// At a terminal the person confirms by typing the old hub's name: another name changes nothing, the right one takes over.
@@ -416,6 +331,8 @@ fn an_old_export_leads_past_a_lost_newer_hub_in_two_steps() {
     // Said before the question.
     let warned = seen.find("a second time").expect(&seen);
     assert!(warned < seen.find("type the previous").unwrap(), "{seen}");
+    // Its hub is not to be started, so whether it stays here is not asked.
+    assert!(!seen.contains(FROM_NOW_ON), "{seen}");
     let first = record_in(&first_dir.join("hub.db")).unwrap();
     assert_eq!(first.epoch, 2);
     let (ok, out) = follow(&first_dir, &first);
@@ -433,6 +350,7 @@ fn an_old_export_leads_past_a_lost_newer_hub_in_two_steps() {
     let (ok, seen) = at_the_question(&s, &export, &second_dir, || (), typed.as_bytes());
     assert!(ok, "{seen}");
     assert!(!seen.contains("a second time"), "{seen}");
+    assert!(seen.contains(FROM_NOW_ON), "{seen}");
     let second = record_in(&second_dir.join("hub.db")).unwrap();
     assert_eq!(second.epoch, 3);
     let (ok, out) = follow(&second_dir, &second);

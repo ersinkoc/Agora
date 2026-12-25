@@ -299,6 +299,11 @@ pub(crate) fn load(home: &Path) -> Option<Machine> {
     Machine::parse(&text)
 }
 
+/// [`load`] that tells no settings (`None`) from settings that cannot be read (`Some(None)`).
+pub(crate) fn settings(home: &Path) -> Option<Option<Machine>> {
+    machine_path(home).exists().then(|| load(home))
+}
+
 /// Saves `m` unless the machine already has settings (a joined machine never overwrites what `agora` set up).
 pub(crate) fn save_if_absent(home: &Path, m: &Machine) -> std::io::Result<()> {
     if machine_path(home).exists() {
@@ -785,6 +790,17 @@ pub(crate) fn asks_at_login(home: &Path) -> bool {
             && login_step(false, true, true, || crate::servicecmd::at_login(home, &m))
                 == LoginStep::Ask
     })
+}
+
+/// ADR-0086 Amendment F: this machine was given the hub at a terminal. The question about starting at login comes when nothing is
+/// registered for its roles, as at the end of a first run.
+pub(crate) fn ask_login_after_takeover(say: &Say, home: &Path, m: &Machine) {
+    if agora_platform::services_available()
+        && crate::servicecmd::at_login(home, m) == crate::servicecmd::AtLogin::Unset
+        && ask_autostart(say, &mut std::io::stdin().lock(), &mut std::io::stdout())
+    {
+        let _ = crate::servicecmd::install_at_setup(say, home, m);
+    }
 }
 
 /// ADR-0062 item 6: "Start Agora when you log in? [Y/n]". A no, or no answer at all, says how to set it up later.
@@ -1472,6 +1488,11 @@ fn manual_hub(m: &Machine) -> Option<bool> {
         Answerer::OwnOtherName | Answerer::Other | Answerer::Silent => Some(false),
         Answerer::NoCa | Answerer::Unknown => None,
     }
+}
+
+/// Whether the hub of `m` answers at its own address, with the certificate of this folder's CA.
+pub(crate) fn own_hub_answers(m: &Machine) -> bool {
+    manual_hub(m) == Some(true)
 }
 
 /// Who answers at the address this machine's hub listens on (or should), by the certificate shown there and this home's CA.

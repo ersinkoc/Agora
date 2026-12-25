@@ -128,7 +128,9 @@ açıp [terminaline güvendiğiniz](add-a-machine.md#sign-in-on-the-joined-machi
    `agora hub takeover --from FILE --listen ADDRESS:PORT` çalıştırın. Onaylamadan önce eski hub
    adını, dışa aktarma tarihini, yeni adresleri ve yeniden katılması gereken makineleri kontrol
    edin.
-2. Üretilen imzalı kayıt dosyasını saklayın. Katılmış yeni hub makinesinde 1. adımdaki adresle
+   Ardından Agora'nızı bundan böyle bu makine mi çalıştırsın diye sorar. `e` bunu kaydeder, hub'ı
+   başlatır ve bu makinenin kaydı izlemesini sağlar: 3. adımla sürdürün. Enter hayır demektir.
+2. Üretilen imzalı kayıt dosyasını saklayın. Hayır dediyseniz 1. adımdaki adresle
    `agora hub run --listen ADDRESS:PORT` başlatın. Terminali açık tutun; kapanırsa hub durur.
    Yeniden başlatınca aynı komutu kullanın. Özel klasörde her seferinde `--hub-dir DIR` ekleyin.
    Yalnızca makine bu klasör ve adreste hub çalıştıracak şekilde yapılandırılmışsa `agora` tek
