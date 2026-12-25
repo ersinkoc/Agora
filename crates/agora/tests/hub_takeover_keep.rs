@@ -573,6 +573,15 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
     let (_, seen, came) = at_a_terminal(&a.0.home, &["--ui", "none"], &[(RETIRE, b"\r")], |_| ());
     assert_eq!(came, 1, "{seen}");
     assert!(answers(&listen), "the old hub runs, stepped down: {seen}");
+    let runs = || {
+        // On Windows a hub started in the test's terminal ends with it, maybe a moment later: it is started again from outside one.
+        let (ok, out) = a.agora(&["down"]);
+        assert!(ok, "{out}");
+        let (ok, out) = a.agora(&["--ui", "none"]);
+        assert!(ok, "{out}");
+        assert!(answers(&listen), "{out}");
+    };
+    runs();
 
     let back = export(&b, "b.export");
     let none_signed = |what: &str| {
@@ -580,6 +589,7 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
         assert!(!dir.join("hub-record-epoch4.bin").exists(), "{what}");
         assert_eq!(agora_node::hub_record::epoch(&a.0.home.join("data")), 3);
     };
+    assert!(answers(&listen), "the old hub still runs");
     let (ok, seen, came) = take(&a, &back, &listen, &at_b.hub_name, &["--replace"]);
     assert!(!ok && came == 0, "{seen}");
     assert!(
@@ -605,6 +615,7 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
     let (_, seen, came) = at_a_terminal(&a.0.home, &["--ui", "none"], &[(RETIRE, b"\r")], |_| ());
     assert_eq!(came, 0, "{seen}");
     assert!(answers(&listen), "{seen}");
+    runs();
     let (_, status) = a.agora(&["status"]);
     assert!(!status.contains("stepped down"), "{status}");
 }
