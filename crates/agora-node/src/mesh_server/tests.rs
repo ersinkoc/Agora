@@ -8619,6 +8619,95 @@ mod server_tests {
             .exists());
     }
 
+    /// ADR-0211 point 5: kept mail that waits unread ten minutes tells its sender once, `notice=unread route=resume reason=interrupted`;
+    /// not again (also after another start), and a later drop tells "deleted" once: at most those two.
+    #[test]
+    fn kept_mail_tells_its_sender_once_that_it_waits_and_once_that_it_went() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-told");
+        let data = guard.0.join("data");
+        let agents = [("r2", 2u8, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let notices = |server: &MeshServer| -> Vec<String> {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(&AgentId::new("s1"), None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "delivery_waiting")
+                .map(|m| m.body)
+                .collect()
+        };
+        let start = now_ms();
+        {
+            let server = node(&["s1"]);
+            assert_eq!(
+                server
+                    .plan_lost_mail(&ledger, "n", &data, start, &|_| true)
+                    .unwrap(),
+                0
+            );
+            server.sweep_inboxes(&ledger);
+            assert_eq!(
+                server.tell_kept_unread(&ledger, "n", start + 60_000),
+                0,
+                "not yet"
+            );
+            let ten = start + crate::inbox_kept::UNREAD_NOTICE_MS;
+            assert_eq!(server.tell_kept_unread(&ledger, "n", ten), 1);
+            assert_eq!(server.tell_lost(ten), 1);
+            assert_eq!(
+                notices(&server),
+                ["notice=unread count=2 route=resume reason=interrupted"]
+            );
+            assert_eq!(server.tell_kept_unread(&ledger, "n", ten + 1), 0, "once");
+            server.flush_inboxes();
+        }
+        // Another start keeps that it was told.
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, start + 1, &|_| true)
+                .unwrap(),
+            0
+        );
+        let later = start + 2 * crate::inbox_kept::UNREAD_NOTICE_MS;
+        assert_eq!(
+            server.tell_kept_unread(&ledger, "n", later),
+            0,
+            "not again after a start"
+        );
+        // r2 is started again on a new conversation: one "deleted" more, nothing else.
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "r2".into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fixture".into(),
+                run_id: vec![8; 16],
+                ..Default::default()
+            }),
+            3_000,
+        );
+        assert_eq!(server.tell_kept_unread(&ledger, "n", later), 0);
+        assert_eq!(server.drop_kept(&ledger, "n", later), 1);
+        assert_eq!(server.tell_lost(later), 1);
+        assert_eq!(
+            notices(&server),
+            [
+                "notice=unread count=2 route=resume reason=interrupted",
+                "notice=gone count=2 route=none reason=deleted_at_restart"
+            ],
+            "at most those two"
+        );
+    }
+
     /// ADR-0211 (agent-305's M1): the writer's pass can never come between the store taking the kept files and the ring taking their
     /// items. If it could, it would write the new run's file from a ring without them and remove the kept files: with a newer item in the
     /// ring a later append never writes them, and a restart loses them untold. A fresh store on the same folder must find all three.

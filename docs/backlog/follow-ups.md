@@ -126,9 +126,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A Git that does not answer for a node's own project holds up its start** (t-13820, by reading). `daemon/node.rs` `checkouts_of` asks for the
   projects of `node run --project` four at a time, before the control socket and with no time limit. The window needs their ids at once; a
   limit would have to say what a project is called until Git answers.
-- **A kept inbox does not tell its senders yet that it waits unread** (ADR-0211 point 5, t-15250 slice 2). While an interrupted
-  agent's inbox is kept for its resume, a sender hears nothing until the file is taken or dropped; the record asks for one
-  `notice=unread route=resume reason=interrupted` per sender after ten minutes, and at most that and the later "deleted" notice.
 
 - **Decide how to explain a refused replacement on a volume with fixed permissions** (t-13631).
   Before enabling `files.write`, decide what the window should say if a volume reports every file as

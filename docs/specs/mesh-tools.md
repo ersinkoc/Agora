@@ -379,7 +379,11 @@ first keep (a list that cannot be read keeps nothing); an earlier kept file of t
 writing its own stays beside it. The resume that continues that conversation (the node's own fork of it counts) takes the items of all of
 them and the lowest of their read marks, once, by a token of its launch, under the supervisor's lock; what came since stays numbered above
 them, and the kept files go only once the new run's own file holds them. A start on a new conversation, a stop, a forget, or a day after the first
-keep drops the file at the next round, each sender told as above; never while a resume is under way. The notices are kept in `<data>/inbox-lost.json` until each is filed or
+keep drops the file at the next round, each sender told as above; never while a resume is under way. While a file is kept, an item
+that waits unread ten minutes after the first keep tells its sender once, `notice=unread count=<n> route=resume reason=interrupted`
+(t-15250); a sender hears at most that and the later "deleted", never one of them twice. Once a resume takes the file, its items are
+that run's unread mail and the agent is told of them; as for any run taken up (ADR-0175 decision 6), their senders are not told of
+them again. The notices are kept in `<data>/inbox-lost.json` until each is filed or
 the hub took it (at most 256, the newest per recipient and sender, for a day), so a start that ends in between tells again, never
 nobody; a sender whose own run ended is not told, and a run taken up keeps its mail and tells nothing. A sender on
 another machine whose notice cannot go now (the hub link carries no notices, or the hub or that machine cannot be reached) is told

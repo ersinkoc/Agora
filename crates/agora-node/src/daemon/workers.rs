@@ -810,6 +810,7 @@ pub(super) fn mail_resume_round(
     // t-13886: and those whose unread mail a start deleted.
     // ADR-0211: kept inboxes no resume of the same conversation can take any more go, their senders told just below.
     if let Some(ledger) = ctx.ledger() {
+        mesh.tell_kept_unread(ledger, &ctx.node_id, now_ms());
         mesh.drop_kept(ledger, &ctx.node_id, now_ms());
     }
     mesh.tell_lost(now_ms());

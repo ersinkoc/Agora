@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) const FILE: &str = "inbox-kept.json";
 /// How long kept mail waits for its agent's resume, from the first start that kept it.
 pub(crate) const KEEP_MS: u64 = 24 * 60 * 60 * 1000;
+/// ADR-0211 point 5: how long kept mail waits unread before its senders are told so, once (as a dormant agent's mail, t-6459).
+pub(crate) const UNREAD_NOTICE_MS: u64 = 10 * 60 * 1000;
 
 /// One kept inbox: the agent, the run whose file it is, the conversation it belongs to, and when that conversation's mail was first kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +27,9 @@ pub(crate) struct Kept {
     pub run: String,
     pub session: String,
     pub kept_at_ms: u64,
+    /// Its senders were told that its items wait unread ([`UNREAD_NOTICE_MS`]); never twice. Absent in a list from before: not yet.
+    #[serde(default)]
+    pub told_unread: bool,
 }
 
 impl Kept {
@@ -105,11 +110,13 @@ pub(crate) fn merged(
                 ..(*e).clone()
             });
         }
+        let told_unread = before.iter().any(|e| e.run == own && e.told_unread);
         out.push(Kept {
             agent: k.agent.clone(),
             run: own,
             session: k.session.clone(),
             kept_at_ms: first,
+            told_unread,
         });
     }
     out

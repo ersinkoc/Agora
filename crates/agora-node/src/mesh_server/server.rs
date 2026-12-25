@@ -1024,7 +1024,7 @@ impl MeshServer {
             .as_ref()
             .map(|s| s.unread_of_swept(&spare))
             .unwrap_or_default();
-        self.plan_lost(unread, ledger, node_id, now_ms)
+        self.plan_lost(unread, ledger, node_id, now_ms, false)
     }
 
     /// ADR-0211: a resume that continues `agent`'s conversation (never a new session) begins. When a file is kept for it, the one token
@@ -1118,14 +1118,7 @@ impl MeshServer {
                     if adopting {
                         return false;
                     }
-                    // Still the same conversation, which a resume may continue: not run by anyone, nor stopped, nor forgotten.
-                    let waits = ledger.get(&k.agent).is_some_and(|e| {
-                        e.interrupted()
-                            && !e.stop_asked
-                            && crate::inbox_kept::Keepable::of(&e)
-                                .is_some_and(|now| now.same_conversation(k))
-                    });
-                    !waits || now_ms >= crate::inbox_kept::kept_until(k.kept_at_ms)
+                    !kept_waits(ledger, k) || now_ms >= crate::inbox_kept::kept_until(k.kept_at_ms)
                 })
                 .cloned()
                 .collect()
@@ -1169,7 +1162,7 @@ impl MeshServer {
                 .collect()
         };
         // Told before any file goes: a list that cannot be written keeps the files for the next round.
-        if let Err(e) = self.plan_lost(unread, ledger, node_id, now_ms) {
+        if let Err(e) = self.plan_lost(unread, ledger, node_id, now_ms, false) {
             crate::log_line!("mesh: unread mail of kept inboxes not planned ({e}); they stay");
             return 0;
         }
@@ -1188,6 +1181,76 @@ impl MeshServer {
         gone.len()
     }
 
+    /// ADR-0211 point 5: kept mail that has waited unread [`crate::inbox_kept::UNREAD_NOTICE_MS`] since its first keep tells each sender
+    /// once, `notice=unread route=resume reason=interrupted`, while it still waits for a resume (never past its day, never during a
+    /// resume or a hand-over). A later drop tells "deleted" once more; nothing is said twice. A file that cannot be read now is asked
+    /// again at the next round. Run at each round of the resume for mail, before [`Self::drop_kept`]. Returns how many notices were
+    /// planned.
+    pub(crate) fn tell_kept_unread(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        node_id: &str,
+        now_ms: u64,
+    ) -> usize {
+        let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+        let due: Vec<crate::inbox_kept::Kept> = {
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            kept.list
+                .iter()
+                .filter(|k| {
+                    let agent = AgentId::new(k.agent.clone());
+                    !k.told_unread
+                        && now_ms
+                            >= k.kept_at_ms
+                                .saturating_add(crate::inbox_kept::UNREAD_NOTICE_MS)
+                        && now_ms < crate::inbox_kept::kept_until(k.kept_at_ms)
+                        && !kept.resuming.contains_key(&agent)
+                        && kept_waits(ledger, k)
+                        && k.run().is_some_and(|r| {
+                            store
+                                .as_ref()
+                                .is_some_and(|s| s.readable(&r) && !s.adopting(&agent).contains(&r))
+                        })
+                })
+                .cloned()
+                .collect()
+        };
+        if due.is_empty() {
+            return 0;
+        }
+        let unread: Vec<agora_mesh::broker::Message> = {
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            due.iter()
+                .filter_map(crate::inbox_kept::Kept::run)
+                .flat_map(|run| {
+                    store
+                        .as_ref()
+                        .map(|s| s.unread_of_run(&run))
+                        .unwrap_or_default()
+                })
+                .collect()
+        };
+        // Marked told first: a crash before the notice is planned loses it rather than telling it twice.
+        let mark = |kept: &mut KeptMail, told: bool| {
+            for k in kept.list.iter_mut().filter(|k| due.contains(k)) {
+                k.told_unread = told;
+            }
+            kept.save();
+        };
+        mark(&mut kept, true);
+        let planned = match self.plan_lost(unread, ledger, node_id, now_ms, true) {
+            Ok(n) => n,
+            Err(e) => {
+                crate::log_line!(
+                    "mesh: unread mail of kept inboxes not planned ({e}); asked again"
+                );
+                mark(&mut kept, false);
+                return 0;
+            }
+        };
+        planned
+    }
+
     /// t-13886: `unread`, the items of files about to go, as one notice per recipient and sender, added to the list and written before
     /// the caller removes any file. Returns how many notices were planned.
     fn plan_lost(
@@ -1196,6 +1259,7 @@ impl MeshServer {
         ledger: &crate::ledger::Ledger,
         node_id: &str,
         now_ms: u64,
+        still_kept: bool,
     ) -> io::Result<usize> {
         let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = state.path.clone() else {
@@ -1217,8 +1281,9 @@ impl MeshServer {
                         .unwrap_or_default();
                     m.senders_of_lost(&AgentId::new(recipient.clone()), items)
                         .into_iter()
-                        .map(move |o| {
-                            crate::lost_mail::Lost::of(&o, node_id, &kind, &project, now_ms)
+                        .map(move |o| crate::lost_mail::Lost {
+                            unread: still_kept,
+                            ..crate::lost_mail::Lost::of(&o, node_id, &kind, &project, now_ms)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -1242,7 +1307,6 @@ impl MeshServer {
     /// mesh's at-most-once). Run after the start's sweep and at each round of the resume for mail; with nothing on the list it touches no
     /// file, and it writes the file only when the list changed. Returns how many were filed or handed on.
     pub(crate) fn tell_lost(&self, now_ms: u64) -> usize {
-        use agora_mesh::broker::{WaitNotice, WaitWord};
         let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
         if state.list.is_empty() {
             return 0;
@@ -1255,12 +1319,7 @@ impl MeshServer {
         {
             let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             for l in list {
-                let Some(notice) = WaitNotice::new(
-                    WaitWord::Gone,
-                    l.count,
-                    crate::lost_mail::ROUTE,
-                    crate::lost_mail::REASON,
-                ) else {
+                let Some(notice) = l.notice() else {
                     changed = true;
                     continue;
                 };
@@ -5056,6 +5115,16 @@ fn bound_leader(status: &Value) -> Option<(String, String)> {
     let node = l.get("node")?.as_str()?;
     let agent = l.get("agent")?.as_str()?;
     (!node.is_empty() && !agent.is_empty()).then(|| (node.to_string(), agent.to_string()))
+}
+
+/// ADR-0211: whether kept mail `k` still waits for a resume: its agent is interrupted on that conversation (or the node's fork of it),
+/// not run by anyone, nor stopped, nor forgotten.
+fn kept_waits(ledger: &crate::ledger::Ledger, k: &crate::inbox_kept::Kept) -> bool {
+    ledger.get(&k.agent).is_some_and(|e| {
+        e.interrupted()
+            && !e.stop_asked
+            && crate::inbox_kept::Keepable::of(&e).is_some_and(|now| now.same_conversation(k))
+    })
 }
 
 /// The runs whose inbox files a start keeps for agents it may still take up ([`MeshServer::sweep_inboxes`], t-13655): an interrupted

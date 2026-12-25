@@ -20,6 +20,9 @@ pub(crate) const KEEP_MS: u64 = 24 * 60 * 60 * 1000;
 /// The notice's words: no way to the agent was tried for these items, which the machine's start removed.
 pub(crate) const ROUTE: &str = "none";
 pub(crate) const REASON: &str = "deleted_at_restart";
+/// ADR-0211 point 5: the words of the notice that items wait unread in an inbox kept for its agent's resume.
+pub(crate) const KEPT_ROUTE: &str = "resume";
+pub(crate) const KEPT_REASON: &str = "interrupted";
 
 /// One notice to one sender about one recipient's deleted items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +43,10 @@ pub(crate) struct Lost {
     pub newest_remote: Option<(String, String)>,
     /// When it was planned.
     pub at_ms: u64,
+    /// ADR-0211: the items wait unread in a kept inbox (`notice=unread route=resume reason=interrupted`); otherwise they were deleted.
+    /// Absent in a list from before: deleted.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 impl Lost {
@@ -66,6 +73,17 @@ impl Lost {
                 .as_ref()
                 .map(|r| (r.node.clone(), r.id.clone())),
             at_ms,
+            unread: false,
+        }
+    }
+
+    /// The notice this one says: its word, route and reason.
+    pub(crate) fn notice(&self) -> Option<agora_mesh::broker::WaitNotice> {
+        use agora_mesh::broker::{WaitNotice, WaitWord};
+        if self.unread {
+            WaitNotice::new(WaitWord::Unread, self.count, KEPT_ROUTE, KEPT_REASON)
+        } else {
+            WaitNotice::new(WaitWord::Gone, self.count, ROUTE, REASON)
         }
     }
 
@@ -89,16 +107,21 @@ impl Lost {
     /// The key a notice is known by while the hub has it.
     pub(crate) fn key(&self) -> String {
         format!(
-            "{}\n{}\n{}\n{}",
-            self.recipient, self.sender_node, self.sender, self.newest_id
+            "{}\n{}\n{}\n{}{}",
+            self.recipient,
+            self.sender_node,
+            self.sender,
+            self.newest_id,
+            if self.unread { "\nunread" } else { "" }
         )
     }
 
-    /// The same recipient and sender: one notice for them, the newest.
+    /// The same recipient, sender and kind: one notice for them, the newest (an "unread" and a later "deleted" are two).
     fn same(&self, other: &Self) -> bool {
         self.recipient == other.recipient
             && self.sender == other.sender
             && self.sender_node == other.sender_node
+            && self.unread == other.unread
     }
 }
 
@@ -176,6 +199,7 @@ mod tests {
             newest_id: format!("m-{at_ms}"),
             newest_remote: None,
             at_ms,
+            unread: false,
         }
     }
 
