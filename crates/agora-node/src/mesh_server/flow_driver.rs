@@ -637,6 +637,7 @@ impl MeshServer {
                         // and the refusal is written alone. A board that cannot be written waits for the next pass.
                         let refused = moved
                             && error.code != agora_protocol::ErrorCode::BoardUnavailable
+                            && error.code != agora_protocol::ErrorCode::BoardNotSaved
                             && error.code != agora_protocol::ErrorCode::BoardFull;
                         crate::log_line!(
                             "flow: {project} {name}: step not written ({:?})",
@@ -844,7 +845,11 @@ impl MeshServer {
             {
                 // A failed write rolled the run back to CheckSent. Recheck the
                 // same answer against the live run on the next pass.
-                if error.code == agora_protocol::ErrorCode::BoardUnavailable {
+                if matches!(
+                    error.code,
+                    agora_protocol::ErrorCode::BoardUnavailable
+                        | agora_protocol::ErrorCode::BoardNotSaved
+                ) {
                     later.push(a);
                 }
                 continue;
@@ -890,7 +895,10 @@ impl MeshServer {
         );
         if matches!(
             error.code,
-            ErrorCode::BoardUnavailable | ErrorCode::BoardFull | ErrorCode::FlowNotEnabled
+            ErrorCode::BoardUnavailable
+                | ErrorCode::BoardNotSaved
+                | ErrorCode::BoardFull
+                | ErrorCode::FlowNotEnabled
         ) {
             return None;
         }
@@ -964,6 +972,7 @@ impl MeshServer {
                     // The flow moved on meanwhile (stopped, replaced, another step): read again at the next pass.
                     (_, Some(agora_protocol::ErrorCode::FlowNotEnabled)) => return false,
                     (_, Some(agora_protocol::ErrorCode::BoardUnavailable))
+                    | (_, Some(agora_protocol::ErrorCode::BoardNotSaved))
                     | (_, Some(agora_protocol::ErrorCode::BoardFull)) => {
                         FlowGiveRefusal::Wait("board")
                     }

@@ -381,8 +381,8 @@ struct LogHub {
     file: PathBuf,
     /// The fingerprint, from [`HUB_FILE`] or decided here.
     known: Option<String>,
-    /// The cards that were finished before the log began. The hub does not have them, and an announcement does not say them, until one is
-    /// opened again.
+    /// The cards and flows ([`crate::mesh_server::flow_id`]) that were finished before the log began. The hub does not have them, and an
+    /// announcement does not say them, until one is opened, or in force, again.
     cards: std::collections::BTreeSet<String>,
     /// What [`HUB_FILE`] does not hold yet.
     owed: Owed,

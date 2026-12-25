@@ -160,7 +160,7 @@ impl LocalBoards {
             }
         }
         self.commit_rows(next, rows)
-            .map_err(|_| super::super::board_unavailable(project))?;
+            .map_err(|e| self.unwritten(project, &e))?;
         self.dirty_rows.insert(write.task.to_owned());
         Ok(revision)
     }

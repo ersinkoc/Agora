@@ -75,6 +75,25 @@ const KEEP_DONE_WHEN_FULL: [usize; 2] = [100, 0];
 /// that reads it takes it back).
 pub(super) const TEAM_WRITER: bool = true;
 
+/// A write the disk refused, in the [`io::Error`] a commit returns. Of its own, because a full disk's own kind (`StorageFull`) is also what
+/// a board past its bounds says.
+#[derive(Debug)]
+struct NotSaved(io::Error);
+
+impl NotSaved {
+    fn of(error: io::Error) -> io::Error {
+        io::Error::other(Self(error))
+    }
+}
+
+impl std::fmt::Display for NotSaved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for NotSaved {}
+
 /// Kept under the broker lock for a transaction. The writer freezes after an
 /// uncertain disk write so a later command cannot overwrite that outcome.
 pub(super) struct LocalBoards {
@@ -1228,7 +1247,8 @@ impl LocalBoards {
                 let revision = board.revision.checked_add(1).ok_or_else(invalid)?;
                 board
                     .requests
-                    .add(request, &made.borrow(), revision, now_ms)?;
+                    .add(request, &made.borrow(), revision, now_ms)
+                    .map_err(NotSaved::of)?;
                 let committed = board.commit_project(project, candidate, None);
                 // A frozen board does not know what its store holds: the next open reads the revision and decides.
                 if committed.is_err() && !board.failed {
@@ -1277,7 +1297,7 @@ impl LocalBoards {
             active.reserve_staged_task_ids(&candidate);
             (candidate, answer)
         };
-        commit(self, &candidate).map_err(|_| super::board_unavailable(project))?;
+        commit(self, &candidate).map_err(|e| self.unwritten(project, &e))?;
         mesh.lock()
             .unwrap_or_else(|e| e.into_inner())
             .publish_project_tasks(project, candidate);
@@ -1314,9 +1334,9 @@ impl LocalBoards {
         };
         let persisted = self.commit_project(project, &candidate, anchor);
         let mut active = mesh.lock().unwrap_or_else(|e| e.into_inner());
-        if persisted.is_err() {
+        if let Err(e) = persisted {
             active.release_staged_handoff();
-            return Err(super::board_unavailable(project));
+            return Err(self.unwritten(project, &e));
         }
         active.publish_project_handoff(project, candidate);
         Ok(answer)
@@ -1780,13 +1800,15 @@ impl LocalBoards {
         events
     }
 
-    /// ADR-0212: the ids of the finished cards.
+    /// ADR-0212: the ids of the finished cards, and of the flows no longer in force ([`super::flow_id`]).
     pub(super) fn finished(&self) -> Vec<String> {
         let done = self
             .committed_rows
             .values()
             .filter(|r| r.state == State::Done);
-        done.map(|r| r.id.clone()).collect()
+        done.map(|r| r.id.clone())
+            .chain(self.flow_ids_over())
+            .collect()
     }
 
     /// Whether a project on this board has its Review on (one adopted for its team has it off, ADR-0155).
@@ -1808,6 +1830,21 @@ impl LocalBoards {
             ));
         }
         std::fs::rename(path, aside)
+    }
+
+    /// Whether `error` says that the disk took no write and the store is as it was ([`NotSaved`]).
+    fn not_saved(&self, error: &io::Error) -> bool {
+        !self.failed && error.get_ref().is_some_and(|e| e.is::<NotSaved>())
+    }
+
+    /// What a commit's error tells the one who asked: `board.not_saved` when the change was not made because the disk took no write (a
+    /// full disk, most often), so waiting for a link helps nothing; `board.unavailable` else, a frozen board's unknown outcome included.
+    fn unwritten(&self, project: &str, error: &io::Error) -> agora_protocol::Error {
+        if self.not_saved(error) {
+            super::board_not_saved(project)
+        } else {
+            super::board_unavailable(project)
+        }
     }
 
     fn keep_previous_on_error(&mut self) {
@@ -2012,7 +2049,7 @@ impl LocalBoards {
         if self.failed {
             return Err(io::Error::other("local board is frozen"));
         }
-        self.requests.settle()?;
+        self.requests.settle().map_err(NotSaved::of)?;
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;
         self.order_done(&mut rows);
         let stored = Stored {
@@ -2043,7 +2080,7 @@ impl LocalBoards {
             .map_err(io::Error::other)?;
         if let Err(e) = agora_platform::write_private_durable(&self.path, &bytes) {
             self.keep_previous_on_error();
-            return Err(e);
+            return Err(NotSaved::of(e));
         }
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
@@ -3545,6 +3582,58 @@ mod tests {
                 team::set_role(t, 1, &a, Some(Role::Reviewer), None)
             })
             .unwrap();
+    }
+
+    /// A disk that takes no write (here, a folder this user may not write): nothing changes, the one who asked is told so and not that the
+    /// board cannot be reached, and once the disk takes writes the same request is made.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_the_disk_refused_is_said_and_the_board_goes_on() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fresh_dir("not-saved");
+        let (mut board, mesh) = reopen(&dir);
+        mesh.lock().unwrap().register(agent_in("agent-1", "p"));
+        let role = |board: &mut LocalBoards| {
+            let a = who("agent-1", 1);
+            board.change_team(&mesh, "p", |t| {
+                team::set_role(t, 0, &a, Some(Role::Developer), None)
+            })
+        };
+        let make = |m: &mut Mesh| {
+            m.task_create(&AgentId::new("agent-1"), "one", "", &[])
+                .map(|id| id.as_str().to_string())
+                .map_err(|e| e.to_error(&m.limits()))
+        };
+        let before = std::fs::read(dir.join(FILE)).ok();
+        let mode = |m| std::fs::set_permissions(&*dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        // Root may write anyway; the case is then not reachable here.
+        if std::fs::write(dir.join("probe"), "x").is_ok() {
+            return;
+        }
+        let said = [
+            board.mutate_readable(&mesh, "p", make),
+            board.create_once(&mesh, "p", "k", 1, make),
+        ];
+        let team = role(&mut board);
+        mode(0o700);
+        for refused in said {
+            assert_eq!(refused, Err(super::super::board_not_saved("p")));
+        }
+        assert_eq!(team, Err(TeamWrite::NotSaved));
+        assert_eq!(std::fs::read(dir.join(FILE)).ok(), before);
+        assert!(mesh.lock().unwrap().export_tasks().1.is_empty() && !board.failed);
+        board.create_once(&mesh, "p", "k", 1, make).unwrap();
+        role(&mut board).unwrap();
+        assert_eq!(mesh.lock().unwrap().export_tasks().1.len(), 1);
+        // A write whose outcome is unknown froze the board: that is another matter.
+        std::fs::remove_dir_all(&dir).unwrap();
+        for _ in 0..2 {
+            let refused = board.mutate_readable(&mesh, "p", make);
+            assert_eq!(refused, Err(super::super::board_unavailable("p")));
+        }
     }
 
     /// ADR-0155: after a write whose outcome is unknown, the board freezes: no team change is written or shown, and the team stays as

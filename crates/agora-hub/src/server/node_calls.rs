@@ -824,16 +824,19 @@ pub(super) fn board_for_node(
 }
 
 /// t-14036: a handoff the receiver's machine refused, as its giver is told it: the machine's own code, so a machine that is there is
-/// never said to be offline (`mesh.rate_limited` when the receiver's inbox has no room). A receiver that is gone is named as the giver
-/// named it. The giver's node keeps the codes its agent can act on.
+/// never said to be offline. A receiver that is gone, or whose inbox is full, is named as the giver named it. The giver's node keeps the
+/// codes its agent can act on.
 fn refused_handoff(h: &crate::board::Handoff, e: v1::ErrorInfo) -> v1::ErrorInfo {
-    let gone = [ErrorCode::MeshRecipientUnknown, ErrorCode::AgentNotFound];
-    if gone.iter().any(|c| c.as_str() == e.code) {
-        return Error::new(ErrorCode::MeshRecipientUnknown)
-            .with("to", format!("{}/{}", h.to_node, h.to_agent).as_str())
-            .to_info();
-    }
-    e
+    let told = match ErrorCode::parse(&e.code) {
+        ErrorCode::MeshRecipientUnknown | ErrorCode::AgentNotFound => {
+            ErrorCode::MeshRecipientUnknown
+        }
+        ErrorCode::MeshInboxFull => ErrorCode::MeshInboxFull,
+        _ => return e,
+    };
+    Error::new(told)
+        .with("to", format!("{}/{}", h.to_node, h.to_agent).as_str())
+        .to_info()
 }
 
 /// t-14036: how long a channel post waits for the machines' answers before its poster is told. A machine files a copy at once.

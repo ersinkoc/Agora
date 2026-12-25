@@ -925,7 +925,7 @@ fn a_request_whose_commit_failed_names_no_other_card() {
     std::fs::rename(&store, &aside).unwrap();
     std::fs::create_dir(&store).unwrap();
     let failed = s.create_on_own_board_once("p", new_card("first"), "k", 1);
-    assert_eq!(failed.unwrap_err().code, ErrorCode::BoardUnavailable);
+    assert_eq!(failed.unwrap_err().code, ErrorCode::BoardNotSaved);
     std::fs::remove_dir(&store).unwrap();
     std::fs::rename(&aside, &store).unwrap();
     let other = s
@@ -952,7 +952,7 @@ fn a_request_that_cannot_be_kept_makes_no_card() {
     let s = server(&d.0);
     std::fs::create_dir(d.0.join(REQUESTS)).unwrap();
     let refused = s.create_on_own_board_once("p", new_card("first"), "k", 1);
-    assert_eq!(refused.unwrap_err().code, ErrorCode::BoardUnavailable);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::BoardNotSaved);
     assert!(titles(&s).is_empty());
     s.edit_own_board("p", create("plain", TaskStage::Todo), 2)
         .unwrap();

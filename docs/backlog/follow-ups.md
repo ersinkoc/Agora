@@ -44,8 +44,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
   The last key preceded reload by 4.6–9.2 ms in ten trials and 2006–2011.1 ms in ten. If it recurs, check the agent
   and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
-- **A full inbox has no words of its own** (t-14036, **decision**: a new error code). A post refused because the receiver's inbox has no
-  room says `mesh.rate_limited` ("too many messages"), so the sender waits a minute for something that a minute does not change.
 - **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
   [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
 - **A queued task prompt over a node's restart on a hub's shared board: not run** (F519067). On a board the node keeps
@@ -507,9 +505,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
   of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
   figures' pace), so the maintainer's OK.
-- **A full disk reaches an agent as "the board cannot be reached" (2026-12-24).** On a board its own machine keeps
-  (`board.local_review`), `task_create` answers `board.unavailable` while the disk is full, so the agent waits for a link that is not
-  the matter. Seen with 0.3.99 in a sandbox. A reason of its own needs an error code, so an ADR.
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
   `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,

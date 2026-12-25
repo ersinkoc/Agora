@@ -805,7 +805,7 @@ impl Node {
                 crate::grants::Place::Agent(agent) => ledger.get(agent).map(|e| e.project_id),
             }));
         }
-        // ADR-0212: the cards another hub never hears of, asked for when this machine's log becomes that hub's.
+        // ADR-0212: the cards and flows another hub never hears of, asked for when this machine's log becomes that hub's.
         let board = Arc::downgrade(&mesh);
         events.set_finished_cards(Box::new(move || {
             board

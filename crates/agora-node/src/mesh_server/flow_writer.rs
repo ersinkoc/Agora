@@ -27,6 +27,7 @@ fn board_error(project: &str, e: TeamWrite<TeamError>) -> Error {
         TeamWrite::Full => {
             Error::board_full_cause(project, agora_protocol::board_limit::TEAM_STORAGE)
         }
+        TeamWrite::NotSaved => super::board_not_saved(project),
         TeamWrite::Unavailable => {
             Error::new(ErrorCode::BoardUnavailable).with("project_id", project)
         }
@@ -120,6 +121,7 @@ impl MeshServer {
             TeamWrite::Full => {
                 Error::board_full_cause(project, agora_protocol::board_limit::TEAM_STORAGE)
             }
+            TeamWrite::NotSaved => super::board_not_saved(project),
             _ => Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
         };
         let stopped: Vec<KeptFlow> = if sha256.is_empty() {

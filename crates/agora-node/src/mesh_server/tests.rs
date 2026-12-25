@@ -3594,7 +3594,7 @@ mod server_tests {
         std::fs::create_dir(&file).unwrap();
         assert_eq!(
             client.tool("task_create", json!({"title":"uncommitted"}))["error"]["code"],
-            "board.unavailable",
+            "board.not_saved",
         );
         assert!(public(&server, false).is_empty());
         assert_eq!(
@@ -3617,7 +3617,7 @@ mod server_tests {
                 .local_review_decide(&decision, "owner", 60)
                 .unwrap_err()
                 .code,
-            agora_protocol::ErrorCode::BoardUnavailable
+            agora_protocol::ErrorCode::BoardNotSaved
         );
         assert!(client.tool("task_claim", json!({"task_id": child}))["error"]["code"].is_string());
         std::fs::remove_dir(&file).unwrap();
@@ -3743,10 +3743,7 @@ mod server_tests {
         let old = dir.join("old");
         std::fs::rename(&path, &old).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert_eq!(
-            handoff(&mut owner, "b")["error"]["code"],
-            "board.unavailable"
-        );
+        assert_eq!(handoff(&mut owner, "b")["error"]["code"], "board.not_saved");
         {
             let mesh = mesh.lock().unwrap();
             assert_eq!(mesh.message_ids_left(), Some(1000 - mesh.next_id()));

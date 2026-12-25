@@ -438,7 +438,7 @@ list, as today; past its cap that is `mesh.body_too_large`.
   agent's inbox is full, a post from another machine takes the place of the oldest item the agent was already handed; else of that
   machine's own oldest post there; else, for a machine that has none there, of the oldest post of the machine that has most, when
   that is at least 8 (never what the hub or a person wrote). So a machine that just joined can be heard and costs the others one
-  place, and a flood displaces only itself. Otherwise the post is refused (`mesh.rate_limited`). A sender on this machine still
+  place, and a flood displaces only itself. Otherwise the post is refused (`mesh.inbox_full` with `to`; before t-14036 `mesh.rate_limited`). A sender on this machine still
   pushes the oldest item out. An agent's own calls also create at most
   30 tasks a minute (`mesh.rate_limited`, counted apart from messages; a refused creation and a hub landing a joining node's tasks are not counted), name
   at most 64 paths in one `lease_acquire` and hold at most 256 paths under leases at once (a path it holds already is renewed,
@@ -614,7 +614,7 @@ node wrote. The target broker delivers it to the local agent with `provenance.fr
 `provenance.node = <origin>`; answering is a `send_message` to that address. Delivery is at most once. `send_message`
 returns once the broker accepted the message (limits and rate are checked there); if it does not arrive, the sender's inbox
 receives a notice of kind `delivery_failed` whose body is the error code (`node.offline`, `node.unknown`, `node.timeout`,
-`mesh.recipient_unknown`, `mesh.rate_limited`, ...) and whose `reply_to` is the failed message's id (the `message_id`
+`mesh.recipient_unknown`, `mesh.inbox_full`, `mesh.rate_limited`, ...) and whose `reply_to` is the failed message's id (the `message_id`
 `send_message` answered with), so an agent with several messages in flight knows which one failed. The hub answers a post within its 30 s command deadline (`node.timeout`; `node.offline` as soon as it finds the target's link dead, which a silent link is after 25 s); a post the sending node has no answer for after 40 s fails there with `node.timeout`, so the sender is always told (#915), with one exception: while its own node has no reserved message ids ("Message ids" above, #965) no notice can be numbered, so a `delivery_failed` that comes back then is not made. `node.timeout`, from the hub or from the node, means the message may or may not have arrived: a target that answers late may already have delivered it. Nothing is resent. Plain messages cross nodes; `ask` stays node-local (an `ask` to `<node>/<agent>` of another node is refused at once with `mesh.recipient_remote`, rather than waiting out its timeout), and a `#channel` message on a shared project reaches every other running agent of the project on any node (below), and a node may have 64 posts waiting at the hub. Tasks, leases and
 `handoff` cross nodes through the shared board below, for a project that is on two or more online nodes. The machine's owner can turn it off:
 `<node data dir>/policy` with the line `mesh.remote = false` (default `true`; a value that is not exactly `true` or `false` counts as
@@ -727,7 +727,7 @@ Dispatch (ADR-0095 step 2): the broker can claim an open task of a project for a
 is offline it fails with `node.offline` and the task does not move. The node checks a shared project's `handoff` as it does a `#channel` message before it sends the call to the hub: wrong-type arguments are -32602, and a summary or refs over the limits are `mesh.body_too_large` / `mesh.too_many_refs`, so the task never moves on a hub that would not check them. When the hub cannot be reached, a project this node knows to
 be shared fails with `board.unavailable` (the agent's other tools and its worktree keep working); a project it does not know to be
 shared stays on the local broker. A refusal the hub sends for a project known to be shared reaches the agent as the hub's own code
-where the agent can act on it, with only its documented parameters (t-3146): `mesh.recipient_unknown` (`to`), `mesh.rate_limited` (its machine takes no more messages for it now, t-14036) or
+where the agent can act on it, with only its documented parameters (t-3146): `mesh.recipient_unknown` (`to`), `mesh.inbox_full` (`to`: its inbox is full of unread messages), `mesh.rate_limited` (its machine takes no more messages from this one now, t-14036) or
 `node.offline` (`node_id`) for a handoff's receiver, `node.resource_limit` (`resource`, `limit`), and `protocol.invalid_message` (`field`) when the
 field names the agent's arguments (`arguments`, `arguments_json`, `to`, `task_id`, `reason`). Any other refusal (an `internal`
 incident, a code the node does not know, a field the node wrote itself, a tool an older hub does not know) is `board.unavailable`, as

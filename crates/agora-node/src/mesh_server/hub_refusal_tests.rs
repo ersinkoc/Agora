@@ -134,6 +134,12 @@ fn the_hubs_refusal_an_agent_can_act_on_reaches_it_with_its_parameters() {
             json!({"code": "mesh.recipient_unknown", "params": {"to": "beta/b1"}}),
         ),
         (
+            Error::new(ErrorCode::MeshInboxFull)
+                .with("to", "beta/b1")
+                .with("extra", "dropped"),
+            json!({"code": "mesh.inbox_full", "params": {"to": "beta/b1"}}),
+        ),
+        (
             Error::new(ErrorCode::MeshRateLimited).with("extra", "dropped"),
             json!({"code": "mesh.rate_limited", "params": {}}),
         ),

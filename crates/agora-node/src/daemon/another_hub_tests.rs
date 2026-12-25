@@ -440,3 +440,68 @@ fn cards_finished_before_are_never_said_over_restarts_too() {
     s.announce();
     assert_eq!(since(&s, 5), [is("old", true), is("open", true)]);
 }
+
+/// The flows no longer in force stay behind as the finished cards do, over restarts too; those in force go along, and one ended at the
+/// new hub, or enabled there again, is said.
+#[test]
+fn flows_ended_before_are_never_said_over_restarts_too() {
+    use agora_protocol::v1::{FlowChanged, FlowState};
+    let d = tmp("flows");
+    let flow = |sha: u8, state: FlowState| {
+        Body::FlowChanged(FlowChanged {
+            project_id: "p".into(),
+            flow_sha256: vec![sha; 32],
+            state: state as i32,
+            ..Default::default()
+        })
+    };
+    let all = [
+        (1, FlowState::Stopped),
+        (2, FlowState::Enabled),
+        (3, FlowState::BudgetSpent),
+        (4, FlowState::Replaced),
+    ];
+    let start = || {
+        let s = EventSink::open(&d.0, "n1").unwrap();
+        s.set_finished_cards(Box::new(|| {
+            [1u8, 4]
+                .map(|n| crate::mesh_server::flow_id(&[n; 32]))
+                .into()
+        }));
+        s.set_announcer(Box::new(move |ev, _| {
+            ev.record_local_board_bodies(all.map(|(n, state)| flow(n, state)).into())
+                .unwrap();
+        }));
+        s
+    };
+    let flows = |s: &EventSink| -> Vec<(u8, FlowState)> {
+        let one = |b| match b {
+            Body::FlowChanged(c) => Some((c.flow_sha256[0], c.state())),
+            _ => None,
+        };
+        bodies(s).into_iter().filter_map(one).collect()
+    };
+    let (a, b) = (ca(), ca());
+    let s = start();
+    s.belong_to(&a, no).unwrap();
+    s.announce();
+    assert_eq!(flows(&s), all);
+    s.belong_to(&b, no).unwrap();
+    assert_eq!(flows(&s), all[1..3]);
+    drop(s);
+    let s = start();
+    s.announce();
+    assert_eq!(flows(&s)[2..], all[1..3], "the next start");
+    s.record_local_board_bodies(vec![
+        flow(2, FlowState::Stopped),
+        flow(1, FlowState::Enabled),
+        flow(1, FlowState::Stopped),
+    ])
+    .unwrap();
+    let said = [
+        (2, FlowState::Stopped),
+        (1, FlowState::Enabled),
+        (1, FlowState::Stopped),
+    ];
+    assert_eq!(flows(&s)[4..], said);
+}

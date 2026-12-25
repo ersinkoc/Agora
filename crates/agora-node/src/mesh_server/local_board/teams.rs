@@ -95,7 +95,9 @@ pub(in crate::mesh_server) enum TeamWrite<E> {
     Joining,
     /// The team would pass [`MAX_TEAMS`], [`MAX_MEMBERS`] or the store's byte budget.
     Full,
-    /// The board cannot write: it is not this project's, it froze after a write whose outcome is unknown, or the write failed now.
+    /// The disk took no write: the change was not made and the board is as it was.
+    NotSaved,
+    /// The board cannot write: it is not this project's, or it froze after a write whose outcome is unknown.
     Unavailable,
 }
 
@@ -353,14 +355,14 @@ impl LocalBoards {
                 Some(previous) => self.teams.insert(project.to_string(), previous),
                 None => self.teams.remove(project),
             };
-            // A write that was tried and failed froze the board, whatever its kind; only a refusal before writing is "full".
-            return Err(
-                if !self.failed && error.kind() == std::io::ErrorKind::StorageFull {
-                    TeamWrite::Full
-                } else {
-                    TeamWrite::Unavailable
-                },
-            );
+            // Only a refusal before writing is "full": a write the disk refused says so, or froze the board.
+            return Err(if self.not_saved(&error) {
+                TeamWrite::NotSaved
+            } else if !self.failed && error.kind() == std::io::ErrorKind::StorageFull {
+                TeamWrite::Full
+            } else {
+                TeamWrite::Unavailable
+            });
         }
         // ADR-0155 (t-2125 slice 2b-3a): the hub is told the change as a delta at its version (the next take states it).
         if self.team_events.len() < MAX_TEAM_EVENTS {

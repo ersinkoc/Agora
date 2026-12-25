@@ -191,6 +191,7 @@ impl GiveAnswer {
                     | ErrorCode::MeshRateLimited
                     | ErrorCode::NodeOffline
                     | ErrorCode::BoardUnavailable
+                    | ErrorCode::BoardNotSaved
                     | ErrorCode::Internal => Self::Wait,
                     code => {
                         let why = match info.params.get("policy").and_then(|p| p.value.as_ref()) {

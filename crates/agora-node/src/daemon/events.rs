@@ -640,25 +640,32 @@ impl EventSink {
         written
     }
 
-    /// ADR-0212: whether the hub hears of this change of a card. One finished before the log began is not said, however often the whole
-    /// board is stated, until it is opened again: from then on it is a card like the others.
+    /// ADR-0212: whether the hub hears of this change of a card or a flow. One finished before the log began is not said, however often
+    /// the whole board is stated, until the card is opened again or the flow is in force again: from then on it is one like the others.
     fn says_card(&self, body: &Body) -> bool {
         use v1::local_task_board_changed::Task;
-        // The board's team and its flows go along as they stand: this is the one place that decides it.
-        let Body::LocalTaskBoardChanged(change) = body else {
-            return true;
-        };
-        let (id, says) = match &change.task {
-            Some(Task::Upsert(row)) => (&row.task_id, !row.done),
-            Some(Task::RemoveTaskId(id)) => (id, false),
-            None => return true,
+        // The board's team goes along as it stands: this is the one place that decides it.
+        let (id, says, gone) = match body {
+            Body::LocalTaskBoardChanged(change) => match &change.task {
+                Some(Task::Upsert(row)) => (row.task_id.clone(), !row.done, false),
+                Some(Task::RemoveTaskId(id)) => (id.clone(), false, true),
+                None => return true,
+            },
+            Body::FlowChanged(change) => {
+                let on = matches!(
+                    change.state(),
+                    v1::FlowState::Enabled | v1::FlowState::BudgetSpent
+                );
+                (crate::mesh_server::flow_id(&change.flow_sha256), on, false)
+            }
+            _ => return true,
         };
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        if !hub.cards.contains(id) {
+        if !hub.cards.contains(&id) {
             return true;
         }
-        if says || matches!(change.task, Some(Task::RemoveTaskId(_))) {
-            hub.cards.remove(id);
+        if says || gone {
+            hub.cards.remove(&id);
             // Kept only for the next start. What cannot be written now is written with the next change, or before the next dial.
             if hub.write().is_err() && hub.owed == Owed::Nothing {
                 hub.owed = Owed::Later;
@@ -667,7 +674,8 @@ impl EventSink {
         says
     }
 
-    /// ADR-0212: where [`belong_to`](Self::belong_to) learns which cards are finished when another hub's log begins. Set once.
+    /// ADR-0212: where [`belong_to`](Self::belong_to) learns which cards and flows are finished when another hub's log begins. Set
+    /// once.
     pub(crate) fn set_finished_cards(&self, cards: FinishedCards) {
         let _ = self.finished_cards.set(cards);
     }

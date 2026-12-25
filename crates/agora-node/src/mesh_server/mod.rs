@@ -2615,6 +2615,19 @@ fn board_unavailable(project: &str) -> agora_protocol::Error {
         .with("project_id", project)
 }
 
+/// ADR-0212: how a flow is named beside the finished cards' ids. Its hash is of the owner's signed statement, so it is one enabling of it.
+pub(crate) fn flow_id(sha256: &[u8]) -> String {
+    sha256.iter().fold(String::from("flow:"), |mut id, b| {
+        let _ = std::fmt::Write::write_fmt(&mut id, format_args!("{b:02x}"));
+        id
+    })
+}
+
+/// The machine could not write its board: the change was not made and the board is as it was.
+fn board_not_saved(project: &str) -> agora_protocol::Error {
+    agora_protocol::Error::new(agora_protocol::ErrorCode::BoardNotSaved).with("project_id", project)
+}
+
 /// The text of an MCP tool result and whether it is a tool error; `None` for a result of another shape.
 fn tool_text(result: &Value) -> Option<(&str, bool)> {
     let text = result.get("content")?.get(0)?.get("text")?.as_str()?;

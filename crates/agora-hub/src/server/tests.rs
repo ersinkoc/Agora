@@ -4256,8 +4256,8 @@ mod event_writer_tests {
     /// t-14036: the giver is told why the receiver's machine refused, never that a machine that answered is offline.
     #[tokio::test]
     async fn a_refused_handoff_says_the_receivers_machines_own_reason() {
-        let full = Error::new(ErrorCode::MeshRateLimited);
-        assert_eq!(refused_handoff(false, &full).await, Some(full.to_info()));
+        let busy = Error::new(ErrorCode::MeshRateLimited);
+        assert_eq!(refused_handoff(false, &busy).await, Some(busy.to_info()));
         let unknown = Error::new(ErrorCode::MeshRecipientUnknown)
             .with("to", "beta/a")
             .to_info();
@@ -4267,6 +4267,11 @@ mod event_writer_tests {
         ] {
             assert_eq!(refused_handoff(false, &gone).await, Some(unknown.clone()));
         }
+        let full = |to: &str| Error::new(ErrorCode::MeshInboxFull).with("to", to);
+        assert_eq!(
+            refused_handoff(false, &full("a")).await,
+            Some(full("beta/a").to_info())
+        );
     }
 
     /// #996: a machine whose connection ends while the store refuses writes is recorded offline once the store works again, with

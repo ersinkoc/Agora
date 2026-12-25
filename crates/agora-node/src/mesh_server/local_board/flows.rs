@@ -484,13 +484,13 @@ impl LocalBoards {
             if let Some(previous) = previous {
                 self.flows.insert(project.to_string(), previous);
             }
-            return Err(
-                if !self.failed && error.kind() == io::ErrorKind::StorageFull {
-                    TeamWrite::Full
-                } else {
-                    TeamWrite::Unavailable
-                },
-            );
+            return Err(if self.not_saved(&error) {
+                TeamWrite::NotSaved
+            } else if !self.failed && error.kind() == io::ErrorKind::StorageFull {
+                TeamWrite::Full
+            } else {
+                TeamWrite::Unavailable
+            });
         }
         for kept in &moving {
             self.tell_flow(flow_changed(project, kept, state));
@@ -593,12 +593,15 @@ impl LocalBoards {
             Some(change) => self.mutate(mesh, project, |m| change(m)).and_then(|()| {
                 // The change left the board as it was: the run is written alone.
                 if self.revision == revision {
-                    self.commit_flows_alone(mesh).map_err(|_| unavailable())
+                    self.commit_flows_alone(mesh)
+                        .map_err(|e| self.unwritten(project, &e))
                 } else {
                     Ok(())
                 }
             }),
-            None => self.commit_flows_alone(mesh).map_err(|_| unavailable()),
+            None => self
+                .commit_flows_alone(mesh)
+                .map_err(|e| self.unwritten(project, &e)),
         };
         if let Err(e) = written {
             self.put_flow(project, previous);
@@ -826,6 +829,13 @@ impl LocalBoards {
                     .map(move |(kept, rt)| flow_changed(project, &kept, rt.state))
             })
             .collect()
+    }
+
+    /// ADR-0212: the flows [`Self::flows_stated`] says that are no longer in force.
+    pub(super) fn flow_ids_over(&self) -> impl Iterator<Item = String> + '_ {
+        let runs = self.flows.values().flat_map(|runs| runs.values());
+        runs.filter(|rt| !in_force(rt))
+            .map(|rt| super::super::flow_id(&rt.sha256))
     }
 
     /// ADR-0176: tells the hub, with the teams' and flows' changes, the use of each flow in force (enabled, or paused with its budget

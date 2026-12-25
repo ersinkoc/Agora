@@ -304,6 +304,8 @@ pub enum MeshError {
     /// t-568: more lease paths in one call, paths held, or dependencies of one task than the limit given (`mesh.too_many_refs`).
     TooManyItems(usize),
     RateLimited,
+    /// t-14036: the receiver's inbox is full of unread items and has no place for this post, so waiting a minute helps nothing.
+    InboxFull(String),
     TooManyOpenAsks,
     TaskUnknown(String),
     /// The task is not open (claimed or done).
@@ -368,6 +370,7 @@ impl MeshError {
                 Error::new(ErrorCode::MeshTooManyRefs).with("limit", limit(*n))
             }
             Self::RateLimited => Error::new(ErrorCode::MeshRateLimited),
+            Self::InboxFull(to) => Error::new(ErrorCode::MeshInboxFull).with("to", to.as_str()),
             Self::TooManyOpenAsks => {
                 Error::new(ErrorCode::MeshTooManyAsks).with("limit", limit(limits.max_open_asks))
             }
@@ -2200,7 +2203,7 @@ impl Mesh {
             .filter(|(count, _)| *count >= GIVES_A_PLACE)
             .max_by_key(|(count, _)| *count)
             .map(|(_, oldest)| Some(oldest))
-            .ok_or(MeshError::RateLimited)
+            .ok_or_else(|| MeshError::InboxFull(agent.as_str().to_string()))
     }
 
     /// F2530: once a window, forgets the senders and machines with nothing in the window, so a name seen once is not kept for good.
@@ -6221,7 +6224,7 @@ mod tests {
         // Another machine with nothing in the full inbox is refused, and its refusal counts against no rate.
         assert_eq!(
             m.deliver_remote("win", "w", &id("b"), "w0", &[], 2),
-            Err(MeshError::RateLimited)
+            Err(MeshError::InboxFull("b".into()))
         );
         assert!(!m.sent_by_machine.contains_key("win"));
         // A local sender still pushes the oldest item out.
@@ -6278,8 +6281,10 @@ mod tests {
         assert_eq!(desk(&m), 7);
         assert_eq!(
             m.deliver_remote("n3", "x", &id("b"), "n3", &[], 4),
-            Err(MeshError::RateLimited)
+            Err(MeshError::InboxFull("b".into()))
         );
+        let told = MeshError::InboxFull("b".into()).to_error(&m.limits());
+        assert_eq!(told, Error::new(ErrorCode::MeshInboxFull).with("to", "b"));
         assert!(bodies(&m).starts_with(&["from a person".into(), "from the board".into()]));
     }
 

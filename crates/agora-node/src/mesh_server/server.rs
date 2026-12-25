@@ -405,7 +405,7 @@ impl MeshServer {
         Ok(())
     }
 
-    /// ADR-0212: the ids of the finished cards of the boards kept on this machine.
+    /// ADR-0212: the ids of the finished cards and flows of the boards kept on this machine.
     pub(crate) fn finished_local_cards(&self) -> Vec<String> {
         let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         boards.as_ref().map(|b| b.finished()).unwrap_or_default()

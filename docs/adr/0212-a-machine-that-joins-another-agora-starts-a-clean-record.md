@@ -50,7 +50,7 @@ machine that keeps its **id** and changes its hub. A new CA at the same address 
   pinned before). A machine that follows two takeovers without once reaching a hub in between therefore starts a clean record, although
   the owner signed both.
 - The ids of the cards that were finished at the change stay beside the fingerprint, because every start states the whole board again. A
-  card is said once somebody opens it. If the file cannot be read just now (its rights, the disk), nothing is dialled until it can be, and
+  card is said once somebody opens it. The flows no longer in force stay behind the same way, each by its statement's hash. If the file cannot be read just now (its rights, the disk), nothing is dialled until it can be, and
   a log that this start already wrote is then set aside too when the file lists cards. A file that is damaged for good names no hub: it
   is kept under another name and a clean record begins, so one bad file never keeps a machine off its hub.
 - A stop after the new log began and before the fingerprint was written costs one more small file: the next start's own events are set

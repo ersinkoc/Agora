@@ -1889,6 +1889,11 @@ next = "take"
         // A stopped flow never blocks its successor: it leaves the team with the add.
         info(&n, stop(&features.flow_sha256)).unwrap();
         assert_eq!(told(), [("features".to_string(), FlowState::Stopped)]);
+        // ADR-0212: another Agora this machine joins now would not hear of it; the one in force it would.
+        assert_eq!(
+            n.mesh.finished_local_cards(),
+            [crate::mesh_server::flow_id(&features.flow_sha256)]
+        );
         enable("features-two", Some("feature"), 4, Some(&[])).unwrap();
         assert_eq!(told(), [r("features"), e("features-two")]);
         assert_eq!(in_force(), [e("bugs-two"), e("features-two")]);
