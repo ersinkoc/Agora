@@ -3417,7 +3417,7 @@ mod server_tests {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;
         }
-        let dir = TempDir::new("durable-orphan-write-failure");
+        let dir = TempDir::new("orphan-write");
         let dir = &dir.0;
         let server = MeshServer::new(&dir.join("first"), Limits::default()).unwrap();
         server.open_local_boards(dir, "n", &["p".into()].into());
