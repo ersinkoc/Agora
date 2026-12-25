@@ -179,11 +179,23 @@ fn linux_systemctl_counts_and_refuses_changes() {
         (vec!["--user", "show", "agora-node.service"], true),
         (vec!["--user", "start", "agora-node.service"], false),
     ] {
-        let out = std::process::Command::new(&fake)
-            .args(&args)
-            .env("AGORA_LOGIN_STAND_IN_LOG", &log)
-            .output()
-            .unwrap();
+        // Just written: a child that another test forked before the file was closed keeps it busy until its exec (ETXTBSY).
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let out = loop {
+            let out = std::process::Command::new(&fake)
+                .args(&args)
+                .env("AGORA_LOGIN_STAND_IN_LOG", &log)
+                .output();
+            match out {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && std::time::Instant::now() < until =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                other => break other.unwrap(),
+            }
+        };
         assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
         if args[1] == "is-enabled" {
             assert_eq!(out.stdout, b"not-found\n");
