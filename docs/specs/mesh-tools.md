@@ -373,7 +373,13 @@ agent held when its run ended, or that waits unread ten minutes while it stays d
 with `notice=unread route=resume reason=ended` (t-6459); a sender told once is not told again when the agent is resumed. A run nobody takes
 up at a node's start (a restart of the machine ends the keeper too) loses its inbox file at that start, mail and all: before the file
 goes, each sender of what it never read is told once, `notice=gone count=<n> route=none reason=deleted_at_restart` (t-13886): the
-items are deleted, so send them again if they still matter. The notices are kept in `<data>/inbox-lost.json` until each is filed or
+items are deleted, so send them again if they still matter. ADR-0211: the inbox file of an interrupted agent whose process is gone,
+with a conversation to continue and a kind that can resume one, is kept instead, listed in `<data>/inbox-kept.json` with the time of its
+first keep (a list that cannot be read keeps nothing); an earlier kept file of the same conversation whose run took it and ended before
+writing its own stays beside it. The resume that continues that conversation (the node's own fork of it counts) takes the items of all of
+them and the lowest of their read marks, once, by a token of its launch, under the supervisor's lock; what came since stays numbered above
+them, and the kept files go only once the new run's own file holds them. A start on a new conversation, a stop, a forget, or a day after the first
+keep drops the file at the next round, each sender told as above; never while a resume is under way. The notices are kept in `<data>/inbox-lost.json` until each is filed or
 the hub took it (at most 256, the newest per recipient and sender, for a day), so a start that ends in between tells again, never
 nobody; a sender whose own run ended is not told, and a run taken up keeps its mail and tells nothing. A sender on
 another machine whose notice cannot go now (the hub link carries no notices, or the hub or that machine cannot be reached) is told

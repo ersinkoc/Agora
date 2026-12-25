@@ -1993,6 +1993,44 @@ fn resume_identity_error(e: Error) -> Error {
     }
 }
 
+/// ADR-0211: the token of one resume's launch for its agent's kept inbox ([`crate::mesh_server::MeshServer::begin_kept_resume`]),
+/// spent when the launch gives it to its run or ends any other way (a refusal, a failed start: dropped with this).
+struct KeptResume {
+    mesh: Option<Arc<crate::mesh_server::MeshServer>>,
+    id: AgentId,
+    token: Option<u64>,
+}
+
+impl KeptResume {
+    fn begin(ctx: &ControlContext, id: &AgentId, new_session: bool) -> Self {
+        let mesh = ctx.mesh.clone();
+        let token = mesh
+            .as_ref()
+            .filter(|_| !new_session)
+            .and_then(|m| m.begin_kept_resume(id));
+        Self {
+            mesh,
+            id: id.clone(),
+            token,
+        }
+    }
+
+    /// The launch started its agent as `run`.
+    fn adopt(&self, run: Option<[u8; 16]>) {
+        if let (Some(m), Some(token), Some(run)) = (&self.mesh, self.token, run) {
+            m.adopt_kept(&self.id, token, run);
+        }
+    }
+}
+
+impl Drop for KeptResume {
+    fn drop(&mut self) {
+        if let (Some(m), Some(token)) = (&self.mesh, self.token) {
+            m.end_kept_resume(&self.id, token);
+        }
+    }
+}
+
 fn resume_agent_who(
     ctx: &ControlContext,
     agent_id: &str,
@@ -2226,6 +2264,9 @@ fn resume_agent_who(
         moved: None,
     };
     wait_for_host(ctx, &entry.kind);
+    // ADR-0211: a resume that continues the conversation (decided above, after every check) may take the inbox a start kept for the
+    // agent: this launch gets the one token for it, given back when the launch ends without taking it.
+    let kept = KeptResume::begin(ctx, &id, new_session);
     let (events, views, has_terminal, carried) = {
         let mut sup = ctx.sup();
         // t-6088 B3: judged and prepared under the lock, its process started without it, then put back under it again.
@@ -2302,6 +2343,8 @@ fn resume_agent_who(
             // Still under the supervisor's lock: the new adapter's first words are recorded by the supervision tick, which needs it,
             // so the transcript is seeded before any of them.
             Ok(events) => {
+                // ADR-0211: under the supervisor's lock, the run this launch started takes the kept inbox.
+                kept.adopt(sup.run_of(&id));
                 let now = crate::daemon::now_ms();
                 ctx.chat.resumed(&id, seed, new_session, now);
                 // ADR-0089 decision 5: a chat agent's conversation says where the resume or the fresh start begins.

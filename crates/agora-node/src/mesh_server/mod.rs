@@ -2379,6 +2379,47 @@ impl LostMail {
     }
 }
 
+/// ADR-0211: the inboxes kept for agents that may resume the same conversation ([`crate::inbox_kept`]): the list and its file, and the
+/// resumes under way, each with the one token its launch was given ([`MeshServer::begin_kept_resume`]). The list, the arm and the drop
+/// are decided under this one lock, so a drop never takes a file whose resume is under way.
+#[derive(Default)]
+pub(crate) struct KeptMail {
+    path: Option<std::path::PathBuf>,
+    list: Vec<crate::inbox_kept::Kept>,
+    resuming: HashMap<AgentId, u64>,
+    next_token: u64,
+}
+
+impl KeptMail {
+    /// Writes the list (none when it is empty); a failure is logged, and the next change writes it again.
+    fn save(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        if let Err(e) = crate::inbox_kept::save(path, &self.list) {
+            // Operational log, not UI text.
+            crate::log_line!("mesh: {} not written ({e})", path.display());
+        }
+    }
+
+    /// The kept runs of `agent` (one conversation's), oldest first.
+    fn runs_of(&self, agent: &AgentId) -> Vec<[u8; 16]> {
+        self.list
+            .iter()
+            .filter(|k| k.agent == agent.as_str())
+            .filter_map(crate::inbox_kept::Kept::run)
+            .collect()
+    }
+
+    /// The runs whose files a start keeps.
+    fn runs(&self) -> Vec<[u8; 16]> {
+        self.list
+            .iter()
+            .filter_map(crate::inbox_kept::Kept::run)
+            .collect()
+    }
+}
+
 /// t-6452: one of [`UntoldGone`]: the sender's look, its notice, when first left untold and when it may be posted again (ms).
 pub(crate) type UntoldNotice = (
     agora_mesh::broker::Overdue,
@@ -2445,6 +2486,7 @@ pub struct MeshServer {
     untold_gone: Arc<Mutex<UntoldGone>>,
     /// t-13886: where the notices about mail a start deleted are kept, and which of them the hub has now.
     lost_mail: Arc<Mutex<LostMail>>,
+    kept_mail: Arc<Mutex<KeptMail>>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
     team_hub: Arc<std::sync::atomic::AtomicU8>,
     /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that

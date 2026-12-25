@@ -62,6 +62,7 @@ pub mod hub_find;
 pub mod hub_notify;
 pub mod hub_record;
 mod if_there;
+mod inbox_kept;
 mod inbox_store;
 pub mod job_queue;
 pub mod jobs;

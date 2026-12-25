@@ -289,7 +289,8 @@ lower. A higher limit stays as it is. This does not change your shell's limit. W
 **all agents and open Agora terminals on this machine**. Then run `agora down --agents`. Once it succeeds, run `agora`. The next agent that needs
 a keeper can start a new one. Your login entries stay in place.
 With automatic resume on, agents with a saved conversation can return on their own, but you need to restart other agents and
-reopen terminals by hand, and even returning agents won't receive unread messages from the previous run.
+reopen terminals by hand. An agent that comes back in the same conversation within a day gets the messages it had not read; an agent
+started on a new conversation does not, and the senders are told that those messages were deleted.
 
 ### Preview releases
 

@@ -81,6 +81,7 @@ impl MeshServer {
             wake_notice_link: Arc::new(AtomicBool::new(false)),
             untold_gone: Arc::default(),
             lost_mail: Arc::default(),
+            kept_mail: Arc::default(),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
             first_seen: Mutex::default(),
@@ -917,16 +918,17 @@ impl MeshServer {
                 .reserve_ids(next, next);
         }
         *self.inbox_store.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
-        let (mesh, store, stop) = (
+        let (mesh, store, kept, stop) = (
             Arc::clone(&self.mesh),
             Arc::clone(&self.inbox_store),
+            Arc::clone(&self.kept_mail),
             Arc::clone(&self.stop),
         );
         let writer = std::thread::Builder::new()
             .name("agora-mesh-inboxes".into())
             .spawn(move || {
                 while !stop.load(Ordering::Acquire) {
-                    flush_inboxes(&mesh, &store);
+                    flush_inboxes(&mesh, &store, &kept);
                     std::thread::sleep(INBOX_FLUSH_EVERY);
                 }
             })?;
@@ -947,7 +949,7 @@ impl MeshServer {
     /// at this start its agents run on (t-13472), and the start that takes them up again finds their mail and read marks. The ledger
     /// bounds how many (it forgets an interrupted agent in time), and a later sweep takes the rest.
     pub(crate) fn sweep_inboxes(&self, ledger: &crate::ledger::Ledger) {
-        let spare = spare_runs(ledger);
+        let spare = self.spare_with_kept(ledger);
         if let Some(store) = self
             .inbox_store
             .lock()
@@ -958,27 +960,238 @@ impl MeshServer {
         }
     }
 
+    /// The runs a start's sweep leaves: [`spare_runs`] and, ADR-0211, those kept for a resume of the same conversation.
+    fn spare_with_kept(&self, ledger: &crate::ledger::Ledger) -> Vec<[u8; 16]> {
+        let mut spare = spare_runs(ledger);
+        spare.extend(
+            self.kept_mail
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .runs(),
+        );
+        spare
+    }
+
     /// t-13886: before [`Self::sweep_inboxes`] at a start: the unread mail in the files the sweep removes, as one notice per
     /// recipient and sender ([`crate::lost_mail`], [`agora_mesh::broker::Mesh::senders_of_lost`]), written with what an earlier start
     /// left into `data_dir`'s list before any file goes. `Err` when the list cannot be written: the caller then sweeps nothing this
     /// time (the files wait for the next start), so no deleted mail goes untold. Returns how many notices were planned.
+    ///
+    /// ADR-0211: first, the files kept for agents that may resume the same conversation (`resumable` says which kinds can resume one)
+    /// are listed in `data_dir`'s kept list, written before anything goes; those files are neither told of nor swept.
     pub(crate) fn plan_lost_mail(
         &self,
         ledger: &crate::ledger::Ledger,
         node_id: &str,
         data_dir: &Path,
         now_ms: u64,
+        resumable: &dyn Fn(&str) -> bool,
     ) -> io::Result<usize> {
-        let path = crate::lost_mail::path(data_dir);
-        let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
-        state.path = Some(path.clone());
+        {
+            let path = crate::inbox_kept::path(data_dir);
+            let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+            kept.path = Some(path.clone());
+            let now: Vec<crate::inbox_kept::Keepable> = ledger
+                .interrupted()
+                .iter()
+                .filter(|e| crate::inbox_kept::keeps(e, resumable))
+                .filter_map(crate::inbox_kept::Keepable::of)
+                .collect();
+            let inboxes = data_dir.join("inboxes");
+            let there = |run: &[u8; 16]| inboxes.join(crate::ledger::run_hex(run)).exists();
+            // A list that cannot be read keeps nothing: the files it named are swept and told of below.
+            kept.list = crate::inbox_kept::load(&path)
+                .map(|earlier| crate::inbox_kept::merged(&earlier, &now, now_ms, &there))
+                .unwrap_or_default();
+            crate::inbox_kept::save(&path, &kept.list)?;
+        }
+        self.lost_mail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .path = Some(crate::lost_mail::path(data_dir));
+        // Worked out before the store's lock is taken: the kept list's lock is never taken under it.
+        let spare = self.spare_with_kept(ledger);
         let unread = self
             .inbox_store
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .map(|s| s.unread_of_swept(&spare_runs(ledger)))
+            .map(|s| s.unread_of_swept(&spare))
             .unwrap_or_default();
+        self.plan_lost(unread, ledger, node_id, now_ms)
+    }
+
+    /// ADR-0211: a resume that continues `agent`'s conversation (never a new session) begins. When a file is kept for it, the one token
+    /// of this launch: only [`Self::adopt_kept`] with it gives the kept mail to the run the launch starts, once. `None` when nothing is
+    /// kept, or when another resume of it is already under way (that one has it).
+    pub(crate) fn begin_kept_resume(&self, agent: &AgentId) -> Option<u64> {
+        let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.runs_of(agent).is_empty() || kept.resuming.contains_key(agent) {
+            return None;
+        }
+        kept.next_token += 1;
+        let token = kept.next_token;
+        kept.resuming.insert(agent.clone(), token);
+        Some(token)
+    }
+
+    /// ADR-0211: the launch of `token` ended without giving the kept mail (it failed, or [`Self::adopt_kept`] took it already): the
+    /// token is spent. The file stays kept.
+    pub(crate) fn end_kept_resume(&self, agent: &AgentId, token: u64) {
+        let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.resuming.get(agent) == Some(&token) {
+            kept.resuming.remove(agent);
+        }
+    }
+
+    /// ADR-0211: the launch of `token` started `agent` as `run`: `run` takes the kept inbox and read mark (the store binds them to it,
+    /// and the kept files go once `run`'s own file holds them). What reached the agent since its start stays, numbered above the kept
+    /// items, and the kept read mark never marks it read (marks only rise). Spends the token; `false` when nothing was given.
+    pub(crate) fn adopt_kept(&self, agent: &AgentId, token: u64, run: [u8; 16]) -> bool {
+        let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.resuming.get(agent) != Some(&token) {
+            return false;
+        }
+        kept.resuming.remove(agent);
+        let from = kept.runs_of(agent);
+        // The store's lock is held until the items are in the ring: the writer's pass takes the store and then the ring, so it never
+        // sees the run bound to the kept files (and about to remove them) with a ring that does not hold their items yet. The kept files
+        // are read here under the supervisor's lock (at most their bounds, as `bind` does); the run was started a moment ago, so it has
+        // read nothing that the kept read mark could fall below.
+        let mut store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(restored) = store.as_mut().and_then(|s| s.adopt(agent, run, &from)) else {
+            return false;
+        };
+        #[cfg(test)]
+        tests_hook::during_adopt(&self.mesh, &self.inbox_store);
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        mesh.restore_inbox(agent, restored.messages);
+        if let Some(n) = restored.mark {
+            mesh.restore_read_mark(agent, n);
+        }
+        drop(mesh);
+        drop(store);
+        drop(kept);
+        crate::log_line!(
+            "mesh: {} resumed its conversation with its kept inbox",
+            agent.as_str()
+        );
+        true
+    }
+
+    /// ADR-0211: the kept inboxes that no resume of the same conversation can take any more go, each sender told (t-13886): its agent's
+    /// entry is no longer interrupted (a stop, a forget, a run that took nothing) or is on another conversation, and no run is taking the
+    /// file; or the file is past
+    /// [`crate::inbox_kept::kept_until`]. Never one whose resume is under way: decided under the kept list's lock, as the arm is. Run at
+    /// each round of the resume for mail, before [`Self::tell_lost`]. Returns how many went.
+    pub(crate) fn drop_kept(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        node_id: &str,
+        now_ms: u64,
+    ) -> usize {
+        let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.list.is_empty() {
+            return 0;
+        }
+        let gone: Vec<crate::inbox_kept::Kept> = {
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            kept.list
+                .iter()
+                .filter(|k| {
+                    let agent = AgentId::new(k.agent.clone());
+                    if kept.resuming.contains_key(&agent) {
+                        return false;
+                    }
+                    let adopting = store
+                        .as_ref()
+                        .is_some_and(|s| k.run().is_some_and(|r| s.adopting(&agent).contains(&r)));
+                    if adopting {
+                        return false;
+                    }
+                    // Still the same conversation, which a resume may continue: not run by anyone, nor stopped, nor forgotten.
+                    let waits = ledger.get(&k.agent).is_some_and(|e| {
+                        e.interrupted()
+                            && !e.stop_asked
+                            && crate::inbox_kept::Keepable::of(&e)
+                                .is_some_and(|now| now.same_conversation(k))
+                    });
+                    !waits || now_ms >= crate::inbox_kept::kept_until(k.kept_at_ms)
+                })
+                .cloned()
+                .collect()
+        };
+        // A file that cannot be read now cannot say whom to tell: it stays, on the disk and on the list, for the next round; past its
+        // day it goes, its senders untold, said in the log.
+        let gone: Vec<crate::inbox_kept::Kept> = {
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            gone.into_iter()
+                .filter(|k| {
+                    let readable = k
+                        .run()
+                        .is_some_and(|r| store.as_ref().is_some_and(|s| s.readable(&r)));
+                    if readable {
+                        return true;
+                    }
+                    let past = now_ms >= crate::inbox_kept::kept_until(k.kept_at_ms);
+                    if past {
+                        crate::log_line!(
+                            "mesh: the inbox kept for {} cannot be read; it goes after its day and its senders could not be told",
+                            k.agent
+                        );
+                    }
+                    past
+                })
+                .collect()
+        };
+        if gone.is_empty() {
+            return 0;
+        }
+        let unread: Vec<agora_mesh::broker::Message> = {
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            gone.iter()
+                .filter_map(crate::inbox_kept::Kept::run)
+                .flat_map(|run| {
+                    store
+                        .as_ref()
+                        .map(|s| s.unread_of_run(&run))
+                        .unwrap_or_default()
+                })
+                .collect()
+        };
+        // Told before any file goes: a list that cannot be written keeps the files for the next round.
+        if let Err(e) = self.plan_lost(unread, ledger, node_id, now_ms) {
+            crate::log_line!("mesh: unread mail of kept inboxes not planned ({e}); they stay");
+            return 0;
+        }
+        if let Some(s) = self
+            .inbox_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            for run in gone.iter().filter_map(crate::inbox_kept::Kept::run) {
+                s.remove_run(&run);
+            }
+        }
+        kept.list.retain(|k| !gone.contains(k));
+        kept.save();
+        gone.len()
+    }
+
+    /// t-13886: `unread`, the items of files about to go, as one notice per recipient and sender, added to the list and written before
+    /// the caller removes any file. Returns how many notices were planned.
+    fn plan_lost(
+        &self,
+        unread: Vec<agora_mesh::broker::Message>,
+        ledger: &crate::ledger::Ledger,
+        node_id: &str,
+        now_ms: u64,
+    ) -> io::Result<usize> {
+        let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(path) = state.path.clone() else {
+            return Err(io::Error::other("no list"));
+        };
         let mut by_recipient: std::collections::BTreeMap<String, Vec<agora_mesh::broker::Message>> =
             std::collections::BTreeMap::new();
         for m in unread {
@@ -1142,7 +1355,7 @@ impl MeshServer {
 
     /// Writes what entered the runs' inboxes since the last pass (the node stops: nothing waits for the writer's next pass).
     pub(crate) fn flush_inboxes(&self) {
-        flush_inboxes(&self.mesh, &self.inbox_store);
+        flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail);
     }
 
     pub(crate) fn has_handoffs(&self) -> bool {
@@ -4591,14 +4804,48 @@ pub fn closed_by_person(typed_at_ms: u64, ended_ms: u64) -> bool {
 
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
 /// briefly, no file I/O) and then written.
-fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::InboxStore>>) {
+fn flush_inboxes(
+    mesh: &Mutex<Mesh>,
+    store: &Mutex<Option<crate::inbox_store::InboxStore>>,
+    kept: &Mutex<KeptMail>,
+) {
+    // ADR-0211: the kept runs whose files went once their adopting run's whole file was written leave the kept list; taken out of the
+    // store and let go of it first, so the kept list's lock is never taken under the store's.
+    let done = flush_store(mesh, store);
+    if !done.is_empty() {
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        let before = kept.list.len();
+        kept.list.retain(|k| {
+            !done
+                .iter()
+                .any(|(agent, run)| k.agent == agent.as_str() && k.run() == Some(*run))
+        });
+        if kept.list.len() != before {
+            kept.save();
+        }
+    }
+}
+
+/// [`flush_inboxes`] under the store's lock; gives the kept runs whose files went in this pass.
+fn flush_store(
+    mesh: &Mutex<Mesh>,
+    store: &Mutex<Option<crate::inbox_store::InboxStore>>,
+) -> Vec<(AgentId, [u8; 16])> {
     let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(s) = store.as_mut() else {
-        return;
-    };
+    match store.as_mut() {
+        Some(s) => flush_locked(mesh, s),
+        None => Vec::new(),
+    }
+}
+
+/// [`flush_store`] with the store's lock held.
+fn flush_locked(
+    mesh: &Mutex<Mesh>,
+    s: &mut crate::inbox_store::InboxStore,
+) -> Vec<(AgentId, [u8; 16])> {
     let wants = s.wants();
     if wants.is_empty() {
-        return;
+        return s.take_adopted_done();
     }
     let (got, marks): (Vec<_>, Vec<_>) = {
         let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -4628,6 +4875,32 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
         }
         for (agent, n) in marks_back {
             m.restore_read_mark(&agent, n);
+        }
+    }
+    s.take_adopted_done()
+}
+
+/// ADR-0211: a test's writer pass at the one moment of [`MeshServer::adopt_kept`] between the store's hand-over and the ring's: it runs
+/// only if it can take the store's lock, which adoption holds (so it never runs; without that lock it would, and lose the kept items).
+#[cfg(test)]
+pub(crate) mod tests_hook {
+    use super::*;
+
+    thread_local! {
+        pub(crate) static FLUSH_DURING_ADOPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(crate) fn during_adopt(
+        mesh: &Mutex<Mesh>,
+        store: &Mutex<Option<crate::inbox_store::InboxStore>>,
+    ) {
+        if !FLUSH_DURING_ADOPT.with(std::cell::Cell::get) {
+            return;
+        }
+        if let Ok(mut s) = store.try_lock() {
+            if let Some(s) = s.as_mut() {
+                let _ = flush_locked(mesh, s);
+            }
         }
     }
 }

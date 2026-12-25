@@ -1047,6 +1047,92 @@ fn agents_interrupted_by_a_node_restart_resume_under_the_same_id_with_the_same_s
     assert_eq!(e.launch("plain"), "agent-4");
 }
 
+/// ADR-0211, through the real path: unread mail of agents interrupted by a node restart (their processes die with it) waits at the next
+/// start. The resume that continues a conversation reads it, with mail sent afterwards numbered above it; Start again (a new conversation)
+/// gets none, and its sender is told once that it was deleted.
+#[test]
+fn a_resumed_conversation_reads_its_unread_mail_after_a_restart_and_a_new_one_does_not() {
+    use agora_core::AgentId;
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("kept-mail");
+    let (a, b, s) = (e.launch("probe"), e.launch("probe"), e.launch("probe"));
+    e.wait("three conversations", |e| {
+        [&a, &b, &s].iter().all(|id| !e.session(id).is_empty())
+    });
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let send = |e: &Env, to: &str, body: &str| {
+        let mesh = e.node().mesh.mesh();
+        let mut m = mesh.lock().unwrap();
+        m.send_message(&AgentId::new(s.clone()), to, body, &[], None, now())
+            .unwrap();
+    };
+    let messages = |e: &Env, id: &str, kind: &str| -> Vec<(String, u64)> {
+        let mesh = e.node().mesh.mesh();
+        let m = mesh.lock().unwrap();
+        m.inbox(&AgentId::new(id), None, 500)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|x| x.kind == kind)
+            .map(|x| {
+                let n =
+                    x.id.strip_prefix("m-")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                (x.body, n)
+            })
+            .collect()
+    };
+    for to in [&a, &b] {
+        send(&e, to, "one");
+        send(&e, to, "two");
+    }
+    // Written by the inbox writer within its pass.
+    std::thread::sleep(Duration::from_millis(500));
+
+    e.start();
+    assert!(!e.running(&a) && !e.running(&b) && !e.running(&s));
+    e.resume(&s, false).unwrap();
+    e.resume(&a, false).unwrap();
+    assert_eq!(
+        messages(&e, &a, "message")
+            .iter()
+            .map(|m| m.0.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"],
+        "the conversation goes on with what it had not read"
+    );
+    send(&e, &a, "three");
+    let got = messages(&e, &a, "message");
+    assert_eq!(
+        got.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+        ["one", "two", "three"]
+    );
+    assert!(got.windows(2).all(|w| w[0].1 < w[1].1), "{got:?}");
+
+    e.resume(&b, true).unwrap();
+    assert!(
+        messages(&e, &b, "message").is_empty(),
+        "a new conversation gets none"
+    );
+    e.wait("the sender told once", |e| {
+        !messages(e, &s, "delivery_waiting").is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(2_500));
+    let told = messages(&e, &s, "delivery_waiting");
+    assert_eq!(
+        told.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+        ["notice=gone count=2 route=none reason=deleted_at_restart"],
+        "about b only, once"
+    );
+}
+
 #[test]
 fn a_folder_that_is_gone_is_not_resumed_and_the_owner_can_resume_on_their_own() {
     if !supported() {

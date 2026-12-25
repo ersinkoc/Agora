@@ -194,6 +194,8 @@ struct Bound {
     /// The inbox file, or the mark file, could not be read: neither is written over until it was read.
     unread: bool,
     unread_mark: bool,
+    /// ADR-0211: the kept runs this run took its inbox from ([`InboxStore::adopt`]); their files go once this run's whole file is written.
+    adopted: Vec<[u8; 16]>,
 }
 
 impl Bound {
@@ -236,6 +238,8 @@ pub(crate) struct Want {
 }
 
 pub(crate) struct InboxStore {
+    /// ADR-0211: agents whose adopted kept run's files went, with that run, for the mesh server to take off its kept list.
+    adopted_done: Vec<(AgentId, [u8; 16])>,
     dir: PathBuf,
     capacity: usize,
     bound: HashMap<AgentId, Bound>,
@@ -264,6 +268,7 @@ impl InboxStore {
                 dir: dir.to_path_buf(),
                 capacity: capacity.max(1),
                 bound: HashMap::new(),
+                adopted_done: Vec::new(),
             },
             highest,
         ))
@@ -306,6 +311,7 @@ impl InboxStore {
             mark,
             unread: true,
             unread_mark,
+            adopted: Vec::new(),
         };
         let known = !matches!(read, Ok(None));
         let records = match read {
@@ -324,6 +330,94 @@ impl InboxStore {
     /// F518769: whether an earlier start of the node had `run` in the mesh ([`Restored::known`]).
     pub(crate) fn knows(&self, run: &[u8; 16]) -> bool {
         self.path(run).exists()
+    }
+
+    /// ADR-0211: `agent`, bound to `run` (the run of the resume that continues its conversation), takes its inbox from the files of
+    /// `kept`, the runs a start kept for it, and the lowest of their read marks (a mark too low shows an item once more; one too high would
+    /// hide it). `None` (nothing changes) when `agent` is not bound to `run` (another launch took its place), or when a kept file cannot be
+    /// read (they stay kept). The next pass writes this run's whole file; only then do `kept`'s files go ([`Self::take_adopted_done`]), so
+    /// a crash in between gives the items again at worst, never loses them.
+    pub(crate) fn adopt(
+        &mut self,
+        agent: &AgentId,
+        run: [u8; 16],
+        kept: &[[u8; 16]],
+    ) -> Option<Restored> {
+        if self.bound.get(agent).is_none_or(|b| b.run != run)
+            || kept.is_empty()
+            || kept.contains(&run)
+        {
+            return None;
+        }
+        let mut by_number: std::collections::BTreeMap<u64, Message> =
+            std::collections::BTreeMap::new();
+        let mut lowest: Option<u64> = None;
+        for from in kept {
+            let bytes = match crate::if_there::bytes(&self.path(from)) {
+                Ok(bytes) => bytes.unwrap_or_default(),
+                Err(e) => {
+                    crate::log_line!(
+                        "mesh: the inbox kept for {} cannot be read ({e}); it stays kept",
+                        agent.as_str()
+                    );
+                    return None;
+                }
+            };
+            let (messages, _) = read_records(&bytes);
+            // As in `bind`: a mark that cannot be read says nothing was read; a file with none (from before read marks) was all read.
+            let mark = match crate::if_there::text(&self.mark_path(from)) {
+                Err(_) => 0,
+                Ok(text) => text
+                    .and_then(|t| t.trim().parse::<u64>().ok())
+                    .unwrap_or_else(|| {
+                        messages
+                            .iter()
+                            .filter_map(|m| number(&m.id))
+                            .max()
+                            .unwrap_or(0)
+                    }),
+            };
+            lowest = Some(lowest.map_or(mark, |l| l.min(mark)));
+            for m in messages {
+                if let Some(n) = number(&m.id) {
+                    by_number.insert(n, m);
+                }
+            }
+        }
+        let b = self.bound.get_mut(agent)?;
+        b.adopted = kept.to_vec();
+        b.rewrite = true;
+        Some(Restored {
+            messages: by_number.into_values().collect(),
+            mark: lowest,
+            known: true,
+        })
+    }
+
+    /// ADR-0211: the agents whose adopted kept runs' files went since the last call, with those runs.
+    pub(crate) fn take_adopted_done(&mut self) -> Vec<(AgentId, [u8; 16])> {
+        std::mem::take(&mut self.adopted_done)
+    }
+
+    /// ADR-0211: the kept runs `agent`'s bound run is taking its inbox from, until its own whole file is written.
+    pub(crate) fn adopting(&self, agent: &AgentId) -> &[[u8; 16]] {
+        self.bound.get(agent).map_or(&[], |b| b.adopted.as_slice())
+    }
+
+    /// ADR-0211: the items of `run`'s file its agent never read (as [`Self::unread_of_swept`] counts them).
+    pub(crate) fn unread_of_run(&self, run: &[u8; 16]) -> Vec<Message> {
+        self.unread_in(&hex(run))
+    }
+
+    /// ADR-0211: whether `run`'s file can be read now (one that is not there reads as empty).
+    pub(crate) fn readable(&self, run: &[u8; 16]) -> bool {
+        crate::if_there::bytes(&self.path(run)).is_ok()
+    }
+
+    /// ADR-0211: `run`'s files go (a kept run that was dropped).
+    pub(crate) fn remove_run(&self, run: &[u8; 16]) {
+        let _ = std::fs::remove_file(self.path(run));
+        let _ = std::fs::remove_file(self.mark_path(run));
     }
 
     /// `agent`'s run ended: its files go.
@@ -484,6 +578,12 @@ impl InboxStore {
             b.count = kept.len();
             b.bytes = size;
             b.rewrite = false;
+            // ADR-0211: this run's whole file holds what it adopted now: the kept run's files go.
+            for from in std::mem::take(&mut b.adopted) {
+                let _ = std::fs::remove_file(self.dir.join(hex(&from)));
+                let _ = std::fs::remove_file(self.dir.join(format!("{}{MARK_SUFFIX}", hex(&from))));
+                self.adopted_done.push((agent.clone(), from));
+            }
         }
     }
 
@@ -532,22 +632,26 @@ impl InboxStore {
             if run_of(&entry.path()).is_none() || keep.contains(&name) {
                 continue;
             }
-            let Ok(Some(bytes)) = crate::if_there::bytes(&entry.path()) else {
-                continue;
-            };
-            let mark = match crate::if_there::text(&self.dir.join(format!("{name}{MARK_SUFFIX}"))) {
-                Err(_) => 0,
-                Ok(None) => continue,
-                Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
-            };
-            let (records, _) = read_records(&bytes);
-            unread.extend(
-                records
-                    .into_iter()
-                    .filter(|m| number(&m.id).is_some_and(|n| n > mark)),
-            );
+            unread.extend(self.unread_in(&name));
         }
         unread
+    }
+
+    /// The unread items of the run file `name` (see [`Self::unread_of_swept`]).
+    fn unread_in(&self, name: &str) -> Vec<Message> {
+        let Ok(Some(bytes)) = crate::if_there::bytes(&self.dir.join(name)) else {
+            return Vec::new();
+        };
+        let mark = match crate::if_there::text(&self.dir.join(format!("{name}{MARK_SUFFIX}"))) {
+            Err(_) => 0,
+            Ok(None) => return Vec::new(),
+            Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
+        };
+        let (records, _) = read_records(&bytes);
+        records
+            .into_iter()
+            .filter(|m| number(&m.id).is_some_and(|n| n > mark))
+            .collect()
     }
 }
 
@@ -1089,6 +1193,57 @@ mod tests {
 
     /// ADR-0147: a run's read mark is written beside its inbox, given back when the run is bound again (a node restart), and goes with
     /// the run (its end, or the sweep of a run nobody runs as).
+    /// ADR-0211: a run that takes kept inboxes holds their items (the union, in number order, and the lowest read mark) at once, but the
+    /// kept files go only once its own whole file is written; a run another launch bound in its place takes nothing.
+    #[test]
+    fn an_adopted_inbox_goes_only_once_the_new_runs_file_holds_it() {
+        let d = dir("adopt");
+        let (mut store, _) = InboxStore::open(&d, 8).unwrap();
+        let a = AgentId::new("a");
+        // Two kept runs of one conversation (a crash after an earlier hand-over left the first): [1] read up to 1, [2] up to 3.
+        store.bind(&a, [1; 16]);
+        store.write(got(&store, &[message(1, "one"), message(2, "two")]));
+        store.write_marks(vec![(a.clone(), 1)]);
+        store.bound.remove(&a);
+        store.bind(&a, [2; 16]);
+        store.write(got(&store, &[message(2, "two"), message(3, "three")]));
+        store.write_marks(vec![(a.clone(), 3)]);
+        store.bound.remove(&a);
+        store.bind(&a, [9; 16]);
+        assert!(
+            store.adopt(&a, [8; 16], &[[1; 16], [2; 16]]).is_none(),
+            "not the run that is bound"
+        );
+        let r = store.adopt(&a, [9; 16], &[[1; 16], [2; 16]]).unwrap();
+        assert_eq!(
+            r.messages
+                .iter()
+                .map(|m| m.body.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+        assert_eq!(
+            r.mark,
+            Some(1),
+            "the lowest mark: nothing taken as read that one of them had not read"
+        );
+        assert_eq!(store.adopting(&a), [[1; 16], [2; 16]]);
+        assert!(
+            d.join(hex(&[1; 16])).exists() && d.join(hex(&[2; 16])).exists(),
+            "kept until written"
+        );
+        assert!(store.take_adopted_done().is_empty());
+        store.write(got(&store, &r.messages));
+        assert!(!d.join(hex(&[1; 16])).exists() && !d.join(hex(&[2; 16])).exists());
+        assert!(!d.join(format!("{}{MARK_SUFFIX}", hex(&[2; 16]))).exists());
+        assert_eq!(
+            store.take_adopted_done(),
+            [(a.clone(), [1; 16]), (a.clone(), [2; 16])]
+        );
+        assert!(store.adopting(&a).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_runs_read_mark_is_kept_with_it_and_goes_with_it() {
         let d = dir("mark");

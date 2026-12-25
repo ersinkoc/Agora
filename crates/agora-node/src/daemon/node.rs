@@ -542,7 +542,10 @@ impl Node {
         mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go. t-13886: what in them was
         // never read is told to its senders, planned onto the disk before any file goes; a plan that cannot be kept keeps the files.
-        match mesh.plan_lost_mail(&ledger, &cfg.node_id, &cfg.data_dir, now_ms()) {
+        // ADR-0211: an interrupted agent's inbox is kept for a resume of the same conversation, for a kind that can resume one.
+        match mesh.plan_lost_mail(&ledger, &cfg.node_id, &cfg.data_dir, now_ms(), &|kind| {
+            sup.resumable(kind)
+        }) {
             Ok(_) => {
                 mesh.sweep_inboxes(&ledger);
                 mesh.tell_lost(now_ms());

@@ -2656,7 +2656,7 @@ impl Supervisor {
     }
 
     /// The run `id` runs now, as this node told it.
-    fn run_of(&self, id: &AgentId) -> Option<[u8; 16]> {
+    pub(crate) fn run_of(&self, id: &AgentId) -> Option<[u8; 16]> {
         self.agents
             .get(id)
             .and_then(|e| e.run_id)

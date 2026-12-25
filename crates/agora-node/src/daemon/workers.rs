@@ -808,6 +808,10 @@ pub(super) fn mail_resume_round(
     // t-6452: senders on other machines left untold are told once the hub link carries notices again.
     mesh.retell_gone();
     // t-13886: and those whose unread mail a start deleted.
+    // ADR-0211: kept inboxes no resume of the same conversation can take any more go, their senders told just below.
+    if let Some(ledger) = ctx.ledger() {
+        mesh.drop_kept(ledger, &ctx.node_id, now_ms());
+    }
     mesh.tell_lost(now_ms());
     for (agent, arrivals) in mesh.take_dormant_arrivals() {
         // t-6321's look never waits for the hub: asked now, its answer is kept by the time the grace is over.

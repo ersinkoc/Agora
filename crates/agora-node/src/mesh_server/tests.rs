@@ -8367,7 +8367,7 @@ mod server_tests {
             let server = node(&["s1", "t1"]);
             assert_eq!(
                 server
-                    .plan_lost_mail(&ledger, "n", &data, now_ms())
+                    .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| false)
                     .unwrap(),
                 1,
                 "s2's run ended: nobody reads its ring"
@@ -8382,7 +8382,7 @@ mod server_tests {
             let server = node(&["s1", "t1"]);
             assert_eq!(
                 server
-                    .plan_lost_mail(&ledger, "n", &data, now_ms())
+                    .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| false)
                     .unwrap(),
                 0
             );
@@ -8413,7 +8413,7 @@ mod server_tests {
         let server = node(&["s1", "t1"]);
         assert_eq!(
             server
-                .plan_lost_mail(&ledger, "n", &data, now_ms())
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| false)
                 .unwrap(),
             0
         );
@@ -8423,6 +8423,363 @@ mod server_tests {
             0,
             "a later start tells nobody again"
         );
+    }
+
+    /// ADR-0211: an interrupted agent's inbox after a full restart (its process gone). The start keeps it, unlisted for notices and the
+    /// sweep. The resume that continues the conversation takes it: once, by its launch's one token, with what came since numbered above
+    /// it; the kept files go once the new run's file holds it. An agent started again on a new session gets none, and its senders are
+    /// told once that the items were deleted.
+    fn kept_mail_setup<'a>(
+        data: &Path,
+        guard: &'a TempDir,
+        agents: &'a [(&'a str, u8, bool)],
+    ) -> impl Fn(&[&str]) -> MeshServer + 'a {
+        use agora_protocol::v1::{self, event::Body};
+        let living = agora_platform::process_identity(std::process::id()).unwrap();
+        let mut dead = living.clone();
+        dead.started += 1;
+        let data_dir = data.to_path_buf();
+        let node = move |up: &[&str]| {
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data_dir).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            for id in up {
+                let run = agents.iter().find(|a| a.0 == *id).map_or(0, |a| a.1);
+                server.bind_handoff_run(&AgentId::new(*id), "p", Some([run; 16]));
+                server.register(notice_info(id)).unwrap();
+            }
+            server
+        };
+        let ledger = crate::ledger::Ledger::open(data, 1_000).unwrap();
+        let all: Vec<&str> = agents.iter().map(|a| a.0).collect();
+        let server = node(&all);
+        for (id, run, gone) in agents {
+            ledger.observe(
+                &Body::AgentStarted(v1::AgentStarted {
+                    agent_id: (*id).into(),
+                    project_id: "p".into(),
+                    worktree_id: "/wt/a".into(),
+                    kind: "fixture".into(),
+                    run_id: vec![*run; 16],
+                    ..Default::default()
+                }),
+                1_000,
+            );
+            ledger.observe(
+                &Body::AgentSessionReported(v1::AgentSessionReported {
+                    agent_id: (*id).into(),
+                    session_id: format!("conversation-{id}"),
+                }),
+                1_000,
+            );
+            ledger.set_process(
+                id,
+                Some(if *gone { dead.clone() } else { living.clone() }),
+                0,
+                1_000,
+            );
+        }
+        {
+            let mut m = server.mesh.lock().unwrap();
+            let s1 = AgentId::new("s1");
+            for (id, _, gone) in agents {
+                if *gone {
+                    m.send_message(&s1, id, "one", &[], None, now_ms()).unwrap();
+                    m.send_message(&s1, id, "two", &[], None, now_ms()).unwrap();
+                }
+            }
+        }
+        server.flush_inboxes();
+        ledger.flush().unwrap();
+        drop(server);
+        node
+    }
+
+    #[test]
+    fn a_conversation_resumed_after_a_full_restart_reads_its_kept_mail_and_a_new_one_does_not() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail");
+        let data = guard.0.join("data");
+        // r1 resumes its conversation; r2 is started again on a new one; s1 sends to both and is taken up.
+        let agents = [("r1", 1u8, true), ("r2", 2, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let kept_list = data.join(crate::inbox_kept::FILE);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0,
+            "kept: nobody is told"
+        );
+        assert!(kept_list.exists(), "listed before anything goes");
+        server.sweep_inboxes(&ledger);
+        assert_eq!(server.tell_lost(now_ms()), 0);
+        // A second start before any resume keeps the files and the time of the first keep.
+        let first = crate::inbox_kept::load(&kept_list).unwrap();
+        assert_eq!(first.len(), 2);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0
+        );
+        assert_eq!(crate::inbox_kept::load(&kept_list).unwrap(), first);
+
+        // r1's resume: one token, taken once; a second launch beside it finds nothing armed.
+        let r1 = AgentId::new("r1");
+        let token = server.begin_kept_resume(&r1).unwrap();
+        assert_eq!(server.begin_kept_resume(&r1), None, "one launch at a time");
+        server.bind_handoff_run(&r1, "p", Some([9; 16]));
+        server.register(notice_info("r1")).unwrap();
+        // Mail that comes between the start of the run and the hand-over stays, numbered above the kept items.
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&AgentId::new("s1"), "r1", "three", &[], None, now_ms())
+            .unwrap();
+        assert!(
+            !server.adopt_kept(&r1, token + 1, [9; 16]),
+            "another launch's token gives nothing"
+        );
+        assert!(server.adopt_kept(&r1, token, [9; 16]));
+        assert!(!server.adopt_kept(&r1, token, [9; 16]), "taken once");
+        let got = server.mesh.lock().unwrap().inbox(&r1, None, 50).unwrap();
+        let bodies: Vec<&str> = got
+            .iter()
+            .filter(|m| m.kind == "message")
+            .map(|m| m.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["one", "two", "three"]);
+        let numbers: Vec<u64> = got
+            .iter()
+            .filter(|m| m.kind == "message")
+            .filter_map(|m| m.id.strip_prefix("m-")?.parse().ok())
+            .collect();
+        assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{numbers:?}");
+        let mark = server.mesh.lock().unwrap().read_mark(&r1).unwrap_or(0);
+        assert!(
+            mark < numbers[2],
+            "the kept read mark never marks later mail read: {mark} {numbers:?}"
+        );
+        // The kept files go once the new run's file holds them (the order is the store's own test); the list keeps only r2.
+        server.flush_inboxes();
+        let left = crate::inbox_kept::load(&kept_list).unwrap();
+        assert_eq!(
+            left.iter().map(|k| k.agent.as_str()).collect::<Vec<_>>(),
+            ["r2"]
+        );
+        assert!(!data
+            .join("inboxes")
+            .join(crate::ledger::run_hex(&[1; 16]))
+            .exists());
+
+        // r2 is started again on a new session: a run that took nothing. Its kept mail goes, s1 told once.
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "r2".into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fixture".into(),
+                run_id: vec![8; 16],
+                ..Default::default()
+            }),
+            3_000,
+        );
+        assert_eq!(server.drop_kept(&ledger, "n", now_ms()), 1);
+        assert_eq!(server.drop_kept(&ledger, "n", now_ms()), 0);
+        assert_eq!(server.tell_lost(now_ms()), 1);
+        let told: Vec<String> = server
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&AgentId::new("s1"), None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "delivery_waiting")
+            .map(|m| m.body)
+            .collect();
+        assert_eq!(
+            told,
+            ["notice=gone count=2 route=none reason=deleted_at_restart"]
+        );
+        assert!(!kept_list.exists(), "nothing kept any more");
+        assert!(!data
+            .join("inboxes")
+            .join(crate::ledger::run_hex(&[2; 16]))
+            .exists());
+    }
+
+    /// ADR-0211 (agent-305's M1): the writer's pass can never come between the store taking the kept files and the ring taking their
+    /// items. If it could, it would write the new run's file from a ring without them and remove the kept files: with a newer item in the
+    /// ring a later append never writes them, and a restart loses them untold. A fresh store on the same folder must find all three.
+    #[test]
+    fn a_writer_pass_during_the_hand_over_never_loses_the_kept_items() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-race");
+        let data = guard.0.join("data");
+        let agents = [("r1", 1u8, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0
+        );
+        server.sweep_inboxes(&ledger);
+        let r1 = AgentId::new("r1");
+        let token = server.begin_kept_resume(&r1).unwrap();
+        server.bind_handoff_run(&r1, "p", Some([9; 16]));
+        server.register(notice_info("r1")).unwrap();
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&AgentId::new("s1"), "r1", "three", &[], None, now_ms())
+            .unwrap();
+        server.flush_inboxes();
+        crate::mesh_server::server::tests_hook::FLUSH_DURING_ADOPT.with(|f| f.set(true));
+        assert!(server.adopt_kept(&r1, token, [9; 16]));
+        crate::mesh_server::server::tests_hook::FLUSH_DURING_ADOPT.with(|f| f.set(false));
+        server.flush_inboxes();
+        let (mut fresh, _) =
+            crate::inbox_store::InboxStore::open(&data.join("inboxes"), 50).unwrap();
+        let restored = fresh.bind(&r1, [9; 16]).unwrap();
+        let bodies: Vec<&str> = restored
+            .messages
+            .iter()
+            .filter(|m| m.kind == "message")
+            .map(|m| m.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["one", "two", "three"], "all of it on the disk");
+    }
+
+    /// ADR-0211 (agent-305's M2): a kept file that cannot be read cannot say whom to tell, so it is not dropped while it waits: it stays on
+    /// the disk and on the list for the next round, and goes only after its day (its senders untold, said in the log).
+    #[test]
+    fn a_kept_file_that_cannot_be_read_is_not_dropped_untold() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-unread");
+        let data = guard.0.join("data");
+        let agents = [("r2", 2u8, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let kept_list = data.join(crate::inbox_kept::FILE);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0
+        );
+        server.sweep_inboxes(&ledger);
+        // The file cannot be read any more (a folder where it was), and r2 is started again on a new conversation.
+        let file = data.join("inboxes").join(crate::ledger::run_hex(&[2; 16]));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "r2".into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fixture".into(),
+                run_id: vec![8; 16],
+                ..Default::default()
+            }),
+            3_000,
+        );
+        assert_eq!(
+            server.drop_kept(&ledger, "n", now_ms()),
+            0,
+            "kept while it cannot be read"
+        );
+        assert_eq!(crate::inbox_kept::load(&kept_list).unwrap().len(), 1);
+        assert!(file.exists());
+        let later = now_ms() + crate::inbox_kept::KEEP_MS;
+        assert_eq!(server.drop_kept(&ledger, "n", later), 1, "its day is over");
+        assert!(!kept_list.exists());
+        let _ = std::fs::remove_dir(&file);
+    }
+
+    /// ADR-0211: a kept inbox waits a day from its first keep, and a list that cannot be read keeps nothing: in both cases the files go
+    /// as any other, their senders told.
+    #[test]
+    fn kept_mail_goes_after_a_day_and_when_its_list_cannot_be_read() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-end");
+        let data = guard.0.join("data");
+        let agents = [("r1", 1u8, true), ("r2", 2, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let kept_list = data.join(crate::inbox_kept::FILE);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        {
+            let server = node(&["s1"]);
+            assert_eq!(
+                server
+                    .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                    .unwrap(),
+                0
+            );
+            server.sweep_inboxes(&ledger);
+            // A day after the first keep they go, each sender told once (one notice per recipient), but never one whose resume is
+            // under way.
+            let later = now_ms() + crate::inbox_kept::KEEP_MS;
+            let r1 = AgentId::new("r1");
+            let token = server.begin_kept_resume(&r1).unwrap();
+            assert_eq!(
+                server.drop_kept(&ledger, "n", later),
+                1,
+                "r1's resume is under way"
+            );
+            server.end_kept_resume(&r1, token);
+            assert_eq!(server.drop_kept(&ledger, "n", later), 1);
+            assert_eq!(server.tell_lost(later), 2);
+            assert!(!kept_list.exists());
+        }
+        // A list that cannot be read: set aside, and what it named is swept and told of like any ended run's inbox.
+        let guard2 = TempDir::new("kept-mail-bad");
+        let data2 = guard2.0.join("data");
+        let node2 = kept_mail_setup(&data2, &guard2, &agents);
+        let ledger2 = crate::ledger::Ledger::open(&data2, 2_000).unwrap();
+        let kept_list2 = data2.join(crate::inbox_kept::FILE);
+        {
+            let server = node2(&["s1"]);
+            assert_eq!(
+                server
+                    .plan_lost_mail(&ledger2, "n", &data2, now_ms(), &|_| true)
+                    .unwrap(),
+                0
+            );
+        }
+        std::fs::write(&kept_list2, b"not json").unwrap();
+        let server = node2(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger2, "n", &data2, now_ms(), &|_| true)
+                .unwrap(),
+            2,
+            "both told"
+        );
+        server.sweep_inboxes(&ledger2);
+        assert!(!data2
+            .join("inboxes")
+            .join(crate::ledger::run_hex(&[1; 16]))
+            .exists());
+        assert!(kept_list2.with_extension("json.bad").exists());
     }
 
     /// t-13886: a sender on another machine is told through its machine (B3), in words today's peers file ([`WaitNotice::parse`]), and
@@ -8480,7 +8837,12 @@ mod server_tests {
         link.answers.lock().unwrap().push("node.offline".into());
         server.set_remote(link.clone());
         let now = now_ms();
-        assert_eq!(server.plan_lost_mail(&ledger, "n", &data, now).unwrap(), 1);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now, &|_| false)
+                .unwrap(),
+            1
+        );
         server.sweep_inboxes(&ledger);
         let writes = || server.lost_mail.lock().unwrap().writes;
         let planned = writes();
