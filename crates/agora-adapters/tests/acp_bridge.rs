@@ -897,14 +897,19 @@ fn the_agents_modes_and_models_are_reported_and_can_be_switched() {
         json!({"sessionId": "acp-s1", "kind": "SESSION_OPTION_KIND_MODE", "id": "plan"}),
     );
     assert!(ok.get("result").is_some(), "{ok:#}");
-    let now = options(&n);
-    assert_eq!(now.last().unwrap()["currentMode"], "plan");
+    // The report follows the answer, so it may not be here yet when the answer is.
+    let reported = |n: &Node, count: usize| {
+        n.wait(|_| options(n).len() >= count);
+        options(n).last().unwrap().clone()
+    };
+    assert_eq!(reported(&n, 2)["currentMode"], "plan");
 
     // A model the agent offers.
     n.call(
         "session/set_option",
         json!({"sessionId": "acp-s1", "kind": 2, "id": "fake/model-1"}),
     );
+    assert_eq!(reported(&n, 3)["currentModel"], "fake/model-1");
     // One it does not offer never reaches it; one it refuses comes back refused. Neither changes what is reported.
     let before = options(&n).len();
     for (kind, id) in [
