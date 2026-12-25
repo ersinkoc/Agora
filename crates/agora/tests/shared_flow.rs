@@ -5,6 +5,8 @@
 //!
 //! - The hub takes the first card and gives it to beta's developer, never alpha's: beta claims it with the give's reference.
 //! - The developer reports it; the hub asks beta to run the flow's check there, and the passed check moves the run on.
+//! - Beta's node starts again while its developer works on (its terminal is with the holder), and the next check of that same run still
+//!   runs there (ADR-0169 Amendment E): the node reads the run's confinement level from its session ledger.
 //! - The hub restarts while its give of the next card is on its way: beta's claim with the reference the restart lost is refused,
 //!   the hub gives the card again, and that give is claimed and recorded (the card is claimed once, and its check runs on beta).
 //! - The owner stops the flow between a give's claim and beta's record of it: beta refuses the give, the prompt it typed stays with
@@ -27,6 +29,7 @@ use agora_hub::store::{EventStore, SqliteStore};
 use agora_hub::tls;
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
+use agora_node::holder::HolderSetup;
 use agora_node::uplink_client::{spawn, HubLink, MeshOut};
 use agora_protocol::frame::{kinds, STREAM_COMMANDS, STREAM_EVENTS};
 use agora_protocol::handshake::{self as hs, Support};
@@ -404,6 +407,104 @@ struct Machine {
     node: Node,
     _link: agora_node::uplink_client::UplinkHandle,
     agent: String,
+    /// What the machine starts again with.
+    again: Again,
+}
+
+/// Whether a node here has a terminal holder. On Windows a process in a job keeps its children in it, and this test may run in one that
+/// lets nothing leave: `spawn_bound` puts it into a supervisor's job first, so the holder leaves that job as it does in use (as in
+/// `hold_node.rs`).
+fn holder_here() -> bool {
+    static JOINED: std::sync::Once = std::sync::Once::new();
+    JOINED.call_once(|| {
+        if cfg!(windows) && agora_platform::HOLDER_BUILT {
+            let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_agora"));
+            c.arg("--version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let mut b = agora_platform::spawn_bound(&mut c).expect("start bound");
+            let _ = b.child.wait();
+        }
+    });
+    agora_platform::HOLDER_BUILT
+}
+
+struct Again {
+    cfg: NodeConfig,
+    dir: PathBuf,
+    url: String,
+    ca_pem: String,
+    cert_pem: String,
+    key_pem: String,
+}
+
+impl Again {
+    /// The machine's node, its terminals with a holder of its own where the system has one, and its link to the hub.
+    fn start(&self) -> (Node, agora_node::uplink_client::UplinkHandle) {
+        let setup = holder_here().then(|| HolderSetup {
+            home: self.dir.clone(),
+            exe: env!("CARGO_BIN_EXE_agora").into(),
+        });
+        let node = Node::start_with_holder(&self.cfg, setup).unwrap();
+        let out = MeshOut::new();
+        node.mesh.set_remote(out.clone());
+        let link = HubLink {
+            shared: None,
+            mesh_out: Some(out),
+            url: self.url.clone(),
+            ca_pem: self.ca_pem.clone(),
+            cert_pem: self.cert_pem.clone(),
+            key_pem: self.key_pem.clone(),
+            commands: Some(self.cfg.socket.clone()),
+            grants: None,
+            mesh: Some(Arc::clone(&node.mesh)),
+            devices: None,
+            // The machine's policy (`flow`) is read from here when it offers the hub its words.
+            state_dir: Some(self.cfg.data_dir.clone()),
+            certs: None,
+            spawner: None,
+            holder_confined: None,
+        };
+        let link = spawn(Arc::clone(&node.events), link).unwrap();
+        (node, link)
+    }
+}
+
+impl Machine {
+    /// The node stops and starts again; its agent runs on in the holder.
+    fn restart(self) -> Self {
+        let Self {
+            node,
+            _link,
+            agent,
+            again,
+        } = self;
+        drop(_link);
+        drop(node);
+        let (node, _link) = again.start();
+        Self {
+            node,
+            _link,
+            agent,
+            again,
+        }
+    }
+}
+
+/// Ends the holders the machines started, whatever the test did.
+struct Holders(Vec<PathBuf>);
+
+impl Drop for Holders {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            let pid = std::fs::read_to_string(dir.join("run/hold.pid"))
+                .ok()
+                .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
+            if let Some(pid) = pid {
+                let _ = agora_platform::terminate_process(pid);
+            }
+        }
+    }
 }
 
 #[test]
@@ -517,32 +618,24 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             projects: vec![repo],
             limits: Default::default(),
         };
-        let node = Node::start(&cfg).unwrap();
+        agora_platform::ensure_private_dir(&dir.join("run")).unwrap();
+        let me = std::process::id();
+        let began = agora_platform::process_start_time(me).unwrap();
+        std::fs::write(dir.join("run/node.lock"), format!("{me} {began} test\n")).unwrap();
         let (key_pem, csr) = new_device_request().unwrap();
         let mut e = Enrollment::new(served.hub().store());
         let code = e.create_code(server::now_ms()).unwrap();
         let issued = e.redeem(&ca, &code, name, &csr, server::now_ms()).unwrap();
-        let out = MeshOut::new();
-        node.mesh.set_remote(out.clone());
-        let link = HubLink {
-            shared: None,
-            mesh_out: Some(out),
+        let again = Again {
+            cfg,
+            dir,
             url: format!("wss://localhost:{}", addr.port()),
             ca_pem: ca_pem.clone(),
             cert_pem: issued.cert_pem,
             key_pem,
-            commands: Some(cfg.socket.clone()),
-            grants: None,
-            mesh: Some(Arc::clone(&node.mesh)),
-            devices: None,
-            // The machine's policy (`flow`) is read from here when it offers the hub its words.
-            state_dir: Some(data),
-            certs: None,
-            spawner: None,
-            holder_confined: None,
         };
-        let link = spawn(Arc::clone(&node.events), link).unwrap();
-        let mut local = Client::connect(&cfg.socket).unwrap();
+        let (node, link) = again.start();
+        let mut local = Client::connect(&again.cfg.socket).unwrap();
         let ok = local
             .call(Cmd::AgentStart(v1::AgentStart {
                 kind: "probe".into(),
@@ -557,10 +650,12 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             node,
             _link: link,
             agent: started.agent_id,
+            again,
         }
     };
+    let holders = Holders(vec![home.join("alpha"), home.join("beta")]);
     let alpha = machine("alpha", "");
-    let beta = machine("beta", "flow = give_and_check\n");
+    let mut beta = machine("beta", "flow = give_and_check\n");
     let key = |m: &Machine, name: &str| format!("{name}/{}", m.agent);
     let (a_key, b_key) = (key(&alpha, "alpha"), key(&beta, "beta"));
 
@@ -713,14 +808,46 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         &["branch", "flow-check-ready"],
     );
 
+    // Beta's node starts again; the developer's run goes on in the holder, so the next check is of a run this node did not start.
+    if agora_platform::HOLDER_BUILT {
+        drop(tools);
+        beta = beta.restart();
+        tools = Tools::open(
+            &beta
+                .node
+                .mesh
+                .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
+        );
+        wait(
+            "beta back on the shared board, its developer's run the same",
+            || {
+                let list = tools.call("task_list", serde_json::json!({}));
+                let run = |agents: &[v1::AgentSnapshot]| {
+                    agents
+                        .iter()
+                        .find(|a| a.agent_id == b_key)
+                        .map(|a| a.run_id.clone())
+                };
+                list["isError"] != true
+                    && list.to_string().contains(first.as_str())
+                    && run(&served.snapshot().agents) == run(&seen)
+            },
+        );
+    }
+
     // The second report passes. The next card's give is held before beta claims it (10 s),
     // and the hub's give of it after the restart (15 s, given at once or after the board's join of at most 5 s), so the claim with
     // the lost reference comes first, after the join.
     hold("claim 10000\nclaim 15000\n");
-    let done = tools.call(
-        "task_complete",
-        serde_json::json!({"task_id": first, "summary": "done"}),
-    );
+    // Just after its node started again the board may not be reachable for a moment, and the report is made again then.
+    let mut done = serde_json::Value::Null;
+    wait("the second report taken", || {
+        done = tools.call(
+            "task_complete",
+            serde_json::json!({"task_id": first, "summary": "done"}),
+        );
+        done["isError"] != true || !done.to_string().contains("board.unavailable")
+    });
     assert_ne!(done["isError"], true, "{done}");
     wait("the check run on beta and passed", || {
         served
@@ -1029,5 +1156,6 @@ next = "take"
     drop(tools);
     served.end();
     drop((alpha, beta));
+    drop(holders);
     let _ = std::fs::remove_dir_all(&home);
 }

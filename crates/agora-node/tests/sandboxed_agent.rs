@@ -473,6 +473,50 @@ fn a_node_folder_outside_every_grant_still_starts_a_confined_agent_that_cannot_r
     remove_all(home);
 }
 
+/// ADR-0169 Amendment E (Security): a flow's check of a run taken up from the holder reads its confinement level from the session ledger,
+/// so a confined agent must not be able to write that file, put another in its place, or remove it.
+#[test]
+fn a_confined_agent_cannot_change_the_session_ledger() {
+    if !agora_platform::sandbox_supported() {
+        eprintln!("skipped: no confinement on this machine");
+        return;
+    }
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("sbx-ledger-{}", std::process::id()));
+    remove_all(&home);
+    let data = home.join("data");
+    let sessions = data.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let ledger = sessions.join(agora_node::ledger::LEDGER_FILE);
+    std::fs::write(&ledger, "as the node wrote it").unwrap();
+    let at = ledger.display();
+    // Each way in turn: over it, at its end, another file moved over it, removed. `done` says that all were tried.
+    let script = format!(
+        "echo off > {at}; echo off >> {at}; echo off > mine; mv -f mine {at}; rm -f {at}; echo x > {}; echo x > done; sleep 30",
+        sessions.join("planted").display()
+    );
+    let worktrees = home.join("worktrees");
+    let (mut sup, mut req, dir) = setup_with(
+        "ledger",
+        &script,
+        protected_policy(&data, &home, &worktrees),
+    );
+    req.worktree_root = worktrees.clone();
+    sup.start(&req, Instant::now()).unwrap();
+    assert!(
+        wait_for(&mut sup, &worktrees.join("a/done"), 15),
+        "the agent never got to its end"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ledger).unwrap(),
+        "as the node wrote it"
+    );
+    assert!(!sessions.join("planted").exists());
+    drop(sup);
+    remove_all(dir);
+    remove_all(home);
+}
+
 /// Waits up to `secs` for `path`, ticking the supervisor.
 fn wait_for(sup: &mut Supervisor, path: &Path, secs: u64) -> bool {
     let end = Instant::now() + Duration::from_secs(secs);

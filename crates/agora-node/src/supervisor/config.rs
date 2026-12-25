@@ -2611,37 +2611,19 @@ impl Supervisor {
         Ok((profile, file))
     }
 
-    /// ADR-0169 decision 4 (t-6004 S4b-2): the confinement a flow's check gets in agent `id`'s checkout: the agent's own, by the level
-    /// its current launch was recorded with, and only while this node's setting now is that same level (the narrower of the two).
+    /// ADR-0169 decision 4 (t-6004 S4b-2) and its Amendment E, ADR-0197: the confinement a flow's check, or a job, gets in agent `id`'s
+    /// checkout: the agent's own, by the level its current launch was recorded with, and only while this node's setting now is that same
+    /// level (the narrower of the two). A run taken up from the holder has no level in this node's memory; it has the one the session
+    /// ledger names (`ledger`: a run and its level, [`crate::ledger::Ledger::launched_level`]), only when that is this very run and a
+    /// level this node knows. Nothing else speaks for the level.
     /// `Unconfined`: launched unconfined (`off`), and this node does not confine now. `Confined`: the profile its kind gets in `worktree`
     /// now, refused as a start's is ([`Self::refuse_reachable`]), with its own Git file (kept by the caller for as long as the check
     /// runs), and none of a launch's additions (an account's folder, the mesh socket, shared skills), so it is never wider than the
-    /// agent's. `Refused`: no level recorded for this launch (a run taken up from the holder), a level now that is not the launch's
-    /// (either way: an agent launched unconfined under a node that confines now too), no program for the kind, or a profile this machine
-    /// refuses; the check is then refused (`confinement`), never run unconfined in its place. Called under the caller's supervisor lock:
-    /// it builds a profile (a few milliseconds), once per check.
-    pub fn flow_check_confinement(
-        &self,
-        id: &AgentId,
-        project: &str,
-        kind: &str,
-        worktree: &Path,
-    ) -> CheckConfinement {
-        let launched = self
-            .launched_levels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .copied();
-        self.check_confinement_as(launched, project, kind, worktree)
-    }
-
-    /// ADR-0197 (agent-249): [`Self::flow_check_confinement`] for a job, the one difference being where a run taken up from the holder
-    /// finds the level it was launched with: the node's session ledger (`ledger`: the run and the level it names), only when that entry
-    /// is of this very run and names a level this node knows. The rule is the same (refused unless that level is the node's now; `off`
-    /// unconfined; else the profile now). Flow checks of such a run stay refused (ADR-0169 decision 4); the jobs' recipe file never
-    /// says anything here.
-    pub(crate) fn job_check_confinement(
+    /// agent's. `Refused`: no level known for this launch, a level now that is not the launch's (either way: an agent launched unconfined
+    /// under a node that confines now too), no program for the kind, or a profile this machine refuses; the check is then refused
+    /// (`confinement`), never run unconfined in its place. Called under the caller's supervisor lock: it builds a profile (a few
+    /// milliseconds), once per check. The ledger is asked before that lock is taken.
+    pub(crate) fn check_confinement(
         &self,
         id: &AgentId,
         project: &str,
@@ -3054,7 +3036,7 @@ pub(crate) fn give_back_worktree(
     }
 }
 
-/// ADR-0169 decision 4 (t-6004 S4b-2): the confinement a flow's check gets ([`Supervisor::flow_check_confinement`]).
+/// ADR-0169 decision 4 (t-6004 S4b-2): the confinement a flow's check gets ([`Supervisor::check_confinement`]).
 #[derive(Debug)]
 pub enum CheckConfinement {
     /// The agent was launched unconfined, so its check runs unconfined too.

@@ -668,6 +668,7 @@ mod tests {
                             checkout: checkout.clone(),
                             sandbox: None,
                             git_file: None,
+                            run: Some([7; 16]),
                         })
                     }),
                     holds: Box::new(|_, _, _| true),
@@ -795,6 +796,7 @@ mod tests {
                         checkout: checkout.clone(),
                         sandbox: None,
                         git_file: None,
+                        run: Some([7; 16]),
                     })
                 }),
                 holds: Box::new(|_, _, _| true),
@@ -929,6 +931,7 @@ mod tests {
                             checkout: checkout.clone(),
                             sandbox: None,
                             git_file: None,
+                            run: Some([7; 16]),
                         })
                     }),
                     holds: Box::new(|_, _, _| true),
@@ -1316,6 +1319,7 @@ mod tests {
                                 checkout: checkout.clone(),
                                 sandbox: None,
                                 git_file: None,
+                                run: Some([7; 16]),
                             })
                         }),
                         holds: Box::new(|_, _, _| true),

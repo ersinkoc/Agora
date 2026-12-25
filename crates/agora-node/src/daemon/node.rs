@@ -848,15 +848,12 @@ impl Node {
                         agent: Box::new(move |id: &AgentId| {
                             // A run taken up from the holder: the level it was launched with, as the session ledger keeps it, asked before
                             // the supervisor's lock is taken.
-                            let ledger_level = identities
-                                .ledger
-                                .get(id.as_str())
-                                .and_then(|e| Some((e.run?, e.confinement?)));
+                            let ledger_level = identities.ledger.launched_level(id.as_str());
                             let (checkout, sandbox, sandbox_refused, recipe) = {
                                 let s = sup.lock().unwrap_or_else(|e| e.into_inner());
                                 let v = s.list().into_iter().find(|v| &v.id == id && v.running)?;
                                 let (sandbox, refused) =
-                                    match s.job_check_confinement(&v.id, &v.project, &v.kind, &v.worktree, ledger_level) {
+                                    match s.check_confinement(&v.id, &v.project, &v.kind, &v.worktree, ledger_level) {
                                         crate::supervisor::CheckConfinement::Confined(profile, _) => (Some(*profile), false),
                                         crate::supervisor::CheckConfinement::Unconfined => (None, false),
                                         crate::supervisor::CheckConfinement::Refused => (None, true),
@@ -1009,6 +1006,7 @@ impl Node {
             );
             let (vouching, spending) = (Arc::clone(&grants), Arc::clone(&grants));
             let sup = Arc::clone(&supervisor);
+            let check_ledger = Arc::clone(&ledger);
             let board = Arc::clone(&chat);
             let checks = crate::flow_checks::FlowChecks::new(
                 crate::flow_checks::Sources {
@@ -1031,6 +1029,9 @@ impl Node {
                         if held.as_str() != agent {
                             return Err("checkout");
                         }
+                        // Amendment E: a run taken up from the holder has its level in the session ledger, asked before the
+                        // supervisor's lock is taken.
+                        let ledger_level = check_ledger.launched_level(held.as_str());
                         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
                         let v = s
                             .list()
@@ -1047,21 +1048,26 @@ impl Node {
                         }) {
                             return Err("checkout");
                         }
-                        let (sandbox, git_file) =
-                            match s.flow_check_confinement(&v.id, &v.project, &v.kind, &v.worktree)
-                            {
-                                crate::supervisor::CheckConfinement::Confined(profile, file) => {
-                                    (Some(*profile), file)
-                                }
-                                crate::supervisor::CheckConfinement::Unconfined => (None, None),
-                                crate::supervisor::CheckConfinement::Refused => {
-                                    return Err("confinement")
-                                }
-                            };
+                        let (sandbox, git_file) = match s.check_confinement(
+                            &v.id,
+                            &v.project,
+                            &v.kind,
+                            &v.worktree,
+                            ledger_level,
+                        ) {
+                            crate::supervisor::CheckConfinement::Confined(profile, file) => {
+                                (Some(*profile), file)
+                            }
+                            crate::supervisor::CheckConfinement::Unconfined => (None, None),
+                            crate::supervisor::CheckConfinement::Refused => {
+                                return Err("confinement")
+                            }
+                        };
                         Ok(crate::flow_checks::Holder {
                             checkout: v.worktree,
                             sandbox,
                             git_file,
+                            run: v.run_id,
                         })
                     }),
                     // t-10412: the same look as `holder`, asked again while a check runs: the board's holder is still this agent, running in

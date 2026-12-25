@@ -366,6 +366,9 @@ pub struct Holder {
     pub sandbox: Option<agora_platform::Sandbox>,
     /// The Git file of the confinement's profile, removed when the check's thread ends.
     pub git_file: Option<crate::gitconfig::LaunchFile>,
+    /// ADR-0169 Amendment E: the run the agent runs, which this was judged for. The holder is asked again right before the check starts,
+    /// and another run then is refused. `None`, a run that cannot be told from another, is refused too.
+    pub run: Option<[u8; 16]>,
 }
 
 /// The flow in force for a project of a hash (ADR-0169 Amendment D: one of several): (team version, the owner's statement).
@@ -626,7 +629,7 @@ impl FlowChecks {
                     // The holder asked again while the check runs (t-10412): the hub pauses a run whose pin went stale and says nothing
                     // to this machine, and a restarted agent is a new run, so the check ends here with no answer.
                     let (sources, stop, over) = (sources.clone(), stop.clone(), finished.0.clone());
-                    let (agent, project, task) = (agent.clone(), project, task);
+                    let (agent, project, task) = (agent.clone(), project.clone(), task.clone());
                     // A watcher that cannot start leaves the check as it was before: it runs to its end or its limit.
                     let _ = std::thread::Builder::new()
                         .name("agora-flow-check-holder".into())
@@ -649,14 +652,30 @@ impl FlowChecks {
                             }
                         });
                 }
-                let leave = Leave { running, agent };
-                let place = Place {
-                    checkout: &holder.checkout,
-                    sandbox: holder.sandbox.as_ref(),
-                    path: sources.path.clone(),
-                    home: sources.home.clone(),
+                // Amendment E: the holder is judged once more right before the start, and the check starts with that answer, never the
+                // one from when the request came: the owner may have tightened the confinement in between. Another run of the agent
+                // than the one the request was taken for gets no check, nor does a run with no id, which cannot be told from another. No
+                // lock is held over the start itself: it would hold every terminal of this node while a process starts, and a restart
+                // right after the start is no different.
+                let leave = Leave {
+                    running,
+                    agent: agent.clone(),
                 };
-                let ended = run(&of_step(&check), &place, &*sources.redact, &stop);
+                let ended = match (sources.holder)(&agent, &project, &task) {
+                    // Its flow was stopped or replaced meanwhile: nothing is answered.
+                    _ if stop.load(Ordering::SeqCst) => Ended::Stopped,
+                    Ok(now) if now.run.is_some() && now.run == holder.run => {
+                        let place = Place {
+                            checkout: &now.checkout,
+                            sandbox: now.sandbox.as_ref(),
+                            path: sources.path.clone(),
+                            home: sources.home.clone(),
+                        };
+                        run(&of_step(&check), &place, &*sources.redact, &stop)
+                    }
+                    Err("checkout") => Ended::Refused(Refused::Checkout),
+                    Ok(_) | Err(_) => Ended::Refused(Refused::Confinement),
+                };
                 drop(finished);
                 drop(leave);
                 match ended {
@@ -1429,6 +1448,8 @@ mod tests {
         others: Arc<Mutex<Vec<v1::FlowStatement>>>,
         vouch: Arc<AtomicBool>,
         holder: Arc<AtomicBool>,
+        /// Amendment E: what the holder is at each look: its run (0: a run with no id), or why it is refused.
+        now: Arc<Mutex<Vec<Result<u8, &'static str>>>>,
         /// t-10412: how many of the next `holds` looks say no (whatever `holder` says), and where each look is reported.
         misses: Arc<std::sync::atomic::AtomicU32>,
         looks: Arc<Mutex<Option<mpsc::Sender<()>>>>,
@@ -1454,6 +1475,8 @@ mod tests {
         let o = others.clone();
         let vouch = Arc::new(AtomicBool::new(true));
         let holder = Arc::new(AtomicBool::new(true));
+        let looked = Arc::new(Mutex::new(Vec::new()));
+        let looking = looked.clone();
         let gate: Gate = Arc::new(Mutex::new(None));
         let spent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let misses = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -1505,13 +1528,22 @@ mod tests {
                     }
                     // The holder is in the project of the flow kept (`p` in every test but the moved one's).
                     let in_project = agora_core::same_project(&held_in, project);
-                    (h.load(Ordering::SeqCst) && agent == "a1" && in_project && task == "t-1")
-                        .then(|| Holder {
-                            checkout: d.clone(),
-                            sandbox: None,
-                            git_file: None,
-                        })
-                        .ok_or("checkout")
+                    if !(h.load(Ordering::SeqCst) && agent == "a1" && in_project && task == "t-1") {
+                        return Err("checkout");
+                    }
+                    // The next look's answer, when the test set some; else the same run every time.
+                    let mut looks = looking.lock().unwrap();
+                    let run = if looks.is_empty() {
+                        1
+                    } else {
+                        looks.remove(0)?
+                    };
+                    Ok(Holder {
+                        checkout: d.clone(),
+                        sandbox: None,
+                        git_file: None,
+                        run: (run != 0).then_some([run; 16]),
+                    })
                 }),
                 holds: Box::new(move |agent, project, task| {
                     let missed = m2
@@ -1552,6 +1584,7 @@ mod tests {
             others,
             vouch,
             holder,
+            now: looked,
             misses,
             looks,
             gate,
@@ -1587,6 +1620,41 @@ mod tests {
             .find_map(|k| e.params.get(*k).map(|v| format!("{v:?}")))
             .unwrap_or_default();
         (e.code.as_str().to_string(), reason)
+    }
+
+    /// ADR-0169 Amendment E: the holder is judged once more right before the check starts. Another run by then, a confinement refused by
+    /// then (the owner tightened it), or an agent that no longer holds the task starts nothing and says why; the same run goes on.
+    #[test]
+    fn a_check_starts_only_on_what_its_holder_is_at_the_start() {
+        let s = statement("echo x > started", 30);
+        let r = rig("judged-again", s.clone());
+        for (n, asked, at_the_start, why) in [
+            (1, Ok(1), Ok(2), "confinement"),
+            (2, Ok(1), Err("confinement"), "confinement"),
+            (3, Ok(1), Err("checkout"), "checkout"),
+            (5, Ok(0), Ok(0), "confinement"),
+        ] {
+            *r.now.lock().unwrap() = vec![asked, at_the_start];
+            let (done, rx) = answer();
+            r.checks.start(&request(&s, n), done).unwrap();
+            let e = rx
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .unwrap_err();
+            let (word, said) = code(&e);
+            assert_eq!(word, "flow.check_refused");
+            assert!(said.contains(why), "{said}");
+            assert!(!r.dir.0.join("started").exists(), "nothing was started");
+            assert_eq!(r.checks.running(), 0, "the agent is free");
+        }
+        // The same run goes on.
+        *r.now.lock().unwrap() = vec![Ok(1), Ok(1)];
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 4), done).unwrap();
+        let ran = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+        assert!(ran.outcome, "{ran:?}");
+        assert!(r.dir.0.join("started").exists());
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 
     #[test]

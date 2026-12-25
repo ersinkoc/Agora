@@ -4683,13 +4683,12 @@ mail = "stop"
         let _ = std::fs::remove_dir_all(&data);
     }
 
-    /// ADR-0197 (agent-249's (C)): a job of a run taken up from the holder (no level recorded by this node) is confined as the session
-    /// ledger says that very run was launched, under the same rule as a flow check: the ledger's level for this run and the node's now
-    /// agree, or it is refused; another run's entry, an unknown level or none at all are refused; flow checks of that run stay refused.
-    /// The confined arm (a ledger `worktree` under a node at `worktree`, giving the profile) is `check_confinement_as`, the code flow
-    /// checks share and their own tests cover; here the node runs agents unconfined.
+    /// ADR-0197 (agent-249's (C)) and ADR-0169 Amendment E: a job, and a flow's check, of a run taken up from the holder (no level
+    /// recorded by this node) is confined as the session ledger says that very run was launched: the ledger's level for this run and the
+    /// node's now agree, or it is refused; another run's entry, an unknown level or none at all are refused. Here the node runs agents
+    /// unconfined; the confined arm is `flow_check_confinement_tests`.
     #[test]
-    fn a_taken_up_runs_job_is_confined_as_the_ledger_says_its_run_was_launched() {
+    fn a_taken_up_runs_check_is_confined_as_the_ledger_says_its_run_was_launched() {
         if !agora_platform::PTY_SUPPORTED {
             return;
         }
@@ -4707,8 +4706,8 @@ mail = "stop"
         let run = sup.agents.get(&id).unwrap().run_id.unwrap();
         // As a run the holder kept: this node recorded no level for it.
         sup.launched_levels.lock().unwrap().remove(&id);
-        let job = |ledger: Option<([u8; 16], &str)>| {
-            sup.job_check_confinement(
+        let job = |sup: &Supervisor, ledger: Option<([u8; 16], &str)>| {
+            sup.check_confinement(
                 &id,
                 &v.project,
                 &v.kind,
@@ -4718,22 +4717,45 @@ mail = "stop"
         };
         let refused = |c: CheckConfinement| matches!(c, CheckConfinement::Refused);
         assert!(
-            matches!(job(Some((run, "off"))), CheckConfinement::Unconfined),
+            matches!(job(&sup, Some((run, "off"))), CheckConfinement::Unconfined),
             "the ledger's level for this run is the node's now"
         );
         assert!(
-            refused(job(Some((run, "worktree")))),
+            refused(job(&sup, Some((run, "worktree")))),
             "launched otherwise than the node confines now"
         );
-        assert!(refused(job(None)), "no level recorded");
-        assert!(refused(job(Some(([9; 16], "off")))), "another run's entry");
+        assert!(refused(job(&sup, None)), "no level recorded");
+        // Confined, taken up: the profile its kind gets now, its folder writable; the other levels are refused.
+        sup.set_sandbox(crate::sandbox::SandboxPolicy {
+            level: crate::sandbox::Level::Worktree,
+            ..Default::default()
+        });
+        let now = |level: &str| {
+            sup.check_confinement(
+                &id,
+                &v.project,
+                &v.kind,
+                &v.worktree,
+                Some((run, level.to_string())),
+            )
+        };
+        match now("worktree") {
+            CheckConfinement::Confined(profile, _file) => {
+                assert!(profile.write.iter().any(|w| w == &v.worktree) && !profile.offline);
+            }
+            _ => panic!("the level it was launched with is the node's now"),
+        }
+        for level in ["off", "worktree-offline"] {
+            assert!(refused(now(level)), "{level}");
+        }
+        sup.set_sandbox(crate::sandbox::SandboxPolicy::default());
         assert!(
-            refused(job(Some((run, "OFF")))),
-            "a level this node does not know"
+            refused(job(&sup, Some(([9; 16], "off")))),
+            "another run's entry"
         );
         assert!(
-            refused(sup.flow_check_confinement(&id, &v.project, &v.kind, &v.worktree)),
-            "flow checks of a taken-up run stay refused (ADR-0169 decision 4)"
+            refused(job(&sup, Some((run, "OFF")))),
+            "a level this node does not know"
         );
         sup.stop(&id).unwrap();
         let _ = std::fs::remove_dir_all(&root);
@@ -6533,7 +6555,7 @@ mod flow_check_confinement_tests {
         let worktree = root.join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let id = AgentId::new("agent-1");
-        let check = |sup: &Supervisor| sup.flow_check_confinement(&id, "p", "acp", &worktree);
+        let check = |sup: &Supervisor| sup.check_confinement(&id, "p", "acp", &worktree, None);
         // Nothing recorded for this launch (a run taken up from the holder): refused, even on a node that does not confine.
         assert!(matches!(check(&sup), CheckConfinement::Refused));
         // Launched unconfined under a node that does not confine: its check is not confined either.
@@ -6556,6 +6578,11 @@ mod flow_check_confinement_tests {
             profile.write
         );
         assert!(!profile.offline);
+        // Amendment E: what this node noted at its own launch goes before the ledger, whatever that says.
+        assert!(matches!(
+            sup.check_confinement(&id, "p", "acp", &worktree, Some(([1; 16], "off".into()))),
+            CheckConfinement::Confined(..)
+        ));
         // That profile holds the check: it cannot read a file beside the agent's folder (agent-224's review of the plan).
         let secret = root.join("secret.txt");
         std::fs::write(&secret, "the-words-outside").unwrap();
@@ -6607,7 +6634,7 @@ mod flow_check_confinement_tests {
         }
         // An unknown kind: refused.
         assert!(matches!(
-            sup.flow_check_confinement(&id, "p", "nope", &worktree),
+            sup.check_confinement(&id, "p", "nope", &worktree, None),
             CheckConfinement::Refused
         ));
         let _ = std::fs::remove_dir_all(&root);

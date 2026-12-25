@@ -2659,6 +2659,7 @@ next = "take"
                         checkout: checkout.clone(),
                         sandbox: None,
                         git_file: None,
+                        run: Some([7; 16]),
                     })
                 }),
                 holds: Box::new(|_, _, _| true),
@@ -2853,6 +2854,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                         checkout: checkout.clone(),
                         sandbox: None,
                         git_file: None,
+                        run: Some([7; 16]),
                     })
                 }),
                 holds: Box::new(|_, _, _| true),

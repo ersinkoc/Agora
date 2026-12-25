@@ -1419,6 +1419,18 @@ impl Ledger {
         self.st().entries.get(agent_id).cloned()
     }
 
+    /// ADR-0169 Amendment E, ADR-0197: the run `agent_id` runs and the confinement level it was launched with, for a check or a job of a
+    /// run this node took up from the holder. `None` when the entry names no run or no level, has ended, or was asked to stop: such a
+    /// run gets nothing new.
+    pub fn launched_level(&self, agent_id: &str) -> Option<([u8; 16], String)> {
+        let st = self.st();
+        let e = st
+            .entries
+            .get(agent_id)
+            .filter(|e| !e.ended && !e.stop_asked)?;
+        Some((e.run?, e.confinement.clone()?))
+    }
+
     /// ADR-0060 Amendment C: what `AgentExited.restartable` and `resumable` say for an agent that just ended: `Some(resumable)` while a
     /// person may bring it back (the ledger keeps its run, it did not end for a reason no one may undo), `resumable` being whether the
     /// node holds its own session id. Read when the exit is said, before the ledger learns the exit itself.
@@ -3432,6 +3444,41 @@ mod tests {
             .collect();
         assert!(!offered.contains(&"agent-5".to_string()), "{offered:?}");
         assert!(!offered.iter().any(|id| id != "agent-4"), "{offered:?}");
+    }
+
+    /// ADR-0169 Amendment E, ADR-0197: the level of a run is said with the run it is of; never for an
+    /// entry without a level or a run (an older node's), for one that ended, or for one whose stop was asked for.
+    #[test]
+    fn a_runs_launched_level_is_said_only_while_that_run_goes_on() {
+        let dir = temp("launched-level");
+        let l = Ledger::open(&dir, 1).unwrap();
+        assert_eq!(l.launched_level("agent-1"), None, "no entry");
+        for id in ["agent-1", "agent-2"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        let set = |id: &str, run: Option<[u8; 16]>, level: Option<&str>| {
+            let mut st = l.st();
+            let e = st.entries.get_mut(id).unwrap();
+            (e.run, e.confinement) = (run, level.map(str::to_string));
+        };
+        set("agent-1", None, Some("off"));
+        assert_eq!(l.launched_level("agent-1"), None, "no run");
+        set("agent-1", Some([1; 16]), None);
+        assert_eq!(l.launched_level("agent-1"), None, "no level");
+        set("agent-1", Some([1; 16]), Some("off"));
+        set("agent-2", Some([2; 16]), Some("worktree"));
+        assert_eq!(l.launched_level("agent-1"), Some(([1; 16], "off".into())));
+        l.st().entries.get_mut("agent-1").unwrap().stop_asked = true;
+        assert_eq!(l.launched_level("agent-1"), None, "its stop was asked for");
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-2".into(),
+                ..Default::default()
+            }),
+            2,
+        );
+        assert_eq!(l.launched_level("agent-2"), None, "it ended");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit

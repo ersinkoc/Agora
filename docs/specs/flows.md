@@ -284,8 +284,11 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
   yet), a running agent of the project here. Its check gets the
   narrower of the confinement its current launch was recorded with and the machine's setting now, which must be the same level:
   unconfined only for an agent launched unconfined on a machine that does not confine now, the profile its kind gets in that checkout
-  for a confined one (never wider than the agent's), and `confinement` when the launch's level is not known (a run taken up from the
-  holder) or is not the machine's level now (either way).
+  for a confined one (never wider than the agent's), and `confinement` when the launch's level is not known or is not the machine's
+  level now (either way). For a run taken up from the holder after the node started again, the level is the one the node's session
+  ledger names for that very run (Amendment E), unless that run ended or its stop was asked for. All of this is
+  judged once more right before the check starts, and the check starts with that answer; another run by then, or one the machine
+  cannot identify, is `confinement` too.
 - **Run ids** are kept until the statement's end in a store of their own, across a restart (at most 16,384; full: `node.resource_limit`).
 - **The node's stop** ends its running checks; they answer nothing.
 
