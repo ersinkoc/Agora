@@ -86,8 +86,12 @@ it("an ended agent's history (t-13780): no way back to a Terminal, a short wait,
     expect(host.textContent).not.toContain('Select Terminal');
     act(() => { vi.advanceTimersByTime(2900); });
     expect(host.textContent).not.toContain('no longer available');
+    expect(host.querySelector('input[type=search]')).not.toBeNull();
     act(() => { vi.advanceTimersByTime(200); });
     expect(host.textContent).toContain("This agent's output is no longer available on its machine.");
+    // t-13964: nothing is left to find; asking the machine again stays possible.
+    expect(host.querySelector('input[type=search]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Refresh terminal history"]')?.disabled).toBe(false);
     expect(host.textContent).not.toContain('Check the connection');
   } finally {
     act(() => root.unmount());
@@ -141,6 +145,31 @@ it("an ended agent's note waits until there are lines (t-13964): not while its m
     act(() => deliver({ type: 'snapshot', bytes: bytes(''), history: bytes('$ make\r\nok\r\n') }));
     expect(host.textContent).toContain('Only the lines its machine still kept');
   } finally { act(() => root.unmount()); }
+});
+
+it('the find field is back when the lines come after all, and stays over a running agent whose history could not be read (t-13964)', () => {
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let deliver: (e: TerminalEvent) => void = () => {}, refuse: ((code: string) => void) | undefined;
+  const source = { connect(fn: (e: TerminalEvent) => void, options?: { onRefused?: (code: string) => void }) { deliver = fn; refuse = options?.onRefused; return session(); } };
+  const field = () => host.querySelector('input[type=search]');
+  try {
+    act(() => root.render(<TerminalHistory ended source={source} />));
+    act(() => refuse?.('agent.not_found'));
+    expect(field()).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-terminal-history] button')?.click());
+    act(() => deliver({ type: 'snapshot', bytes: bytes(''), history: bytes('$ make\r\nok\r\n') }));
+    expect(host.textContent).toContain('$ make');
+    expect(field()).not.toBeNull();
+    act(() => root.render(<TerminalHistory key="running" source={{ connect: () => session() }} />));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(host.textContent).toContain('Check the connection');
+    expect(field()).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
 });
 
 it('keeps the recorded columns, final output and exit, including after a refused refresh', async () => {

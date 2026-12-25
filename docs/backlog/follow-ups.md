@@ -98,9 +98,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
   security read of its own: the ledger names the agent's project.
-- **"Find in terminal" over an ended agent's history that is gone** (t-13964, a proposal). When the machine no longer has an ended
-  agent's output, the history page still offers its find field over nothing. Hiding it there removes a control, so it waits for the
-  maintainer: before, the find field over "This agent's output is no longer available on its machine."; now, that line alone.
 - **Show whether the standby can take over in the owner's window** (t-13685, **decision**). The window knows how recently
   the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
   which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window

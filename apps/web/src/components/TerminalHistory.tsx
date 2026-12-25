@@ -75,11 +75,13 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
     return result;
   }, [hits]);
   const shown = pages[page];
+  // t-13964: its machine no longer has an ended agent's output, so there is nothing to find; Refresh stays, and the field with new lines.
+  const gone = lines === 'gone' || lines === 'failed' && !!ended;
   return <section className="flex h-full min-h-0 min-w-0 flex-col gap-2 p-2" data-terminal-history="">
     <div className="flex flex-wrap items-center gap-2">
       <Icon name="history" /><h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('terminal-past')}</h3>
-      <input type="search" className="min-w-0 flex-1 basis-40 rounded-s border border-line bg-surface-1 px-2 py-1 text-sm text-ink"
-        aria-label={t('terminal-find')} placeholder={t('terminal-find')} value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />
+      {!gone && <input type="search" className="min-w-0 flex-1 basis-40 rounded-s border border-line bg-surface-1 px-2 py-1 text-sm text-ink"
+        aria-label={t('terminal-find')} placeholder={t('terminal-find')} value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />}
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-label={t('terminal-past-refresh')} title={t('terminal-past-refresh')}
         disabled={kept || lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
     </div>
@@ -101,7 +103,7 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
         </>}
       </div>
     </> : <p role="status" className="m-auto max-w-sm text-center text-sm text-muted">
-      {lines === 'loading' && away !== undefined ? t('terminal-past-away', { name: isolated(away) }) : t(lines === 'loading' ? 'chat-older-loading' : lines === 'gone' || lines === 'failed' && ended ? 'terminal-past-ended-failed' : lines === 'failed' ? 'terminal-past-failed' : lines.length || screen?.rows.length ? 'terminal-find-none' : 'terminal-past-empty')}
+      {lines === 'loading' && away !== undefined ? t('terminal-past-away', { name: isolated(away) }) : t(lines === 'loading' ? 'chat-older-loading' : gone ? 'terminal-past-ended-failed' : lines === 'failed' ? 'terminal-past-failed' : lines.length || screen?.rows.length ? 'terminal-find-none' : 'terminal-past-empty')}
     </p>}
   </section>;
 }
