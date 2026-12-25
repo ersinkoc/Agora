@@ -99,6 +99,7 @@ pub struct NodeSession<S> {
     unread_keys: bool,
     unread_wake: bool,
     unread_outcome: bool,
+    unread_turn: bool,
     unread_box: bool,
 }
 
@@ -188,6 +189,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             unread_keys: false,
             unread_wake: false,
             unread_outcome: false,
+            unread_turn: false,
             unread_box: false,
         }
     }
@@ -241,6 +243,12 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         self.unread_outcome = [
             agora_protocol::handshake::MESH_UNREAD_V1,
             agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+        ]
+        .iter()
+        .all(|cap| welcome.capabilities.iter().any(|c| c == *cap));
+        self.unread_turn = [
+            agora_protocol::handshake::MESH_UNREAD_V1,
+            agora_protocol::handshake::MESH_WAKE_TURN_V1,
         ]
         .iter()
         .all(|cap| welcome.capabilities.iter().any(|c| c == *cap));
@@ -462,6 +470,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                         self.unread_keys,
                         self.unread_wake,
                         self.unread_outcome,
+                        self.unread_turn,
                         self.unread_box,
                     )
                 })
@@ -689,6 +698,7 @@ fn bound_unread(
     agreed: bool,
     wake: bool,
     outcome: bool,
+    turn: bool,
     in_box: bool,
 ) -> Option<Vec<u8>> {
     use agora_protocol::v1::event::Body;
@@ -710,13 +720,24 @@ fn bound_unread(
     } else {
         0
     };
+    // ADR-0190 Amendment E: likewise only from a link that agreed, and only a value this hub knows.
+    let turn = if turn && u.count > 0 {
+        u.wake_turn() as i32
+    } else {
+        0
+    };
     // t-14604: a value this build does not know is kept as unspecified.
     let in_box = if in_box && u.count > 0 {
         u.r#box() as i32
     } else {
         0
     };
-    if kept == u.keys && reason == u.wake_reason && outcome == u.wake_outcome && in_box == u.r#box {
+    if kept == u.keys
+        && reason == u.wake_reason
+        && outcome == u.wake_outcome
+        && turn == u.wake_turn
+        && in_box == u.r#box
+    {
         return None;
     }
     let mut bounded = ev.clone();
@@ -724,6 +745,7 @@ fn bound_unread(
         b.keys = kept;
         b.wake_reason = reason;
         b.wake_outcome = outcome;
+        b.wake_turn = turn;
         b.r#box = in_box;
     }
     Some(bounded.encode_to_vec())
@@ -1531,7 +1553,7 @@ pub(crate) mod tests {
                 })),
                 ..Default::default()
             };
-            let raw = bound_unread(&ev, false, false, agreed, false);
+            let raw = bound_unread(&ev, false, false, agreed, false, false);
             if let Some(bytes) = &raw {
                 assert!(same_resend(bytes, &ev.encode_to_vec()));
             }
@@ -1540,6 +1562,64 @@ pub(crate) mod tests {
                 panic!("missing count")
             };
             assert_eq!(u.wake_outcome, expected);
+        }
+    }
+
+    /// ADR-0190 Amendment E: a begun turn is kept only from a link that agreed on `mesh.wake_turn.v1` with the counts, only beside a
+    /// count, and only as a value this hub knows; what it cut is the same event when it is sent again.
+    #[test]
+    fn a_begun_turn_is_kept_only_from_an_agreed_link_with_a_count() {
+        use agora_protocol::handshake::{MESH_UNREAD_V1, MESH_WAKE_TURN_V1};
+        use agora_protocol::v1::{AgentUnreadChanged, UnreadWakeTurn};
+        let started = UnreadWakeTurn::Started as i32;
+        for (agreed, count, value, expected) in [
+            (false, 1, started, 0),
+            (true, 0, started, 0),
+            (true, 1, 999, 0),
+            (true, 1, started, started),
+        ] {
+            let ev = Event {
+                body: Some(Body::AgentUnreadChanged(AgentUnreadChanged {
+                    count,
+                    wake_turn: value,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            let raw = bound_unread(&ev, false, false, false, agreed, false);
+            if let Some(bytes) = &raw {
+                assert!(same_resend(bytes, &ev.encode_to_vec()));
+            }
+            let held = raw.map_or(ev, |bytes| Event::decode(bytes.as_slice()).unwrap());
+            let Some(Body::AgentUnreadChanged(u)) = held.body else {
+                panic!("missing count")
+            };
+            assert_eq!(u.wake_turn, expected);
+        }
+        for (capabilities, agreed) in [
+            (vec![MESH_WAKE_TURN_V1.to_string()], false),
+            (vec![MESH_UNREAD_V1.to_string()], false),
+            (
+                vec![MESH_UNREAD_V1.to_string(), MESH_WAKE_TURN_V1.to_string()],
+                true,
+            ),
+        ] {
+            let support = Support {
+                capabilities: vec![MESH_UNREAD_V1.into(), MESH_WAKE_TURN_V1.into()],
+                ..support()
+            };
+            let store = SqliteStore::open_in_memory().unwrap();
+            let mut session = NodeSession::new(&store, "n", &support);
+            session
+                .hello(
+                    &Hello {
+                        capabilities,
+                        ..node_hello()
+                    },
+                    0,
+                )
+                .unwrap();
+            assert_eq!(session.unread_turn, agreed);
         }
     }
 
@@ -1584,7 +1664,7 @@ pub(crate) mod tests {
                 })),
                 ..Default::default()
             };
-            let raw = bound_unread(&ev, false, false, false, agreed);
+            let raw = bound_unread(&ev, false, false, false, false, agreed);
             if let Some(bytes) = &raw {
                 assert!(same_resend(bytes, &ev.encode_to_vec()));
             }
@@ -1614,7 +1694,7 @@ pub(crate) mod tests {
                 })),
                 ..Default::default()
             };
-            let raw = bound_unread(&ev, false, agreed, false, false);
+            let raw = bound_unread(&ev, false, agreed, false, false, false);
             if let Some(bytes) = &raw {
                 assert!(same_resend(bytes, &ev.encode_to_vec()));
             }

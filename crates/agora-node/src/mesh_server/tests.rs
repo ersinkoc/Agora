@@ -9450,7 +9450,7 @@ mod server_tests {
     fn wake_outcomes_use_their_own_link_and_only_the_counted_sender() {
         use crate::host_notice::Reason;
         use crate::mesh_notice::HostOutcome;
-        use agora_protocol::handshake::{MESH_NOTICE_V1, MESH_WAKE_NOTICE_V1};
+        use agora_protocol::handshake::{MESH_NOTICE_V1, MESH_WAKE_NOTICE_V1, MESH_WAKE_TURN_V1};
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;
         }
@@ -9512,6 +9512,33 @@ mod server_tests {
                 )
             );
         }
+        // ADR-0190 Amendment E: that a typed or prompted notice began a turn goes to another machine only once the hub agreed on its word.
+        assert!(server.turn_senders(&a, u64::MAX, None).is_empty());
+        server.tell_started(&counted, "typed");
+        assert!(link.sent.lock().unwrap().is_empty());
+        server.hub_welcomed(&[MESH_WAKE_NOTICE_V1.into(), MESH_WAKE_TURN_V1.into()]);
+        assert_eq!(server.turn_senders(&a, u64::MAX, None).len(), 2);
+        server.tell_started(&counted, "typed");
+        assert_eq!(
+            link.sent.lock().unwrap().pop().unwrap().3,
+            "notice=started count=2 route=typed reason=ok"
+        );
+        // And another machine's is taken only then.
+        let post = agora_protocol::v1::MeshPost {
+            to: "a1".into(),
+            origin: "mac".into(),
+            from_agent: "dev".into(),
+            node_notice: "outcome".into(),
+            body: "notice=started count=1 route=prompt reason=ok".into(),
+            ..Default::default()
+        };
+        server.deliver_remote_notice(&post, "n").unwrap();
+        server.hub_welcomed(&[MESH_WAKE_NOTICE_V1.into()]);
+        let refused = server.deliver_remote_notice(&post, "n").unwrap_err();
+        assert_eq!(
+            refused.code,
+            agora_protocol::ErrorCode::ProtocolCapabilityMissing
+        );
         server.tell_wake_senders(&counted, HostOutcome::Cleared);
         server.set_remote_allowed(false);
         server.tell_wake_senders(&counted, HostOutcome::Unanswered);

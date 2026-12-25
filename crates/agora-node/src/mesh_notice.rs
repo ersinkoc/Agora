@@ -1984,13 +1984,11 @@ pub fn deliver(
                             return Outcome::Skipped(Skip::Consent);
                         }
                     }
-                    // ADR-0190 Amendment E: taken before the notice, as the agent may read its mail at once. Only this machine's senders:
-                    // another machine must first have agreed to take such a notice.
+                    // ADR-0190 Amendment E: taken before the notice, as the agent may read its mail at once.
                     if attempt.route != Route::Host && (!leader_checked || leader.is_some()) {
                         if let Some(mesh) = mesh.upgrade() {
                             senders =
-                                mesh.wake_senders(&attempt.agent, attempt.newest, leader.as_ref());
-                            senders.retain(|o| o.local);
+                                mesh.turn_senders(&attempt.agent, attempt.newest, leader.as_ref());
                         }
                     }
                     match attempt.route {

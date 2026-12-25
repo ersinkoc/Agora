@@ -869,7 +869,7 @@ Step 3, the joint run with a real WrongStack, has not been made.
 ## Amendment E. A wake that started a turn is shown for every agent (t-10517)
 
 Status: Accepted 2026-12-25 as recommended (the maintainer, relayed by agent-305; proposed 2026-12-22, blackview/agent-304). The fields are in
-the schema since then. The node step is built (2026-12-25, below); the hub and window steps are not.
+the schema since then. The node and hub steps are built (2026-12-25, below); the window step is not.
 
 ### Context
 
@@ -923,14 +923,21 @@ Sure or nothing, so the build is a little stricter than decision 1.
   restarted adapter, says nothing, nor does an adapter that does not report its turns.
 - **A run in host mode** keeps Amendment B's answer; `wake_turn` is never set for it.
 - **The sender** is told on this machine only, from the direct items counted right before the notice, once for each sender and batch, even
-  when the agent has read them by then. To another machine nothing goes until the hub step.
-- **The word `mesh.wake_turn.v1`** is stated by both sides in the hub step. Until then the link strips the field, so no window sees it.
+  when the agent has read them by then. To another machine it goes since the hub step, below.
 - **What remains.** Claude Code 2.1.354 gives `UserPromptSubmit` also for a turn it starts itself when a background command ends, with the
   same keys as a typed one (measured on macOS against a loopback server; only the prompt's text differs, which the node does not read). If
   that falls between the node's last look at the empty box and Claude Code reading the Enter, the word is said though that turn was not
   opened by the notice; a turn did start, and the notice waits in the program's queue. The same holds for a chat adapter that begins a turn
   of its own in that moment. Saying nothing while background work runs was not chosen: it would hide the word for the agents that wait
   that way. Codex's own turns were not measured.
+
+### Built: the hub step (2026-12-25)
+
+Hub and node state `mesh.wake_turn.v1` together. The hub keeps `unread_wake_turn` beside the count, only from a link that agreed and only
+with a count, and clears it wherever it clears the count; `AgentSnapshot` carries it (74). The saved view has one field more (its
+`FORMAT` is 14). A typed or prompted notice's `started` goes to another machine only when both machines agreed on the word: the
+sending node asks its own link, the hub asks both, and the receiving node its own. An older machine keeps getting a host's outcomes.
+A notice refused for that is not sent again.
 
 ## Amendment F. A host-mode run may change its conversation (t-13516)
 

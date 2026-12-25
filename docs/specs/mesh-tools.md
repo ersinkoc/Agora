@@ -410,7 +410,7 @@ the mesh (its kept inbox goes), and mail to it is refused from then on.
   repeat its notice. The separate overdue reminder is unchanged.
   Amendment E: a notice typed into a terminal agent or sent to a chat agent as a prompt gives `notice=started count=<n>
   route=typed|prompt reason=ok` when the run itself reports that it began a turn, and nothing otherwise: no notice says that it did
-  not. So far only senders on the same machine are told.
+  not. A sender on another machine is told only when both machines agreed on `mesh.wake_turn.v1` too.
 
 ## Safety rules
 

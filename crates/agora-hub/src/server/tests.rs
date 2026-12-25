@@ -1011,9 +1011,16 @@ mod snapshot_budget_tests {
                 count: 3,
                 oldest_at_ms: 1_700,
                 wake_outcome: v1::UnreadWakeOutcome::Started as i32,
+                wake_turn: v1::UnreadWakeTurn::Started as i32,
                 ..Default::default()
             }),
         );
+        let said = Some((
+            3,
+            1_700,
+            v1::UnreadWakeOutcome::Started,
+            v1::UnreadWakeTurn::Started,
+        ));
         let unread_of = |snap: &v1::Snapshot| {
             snap.agents
                 .iter()
@@ -1023,21 +1030,19 @@ mod snapshot_budget_tests {
                         a.unread_messages,
                         a.unread_since_ms,
                         a.unread_wake_outcome(),
+                        a.unread_wake_turn(),
                     )
                 })
         };
-        assert_eq!(
-            unread_of(&snapshot_of(&view, SNAPSHOT_POS)),
-            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
-        );
+        assert_eq!(unread_of(&snapshot_of(&view, SNAPSHOT_POS)), said);
         assert_eq!(
             unread_of(&snapshot_for_client(&view, SNAPSHOT_POS, false)),
-            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
+            said
         );
         let member = Scope::from_view(["n1/p".into()].into(), &view);
         assert_eq!(
             unread_of(&snapshot_of(&member.filter_view(&view), SNAPSHOT_POS)),
-            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
+            said
         );
         let other = Scope::from_view(["n1/q".into()].into(), &view);
         assert_eq!(

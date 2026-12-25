@@ -161,7 +161,8 @@ pub(super) fn post_for_node(
                 Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", notices),
             );
         }
-        if agora_mesh::broker::WaitNotice::parse(&post.node_notice, &post.body).is_none()
+        let notice = agora_mesh::broker::WaitNotice::parse(&post.node_notice, &post.body);
+        if notice.is_none()
             || !post.refs.is_empty()
             || !post.post_id.is_empty()
             || !post.from_person.is_empty()
@@ -177,6 +178,17 @@ pub(super) fn post_for_node(
         if !hub.router().has_capability(target, notices) {
             return refuse(
                 Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", notices),
+            );
+        }
+        // ADR-0190 Amendment E: a machine that does not know that a typed or prompted notice can begin a turn would refuse the words.
+        let turn = agora_protocol::handshake::MESH_WAKE_TURN_V1;
+        if notice.is_some_and(|n| n.of_the_runs_own_word())
+            && [node_id, target]
+                .iter()
+                .any(|n| !hub.router().has_capability(n, turn))
+        {
+            return refuse(
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", turn),
             );
         }
     }

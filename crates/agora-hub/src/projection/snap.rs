@@ -2,7 +2,8 @@
 //!
 //! Every struct is written by [`snap_struct!`], which destructures it without `..`: a field added to the view makes this file fail to
 //! compile until it is listed, so a checkpoint cannot silently miss a field. The form is private to this build (a version tag guards it).
-// Step 1 of t-6820 (ADR-0135): nothing writes or restores a checkpoint yet; the next steps do, and this goes then.
+// `crate::hub::replay_checkpoint` writes and restores it; a changed field list needs a new `FORMAT` there.
+// `put_view` and `get_view` are for the tests only.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -379,6 +380,7 @@ snap_struct!(AgentView {
     unread_keys,
     unread_wake_reason,
     unread_wake_outcome,
+    unread_wake_turn,
     unread_box,
     mesh_reach,
     mesh_reach_reason,

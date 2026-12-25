@@ -2488,6 +2488,8 @@ pub struct MeshServer {
     /// sender's machine, and other machines' to here.
     notice_link: Arc<AtomicBool>,
     wake_notice_link: Arc<AtomicBool>,
+    /// ADR-0190 Amendment E: the hub agreed on `mesh.wake_turn.v1`.
+    wake_turn_link: AtomicBool,
     /// t-6452: the "gone" notices for senders on other machines not told yet ([`MeshServer::retell_gone`]).
     untold_gone: Arc<Mutex<UntoldGone>>,
     /// t-13886: where the notices about mail a start deleted are kept, and which of them the hub has now.

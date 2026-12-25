@@ -81,6 +81,9 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+    // ADR-0190 Amendment E: says with the count that a typed or prompted notice began a turn (`wake_turn`), and takes another machine's
+    // notice that says so.
+    agora_protocol::handshake::MESH_WAKE_TURN_V1,
     // t-14604: with the count, why the node cannot write "messages wait" to an idle agent (text in its input box, a terminal too narrow).
     agora_protocol::handshake::MESH_UNREAD_BOX_V1,
     // ADR-0175 decision 6 (t-6332 B3): sends its notice about its agent to a sender on another machine (`MeshPost.node_notice`) and

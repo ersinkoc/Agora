@@ -653,6 +653,12 @@ impl WaitNotice {
         self.word
     }
 
+    /// ADR-0190 Amendment E: an outcome that no host answered: the run itself said that a typed or prompted notice began a turn. It
+    /// goes only to a machine that agreed on `mesh.wake_turn.v1`; an older one refuses its route.
+    pub fn of_the_runs_own_word(&self) -> bool {
+        self.word.is_outcome() && self.route != "host"
+    }
+
     /// Outcomes include their specific word in the body. Older notices carry it in `node_notice`.
     pub fn post_body(&self) -> String {
         if self.word.is_outcome() {
@@ -8250,6 +8256,9 @@ mod tests {
         let body = "notice=accepted_waiting count=2 route=host reason=busy";
         let notice = WaitNotice::parse("outcome", body).unwrap();
         assert_eq!(notice.post_body(), body);
+        assert!(!notice.of_the_runs_own_word());
+        let waiting = WaitNotice::parse("unread", "count=1 route=typed reason=busy").unwrap();
+        assert!(!waiting.of_the_runs_own_word());
         m.notice_overdue(&senders[0], &notice, 5);
         let inbox = m.inbox(&id("b"), None, 100).unwrap();
         let got = inbox.iter().find(|x| x.kind == "delivery_outcome").unwrap();
@@ -8264,6 +8273,7 @@ mod tests {
         ] {
             let notice = WaitNotice::parse("outcome", body).unwrap();
             assert_eq!(notice.post_body(), body);
+            assert!(notice.of_the_runs_own_word());
             m.notice_overdue(&senders[0], &notice, 6);
         }
         assert_eq!(m.unread_direct_from(&id("b"), |_| true).0, 0);

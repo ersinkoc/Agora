@@ -3840,7 +3840,8 @@ it went dormant, and an empty reach when that ends without a start.
   (`protocol.capability_missing`, `protocol.invalid_message` field `node_notice`), never passed on without its word, where it would
   be an ordinary message. A target not connected now is `node.offline`.
   ADR-0190 Amendment B adds the separate word `outcome` under `mesh.wake_notice.v1`. Its `delivery_outcome` notice also never
-  counts as unread and never triggers a wake.
+  counts as unread and never triggers a wake. Amendment E: `notice=started` with `route=typed|prompt` (the run said it, no host) goes only
+  between two nodes that agreed on `mesh.wake_turn.v1` as well; otherwise `protocol.capability_missing` names that word.
 
 Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
 `delivery_failed` is, with no schema.

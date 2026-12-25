@@ -1335,6 +1335,65 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
     .await;
 }
 
+/// ADR-0190 Amendment E: the outcome of a typed or prompted notice (no host answered it, the run said so) goes on only between two nodes
+/// that also agreed on `mesh.wake_turn.v1`; one that did not gets a host's outcome still, and never this one.
+#[tokio::test]
+async fn a_begun_turn_is_told_only_between_two_nodes_that_agreed_on_its_word() {
+    use agora_protocol::handshake::{MESH_WAKE_NOTICE_V1, MESH_WAKE_TURN_V1};
+    let both = [MESH_WAKE_NOTICE_V1, MESH_WAKE_TURN_V1];
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: both.map(String::from).to_vec(),
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let _addr = start(Arc::clone(&st)).await;
+    let mut conns = Vec::new();
+    for (node, offered) in [("n1", &both[..]), ("n2", &both[..]), ("n3", &both[..1])] {
+        let (mut c, t) = node_conn(&st, node).await;
+        handshake_offering(&mut c, offered).await;
+        c.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event(node, 1, online(node)),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut c).await;
+        conns.push((c, t));
+    }
+    let typed = "notice=started count=2 route=typed reason=ok";
+    let host = "notice=started count=2 route=host reason=ok";
+    // Both ways a machine without the word is in it: the target, the sender.
+    for (from, id, to) in [(0, "p1", "n3/c1"), (2, "p2", "n1/a1")] {
+        conns[from]
+            .0
+            .send(&node_notice_post("outcome", id, to, typed))
+            .await
+            .unwrap();
+        assert_eq!(
+            err_code(&response(&mut conns[from].0).await),
+            "protocol.capability_missing",
+            "{id}"
+        );
+    }
+    for (id, to, body, target) in [("p3", "n2/b1", typed, 1), ("p4", "n3/c1", host, 2)] {
+        conns[0]
+            .0
+            .send(&node_notice_post("outcome", id, to, body))
+            .await
+            .unwrap();
+        let got = recv(&mut conns[target].0).await;
+        let forwarded = v1::CommandRequest::decode(got.payload.as_slice()).unwrap();
+        let Some(command_request::Command::MeshPost(p)) = forwarded.command else {
+            panic!("not a mesh post");
+        };
+        assert_eq!(p.body, body, "{id}");
+    }
+}
+
 async fn check_node_notice(notices: &str, word: &str, words: &str) {
     let st = Arc::new(ServerState {
         support: Support {

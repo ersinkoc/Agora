@@ -79,6 +79,7 @@ impl MeshServer {
             stands_open: Arc::new(AtomicUsize::new(0)),
             notice_link: Arc::new(AtomicBool::new(false)),
             wake_notice_link: Arc::new(AtomicBool::new(false)),
+            wake_turn_link: AtomicBool::new(false),
             untold_gone: Arc::default(),
             lost_mail: Arc::default(),
             kept_mail: Arc::default(),
@@ -711,6 +712,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::MESH_WAKE_NOTICE_V1),
             Ordering::Release,
         );
+        self.wake_turn_link.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::MESH_WAKE_TURN_V1),
+            Ordering::Release,
+        );
         self.notice_link.store(
             capabilities
                 .iter()
@@ -773,6 +780,7 @@ impl MeshServer {
         self.subtasks_agreed.store(false, Ordering::Release);
         self.notice_link.store(false, Ordering::Release);
         self.wake_notice_link.store(false, Ordering::Release);
+        self.wake_turn_link.store(false, Ordering::Release);
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
@@ -2132,6 +2140,10 @@ impl MeshServer {
         else {
             return Err(invalid("node_notice"));
         };
+        let turn = agora_protocol::handshake::MESH_WAKE_TURN_V1;
+        if notice.of_the_runs_own_word() && !self.wake_turn_link.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", turn));
+        }
         let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         let limits = m.limits();
         m.deliver_remote_notice(
@@ -2590,6 +2602,20 @@ impl MeshServer {
         senders
     }
 
+    /// ADR-0190 Amendment E: the senders to tell should this notice, about to be typed or prompted, begin a turn: those of
+    /// [`Self::wake_senders`], and of other machines only while the hub agreed on `mesh.wake_turn.v1`.
+    pub(crate) fn turn_senders(
+        &self,
+        agent: &AgentId,
+        newest: u64,
+        leader: Option<&(String, String)>,
+    ) -> Vec<agora_mesh::broker::Overdue> {
+        let mut senders = self.wake_senders(agent, newest, leader);
+        let remote = self.wake_turn_link.load(Ordering::Acquire);
+        senders.retain(|o| o.local || remote);
+        senders
+    }
+
     pub(crate) fn tell_wake_senders(
         &self,
         senders: &[agora_mesh::broker::Overdue],
@@ -2630,7 +2656,10 @@ impl MeshServer {
         reason: &str,
     ) {
         use agora_mesh::broker::WaitNotice;
-        let link = self.notice_link_for(&self.wake_notice_link);
+        // The hub may be another one than when the senders were counted.
+        let link = self
+            .notice_link_for(&self.wake_notice_link)
+            .filter(|_| route == "host" || self.wake_turn_link.load(Ordering::Acquire));
         for o in senders {
             let Some(notice) = WaitNotice::new(word, o.count, route, reason) else {
                 continue;
