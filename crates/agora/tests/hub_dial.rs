@@ -11512,6 +11512,8 @@ fn node_with_a_past(dir: &Path) -> Arc<EventSink> {
     sink
 }
 
+/// The new hub has what is there now. A new log can look all acknowledged before anything is in it (it begins at the hub's number), so
+/// the tests wait for this too.
 fn now_at(hub: &Hubside) -> bool {
     let checkouts = hub.state.hub.view().0.checkouts;
     checkouts
@@ -11558,14 +11560,14 @@ fn a_running_node_that_joins_another_agora_sends_nothing_from_before() {
     *folder.0.lock().unwrap() = certs(&second);
     second.listen(&addr.to_string());
     sink.node_resources("laptop", 3, 3, 0);
-    wait("all of the new log to arrive", || {
-        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
-    });
+    wait(
+        "what is there now, and all of the new log, to arrive",
+        || now_at(&second) && sink.acked() == sink.next_seq() - 1,
+    );
     assert!(
         !stored(&second).contains(WORD),
         "the past reached the second hub"
     );
-    assert!(now_at(&second), "what is there now did not");
     assert_eq!(logs_kept(&home), 1);
 }
 
@@ -11602,13 +11604,13 @@ fn a_restarted_node_sends_another_agora_nothing_from_before_whatever_number_it_a
     drop(link);
     let sink = node_with_a_past(&home);
     let _link = spawn(Arc::clone(&sink), second.link(addr)).unwrap();
-    wait("all of the new log to arrive", || {
-        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
-    });
+    wait(
+        "what is there now, and all of the new log, to arrive",
+        || now_at(&second) && sink.acked() == sink.next_seq() - 1,
+    );
     assert!(
         !stored(&second).contains(WORD),
         "the past reached the second hub"
     );
-    assert!(now_at(&second), "what is there now did not");
     assert_eq!(logs_kept(&home), 1);
 }
