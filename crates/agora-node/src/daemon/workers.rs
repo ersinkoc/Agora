@@ -2390,6 +2390,44 @@ fn as_the_copy_says(entry: &crate::ledger::Entry, pid: u32) -> bool {
     !entry.from_copy || recorded_process(entry, pid)
 }
 
+/// Why a run the holder reported is not taken up and so ended ([`take_up_held`]): fixed words for the operational log, asked in the
+/// order the take-up asks. `spawned`: the spawn record names its process.
+fn why_not_taken(
+    entry: Option<&crate::ledger::Entry>,
+    running: bool,
+    theirs: bool,
+    spawned: bool,
+    pid: u32,
+) -> &'static str {
+    match entry {
+        _ if !running => "not running",
+        None => "not in the list",
+        Some(e) if e.stop_asked => "stop asked",
+        Some(e) if !e.interrupted() => "ended before",
+        Some(e) if !theirs && !spawned && e.holder_pid != 0 => "another keeper",
+        Some(e) if !theirs && !spawned => {
+            if e.process().is_some() {
+                "another process"
+            } else {
+                "no process"
+            }
+        }
+        Some(e) if !spawned && !as_the_copy_says(e, pid) => {
+            if e.process().is_some() {
+                "another process"
+            } else {
+                "no process"
+            }
+        }
+        Some(_) => "no session",
+    }
+}
+
+/// Operational log, not UI text: an agent of the holder that this start ends, and why; no path and no command.
+fn say_not_taken(id: &str, why: &str) {
+    crate::log_line!("holder: {id} is not taken up and is ended: {why}");
+}
+
 /// ADR-0190 Amendment D decision 1: the host protocol version the ledger recorded for the run the holder reports as `pid`, only when
 /// that is the very process it was recorded for ([`recorded_process`]); `None` for another one, and for a run not in host mode.
 fn recorded_mode(entry: &crate::ledger::Entry, pid: u32) -> Option<u32> {
@@ -2619,9 +2657,17 @@ fn take_up_of(
             .as_ref()
             .is_some_and(|e| (e.holder_pid, e.holder_started) == (session.pid, session.start));
         // t-6472 follow-up: started just before its node went, before the tick wrote its holder; another holder's entry still ends.
+        // ADR-0079 Amendment C: likewise one the second copy names without a process. While the agent's process is still its scope's
+        // helper (`agora_platform::is_scope_helper`) the tick writes the holder and leaves the process to its next turn.
         let recorded = entry
             .as_ref()
-            .filter(|e| !theirs && e.holder_pid == 0)
+            .filter(|e| {
+                if theirs {
+                    e.from_copy && e.pid == 0
+                } else {
+                    e.holder_pid == 0
+                }
+            })
             .and_then(|e| {
                 let process = e.process();
                 crate::spawn_record::spawned_as(
@@ -2632,6 +2678,15 @@ fn take_up_of(
                     agora_platform::process_identity,
                 )
             });
+        // An entry that names a process is judged by it alone; the spawn record speaks only for one that names none.
+        let spawned_now = recorded.is_some() && entry.as_ref().is_some_and(|e| e.pid == 0);
+        let why = why_not_taken(
+            entry.as_ref(),
+            running,
+            theirs,
+            recorded.is_some(),
+            h.info.info.pid,
+        );
         let adoptable =
             // t-14149: one a stop was asked for is ended, not taken up.
             entry.filter(|e| {
@@ -2639,9 +2694,10 @@ fn take_up_of(
                     && (theirs || recorded.is_some())
                     && e.interrupted()
                     && !e.stop_asked
-                    && as_the_copy_says(e, h.info.info.pid)
+                    && (spawned_now || as_the_copy_says(e, h.info.info.pid))
             });
         let Some(entry) = adoptable else {
+            say_not_taken(&id, why);
             ended.push(h);
             continue;
         };
@@ -2652,6 +2708,7 @@ fn take_up_of(
         let folder = PathBuf::from(&entry.folder);
         let project = project_of_held(&entry, &folder, &cfg.node_id);
         let Some(project) = project else {
+            say_not_taken(&id, "no project");
             ended.push(h);
             continue;
         };
@@ -2704,6 +2761,7 @@ fn take_up_of(
             )
             .is_err()
         {
+            say_not_taken(&id, "not attached");
             ended.push(crate::holder_link::Held {
                 snapshot: None,
                 info: crate::holder_link::TerminalInfo {
@@ -2789,6 +2847,9 @@ fn take_up_of(
             .ok()
             .and_then(|now| crate::supervisor::held_run_of(&now));
         // t-14149: one a stop was asked for is ended, not taken up.
+        // Its holder, process and session are written in one write (`Ledger::record_held_adapter`), whatever name the process has, so
+        // the copy never names one without the other, and the spawn record is not asked.
+        let why = why_not_taken(entry.as_ref(), running, theirs, false, p.info.pid);
         let adoptable = entry.filter(|e| {
             running
                 && theirs
@@ -2811,12 +2872,14 @@ fn take_up_of(
             fresh: Vec::new(),
         };
         let Some(entry) = adoptable else {
+            say_not_taken(&id, why);
             ended_pipes.push(p);
             continue;
         };
         let folder = PathBuf::from(&entry.folder);
         let project = project_of_held(&entry, &folder, &cfg.node_id);
         let Some(project) = project else {
+            say_not_taken(&id, "no project");
             ended_pipes.push(p);
             continue;
         };
@@ -2855,6 +2918,7 @@ fn take_up_of(
             .adopt_held_pipe(restore, reattach, p, session, confined, Instant::now())
             .is_err()
         {
+            say_not_taken(&id, "not attached");
             ended_pipes.push(gone(&id));
             continue;
         }
@@ -3148,6 +3212,49 @@ pub(super) fn record_new_processes(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// The log's words for a run a start ends, in the order the take-up asks.
+    #[test]
+    fn a_run_that_is_not_taken_up_says_why() {
+        let pid = std::process::id();
+        let me = agora_platform::process_identity(pid).unwrap();
+        let copy = crate::ledger::Entry {
+            interrupted_at_ms: 1,
+            from_copy: true,
+            holder_pid: 7,
+            ..Default::default()
+        };
+        let named = |started| crate::ledger::Entry {
+            pid,
+            process_started: started,
+            process_boot: me.boot.clone(),
+            ..copy.clone()
+        };
+        let why = |e: &crate::ledger::Entry, theirs, spawned| {
+            why_not_taken(Some(e), true, theirs, spawned, pid)
+        };
+        assert_eq!(
+            why_not_taken(None, true, false, false, pid),
+            "not in the list"
+        );
+        assert_eq!(
+            why_not_taken(Some(&copy), false, true, false, pid),
+            "not running"
+        );
+        assert_eq!(why(&copy, true, false), "no process");
+        assert_eq!(why(&copy, false, false), "another keeper");
+        assert_eq!(why(&named(me.started + 1), true, false), "another process");
+        let asked = crate::ledger::Entry {
+            stop_asked: true,
+            ..named(me.started)
+        };
+        assert_eq!(why(&asked, true, false), "stop asked");
+        let over = crate::ledger::Entry {
+            ended: true,
+            ..named(me.started)
+        };
+        assert_eq!(why(&over, true, false), "ended before");
+    }
 
     /// ADR-0190 Amendment D decision 1: a host run's mode is passed on for the process the ledger recorded only: with another start time,
     /// boot or pid (another process under the same id) there is none.

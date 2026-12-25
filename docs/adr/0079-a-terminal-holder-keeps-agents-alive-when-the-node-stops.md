@@ -1,5 +1,5 @@
 # 0079. A terminal holder keeps agents alive when the node stops
-Status: Accepted; Amendment A Accepted 2026-12-25, built; Amendment B Accepted 2026-12-25
+Status: Accepted; Amendment A Accepted 2026-12-25, built; Amendment B Accepted 2026-12-25; Amendment C Accepted 2026-12-25
 Date: 2026-11-15
 Accepted: 2026-11-15 (the maintainer's explicit message in the merger chat, accepting the ADRs listed by number (#613 ADR-0060 Amendment A, #614 ADR-0078, #615 ADR-0080, #616 ADR-0079): they accepted all of them). The open questions' proposed answers stand.
 Built (Linux service unit): the node's `agora service` unit has `KillMode=process`, so stopping or restarting it signals only the supervisor and the holder and its agents keep running (the hub's unit keeps `control-group`); `agora service install` rewrites a unit Agora wrote earlier (and reloads systemd, never restarts); the service uses it after `systemctl --user restart`.
@@ -420,3 +420,22 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   rule (t-11894's terminal half): its scope is decided last in its launch (`plan_terminal_once`), once its environment (its kind's,
   its start's, its logins) is made, and one that sets either variable is not put in a scope, else a start failing there would be
   restarted in a scope again and again, the check saying yes each time.
+
+## Amendment C: a second copy that names no process yet (2026-12-25)
+
+Status: Accepted 2026-12-25 (the maintainer's answer to agent-305's question, whether Agora should also look at its own start record when the
+second list does not say which program a just started agent is: "Evet, baksın"). Built with 0.3.102.
+
+**The problem.** Amendment A decision 3 ends an agent whose entry in the second copy names no process. On Linux with a user manager an
+agent starts through its scope's helper (`systemd-run`), which becomes the agent's program in place a moment later. Until then the node
+writes the agent's holder and leaves its process to the next turn of its loop. A node that stops in that moment leaves both files without
+the process. The list itself is enough to take the agent up; if it is then damaged or gone, the copy is not, and the agent that had just
+started was ended. Found by ci.yml before 0.3.102, and repeated at will with a slow `systemd-run`.
+
+**Decision.** For an entry of the copy that names no process (whether it names its holder already, or neither holder nor process), and only
+then, the node asks its own spawn record (`spawned-processes.json`), where each start writes its process before it is answered. When a row of that agent holds the same pid, start
+time and boot as the process the holder reports, read now, the agent is taken up. Without such a row it ends, as Amendment A says. An entry
+that names a process is judged by it alone. One a stop was asked for, or one of another holder, still ends.
+
+The proof stays the one Amendment A asks for, the very process; only where it is read from is new for this case. The log says of each agent
+a start ends why it was not taken up.

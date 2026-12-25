@@ -743,6 +743,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   changes since the last pass. At a normal stop the agents' mesh still answers between the last write and the process's end: with a card
   every 20 ms, the last one answered was missing after each of 12 stops (Linux, debug build). Closing it means no answer after the last
   write, or a write before each answer.
+- **A full disk can leave the second copy of the agents' list without a new agent's process** (ADR-0079 Amendments A and C). The spawn
+  record's row goes once the ledger has the process in memory, also when that write, or the copy's, failed. If the node then stops before a
+  write succeeds and the list itself is damaged, the agent is ended at the next start. Letting the row go only after the copy was written
+  would close it. Likewise between a start that took the agent up by its row, which empties the record, and that node's first turn: a second
+  stop and a second damaged list in that moment would end it.
 - **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
   then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
   Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.

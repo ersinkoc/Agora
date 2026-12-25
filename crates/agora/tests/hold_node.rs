@@ -1728,6 +1728,11 @@ fn a_keeper_that_ends_while_it_is_late_is_gone() {
 /// A node that started, ran an agent and stopped; then `change` is done to what the next node will find; then a node starts. Returns the
 /// agent's pid.
 fn next_node_finds(tag: &str, change: impl FnOnce(&Rig)) -> (Rig, Node, u32) {
+    next_node_finds_of(tag, |rig, _| change(rig))
+}
+
+/// [`next_node_finds`], `change` given the agent's pid too.
+fn next_node_finds_of(tag: &str, change: impl FnOnce(&Rig, u32)) -> (Rig, Node, u32) {
     let rig = Rig::new(tag, &up_and_wait());
     let node = rig.node();
     let id = rig.launch(&node);
@@ -1739,7 +1744,7 @@ fn next_node_finds(tag: &str, change: impl FnOnce(&Rig)) -> (Rig, Node, u32) {
     drop(node);
     std::thread::sleep(Duration::from_millis(300));
     assert!(alive(pid));
-    change(&rig);
+    change(&rig, pid);
     let node = rig.node();
     (rig, node, pid)
 }
@@ -1808,6 +1813,8 @@ fn an_agent_the_second_copy_does_not_name_exactly_is_ended() {
         let (_rig, node, pid) = next_node_finds(tag, |rig| {
             let folder = rig.root.join("data/sessions");
             std::fs::remove_file(folder.join("ledger.json")).expect("ledger");
+            // No row of the start: a node that stopped before it wrote the process still has one, which names it (the test below).
+            let _ = std::fs::remove_file(rig.root.join("data/spawned-processes.json"));
             let copy = folder.join("ledger-last.json");
             let mut v: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&copy).expect("copy")).expect("json");
@@ -1818,6 +1825,109 @@ fn an_agent_the_second_copy_does_not_name_exactly_is_ended() {
         wait_for("the agent to be ended", || !alive(pid));
         assert!(node.supervisor.lock().unwrap().list().is_empty(), "{tag}");
     }
+}
+
+/// ADR-0079 Amendment C: an agent started just before its node went, whose process the copy does not name yet. The row its start left in
+/// the spawn record names it: that very process is taken up, another one, or none, is ended. An entry that names a process is judged by
+/// it alone, whatever a row says.
+#[test]
+fn the_second_copy_without_a_process_goes_by_the_starts_own_row() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    // What the copy's entry says of its process, what the row adds to its start time, whose row it is, and whether it is taken up.
+    for (tag, named, off, whose, taken) in [
+        ("row", false, 0, "agent-1", true),
+        ("row-other", false, 1, "agent-1", false),
+        ("row-anothers", false, 0, "agent-2", false),
+        ("row-named", true, 0, "agent-1", false),
+    ] {
+        let (_rig, node, pid) = next_node_finds_of(tag, |rig, pid| {
+            let folder = rig.root.join("data/sessions");
+            std::fs::remove_file(folder.join("ledger.json")).expect("ledger");
+            let copy = folder.join("ledger-last.json");
+            let mut v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&copy).expect("copy")).expect("json");
+            let e = &mut v["entries"][0];
+            assert_eq!(e["agent_id"], "agent-1");
+            let holder = e["holder_pid"].as_u64().expect("holder");
+            assert_ne!(holder, 0);
+            // The agent's process as it runs now: its entry may not name it yet.
+            let now = agora_platform::process_identity(pid).expect("identity");
+            e["pid"] = serde_json::json!(if named { pid } else { 0 });
+            e["process_started"] = serde_json::json!(u64::from(named));
+            std::fs::write(&copy, v.to_string()).expect("copy");
+            let row = serde_json::json!([{
+                "agent": whose, "pid": pid, "group": now.group, "started": now.started + off,
+                "boot": now.boot, "name": now.name, "before_ms": 1,
+            }]);
+            std::fs::write(
+                rig.root.join("data/spawned-processes.json"),
+                row.to_string(),
+            )
+            .expect("row");
+        });
+        if taken {
+            let id = node.ledger.entries()[0].agent_id.clone();
+            assert!(alive(pid) && held(&node, &id), "{tag}");
+            assert_eq!(pid_of(&node, &id), pid);
+            wait_for("its process in the ledger", || {
+                node.ledger
+                    .get(&id)
+                    .is_some_and(|e| e.pid == pid && !e.from_copy)
+            });
+        } else {
+            wait_for("the agent to be ended", || !alive(pid));
+        }
+    }
+}
+
+/// The same with a real start: a slow `systemd-run`, which the agent's process still is while the node writes the holder and stops.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_whose_scope_helper_is_slow_is_taken_up_from_the_second_copy() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scopes = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let real = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("systemd-run"))
+            .find(|f| f.is_file())
+    });
+    let (true, true, Some(real)) = (holder_here(), scopes, real) else {
+        return;
+    };
+    let _serial = serial();
+    let bin = std::env::temp_dir().join(format!("agora-hn-slow-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).expect("bin");
+    let slow = bin.join("systemd-run");
+    std::fs::write(
+        &slow,
+        format!("#!/bin/sh\nsleep 0.2\nexec '{}' \"$@\"\n", real.display()),
+    )
+    .expect("helper");
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let before = PathBefore(std::env::var_os("PATH"));
+    let path = std::iter::once(bin.clone())
+        .chain(before.0.iter().flat_map(std::env::split_paths))
+        .collect::<Vec<_>>();
+    std::env::set_var("PATH", std::env::join_paths(path).expect("path"));
+    for _ in 0..3 {
+        let (_rig, node, pid) = next_node_finds("slow", |rig| {
+            std::fs::write(rig.root.join("data/sessions/ledger.json"), "{broken").expect("ledger");
+        });
+        let id = node.ledger.entries()[0].agent_id.clone();
+        assert!(alive(pid) && held(&node, &id));
+        assert_eq!(pid_of(&node, &id), pid);
+    }
+    drop(before);
+    let _ = std::fs::remove_dir_all(&bin);
 }
 
 /// t-13863: a folder deleted under a running agent ends it no more at a node's start than it does while a node runs: it is taken up, is
