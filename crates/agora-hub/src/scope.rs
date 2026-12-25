@@ -67,7 +67,8 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// and `root_step_command`): the command names the machine's folders; the owner's full window gets it only as
 /// [`agora_protocol::root_step_kept`] keeps it. ADR-0151 (t-10724): so is the fix for a machine's agent namespaces
 /// (`NodeOnline.agent_namespaces_fix`, it names the machine's folders); every window gets the code, all only as
-/// [`agora_protocol::agent_namespaces_kept`] keeps them. `None` when nothing needs to change.
+/// [`agora_protocol::agent_namespaces_kept`] keeps them. What confinement closes there (t-10728, ADR-0083 Amendment B) goes to every
+/// window, in the words [`agora_protocol::machine_confinement_kept`] keeps. `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
         // The owner's full window gets the list and the root step within their caps, as the snapshot keeps them; every other window
@@ -92,11 +93,17 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
             if !owner_window {
                 fix.clear();
             }
+            let (sockets, offline) = agora_protocol::machine_confinement_kept(
+                &start.confinement_sockets,
+                &start.confinement_offline,
+            );
             if missing == start.missing_projects
                 && build == start.root_step_build
                 && command == start.root_step_command
                 && namespaces == start.agent_namespaces
                 && fix == start.agent_namespaces_fix
+                && sockets == start.confinement_sockets
+                && offline == start.confinement_offline
             {
                 return None;
             }
@@ -107,6 +114,8 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
                 start.root_step_command = command;
                 start.agent_namespaces = namespaces;
                 start.agent_namespaces_fix = fix;
+                start.confinement_sockets = sockets;
+                start.confinement_offline = offline;
             }
             Some(shown)
         }
@@ -1838,6 +1847,45 @@ mod tests {
                 (shown.0.to_string(), shown.1.to_string()),
                 "{code:?} {fix:?}"
             );
+        }
+    }
+
+    /// t-10728, ADR-0083 Amendment B: what confinement closes on a machine reaches every window live as in the snapshot, and a word this
+    /// hub does not know reaches none.
+    #[test]
+    fn what_confinement_closes_reaches_every_window_in_known_words_only() {
+        for (said, shown) in [
+            (("abstract_only", "no_ip"), ("abstract_only", "no_ip")),
+            (("full", "full"), ("full", "full")),
+            (("none", "none"), ("none", "none")),
+            (("", ""), ("", "")),
+            (("mostly", "no_ip"), ("", "no_ip")),
+            (("full", "all of it"), ("full", "")),
+        ] {
+            let event = ev(
+                "n1",
+                Body::NodeOnline(v1::NodeOnline {
+                    node_id: "n1".into(),
+                    confinement_sockets: said.0.into(),
+                    confinement_offline: said.1.into(),
+                    ..Default::default()
+                }),
+            );
+            for owner_window in [true, false] {
+                let sent = redact_account(&event, owner_window);
+                assert_eq!(sent.is_none(), said == shown, "{said:?}");
+                match sent.unwrap_or_else(|| event.clone()).body {
+                    Some(Body::NodeOnline(n)) => assert_eq!(
+                        (
+                            n.confinement_sockets.as_str(),
+                            n.confinement_offline.as_str()
+                        ),
+                        shown,
+                        "{said:?} {owner_window}"
+                    ),
+                    other => panic!("a node start, not {other:?}"),
+                }
+            }
         }
     }
 

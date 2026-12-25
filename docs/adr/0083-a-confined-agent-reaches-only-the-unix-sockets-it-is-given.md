@@ -1,6 +1,6 @@
 # 0083. A confined agent reaches only the unix sockets it is given
 Status: Accepted
-Amendment B (Linux kernels before 7.1 cannot hold this rule): Accepted 2026-12-22 with option (c), at the end; part 1 built (t-12834), the window's word not yet.
+Amendment B (Linux kernels before 7.1 cannot hold this rule): Accepted 2026-12-22 with option (c), at the end; part 1 built (t-12834), the machine says the word (t-10728), the window does not show it yet.
 Date: 2026-11-16
 Accepted: 2026-11-17 (the maintainer's own reply in the merger chat, "1 kabul et geç", to the merger's list that named ADR-0081, ADR-0082, ADR-0083 and ADR-0084 as the decisions waiting for them). The open questions' proposed answers stand.
 Origin: issue #547, from the third review of #477: under `sandbox = worktree` a confined agent can reach the user's ssh-agent socket and sign with their keys.
@@ -174,7 +174,9 @@ Only the folders the node grants the agent are labelled Low.
 
 Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Accepted as recommended on 2026-12-22: option (c) with the
 build of part 1, and the one new field from the node that (c) needs; no other schema change (the maintainer's "her şey evet" to the list of open decisions, about 10:49, relayed by blackview/agent-305).
-Part 1 is built and tested on Linux 7.3 (t-12834); the field and the window's word are not built yet.
+Part 1 is built and tested on Linux 7.3 (t-12834). The node says the field and the hub hands it to every window that sees the machine
+(t-10728, 2026-12-25), and what the window shows is not built yet. The rule for it: the field only ever takes away from the label and
+never adds, since it speaks of the machine, and an agent kept since before an update may be held to less.
 
 ### What was seen
 

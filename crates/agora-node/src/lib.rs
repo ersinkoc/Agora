@@ -79,6 +79,7 @@ pub mod login_identity;
 pub mod login_service;
 mod lost_mail;
 pub mod machine;
+mod machine_confinement;
 pub mod mail_resume;
 pub mod manifests;
 pub mod mesh_notice;

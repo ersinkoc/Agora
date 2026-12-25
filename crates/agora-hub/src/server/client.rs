@@ -673,9 +673,10 @@ fn fitted_window_snapshot(
                 // ADR-0197 (schema step): kept from the hub step on.
                 jobs: n.jobs.clone(),
                 agents_pause: n.pauses.clone(),
+                // t-10728, ADR-0083 Amendment B: to every window that sees the machine.
+                confinement_sockets: n.confinement.0.clone(),
+                confinement_offline: n.confinement.1.clone(),
                 // The schema step of 2026-12-25: each is kept from its own hub step on.
-                confinement_sockets: String::new(),
-                confinement_offline: String::new(),
                 standby_ready: n.standby_ready.clone().filter(|_| owner),
                 ssh_tunnel: n.ssh_tunnel.clone().filter(|_| owner),
             })
@@ -4032,6 +4033,57 @@ mod standby_snapshot_tests {
         assert_eq!(word(&view, true), s("on", ""), "the next start replaces it");
         view.apply(&start(5, "", ""));
         assert_eq!(word(&view, true), s("", ""), "an older node says nothing");
+    }
+
+    /// t-10728, ADR-0083 Amendment B: what confinement really closes on a machine is in every snapshot that shows the machine; only the
+    /// words this hub knows, replaced at each start.
+    #[test]
+    fn what_confinement_closes_on_a_machine_is_in_every_snapshot_and_only_in_known_words() {
+        let start = |seq: u64, sockets: &str, offline: &str| v1::Event {
+            producer_id: "laptop".into(),
+            seq,
+            at_ms: seq,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                confinement_sockets: sockets.into(),
+                confinement_offline: offline.into(),
+                ..Default::default()
+            })),
+        };
+        let mut view = View::default();
+        view.apply(&start(1, "abstract_only", "no_ip"));
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "laptop".into(),
+                project_id: "p".into(),
+                path: "/home/eda/p".into(),
+            })),
+        });
+        let words = |view: &View, owner: bool| {
+            let n = snapshot_for_client(view, 0, owner)
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap();
+            (n.confinement_sockets, n.confinement_offline)
+        };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let both = s("abstract_only", "no_ip");
+        assert_eq!(words(&view, true), both);
+        assert_eq!(words(&view, false), both, "a member or viewer");
+        let scoped =
+            crate::scope::Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(words(&scoped, true), both, "a scoped window");
+        view.apply(&start(3, "mostly", "no_ip"));
+        assert_eq!(words(&view, true), s("", "no_ip"), "a word from later");
+        view.apply(&start(4, "full", "abstract_only"));
+        assert_eq!(words(&view, true), s("full", ""), "the other field's word");
+        view.apply(&start(5, "", ""));
+        assert_eq!(words(&view, true), s("", ""), "an older node says nothing");
     }
 
     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as

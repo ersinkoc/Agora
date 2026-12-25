@@ -1928,6 +1928,8 @@ impl EventSink {
         // home folder, never on a hot path).
         // ADR-0151 (t-10724): whether confined agents get namespaces of their own here, and the fix when the node knows one.
         let (agent_namespaces, agent_namespaces_fix) = crate::agent_namespaces::now();
+        // t-10728, ADR-0083 Amendment B: what confinement really closes here.
+        let (confinement_sockets, confinement_offline) = crate::machine_confinement::now();
         let (root_step_build, root_step_command) = self
             .root_step
             .lock()
@@ -1970,9 +1972,8 @@ impl EventSink {
             root_step_command,
             agent_namespaces,
             agent_namespaces_fix,
-            // The schema step of 2026-12-25: not said before its own build step.
-            confinement_sockets: String::new(),
-            confinement_offline: String::new(),
+            confinement_sockets: confinement_sockets.into(),
+            confinement_offline: confinement_offline.into(),
         }));
     }
 

@@ -289,6 +289,7 @@ snap_struct!(NodeView {
     missing_projects,
     root_step,
     agent_namespaces,
+    confinement,
     typing,
     standby_ready,
     ssh_tunnel,

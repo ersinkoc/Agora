@@ -78,6 +78,10 @@ pub struct NodeView {
     /// fix it knows (`agent_namespaces_fix`), only as [`agora_protocol::agent_namespaces_kept`] keeps them; replaced at each start.
     /// Empty: not known. The code is shown to every window that sees the machine, the fix to the owner's full window only.
     pub agent_namespaces: (String, String),
+    /// What confinement really closes on the machine: `NodeOnline.confinement_sockets` (ADR-0083 Amendment B) and `confinement_offline`
+    /// (t-10728), only as [`agora_protocol::machine_confinement_kept`] keeps them; replaced at each start. Empty: not known. Shown to
+    /// every window that sees the machine.
+    pub confinement: (String, String),
     /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
     /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
     pub typing: Option<agora_protocol::v1::NodeTyping>,
@@ -368,6 +372,7 @@ impl NodeView {
             missing_projects: Vec::new(),
             root_step: None,
             agent_namespaces: Default::default(),
+            confinement: Default::default(),
             typing: None,
             standby_ready: None,
             ssh_tunnel: None,
@@ -2154,6 +2159,11 @@ impl View {
                 // ADR-0151 (t-10724): the same, as kept.
                 n.agent_namespaces =
                     agora_protocol::agent_namespaces_kept(&e.agent_namespaces, &e.agent_namespaces_fix);
+                // t-10728, ADR-0083 Amendment B: the same, so a machine back on an older version is not known again.
+                n.confinement = agora_protocol::machine_confinement_kept(
+                    &e.confinement_sockets,
+                    &e.confinement_offline,
+                );
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }

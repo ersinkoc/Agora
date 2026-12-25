@@ -831,6 +831,27 @@ pub(super) mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-10728, ADR-0083 Amendment B: each `NodeOnline` says what confinement really closes on this machine. (Nothing on Windows while its
+    /// confinement is off, so there this only holds that nothing is claimed.)
+    #[test]
+    fn node_online_says_what_confinement_closes_here() {
+        let dir = std::env::temp_dir().join(format!("agora-online-closes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir, "n1").unwrap();
+        let (sockets, offline) = crate::machine_confinement::now();
+        assert_eq!(!offline.is_empty(), agora_platform::sandbox_supported());
+        for _ in 0..2 {
+            let mark = s.next_seq() - 1;
+            s.node_online("n1");
+            let words = said(&s, mark).into_iter().find_map(|b| match b {
+                Body::NodeOnline(o) => Some((o.confinement_sockets, o.confinement_offline)),
+                _ => None,
+            });
+            assert_eq!(words, Some((sockets.to_string(), offline.to_string())));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0151 Amendment A (t-6046): `NodeOnline` says the root step the update's note leaves, read again each time it is said: while
     /// the node does not run that build; once it does, never again, and the note is gone.
     #[test]

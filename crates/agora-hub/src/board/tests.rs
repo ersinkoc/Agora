@@ -510,6 +510,7 @@ mod board_tests {
                     missing_projects: Vec::new(),
                     root_step: None,
                     agent_namespaces: Default::default(),
+                    confinement: Default::default(),
                     typing: None,
                     standby_ready: None,
                     ssh_tunnel: None,

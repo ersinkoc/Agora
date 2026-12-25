@@ -169,6 +169,23 @@ pub const JOB_REASONS: [&str; 8] = [
     "memory_cap_not_set",
 ];
 
+/// What a machine says confinement really closes there, as a peer keeps it: `NodeOnline.confinement_sockets` (ADR-0083 Amendment B) and
+/// `confinement_offline` (t-10728), each only as one of its words, else empty (not known), so nothing a reader does not understand is
+/// ever shown as more than it is.
+pub fn machine_confinement_kept(sockets: &str, offline: &str) -> (String, String) {
+    let one_of = |word: &str, known: &[&str]| {
+        if known.contains(&word) {
+            word.to_string()
+        } else {
+            String::new()
+        }
+    };
+    (
+        one_of(sockets, &["full", "abstract_only", "none"]),
+        one_of(offline, &["full", "no_ip", "none"]),
+    )
+}
+
 /// ADR-0147 Amendment B: the most keys an `AgentUnreadChanged` carries (`keys`), and so the most an agent's snapshot keeps.
 pub const MAX_UNREAD_KEYS: usize = 64;
 

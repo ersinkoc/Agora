@@ -755,7 +755,7 @@ mod tests {
             (FORMAT, sum.as_str()),
             (
                 14,
-                "b8264ccf5111d71d5c3a18600bba527c12a467a45c15f42fc4a555281494a500"
+                "7ace14e07ebad5cc7dd7429590848532446657017db9cc26fce8184ac2b8d208"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );
