@@ -67,3 +67,65 @@ new message in the protocol.
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
 - "Installing the binary on the machine ... separate follow-ups" is done by ADR-0034.
+
+## Amendment A. A tunnel that was cut frees its own port (2026-12-25)
+
+**Status: Accepted** (the maintainer, 2026-12-25).
+
+### What happens today
+
+The hub's `ssh` notices a dead line after 45 seconds and dials again. The far `sshd` has no such limit by default: its old session keeps
+the port until TCP itself gives up, which can take hours. Every new dial then ends at once, because the port is taken
+(`ExitOnForwardFailure=yes`), and the machine stays offline until somebody signs in there and ends the old session. The node on the
+machine is enrolled with `wss://localhost:<port>/`, so the hub cannot simply use another port: nobody can tell the node while it is cut off.
+
+### Decision
+
+Where the account may run a command, the tunnel runs one small `sh` script on the far machine instead of `-N`. The script is part of the
+`ssh` command line; nothing is written to the far machine's disk.
+
+- The hub sends one empty line every 15 seconds. It carries no data. When none came for five looks in a row, 15 seconds apart, the script
+  ends the `sshd` process of its own session, which frees the port. The hub's next dial (at most 60 seconds apart) then gets in.
+- **How the time is counted.** Plain `sh` has no `read` with a limit (`dash` has none), so a second small process counts the looks and each
+  line sets its count back to nothing. A look is a `sleep` of 15 seconds, not a comparison of clocks: when the far machine slept, at most
+  one look is over at once after it wakes, and a line that is alive has a full minute more to say so.
+- On the hub's side the lines decide nothing. `ServerAliveInterval` and `ServerAliveCountMax` go on saying whether the connection is dead,
+  and a line that cannot be written does not keep a dead `ssh` running.
+- **It can end nothing else.** The script looks for no process and is given no number from outside. At its start it notes its parent. It
+  is a guard only when that parent is an `sshd` process of the same user (named `sshd`, or `sshd-session` since OpenSSH 9.8; no other name
+  counts), and it ends it only while it is still its parent. With anything
+  in between (a wrapper, `tmux`, a forced command) it is no guard.
+- **A shared connection is not ours to end.** When the person's `ssh` settings share one connection to that machine between sessions
+  (`ControlPath`), the far `sshd` process carries their other sessions too, and a hub that stood still for 75 seconds would end those.
+  So before each dial the hub asks `ssh -G`, with the same arguments, what the settings are. Unless the session is its own, it dials
+  with `-N` as before, on the shared connection (some machines are reached only through one signed in by hand), and says so in one line.
+  The same when the settings have a command or an input of their own (`RemoteCommand`, `StdinNull`, `SessionType`), which leave the
+  script no place, and when `ssh -G` fails or takes more than 10 seconds. With the guard the dial itself says `ControlPath=none`, so a
+  change of the settings in between cannot put it on a shared connection.
+- When its input ends, the script ends at once and touches nothing: a clean close is not a cut. No process of it is left behind.
+- An account without a shell, with a forced command, or on Windows falls back to `-N` as today. The hub remembers this until it
+  starts again, so it does not try at every dial. "The account needs no shell
+  privileges" stays true; such a machine only lacks the guard, and the guide names `ClientAliveInterval 15` and `ClientAliveCountMax 3`
+  for its `sshd`.
+- A session an older version left behind has no guard. The hub says that the port is held there, and does not try to end it: nothing
+  proves whose it is.
+
+### What it costs
+
+The hub runs a command on a machine where it ran none for the tunnel itself. The command is fixed text of the program: the machine's name,
+the port or anything else from the configuration is never put into it. It runs with the rights of the account the owner already chose, and
+it does not change what the hub or a node may do (ADR-0020).
+
+### Options
+
+1. Keep `-N` and only say that the port is held. The person still has to sign in to the far machine, or change its `sshd`.
+2. Sign in a second time and end whoever holds the port. It has to guess whose process that is.
+3. **Recommended:** the guard above.
+
+### Acceptance checks
+
+- With a real `sshd` on loopback, in a folder of its own and without a change to the system's: the client is stopped, the port is free
+  within 90 seconds, and the hub's tunnel is up again without a person. A clean close leaves no process and ends nothing.
+- The script under `sh`, `dash` and `bash`, and on macOS: both names of the parent are taken. A parent that is no `sshd`, another user's
+  `sshd`, and a parent that changed are never ended.
+- A refused command falls back once and is remembered. The lines sent are empty.

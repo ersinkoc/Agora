@@ -651,7 +651,7 @@ fn a_machine_added_over_ssh_gets_a_tunnel_the_hub_keeps_open() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\necho \"$@\" >> {}\nexec sleep 60\n",
+            "#!/bin/sh\n[ \"$1\" = -G ] && {{ echo hostname h; exit; }}\necho \"$@\" >> {}\nexec sleep 60\n",
             log.display()
         ),
     )
@@ -748,7 +748,7 @@ fn a_tunnel_whose_far_port_is_held_says_so() {
     let errors = root.join("errors");
     std::fs::write(
         &fake,
-        "#!/bin/sh\necho 'Error: remote port forwarding failed for listen port 17443' >&2\nexit 255\n",
+        "#!/bin/sh\n[ \"$1\" = -G ] && { echo hostname h; exit; }\necho 'Error: remote port forwarding failed for listen port 17443' >&2\nexit 255\n",
     )
     .unwrap();
     {

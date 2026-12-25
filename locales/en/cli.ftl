@@ -1078,6 +1078,11 @@ cli-hub-ssh-down = { $cause ->
         [unreachable] down: the machine cannot be reached. Next try in { $seconds } s.
        *[other] down: ssh ended. Next try in { $seconds } s. Try the same destination with ssh yourself to see why.
     }
+cli-hub-ssh-unguarded = { $why ->
+        [account] { $name }: its SSH account runs no command, so a cut connection cannot free its port there by itself. The tunnel works as before. ClientAliveInterval 15 and ClientAliveCountMax 3 in that machine’s sshd_config do the same.
+        [settings] { $name }: your SSH settings for it share one connection between sessions or set a command of their own, so your Agora leaves that connection alone. The tunnel works as before, but a cut connection may keep its port there for a while.
+       *[unknown] { $name }: ssh did not say what your settings for it are (try ssh -G with the same destination). The tunnel works as before, but a cut connection may keep its port there for a while.
+    }
 cli-hub-ssh-bad = That machine cannot be added. The name needs letters, digits, "." "_" or "-" and must be new; the destination cannot start with "-" or contain spaces.
 cli-hub-ssh-added = Added { $name } to { $file }. Restart your Agora to open its tunnel (the machine's host key must already be in your known_hosts). Then, on { $name }, copy your Agora’s CA ({ $ca }) and run: agora node enroll --hub wss://localhost:{ $port } --ca CA_FILE --code { $code } --id { $name }   (the code is valid for 10 minutes), then: agora node run --project PATH
 cli-hub-ssh-unknown = No SSH machine named { $name }. Add it first with "agora hub ssh add NAME DESTINATION".

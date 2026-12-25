@@ -5,8 +5,8 @@
 //! The system `ssh` is used, so keys, agents, `ProxyJump` and `~/.ssh/config` work as the user already set them up. The hub
 //! never prompts (`BatchMode`) and never trusts an unknown host key (`StrictHostKeyChecking=yes`).
 
-use std::io::Read;
-use std::process::{ChildStderr, Command, Stdio};
+use std::io::{Read, Write};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -77,10 +77,30 @@ pub fn parse_machines(text: &str) -> (Vec<Machine>, usize) {
     (out, skipped)
 }
 
-/// The arguments of the tunnel's `ssh` process. `hub` is the address the hub listens on, as reachable from the hub itself.
-pub fn ssh_args(m: &Machine, hub: &str) -> Vec<String> {
+/// What the tunnel runs on the far machine (ADR-0032 Amendment A, t-15502), so a session whose line was cut frees its port: when no line
+/// came from the hub for five looks it ends its own parent, the `sshd` process of this session. It looks for no process, is given nothing
+/// from outside, and leaves at once (93) unless that parent is an `sshd` of the same user. `LOOK` is the seconds between two looks.
+///
+/// Plain `sh`: `read` has no limit there, so a second process counts and each line sets its count back (`USR1`). A `sleep` rather than a
+/// clock: after the machine slept, a line that is alive has the other looks left. The end of the input ends both and touches nothing. It
+/// goes to the account's own shell as one line in single quotes, so it holds no single quote, backslash or line break.
+const GUARD: &str = "p=$PPID; g(){ [ \"$(ps -o ppid= -p $$ 2>/dev/null|tr -d \" \")\" = \"$p\" ]||return 1; [ \"$(ps -o uid= -p \"$p\" \
+2>/dev/null|tr -d \" \")\" = \"$(id -u)\" ]||return 1; c=$(ps -o comm= -p \"$p\" 2>/dev/null); c=${c%%:*}; c=${c##*/}; [ \
+\"$c\" = sshd ]||[ \"$c\" = sshd-session ]; }; k(){ kill $s 2>/dev/null; exit 0; }; g||exit 93; ( n=0; r=0; s=; trap \
+\"r=1\" USR1; trap k TERM; echo agora-tunnel-guard; exec >/dev/null 2>&1 </dev/null; while [ $n -lt 5 ]; do sleep LOOK & \
+s=$!; wait $s; if [ $r = 1 ]; then r=0; n=0; kill $s 2>/dev/null; else n=$((n+1)); fi; done; g&&kill \"$p\" ) & w=$!; \
+while read -r x; do kill -USR1 $w 2>/dev/null; done; kill $w 2>/dev/null; wait $w; exit 0";
+const GUARD_READY: &str = "agora-tunnel-guard";
+/// `ssh`'s own exit status when the connection, and not the command, failed.
+const SSH_FAILED: i32 = 255;
+
+/// How often the hub sends the guard an empty line, and how far apart the guard's looks are.
+const LOOK: Duration = Duration::from_secs(15);
+
+/// The arguments of the tunnel's `ssh` process. `hub` is the address the hub listens on, as reachable from the hub itself. With `guard`
+/// it runs [`GUARD`] with that many seconds between two looks, else no command.
+pub fn ssh_args(m: &Machine, hub: &str, guard: Option<u64>) -> Vec<String> {
     let mut a: Vec<String> = [
-        "-N",
         "-T",
         "-o",
         "BatchMode=yes",
@@ -98,9 +118,106 @@ pub fn ssh_args(m: &Machine, hub: &str) -> Vec<String> {
     .map(|s| (*s).to_string())
     .collect();
     a.push(format!("127.0.0.1:{}:{hub}", m.port));
+    if guard.is_none() {
+        a.push("-N".into());
+    }
     a.push("--".into());
     a.push(m.destination.clone());
+    if let Some(look_s) = guard {
+        let script = GUARD.replace("LOOK", &look_s.to_string());
+        a.push(format!("exec sh -c '{script}'"));
+    }
     a
+}
+
+/// Why a tunnel is dialed without [`GUARD`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoGuard {
+    /// The account runs no command for us. Kept until the hub starts again.
+    Account,
+    /// The person's `ssh` settings for this machine share one connection between sessions (`ControlPath`), so the far process belongs to
+    /// their other sessions too and is not ours to end; or they set a command or an input of their own, which leaves ours no place.
+    Settings,
+    /// `ssh -G` did not say what the settings are.
+    Unknown,
+}
+
+impl NoGuard {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::Settings => "settings",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How long `ssh -G` may take: a `Match exec` of the person's settings runs a program of theirs.
+const SETTINGS_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether the connection that `args` make is a session of its own that runs our command, asked of `ssh` itself (`-G` prints the settings
+/// in force and connects to nothing).
+fn own_session(program: &str, args: &[String], stop: &AtomicBool) -> Result<(), NoGuard> {
+    let mut child = Command::new(program)
+        .arg("-G")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| NoGuard::Unknown)?;
+    let (tell, said) = std::sync::mpsc::channel();
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = out.read_to_end(&mut text);
+            tell.send(text)
+        });
+    }
+    let started = Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if started.elapsed() < SETTINGS_WAIT && !stop.load(Ordering::SeqCst) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    if !ok {
+        return Err(NoGuard::Unknown);
+    }
+    let said = said.recv_timeout(SAID_WAIT).map_err(|_| NoGuard::Unknown)?;
+    settings_leave_it_ours(&String::from_utf8_lossy(&said))
+}
+
+/// Reads what `ssh -G` printed: one setting a line, its name in small letters first. A setting that is not there has its default.
+fn settings_leave_it_ours(said: &str) -> Result<(), NoGuard> {
+    let value = |name: &str| {
+        said.lines().find_map(|l| {
+            let (n, v) = l.trim().split_once(' ')?;
+            n.eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    };
+    // Every `ssh -G` prints the host's name; without it this was not its answer.
+    if value("hostname").is_none() {
+        return Err(NoGuard::Unknown);
+    }
+    let is =
+        |name: &str, default: &str| value(name).is_none_or(|v| v.eq_ignore_ascii_case(default));
+    if is("controlpath", "none")
+        && is("remotecommand", "none")
+        && is("stdinnull", "no")
+        && is("sessiontype", "default")
+    {
+        Ok(())
+    } else {
+        Err(NoGuard::Settings)
+    }
 }
 
 /// Why a tunnel is not up, from what `ssh` said when it ended. The words are kept in `ssh-status`, so they never change.
@@ -204,6 +321,8 @@ pub enum State {
         reason: String,
         retry_ms: u64,
     },
+    /// This tunnel is dialed without [`GUARD`]. Said again only when the reason is another one.
+    Unguarded(NoGuard),
 }
 
 /// How restarts are paced.
@@ -215,6 +334,8 @@ pub struct Backoff {
     pub healthy: Duration,
     /// How long a process must live before the tunnel is called `Up` (`ExitOnForwardFailure` ends failures quickly).
     pub settle: Duration,
+    /// How often the far machine is sent a line, and how far apart its looks are (whole seconds).
+    pub look: Duration,
 }
 
 impl Default for Backoff {
@@ -224,6 +345,7 @@ impl Default for Backoff {
             max: Duration::from_secs(60),
             healthy: Duration::from_secs(60),
             settle: Duration::from_secs(3),
+            look: LOOK,
         }
     }
 }
@@ -281,9 +403,9 @@ impl Dialer {
                 Arc::clone(&on_state),
                 Arc::clone(&on_child),
             );
-            let (args, program) = (ssh_args(&m, hub), program.to_string());
+            let (hub, program) = (hub.to_string(), program.to_string());
             std::thread::spawn(move || {
-                supervise(&m, &program, &args, backoff, &stop, &*on_state, &*on_child)
+                supervise(&m, &program, &hub, backoff, &stop, &*on_state, &*on_child)
             });
         }
         Self { stop }
@@ -298,23 +420,92 @@ fn nap(total: Duration, stop: &AtomicBool) {
     }
 }
 
+/// Once the far side says [`GUARD_READY`] (the flag), an empty line every `look` until the returned end is dropped. Whatever else the far side says
+/// is read and forgotten. A line that cannot be written ends it: whether the connection is dead is `ssh`'s own to say.
+fn keep_guard(
+    mut to: ChildStdin,
+    mut from: ChildStdout,
+    look: Duration,
+) -> (std::sync::mpsc::Sender<()>, Arc<AtomicBool>) {
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let guarding = Arc::new(AtomicBool::new(false));
+    let said = Arc::clone(&guarding);
+    std::thread::spawn(move || {
+        let (mut line, mut buf) = (Vec::new(), [0u8; 1024]);
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            for b in &buf[..n] {
+                if *b != b'\n' {
+                    // One more than the word is enough to know another line.
+                    if line.len() <= GUARD_READY.len() {
+                        line.push(*b);
+                    }
+                    continue;
+                }
+                if line == GUARD_READY.as_bytes() {
+                    said.store(true, Ordering::SeqCst);
+                    let _ = ready.send(());
+                }
+                line.clear();
+            }
+        }
+    });
+    let (tunnel, ended) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError::Timeout;
+        if is_ready.recv().is_err() {
+            return;
+        }
+        while to.write_all(b"\n").and_then(|()| to.flush()).is_ok()
+            && ended.recv_timeout(look) == Err(Timeout)
+        {}
+    });
+    (tunnel, guarding)
+}
+
 fn supervise(
     m: &Machine,
     program: &str,
-    args: &[String],
+    hub: &str,
     b: Backoff,
     stop: &AtomicBool,
     on_state: &(dyn Fn(&str, &State) + Send + Sync),
     on_child: &(dyn Fn(&str, Option<u32>) + Send + Sync),
 ) {
     let mut wait = b.initial;
-    while !stop.load(Ordering::SeqCst) {
+    let (mut runs_commands, mut told) = (true, None);
+    'dial: while !stop.load(Ordering::SeqCst) {
+        let mut args = ssh_args(m, hub, Some(b.look.as_secs()));
+        // Asked before every dial: the settings are a file the person may change while the hub runs.
+        let no_guard = if runs_commands {
+            own_session(program, &args, stop).err()
+        } else {
+            Some(NoGuard::Account)
+        };
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let guarded = no_guard.is_none();
+        if guarded {
+            // As the settings say already; written out, a change of the file in between cannot put us on a shared connection.
+            args.splice(0..0, ["-o".to_string(), "ControlPath=none".to_string()]);
+        } else {
+            args = ssh_args(m, hub, None);
+        }
+        if let Some(why) = no_guard.filter(|_| no_guard != told) {
+            on_state(&m.name, &State::Unguarded(why));
+        }
+        told = no_guard;
+        let (stdin, stdout) = if guarded {
+            (Stdio::piped(), Stdio::piped())
+        } else {
+            (Stdio::null(), Stdio::null())
+        };
         on_state(&m.name, &State::Connecting);
         let started = Instant::now();
         let (cause, reason) = match Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .args(&args)
+            .stdin(stdin)
+            .stdout(stdout)
             .stderr(Stdio::piped())
             .spawn()
         {
@@ -325,6 +516,11 @@ fn supervise(
                 if let Some(err) = child.stderr.take() {
                     std::thread::spawn(move || tell.send(last_words(err)));
                 }
+                let lines = child
+                    .stdin
+                    .take()
+                    .zip(child.stdout.take())
+                    .map(|(to, from)| keep_guard(to, from, b.look));
                 let mut up = false;
                 loop {
                     if stop.load(Ordering::SeqCst) {
@@ -336,6 +532,18 @@ fn supervise(
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             on_child(&m.name, None);
+                            // The far side ended our command and not the connection: this account runs none for us, or it cannot be a
+                            // guard there. Without a command, at once.
+                            let was_guard = lines
+                                .as_ref()
+                                .is_some_and(|(_, guarding)| guarding.load(Ordering::SeqCst));
+                            if guarded
+                                && !was_guard
+                                && status.code().is_some_and(|c| c != SSH_FAILED)
+                            {
+                                runs_commands = false;
+                                continue 'dial;
+                            }
                             // A program `ssh` left behind (a `ProxyCommand`, a shared connection) may keep the pipe open: only its
                             // last words are then missing.
                             let said = said.recv_timeout(SAID_WAIT).unwrap_or_default();
@@ -409,7 +617,8 @@ mod tests {
     #[test]
     fn the_command_line_is_fixed_safe_and_ends_with_the_destination_after_dashes() {
         let m = Machine::new("box", "u@h", 17443).unwrap();
-        let a = ssh_args(&m, "127.0.0.1:7443");
+        let a = ssh_args(&m, "127.0.0.1:7443", None);
+        assert!(a.contains(&"-N".to_string()));
         assert!(a.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
         assert!(a
             .windows(2)
@@ -421,6 +630,45 @@ mod tests {
             .windows(2)
             .any(|w| w == ["-R", "127.0.0.1:17443:127.0.0.1:7443"]));
         assert_eq!(&a[a.len() - 2..], ["--", "u@h"]);
+        // With the guard the command is one word more, fixed but for the seconds, and safe in the account's own shell.
+        let g = ssh_args(&m, "127.0.0.1:7443", Some(15));
+        assert!(!g.contains(&"-N".to_string()));
+        assert_eq!(&g[g.len() - 3..g.len() - 1], ["--", "u@h"]);
+        let script = g.last().unwrap();
+        let inner = script
+            .strip_prefix("exec sh -c '")
+            .and_then(|s| s.strip_suffix('\''))
+            .unwrap();
+        assert!(!inner.contains(['\'', '\\', '\n']) && inner.contains("sleep 15 &"));
+        assert!(!inner.contains("17443") && !inner.contains("LOOK"));
+    }
+
+    /// The lines are those of `ssh -G` of OpenSSH 10.2; a `ControlPath` of none is left out there, older ones print it.
+    #[test]
+    fn the_settings_that_leave_the_session_ours() {
+        let common = "host box\nhostname 10.0.0.1\nport 22\ncontrolmaster false\n";
+        for (more, want) in [
+            ("", Ok(())),
+            (
+                "sessiontype default\nstdinnull no\ncontrolpersist no\n",
+                Ok(()),
+            ),
+            ("controlpath none\nremotecommand none\n", Ok(())),
+            (
+                "controlpath /home/u/.ssh/cm-e1513645\n",
+                Err(NoGuard::Settings),
+            ),
+            ("remotecommand tmux attach\n", Err(NoGuard::Settings)),
+            ("stdinnull yes\n", Err(NoGuard::Settings)),
+            ("sessiontype none\n", Err(NoGuard::Settings)),
+        ] {
+            assert_eq!(
+                settings_leave_it_ours(&format!("{common}{more}")),
+                want,
+                "{more}"
+            );
+        }
+        assert_eq!(settings_leave_it_ours(""), Err(NoGuard::Unknown));
     }
 
     /// t-15502: the messages are those of OpenSSH 9 and 10.
@@ -469,8 +717,14 @@ mod tests {
         use super::*;
         use std::sync::Mutex;
 
+        /// `body` is the tunnel; asked for the settings (`-G`), it says that nothing is shared.
         fn fake(dir: &std::path::Path, body: &str) -> String {
+            fake_with(dir, "echo hostname h", body)
+        }
+
+        fn fake_with(dir: &std::path::Path, settings: &str, body: &str) -> String {
             use std::os::unix::fs::PermissionsExt;
+            let body = format!("if [ \"$1\" = -G ]; then {settings}; exit; fi\n{body}");
             let p = dir.join("ssh");
             std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -483,6 +737,7 @@ mod tests {
                 max: Duration::from_millis(80),
                 healthy: Duration::from_secs(60),
                 settle: Duration::from_millis(100),
+                look: Duration::from_secs(1),
             }
         }
 
@@ -577,6 +832,206 @@ mod tests {
                 );
                 assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(want), "{tag}");
             }
+        }
+
+        /// ADR-0032 Amendment A: an account that runs no command gets the tunnel without one, at once and for good.
+        #[test]
+        fn an_account_that_runs_no_command_gets_the_plain_tunnel_and_is_not_asked_again() {
+            let dir = tmp("plain");
+            let log = dir.join("log");
+            let program = fake(
+                &dir,
+                &format!(
+                    "case \"$*\" in *{GUARD_READY}*) echo guard >> {log}; echo 'This account is not available.'; exit 1;; esac\necho \"$@\" >> {log}\nexit 255",
+                    log = log.display()
+                ),
+            );
+            let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            let _d = Dialer::start(
+                vec![Machine::new("box", "u@h", 17443).unwrap()],
+                "127.0.0.1:7443",
+                &program,
+                quick(),
+                Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+            );
+            let t0 = Instant::now();
+            let said = loop {
+                let said = std::fs::read_to_string(&log).unwrap_or_default();
+                if said.lines().count() >= 4 {
+                    break said;
+                }
+                assert!(t0.elapsed() < Duration::from_secs(10), "{said}");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let lines: Vec<&str> = said.lines().collect();
+            assert_eq!(lines[0], "guard");
+            assert!(
+                lines[1..].iter().all(|l| l.ends_with("-N -- u@h")),
+                "{said}"
+            );
+            let seen = seen.lock().unwrap();
+            assert_eq!(
+                seen[..3],
+                [
+                    State::Connecting,
+                    State::Unguarded(NoGuard::Account),
+                    State::Connecting
+                ]
+            );
+            let unguarded = |s: &&State| matches!(s, State::Unguarded(_));
+            assert_eq!(seen.iter().filter(unguarded).count(), 1);
+        }
+
+        /// agent-305's review: on a connection the person's settings share, the far `sshd` carries their other sessions too, so no guard
+        /// is ever sent there and the shared connection is used as before. The same when `ssh -G` fails.
+        #[test]
+        fn only_a_connection_of_its_own_gets_the_guard() {
+            for (tag, settings, want) in [
+                ("own", "echo hostname h; echo controlpath none", None),
+                (
+                    "shared",
+                    "echo hostname h; echo controlpath /home/u/.ssh/cm-1",
+                    Some(NoGuard::Settings),
+                ),
+                (
+                    "failed",
+                    "echo hostname h; exit 255",
+                    Some(NoGuard::Unknown),
+                ),
+            ] {
+                let dir = tmp(tag);
+                let log = dir.join("log");
+                let program = fake_with(
+                    &dir,
+                    settings,
+                    &format!("echo \"$*\" >> {}\nexit 255", log.display()),
+                );
+                let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+                let s = Arc::clone(&seen);
+                let d = Dialer::start(
+                    vec![Machine::new("box", "u@h", 17443).unwrap()],
+                    "127.0.0.1:7443",
+                    &program,
+                    quick(),
+                    Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+                );
+                let t0 = Instant::now();
+                let said = loop {
+                    let said = std::fs::read_to_string(&log).unwrap_or_default();
+                    if said.matches("-R 127.0.0.1").count() >= 3 {
+                        break said;
+                    }
+                    assert!(t0.elapsed() < Duration::from_secs(10), "{tag}: {said}");
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                drop(d);
+                assert_eq!(said.contains(GUARD_READY), want.is_none(), "{tag}: {said}");
+                assert_eq!(
+                    said.contains("ControlPath=none"),
+                    want.is_none(),
+                    "{tag}: a shared connection is left to the settings: {said}"
+                );
+                let told: Vec<NoGuard> = seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|s| match s {
+                        State::Unguarded(why) => Some(*why),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(told, want.into_iter().collect::<Vec<_>>(), "{tag}: once");
+            }
+        }
+
+        /// A stand-in for the session's `sshd`: a shell under that name, so the guard finds the parent it looks for.
+        #[cfg(target_os = "linux")]
+        fn session(dir: &std::path::Path, name: &str) -> String {
+            let p = dir.join(name);
+            if !p.exists() {
+                std::os::unix::fs::symlink("/bin/bash", &p).unwrap();
+            }
+            p.display().to_string()
+        }
+
+        /// ADR-0032 Amendment A: a session that hears nothing for five looks ends itself and nothing else; under any other parent there
+        /// is no guard; the end of the input ends the guard alone.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_guard_ends_only_its_own_silent_session() {
+            let dir = tmp("guard");
+            let command = ssh_args(&Machine::new("box", "h", 1).unwrap(), "x", Some(1));
+            let run = |name: &str| {
+                Command::new(session(&dir, name))
+                    .args([
+                        "-c",
+                        &format!(
+                            "{}; exit $?",
+                            command.last().unwrap().strip_prefix("exec ").unwrap()
+                        ),
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            };
+            let mut other = run("sshdx");
+            assert_eq!(other.wait().unwrap().code(), Some(93), "no guard");
+            let silent = ["sshd", "sshd-session"].map(run);
+            let mut closed = run("sshd");
+            let mut word = [0u8; 18];
+            closed
+                .stdout
+                .as_mut()
+                .unwrap()
+                .read_exact(&mut word)
+                .unwrap();
+            assert_eq!(word, *b"agora-tunnel-guard");
+            drop(closed.stdin.take());
+            assert_eq!(closed.wait().unwrap().code(), Some(0), "a clean close");
+            let t0 = Instant::now();
+            for mut child in silent {
+                let status = loop {
+                    if let Some(s) = child.try_wait().unwrap() {
+                        break s;
+                    }
+                    assert!(
+                        t0.elapsed() < Duration::from_secs(20),
+                        "the port stays held"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(status.code(), None, "ended by the guard's signal");
+            }
+        }
+
+        /// The supervisor's lines keep a session alive past the time a silent one would end.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_lines_sent_keep_a_living_session() {
+            let dir = tmp("lines");
+            let sshd = session(&dir, "sshd");
+            let log = dir.join("log");
+            let program = fake(
+                &dir,
+                &format!(
+                    "for last; do :; done\necho start >> {}\nexec {sshd} -c \"${{last#exec }}; exit \\$?\"",
+                    log.display()
+                ),
+            );
+            let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            let _d = Dialer::start(
+                vec![Machine::new("box", "h", 17443).unwrap()],
+                "127.0.0.1:7443",
+                &program,
+                quick(),
+                Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+            );
+            std::thread::sleep(Duration::from_secs(8));
+            assert_eq!(*seen.lock().unwrap(), [State::Connecting, State::Up]);
+            assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\n");
         }
 
         /// mac/agent-40 (RM-08): the caller hears each ssh process's id when it starts and `None` once it was ended.

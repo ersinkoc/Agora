@@ -3130,11 +3130,15 @@ fn on_child_state(
                 State::Up => {
                     told.remove(name);
                 }
+                State::Unguarded(why) => say.err(
+                    key!("cli-hub-ssh-unguarded"),
+                    &[("name", name.into()), ("why", why.word().into())],
+                ),
                 _ => {}
             }
             drop(told);
             let text = match st {
-                State::Connecting => "connecting".to_string(),
+                State::Connecting | State::Unguarded(_) => "connecting".to_string(),
                 State::Up => "up".to_string(),
                 State::Down {
                     cause,

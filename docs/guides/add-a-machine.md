@@ -167,8 +167,9 @@ while you use the window and press Ctrl+C when finished.
 On the hub machine, use `agora hub ssh add NAME DESTINATION` with a name for the machine and the destination
 you use with SSH. Follow the setup commands it prints. `agora hub ssh` lists these machines and says why one is not
 connected: its port is still held there, it refused the sign-in, its SSH key is not known, or it cannot be reached.
-After a cut line the port can stay held for a long time. Add `ClientAliveInterval 15` and `ClientAliveCountMax 3` to
-that machine's `sshd_config` to free it within a minute. Keep `agora node stdio` for programs that speak the
+After a cut line the tunnel frees its port there by itself within a minute and a half. If the SSH account may run no
+command, the machine runs Windows, or your SSH settings share one connection to it (`ControlPath`), it cannot: add `ClientAliveInterval 15` and `ClientAliveCountMax 3` to its
+`sshd_config` instead. Keep `agora node stdio` for programs that speak the
 local control protocol over standard input and output. It gives the caller local control, so keep it private.
 
 ## Check an agent's installed version

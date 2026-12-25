@@ -1022,6 +1022,11 @@ cli-hub-ssh-down = { $cause ->
         [unreachable] kapalı: makineye ulaşılamıyor. { $seconds } sn sonra yeniden denenecek.
        *[other] kapalı: ssh sonlandı. { $seconds } sn sonra yeniden denenecek. Nedenini görmek için aynı hedefe kendiniz ssh ile bağlanmayı deneyin.
     }
+cli-hub-ssh-unguarded = { $why ->
+        [account] { $name }: SSH hesabı komut çalıştırmıyor, bu yüzden kopan bir bağlantı oradaki portu kendiliğinden boşaltamaz. Tünel önceki gibi çalışır. O makinenin sshd_config dosyasındaki ClientAliveInterval 15 ve ClientAliveCountMax 3 aynı işi görür.
+        [settings] { $name }: SSH ayarlarınız bu makine için tek bağlantıyı oturumlar arasında paylaşıyor ya da kendi komutunu veriyor, bu yüzden Agora o bağlantıya dokunmuyor. Tünel önceki gibi çalışır, ama kopan bir bağlantı oradaki portu bir süre tutabilir.
+       *[unknown] { $name }: ssh, bu makine için ayarlarınızı bildirmedi (aynı hedefle ssh -G komutunu deneyin). Tünel önceki gibi çalışır, ama kopan bir bağlantı oradaki portu bir süre tutabilir.
+    }
 cli-hub-ssh-bad = Bu makine eklenemez. Ad yalnızca harf, rakam, ".", "_" veya "-" içerebilir ve daha önce kullanılmamış olmalıdır; hedef "-" ile başlayamaz ve boşluk içeremez.
 cli-hub-ssh-added = { $name } makinesi { $file } dosyasına eklendi. Tünelini açmak için Agora'yı yeniden başlatın (makinenin sunucu anahtarı known_hosts dosyanızda olmalı). Sonra Agora'nın CA sertifikasını ({ $ca }) { $name } makinesine kopyalayıp orada şunu çalıştırın: agora node enroll --hub wss://localhost:{ $port } --ca CA_DOSYASI --code { $code } --id { $name }   (kod 10 dakika geçerli), ardından: agora node run --project YOL
 cli-hub-ssh-unknown = { $name } adında bir SSH makinesi yok. Önce "agora hub ssh add AD HEDEF" ile ekleyin.
