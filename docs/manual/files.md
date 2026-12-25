@@ -206,3 +206,17 @@ Confinement on Windows is off unless the machine turns it on. A confined agent c
 settings, the names of your installed programs and your policies stay closed to it, as the files in your profile do. Windows
 PowerShell 5.1 and PowerShell 7 read a policy value in `HKCU` each time they start, so they do not start in a confined agent; its
 shell is `cmd`, and `agora doctor` says why. This is a limit of the rule that keeps your registry closed, not a fault to report.
+
+## Checking a shared Git folder on Windows
+
+If Git reports that `.git/index.lock` already exists, wait for the other commands to finish.
+Never remove or rename the lock while any Git command is running in that checkout. An empty file
+can still be in use. If you cannot tell who holds it, leave it in place and ask the other users.
+
+For a quick check in the project's terminal, you can avoid two common index updates:
+
+- `git --no-optional-locks status --short` lists staged, unstaged and untracked files.
+- `git -c diff.autoRefreshIndex=false diff HEAD` shows the patch for tracked files since the
+  last commit. With `--raw`, Git can also list files whose timestamp alone changed.
+
+These options apply to that one command. They do not clear a lock or change how agents run Git.

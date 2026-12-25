@@ -80,3 +80,28 @@ large-index controls differed by over four times, so those timings cannot isolat
 | 1.0 MB | 9.9 / 9.8 | 10.5 / 10.5 | 3,094 / 3,023 | 3,183 / 3,043 |
 | 16.8 MB | 84.5 / 84.0 | 87.0 / 87.7 | 3,771 / 1,677 | 2,333 / 1,713 |
 | 67.6 MB | 476.0 / 475.9 | 505.0 / 498.2 | 7,152 / 1,617 | 4,289 / 1,750 |
+
+## Commands in an agent session on Windows (t-15472)
+
+On WHITE on 2026-12-25, in a new local repository with Git 2.56.1.windows.1, one tracked file
+had a staged edit, another an unstaged edit and a third only a timestamp change before each read.
+We compared the index bytes and modification time before and after each command, ten times each.
+
+| Git command | Runs that changed the index |
+| --- | ---: |
+| `git status --short` | 10 |
+| `git --no-optional-locks status --short` | 0 |
+| `git diff HEAD` | 10 |
+| `git --no-optional-locks diff HEAD` | 10 |
+| `git -c diff.autoRefreshIndex=false diff HEAD` | 0 |
+| `git -c diff.autoRefreshIndex=false diff --raw HEAD` | 0 |
+
+Both status forms listed the two edits. All three patches showed the same edits. The raw list
+also named the touched file. No command left a lock behind. The test did not measure transient
+locks or identify the command in the original session. The [manual](../manual/files.md) gives
+per-command options. No settings changed for the machine or for agents.
+
+At 06:23:15 on 2026-12-24 the observed process chain was Git (69712), Git (19536), Claude Code
+(29448), terminal keeper (19584). Both Git processes had ended by 06:25. Later, at 20:34:01,
+the owner of another empty lock was unknown. With no Git running in the checkout and after an
+exclusive open, the file was preserved as `.git/index.lock.stale-20261224-203401-agent170`.

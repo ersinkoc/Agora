@@ -25,15 +25,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
   Safari panning to the field. Check visibility and scroll position on a device before changing the layout.
 
-- **An agent session's Git process can leave an empty index lock (win, t-14204).** On WHITE on 2026-12-24 at 06:23:15,
-  Windows Restart Manager identified the checkout's `.git/index.lock` owner as Git (69712), started by Git (19536),
-  under Claude Code (29448) and the terminal keeper (19584). Both Git processes had ended by 06:25 and the file
-  still blocked writes. The session reported no manual Git command then. No arguments or file contents were collected.
-  Check whether the session's own Git reads can avoid optional writes. The node's private index cannot change those
-  separate processes. Never discard a lock on age alone. Again on 2026-12-24 at 20:34:01: a 0-byte lock with no Git of the
-  checkout running and its owner unknown; after an exclusive open it was moved aside as
-  `.git/index.lock.stale-20261224-203401-agent170`, not deleted.
-
 - **`agora doctor` reads only the mode bits of the worktrees folder on macOS** (agent-36, 2026-12-24). An access list
   (`chmod +a "everyone allow list,search"`, shown by `ls -le`) can let others into a folder whose mode stays 0700, and
   `folder_access` does not read it. Nothing of Agora's makes such a list; reading it needs the ACL calls of macOS.

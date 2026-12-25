@@ -211,3 +211,18 @@ Windows’ta makine etkinleştirmedikçe sınırlama kapalıdır. Sınırlı aja
 Profilinizdeki dosyalar gibi ayarlarınız, kurulu program adlarınız ve ilkeleriniz de erişime kapalıdır.
 Windows PowerShell 5.1 ve PowerShell 7 her başlangıçta `HKCU` içinden bir ilke değeri okudukları için sınırlı ajanda başlamaz.
 Ajanın kabuğu `cmd` olur. `agora doctor` nedenini açıklar. Bu davranış kayıt defterinizi koruyan kuralın sonucudur. Hata bildirmeniz gerekmez.
+
+## Windows’ta ortak Git klasörünü kontrol etme
+
+Git, `.git/index.lock` dosyasının zaten var olduğunu bildirirse diğer komutların bitmesini bekleyin.
+Bu klasörde herhangi bir Git komutu çalışırken kilidi silmeyin veya yeniden adlandırmayın. Boş bir
+dosya da kullanımda olabilir. Kilidi kimin tuttuğunu anlayamıyorsanız dosyaya dokunmayın ve klasörü
+paylaştığınız kişilere sorun.
+
+Projenin terminalinde durumu kontrol ederken Git’in dizini güncellemesini şu iki komutta önleyebilirsiniz:
+
+- `git --no-optional-locks status --short` kayda hazırlanan, henüz hazırlanmayan ve izlenmeyen dosyaları listeler.
+- `git -c diff.autoRefreshIndex=false diff HEAD` izlenen dosyalarda son kayıttan bu yana yapılan
+  değişiklikleri gösterir. `--raw` eklerseniz yalnızca zaman damgası değişen dosyalar da listelenebilir.
+
+Bu seçenekler yalnızca o komut için geçerlidir. Kilidi kaldırmaz ve ajanların Git’i nasıl çalıştırdığını değiştirmez.
