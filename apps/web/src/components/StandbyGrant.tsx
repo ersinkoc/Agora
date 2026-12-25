@@ -56,9 +56,16 @@ export function StandbyFollowingLine({ m, now, owner, confirmAddressFirst }: { m
       <Icon name={f.state === 'up-to-date' ? 'restore' : 'warn'} className="size-3.5 shrink-0" />{text}
     </p>
     {owner && <p className="m-0 text-xs text-muted wrap-anywhere" data-standby-check>
-      {t(confirmAddressFirst ? 'standby-check-address' : 'standby-check', { name: visible(m.name) })}
+      {m.notReady === '' ? t('standby-ready')
+        : m.notReady && !confirmAddressFirst ? t('standby-not-ready', { reason: m.notReady, name: visible(m.name) })
+          : t(confirmAddressFirst ? 'standby-check-address' : 'standby-check', { name: visible(m.name) })}
     </p>}
   </>;
+}
+
+/** ADR-0032: why an offline machine that is reached over SSH cannot be (the owner's window only). */
+export function TunnelLine({ m }: { m: MachineModel }) {
+  return m.tunnel ? <p className="m-0 text-xs text-muted wrap-anywhere" data-tunnel={m.tunnel}>{t('machine-tunnel', { reason: m.tunnel })}</p> : null;
 }
 
 /** Whether to warn the owner: there is a standby machine, and none of them is up to date. */

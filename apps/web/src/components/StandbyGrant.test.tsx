@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { setTakeOverAccess, type TakeOverAccess } from '../net/standbyGrant';
 import type { MachineModel } from '../net/view';
-import { noStandbyUpToDate, StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine } from './StandbyGrant';
+import { noStandbyUpToDate, StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, TunnelLine } from './StandbyGrant';
 import { applyEvent, followingOf, fromSnapshot, machines } from '../net/view';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -140,6 +140,66 @@ describe('how the standby machine follows (t-947 4d-4)', () => {
     expect(of('laptop')).toEqual({ state: 'behind', sinceMs: 900 });
     applyEvent(v, 3, change('hub', 0));
     expect(of('laptop')).toBeUndefined();
+  });
+
+  it('says whether the standby could take over only beside its permission, and why its SSH connection fails only while it is offline', () => {
+    const grant = (allowed: boolean, serial: number) => ({ groupId: 'g', nodeId: 'laptop', allowed, serial, issuedAtMs: 1, signerDeviceId: 'b', signature: new Uint8Array(64) });
+    const v = fromSnapshot({ nodes: [
+      { nodeId: 'laptop', hostname: 'laptop', online: true, standbyFollowing: 1, standbyGrant: grant(true, 1), standbyReady: { state: 2, reason: 'no_commit' } },
+      { nodeId: 'build', hostname: 'build', online: false, standbyReady: { state: 1 }, sshTunnel: { nodeId: 'build', reason: 'host_key' } },
+    ] });
+    const of = (id: string) => machines(v).find((m) => m.id === id)!;
+    let seq = 0;
+    const said = (producerId: string, e: object) => applyEvent(v, ++seq, { producerId, seq, atMs: 900, ...e } as Parameters<typeof applyEvent>[2]);
+    const ready = (state: number, reason = '') => ({ body: 'standbyReadyChanged', standbyReadyChanged: { state, reason } });
+    const tunnel = (reason: string) => ({ body: 'sshTunnelChanged', sshTunnelChanged: { nodeId: 'build', reason } });
+    const link = (nodeId: string, up: boolean, generation: number) => ({ body: 'nodeLink', nodeLink: { nodeId, up, generation } });
+    expect(of('laptop').notReady).toBe('no_commit');
+    expect(of('build').notReady).toBeUndefined();
+    said('laptop', ready(1));
+    expect(of('laptop').notReady).toBe('');
+    said('laptop', ready(2));
+    expect(of('laptop').notReady).toBe('other');
+    said('hub', { body: 'standbyGrantChanged', standbyGrantChanged: { grant: grant(false, 2) } });
+    expect(of('laptop').notReady).toBeUndefined();
+    said('hub', { body: 'standbyGrantChanged', standbyGrantChanged: { grant: grant(true, 3) } });
+    said('hub', link('laptop', true, 5));
+    expect(of('laptop').notReady).toBeUndefined();
+
+    expect(of('build').tunnel).toBe('host_key');
+    said('build', tunnel('other'));
+    expect(of('build').tunnel).toBe('host_key');
+    said('hub', tunnel('unreachable'));
+    expect(of('build').tunnel).toBe('unreachable');
+    said('hub', link('build', true, 5));
+    said('hub', tunnel('port_held'));
+    expect(of('build').tunnel).toBeUndefined();
+    said('hub', link('build', false, 5));
+    expect(of('build').tunnel).toBe('port_held');
+    said('hub', tunnel(''));
+    expect(of('build').tunnel).toBeUndefined();
+  });
+
+  it('words each reason, and one it does not know without naming it', () => {
+    const m = machine({ following: { state: 'up-to-date', sinceMs: 1 } });
+    const check = () => host.querySelector('[data-standby-check]')?.textContent ?? '';
+    const show = (over: Partial<MachineModel>, first = false) => act(() => root.render(<StandbyFollowingLine m={{ ...m, ...over }} now={2} owner confirmAddressFirst={first} />));
+    show({ notReady: '' });
+    expect(check()).toBe(t('standby-ready'));
+    show({ notReady: 'no_copy' });
+    expect(check()).toContain('no standby copy');
+    expect(check()).toContain('agora status on Build server');
+    show({ notReady: 'a_newer_word' });
+    expect(check()).not.toContain('a_newer_word');
+    show({ notReady: 'address' }, true);
+    expect(check()).toBe(t('standby-check-address', { name: 'Build server' }));
+    act(() => root.render(<TunnelLine m={machine()} />));
+    expect(host.textContent).toBe('');
+    for (const reason of ['port_held', 'signin_refused', 'host_key', 'unreachable', 'other', 'a_newer_word']) {
+      act(() => root.render(<TunnelLine m={machine({ tunnel: reason })} />));
+      expect(host.textContent).toContain('SSH connection');
+      expect(host.textContent).not.toContain('_');
+    }
   });
 
   it('resets TakeOverConfirm busy and ignores stale onClose when target machine changes in flight', async () => {

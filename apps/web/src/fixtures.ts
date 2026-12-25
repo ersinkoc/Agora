@@ -139,6 +139,11 @@ function demoStandbyBehind(): boolean {
   try { return new URLSearchParams(location.search).has('demo-standby-behind'); } catch { return false; }
 }
 
+/** `?demo-machine-reasons` (screenshots only, as `?demo-standby-behind`): the standby cannot take over and an offline machine's SSH fails. */
+const demoMachineReasons = () => {
+  try { return new URLSearchParams(location.search).has('demo-machine-reasons'); } catch { return false; }
+};
+
 /** `?demo-root-step` (screenshots only, as `?demo-standby-behind`): the Laptop has one step as administrator left after an update
  *  (ADR-0151 Amendment A, t-6046). */
 function demoRootStep(): boolean {
@@ -214,10 +219,12 @@ export const demoMachines = [
     // ADR-0086 Amendment B (t-947): the owner let it take over this Agora; t-947 4d-4: its standby copy is up to date (behind for two
     // minutes with `?demo-standby-behind`, for the screenshot of the owner's warning; the default demo stays warning-free).
     takeOver: { allowed: true, serial: 1, signer: 'browser-1' },
+    ...(demoMachineReasons() ? { notReady: 'terminal' } : {}),
     following: demoStandbyBehind()
       ? { state: 'behind' as const, sinceMs: Date.now() - 120_000 }
       : { state: 'up-to-date' as const, sinceMs: Date.now() - 3_600_000 } },
   { id: 'winpc', name: 'Windows PC', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: 0,
+    ...(demoMachineReasons() ? { tunnel: 'port_held' } : {}),
     ...(demoJoinAgain() ? { lastSeenMs: Date.now() - 9 * 86_400_000, certEndedMs: Date.now() - 3 * 86_400_000 } : {}),
     ...(demoCertEnding() ? { lastSeenMs: Date.now() - 3 * 3_600_000, certEndingMs: Date.now() + 12 * 86_400_000 } : {}) },
 ];

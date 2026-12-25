@@ -108,6 +108,10 @@ export interface NodeV { hostname: string; displayName?: string; os: string; onl
   // ADR-0086 step 4 (t-947 4d-4): how its standby copy follows, and since when (0: not known); the owner's window only, none for a
   // machine that keeps no copy.
   following?: StandbyFollowing;
+  // t-13685: whether it could take over, as it said last on this link: '' is yes, else the reason. Shown only beside a grant.
+  notReady?: string;
+  // ADR-0032: why the SSH tunnel to it is down, the hub's word. Shown only while it is offline.
+  tunnel?: string;
   // ADR-0157 Amendment A: the folders of its own projects it could not open at its latest start; the owner's full window only.
   missingProjects?: string[];
   // ADR-0151 Amendment A (t-6046): the step left as administrator after an update, from its latest start (rootStep.ts keeps only the
@@ -171,6 +175,8 @@ export function followingOf(state: number | null | undefined, sinceMs: number): 
     default: return undefined;
   }
 }
+/** t-13685: a standby's report: '' when it could take over, the reason when not (`other` for one it did not name). */
+export const notReadyOf = (r: agora.v1.IStandbyReadyChanged | null | undefined): string | undefined => r?.state === 1 ? '' : r?.state === 2 ? r.reason || 'other' : undefined;
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
  *  refusal code, when. */
 export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean }
@@ -682,6 +688,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(autoWord(n.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(n.updateAutoOff, AUTO_OFF_WORDS) } : {}),
       ...(takeOverOf(n.nodeId ?? '', n.standbyGrant) ? { takeOver: takeOverOf(n.nodeId ?? '', n.standbyGrant) } : {}),
       ...(followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) ? { following: followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) } : {}),
+      notReady: notReadyOf(n.standbyReady), tunnel: n.sshTunnel?.reason || undefined,
       ...(missingOf(n.missingProjects) ? { missingProjects: missingOf(n.missingProjects) } : {}),
       ...(rootStepOf(n.rootStepBuild, n.rootStepCommand) ? { rootStep: rootStepOf(n.rootStepBuild, n.rootStepCommand) } : {}),
       ...(agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) ? { agentNamespaces: agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) } : {}),
@@ -989,6 +996,16 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       }
       break;
     }
+    case 'standbyReadyChanged': {
+      const n = v.nodes.get(producer);
+      if (n) n.notReady = notReadyOf(e.standbyReadyChanged);
+      break;
+    }
+    case 'sshTunnelChanged': {
+      const n = producer === 'hub' ? v.nodes.get(e.sshTunnelChanged?.nodeId ?? '') : undefined;
+      if (n) n.tunnel = e.sshTunnelChanged?.reason || undefined;
+      break;
+    }
     // t-606: a machine speaks for its own pending sign-ins only.
     case 'agentSignInRequired': {
       const p = pendingOf(producer, e.agentSignInRequired);
@@ -1031,6 +1048,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         ...(was?.hubLocal ? { hubLocal: true } : {}),
         // Neither does the owner's permission for it to take over, nor how its standby copy follows: only the hub's word changes them.
         ...(was?.takeOver ? { takeOver: was.takeOver } : {}), ...(was?.following ? { following: was.following } : {}),
+        notReady: was?.notReady, tunnel: was?.tunnel,
         // ADR-0157 Amendment A: each start says them again, so a start that names none clears them.
         ...(missingOf(b.missingProjects) ? { missingProjects: missingOf(b.missingProjects) } : {}),
         // ADR-0151 Amendment A: so is the root step: the start that runs the new build says none.
@@ -1068,7 +1086,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         n.takesUpdates = undefined;
         // ADR-0041 Amendment C (t-3922): nor how it gates typing, until the machine says it again on this link; its end keeps the last
         // report, shown as last known.
-        if (b.up) n.typing = undefined;
+        if (b.up) n.typing = n.notReady = n.tunnel = undefined;
         // ADR-0073: a forgotten machine that connects again is shown again, with what it still runs; one that stopped while it was
         // hidden stays forgotten, as the hub's `remember_node` keeps it.
         if (b.up && n.forgotten) {
@@ -2009,7 +2027,7 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; rootStep?: RootStep; agentNamespaces?: AgentNamespaces; typing?: MachineTyping; /** ADR-0197 (t-12005): the jobs it runs for its agents; none when it reports none. */ jobs?: readonly JobV[];
+export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; notReady?: string; tunnel?: string; missingProjects?: string[]; rootStep?: RootStep; agentNamespaces?: AgentNamespaces; typing?: MachineTyping; /** ADR-0197 (t-12005): the jobs it runs for its agents; none when it reports none. */ jobs?: readonly JobV[];
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
   keptTeams?: TeamRefusalV[];
   /** t-6183 (M7.3): when its certificate ended, set only while it needs to join again (`net/certLapse.ts`): offline since before that
@@ -2037,7 +2055,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.jobs ? { jobs: n.jobs } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.takeOver?.allowed && n.notReady !== undefined ? { notReady: n.notReady } : {}), ...(!n.online && n.tunnel ? { tunnel: n.tunnel } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.jobs ? { jobs: n.jobs } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

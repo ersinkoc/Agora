@@ -1412,6 +1412,28 @@ standby-following-up-to-date = Yedek makine: güncel
 standby-following-behind = Yedek makine: geride
 standby-following-behind-since = Yedek makine: { $when } beri geride
 standby-following-not-connected = Yedek makine: bağlı değil
+standby-ready = İlk makine kaybedilirse Agora’nızı elle devralabilir.
+standby-not-ready = Şu anda devralamaz: { $reason ->
+    [revoked] makine kaldırılmış
+    [no_copy] yedek kopyası yok
+    [no_commit] kopyası ilk güncellemeyi bekliyor
+    [diverged] son güncelleme kopyasına uygulanamadı
+    [broken] kopyasını okuyamıyor veya yazamıyor
+    [schema] kopyayı okumak için oradaki Agora güncellenmeli
+    [other_group] kopyası başka bir Agora’ya ait
+    [newer] orada daha yeni bir adres kayıtlı
+    [address] geçerli bir kayıtlı adresi yok
+    [signer] adresi imzalayan cihaza güvenmiyor
+    [terminal] orada devralmak için güvenilen bir terminal yok
+   *[other] makine bunu doğrulayamadı
+  }. Ayrıntılar için { $name } makinesinde “agora status” komutunu çalıştırın.
+machine-tunnel = { $reason ->
+    [port_held] SSH bağlantısı kurulamıyor: oradaki port hâlâ kullanımda ya da SSH sunucusu port yönlendirmeye izin vermiyor. Agora denemeyi sürdürüyor.
+    [signin_refused] SSH bağlantısı kurulamıyor: makine SSH anahtarını reddetti. Agora denemeyi sürdürüyor.
+    [host_key] SSH bağlantısı kurulamıyor: makinenin anahtarı bilinmiyor ya da değişmiş. Agora’nın çalıştığı makineden ssh ile bir kez bağlanıp anahtarı kontrol edin.
+    [unreachable] SSH bağlantısı kurulamıyor: makineye ulaşılamıyor. Agora denemeyi sürdürüyor.
+   *[other] SSH bağlantısı kurulamıyor. Agora denemeyi sürdürüyor; “agora hub ssh” daha fazlasını gösterir.
+  }
 standby-check = Agora’nızı devralmaya hazır olup olmadığını görmek için { $name } makinesinde “agora status” komutunu çalıştırın.
 standby-check-address = Önce Agora’nızın adresini onaylayın. Sonra { $name } makinesinde “agora status” komutuyla devralmaya hazır olup olmadığını kontrol edin.
 standby-warning = Hiçbir yedek makine güncel değil: bu Agora'nın çalıştığı makine kaybolursa son değişiklikler de onunla kaybolabilir.

@@ -46,6 +46,17 @@ for (const scheme of ['dark', 'light']) {
   const warn = await page.locator('[data-standby-warning]').boundingBox();
   const top = Math.max(0, warn.y - 16);
   await page.screenshot({ path: join(out, `standby-warning-${scheme}.png`), clip: { x: 0, y: top, width: 1440, height: Math.min(900 - top, warn.height + 32) } });
+  // t-13685, ADR-0032: why the standby cannot take over, and why an offline machine is not reached over SSH.
+  await page.goto(`${base}?demo-machine-reasons#/machines/build/updates`);
+  await card.locator('[data-standby-check]').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  await card.screenshot({ path: join(out, `standby-not-ready-card-${scheme}.png`) });
+  await page.goto(`${base}?demo-machine-reasons#/machines/winpc/overview`);
+  await page.locator('[data-tunnel]').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  await page.locator('#machine-winpc').screenshot({ path: join(out, `machine-tunnel-${scheme}.png`) });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: join(out, `machine-tunnel-phone-${scheme}.png`) });
   await ctx.close();
 }
 await browser.close();

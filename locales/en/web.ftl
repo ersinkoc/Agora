@@ -1486,6 +1486,28 @@ standby-following-up-to-date = Standby machine: up to date
 standby-following-behind = Standby machine: behind
 standby-following-behind-since = Standby machine: behind since { $when }
 standby-following-not-connected = Standby machine: not connected
+standby-ready = It can take over your Agora by hand if the original machine is lost.
+standby-not-ready = It cannot take over now: { $reason ->
+    [revoked] the machine was removed
+    [no_copy] it has no standby copy
+    [no_commit] its copy waits for its first update
+    [diverged] its copy could not apply the last update
+    [broken] it cannot read or write its copy
+    [schema] its Agora needs an update to read the copy
+    [other_group] its copy belongs to a different Agora
+    [newer] a newer address is already saved there
+    [address] it has no usable saved address
+    [signer] it does not trust the device that signed the address
+    [terminal] no terminal there is trusted to take over
+   *[other] the machine could not confirm it
+  }. Run agora status on { $name } for the details.
+machine-tunnel = { $reason ->
+    [port_held] The SSH connection to it fails: its port there is still in use, or its SSH server does not allow port forwarding. Your Agora keeps trying.
+    [signin_refused] The SSH connection to it fails: the machine refused the SSH key. Your Agora keeps trying.
+    [host_key] The SSH connection to it fails: its host key is not known, or it changed. Sign in to it once with ssh from the machine your Agora runs on, and check the key.
+    [unreachable] The SSH connection to it fails: the machine cannot be reached. Your Agora keeps trying.
+   *[other] The SSH connection to it fails. Your Agora keeps trying; agora hub ssh says more.
+  }
 standby-check = Run agora status on { $name } to check whether it can take over your Agora.
 standby-check-address = Confirm your Agora’s address first. Then run agora status on { $name } to check whether it can take over.
 standby-warning = No standby machine is up to date: if the machine this Agora runs on is lost, recent changes may be lost with it.

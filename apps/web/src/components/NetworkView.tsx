@@ -3,7 +3,7 @@ import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
+import { StandbyFollowingLine, StandbyWarning, TunnelLine, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
 import { useStartGrantAccess } from '../net/startGrant';
 import { StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, useMachineStartGrants, type StartGrantAsk } from './StartGrants';
@@ -389,6 +389,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
       </div>
       {linkLive && <Pill tone={m.online ? 'finished' : 'plain'} icon={<span aria-hidden className={`size-1.5 rounded-full ${m.online ? 'bg-finished' : 'bg-unknown'}`} />}>{t(m.online ? 'machine-online' : 'machine-offline')}</Pill>}
     </div>}
+    {show('overview') && <TunnelLine m={m} />}
     {!focused && <div className="machine-card__actions">
       <a className="kit-btn kit-btn--sm" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
       {start}
