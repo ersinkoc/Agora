@@ -1578,7 +1578,7 @@ mod event_writer_tests {
         use std::sync::mpsc;
 
         let dir = std::env::temp_dir().join(format!(
-            "agora-window-check-{}-{}",
+            "agora-window-check-{}-{}-{revoke_session}-{cancel_wait}",
             std::process::id(),
             now_ms()
         ));
