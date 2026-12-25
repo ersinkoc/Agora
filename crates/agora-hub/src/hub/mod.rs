@@ -28,6 +28,7 @@ use crate::store::{Append, EventStore, SqliteStore, StoreError};
 mod activity;
 mod agent_notices;
 mod board_join_repeat;
+mod board_keys;
 mod board_recover;
 mod boards;
 pub(crate) mod broadcast;
@@ -721,6 +722,8 @@ pub struct Hub {
     flow_person_rates: crate::dispatch::WriteRates,
     /// t-3741: when the kept Team chat keys were last looked over (the hub's clock, 0 before the first).
     team_chat_pruned_ms: std::sync::atomic::AtomicU64,
+    /// ADR-0208: when the kept keys of new tasks were last looked over.
+    board_keys_pruned_ms: std::sync::atomic::AtomicU64,
     /// ADR-0192 (t-10593): each person's messages to every agent in the last hour, across all their windows and the CLI.
     broadcast_writes: broadcast::Rates,
     /// ADR-0192: when the kept broadcast keys were last looked over (the hub's clock, 0 before the first).
@@ -1139,6 +1142,7 @@ impl Hub {
                 team_chat::RATE_WINDOW,
             ),
             team_chat_pruned_ms: std::sync::atomic::AtomicU64::new(0),
+            board_keys_pruned_ms: std::sync::atomic::AtomicU64::new(0),
             broadcast_writes: broadcast::Rates::default(),
             broadcast_pruned_ms: std::sync::atomic::AtomicU64::new(0),
             flow_person_rates: crate::dispatch::WriteRates::new(

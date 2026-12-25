@@ -339,6 +339,18 @@ pub(super) fn handle_request(
         Some(cmd @ (Cmd::QuotaGroupSet(_) | Cmd::QuotaGroupClear(_))) => Some(cmd),
         _ => None,
     };
+    // ADR-0208: the board keeps a new card's key itself, for the project and past a restart. The answers kept here are found by the key
+    // alone, and a refusal ("the board is full") would be given again when there is room.
+    if let Some(Cmd::BoardEdit(edit)) = &req.command {
+        if !req.idempotency_key.is_empty()
+            && matches!(edit.edit, Some(v1::board_edit::Edit::Create(_)))
+        {
+            let answer = super::execute::board_edit(ctx, edit, &req.idempotency_key);
+            let resp = response(&req.request_id, answer);
+            let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+            return true;
+        }
+    }
     if let Some(cmd) = before_idempotency {
         let resp = response(&req.request_id, execute(ctx, cmd));
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());

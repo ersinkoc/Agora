@@ -587,11 +587,18 @@ where
             })
         }
         crate::dispatch::Route::BoardEdit(edit) => {
-            let result = hub.board_edit(&who.user, edit, now_ms());
-            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
-            audit_command(hub, who, &req, &audit_action(&req), outcome);
+            let result = hub.board_edit_once(&who.user, edit, &req.idempotency_key, now_ms());
+            let outcome = match &result {
+                // ADR-0208: a repeat made nothing; the row of the request that made the task stands.
+                Ok((_, true)) => None,
+                Ok(_) => Some("ok"),
+                Err(e) => Some(e.code.as_str()),
+            };
+            if let Some(outcome) = outcome {
+                audit_command(hub, who, &req, &audit_action(&req), outcome);
+            }
             Some(match result {
-                Ok(task_id) => v1::CommandResponse {
+                Ok((task_id, _)) => v1::CommandResponse {
                     request_id: client_request_id.clone(),
                     result: Some(command_response::Result::Ok(v1::CommandOk {
                         result: Some(command_ok::Result::BoardEdit(v1::BoardEditResult {

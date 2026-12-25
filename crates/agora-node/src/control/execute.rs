@@ -13,6 +13,18 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
     answer
 }
 
+/// ADR-0208: a `BoardEdit` with the idempotency key it came with.
+pub(super) fn board_edit(
+    ctx: &ControlContext,
+    edit: &v1::BoardEdit,
+    key: &str,
+) -> Result<v1::CommandOk, Error> {
+    let Some(_running) = ctx.admit() else {
+        return Err(Error::new(ErrorCode::NodeOffline).with("node_id", ctx.node_id.as_str()));
+    };
+    super::transfer::board_edit(ctx, edit, key)
+}
+
 fn job_target<'a>(
     ctx: &'a ControlContext,
     node: &str,
@@ -822,7 +834,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         // is the hub's (it probes the target's node first, below).
         Cmd::TaskTransfer(t) => super::transfer::task_transfer(ctx, t),
         // ADR-0163 (t-6186): the owner's edit of a card on this node's own board (the shared board's is the hub's).
-        Cmd::BoardEdit(e) => super::transfer::board_edit(ctx, e),
+        Cmd::BoardEdit(e) => super::transfer::board_edit(ctx, e, ""),
         // ADR-0163 (t-6381, #1279): a window's read of a card on this node's own board (the shared board's is the hub's).
         Cmd::TaskRead(r) => super::transfer::task_read(ctx, r),
         // ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a card on this node's own board (the shared board's is the hub's).

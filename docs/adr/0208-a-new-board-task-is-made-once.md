@@ -1,9 +1,9 @@
 # 0208. A new board task is made once, however often its request is sent
-Status: Proposed
+Status: Accepted
 Date: 2026-12-23
 
-Proposed by agent-313 for card t-13522 (audit of the window's text boxes; agent-305 asked for it). Nothing of it is built before the
-maintainer's yes.
+Proposed by agent-313 for card t-13522 (audit of the window's text boxes; agent-305 asked for it). Accepted by the maintainer on
+2026-12-25 and built with t-15491.
 
 ## Context
 
@@ -39,3 +39,23 @@ board's create gets none and keeps none, on the hub's board and on a machine's o
 
 - A `request_key` field in `BoardTaskCreate`: the same effect, but a schema change, while the envelope already carries the key.
 - The window asks the board whether a task with the same title was made a moment ago: a guess that merges two real tasks of one title.
+
+## As built (t-15491)
+
+- **Limits.** A key is known for 24 hours. The hub sets no count. A machine keeps the last 1024 for its own board and drops the oldest
+  first. A key over 128 bytes is refused (`protocol.invalid_message`, `field: idempotency_key`).
+- **The hub** keeps the row in the card's own transaction, by a hash of the person, the project and the key. A repeat is not a second
+  row in the activity log.
+- **A machine's own board** keeps the key in a file beside its store (`local-task-board-requests.json`), not in the store: an older
+  release refuses a store with a field it does not know, and would set the whole board aside after a step back. Two files are not one
+  transaction, so the order stands in for it. The key is written first, with the store revision the card's commit will make; if it
+  cannot be written, no card is made. When the board opens, before it commits anything, a key whose revision the store never reached is
+  dropped. When a commit fails while the machine runs, its key is dropped at once, and the board commits nothing more until the file
+  says so too. So a key never names another card.
+- **No person on a machine's own board.** The node is told none, and only the owner's edits reach that board: the key is known there for
+  the project and the key.
+- **The window** keeps the key with the unsent text, so it outlives closing and opening **Add task**. It is the same request only while
+  everything that is sent is the same, and only after an answer that was lost. After a refusal, or after **Undo**, the next press is a new
+  request. The words after a lost answer are unchanged: an older board still makes a second card.
+- **The window with an older machine.** That machine gives a refusal again under a key it saw, until it restarts or has answered 256
+  more. After a lost answer and then a refusal, the same text is refused there until the person changes it or presses **Undo**.

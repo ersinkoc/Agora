@@ -3567,6 +3567,41 @@ impl MeshServer {
         })
     }
 
+    /// ADR-0208: a new card on this node's own board for the request with idempotency key `key`, or the card that request already made.
+    pub(crate) fn create_on_own_board_once(
+        &self,
+        project: &str,
+        create: agora_protocol::v1::BoardTaskCreate,
+        key: &str,
+        now_ms: u64,
+    ) -> Result<String, agora_protocol::Error> {
+        use super::local_board::request_keys;
+        if key.len() > request_keys::MAX_KEY {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::ProtocolInvalidMessage,
+            )
+            .with("field", "idempotency_key"));
+        }
+        let project = agora_core::fold_project_id(project);
+        let project = project.as_ref();
+        if !self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .durable_board(project)
+        {
+            return Err(board_unavailable(project));
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
+        let request = request_keys::request_of(project, key);
+        boards.create_once(&self.mesh, project, &request, now_ms, |m| {
+            m.check_shared_task_capacity(project, 1)?;
+            let edit = agora_protocol::v1::board_edit::Edit::Create(create);
+            Ok(m.edit_board(project, "", edit, now_ms)?.as_str().to_owned())
+        })
+    }
+
     /// ADR-0163 (t-6381, #1279): card `task` of `project` on this node's own board, as a window's `TaskRead` reads it
     /// ([`super::local_board::LocalBoards::own_task_read`]). `board.unavailable` for a project this board does not hold.
     pub(crate) fn read_own_board(

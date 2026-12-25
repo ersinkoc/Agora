@@ -831,3 +831,133 @@ fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
         agora_mesh::broker::TaskStatus::Open
     );
 }
+
+fn new_card(title: &str) -> BoardTaskCreate {
+    BoardTaskCreate {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+fn titles(server: &MeshServer) -> Vec<String> {
+    let mut all: Vec<String> = server
+        .mesh
+        .lock()
+        .unwrap()
+        .export_tasks()
+        .1
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    all.sort();
+    all
+}
+
+const STORE: &str = "local-task-boards.json";
+const REQUESTS: &str = "local-task-board-requests.json";
+
+/// ADR-0208: a new card asked for again is the one already made, past a restart too; another key or project is another card.
+#[test]
+fn a_card_asked_for_again_is_the_one_already_made() {
+    let d = dir("once");
+    let s = server(&d.0);
+    let send = |s: &MeshServer, project: &str, key: &str| {
+        s.create_on_own_board_once(project, new_card(&format!("{project} {key}")), key, 1)
+            .unwrap()
+    };
+    let first = send(&s, "p", "k");
+    assert_eq!(send(&s, "p", "k"), first);
+    assert_ne!(send(&s, "q", "k"), first);
+    drop(s);
+    let s = server(&d.0);
+    assert_eq!(send(&s, "p", "k"), first, "known after a restart");
+    assert_ne!(send(&s, "p", "k2"), first);
+    assert_eq!(titles(&s), ["p k", "p k2", "q k"]);
+    let long = s.create_on_own_board_once("p", new_card("x"), &"k".repeat(129), 1);
+    assert_eq!(
+        code(long),
+        (
+            ErrorCode::ProtocolInvalidMessage,
+            "idempotency_key".to_string()
+        )
+    );
+    // The board an older release reads holds nothing of it.
+    let store = std::fs::read_to_string(d.0.join(STORE)).unwrap();
+    assert!(!store.contains("request"), "{store}");
+}
+
+/// ADR-0208: the machine stopped after it wrote the request and before it wrote the card. The entry is dropped when the board opens,
+/// before a commit takes the store to the revision it names: the key never names the card that got the number instead.
+#[test]
+fn a_request_whose_card_was_never_written_names_no_other_card() {
+    let d = dir("once-crash");
+    let s = server(&d.0);
+    let before = std::fs::read(d.0.join(STORE)).unwrap();
+    let lost = s
+        .create_on_own_board_once("p", new_card("lost"), "k", 1)
+        .unwrap();
+    drop(s);
+    std::fs::write(d.0.join(STORE), before).unwrap();
+    for _ in 0..2 {
+        // The second start: the store has passed that revision.
+        let s = server(&d.0);
+        if titles(&s).is_empty() {
+            let other = s
+                .create_on_own_board_once("p", new_card("other"), "k2", 2)
+                .unwrap();
+            assert_eq!(other, lost, "the number is given again, so the case is met");
+        }
+    }
+    let s = server(&d.0);
+    let again = s
+        .create_on_own_board_once("p", new_card("lost"), "k", 3)
+        .unwrap();
+    assert_ne!(again, lost);
+    assert_eq!(titles(&s), ["lost", "other"]);
+}
+
+/// ADR-0208: a commit that fails while the machine runs leaves no entry either.
+#[test]
+fn a_request_whose_commit_failed_names_no_other_card() {
+    let d = dir("once-failed");
+    let s = server(&d.0);
+    let (store, aside) = (d.0.join(STORE), d.0.join("aside"));
+    std::fs::rename(&store, &aside).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    let failed = s.create_on_own_board_once("p", new_card("first"), "k", 1);
+    assert_eq!(failed.unwrap_err().code, ErrorCode::BoardUnavailable);
+    std::fs::remove_dir(&store).unwrap();
+    std::fs::rename(&aside, &store).unwrap();
+    let other = s
+        .create_on_own_board_once("p", new_card("other"), "k2", 2)
+        .unwrap();
+    let again = s
+        .create_on_own_board_once("p", new_card("first"), "k", 3)
+        .unwrap();
+    assert_ne!(again, other);
+    drop(s);
+    let s = server(&d.0);
+    assert_eq!(titles(&s), ["first", "other"]);
+    assert_eq!(
+        s.create_on_own_board_once("p", new_card("first"), "k", 4)
+            .unwrap(),
+        again
+    );
+}
+
+/// ADR-0208: a request that cannot be written makes no card, and the board goes on with everything else.
+#[test]
+fn a_request_that_cannot_be_kept_makes_no_card() {
+    let d = dir("once-unkept");
+    let s = server(&d.0);
+    std::fs::create_dir(d.0.join(REQUESTS)).unwrap();
+    let refused = s.create_on_own_board_once("p", new_card("first"), "k", 1);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::BoardUnavailable);
+    assert!(titles(&s).is_empty());
+    s.edit_own_board("p", create("plain", TaskStage::Todo), 2)
+        .unwrap();
+    std::fs::remove_dir(d.0.join(REQUESTS)).unwrap();
+    s.create_on_own_board_once("p", new_card("first"), "k", 3)
+        .unwrap();
+    assert_eq!(titles(&s), ["first", "plain"]);
+}

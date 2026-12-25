@@ -323,12 +323,26 @@ impl Hub {
         Ok(outcome)
     }
 
+    #[cfg(test)]
     pub(crate) fn board_edit(
         &self,
         actor: &str,
         request: agora_protocol::v1::BoardEdit,
         now_ms: u64,
     ) -> Result<String, agora_protocol::Error> {
+        self.board_edit_once(actor, request, "", now_ms)
+            .map(|(task_id, _)| task_id)
+    }
+
+    /// `actor`'s edit of a project's board: the task's id, and whether an earlier request already made it. ADR-0208: a new task sent
+    /// again under its idempotency `key` (empty: none) after a lost answer is the one already made ([`super::board_keys`]).
+    pub(crate) fn board_edit_once(
+        &self,
+        actor: &str,
+        request: agora_protocol::v1::BoardEdit,
+        key: &str,
+        now_ms: u64,
+    ) -> Result<(String, bool), agora_protocol::Error> {
         use agora_protocol::{Error, ErrorCode};
         let invalid =
             |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
@@ -337,11 +351,25 @@ impl Hub {
         }
         let edit = request.edit.ok_or_else(|| invalid("edit"))?;
         let project = agora_core::fold_project_id(&request.project_id);
+        let made_at = match &edit {
+            agora_protocol::v1::board_edit::Edit::Create(_) if !key.is_empty() => {
+                if key.len() > super::board_keys::MAX_KEY {
+                    return Err(invalid("idempotency_key"));
+                }
+                Some(super::board_keys::setting(actor, &project, key))
+            }
+            _ => None,
+        };
         let mut g = self.lock();
         let unavailable =
             || Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref());
         if self.superseded().is_some() {
             return Err(unavailable());
+        }
+        if let Some(at) = &made_at {
+            if let Some(task_id) = self.board_task_made(at, now_ms)? {
+                return Ok((task_id, true));
+            }
         }
         let (key, notices) = self.restore_board(&mut g, &project, now_ms)?;
         for notice in &notices {
@@ -442,12 +470,17 @@ impl Hub {
                         &finish_reason,
                     ));
                 }
+                // ADR-0208: in the card's own transaction, so neither is ever there without the other.
+                let made: Vec<(String, Vec<u8>)> = made_at
+                    .iter()
+                    .map(|at| (at.clone(), super::board_keys::record(now_ms, &id)))
+                    .collect();
                 self.store_board(
                     &mut g,
                     &project,
                     &key,
                     events,
-                    (&[], dispatch_ref.as_deref()),
+                    (&made, dispatch_ref.as_deref()),
                     now_ms,
                 )
                 .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
@@ -456,7 +489,11 @@ impl Hub {
         if result.is_err() {
             self.boards.restore(&project, before);
         }
-        result
+        drop(g);
+        if made_at.is_some() && result.is_ok() {
+            self.forget_old_board_keys(now_ms);
+        }
+        result.map(|task_id| (task_id, false))
     }
 
     /// ADR-0163 Amendment A: what a Mark done or Send to review ends before it moves the task. The window names the claim revision it

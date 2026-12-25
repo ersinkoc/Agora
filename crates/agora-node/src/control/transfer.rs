@@ -423,8 +423,13 @@ pub(super) fn task_take_back(
 /// ADR-0163 (t-6186): the owner's `BoardEdit` of a card on this node's own board ([`crate::mesh_server::MeshServer::edit_own_board`]).
 /// A node with no board of its own offers no `board.stage.v1`; a project this node does not hold, or whose board it does not write, is
 /// refused. The node's grant policy gates it as that project's (under `signed_commands`). A person's Mark done or Send to review is
-/// taken only signed by one of the owner's devices (ADR-0163 Amendment B, [`crate::grants::Grants::board_finish`]).
-pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::CommandOk, Error> {
+/// taken only signed by one of the owner's devices (ADR-0163 Amendment B, [`crate::grants::Grants::board_finish`]). ADR-0208: a new card
+/// asked for under `key` (empty: none) is made once.
+pub(super) fn board_edit(
+    ctx: &ControlContext,
+    e: &v1::BoardEdit,
+    key: &str,
+) -> Result<v1::CommandOk, Error> {
     let mesh = match &ctx.mesh {
         Some(mesh) if mesh.has_local_boards() => mesh,
         _ => {
@@ -451,8 +456,13 @@ pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::
             .ok_or_else(|| capability_missing(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1))?;
         grants.board_finish(&e.project_id, finish, now_ms)?;
     }
-    let (task_id, released_holder) =
-        mesh.edit_own_board_with_release(&e.project_id, edit, now_ms)?;
+    let (task_id, released_holder) = match edit {
+        v1::board_edit::Edit::Create(create) if !key.is_empty() => (
+            mesh.create_on_own_board_once(&e.project_id, create, key, now_ms)?,
+            None,
+        ),
+        edit => mesh.edit_own_board_with_release(&e.project_id, edit, now_ms)?,
+    };
     if let Some(holder) = released_holder {
         withdraw_task_prompts(ctx, mesh, &holder, &task_id, false);
         mesh.notify_task_taken_back(&holder, &task_id, now_ms);
@@ -1472,7 +1482,7 @@ mod tests {
             claim_revision: revision,
             authorization: None,
         };
-        let ok = board_edit(&node.ctx, &finish_edit(signed(&node, "n", "p", finish))).unwrap();
+        let ok = board_edit(&node.ctx, &finish_edit(signed(&node, "n", "p", finish)), "").unwrap();
         assert!(matches!(
             ok.result,
             Some(Ok_::BoardEdit(v1::BoardEditResult { ref task_id })) if task_id == &task
@@ -1493,6 +1503,49 @@ mod tests {
         );
     }
 
+    /// ADR-0208: over the control socket, a new card's key goes to the board and not to the answers kept for every other command: those
+    /// are found by the key alone, and would give the first refusal again.
+    #[test]
+    fn a_new_cards_key_reaches_the_board_and_a_refusal_is_not_kept_for_it() {
+        let node = node("bk");
+        let ctx = ControlContext::new(
+            Arc::clone(&node.ctx.supervisor),
+            node.ctx.projects.clone(),
+            node.dir.join("worktrees"),
+            "n".into(),
+            None,
+            Some(Arc::clone(&node.mesh)),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        );
+        let sock = node.dir.join("c.sock");
+        let server = super::super::ControlServer::start(&sock, Arc::new(ctx)).unwrap();
+        let mut c = super::super::Client::connect(&sock).unwrap();
+        let mut create = |project: &str| {
+            let edit = v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                title: "once".into(),
+                ..Default::default()
+            });
+            c.call_with_key(
+                "k",
+                v1::command_request::Command::BoardEdit(v1::BoardEdit {
+                    project_id: project.into(),
+                    edit: Some(edit),
+                }),
+            )
+            .unwrap()
+            .map(|ok| match ok.result {
+                Some(Ok_::BoardEdit(made)) => made.task_id,
+                other => panic!("{other:?}"),
+            })
+        };
+        assert!(create("elsewhere").is_err());
+        let made = create("p").unwrap();
+        assert_eq!(create("p").unwrap(), made);
+        drop(c);
+        drop(server);
+    }
+
     /// ADR-0163 Amendment B: a person's Mark done here is taken only signed by the owner's device, for this machine and this project,
     /// once; each refusal leaves the card with its holder. An agent's own report reaches the board through the mesh and needs none.
     #[test]
@@ -1507,7 +1560,7 @@ mod tests {
             authorization: None,
         };
         let refused = |edit: v1::BoardEdit, code: ErrorCode| {
-            assert_eq!(board_edit(&node.ctx, &edit).unwrap_err().code, code);
+            assert_eq!(board_edit(&node.ctx, &edit, "").unwrap_err().code, code);
             assert_eq!(
                 node.mesh.transfer_preview_for_test("p", &task),
                 (Some(AgentId::new("a")), revision),
@@ -1545,9 +1598,13 @@ mod tests {
             Arc::new(crate::chat::ChatBoard::new()),
         );
         assert_eq!(
-            board_edit(&bare, &finish_edit(signed(&node, "n", "p", finish.clone())))
-                .unwrap_err()
-                .code,
+            board_edit(
+                &bare,
+                &finish_edit(signed(&node, "n", "p", finish.clone())),
+                ""
+            )
+            .unwrap_err()
+            .code,
             ErrorCode::ProtocolCapabilityMissing
         );
 
@@ -1566,10 +1623,10 @@ mod tests {
                 ..finish
             },
         ));
-        board_edit(&node.ctx, &ok).unwrap();
+        board_edit(&node.ctx, &ok, "").unwrap();
         assert_eq!(node.mesh.holder_for_test("p", &second), None);
         assert_eq!(
-            board_edit(&node.ctx, &ok).unwrap_err().code,
+            board_edit(&node.ctx, &ok, "").unwrap_err().code,
             ErrorCode::ApprovalSignatureInvalid
         );
     }

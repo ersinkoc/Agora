@@ -755,7 +755,11 @@ and images is written to `<data>/message-keys.log` (never the text), and its out
 of Agora, not over a crash of the computer, which ends the agents as well. Sent again, one that was
 accepted in the last 24 hours is answered `Ok` and not typed; one whose outcome was not kept (the node stopped while it took it, it was
 queued behind a turn, typed but not entered, or the agent's adapter gave no answer) is refused with `node.timeout` for ten minutes, as nobody can say whether it arrived. A
-disk that takes no line stops no message. A terminal stream is
+disk that takes no line stops no message.
+A new task (`BoardEdit` with `create`) with a key is known for 24 hours, past a restart, and is not among the 256 (ADR-0208): the board that
+made it, the hub's or a machine's own, answers a repeat with the first task's id and makes nothing. The key counts for its project, and
+on the hub for its person; it is at most 128 bytes (`protocol.invalid_message`, `field: idempotency_key`). An older board makes another
+task. A terminal stream is
 opened by sending `TerminalSubscribe` on a dynamic stream id (3+) chosen by the client (`ChatSubscribe` and `PreviewConnect` too; any
 other command on a dynamic stream but `ControlAuth`, which only proves the connection, and any of these three on stream 1, is
 `protocol.invalid_message` here as well). After the response the

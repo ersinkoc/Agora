@@ -19,6 +19,7 @@ pub(super) mod flows;
 pub(super) mod history;
 mod pauses;
 mod promotion;
+pub(super) mod request_keys;
 pub(crate) mod rows_aside;
 mod task_transfers;
 pub(crate) mod team_aside;
@@ -112,6 +113,8 @@ pub(super) struct LocalBoards {
     history: history::History,
     /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
     history_unread: bool,
+    /// ADR-0208: the requests that made a card, kept beside the store.
+    requests: request_keys::RequestKeys,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
     team_writer: bool,
     /// ADR-0155 (t-2125 slice 2b-3a): each team change written since the hub was last told, as the delta it states (in order, one
@@ -716,6 +719,7 @@ impl LocalBoards {
 
     fn empty(path: PathBuf, node: &str, projects: BTreeSet<String>) -> Self {
         Self {
+            requests: request_keys::RequestKeys::none(&path),
             path,
             node: node.into(),
             projects,
@@ -902,6 +906,8 @@ impl LocalBoards {
                 boards.history = read.unwrap_or_default();
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
+                // ADR-0208: before the commit below, so that no revision is reached twice.
+                boards.requests = request_keys::RequestKeys::read(&boards.path, stored.revision);
                 boards.projects.extend(stored.projects);
                 boards.restore_transfers(stored.transfers, mesh)?;
                 // A team is written where its board is: a project handed over has none here.
@@ -1172,18 +1178,65 @@ impl LocalBoards {
     ) -> Result<T, agora_protocol::Error> {
         self.mutate(mesh, project, |m| {
             let answer = change(m)?;
-            let (_, changed) = m.staged_task_rows();
-            if changed
-                .into_iter()
-                .any(|task| Row::from_entry(task).into_entry().is_err())
-            {
-                return Err(agora_protocol::Error::new(
-                    agora_protocol::ErrorCode::ProtocolInvalidMessage,
-                )
-                .with("field", "edit"));
-            }
+            Self::check_readable(m)?;
             Ok(answer)
         })
+    }
+
+    fn check_readable(m: &Mesh) -> Result<(), agora_protocol::Error> {
+        let (_, changed) = m.staged_task_rows();
+        if changed
+            .into_iter()
+            .any(|task| Row::from_entry(task).into_entry().is_err())
+        {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::ProtocolInvalidMessage,
+            )
+            .with("field", "edit"));
+        }
+        Ok(())
+    }
+
+    /// ADR-0208: the card `change` makes for `request` ([`request_keys::request_of`]), or the one it already made. As
+    /// [`Self::mutate_readable`], with the request written before the card.
+    pub(super) fn create_once(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        request: &str,
+        now_ms: u64,
+        change: impl FnOnce(&mut Mesh) -> Result<String, agora_protocol::Error>,
+    ) -> Result<String, agora_protocol::Error> {
+        if !self.project_writable(project) {
+            return Err(super::board_unavailable(project));
+        }
+        if let Some(task) = self.requests.known(request, now_ms) {
+            return Ok(task.to_owned());
+        }
+        let made = std::cell::RefCell::new(String::new());
+        self.mutate_and_commit(
+            mesh,
+            project,
+            None,
+            |m| {
+                let task = change(m)?;
+                Self::check_readable(m)?;
+                made.borrow_mut().clone_from(&task);
+                Ok(task)
+            },
+            |board, candidate| {
+                let revision = board.revision.checked_add(1).ok_or_else(invalid)?;
+                board
+                    .requests
+                    .add(request, &made.borrow(), revision, now_ms)?;
+                let committed = board.commit_project(project, candidate, None);
+                // A frozen board does not know what its store holds: the next open reads the revision and decides.
+                if committed.is_err() && !board.failed {
+                    board.requests.drop_failed(request);
+                }
+                committed
+            },
+        )
     }
 
     pub(super) fn mutate_with_anchor<T>(
@@ -1959,6 +2012,7 @@ impl LocalBoards {
         if self.failed {
             return Err(io::Error::other("local board is frozen"));
         }
+        self.requests.settle()?;
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;
         self.order_done(&mut rows);
         let stored = Stored {

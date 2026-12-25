@@ -209,8 +209,13 @@ fn start_node(
     .output()
     .unwrap();
     stdout(&output);
+    run_node(root, id, project, socket)
+}
+
+/// Runs the node `id`, which [`start_node`] enrolled.
+fn run_node(root: &Path, id: &str, project: &Path, socket: &Path) -> Proc {
     Proc(
-        agora(&home, &["node", "run", "--project"])
+        agora(&root.join(id), &["node", "run", "--project"])
             .arg(project)
             .arg("--socket")
             .arg(socket)
@@ -299,20 +304,30 @@ fn team_cli_changes_the_team_on_the_hubs_shared_board() {
     let _beta_node = start_node(root, &hub_dir, &url, "beta", &beta, &beta_socket);
 
     let mut setup = owner();
-    until("the hub to create the shared board", || {
-        let edit = Cmd::BoardEdit(v1::BoardEdit {
-            project_id: project.clone(),
-            edit: Some(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
-                title: "Keep the shared board active".into(),
-                ..Default::default()
-            })),
-        });
-        match setup.command_info("", edit, Duration::from_secs(10)) {
-            Ok(ok) if matches!(ok.result, Some(Answer::BoardEdit(_))) => Some(()),
+    let edit = Cmd::BoardEdit(v1::BoardEdit {
+        project_id: project.clone(),
+        edit: Some(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+            title: "Keep the shared board active".into(),
+            ..Default::default()
+        })),
+    });
+    let made = until("the hub to create the shared board", || {
+        let edit = edit.clone();
+        match setup.command_with_key("", edit, "first".into(), Duration::from_secs(10)) {
+            Ok(v1::CommandOk {
+                result: Some(Answer::BoardEdit(made)),
+            }) => Some(made.task_id),
             Err(error) if error.code == "board.unavailable" => None,
             other => panic!("create shared task: {other:?}"),
         }
     });
+    // ADR-0208: the hub takes the request's key to the board, so the same request again makes no second task.
+    match setup.command_with_key("", edit, "first".into(), Duration::from_secs(10)) {
+        Ok(v1::CommandOk {
+            result: Some(Answer::BoardEdit(again)),
+        }) => assert_eq!(again.task_id, made),
+        other => panic!("create the shared task again: {other:?}"),
+    }
     drop(setup);
 
     let mut local = Client::connect(&alpha_socket).unwrap();
@@ -423,4 +438,70 @@ fn team_cli_changes_the_team_on_the_hubs_shared_board() {
         )
     );
     check_team(3, v1::TeamRole::Developer, &[], "developer", "not_bound");
+}
+
+/// ADR-0208: a new card on a machine's own board, asked for through the hub, is made once, though the machine was started again
+/// between the two requests.
+#[test]
+fn a_new_card_on_a_machines_own_board_is_made_once_through_the_hub() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let temp = TestDir(tmp("once"));
+    let root = &temp.0;
+    let (_hub, hub_dir) = hub(root);
+    let addr = std::fs::read_to_string(hub_dir.join("listen")).unwrap();
+    let port = addr.trim().parse::<std::net::SocketAddr>().unwrap().port();
+    let url = format!("wss://localhost:{port}");
+    let endpoint = Hub {
+        addr: addr.trim().into(),
+        ca_pem: std::fs::read_to_string(hub_dir.join("ca.pem")).unwrap(),
+    };
+    let token = std::fs::read_to_string(hub_dir.join("token")).unwrap();
+    let folder = root.join("own");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join(".agent-project.json"),
+        r#"{"project_id":"0123abcd-0123-4567-89ab-0123456789ac"}"#,
+    )
+    .unwrap();
+    // The machine keeps its own board over a restart only for a project named here.
+    std::fs::create_dir_all(root.join("alpha/data")).unwrap();
+    std::fs::write(
+        root.join("alpha/data")
+            .join(agora_node::daemon::POLICY_FILE),
+        "board.local_review = id:0123abcd-0123-4567-89ab-0123456789ac\n",
+    )
+    .unwrap();
+    let sockets = short_socket::SocketDir::new(root, "team-once");
+    let socket = sockets.socket("a.sock");
+    // Each try is a new session: one opened before the machine came back may answer from before it.
+    let send = |key: &str| {
+        until("the machine's own board to answer", || {
+            let edit = Cmd::BoardEdit(v1::BoardEdit {
+                project_id: "id:0123abcd-0123-4567-89ab-0123456789ac".into(),
+                edit: Some(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                    title: "Once".into(),
+                    ..Default::default()
+                })),
+            });
+            let mut owner = Session::connect(&endpoint, token.trim()).unwrap();
+            match owner.command_with_key("alpha", edit, key.into(), Duration::from_secs(10)) {
+                Ok(v1::CommandOk {
+                    result: Some(Answer::BoardEdit(made)),
+                }) => Some(made.task_id),
+                // Not connected yet, or not yet again.
+                Err(error) if ["node.offline", "node.unknown"].contains(&error.code.as_str()) => {
+                    None
+                }
+                other => panic!("create the task: {other:?}"),
+            }
+        })
+    };
+    let node = start_node(root, &hub_dir, &url, "alpha", &folder, &socket);
+    let made = send("k");
+    drop(node);
+    let _node = run_node(root, "alpha", &folder, &socket);
+    assert_eq!(send("k"), made);
+    assert_ne!(send("k2"), made);
 }
