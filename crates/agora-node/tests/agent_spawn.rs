@@ -92,7 +92,7 @@ impl Env {
         let rule = |table: &str, regex: &str| {
             format!("[[{table}]]\nid = \"{table}\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '{regex}'\nall = [{{ contains = \"BOOT-FOOTER\" }}]\n")
         };
-        for mode in ["slow", "flush"] {
+        for mode in ["slow", "flush", "cut"] {
             let launch = serde_json::to_string(&[
                 fake(),
                 "--late-dialog".into(),
@@ -584,7 +584,7 @@ fn a_helper_that_still_loads_begins_on_its_first_prompt() {
     if !supported() {
         return;
     }
-    for mode in ["slow", "flush"] {
+    for mode in ["slow", "flush", "cut"] {
         let e = Env::new(mode);
         let parent = e.launch(&e.folder, "probe");
         let mut m = e.mcp(&parent);

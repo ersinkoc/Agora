@@ -11,8 +11,8 @@ const END: &[u8] = b"\x1b[201~";
 /// `MODE RECORD`. `late`: the dialog is there before the first byte is read. `after-first`: it opens once the first character was drawn
 /// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. `slow`: it draws the box
 /// and reads nothing for its first 4 s, as a program that still loads; `slower`: for its first 14 s; `flush`: it throws away the first thing
-/// it is sent. `wrongstack-60`: `box`, drawn as WrongStack 1.8.24 draws its input box 60 columns wide. A mode that ends in `-bare` never
-/// turns pastes on (DECSET 2004). `RECORD` gets one line for each key
+/// it is sent; `cut`: only the opening mark of the first paste, as a program may lose it. `wrongstack-60`: `box`, drawn as WrongStack
+/// 1.8.24 draws its input box 60 columns wide. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
 /// (`dialog k t`) and paste (`dialog paste 5`) the dialog took, and for each piece the box took (`box paste h`, `box typed ello`).
 pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
@@ -46,15 +46,31 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
         }
     }
     let mut held: Vec<u8> = Vec::new();
+    if mode == "cut" {
+        let mark = |held: &[u8]| held.windows(START.len()).position(|w| w == START);
+        while mark(&held).is_none() {
+            let mut piece = [0u8; 64];
+            let n = input.read(&mut piece)?;
+            if n == 0 {
+                return Ok(());
+            }
+            held.extend_from_slice(&piece[..n]);
+        }
+        held.drain(..mark(&held).unwrap_or(0) + START.len());
+    }
     let mut chunk = [0u8; 4096];
     let mut dialog = false;
     let mut worked = false;
+    let mut rest = !held.is_empty();
     loop {
-        let n = input.read(&mut chunk)?;
-        if n == 0 {
-            return Ok(());
+        // `cut`: what came with the mark is here already.
+        if !std::mem::take(&mut rest) {
+            let n = input.read(&mut chunk)?;
+            if n == 0 {
+                return Ok(());
+            }
+            held.extend_from_slice(&chunk[..n]);
         }
-        held.extend_from_slice(&chunk[..n]);
         if mode.starts_with("late") && !dialog {
             dialog = true;
             draw(&mut out, &mode, &text, dialog)?;
@@ -64,6 +80,11 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             // A focus report is no key.
             if held.starts_with(b"\x1b[I") || held.starts_with(b"\x1b[O") {
                 held.drain(..3);
+                continue;
+            }
+            // Nor is the end of a paste whose beginning was lost.
+            if held.starts_with(END) {
+                held.drain(..END.len());
                 continue;
             }
             // Nor is a mouse report here.

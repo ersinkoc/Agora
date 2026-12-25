@@ -73,6 +73,7 @@ impl Env {
             "slow",
             "slower",
             "flush",
+            "cut",
             "box",
             "box-bare",
             "box-one",
@@ -479,6 +480,18 @@ fn a_first_letter_the_program_threw_away_is_typed_again() {
         assert!(Instant::now() < end, "never taken: {:?}", env.screen(&id));
         std::thread::sleep(Duration::from_millis(500));
     }
+    let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
+    assert!(s.contains("SUBMITTED: tell me more"), "{s:?}");
+}
+
+/// t-15390: a program that loses the opening mark of the pasted first letter, as one may under a console that hands the paste over in
+/// parts: the letter is in the box all the same, and the message goes on from it, whole and once.
+#[test]
+fn a_first_letter_whose_paste_was_cut_is_gone_on_from() {
+    let env = Env::new("cut");
+    let id = env.launch("cut");
+    env.wait_screen(&id, "the empty box", ready_box);
+    assert_eq!(env.prompt(&id, "tell me more"), Ok(()));
     let s = env.wait_screen(&id, "the entered prompt", |s| s.contains("SUBMITTED:"));
     assert!(s.contains("SUBMITTED: tell me more"), "{s:?}");
 }
