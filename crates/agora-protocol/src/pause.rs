@@ -9,6 +9,9 @@
 use crate::signing::field;
 use crate::v1::AgentsPauseAfterRestart;
 
+/// It holds text, numbers and its rows, all with a full equality; the generator leaves the mark off a message with repeated messages.
+impl Eq for crate::v1::AgentsPauseChanged {}
+
 /// What an `AgentsPause` asks for, each text as its SHA-256.
 #[derive(Debug, Clone, Copy)]
 pub struct PauseRequest<'a> {

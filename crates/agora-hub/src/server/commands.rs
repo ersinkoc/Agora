@@ -1584,6 +1584,13 @@ fn settle(
                     t.cut = true;
                 }
             }
+            // ADR-0210: a pause's answer says who asked for it as its events do.
+            if let Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::AgentsPause(p)),
+            })) = &mut r.result
+            {
+                super::client::name_pause_person(hub, p);
+            }
             // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
             if let Some(confined) = &item.confined {
                 let signers = item.grant_check.as_ref().map(|c| &c.signers);
@@ -1753,6 +1760,18 @@ where
     // ADR-0134 decision 4 (M3.10): an agent's account, after the fold, for the owner's full window only.
     let shown =
         crate::scope::redact_account(shown.as_ref().unwrap_or(&d.event), owner_window).or(shown);
+    // ADR-0210: who asked for a pause, as the hub knows them now.
+    let shown = match &d.event.body {
+        Some(v1::event::Body::AgentsPauseChanged(p)) => {
+            let mut p = p.clone();
+            super::client::name_pause_person(hub, &mut p);
+            Some(v1::Event {
+                body: Some(v1::event::Body::AgentsPauseChanged(p)),
+                ..v1::Event::clone(&d.event)
+            })
+        }
+        _ => shown,
+    };
     match shown {
         Some(event) => send_event_at(conn, d.pos, &event).await,
         None => send_positioned(conn, d).await,

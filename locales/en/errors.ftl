@@ -34,6 +34,8 @@ node-resource_limit =
         [windows_path] Windows could not start the agent. The project path is { $length } characters long. This Windows operation needs fewer than { $limit }. Move the project to a shorter path and try again.
         [open_files] This machine's local service cannot open more files (its limit is { $limit }), so it could not do this. Stop an agent you do not need, then try again.
         [terminals] This machine has no terminal left for an agent: all its programs together reached the system's limit. Close terminal windows or stop agents you do not need, then try again.
+        [paused_agents] This machine keeps at most { $limit } paused agents, and these would be more. Pause one project at a time, or resume or remove agents that are paused already, then try again.
+        [pauses] This machine keeps at most { $limit } pauses at a time. Resume the agents of one of them, then try again.
         [processes] This machine is short of memory or cannot start more programs, so it could not run Git. Try again in a moment.
        *[other] Machine limit reached for { $resource } (limit: { $limit }).
     }

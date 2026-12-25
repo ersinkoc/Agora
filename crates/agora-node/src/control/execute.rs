@@ -1123,6 +1123,16 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     return answer.map(|()| ok_empty());
                 }
             }
+            // ADR-0210: one a pause stopped before the node restarted waits in the ledger alone; this stop is a no to its going on.
+            if let (Err(SupervisorError::NotFound(_)), Some(ledger)) = (&stopped_now, &ctx.ledger) {
+                if ledger
+                    .get(&a.agent_id)
+                    .is_some_and(|e| e.paused().is_some())
+                {
+                    ledger.end_by_request(id.as_str(), crate::daemon::now_ms());
+                    return Ok(ok_empty());
+                }
+            }
             // t-6413 (ADR-0167 Amendment B decisions 2 and 3): an agent the supervisor no longer holds (after a node's restart) but
             // the mesh keeps dormant for mail: a person's stop drops it, and the ledger keeps the no, so it is never resumed.
             if let (Err(SupervisorError::NotFound(_)), Some(mesh)) = (&stopped_now, &ctx.mesh) {
@@ -1162,59 +1172,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 if let Some(ledger) = &ctx.ledger {
                     ledger.end_by_request(id.as_str(), crate::daemon::now_ms());
                 }
-                if let Some(mesh) = &ctx.mesh {
-                    if mesh.is_dormant(&id) {
-                        mesh.forget_dormant(&id);
-                    }
-                    mesh.unregister_because(&id, "stopped");
-                }
-                if let Some(s) = &ctx.spawn {
-                    s.agent_ended(&id);
-                }
-                // ADR-0090: what its adapter still asked permission for is withdrawn, and its entries in the conversation say
-                // cancelled (the agent left before anyone decided).
-                // ADR-0200 layer 1: a stopped agent's permission question ends with it.
-                end_hook_ask(ctx, &id, crate::hook_ask::AskEnd::Closed);
-                if let Some(approvals) = &ctx.approvals {
-                    // ADR-0090 Amendment A: a card to switch this agent to a mode that skips permission questions named its session,
-                    // which ends here; no decision may apply it later.
-                    for approval in approvals.withdraw_skips(&id, None) {
-                        if let Some(ev) = &ctx.events {
-                            ev.approval_resolved(&approval, false, "");
-                        }
-                    }
-                    for approval in approvals.cancel_adapter_requests(&id) {
-                        ctx.chat.set_permission(
-                            &id,
-                            &approval,
-                            v1::PermissionOutcome::Cancelled,
-                            crate::daemon::now_ms(),
-                        );
-                        if let Some(ev) = &ctx.events {
-                            ev.approval_resolved(&approval, false, "");
-                        }
-                    }
-                }
-                for e in &events {
-                    if let SupervisorEvent::PromptsDropped { agent, tags } = e {
-                        // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words.
-                        ctx.chat
-                            .drop_queued_split(agent, tags, crate::daemon::now_ms(), |t| {
-                                ctx.mesh
-                                    .as_ref()
-                                    .is_some_and(|m| m.dispatches().is_queued(agent, t))
-                            });
-                        // ADR-0095: a dispatch prompt that waited in the stopped agent's queue gives its task back.
-                        if let Some(mesh) = &ctx.mesh {
-                            for g in mesh.dispatches().dropped(agent, tags) {
-                                mesh.give_back(&g);
-                            }
-                        }
-                    }
-                }
-                if let Some(ev) = &ctx.events {
-                    ev.supervisor_events(&events, &ctx.sup().list());
-                }
+                stopped_on_request(ctx, &id, &events);
             }
             Ok(ok_empty())
         }
@@ -1222,7 +1180,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             super::bound_prompt::execute(ctx, cmd)
         }
         Cmd::AgentAttach(a) => images::upload(ctx, a),
-        Cmd::AgentPrompt(a) => images::prompt(ctx, a),
+        Cmd::AgentPrompt(a) => {
+            pausing::takes_prompt(ctx, &a.agent_id)?;
+            images::prompt(ctx, a)
+        }
         // ADR-0058: the user's own switch; the supervisor refuses a terminal agent, an adapter without the switch and an id the
         // agent did not offer.
         // The adapter's answer is waited for after the supervisor's lock is let go (`AdapterCall::run`).
@@ -1726,13 +1687,20 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         | Cmd::ShareItemList(_)
         | Cmd::ShareItemRemove(_)
         | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
-        // ADR-0210: not offered until the node step.
-        Cmd::AgentsPausePreview(_)
-        | Cmd::AgentsPause(_)
-        | Cmd::AgentsPauseChange(_)
-        | Cmd::AgentsResume(_) => Err(capability_missing(
-            agora_protocol::handshake::AGENTS_PAUSE_V1,
-        )),
+        // ADR-0210. The two that are signed come verified from the hub's path (`grants::pause_action`), or from the local socket, which is
+        // the owner.
+        Cmd::AgentsPausePreview(p) => super::pausing::preview(ctx, p)
+            .map(Ok_::AgentsPausePreview)
+            .map(|r| v1::CommandOk { result: Some(r) }),
+        Cmd::AgentsPause(p) => super::pausing::pause(ctx, p)
+            .map(Ok_::AgentsPause)
+            .map(|r| v1::CommandOk { result: Some(r) }),
+        Cmd::AgentsPauseChange(c) => super::pausing::change(ctx, c)
+            .map(Ok_::AgentsPause)
+            .map(|r| v1::CommandOk { result: Some(r) }),
+        Cmd::AgentsResume(r) => super::pausing::resume(ctx, r)
+            .map(Ok_::AgentsPause)
+            .map(|r| v1::CommandOk { result: Some(r) }),
         other => Err(capability_missing(command_name(other))),
     }
 }
@@ -1931,10 +1899,22 @@ pub(crate) fn resume_agent_by_person(
 /// Who asks for a resume: the node itself after a restart (`Auto`), the node for mail that came for a dormant agent (`Mail`), or a person
 /// (`Person`, Amendment C).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ResumeBy {
+enum ResumeBy<'a> {
     Auto,
     Mail,
     Person,
+    /// ADR-0210: "Resume all" of this pause. It takes only an agent that still waits in it.
+    Pause(&'a str),
+}
+
+/// ADR-0210: brings back `agent_id`, which waits in `pause`, in its own conversation.
+pub(super) fn resume_paused(
+    ctx: &ControlContext,
+    agent_id: &str,
+    pause: &str,
+    carry_on: bool,
+) -> Result<(), Error> {
+    resume_agent_who(ctx, agent_id, false, carry_on, ResumeBy::Pause(pause)).map(|_| ())
 }
 
 /// [`resume_agent`], also saying whether the agent began a new session (t-6322: the resume for mail's audit says it).
@@ -2036,7 +2016,7 @@ fn resume_agent_who(
     agent_id: &str,
     mut new_session: bool,
     carry_on: bool,
-    by: ResumeBy,
+    by: ResumeBy<'_>,
 ) -> Result<(v1::AgentLaunchResult, bool), Error> {
     let for_mail = by == ResumeBy::Mail;
     // An ended agent is brought back in place by mail and by a person; the node's automatic resume takes only an interrupted one.
@@ -2053,6 +2033,7 @@ fn resume_agent_who(
             || (by == ResumeBy::Person
                 && e.ended
                 && (e.end == crate::ledger::END_SELF || e.end == crate::ledger::END_REQUEST))
+            || matches!(by, ResumeBy::Pause(id) if e.paused().is_some_and(|p| p.id == id))
     };
     let entry = ledger
         .get(agent_id)
@@ -2316,9 +2297,13 @@ fn resume_agent_who(
             if let Some(p) = &parent {
                 sup.set_parent(&id, p);
             }
-        } else if let Some(from) = &resume_from {
-            // ADR-0118 Amendment D: resumed in place, from the session its held one was forked from.
-            sup.resume_from_fork(&id, from);
+        } else {
+            if let Some(from) = &resume_from {
+                // ADR-0118 Amendment D: resumed in place, from the session its held one was forked from.
+                sup.resume_from_fork(&id, from);
+            }
+            // Also said when it does not: an earlier try that was refused may have left the wish.
+            sup.resume_carrying_on(&id, carry_on);
         }
         if let Some((_, text)) = prompt {
             sup.restore_prompt(&id, text);
@@ -2383,7 +2368,7 @@ fn resume_agent_who(
     if carried {
         ledger.mark_continue_sent(agent_id, crate::daemon::now_ms());
         crate::log_line!(
-            "resume: {agent_id} was working when the node stopped; its resume carried the kind's \"carry on\" message"
+            "resume: {agent_id} was working when it stopped; its resume carried the kind's \"carry on\" message"
         );
     }
     if new_session {
@@ -3081,13 +3066,71 @@ fn wire_account_status(status: crate::accounts::Status) -> v1::AccountStatus {
     }
 }
 
+/// What follows the stop of `id` for the rest of the node: it leaves the mesh, what it still asked is withdrawn, its waiting prompts are
+/// dropped, and the end is recorded.
+pub(super) fn stopped_on_request(ctx: &ControlContext, id: &AgentId, events: &[SupervisorEvent]) {
+    if let Some(mesh) = &ctx.mesh {
+        if mesh.is_dormant(id) {
+            mesh.forget_dormant(id);
+        }
+        mesh.unregister_because(id, "stopped");
+    }
+    if let Some(s) = &ctx.spawn {
+        s.agent_ended(id);
+    }
+    // ADR-0090: what its adapter still asked permission for is withdrawn, and its entries in the conversation say
+    // cancelled (the agent left before anyone decided).
+    // ADR-0200 layer 1: a stopped agent's permission question ends with it.
+    end_hook_ask(ctx, id, crate::hook_ask::AskEnd::Closed);
+    if let Some(approvals) = &ctx.approvals {
+        // ADR-0090 Amendment A: a card to switch this agent to a mode that skips permission questions named its session,
+        // which ends here; no decision may apply it later.
+        for approval in approvals.withdraw_skips(id, None) {
+            if let Some(ev) = &ctx.events {
+                ev.approval_resolved(&approval, false, "");
+            }
+        }
+        for approval in approvals.cancel_adapter_requests(id) {
+            ctx.chat.set_permission(
+                id,
+                &approval,
+                v1::PermissionOutcome::Cancelled,
+                crate::daemon::now_ms(),
+            );
+            if let Some(ev) = &ctx.events {
+                ev.approval_resolved(&approval, false, "");
+            }
+        }
+    }
+    for e in events {
+        if let SupervisorEvent::PromptsDropped { agent, tags } = e {
+            // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words.
+            ctx.chat
+                .drop_queued_split(agent, tags, crate::daemon::now_ms(), |t| {
+                    ctx.mesh
+                        .as_ref()
+                        .is_some_and(|m| m.dispatches().is_queued(agent, t))
+                });
+            // ADR-0095: a dispatch prompt that waited in the stopped agent's queue gives its task back.
+            if let Some(mesh) = &ctx.mesh {
+                for g in mesh.dispatches().dropped(agent, tags) {
+                    mesh.give_back(&g);
+                }
+            }
+        }
+    }
+    if let Some(ev) = &ctx.events {
+        ev.supervisor_events(events, &ctx.sup().list());
+    }
+}
+
 /// t-6088 B3: how long a stop waits for an agent whose process is starting without the supervisor's lock (a resume: a terminal agent's
 /// spawn takes milliseconds, an adapter's handshake up to its own timeouts). Past it the stop goes ahead and the start's put-back ends
 /// the new process ([`crate::supervisor::Supervisor::cancel_starting`]).
 const STOP_WAITS_FOR_START: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// t-6088 B3: waits, without the supervisor's lock, while `id`'s process is starting (at most [`STOP_WAITS_FOR_START`]).
-fn wait_while_starting(ctx: &ControlContext, id: &AgentId) {
+pub(super) fn wait_while_starting(ctx: &ControlContext, id: &AgentId) {
     let until = Instant::now() + STOP_WAITS_FOR_START;
     while ctx.sup().still_starting(id) && Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(5));

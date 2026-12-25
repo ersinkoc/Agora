@@ -356,12 +356,14 @@ pub struct Boards {
 
 /// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
 /// the holder kept them): every agent of the project that runs, or waits to be announced again after its node listed that exact run
-/// in `NodeOnline.retained_agent_runs`, and is not forgotten; each with its run (`run_since`, which a new run moves).
+/// in `NodeOnline.retained_agent_runs`, or is paused (ADR-0210: its leases have an end of their own then), and is not forgotten; each with its run (`run_since`, which a new run moves).
 pub(crate) fn kept_lease_runs(view: &View, project: &str) -> BTreeMap<AgentId, u64> {
     view.agents
         .iter()
         .filter(|(_, a)| {
-            a.project_id == project && (a.running || a.awaiting_restart_start) && !a.forgotten
+            a.project_id == project
+                && (a.running || a.awaiting_restart_start || a.paused.is_some())
+                && !a.forgotten
         })
         .map(|(id, a)| (AgentId::new(id.as_str()), a.run_since))
         .collect()
@@ -826,6 +828,21 @@ impl Boards {
             })
             .map(|(project, _)| project.clone())
             .collect()
+    }
+
+    /// ADR-0210: `agent`'s leases on the project's board now end at `until_ms` ([`Mesh::end_leases_at`]).
+    pub(crate) fn end_leases_at(
+        &self,
+        project: &str,
+        agent: &str,
+        until_ms: u64,
+        now_ms: u64,
+    ) -> Vec<Body> {
+        let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        g.get_mut(project).map_or_else(Vec::new, |mesh| {
+            mesh.end_leases_at(&AgentId::new(agent), until_ms, now_ms);
+            mesh.take_events()
+        })
     }
 
     pub(crate) fn defer_events(&self, project: &str, events: Vec<Body>) {

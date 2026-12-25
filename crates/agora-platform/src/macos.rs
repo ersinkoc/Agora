@@ -1566,6 +1566,28 @@ fn host_port() -> libc::mach_port_t {
     *HOST.get_or_init(|| unsafe { libc::mach_host_self() })
 }
 
+/// See [`crate::boot_id`]: `kern.bootsessionuuid`, made anew at each boot. Not `kern.boottime`, which moves with the clock.
+pub(crate) fn boot_uuid() -> Option<String> {
+    // A UUID's text and its NUL are 37 bytes; a longer value does not fit and is an error.
+    let mut value = [0u8; 64];
+    let mut len = value.len();
+    // SAFETY: a NUL-terminated name, and an out-buffer of `len` bytes that outlives the call; nothing is written.
+    let r = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            value.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    let text = CStr::from_bytes_until_nul(value.get(..len)?).ok()?;
+    text.to_str().ok().map(str::to_string)
+}
+
 /// A numeric `sysctl` value. A 4-byte one fills the low half of the zeroed `u64` (both macOS targets are little-endian).
 fn sysctl_u64(name: &CStr) -> io::Result<u64> {
     let mut value: u64 = 0;

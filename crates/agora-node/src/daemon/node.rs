@@ -1544,6 +1544,7 @@ impl Node {
             cfg.node_id.clone(),
         )))
         .with_clones(clones)
+        .with_pauses(&cfg.data_dir)
         .with_gh_connect(&cfg.data_dir, cfg.data_dir.join(POLICY_FILE))
         .with_stopping(Arc::clone(&stop))
         // ADR-0019 Amendment A (t-601): updates from the hub, at a person's signature, from the channel the policy follows.
@@ -1636,6 +1637,7 @@ impl Node {
             // ADR-0190 Amendment C: the hosts' approval cards, ended by their runs, the hub link and their time.
             let host_asks_tick = Arc::clone(&host_asks);
             let ledger_tick = Arc::clone(&ledger);
+            let pauses = Arc::clone(sup.lock().unwrap_or_else(|e| e.into_inner()).pauses());
             let audit_tick = crate::moved_sessions::MoveAudit::new(
                 cfg.data_dir.clone(),
                 Arc::clone(&switch_audit),
@@ -2174,7 +2176,19 @@ impl Node {
                         // delivered on a thread of its own.
                         if notices_looked.elapsed() >= NOTICE_LOOK_EVERY {
                             notices_looked = Instant::now();
-                            look_for_notices(&sup, &mesh, &chat, &views, &ledger_tick);
+                            for (id, phase, _) in pausing::look_for_pauses(
+                                &pauses,
+                                &sup,
+                                &mesh,
+                                &approvals,
+                                &ledger_tick,
+                                notices_looked,
+                            ) {
+                                // Operational log: the id and where it is, never a word of the message.
+                                crate::log_line!("pause {id}: {}", phase.name());
+                            }
+                            pausing::say_changes(&pauses, &ledger_tick, &ev, &stop, notices_looked);
+                            look_for_notices(&sup, &mesh, &chat, &views, &ledger_tick, &pauses);
                             forget_started(&ev, &mut unread_feed, &mut reach_feed);
                             look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
                             look_for_reach(&mut reach_feed, &mesh, &ev, &views, notices_looked);
@@ -2761,12 +2775,8 @@ impl Node {
                                 return Some((n.clone(), Kept::Keep));
                             }
                             let e = ledger.get(n)?;
-                            let kept = if e.ended {
-                                Kept::EndedAt(e.updated_at_ms)
-                            } else {
-                                // Interrupted (offered for Resume), or still running as far as the ledger knows.
-                                Kept::Keep
-                            };
+                            // Kept: interrupted (offered for Resume), paused, or still running as far as the ledger knows.
+                            let kept = e.ended_for_good().map_or(Kept::Keep, Kept::EndedAt);
                             Some((n.clone(), kept))
                         })
                         .collect()
@@ -2783,6 +2793,30 @@ impl Node {
         // can fail.
         let mail_resume = {
             let (mesh, stop) = (Arc::clone(&mesh), Arc::clone(&stop));
+            let pauses = Arc::clone(mail_ctx.sup().pauses());
+            // ADR-0210: who waits in a pause goes on waiting. Only a person brings them back, or that person's word given in advance
+            // once the machine was restarted.
+            let paused = ledger.paused();
+            pauses.restore(
+                paused.iter().filter_map(|e| {
+                    let p = e.paused()?;
+                    Some((p.id.as_str(), e.agent_id.as_str(), p.go_on))
+                }),
+                Instant::now(),
+            );
+            let boot = agora_platform::boot_id();
+            for pause in
+                crate::control::pausing::go_on_by_themselves(&paused, boot.as_deref(), &policy)
+            {
+                // Operational log, not UI text.
+                crate::log_line!("pause {pause}: the machine was restarted, its agents go on");
+                let _ = pauses.ask(crate::pause_run::Resume {
+                    pause,
+                    project: None,
+                    by_itself: true,
+                });
+            }
+            let policy_file = cfg.data_dir.join(POLICY_FILE);
             Some(
                 std::thread::Builder::new()
                     .name("agora-mail-resume".into())
@@ -2804,7 +2838,8 @@ impl Node {
                             );
                         }
                         while !stop.load(Ordering::Acquire) {
-                            mail_resume_round(&mail_ctx, &mesh, &mut state);
+                            mail_resume_round(&mail_ctx, &mesh, &mut state, &pauses);
+                            pausing::begin_work(&mail_ctx, &pauses, &policy_file);
                             rest(MAIL_RESUME_EVERY, &stop);
                         }
                     })?,

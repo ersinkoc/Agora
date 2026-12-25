@@ -125,12 +125,13 @@ impl MailResume {
         }
     }
 
-    /// The agents whose grace is over, taken out (oldest first). One already tried and failed for these same items is left out.
-    pub fn take_due(&mut self, now: Instant) -> Vec<Due> {
+    /// The agents whose grace is over, taken out (oldest first). One already tried and failed for these same items is left out. One
+    /// that is `held` stays in (ADR-0210): a resume refused for a pause would count as failed, and the agent and its mail would go.
+    pub fn take_due(&mut self, now: Instant, held: impl Fn(&AgentId) -> bool) -> Vec<Due> {
         let ready: Vec<AgentId> = self
             .pending
             .iter()
-            .filter(|(_, p)| now.saturating_duration_since(p.since) >= self.grace)
+            .filter(|(id, p)| now.saturating_duration_since(p.since) >= self.grace && !held(id))
             .map(|(id, _)| id.clone())
             .collect();
         let mut out: Vec<(Instant, Due)> = ready
@@ -145,6 +146,14 @@ impl MailResume {
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.agent.cmp(&b.1.agent)));
         out.into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// ADR-0210: a pause opened after [`Self::take_due`] and refused the resume of `due`. It waits again, as one that was held.
+    pub fn put_back(&mut self, due: Due, now: Instant) {
+        let agent = due.agent.clone();
+        self.pending
+            .entry(agent)
+            .or_insert(Pending { since: now, due });
     }
 
     /// Whether the bounds let `agent` be resumed now: `Err` with the audit word when not.
@@ -224,6 +233,30 @@ mod tests {
         }
     }
 
+    fn free(_: &AgentId) -> bool {
+        false
+    }
+
+    /// ADR-0210: while its project is being paused an agent's mail waits, and brings it back once the pause is over.
+    #[test]
+    fn mail_for_an_agent_that_is_held_waits_and_is_not_lost() {
+        let t0 = Instant::now();
+        let mut r = MailResume::with_grace(Duration::ZERO);
+        let (a, b) = (AgentId::new("agent-1"), AgentId::new("agent-2"));
+        r.note(a.clone(), arrivals(1, 5, "x"), t0);
+        r.note(b.clone(), arrivals(1, 6, "x"), t0);
+        let due = r.take_due(t0, |id| *id == a);
+        assert_eq!(due.iter().map(|d| &d.agent).collect::<Vec<_>>(), [&b]);
+        r.note(a.clone(), arrivals(1, 7, "x"), t0);
+        let due = r.take_due(t0 + Duration::from_secs(3600), free);
+        assert_eq!((due.len(), due[0].count, due[0].newest), (1, 2, 7));
+        // The pause opened just after it was taken: it waits again, whole.
+        r.put_back(due.into_iter().next().unwrap(), t0);
+        assert!(r.take_due(t0, |_| true).is_empty());
+        let due = r.take_due(t0, free);
+        assert_eq!((due.len(), due[0].count, due[0].newest), (1, 2, 7));
+    }
+
     #[test]
     fn items_wait_out_the_grace_and_bring_one_resume() {
         let t0 = Instant::now();
@@ -235,15 +268,15 @@ mod tests {
             arrivals(2, 9, "other"),
             t0 + Duration::from_secs(10),
         );
-        assert!(r.take_due(t0 + Duration::from_secs(19)).is_empty());
-        let due = r.take_due(t0 + Duration::from_secs(20));
+        assert!(r.take_due(t0 + Duration::from_secs(19), free).is_empty());
+        let due = r.take_due(t0 + Duration::from_secs(20), free);
         assert_eq!(due.len(), 1);
         assert_eq!(
             (due[0].count, due[0].newest, due[0].senders.len()),
             (3, 9, 2)
         );
         assert!(
-            r.take_due(t0 + Duration::from_secs(40)).is_empty(),
+            r.take_due(t0 + Duration::from_secs(40), free).is_empty(),
             "taken once"
         );
     }
@@ -254,12 +287,12 @@ mod tests {
         let mut r = MailResume::with_grace(Duration::ZERO);
         let a = AgentId::new("agent-1");
         r.note(a.clone(), arrivals(1, 5, "x"), t0);
-        let due = r.take_due(t0).pop().unwrap();
+        let due = r.take_due(t0, free).pop().unwrap();
         r.tried(&due, false, t0);
         r.note(a.clone(), arrivals(0, 5, "x"), t0);
-        assert!(r.take_due(t0).is_empty(), "the same newest item");
+        assert!(r.take_due(t0, free).is_empty(), "the same newest item");
         r.note(a.clone(), arrivals(1, 6, "x"), t0);
-        assert_eq!(r.take_due(t0).len(), 1, "a newer item tries again");
+        assert_eq!(r.take_due(t0, free).len(), 1, "a newer item tries again");
     }
 
     #[test]

@@ -285,6 +285,36 @@ Written with the schema step (2026-12-25), nothing of them changes a decision:
   until its next snapshot.
 - **`agent.pause_gone`** also answers a resume of a pause that has nobody left.
 
+Written with the node's step (2026-12-25):
+
+- **A pause is open for at most 12 hours in all.** Waiting longer is not signed and can be said again and again, so without a bound a hub
+  could keep new work off a machine for ever. At the end it is off as one that nobody answered; no agent is stopped by that.
+- **Windows' boot number after a shutdown with Fast Startup** (section 5 left it open): on one Windows 11 machine whose log goes back to its
+  installation, `BootId` is 68 beside 61 cold boots, 63 boots with Fast Startup, 67 returns from hibernation and 274 wakes. So a Restart
+  counts, and none of the others does. There "Shut down" and switching on is as frequent as a Restart, and after it the paused agents wait
+  for Resume all: the dialog and the manual have to say it.
+- **A helper that could not be stopped keeps the agents above it running**, each said as not stopped: a helper nobody listens to would be
+  worse than one agent more that runs. **The ledger's file may be held for a moment** by a scanner or a backup (Windows): its write is tried
+  again for up to 2 seconds for an agent and 10 for the whole pause, and only then is the agent not stopped.
+- **Resume all of a project** brings back whom its pause stopped, by the parents in the ledger. A helper whose parent the ledger forgot
+  meanwhile no longer counts as the project's: the machine's Resume all, or a resume by hand, brings it back.
+- **A pause that still waits is not written down**, so a node that restarts or is updated in the middle of the wait forgets it: nobody is
+  stopped, and new work starts again. Agents that had read the message are not told; the person who looks sees them run. The node says no
+  end of it, so **the hub drops, when a machine's announcement begins, every pause it knows of that machine**, and takes those the
+  announcement says again.
+- **The node knows the device that signed, not its person.** It says `owner` for the owner's own devices; for another one its device id.
+
+## Notes from the hub's step (2026-12-25)
+
+- **The pause ends nothing on a shared board.** The hub goes on with the agent's run instead of `carried_since`: that mark is for a claim given
+  while an agent was dormant, and a paused agent's claims are older than its stop. The next run that its own machine starts takes the
+  place of the paused one.
+- **The two hours are written into the locks once**, when the hub hears of the stop, by the hub's clock. A resync that says the stop again
+  does not begin them anew. A hub that ends between the two leaves the locks their old, shorter end.
+- **The seven days of a claim** are counted from the time the machine gave the stop, and looked at when the board is next used.
+- **A role in the project's team ends with the run**, as at any stop: a person or the leader gives it again.
+- **Not tried: a real restart of a machine** with paused agents, on any of the three systems. Step 7 does it.
+
 ## Notes from the build plan (2026-12-24)
 
 Read beside the code of that day, agreed with agent-305. The decision above stands; these say how it meets the code, and what it left open.

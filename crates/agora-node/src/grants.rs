@@ -350,7 +350,7 @@ impl Grants {
 
     /// Whether `device` is one of the owner's own devices with the key it is trusted with now (ADR-0086 step 2's mark); never without
     /// the trusted-devices file.
-    fn is_owner_device(&self, device: &str) -> bool {
+    pub(crate) fn is_owner_device(&self, device: &str) -> bool {
         self.owner_file.as_deref().is_some_and(|file| {
             let (entries, _) = crate::device_trust::read_entries(file);
             entries
@@ -734,6 +734,95 @@ impl Grants {
         if self.limits.is_limited(&a.device_id) && !self.limited_directory_allowed(&a.device_id, c)
         {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
+    }
+
+    /// ADR-0210 section 8: checks an `AgentsPause` or `AgentsResume` the hub routed here: a device this node trusts signed exactly it for
+    /// this node, at most five minutes ahead, with a nonce never used (the directory actions' cache). A device limited to some projects
+    /// must name one of them; the whole machine is not its, and neither is the setting for every later pause of it. A request this node would refuse whoever signed it is refused before its
+    /// nonce is spent. A grant never stands in for the signature. Other commands pass.
+    pub fn pause_action(&self, c: &Cmd, now: u64) -> Result<(), Error> {
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "pause");
+        let (auth, project) = match c {
+            Cmd::AgentsPause(p) => (&p.authorization, &p.project_id),
+            Cmd::AgentsResume(r) => (&r.authorization, &r.project_id),
+            _ => return Ok(()),
+        };
+        let a = auth.as_ref().ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(bad());
+        }
+        use agora_protocol::pause::{pause_message, resume_message, PauseRequest};
+        let msg = match c {
+            Cmd::AgentsPause(p) => {
+                let sha = |text: &str| {
+                    let hash = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+                    <[u8; 32]>::try_from(hash.as_ref()).map_err(|_| bad())
+                };
+                pause_message(
+                    &PauseRequest {
+                        node_id: &self.node_id,
+                        pause_id: &p.pause_id,
+                        project_id: &p.project_id,
+                        message_sha256: &sha(&p.message)?,
+                        off_message_sha256: &sha(&p.off_message)?,
+                        wait_ms: p.wait_ms,
+                        after_restart: v1::AgentsPauseAfterRestart::try_from(p.after_restart)
+                            .map_err(|_| bad())?,
+                        save_setting: p.save_setting,
+                    },
+                    &a.nonce,
+                    a.expires_at_ms,
+                )
+            }
+            Cmd::AgentsResume(r) => resume_message(
+                &self.node_id,
+                &r.pause_id,
+                &r.project_id,
+                &a.nonce,
+                a.expires_at_ms,
+            ),
+            _ => return Ok(()),
+        };
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(5 * 60 * 1000) {
+            self.approvals.trust_generation();
+            let vouched = self.approvals.vouches(&a.device_id, &msg, &a.signature);
+            return Err(if vouched.is_some() {
+                Error::new(ErrorCode::ApprovalExpired).with("approval_id", "pause")
+            } else {
+                bad()
+            });
+        }
+        if !self
+            .approvals
+            .check_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
+        }
+        // After the signature, so only a device this node trusts learns that it is limited, or what is wrong with its request.
+        let for_the_machine = matches!(c, Cmd::AgentsPause(p) if p.save_setting);
+        if self.limits.is_limited(&a.device_id)
+            && (for_the_machine
+                || project.is_empty()
+                || !self.limits.allows_project(&a.device_id, project))
+        {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "pause"));
+        }
+        match c {
+            Cmd::AgentsPause(p) => drop(crate::control::pausing::check_pause(p)?),
+            Cmd::AgentsResume(r) if !r.pause_id.is_empty() => {
+                crate::control::pausing::check_id(&r.pause_id)?;
+            }
+            _ => {}
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|_| bad())?;

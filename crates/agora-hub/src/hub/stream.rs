@@ -145,7 +145,7 @@ impl Hub {
                 crate::log_line!("board merge: {project}: skipped markers not stored: {error}");
             }
         }
-        let runs = BoardRuns::for_project(g, project);
+        let runs = BoardRuns::for_project(g, project, crate::server::now_ms());
         let Some(first) = parts.first() else {
             return Ok((key, Vec::new()));
         };

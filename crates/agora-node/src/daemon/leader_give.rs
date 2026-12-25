@@ -85,6 +85,10 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
             return Err(Refused("policy"));
         }
         let ctx = self.ctx.upgrade().ok_or(Wait("starting"))?;
+        // ADR-0210: a flow stands still while its project is being paused; a refused give would pause the flow for its owner.
+        if ctx.sup().pauses().holds_project(g.project) {
+            return Err(Wait("pausing"));
+        }
         let (giver, project, now) = (
             AgentId::new(format!("flow:{}", g.flow)),
             g.project.to_string(),

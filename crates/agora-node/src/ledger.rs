@@ -34,6 +34,12 @@ pub const END_REQUEST: &str = "request";
 /// t-6413 (F2651): a resume for mail of this ended run was tried and failed (its folder gone, its kind not resumable): it is off the mesh
 /// for good, as after a stop, but no one asked for that. Never resumed for mail, never restored dormant.
 pub const END_RESUME_FAILED: &str = "resume_failed";
+/// ADR-0210: most agents one machine keeps paused, and most bytes of the ledger they take: half of what it holds, so the entries that
+/// are never dropped always leave room for the agents that run. A pause that would go above is refused ([`Ledger::pause_fits`]).
+pub const MAX_PAUSED: usize = MAX_ENTRIES / 2;
+const MAX_PAUSED_BYTES: usize = MAX_FILE_BYTES as usize / 2;
+/// Longest pause id and boot id kept.
+const MAX_PAUSE_ID: usize = 64;
 /// The ledger's folder in the node's data folder.
 pub const LEDGER_DIR: &str = "sessions";
 /// The ledger file in [`LEDGER_DIR`].
@@ -69,7 +75,45 @@ pub enum AdapterRun {
     Malformed,
 }
 
-/// One agent in the ledger.
+/// ADR-0210: what a person's pause leaves in the entry of an agent it stopped ([`Entry::pause`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pause {
+    /// The pause's id, chosen by who asked for it ([`Pause::id_ok`]).
+    pub id: String,
+    /// It goes on by itself once the machine was restarted; otherwise it waits for a person.
+    pub go_on: bool,
+    /// It was in the middle of something when it was told of the pause or stopped, so it gets the "carry on" sentence.
+    pub busy: bool,
+    /// The boot it was stopped in ([`agora_platform::boot_id`]); empty: not known, so it never goes on by itself.
+    pub boot: String,
+    /// The error code of the last try to bring it back; empty: not tried, or it came back.
+    pub code: String,
+}
+
+impl Pause {
+    /// Whether `id` may name a pause: letters, digits and `-`, 1 to 64 of them.
+    pub fn id_ok(id: &str) -> bool {
+        (1..=MAX_PAUSE_ID).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }
+
+    /// As [`Entry::to_json`] writes it. An id that is none is no pause: the entry is then a plain stop, which only a person takes back.
+    fn from_json(v: &Value) -> Option<Self> {
+        let id = field(v, "pause_id");
+        let short = |name: &str| {
+            let text = Some(field(v, name)).filter(|t| t.len() <= MAX_PAUSE_ID);
+            text.unwrap_or_default()
+        };
+        Self::id_ok(&id).then(|| Self {
+            id,
+            go_on: flag(v, "pause_go_on"),
+            busy: flag(v, "pause_busy"),
+            boot: short("pause_boot"),
+            code: short("pause_code"),
+        })
+    }
+}
+
 /// ADR-0205: why a node's start did not bring an interrupted agent back by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotBroughtBack {
@@ -99,6 +143,7 @@ impl NotBroughtBack {
     }
 }
 
+/// One agent in the ledger.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     pub agent_id: String,
@@ -161,6 +206,10 @@ pub struct Entry {
     /// that ended within that wait left it: the next one never takes such a run up nor brings it back, and records the end that was
     /// asked for ([`Ledger::stops_left`]). Cleared by the end and by a new run; absent in an older entry, and an older node ignores it.
     pub stop_asked: bool,
+    /// ADR-0210: a person's pause asked for that stop ([`Ledger::pause_stop`]), written with [`Self::stop_asked`] before the process
+    /// ends and kept after the end ([`Self::paused`]). Cleared by a new run and by a person's own stop. An older node ignores it and
+    /// writes the entry without it: a plain stop, which a person may take back.
+    pub pause: Option<Pause>,
     /// When the node found it interrupted; 0 while it runs or after it ended.
     pub interrupted_at_ms: u64,
     /// ADR-0205: why this start of the node did not bring it back, with the interruption ([`Self::interrupted_at_ms`]) it is about.
@@ -821,6 +870,16 @@ impl Entry {
         if let (true, Some(o)) = (self.stop_asked, v.as_object_mut()) {
             o.insert("stop_asked".into(), json!(true));
         }
+        // ADR-0210: only for a paused agent, for the same reason.
+        if let (Some(p), Some(o)) = (&self.pause, v.as_object_mut()) {
+            o.insert("pause_id".into(), json!(p.id));
+            o.insert("pause_go_on".into(), json!(p.go_on));
+            o.insert("pause_busy".into(), json!(p.busy));
+            o.insert("pause_boot".into(), json!(p.boot));
+            if !p.code.is_empty() {
+                o.insert("pause_code".into(), json!(p.code));
+            }
+        }
         // t-6322: only for an ended run, and only for a start that said its run, for the same reason (the file's budget).
         if let (false, Some(o)) = (self.end.is_empty(), v.as_object_mut()) {
             o.insert("end".into(), json!(self.end));
@@ -937,6 +996,7 @@ impl Entry {
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             stop_asked: flag(v, "stop_asked"),
             not_brought_back: None,
+            pause: Pause::from_json(v),
             start_grant_id: field(v, "start_grant_id"),
             start_grant_project: field(v, "start_grant_project"),
             parent_run: v
@@ -1161,6 +1221,24 @@ impl Entry {
 
     pub fn interrupted(&self) -> bool {
         !self.ended && self.interrupted_at_ms != 0
+    }
+
+    /// ADR-0210: the pause that stopped this agent, while it waits to go on: its process has ended as the pause asked.
+    pub fn paused(&self) -> Option<&Pause> {
+        self.pause
+            .as_ref()
+            .filter(|_| self.ended && self.end == END_REQUEST)
+    }
+
+    /// When it ended, for what a clean-up may take after that (its folder, its saved conversation). `None` while it runs, waits for
+    /// Resume, or is paused (ADR-0210): it goes on with both.
+    pub fn ended_for_good(&self) -> Option<u64> {
+        (self.ended && self.paused().is_none()).then_some(self.updated_at_ms)
+    }
+
+    /// Whether it is still kept at `now_ms`: [`KEEP_MS`] from its last change, and a paused one until a person says otherwise.
+    fn kept_at(&self, now_ms: u64) -> bool {
+        self.pause.is_some() || now_ms.saturating_sub(self.last_touched()) <= KEEP_MS
     }
 
     /// Forgets the process it ran as (its exit, or a crash whose restart waits), so a next start never takes another process for it.
@@ -1507,7 +1585,7 @@ impl Ledger {
             .st()
             .entries
             .values()
-            .filter(|e| e.ended && now_ms.saturating_sub(e.last_touched()) <= KEEP_MS)
+            .filter(|e| e.ended && e.kept_at(now_ms))
             .cloned()
             .collect();
         v.sort_by_key(|e| {
@@ -1732,11 +1810,7 @@ impl Ledger {
         let st = self.st();
         st.entries
             .get(id)
-            .filter(|e| {
-                e.ended
-                    && now.saturating_sub(e.last_touched()) <= KEEP_MS
-                    && !st.publishing.contains_key(id)
-            })
+            .filter(|e| e.ended && e.kept_at(now) && !st.publishing.contains_key(id))
             .cloned()
     }
 
@@ -2304,7 +2378,8 @@ impl Ledger {
     }
 
     /// t-14149: a stop of these agents was asked for, and is on disk when this returns: called before the node waits for their
-    /// processes to end (an adapter that does not answer takes up to 6 s). Ended ones are left as they are.
+    /// processes to end (an adapter that does not answer takes up to 6 s). Ended ones are left as they are. ADR-0210: a person's own
+    /// stop wins over a pause that asked for the same.
     pub fn ask_stop(&self, agents: &[&str], now_ms: u64) {
         {
             let mut st = self.st();
@@ -2312,9 +2387,10 @@ impl Ledger {
                 if let Some(e) = st
                     .entries
                     .get_mut(*id)
-                    .filter(|e| !e.ended && !e.stop_asked)
+                    .filter(|e| !e.ended && (!e.stop_asked || e.pause.is_some()))
                 {
                     e.stop_asked = true;
+                    e.pause = None;
                     e.updated_at_ms = now_ms;
                     st.dirty = true;
                 }
@@ -2322,6 +2398,167 @@ impl Ledger {
         }
         // One that cannot be written is tried again by the tick; the stop goes on.
         let _ = self.flush();
+    }
+
+    /// ADR-0210 section 4: `agent` is stopped by `pause`: on disk when this returns `Ok(true)`, and only then may the caller end its
+    /// process. An error: it could not be written, nothing is marked, and the agent runs on. `Ok(false)`: there is nothing to pause (not
+    /// in the ledger, ended already, or a person's own stop is on its way), and the caller leaves it alone too. Asked again for the
+    /// same pause it marks nothing anew, and an error of that second write leaves the mark: whoever set it may be ending the process.
+    ///
+    /// From here on the entry is that of a stop asked for: a node that ends before the process does leaves it to the next one, which
+    /// ends the process and records it paused ([`Self::stops_left`], [`Self::end_stop_left`]).
+    pub fn pause_stop(&self, agent_id: &str, pause: &Pause, now_ms: u64) -> io::Result<bool> {
+        if !Pause::id_ok(&pause.id) || pause.boot.len() > MAX_PAUSE_ID {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let marked = {
+            let mut st = self.st();
+            let Some(e) = st.entries.get_mut(agent_id).filter(|e| !e.ended) else {
+                return Ok(false);
+            };
+            if e.stop_asked && e.pause.as_ref() != Some(pause) {
+                return Ok(false);
+            }
+            // Asked again: the write below still waits for the one under way.
+            let fresh = !e.stop_asked;
+            if fresh {
+                e.stop_asked = true;
+                e.pause = Some(pause.clone());
+                e.updated_at_ms = now_ms;
+                st.dirty = true;
+            }
+            fresh
+        };
+        let written = self.flush();
+        if written.is_err() && marked {
+            let mut st = self.st();
+            // Unless the agent ended or a person stopped it meanwhile: that stands.
+            if let Some(e) = st
+                .entries
+                .get_mut(agent_id)
+                .filter(|e| !e.ended && e.pause.as_ref() == Some(pause))
+            {
+                e.stop_asked = false;
+                e.pause = None;
+                st.dirty = true;
+            }
+        }
+        written.map(|()| true)
+    }
+
+    /// ADR-0210: the stop [`Self::pause_stop`] marked did not happen and the agent runs on: its mark goes, so no start ends it later.
+    pub fn take_back_pause(&self, agent_id: &str, pause: &Pause, now_ms: u64) {
+        let mut st = self.st();
+        let entry = st.entries.get_mut(agent_id);
+        let Some(e) = entry.filter(|e| !e.ended && e.pause.as_ref() == Some(pause)) else {
+            return;
+        };
+        e.stop_asked = false;
+        e.pause = None;
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+    }
+
+    /// ADR-0210 section 6: `agent_id`, paused by `pause` to go on by itself, is brought back by the node now. On disk when this returns
+    /// `Ok(true)`: it is not tried by itself again, also when the machine fails in the middle. `Ok(false)`: it does not wait for that.
+    /// An error: nothing is changed.
+    pub fn go_on_once(&self, agent_id: &str, pause: &str, now_ms: u64) -> io::Result<bool> {
+        let before = {
+            let mut st = self.st();
+            let waits = |p: &Pause| p.id == pause && p.go_on;
+            let entry = st.entries.get_mut(agent_id);
+            let Some(e) = entry.filter(|e| e.paused().is_some_and(waits)) else {
+                return Ok(false);
+            };
+            if let Some(p) = &mut e.pause {
+                p.go_on = false;
+            }
+            let before = std::mem::replace(&mut e.auto_resumed_at_ms, now_ms);
+            st.dirty = true;
+            before
+        };
+        let written = self.flush();
+        if written.is_err() {
+            let mut st = self.st();
+            let entry = st.entries.get_mut(agent_id);
+            if let Some(e) = entry.filter(|e| e.paused().is_some_and(|p| p.id == pause)) {
+                if let Some(p) = &mut e.pause {
+                    p.go_on = true;
+                }
+                e.auto_resumed_at_ms = before;
+                st.dirty = true;
+            }
+        }
+        written.map(|()| true)
+    }
+
+    /// ADR-0210: why `agent_id` did not come back from `pause`; empty: it is tried now.
+    pub fn set_pause_code(&self, agent_id: &str, pause: &str, code: &str) {
+        let mut st = self.st();
+        let entry = st.entries.get_mut(agent_id).filter(|e| e.ended);
+        let Some(p) = entry
+            .and_then(|e| e.pause.as_mut())
+            .filter(|p| p.id == pause && p.code != code && code.len() <= MAX_PAUSE_ID)
+        else {
+            return;
+        };
+        p.code = code.to_string();
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+    }
+
+    /// ADR-0210: why a paused agent did not come back when that was tried; empty: not tried, or not paused.
+    pub fn pause_code(&self, agent_id: &str) -> String {
+        let entry = self.get(agent_id);
+        let paused = entry.as_ref().and_then(Entry::paused);
+        paused.map(|p| p.code.clone()).unwrap_or_default()
+    }
+
+    /// ADR-0210: whether `agents` can be paused beside those paused already, within [`MAX_PAUSED`] and the bytes kept for them. Asked
+    /// before any agent is told, so a pause never stops half way for want of room.
+    pub fn pause_fits(&self, agents: &[&str]) -> bool {
+        let st = self.st();
+        let (mut count, mut bytes) = (0, 0);
+        for e in st.entries.values() {
+            let asked = agents.contains(&e.agent_id.as_str());
+            if e.pause.is_none() && !asked {
+                continue;
+            }
+            let mut e = e.clone();
+            // As long as an entry can get by the pause.
+            e.stop_asked = true;
+            e.pause = Some(Pause {
+                id: "x".repeat(MAX_PAUSE_ID),
+                go_on: false,
+                busy: false,
+                boot: "x".repeat(MAX_PAUSE_ID),
+                code: "x".repeat(MAX_PAUSE_ID),
+            });
+            count += 1;
+            bytes += serde_json::to_vec(&e.to_json()).map_or(MAX_PAUSED_BYTES, |b| b.len() + 1);
+        }
+        count <= MAX_PAUSED && bytes <= MAX_PAUSED_BYTES
+    }
+
+    /// ADR-0210: the agents that are paused, oldest id first (an agent before the helpers it started).
+    pub fn paused(&self) -> Vec<Entry> {
+        let mut v: Vec<Entry> = self
+            .st()
+            .entries
+            .values()
+            .filter(|e| e.paused().is_some())
+            .cloned()
+            .collect();
+        v.sort_by_key(|e| {
+            (
+                id_number(&e.agent_id).unwrap_or(u64::MAX),
+                e.agent_id.clone(),
+            )
+        });
+        v
     }
 
     /// t-14149: the agents an earlier node was asked to stop and did not see end.
@@ -2372,8 +2609,10 @@ impl Ledger {
     fn set_end(&self, agent_id: &str, word: &str, now_ms: u64) -> bool {
         let mut st = self.st();
         let changed = match st.entries.get_mut(agent_id) {
-            Some(e) if e.ended && e.end != word => {
+            // ADR-0210: also a paused one, which ended on request already: this no is the person's own, and nothing brings it back.
+            Some(e) if e.ended && (e.end != word || e.pause.is_some()) => {
                 e.end = word.to_string();
+                e.pause = None;
                 e.updated_at_ms = now_ms;
                 true
             }
@@ -2714,7 +2953,15 @@ fn ledger_bytes(st: &State) -> io::Result<Vec<u8>> {
     let size = |payload: usize| head.len() + payload.saturating_sub(1) + tail.len();
     let mut first = 0;
     if size(payload) > MAX_FILE_BYTES as usize {
-        entries.sort_by_key(|(e, _)| (!e.ended, e.last_touched(), e.agent_id.as_str()));
+        // The paused ones last (ADR-0210): they take at most half of the file, so none of them is ever reached.
+        entries.sort_by_key(|(e, _)| {
+            (
+                e.pause.is_some(),
+                !e.ended,
+                e.last_touched(),
+                e.agent_id.as_str(),
+            )
+        });
         for (_, bytes) in &entries {
             if size(payload) <= MAX_FILE_BYTES as usize {
                 break;
@@ -2802,6 +3049,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             }
             if !a.same_process {
                 e.stop_asked = false;
+                e.pause = None;
             }
             // t-9709: a new run never keeps the earlier run's adapter session, also in an entry from before (no `adapter_run`): until
             // this run's own is written, a node that takes it up finds none and ends it rather than giving it another run's. Kept only
@@ -3064,7 +3312,7 @@ fn end_of(exit_code: i32) -> &'static str {
 }
 
 /// Drops entries older than [`KEEP_MS`] when the clock may be trusted, then the oldest ended ones (and then the oldest of any) above
-/// [`MAX_ENTRIES`]. Running agents are never dropped by age.
+/// [`MAX_ENTRIES`]. Running agents are never dropped by age, and paused ones (ADR-0210, at most [`MAX_PAUSED`]) neither way.
 fn prune(st: &mut State, now: u64) {
     let aged = st.sweep.now(now);
     prune_aged(st, now, aged);
@@ -3074,7 +3322,7 @@ fn prune_aged(st: &mut State, now: u64, aged: bool) {
     let mut removed = Vec::new();
     st.entries.retain(|id, e| {
         let running = !e.ended && e.interrupted_at_ms == 0;
-        let keep = running || !aged || now.saturating_sub(e.last_touched()) <= KEEP_MS;
+        let keep = running || !aged || e.kept_at(now);
         if !keep {
             removed.push(id.clone());
         }
@@ -3084,6 +3332,7 @@ fn prune_aged(st: &mut State, now: u64, aged: bool) {
         let mut order: Vec<(bool, u64, String)> = st
             .entries
             .values()
+            .filter(|e| e.pause.is_none())
             .map(|e| (!e.ended, e.last_touched(), e.agent_id.clone()))
             .collect();
         order.sort();
@@ -3239,6 +3488,297 @@ mod tests {
         l.end_in_wait("agent-5", false, 12);
         let five = l.get("agent-5").unwrap();
         assert_eq!((five.end.as_str(), five.stop_asked), (END_REQUEST, false));
+    }
+
+    fn pause(id: &str) -> Pause {
+        Pause {
+            id: id.into(),
+            go_on: true,
+            busy: true,
+            boot: "windows:7".into(),
+            code: String::new(),
+        }
+    }
+
+    fn exit(id: &str, code: i32) -> Body {
+        Body::AgentExited(v1::AgentExited {
+            agent_id: id.into(),
+            exit_code: code,
+            ..Default::default()
+        })
+    }
+
+    /// ADR-0210 section 4: the mark is on disk before the process ends. A node killed right after it leaves the agent to the next one,
+    /// which records it paused; one that ended meanwhile, whatever its code, is paused too. A new run is not.
+    #[test]
+    fn a_pause_is_on_disk_before_the_stop_and_kept_after_it() {
+        let dir = temp("pause");
+        let l = Ledger::open(&dir, 1).unwrap();
+        for id in ["agent-10", "agent-2", "agent-3", "agent-4"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        l.observe(&exit("agent-4", 0), 2);
+        assert!(l.pause_stop("agent-2", &pause("p-1"), 3).unwrap());
+        assert!(l.pause_stop("agent-10", &pause("p-1"), 3).unwrap());
+        assert!(l.pause_stop("agent-10", &pause("p-1"), 3).unwrap(), "again");
+        // Ended already, or never held: nothing to pause.
+        assert!(!l.pause_stop("agent-4", &pause("p-1"), 3).unwrap());
+        assert!(!l.pause_stop("agent-9", &pause("p-1"), 3).unwrap());
+        // Marked, but its process has not ended yet.
+        assert!(l.paused().is_empty());
+        l.observe(&exit("agent-10", 0), 4);
+        // The node is killed here.
+        drop(l);
+
+        let l = Ledger::open(&dir, 5).unwrap();
+        let left: Vec<String> = l.stops_left().into_iter().map(|e| e.agent_id).collect();
+        assert_eq!(left, ["agent-2"]);
+        l.end_stop_left("agent-2", 6);
+        drop(l);
+        let l = Ledger::open(&dir, 7).unwrap();
+        let ids: Vec<String> = l.paused().into_iter().map(|e| e.agent_id).collect();
+        assert_eq!(ids, ["agent-2", "agent-10"], "by number");
+        let two = l.get("agent-2").unwrap();
+        assert_eq!(two.paused(), Some(&pause("p-1")));
+        assert_eq!((two.end.as_str(), two.stop_asked), (END_REQUEST, false));
+        assert!(l.get("agent-3").unwrap().interrupted(), "not in the pause");
+        l.observe(&started("agent-2", "/wt/a", ""), 8);
+        drop(l);
+        let l = Ledger::open(&dir, 9).unwrap();
+        assert_eq!(l.get("agent-2").unwrap().pause, None);
+        assert!(l.get("agent-2").unwrap().interrupted());
+    }
+
+    /// ADR-0210 section 4: a mark that cannot be written is an error, and no mark stays: the agent runs on, also in the file that is
+    /// written once there is room.
+    #[test]
+    fn an_agent_whose_pause_cannot_be_written_is_not_paused() {
+        let dir = temp("pause-refused");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        let path = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(l.pause_stop("agent-1", &pause("p-1"), 2).is_err());
+        let one = l.get("agent-1").unwrap();
+        assert_eq!((one.stop_asked, one.pause, one.ended), (false, None, false));
+        std::fs::remove_dir(&path).unwrap();
+        l.flush().unwrap();
+        drop(l);
+        let l = Ledger::open(&dir, 3).unwrap();
+        assert!(l.stops_left().is_empty());
+        assert!(l.get("agent-1").unwrap().interrupted());
+        // And with room it is paused.
+        l.observe(&started("agent-1", "/wt/a", ""), 4);
+        assert!(l.pause_stop("agent-1", &pause("p-2"), 5).unwrap());
+        // Asked again while the disk refuses: an error, but the mark of the first call stands, whose caller may be ending the process.
+        l.observe(&state_event("agent-1", v1::AgentState::Idle), 6);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(l.pause_stop("agent-1", &pause("p-2"), 6).is_err());
+        let one = l.get("agent-1").unwrap();
+        assert_eq!((one.stop_asked, one.pause), (true, Some(pause("p-2"))));
+        std::fs::remove_dir(&path).unwrap();
+        // An id that could not be read back is refused, not written.
+        assert!(l.pause_stop("agent-1", &pause(""), 6).is_err());
+        assert!(l.pause_stop("agent-1", &pause("a b"), 6).is_err());
+    }
+
+    /// ADR-0210: a person's own stop wins, whichever of the two comes first, and after the end too: such an agent is not paused.
+    #[test]
+    fn a_persons_stop_wins_over_a_pause() {
+        let l = Ledger::in_memory();
+        for id in ["agent-1", "agent-2", "agent-3"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        l.ask_stop(&["agent-1"], 2);
+        assert!(!l.pause_stop("agent-1", &pause("p-1"), 3).unwrap());
+        assert!(l.pause_stop("agent-2", &pause("p-1"), 3).unwrap());
+        l.ask_stop(&["agent-2"], 4);
+        assert!(l.pause_stop("agent-3", &pause("p-1"), 4).unwrap());
+        for id in ["agent-1", "agent-2", "agent-3"] {
+            l.observe(&exit(id, STOPPED_ON_REQUEST), 5);
+        }
+        let paused = || -> Vec<String> { l.paused().into_iter().map(|e| e.agent_id).collect() };
+        assert_eq!(paused(), ["agent-3"]);
+        assert_eq!(l.get("agent-2").unwrap().end, END_REQUEST);
+        // A resume for mail that failed is no person's word; `agora agent standby ID off` and a stop are.
+        assert!(!l.end_by_failed_resume("agent-3", 6));
+        assert_eq!(paused(), ["agent-3"]);
+        assert!(l.end_by_request("agent-3", 7));
+        assert!(paused().is_empty());
+        assert!(!l.end_by_request("agent-3", 8), "nothing left to change");
+    }
+
+    /// ADR-0210 section 6: the one try to go on by itself is on disk before the agent is started; not written, it is not taken.
+    #[test]
+    fn a_paused_agent_goes_on_by_itself_once() {
+        let dir = temp("go-on-once");
+        let mut l = Ledger::open(&dir, 1).unwrap();
+        let with = |go_on| Pause {
+            go_on,
+            ..pause("p-1")
+        };
+        let on = with(true);
+        for (id, p) in [("agent-1", &on), ("agent-2", &with(false))] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+            assert!(l.pause_stop(id, p, 2).unwrap());
+            assert!(!l.go_on_once(id, "p-1", 3).unwrap(), "it runs still");
+            l.observe(&exit(id, STOPPED_ON_REQUEST), 2);
+        }
+        let file = l.path.replace(dir.join("no/such/folder/ledger.json"));
+        l.go_on_once("agent-1", "p-1", 3).unwrap_err();
+        l.path = file;
+        assert_eq!(l.get("agent-1").unwrap().paused(), Some(&on));
+        assert_eq!(l.get("agent-1").unwrap().auto_resumed_at_ms, 0);
+        assert!(!l.go_on_once("agent-1", "p-2", 3).unwrap());
+        assert!(!l.go_on_once("agent-2", "p-1", 3).unwrap(), "it waits");
+        assert!(l.go_on_once("agent-1", "p-1", 3).unwrap());
+        assert!(!l.go_on_once("agent-1", "p-1", 4).unwrap());
+        drop(l);
+        let e = Ledger::open(&dir, 5).unwrap().get("agent-1").unwrap();
+        assert!(!e.paused().unwrap().go_on && e.auto_resumed_at_ms == 3);
+    }
+
+    /// ADR-0210 section 4: a paused agent is not dropped by age, by count or by the file's size, and stays offered; a stopped one goes.
+    #[test]
+    fn a_paused_agent_is_never_dropped() {
+        let dir = temp("pause-kept");
+        let l = Ledger::open(&dir, 1).unwrap();
+        for id in ["agent-1", "agent-2"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        assert!(l.pause_stop("agent-1", &pause("p-1"), 2).unwrap());
+        for id in ["agent-1", "agent-2"] {
+            l.observe(&exit(id, STOPPED_ON_REQUEST), 2);
+        }
+        let late = 2 + KEEP_MS + 1;
+        let ids = |v: Vec<Entry>| -> Vec<String> { v.into_iter().map(|e| e.agent_id).collect() };
+        assert_eq!(ids(l.ended(late)), ["agent-1"]);
+        // Nor does a clean-up take its folder or its saved conversation, as it may those of the one that ended.
+        assert_eq!(l.get("agent-1").unwrap().ended_for_good(), None);
+        assert_eq!(l.get("agent-2").unwrap().ended_for_good(), Some(2));
+        assert!(l.restartable("agent-1", late).is_some());
+        assert!(l.restartable("agent-2", late).is_none());
+        prune_aged(&mut l.st(), late, true);
+        assert!(l.get("agent-1").is_some() && l.get("agent-2").is_none());
+        drop(l);
+        // By count: it is the oldest of more ended ones than are kept.
+        let mut l = Ledger::open(&dir, 3).unwrap();
+        l.path = None;
+        for i in 0..(MAX_ENTRIES + 5) {
+            let id = format!("agent-{}", i + 10);
+            l.observe(&started(&id, "/wt/x", ""), 100 + i as u64);
+            l.observe(&exit(&id, 0), 100 + i as u64);
+        }
+        assert_eq!(l.st().entries.len(), MAX_ENTRIES);
+        assert_eq!(ids(l.paused()), ["agent-1"]);
+        // By size: entries that do not fit in the file together.
+        let folder = format!("/{}", vec!["p".repeat(248); 16].join("/"));
+        for i in 0..MAX_ENTRIES {
+            let id = format!("agent-{}", i + 1_000);
+            directory_start(&l, &id, &folder, 10_000 + i as u64);
+        }
+        let bytes = ledger_bytes(&l.st()).unwrap();
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        let rows = file["entries"].as_array().unwrap();
+        assert!(rows.len() < MAX_ENTRIES, "nothing had to go");
+        let one = rows.iter().find(|r| r["agent_id"] == "agent-1").unwrap();
+        assert_eq!(Entry::from_json(one).unwrap().paused(), Some(&pause("p-1")));
+    }
+
+    /// ADR-0210: "Resume all" goes by this order, so an agent comes before the helpers it started, whose ids are always higher; and why one
+    /// did not come back is still known after a restart of the node.
+    #[test]
+    fn paused_agents_are_in_the_order_they_were_started_and_keep_the_reason() {
+        let dir = temp("pause-order");
+        let l = Ledger::open(&dir, 1).unwrap();
+        for id in ["agent-10", "agent-9", "agent-100"] {
+            l.observe(&started(id, "/wt/a", ""), 1);
+            assert!(l.pause_stop(id, &pause("p-1"), 2).unwrap());
+            l.observe(&exit(id, STOPPED_ON_REQUEST), 3);
+        }
+        l.set_pause_code("agent-9", "p-1", "agent.folder_changed");
+        l.set_pause_code("agent-10", "p-2", "agent.folder_changed");
+        drop(l);
+        let l = Ledger::open(&dir, 4).unwrap();
+        let of = |e: Entry| (e.agent_id.clone(), e.paused().unwrap().code.clone());
+        let all: Vec<_> = l.paused().into_iter().map(of).collect();
+        let row = |id: &str, code: &str| (id.to_string(), code.to_string());
+        assert_eq!(
+            all,
+            [
+                row("agent-9", "agent.folder_changed"),
+                row("agent-10", ""),
+                row("agent-100", "")
+            ]
+        );
+        l.set_pause_code("agent-9", "p-1", "");
+        assert_eq!(l.get("agent-9").unwrap().paused(), Some(&pause("p-1")));
+    }
+
+    /// ADR-0210: what is never dropped is bounded, by count and by size, and asked for before anyone is told.
+    #[test]
+    fn a_pause_that_would_not_fit_is_refused_before_it_begins() {
+        let l = Ledger::in_memory();
+        let ids: Vec<String> = (1..=MAX_PAUSED + 1).map(|i| format!("agent-{i}")).collect();
+        for id in &ids {
+            l.observe(&started(id, "/wt/a", ""), 1);
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert!(l.pause_fits(&ids[1..]));
+        assert!(!l.pause_fits(&ids));
+        // The ones paused already count, and are not counted twice.
+        assert!(l.pause_stop(ids[0], &pause("p-1"), 2).unwrap());
+        assert!(!l.pause_fits(&ids[1..]));
+        assert!(l.pause_fits(&ids[..MAX_PAUSED]));
+        // Fewer, with entries too large: each folder is written twice (the folder and its Git root), about 8 KiB for one agent.
+        let l = Ledger::in_memory();
+        let folder = format!("/{}", vec!["p".repeat(248); 16].join("/"));
+        let ids: Vec<String> = (1..=MAX_PAUSED).map(|i| format!("agent-{i}")).collect();
+        for id in &ids {
+            directory_start(&l, id, &folder, 1);
+            l.st().entries.get_mut(id).unwrap().git_root = folder.clone();
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert!(l.pause_fits(&ids[..MAX_PAUSED / 2]));
+        assert!(!l.pause_fits(&ids));
+        assert!(
+            l.paused().is_empty() && l.stops_left().is_empty(),
+            "only asked"
+        );
+    }
+
+    /// ADR-0210 section 4: a node from before the pause knows only the stop: it writes the entry without these fields, and nothing
+    /// brings the agent back by itself. A pause that does not read well is a plain stop too.
+    #[test]
+    fn a_pause_an_older_node_wrote_over_is_a_plain_stop() {
+        let l = Ledger::in_memory();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.pause_stop("agent-1", &pause("p-1"), 2).unwrap());
+        l.observe(&exit("agent-1", STOPPED_ON_REQUEST), 3);
+        let whole = l.get("agent-1").unwrap().to_json();
+        assert_eq!(whole["end"], END_REQUEST, "all an older node reads");
+        assert_eq!(whole["ended"], true);
+        let with = |k: &str, to: Option<Value>| {
+            let mut v = whole.clone();
+            let o = v.as_object_mut().unwrap();
+            match to {
+                Some(to) => o.insert(k.into(), to),
+                None => o.remove(k),
+            };
+            Entry::from_json(&v).unwrap()
+        };
+        for e in [
+            with("pause_id", None),
+            with("pause_id", Some(json!("../x"))),
+            with("pause_id", Some(json!(7))),
+        ] {
+            assert_eq!((e.paused(), e.end.as_str()), (None, END_REQUEST));
+        }
+        // Without its boot or the person's word it stays paused, and waits.
+        assert_eq!(with("pause_boot", None).paused().unwrap().boot, "");
+        assert!(!with("pause_go_on", None).paused().unwrap().go_on);
     }
 
     /// t-6413 (F2650): the resumes for mail of the last hour are kept, at most three per agent, through a restart of the node, and

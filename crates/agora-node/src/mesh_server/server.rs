@@ -4281,6 +4281,34 @@ impl MeshServer {
             .map(|i| i.kind)
     }
 
+    /// ADR-0210: files the message of a pause for `to` as the person's and gives the item's id; `None` when the agent has not joined
+    /// or the person's rate is used up. It stays on this machine, so `mesh.remote` does not matter.
+    pub fn pause_tell(&self, person: &str, name: &str, to: &AgentId, text: &str) -> Option<String> {
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.deliver_person(person, name, to, text, now_ms()).ok()
+    }
+
+    /// ADR-0210: [`agora_mesh::broker::Mesh::waits_unread`].
+    pub fn pause_unread(&self, agent: &AgentId, id: &str) -> bool {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.waits_unread(agent, id)
+    }
+
+    /// ADR-0210: [`agora_mesh::broker::Mesh::take_back_message`].
+    pub fn pause_take_back(&self, agent: &AgentId, id: &str) -> bool {
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.take_back_message(agent, id)
+    }
+
+    /// ADR-0210: the project of a dormant agent.
+    pub fn dormant_project(&self, agent: &AgentId) -> Option<String> {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dormant_info(agent, now_ms())
+            .map(|i| i.project)
+    }
+
     /// t-6322: the bound leader of a dormant agent's project, read as Amendment A reads a running agent's ([`Self::leaders_of`]).
     pub fn leader_of_dormant(&self, agent: &AgentId) -> Option<(String, String)> {
         let project = self

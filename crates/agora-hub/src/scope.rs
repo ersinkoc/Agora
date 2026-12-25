@@ -183,6 +183,11 @@ pub struct Scope {
     agents: BTreeMap<String, String>,
     terminals: BTreeMap<String, String>,
     approvals: BTreeMap<String, String>,
+    /// ADR-0210: the open pauses of one project, for who may change one.
+    pauses: BTreeMap<String, String>,
+    /// ADR-0210: the open pauses this window was sent something of. It hears how each goes on and ends, also when no row is left that it
+    /// may see.
+    shown_pauses: BTreeSet<String>,
     /// The folder each checkout (`checkout:<key>`) and workspace (`workspace:<key>`) was reported in, with its machine and project.
     folders: BTreeMap<String, Folder>,
     /// ADR-0049 Amendment B addendum (t-945): the window asked for the shared boards of its projects (`Subscribe.scoped_shared_boards`):
@@ -320,7 +325,67 @@ impl Scope {
                 s.approvals.insert(k.clone(), p);
             }
         }
+        for (node, n) in &view.nodes {
+            for p in &n.pauses {
+                s.note_pause(node, p);
+                if s.cut_pause(node, p).is_some() {
+                    s.shown_pauses.insert(qualified(node, &p.pause_id));
+                }
+            }
+        }
         s
+    }
+
+    /// ADR-0210: whose a pause is. One of the whole machine is nobody's here.
+    fn note_pause(&mut self, node: &str, p: &v1::AgentsPauseChanged) {
+        let key = qualified(node, &p.pause_id);
+        if p.project_id.is_empty() {
+            self.pauses.remove(&key);
+        } else {
+            self.pauses.insert(key, pq(node, &p.project_id));
+        }
+    }
+
+    /// ADR-0210: `node` starts its announcement, or is gone: what it said of pauses before no longer counts, as in the view.
+    fn forget_pauses(&mut self, node: &str) {
+        let of_node = |key: &String| split_key(key).is_some_and(|(n, _)| n == node);
+        self.pauses.retain(|key, _| !of_node(key));
+        self.shown_pauses.retain(|key| !of_node(key));
+    }
+
+    /// ADR-0210: `p` as this window may see it: only its rows of agents the person sees, the project only when it is theirs, and nobody's
+    /// name. `None`: nothing of it is theirs.
+    fn cut_pause(&self, node: &str, p: &v1::AgentsPauseChanged) -> Option<v1::AgentsPauseChanged> {
+        let project = !p.project_id.is_empty() && self.projects.contains(&pq(node, &p.project_id));
+        let mut shown = p.clone();
+        shown.rows.retain(|r| self.agent_visible(node, &r.agent_id));
+        if !project && shown.rows.is_empty() {
+            return None;
+        }
+        if !project {
+            shown.project_id.clear();
+        }
+        shown.person_id.clear();
+        Some(shown)
+    }
+
+    /// ADR-0210: the event of a pause that [`Self::admit`] let through, cut to this window.
+    pub(crate) fn cut_pause_event(&self, ev: &Event) -> Option<Event> {
+        let Some(Body::AgentsPauseChanged(p)) = &ev.body else {
+            return None;
+        };
+        let shown = self
+            .cut_pause(&ev.producer_id, p)
+            .unwrap_or_else(|| v1::AgentsPauseChanged {
+                project_id: String::new(),
+                person_id: String::new(),
+                rows: Vec::new(),
+                ..p.clone()
+            });
+        Some(Event {
+            body: Some(Body::AgentsPauseChanged(shown)),
+            ..ev.clone()
+        })
     }
 
     /// ADR-0049 Amendment B addendum (t-945): this window asked for the shared boards of the projects it holds on any machine
@@ -629,6 +694,11 @@ impl Scope {
             if self.node_visible(k) {
                 let mut n = n.clone();
                 n.jobs.retain(|j| self.agent_visible(k, &j.agent_id));
+                n.pauses = n
+                    .pauses
+                    .iter()
+                    .filter_map(|p| self.cut_pause(k, p))
+                    .collect();
                 n.binary = short_binary(&n.binary);
                 // ADR-0157 Amendment A (agora-ac F1): the owner's full window only, never a scoped one, an owner's included.
                 n.missing_projects.clear();
@@ -848,11 +918,17 @@ impl Scope {
             }
             Body::AgentWorkspaceBound(e) => self.granted(self.workspaces.get(&q(&e.workspace_id))),
 
-            Body::NodeOnline(e) => self.node_visible(&e.node_id),
+            Body::NodeOnline(e) => {
+                self.forget_pauses(node);
+                self.node_visible(&e.node_id)
+            }
             Body::NodeOffline(e) => self.node_visible(&e.node_id),
             Body::NodeLink(e) => self.node_visible(&e.node_id),
             Body::NodeCapabilitiesChanged(e) => self.node_visible(&e.node_id),
-            Body::NodeForgotten(e) => self.node_visible(&e.node_id),
+            Body::NodeForgotten(e) => {
+                self.forget_pauses(&e.node_id);
+                self.node_visible(&e.node_id)
+            }
             // ADR-0073 Amendment A: a machine's display name is seen by whoever sees the machine.
             Body::NodeRenamed(e) => self.node_visible(&e.node_id),
             Body::NodeResources(e) => self.node_visible(&e.node_id),
@@ -1002,9 +1078,20 @@ impl Scope {
             // ADR-0041 Amendment C (t-3922): to every window that sees the machine; its reason to the owner's full window only
             // (`redact_account`).
             Body::NodeTyping(_) => self.node_visible(node),
-            // ADR-0210 (schema step): its rows may name agents of other projects, so nobody limited to projects gets it until the hub step cuts
-            // it to what they see.
-            Body::AgentsPauseChanged(_) => false,
+            // ADR-0210: cut to what this window sees where it is sent ([`Self::cut_pause_event`]).
+            Body::AgentsPauseChanged(p) => {
+                let key = qualified(node, &p.pause_id);
+                let seen = self.cut_pause(node, p).is_some();
+                if crate::projection::pauses::over(p) {
+                    self.pauses.remove(&key);
+                    return self.shown_pauses.remove(&key) || seen;
+                }
+                self.note_pause(node, p);
+                if seen {
+                    self.shown_pauses.insert(key.clone());
+                }
+                self.shown_pauses.contains(&key)
+            }
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
@@ -1117,6 +1204,26 @@ impl Scope {
                 }
                 true
             }
+            // ADR-0210: only the agents the person sees; a helper on another machine only where they see that agent too.
+            Some(R::Ok(v1::CommandOk {
+                result: Some(Ok_::AgentsPausePreview(p)),
+            })) => {
+                p.rows.retain(|r| self.agent_visible(node, &r.agent_id));
+                for r in &mut p.rows {
+                    r.helpers_elsewhere
+                        .retain(|key| self.granted(self.agents.get(key)));
+                }
+                true
+            }
+            Some(R::Ok(v1::CommandOk {
+                result: Some(Ok_::AgentsPause(p)),
+            })) => match self.cut_pause(node, p) {
+                Some(shown) => {
+                    *p = shown;
+                    true
+                }
+                None => false,
+            },
             Some(R::Err(_)) => true,
             _ => false,
         }
@@ -1131,6 +1238,10 @@ impl Scope {
                 | C::GrantList(_)
                 | C::TaskRead(_)
                 | C::JobTailRead(_)
+                | C::AgentsPausePreview(_)
+                | C::AgentsPause(_)
+                | C::AgentsPauseChange(_)
+                | C::AgentsResume(_)
         )
     }
 
@@ -1259,6 +1370,14 @@ impl Scope {
             }
             C::AgentStop(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentResume(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            // ADR-0210 section 8: the agents of a project of theirs on this machine, never the whole machine; the machine checks their
+            // device's signature and its limits. A change goes to a pause of such a project.
+            C::AgentsPausePreview(c) => self.projects.contains(&pq(node, &c.project_id)),
+            C::AgentsPause(c) => {
+                !c.save_setting && self.projects.contains(&pq(node, &c.project_id))
+            }
+            C::AgentsPauseChange(c) => self.granted(self.pauses.get(&q(&c.pause_id))),
+            C::AgentsResume(c) => self.projects.contains(&pq(node, &c.project_id)),
             // ADR-0053: named by the hub-wide key, so it is not qualified again.
             C::AgentForget(c) => self.granted(self.agents.get(&c.agent_id)),
             C::AgentPrompt(c) => self.granted(self.agents.get(&q(&c.agent_id))),
@@ -3972,6 +4091,215 @@ mod tests {
         )));
     }
 
+    /// ADR-0210: a person limited to projects pauses and resumes those on machines that have them, and of any pause sees the rows of the
+    /// agents they see, in the snapshot, the events and the answers alike.
+    #[test]
+    fn a_pause_is_cut_to_the_agents_a_person_sees_and_only_their_projects_are_paused() {
+        let mut full = View::default();
+        let mut s = scope(&["n1/mine"]);
+        let online = Body::NodeOnline(v1::NodeOnline {
+            node_id: "n1".into(),
+            ..Default::default()
+        });
+        for e in [
+            ev("n1", online),
+            agent("n1", "a1", "mine"),
+            agent("n1", "a2", "theirs"),
+            agent("n2", "a1", "mine"),
+        ] {
+            full.apply(&e);
+            s.admit(&e);
+        }
+        let pause = |id: &str, project: &str, agents: &[&str]| v1::AgentsPauseChanged {
+            pause_id: id.into(),
+            project_id: project.into(),
+            phase: v1::AgentsPausePhase::Waiting as i32,
+            person_id: "eda".into(),
+            rows: agents
+                .iter()
+                .map(|a| v1::AgentsPauseRow {
+                    agent_id: (*a).into(),
+                    state: v1::AgentsPauseRowState::WrappingUp as i32,
+                    code: String::new(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        // The pause as it is, and the project and the agents this person is shown; none: nothing of it.
+        type Shown = Option<(&'static str, &'static [&'static str])>;
+        let cases: [(v1::AgentsPauseChanged, Shown); 5] = [
+            (pause("p-1", "", &["a1", "a2"]), Some(("", &["a1"]))),
+            (pause("p-2", "mine", &["a1"]), Some(("mine", &["a1"]))),
+            // Their agent helps one of another project.
+            (pause("p-3", "theirs", &["a1", "a2"]), Some(("", &["a1"]))),
+            (pause("p-4", "theirs", &["a2"]), None),
+            // Nobody is seen yet; that it is theirs to change is known.
+            (pause("p-5", "mine", &[]), Some(("mine", &[]))),
+        ];
+        let want = |p: &v1::AgentsPauseChanged, shown: Shown| {
+            shown.map(|(project, agents)| v1::AgentsPauseChanged {
+                person_id: String::new(),
+                ..pause(&p.pause_id, project, agents)
+            })
+        };
+        let answer = |result| v1::CommandResponse {
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(result),
+            })),
+            ..Default::default()
+        };
+        use v1::command_ok::Result as Ok_;
+        for (p, shown) in &cases {
+            let e = ev("n1", Body::AgentsPauseChanged(p.clone()));
+            full.apply(&e);
+            assert_eq!(s.admit(&e), shown.is_some(), "{}", p.pause_id);
+            if let Some(shown) = want(p, *shown) {
+                let cut = s.cut_pause_event(&e).and_then(|e| e.body);
+                assert_eq!(cut, Some(Body::AgentsPauseChanged(shown)));
+            }
+            let mut r = answer(Ok_::AgentsPause(p.clone()));
+            assert_eq!(s.confine_answer("n1", &mut r, None), shown.is_some());
+            if let Some(shown) = want(p, *shown) {
+                assert_eq!(r, answer(Ok_::AgentsPause(shown)));
+            }
+        }
+        let rebuilt = Scope::from_view(["n1/mine".to_string()].into(), &full);
+        for s in [&s, &rebuilt] {
+            let seen = s.filter_view(&full).nodes["n1"].pauses.clone();
+            let all: Vec<_> = cases.iter().filter_map(|(p, x)| want(p, *x)).collect();
+            assert_eq!(seen, all);
+            let allowed = |node: &str, project: &str| {
+                let (project_id, pause_id) = (project.to_string(), "p".to_string());
+                let look = v1::AgentsPausePreview {
+                    project_id: project_id.clone(),
+                };
+                let resume = v1::AgentsResume {
+                    pause_id,
+                    project_id: project_id.clone(),
+                    authorization: None,
+                };
+                let pause = v1::AgentsPause {
+                    project_id,
+                    ..Default::default()
+                };
+                let setting = Command::AgentsPause(v1::AgentsPause {
+                    save_setting: true,
+                    ..pause.clone()
+                });
+                assert!(!s.command_allowed(node, &setting), "the machine's");
+                let all = [
+                    Command::AgentsPausePreview(look),
+                    Command::AgentsPause(pause),
+                    Command::AgentsResume(resume),
+                ];
+                assert!(all.iter().all(Scope::answers_confined));
+                all.map(|c| s.command_allowed(node, &c))
+            };
+            assert_eq!(allowed("n1", "mine"), [true; 3]);
+            for (node, project) in [("n1", ""), ("n1", "theirs"), ("n2", "mine"), ("n1", "x")] {
+                assert_eq!(allowed(node, project), [false; 3], "{node} {project}");
+            }
+            let change = |node: &str, id: &str| {
+                let change = v1::AgentsPauseChange {
+                    pause_id: id.into(),
+                    ..Default::default()
+                };
+                s.command_allowed(node, &Command::AgentsPauseChange(change))
+            };
+            let may = ["p-1", "p-2", "p-3", "p-4", "p-5", "p-6"].map(|id| change("n1", id));
+            assert_eq!(may, [false, true, false, false, true, false]);
+            assert!(!change("n2", "p-2"));
+        }
+        let row = |agent: &str| v1::AgentsPausePreviewRow {
+            agent_id: agent.into(),
+            helpers_elsewhere: vec!["n2/a1".into(), "n1/a1".into()],
+            ..Default::default()
+        };
+        let mut r = answer(Ok_::AgentsPausePreview(v1::AgentsPausePreviewResult {
+            rows: vec![row("a1"), row("a2")],
+            ..Default::default()
+        }));
+        assert!(s.confine_answer("n1", &mut r, None));
+        let mut left = row("a1");
+        left.helpers_elsewhere.remove(0);
+        let want = v1::AgentsPausePreviewResult {
+            rows: vec![left],
+            ..Default::default()
+        };
+        assert_eq!(r, answer(Ok_::AgentsPausePreview(want)));
+    }
+
+    /// ADR-0210: a window that was sent a pause for the sake of a row hears its end without one, and what is over, or was said before the
+    /// machine's new start, can no longer be addressed.
+    #[test]
+    fn a_window_hears_the_end_of_a_pause_it_was_shown_and_an_old_pause_is_forgotten() {
+        use v1::AgentsPausePhase as Phase;
+        let said = |id: &str, project: &str, phase: Phase, agent: Option<&str>| {
+            let row = |a: &str| v1::AgentsPauseRow {
+                agent_id: a.into(),
+                state: v1::AgentsPauseRowState::Paused as i32,
+                code: String::new(),
+            };
+            let pause = v1::AgentsPauseChanged {
+                pause_id: id.into(),
+                project_id: project.into(),
+                phase: phase as i32,
+                person_id: "eda".into(),
+                rows: agent.into_iter().map(row).collect(),
+                ..Default::default()
+            };
+            ev("n1", Body::AgentsPauseChanged(pause))
+        };
+        let online = |node: &str| {
+            let start = v1::NodeOnline {
+                node_id: node.into(),
+                ..Default::default()
+            };
+            ev(node, Body::NodeOnline(start))
+        };
+        let change = |s: &Scope| {
+            let change = v1::AgentsPauseChange {
+                pause_id: "p-2".into(),
+                ..Default::default()
+            };
+            s.command_allowed("n1", &Command::AgentsPauseChange(change))
+        };
+        let mut full = View::default();
+        let mut live = scope(&["n1/mine"]);
+        for e in [
+            online("n1"),
+            agent("n1", "a1", "mine"),
+            agent("n1", "a2", "theirs"),
+            said("p-1", "", Phase::Paused, Some("a1")),
+            said("p-2", "mine", Phase::Paused, None),
+            said("p-3", "", Phase::Paused, Some("a2")),
+        ] {
+            full.apply(&e);
+            live.admit(&e);
+        }
+        let rebuilt = Scope::from_view(["n1/mine".to_string()].into(), &full);
+        for mut s in [live, rebuilt] {
+            assert!(change(&s));
+            for phase in [Phase::Paused, Phase::Done] {
+                let e = said("p-1", "", phase, None);
+                assert!(s.admit(&e), "{phase:?}");
+                let Some(Body::AgentsPauseChanged(p)) = s.cut_pause_event(&e).unwrap().body else {
+                    panic!("a pause")
+                };
+                assert_eq!((p.phase(), p.person_id.as_str()), (phase, ""));
+                assert!(!s.admit(&said("p-3", "", phase, None)), "never shown");
+            }
+            assert!(!s.admit(&said("p-1", "", Phase::Done, None)), "told once");
+            let mut again = s.clone();
+            again.admit(&online("n2"));
+            assert!(change(&again), "another machine's start");
+            again.admit(&online("n1"));
+            assert!(!change(&again) && again.shown_pauses.is_empty());
+            assert!(s.admit(&said("p-2", "mine", Phase::Cancelled, None)));
+            assert!(!change(&s) && s.pauses.is_empty() && s.shown_pauses.is_empty());
+        }
+    }
+
     #[test]
     fn the_snapshot_is_cut_to_the_granted_projects_and_commands_follow_the_same_line() {
         let mut full = View::default();
@@ -4027,12 +4355,6 @@ mod tests {
                 ..Default::default()
             })
         };
-        // ADR-0210: a pause is the owner's alone until the hub step says which projects a member may pause.
-        let pause = v1::AgentsPause {
-            project_id: "mine".into(),
-            ..Default::default()
-        };
-        assert!(!s.command_allowed("n1", &Command::AgentsPause(pause)));
         for scope in [&s, &rebuilt] {
             assert!(scope.command_allowed("n1", &attach("a1")));
             assert!(!scope.command_allowed("n1", &attach("a2")));

@@ -13032,6 +13032,114 @@ mod hub_tests {
         );
     }
 
+    /// ADR-0210 section 7: an agent a pause stopped keeps its task and its lock, over its machine's restart and this hub's, and its next run
+    /// goes on with both by the ids it was given. The lock ends two hours after the stop and the task goes back after seven days; a stop
+    /// that is no pause's gives both back.
+    #[test]
+    fn a_paused_agent_keeps_its_task_and_its_lock_and_its_next_run_goes_on_with_them() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::{AgentExited, NodeOnline};
+        let support = support();
+        let say = |hub: &Hub, seq: u64, at_ms: u64, body: Body| {
+            let mut session = open_session(hub, &support, "receiver");
+            let event = Event {
+                producer_id: "receiver".into(),
+                seq,
+                at_ms,
+                body: Some(body),
+            };
+            hub.ingest(&mut session, &event.encode_to_vec()).unwrap();
+        };
+        let stopped = |paused: bool| {
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: i32::MIN,
+                restartable: true,
+                resumable: true,
+                paused,
+                pause_id: if paused { "p-1".into() } else { String::new() },
+            })
+        };
+        let held = |hub: &Hub| {
+            let create = serde_json::json!({"title": "mine"});
+            let made = board_result(call_task_board(hub, "receiver", "task_create", create));
+            let task = made["task_id"].as_str().unwrap().to_string();
+            let claim = serde_json::json!({"task_id": task});
+            board_result(call_task_board(hub, "receiver", "task_claim", claim));
+            (task, lease_try(hub, "receiver", "src/held.rs").unwrap())
+        };
+        // Any call of another agent brings the board up to what the view says.
+        let look = |hub: &Hub, task: &str| {
+            let _ = call_task_board(hub, "giver", "task_list", serde_json::json!({}));
+            hub.view().0.tasks[&format!("p/{task}")].owner.clone()
+        };
+        let refused = Err("lease.held".to_string());
+        let now = crate::server::now_ms;
+
+        let (hub, path) = hub_on_file("paused-holds");
+        let (_, links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let (task, lease) = held(&hub);
+        let before = now();
+        say(&hub, 2, now(), stopped(true));
+        assert_eq!(look(&hub, &task), "receiver/a");
+        assert_eq!(lease_try(&hub, "giver", "src/held.rs"), refused);
+        let ends = |hub: &Hub| {
+            let leases: Vec<u64> = hub.view().0.leases.values().map(|l| l.2).collect();
+            assert_eq!(leases.len(), 1);
+            leases[0]
+        };
+        let (two_hours, end) = (2 * 60 * 60 * 1000, ends(&hub));
+        assert!((before + two_hours..=now() + two_hours).contains(&end));
+        // Said again by a resync, it does not begin anew.
+        say(&hub, 3, now(), stopped(true));
+        assert_eq!(ends(&hub), end);
+        let start = NodeOnline {
+            node_id: "receiver".into(),
+            ..Default::default()
+        };
+        say(&hub, 4, now(), Body::NodeOnline(start));
+        assert_eq!(look(&hub, &task), "receiver/a");
+        assert_eq!(lease_try(&hub, "giver", "src/held.rs"), refused);
+        drop(links);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let _links: Vec<_> = ["giver", "receiver"]
+            .into_iter()
+            .map(|n| {
+                hub.board_join_settled(n, "p");
+                hub.node_link_opened(n, vec![TASK_HANDOFF_V1.into()], 10)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(look(&hub, &task), "receiver/a");
+        assert_eq!(lease_try(&hub, "giver", "src/held.rs"), refused);
+        assert_eq!(ends(&hub), end);
+        let started = Event::decode(agent("receiver", 5, "a").as_slice()).unwrap();
+        let Some(Body::AgentStarted(mut a)) = started.body else {
+            panic!("expected start")
+        };
+        a.run_id = vec![9; 16];
+        say(&hub, 5, now(), Body::AgentStarted(a));
+        assert_eq!(look(&hub, &task), "receiver/a");
+        assert_eq!(lease_try(&hub, "giver", "src/held.rs"), refused);
+        let release = serde_json::json!({"lease_id": lease});
+        board_result(call_task_board(&hub, "receiver", "lease_release", release));
+        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
+        say(&hub, 6, now(), stopped(false));
+        assert_eq!(look(&hub, &task), "", "that run was stopped, not paused");
+        drop(hub);
+        remove_db(&path);
+
+        // A stop that is no pause's, and one of a pause of more than seven days ago.
+        for (paused, days) in [(false, 0), (true, 8)] {
+            let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+            let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+            let (task, _) = held(&hub);
+            say(&hub, 2, now() - days * 24 * 60 * 60 * 1000, stopped(paused));
+            assert_eq!(look(&hub, &task), "", "{days}");
+        }
+    }
+
     /// ADR-0040 decision 3 (t-3451): a lease on an ordinary shared board keeps its id across a hub restart, so its holder releases it
     /// by the id it was given (before, the restored lease had a new id and the release answered `lease.not_found`).
     #[test]

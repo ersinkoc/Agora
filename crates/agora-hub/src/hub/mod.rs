@@ -73,7 +73,8 @@ struct BoardRuns {
 }
 
 impl BoardRuns {
-    fn for_project(g: &Inner, project: &str) -> Self {
+    /// `hub_ms` is this hub's own clock, whatever time an event says: how long a paused agent has kept what it holds.
+    fn for_project(g: &Inner, project: &str, hub_ms: u64) -> Self {
         let mut runs = Self {
             kept_leases: crate::board::kept_lease_runs(&g.view, project),
             ..Self::default()
@@ -128,7 +129,9 @@ impl BoardRuns {
             }
             // A forgotten agent (or one of a forgotten machine) keeps nothing: its claims go back at the board's next look.
             if g.view.agents.get(&task.owner).is_some_and(|agent| {
-                agent.project_id == project && agent.keeps_claims_from(task.board_position)
+                agent.project_id == project
+                    && agent.keeps_claims_from(task.board_position)
+                    && agent.paused.as_ref().is_none_or(|p| p.holds_tasks(hub_ms))
             }) {
                 runs.retained.insert(
                     agora_core::TaskId::new(id),

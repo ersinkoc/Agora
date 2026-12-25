@@ -3348,6 +3348,14 @@ pub(crate) fn unbiased_interrupt_time() -> Option<std::time::Duration> {
     (ok != 0).then(|| std::time::Duration::from_nanos(units.saturating_mul(100)))
 }
 
+/// See [`crate::boot_id`]: the number of successful boots the system keeps, readable without elevation.
+pub(crate) fn boot_number() -> Option<u32> {
+    registry_dword(
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters",
+        "BootId",
+    )
+}
+
 /// See [`crate::sleep_counting_ms`]: the tick count since the start, sleep included, exact to about 16 ms.
 pub(crate) fn sleep_counting_ms() -> Option<u64> {
     // SAFETY: a plain call with no arguments.

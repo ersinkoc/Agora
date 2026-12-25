@@ -33,6 +33,8 @@ node-resource_limit =
         [windows_path] Windows ajanı başlatamadı. Proje yolu { $length } karakter uzunluğunda. Bu Windows işlemi için { $limit } karakterden kısa olmalı. Projeyi daha kısa bir yola taşıyıp tekrar deneyin.
         [open_files] Bu makinenin yerel hizmeti daha fazla dosya açamıyor (sınırı { $limit }), bu yüzden bunu yapamadı. İhtiyacınız olmayan bir ajanı durdurup yeniden deneyin.
         [terminals] Bu makinede ajan için terminal kalmadı: tüm programlar birlikte sistemin sınırına ulaştı. İhtiyacınız olmayan terminal pencerelerini kapatın ya da ajanları durdurun, sonra yeniden deneyin.
+        [paused_agents] Bu makine en çok { $limit } duraklatılmış ajan tutar ve bunlarla sayı aşılırdı. Bir seferde bir projeyi duraklatın ya da zaten duraklatılmış ajanları sürdürün veya kaldırın, sonra yeniden deneyin.
+        [pauses] Bu makine aynı anda en çok { $limit } duraklatma tutar. Birindeki ajanları sürdürün, sonra yeniden deneyin.
         [processes] Bu makinede bellek az ya da yeni program başlatılamıyor, bu yüzden Git çalıştırılamadı. Biraz sonra yeniden deneyin.
        *[other] { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).
     }

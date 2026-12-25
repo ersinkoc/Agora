@@ -24,6 +24,7 @@ use crate::store::{EventStore, ReplayPage, StoreError};
 
 pub(crate) mod jobs;
 mod local_boards;
+pub(crate) mod pauses;
 mod process_runs;
 pub(crate) mod quota_routes;
 pub(crate) mod snap;
@@ -84,6 +85,8 @@ pub struct NodeView {
     /// No event says it: the projection leaves it 0, and a window's snapshot is given it as it is sent (`server::client`).
     pub cert_ends_at_ms: u64,
     pub jobs: Vec<agora_protocol::v1::JobChanged>,
+    /// ADR-0210: the pauses of its agents that are open or whose agents still wait, as the machine said each last ([`pauses`]).
+    pub pauses: Vec<agora_protocol::v1::AgentsPauseChanged>,
 }
 
 /// ADR-0041 Amendment C (t-3922): whether a typing report's `reason` may be kept as it is: empty, or a code-shaped one (at most 64 bytes
@@ -226,6 +229,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0199 Amendment B: a window lets Send go with images and no words only for an agent on a machine that takes such a prompt.
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
+    // ADR-0210: a window offers "Pause all" only for a machine that pauses its agents.
+    agora_protocol::handshake::AGENTS_PAUSE_V1,
 ];
 // ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
 // 33rd (t-6584 step 8, the maintainer's word): nothing reads the number, the list is a `repeated string`, and dropping a word would
@@ -315,6 +320,7 @@ impl NodeView {
             typing: None,
             cert_ends_at_ms: 0,
             jobs: Vec::new(),
+            pauses: Vec::new(),
         }
     }
 }
@@ -438,6 +444,9 @@ pub struct AgentView {
     pub account_id: String,
     /// ADR-0060: the node found this agent interrupted (running when the node stopped). Cleared by its next `AgentStarted`.
     pub interrupted: Option<InterruptedView>,
+    /// ADR-0210: a pause stopped it and it waits to go on (`AgentExited.paused`). Cleared by its next `AgentStarted` and by an end that is
+    /// no pause's.
+    pub paused: Option<pauses::PausedView>,
     /// ADR-0101: the "always" answers the agent's process holds, as `(approval id, action)`, newest last, at most
     /// [`MAX_ALWAYS_ALLOWED`]. Cleared when it ends, is interrupted or starts again.
     pub always_allowed: Vec<(String, String)>,
@@ -507,9 +516,10 @@ impl AgentView {
 
     /// The claims this agent keeps on a shared board at a task changed at board position `pos` (ADR-0124 Amendment A): while it runs,
     /// awaits its start, or (t-6322, step 2b-2b) is dormant on its node, and not forgotten, for a claim no older than its run, or no
-    /// older than where it first went dormant when its run was resumed for mail ([`Self::carried_since`]).
+    /// older than where it first went dormant when its run was resumed for mail ([`Self::carried_since`]). A paused agent keeps its run's
+    /// (ADR-0210): the pause does not end that run here, and its next run goes on with it.
     pub(crate) fn keeps_claims_from(&self, pos: u64) -> bool {
-        (self.running || self.awaiting_restart_start || self.dormant())
+        (self.running || self.awaiting_restart_start || self.dormant() || self.paused.is_some())
             && !self.forgotten
             && (self.run_since <= pos || self.carried_since.is_some_and(|c| c <= pos))
     }
@@ -2034,6 +2044,8 @@ impl View {
                 n.hostname = e.hostname.clone();
                 // ADR-0197: the runner reannounces its own recovered queue after NodeOnline.
                 n.jobs.clear();
+                // ADR-0210: and its pauses; one that a restarted node has forgotten is not said again.
+                n.pauses.clear();
                 n.os = e.os.clone();
                 n.build = e.build.clone();
                 n.binary = e.binary.clone();
@@ -2147,6 +2159,7 @@ impl View {
                 if let Some(n) = self.nodes.get_mut(&e.node_id) {
                     n.forgotten = true;
                     n.jobs.clear();
+                    n.pauses.clear();
                     // ADR-0073 Amendment A: a machine forgotten and back again has no name until it is given one again.
                     n.display_name.clear();
                 }
@@ -2268,12 +2281,19 @@ impl View {
                 let continuing = self.agents.get(&q(&e.agent_id)).filter(|a| {
                     run_id.is_some() && a.run_id == run_id && a.project_id == e.project_id
                 });
-                let run_since = continuing.map_or(pos, |a| a.run_since);
+                // ADR-0210: a paused agent's next run on its own node goes on with what the paused one held.
+                let after_pause = self
+                    .agents
+                    .get(&q(&e.agent_id))
+                    .filter(|a| a.node_id == producer && a.project_id == e.project_id)
+                    .filter(|a| a.paused.is_some() && !a.forgotten);
+                let run_since = continuing.or(after_pause).map_or(pos, |a| a.run_since);
                 // t-6322 (step 2b-2b): the same run said again keeps what it carries; a new run of an agent the view held dormant on
                 // this same node (it was resumed for mail) carries the claims of its runs since it first went dormant; any other run
                 // carries nothing.
                 let carried_since = match (continuing, self.agents.get(&q(&e.agent_id))) {
                     (Some(a), _) => a.carried_since,
+                    _ if after_pause.is_some() => after_pause.and_then(|a| a.carried_since),
                     (None, Some(a)) if a.node_id == producer && a.dormant() => {
                         Some(a.carried_since.unwrap_or(a.run_since))
                     }
@@ -2327,6 +2347,7 @@ impl View {
                         },
                         parent_node_id: e.parent_node_id.clone(),
                         parent_node_agent_id: e.parent_node_agent_id.clone(),
+                        paused: None,
                         interrupted: None,
                         launch_options: e.launch_options.clone(),
                         launch_settings: e
@@ -2434,6 +2455,7 @@ impl View {
                         },
                         parent_node_id: e.parent_node_id.clone(),
                         parent_node_agent_id: e.parent_node_agent_id.clone(),
+                        paused: None,
                         interrupted: None,
                         launch_options: Vec::new(),
                         skips_permissions: false,
@@ -2480,6 +2502,7 @@ impl View {
                 a.set_state(AgentState::Done, ev.at_ms);
                 a.restart = None;
                 a.interrupted = Some(said);
+                a.paused = None;
             }
             Body::AgentSessionOptions(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
@@ -2653,11 +2676,15 @@ impl View {
                     a.running = false;
                     a.exit_code = Some(e.exit_code);
                     a.restart = e.restartable.then_some(e.resumable);
+                    a.paused = pauses::PausedView::of(e, a.paused.take(), ev.at_ms);
                     a.awaiting_restart_start = false;
-                    a.run_since = pos;
-                    // t-6322: a stop someone asked for (the node's `STOPPED_ON_REQUEST`, `i32::MIN`) ends any carry.
-                    if e.exit_code == i32::MIN {
-                        a.carried_since = None;
+                    // ADR-0210: a pause ends nothing the agent holds.
+                    if a.paused.is_none() {
+                        a.run_since = pos;
+                        // t-6322: a stop someone asked for (the node's `STOPPED_ON_REQUEST`, `i32::MIN`) ends any carry.
+                        if e.exit_code == i32::MIN {
+                            a.carried_since = None;
+                        }
                     }
                     a.set_state(AgentState::Done, ev.at_ms);
                     a.always_allowed.clear();
@@ -2889,8 +2916,7 @@ impl View {
                 }
             }
             Body::JobChanged(j) => self.job_changed(producer,j),
-            // ADR-0210 (schema step): nothing is kept of a pause in the view until the hub step.
-            Body::AgentsPauseChanged(_) => {}
+            Body::AgentsPauseChanged(p) => self.pause_changed(producer, p),
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),

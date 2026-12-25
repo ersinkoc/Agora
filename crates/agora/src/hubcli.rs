@@ -58,8 +58,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
-    // ADR-0210: named by its schema step; a node offers it from the node step, the hub agrees from the hub step.
-    agora_protocol::handshake::AGENTS_PAUSE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -253,6 +251,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0199 Amendment B: a prompt of images with no words goes only to a node that takes one (a node offers it from its node step on;
     // `agent_images_only_prompts_go_only_to_a_node_that_takes_them` in the hub's tests).
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
+    // ADR-0210 (the hub step): a machine's pauses, kept in `NodeSnapshot.agents_pause` until they are over, its paused agents' tasks and
+    // locks, and the four commands (`agora_hub::projection::pauses`, `scope`, `router`). A node offers it once an agent that has no words
+    // of its own to go on with has them.
+    agora_protocol::handshake::AGENTS_PAUSE_V1,
     // ADR-0176 (t-6467, the hub step): a board's writer's count of its flow's use, kept in `FlowInForce.use` only for the flow in force
     // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). A node offers it from its
     // node step on (`agora_node::uplink_client::CAPABILITIES`).
@@ -6155,6 +6157,15 @@ mod tests {
             assert!(!NOT_YET_ON_THE_HUB.contains(&c));
             assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
         }
+    }
+
+    /// ADR-0210 (the hub step): the hub agrees on pauses and tells the windows which machines can do them; no node offers it yet.
+    #[test]
+    fn the_hub_agrees_on_pauses_and_no_node_offers_them_yet() {
+        let c = agora_protocol::handshake::AGENTS_PAUSE_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(agora_hub::projection::PUBLISHED_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.

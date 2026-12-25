@@ -4616,6 +4616,22 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0210: nor pauses its agents, nor brings them back, for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(
+                command_request::Command::AgentsPause(_)
+                    | command_request::Command::AgentsResume(_)
+            )
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "pause.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0172: nor binds a project's GitHub for the hub.
     if grants.is_none()
         && matches!(
@@ -4704,6 +4720,16 @@ fn run_local_on(
                 | command_request::Command::RepoClone(_)),
             ) => {
                 if let Err(e) = g.folder_action(c, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0210: a pause and Resume all start processes later, so only at a person's signature over exactly it, never a grant.
+            // The preview changes nothing, and a change of a pause starts nothing: neither is signed.
+            Some(
+                c @ (command_request::Command::AgentsPause(_)
+                | command_request::Command::AgentsResume(_)),
+            ) => {
+                if let Err(e) = g.pause_action(c, now) {
                     return fail(e);
                 }
             }

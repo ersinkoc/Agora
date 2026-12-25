@@ -1147,6 +1147,8 @@ All additions; nothing published changed.
   stops it, `auto` keeps it to the listed kinds and folders). Either way at most 16 at one start, 8 at a time (the next round 5 s
   later), and never an agent the node brought back by itself in the last 10 minutes (`auto_resumed_at_ms` in the ledger).
   `resume.continue = on | off` (default on, wherever automatic resume is on; Amendment A of ADR-0060) decides whether an agent that was *working* when the node stopped is given its kind's one "carry on" message (`[resume] continue_argv`, `docs/specs/agent-manifest.md`) with that resume; never for an agent that was waiting for a person, idle, finished or unknown, never when a person pressed Resume, and once for each interruption. No command or message carries the policy line or the sentence.
+  `resume.after_pause = off` (any word but `on`; default on, ADR-0210) forbids that paused agents go on by themselves after the machine was
+  restarted, whatever a window asks; a person can still bring them back.
 
 - **Permission mode on a cold resume (ADR-0060 Amendment B).** The node revalidates the owner's explicit launch options against the
   current manifest and its local policy. `resume.restore_permissions = false` disables the restoration. No resume command carries
@@ -3270,7 +3272,8 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
 
 ### Pausing all agents before a restart (ADR-0210)
 
-Schema step built; no node or hub offers `agents.pause.v1` yet. The messages are in `schema/agora/v1/pause.proto`, the two signed ones in
+The schema, the node's commands and events, and the hub's step are built; the hub agrees on `agents.pause.v1` and publishes it to windows, and no
+node offers it yet. The messages are in `schema/agora/v1/pause.proto`, the two signed ones in
 `commands.proto`. The machine is the request's `target_node`; the hub sends the four commands only to a node that offers the capability.
 - `AgentsPausePreview` (CommandRequest 240: `project_id`, empty for the whole machine) changes nothing and is answered by
   `CommandOk.agents_pause_preview` (116): a row per agent (whether its conversation can be continued, whether it is a plain terminal, its
@@ -3292,7 +3295,32 @@ Schema step built; no node or hub offers `agents.pause.v1` yet. The messages are
   `agora-agents-resume-v1`, NUL, `F(node_id) F(pause_id) F(project_id) F(nonce) F(expires_at_ms)`. Vectors:
   `schema/fixtures/signing/agents-pause-v1.json` and `agents-resume-v1.json`.
 
-Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`. Fixtures: `schema/fixtures/agents-pause/`.
+- **On the node.** A request that no node carries out (an empty or too long text, a wait of 0 or over two hours, a setting to keep that says
+  nothing, another `pause_id` than 1 to 64 letters, digits and `-`) is refused before its nonce is spent and before anyone is told. A device limited to projects must
+  name one of them and is refused `save_setting` (`auth.forbidden`): that setting holds for every later pause of the machine, so a window
+  does not offer it to such a device. Resume all of a project brings back whom a pause of that project stops: its agents and their helpers,
+  in whatever project those are. Its answer names only them. The `pause_id` of another pause, sent for another scope, is
+  `agent.pause_open`. `person_id` is a device's id where the node knows no more: a window shows that person's name or "somebody", never
+  the id. Waiting longer is not signed, so a pause is open for at most 12 hours in all and then ends as one that nobody
+  answered. `person_id` is `owner` for the owner's own devices and the machine's socket; for another device the node knows only the device.
+  Changes are looked for once a second. A resync says each pause again, with the last 8 that ended. A node that stops itself sends no last
+  state. With `after_restart` go on, the agents come back by themselves at the first start of the node after a restart of the machine, each
+  tried once; one that is refused waits for a person with its `pause_code`. A Resume all without a `pause_id` that finds several pauses is answered by one state without a `pause_id`, with the rows of all.
+- **On the hub.** It keeps each machine's pauses as that machine said them last, at most 8 and 64 KiB for one machine, until a pause is
+  cancelled, unanswered or done. All of a machine's are dropped when its `NodeOnline` comes, before it says them again. A pause on a link
+  that did not agree on the capability, or not in the shape a node sends, is stored blank. A window hears in `person_id` the person whose
+  device asked, as the hub knows it then, `owner`, or nothing: never a device's id. **A person limited to projects** pauses and resumes
+  a project they hold on that machine, and changes a pause of such a project; never the whole machine, and never the machine's setting. Of
+  every pause they get, in the snapshot, the events and the answers alike, only the rows of agents they see, the `project_id` only when it
+  is theirs, and no `person_id`; a pause with nothing of theirs is not sent, but one that was sent is followed to its end, then
+  without rows. The preview names helpers on other machines only when they see
+  them.
+- **What a paused agent holds.** On a board shared between machines it keeps its tasks for 7 days, over restarts of its machine and of the hub,
+  and its next run on that machine goes on with them. Its locks end 2 hours after the hub heard of the stop, whatever end they had, and
+  keep their ids. A stop that does not say `paused` gives both back, as before.
+
+Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`, `node.resource_limit` (`paused_agents`, `pauses`), `node.policy_denied`
+(`resume.after_pause`; `pause.authorization` on a node that trusts no device). Fixtures: `schema/fixtures/agents-pause/`.
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 

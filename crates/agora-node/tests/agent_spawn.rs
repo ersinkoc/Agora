@@ -877,6 +877,85 @@ fn keep_start_grant_of(
     grant_id
 }
 
+/// Pauses every agent at once (ADR-0210) and waits until all are stopped.
+fn pause_all(e: &Env, id: &str) -> std::sync::Arc<agora_node::pause_run::PauseRun> {
+    use agora_node::pause::{Pause, Phase};
+    let run = std::sync::Arc::clone(e.node().supervisor.lock().unwrap().pauses());
+    let ask = agora_node::pause_run::Ask {
+        id: id.into(),
+        scope: None,
+        by: agora_node::pause_run::Person {
+            id: "person:person-1".into(),
+            name: "Owner".into(),
+        },
+        text: "save".into(),
+        off_text: "go on".into(),
+        go_on: false,
+        wait: Duration::from_secs(600),
+    };
+    run.open(ask, Instant::now()).unwrap();
+    wait_until("the agents seen", || run.rows(id).len() == 2);
+    run.change(id, Pause::stop_now).unwrap();
+    wait_until("the stop", || run.phase(id) == Some(Phase::Paused));
+    run
+}
+
+/// ADR-0210: a helper an agent started is stopped before that agent, and comes back after it, as its helper still. One whose parent a
+/// person stopped for good stays paused and says why.
+#[test]
+fn a_pause_stops_a_helper_before_its_parent_and_brings_it_back_after() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("pause-helper");
+    let file = e.root.join("manifests/probe.toml");
+    let mut manifest = std::fs::read_to_string(&file).unwrap();
+    let launch = manifest.split("launch = ").nth(1).unwrap();
+    let launch = launch.lines().next().unwrap().to_string();
+    let mut argv: Vec<String> = serde_json::from_str(&launch).unwrap();
+    argv.extend(["--resume".into(), "{session_id}".into()]);
+    let argv = serde_json::to_string(&argv).unwrap();
+    manifest.push_str(&format!(
+        "[resume]\nargv = {argv}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n"
+    ));
+    std::fs::write(&file, manifest).unwrap();
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    keep_start_grant(&mut e, &project, &[&folder], 2, "any", false);
+    let parent = e.launch(&folder, "probe");
+    let mut m = e.mcp(&parent);
+    let call = m.call("agent_start", json!({"kind": "probe", "prompt": "b"}));
+    let (v, is_error) = m.result(call);
+    assert!(!is_error, "{v}");
+    let helper = v["agent_id"].as_str().unwrap().to_string();
+    e.wait_running(&helper);
+
+    pause_all(&e, "p1");
+    let entry = |e: &Env, id: &str| e.node().ledger.get(id).unwrap();
+    assert_eq!(entry(&e, &helper).parent_agent_id, parent);
+    let events = e.node().events.events_after(0).into_iter();
+    let exits: Vec<String> = events
+        .filter_map(|ev| match ev.body {
+            Some(v1::event::Body::AgentExited(x)) => Some(x.agent_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(exits, [helper.clone(), parent.clone()]);
+    e.restart();
+    let run = std::sync::Arc::clone(e.node().supervisor.lock().unwrap().pauses());
+    assert_eq!(run.ask_resume("p1", None), Ok(true));
+    wait_until("both back", || e.running(&parent) && e.running(&helper));
+    assert_eq!(helpers_of(&e, &parent), 1);
+
+    let run2 = pause_all(&e, "p2");
+    e.stop(&parent, false);
+    assert_eq!(run2.ask_resume("p2", None), Ok(true));
+    let code = || entry(&e, &helper).paused().unwrap().code.clone();
+    wait_until("the refusal", || !code().is_empty());
+    assert_eq!(code(), "agent.parent_not_running");
+    assert!(!e.running(&helper) && entry(&e, &helper).paused().is_some());
+}
+
 /// ADR-0170 (t-5861): under the owner's start grant an agent's start begins at once, with no card, inside the grant's folders, kinds
 /// and limits; a helper it started may start one in turn; what the grant does not cover is refused with the grant's codes, never asked.
 #[test]

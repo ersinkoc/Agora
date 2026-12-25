@@ -411,6 +411,20 @@ impl MeshServer {
         }
     }
 
+    /// ADR-0210: how many jobs of each agent wait or run.
+    pub(crate) fn open_jobs(&self) -> std::collections::BTreeMap<String, u32> {
+        use agora_protocol::v1::JobState;
+        let mut out = std::collections::BTreeMap::new();
+        if let Some(service) = self.jobs.runner.get().filter(|s| s.enabled()) {
+            for job in service.snapshot() {
+                if matches!(job.state(), JobState::Waiting | JobState::Running) {
+                    *out.entry(job.agent_id).or_default() += 1;
+                }
+            }
+        }
+        out
+    }
+
     pub(super) fn job_identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity> {
         let ledger = self
             .identities

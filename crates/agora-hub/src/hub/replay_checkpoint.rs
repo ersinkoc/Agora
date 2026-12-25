@@ -26,7 +26,7 @@ use crate::projection::View;
 use crate::store::{EventStore, SqliteStore, StoreError};
 
 const MAGIC: &[u8] = b"agora-checkpoint\0";
-const FORMAT: u32 = 9;
+const FORMAT: u32 = 10;
 /// How many events of the log a checkpoint is tied to: the ones at an eighth, two eighths ... of its position (the last is at it). A log
 /// that was replaced (an import, a restore) and happens to hold the same event at the position is still refused by the others.
 const ANCHORS: u64 = 8;
@@ -728,8 +728,25 @@ mod tests {
                 },
             ),
         ));
-        assert!(!view.nodes.is_empty());
-        assert!(!view.agents.is_empty(), "the view holds an agent");
+        // And a paused one with its pause (ADR-0210).
+        use agora_protocol::v1::{event::Body, AgentExited, AgentsPauseChanged, AgentsPausePhase};
+        let running = view.agents.iter().find(|(_, a)| a.interrupted.is_none());
+        let paused = running.unwrap().0.trim_start_matches("n1/").to_string();
+        let stopped = AgentExited {
+            agent_id: paused,
+            paused: true,
+            pause_id: "p-1".into(),
+            ..Default::default()
+        };
+        view.apply(&ev("n1", 6, Body::AgentExited(stopped)));
+        let pause = AgentsPauseChanged {
+            pause_id: "p-1".into(),
+            phase: AgentsPausePhase::Paused as i32,
+            ..Default::default()
+        };
+        view.apply(&ev("n1", 7, Body::AgentsPauseChanged(pause)));
+        assert!(!view.nodes["n1"].pauses.is_empty());
+        assert!(view.agents.values().any(|a| a.paused.is_some()));
         let mut body = Vec::new();
         view.put(&mut body);
         History::default().put(&mut body);
@@ -737,8 +754,8 @@ mod tests {
         assert_eq!(
             (FORMAT, sum.as_str()),
             (
-                9,
-                "0bf5394ababf46f53e2ece216a2c07108afbf26c6bab856a2901aca69d59fb4c"
+                10,
+                "a860bb1134602a8863dd1f6ddf81d4eb735a330cd6219fb41dfd78e6a44013d1"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );

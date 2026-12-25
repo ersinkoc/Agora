@@ -339,15 +339,14 @@ impl Users {
         }
     }
 
-    /// From the session ledger: an agent that did not end runs or was interrupted (and may be resumed); one that ended, ended when
-    /// its entry was last written.
+    /// From the session ledger: an agent that did not end runs or was interrupted (and may be resumed), and a paused one (ADR-0210)
+    /// goes on in its folder later; one that ended, ended when its entry was last written.
     pub fn from_ledger(entries: &[crate::ledger::Entry]) -> Self {
         let mut u = Self::default();
         for e in entries.iter().filter(|e| !e.folder.is_empty()) {
-            if e.ended {
-                u.ended(Path::new(&e.folder), e.updated_at_ms);
-            } else {
-                u.busy(Path::new(&e.folder));
+            match e.ended_for_good() {
+                Some(at) => u.ended(Path::new(&e.folder), at),
+                None => u.busy(Path::new(&e.folder)),
             }
         }
         u
@@ -1710,6 +1709,20 @@ mod tests {
             }
         );
         assert_eq!(u.of(Path::new("/w/b")), Use::Busy);
+        // ADR-0210: a paused one ended too, but goes on in its folder, so a clean-up never takes it.
+        let mut paused = e("agent-3", "/w/c", true);
+        paused.end = crate::ledger::END_REQUEST.into();
+        paused.pause = Some(crate::ledger::Pause {
+            id: "p-1".into(),
+            go_on: false,
+            busy: false,
+            boot: String::new(),
+            code: String::new(),
+        });
+        assert_eq!(
+            Users::from_ledger(&[paused]).of(Path::new("/w/c")),
+            Use::Busy
+        );
     }
 
     #[test]

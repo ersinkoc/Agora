@@ -89,6 +89,8 @@ pub struct NodeSession<S> {
     /// ADR-0041 Amendment C (t-3922): this link agreed on `node.typing.v1`, so a typing report is kept with its body.
     node_typing: bool,
     jobs: bool,
+    /// ADR-0210: this link agreed on `agents.pause.v1`, so a pause is kept with its body.
+    pauses: bool,
     /// ADR-0147 Amendment B (t-3966): this link agreed on `mesh.unread_keys.v1`, so an unread count is kept with its keys.
     unread_keys: bool,
     unread_wake: bool,
@@ -175,6 +177,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             teams: false,
             node_typing: false,
             jobs: false,
+            pauses: false,
             unread_keys: false,
             unread_wake: false,
             unread_outcome: false,
@@ -201,6 +204,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::TEAM_V1);
+        self.pauses = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::AGENTS_PAUSE_V1);
         self.jobs = welcome
             .capabilities
             .iter()
@@ -399,6 +406,9 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
             || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobChanged(j))
                 if !self.jobs || !crate::projection::jobs::valid(j))
+            // ADR-0210: a pause that no node says in this shape reaches no window either.
+            || matches!(&ev.body,Some(agora_protocol::v1::event::Body::AgentsPauseChanged(p))
+                if !self.pauses || !crate::projection::pauses::valid(p))
             || (!self.node_typing
                 && matches!(
                     &ev.body,

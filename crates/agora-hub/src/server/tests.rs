@@ -5396,6 +5396,78 @@ mod audit_cleanup_tests {
         }
     }
 
+    /// ADR-0210: the answer to a pause names the person, as its events do, and reaches a member cut to what they see.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_pauses_answer_names_a_person_to_the_owner_and_nobody_to_a_member() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let device = "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms, revoked_ms)
+                     VALUES ('phone', 'eda', 'Phone', x'01', 1, 1, 0)";
+        hub.store().lock().unwrap().execute(device, []).unwrap();
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let accepting = tokio::spawn(async move {
+            let accepted = agora_protocol::ws::accept_with_token(server).await;
+            accepted.unwrap().0
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let mut conn = accepting.await.unwrap();
+        let view = crate::projection::View::default();
+        let held = crate::scope::Scope::from_view(["n1/p".into()].into(), &view);
+        let pause = |person: &str| v1::AgentsPauseChanged {
+            pause_id: "p-1".into(),
+            project_id: "p".into(),
+            person_id: person.into(),
+            ..Default::default()
+        };
+        for (scope, person) in [(None, "eda"), (Some(&held), "")] {
+            let (send, reply) = tokio::sync::oneshot::channel();
+            let ok = v1::CommandOk {
+                result: Some(v1::command_ok::Result::AgentsPause(pause("phone"))),
+            };
+            let answer = v1::CommandResponse {
+                result: Some(command_response::Result::Ok(ok)),
+                ..Default::default()
+            };
+            assert!(send.send(answer).is_ok());
+            let mut inflight = vec![Inflight {
+                client_request_id: "pause".into(),
+                node: "n1".into(),
+                relay: None,
+                audit: None,
+                fresh_command: true,
+                approval_decision: None,
+                reply,
+                answered: None,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                confined: scope.map(|_| super::commands::Confined::read("AgentsPause", "p")),
+                dispatch_ref: None,
+                starter: None,
+                clone_session: None,
+                quota_word: None,
+                github_prepare: None,
+                rollup: None,
+                grant_check: None,
+                audit_missing: None,
+            }];
+            answer_ready(&mut conn, &mut inflight, &hub, scope, &|| None)
+                .await
+                .unwrap();
+            let f = tokio::time::timeout(Duration::from_secs(2), window.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let r = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+            let Some(command_response::Result::Ok(ok)) = r.result else {
+                panic!("{r:?}")
+            };
+            let shown = v1::command_ok::Result::AgentsPause(pause(person));
+            assert_eq!(ok.result, Some(shown));
+        }
+    }
+
     #[tokio::test]
     async fn an_older_command_must_time_out_while_cleanup_waits_for_a_newer_one(
     ) -> Result<(), crate::store::StoreError> {

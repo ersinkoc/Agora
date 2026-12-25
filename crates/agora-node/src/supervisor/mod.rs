@@ -866,6 +866,8 @@ pub enum SupervisorError {
         resource: &'static str,
         limit: u64,
     },
+    /// ADR-0210: a pause of the machine or the project is open: nothing new starts.
+    Pausing,
 }
 
 impl SupervisorError {
@@ -1033,6 +1035,7 @@ impl SupervisorError {
             Self::ResourceLimit { resource, limit } => Error::new(ErrorCode::NodeResourceLimit)
                 .with("resource", *resource)
                 .with("limit", i64::try_from(*limit).unwrap_or(i64::MAX)),
+            Self::Pausing => Error::new(ErrorCode::AgentPausing),
         }
     }
 }
@@ -2300,6 +2303,8 @@ pub struct Supervisor {
     pub(crate) restart_prompt_hook: Option<RestartPromptHook>,
     /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    /// ADR-0210: the machine's pauses: while one covers a project, no agent of it is started or resumed.
+    pauses: Arc<crate::pause_run::PauseRun>,
     /// t-5903: starts making their worktree without the lock, counted among the limits (`StartSlot`).
     pending_starts: Arc<std::sync::atomic::AtomicUsize>,
     /// t-6088: stops whose process ending runs without the lock (`Ending`), still open; [`Supervisor::shutdown`] waits for them.
@@ -2420,6 +2425,7 @@ impl Supervisor {
             restart_shared_hook: None,
             restart_prompt_hook: None,
             workspaces: None,
+            pauses: Arc::default(),
             pending_starts: Arc::default(),
             endings: Arc::default(),
             ending_agents: Arc::default(),

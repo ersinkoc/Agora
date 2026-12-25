@@ -17,6 +17,8 @@ use agora_mesh::broker::AgentInfo;
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
 use agora_node::mesh_notice::{Timing, AUDIT_FILE};
+use agora_node::pause::{Pause, Phase, Row, READY_HOLD};
+use agora_node::pause_run::{Ask, PauseRun, Person};
 use agora_node::supervisor::NodeLimits;
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 use agora_vt::Size;
@@ -143,6 +145,15 @@ impl Env {
             ),
         )
         .unwrap();
+        // ADR-0210: it also carries the test's connections to its own mesh socket (`relayed`).
+        std::fs::write(
+            root.join("manifests/adapted-relay.toml"),
+            format!(
+                "kind = \"adapted-relay\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--turns\", \"--relay-session\"]\n",
+                fake_agent_bin::path()
+            ),
+        )
+        .unwrap();
         let node = start_node(&NodeConfig {
             resume_all: false,
             node_id: "node-notice".into(),
@@ -194,6 +205,11 @@ impl Env {
 
     /// An agent a person started (a window's start, the terminal client, `agora agent start`): no parent.
     fn launch_by_person(&self, kind: &str) -> String {
+        self.try_launch(kind).unwrap()
+    }
+
+    /// The new agent's id, or the refusal's code.
+    fn try_launch(&self, kind: &str) -> Result<String, String> {
         let mut c = self.client();
         let info = match c
             .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
@@ -216,10 +232,10 @@ impl Env {
                 ..Default::default()
             }))
             .unwrap()
-            .unwrap()
+            .map_err(|e| e.code)?
             .result
         {
-            Some(Ok_::AgentLaunch(r)) => r.agent_id,
+            Some(Ok_::AgentLaunch(r)) => Ok(r.agent_id),
             other => panic!("{other:?}"),
         }
     }
@@ -2141,4 +2157,197 @@ fn a_failed_resume_takes_the_agent_off_the_mesh() {
     restart(&mut env);
     std::thread::sleep(Duration::from_secs(1));
     assert!(!is_dormant(&env, &id), "a restart does not bring it back");
+}
+
+// ---- ADR-0210: a pause of the machine's agents, up to the stop ----
+
+fn pauses(env: &Env) -> Arc<PauseRun> {
+    Arc::clone(env.node().supervisor.lock().unwrap().pauses())
+}
+
+fn ask_pause(id: &str) -> Ask {
+    Ask {
+        id: id.into(),
+        scope: None,
+        by: Person {
+            id: "person:person-1".into(),
+            name: "Owner".into(),
+        },
+        text: "SAVE YOUR WORK".into(),
+        off_text: "GO ON".into(),
+        go_on: true,
+        wait: Duration::from_secs(600),
+    }
+}
+
+/// The agent's own mesh tools, spoken from inside its process tree (`--relay-session`).
+struct Own(BufReader<agora_platform::LocalStream>, u64);
+
+impl Own {
+    fn connect(env: &Env, agent: &str) -> Self {
+        let socket = env.node().mesh.socket_path(&AgentId::new(agent));
+        let at = socket.parent().unwrap().parent().unwrap();
+        let at = at.join("r").join(socket.file_name().unwrap());
+        env.wait("the relay", || agora_platform::local_connect(&at).is_ok());
+        let s = agora_platform::local_connect(&at).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut own = Self(BufReader::new(s), 0);
+        own.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}));
+        own.answer();
+        own
+    }
+
+    fn send(&mut self, v: Value) {
+        self.0
+            .get_mut()
+            .write_all(format!("{v}\n").as_bytes())
+            .unwrap();
+    }
+
+    fn answer(&mut self) -> String {
+        let mut line = String::new();
+        self.0.read_line(&mut line).unwrap();
+        line
+    }
+
+    /// Begins an `inbox_wait`; [`Self::answer`] is its end.
+    fn wait_for_mail(&mut self, since: Option<&str>) {
+        self.1 += 1;
+        let mut args = json!({"timeout_s": 600});
+        if let Some(since) = since {
+            args["since"] = json!(since);
+        }
+        self.send(json!({"jsonrpc":"2.0","id":self.1,"method":"tools/call","params":{"name":"inbox_wait","arguments":args}}));
+    }
+}
+
+/// Whether an unread item waits for `agent`.
+fn has_unread(env: &Env, agent: &str) -> bool {
+    env.node().mesh.unread_of(&[AgentId::new(agent)])[0]
+        .1
+        .is_some()
+}
+
+/// The message ends a wait for mail, the agent counts as ready once it read it and waits again, an idle agent is not woken for it nor
+/// for any other mail, nothing new starts, and the stop begins only when everybody has been ready for a while. Then all are stopped, and the ledger
+/// keeps who was, so they can go on.
+#[test]
+fn a_pause_tells_the_agents_waits_for_all_of_them_and_lets_nothing_new_start() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("pause", HELPER_ONLY);
+    let idle = env.ready_terminal("tell");
+    let waits = env.launch_by_person("adapted-relay");
+    env.prompt(&waits, "hold:busy");
+    env.wait("its turn", || {
+        env.state(&waits) == agora_core::AgentState::Working
+    });
+    let mut own = Own::connect(&env, &waits);
+    own.wait_for_mail(None);
+    let in_wait = || env.node().mesh.unread_of(&[AgentId::new(waits.as_str())])[0].0;
+    env.wait("its wait", in_wait);
+
+    let run = pauses(&env);
+    run.open(ask_pause("p1"), Instant::now()).unwrap();
+    let got = own.answer();
+    assert!(
+        got.contains("SAVE YOUR WORK") && got.contains("Owner"),
+        "{got}"
+    );
+    assert_eq!(env.try_launch("tell"), Err("agent.pausing".into()));
+    // Mail of another agent wakes the idle one as little as the pause's own.
+    env.send(&idle, &["are you there?"]);
+    env.wait("the idle one ready", || {
+        run.rows("p1").contains(&(idle.clone(), Row::Ready))
+    });
+    // The other one read it and works on: the pause waits for it, and takes nothing back from anybody.
+    std::thread::sleep(READY_HOLD);
+    assert!(run.rows("p1").contains(&(waits.clone(), Row::WrappingUp)));
+    assert!(matches!(run.phase("p1"), Some(Phase::Waiting(_))));
+    assert!(
+        !env.screen(&idle).contains("[Agora]"),
+        "{}",
+        env.screen(&idle)
+    );
+    assert!(has_unread(&env, &idle));
+
+    let v: Value = serde_json::from_str(&got).unwrap();
+    let items: Value =
+        serde_json::from_str(v["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let read = items.as_array().unwrap().last().unwrap()["message_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    own.wait_for_mail(Some(&read));
+    env.wait("the stop", || run.phase("p1") == Some(Phase::Stopping));
+    env.wait("its end", || run.phase("p1") == Some(Phase::Paused));
+    for agent in [&idle, &waits] {
+        assert!(run.rows("p1").contains(&(agent.clone(), Row::Paused)));
+        assert_stopped_by(&env, agent, "p1");
+    }
+    // Everybody is stopped, so new work starts again.
+    let new = env.launch_by_person("adapted");
+    // A person's own stop of one that waits to go on is a no to that. With the last of them the pause is over.
+    for agent in [&idle, &waits] {
+        stop_by_person(&env, agent);
+        let e = env.node().ledger.get(agent).unwrap();
+        assert!(e.ended && e.paused().is_none(), "{e:?}");
+    }
+    env.wait("nobody waits in it", || !run.any());
+    assert!(runs(&env, &new));
+}
+
+fn stop_by_person(env: &Env, agent: &str) {
+    let stop = v1::AgentStop {
+        agent_id: agent.into(),
+        ..Default::default()
+    };
+    env.client().call(Cmd::AgentStop(stop)).unwrap().unwrap();
+}
+
+fn runs(env: &Env, agent: &str) -> bool {
+    let sup = env.node().supervisor.lock().unwrap();
+    let list = sup.list();
+    list.iter().any(|v| v.id.as_str() == agent && v.running)
+}
+
+/// It does not run, and the ledger on disk names the pause and this boot.
+fn assert_stopped_by(env: &Env, agent: &str, pause: &str) {
+    assert!(!runs(env, agent), "{agent} runs");
+    let e = env.node().ledger.get(agent).unwrap();
+    let mark = e.paused().expect("the mark");
+    assert!(e.ended && mark.go_on && mark.id == pause, "{e:?}");
+    assert_eq!(Some(&mark.boot), agora_platform::boot_id().as_ref());
+}
+
+/// Mail for an agent whose run ended by itself waits while a pause is open and brings it back once the pause is cancelled. Were its
+/// resume tried and refused, the agent would be dropped with its mail, as after any resume that failed.
+#[test]
+fn mail_that_comes_during_a_pause_resumes_its_agent_after_it() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::for_resume("pause-mail");
+    let id = dormant_once(&env);
+    let run = pauses(&env);
+    // One agent that works keeps the pause from being ready at once.
+    let busy = env.launch_by_person("adapted");
+    env.prompt(&busy, "hold:busy");
+    env.wait("its turn", || {
+        env.state(&busy) == agora_core::AgentState::Working
+    });
+    run.open(ask_pause("p1"), Instant::now()).unwrap();
+    let a = send_answer(&env, "r1", &id);
+    assert_eq!(a["result"]["isError"], false, "{a}");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(is_dormant(&env, &id), "{}", env.audit());
+    assert_eq!(
+        env.audit().matches("mesh_resume").count(),
+        0,
+        "{}",
+        env.audit()
+    );
+    run.change("p1", Pause::cancel).unwrap();
+    wait_long("the resume", &|| resume_lines(&env, &id, " resumed ") == 1);
 }

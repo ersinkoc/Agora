@@ -512,6 +512,7 @@ mod board_tests {
                     agent_namespaces: Default::default(),
                     typing: None,
                     cert_ends_at_ms: 0,
+                    pauses: Vec::new(),
                     jobs: Vec::new(),
                 },
             );
@@ -546,6 +547,7 @@ mod board_tests {
                     parent_agent_id: String::new(),
                     parent_node_id: String::new(),
                     parent_node_agent_id: String::new(),
+                    paused: None,
                     interrupted: None,
                     launch_options: Vec::new(),
                     skips_permissions: false,

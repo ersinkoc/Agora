@@ -65,7 +65,21 @@ impl Supervisor {
             .count()
     }
 
-    pub(super) fn check_limits(&self) -> Result<(), SupervisorError> {
+    /// ADR-0210: the machine's pauses.
+    pub fn pauses(&self) -> &Arc<crate::pause_run::PauseRun> {
+        &self.pauses
+    }
+
+    /// Whether another agent may run in `project` now: no pause covers it (ADR-0210), and the node's limits leave room. A restart
+    /// after a crash is no new work and does not ask.
+    pub(super) fn check_room(&self, project: &str) -> Result<(), SupervisorError> {
+        if self.pauses.holds_project(project) {
+            return Err(SupervisorError::Pausing);
+        }
+        self.check_limits()
+    }
+
+    fn check_limits(&self) -> Result<(), SupervisorError> {
         // t-5903: and the starts making their worktree now, without the lock.
         let active = self.active()
             + self
@@ -163,8 +177,6 @@ impl Supervisor {
         checkout: Result<git::CheckoutInfo, GitError>,
         options: &Requested,
     ) -> Result<Box<PreparedStart>, SupervisorError> {
-        // Checked first: a refused start must not leave a worktree behind.
-        self.check_limits()?;
         // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
         // that is no checkout fails the start below, as before; until then it is judged without a project, which lines only raise, so
         // never less strictly than with one.
@@ -172,6 +184,8 @@ impl Supervisor {
             .as_ref()
             .map(|c| c.project.to_string())
             .unwrap_or_default();
+        // Checked first: a refused start must not leave a worktree behind.
+        self.check_room(&pid)?;
         let choice = self.launch_choice(&pid, &req.kind, options)?;
         let kind = self
             .kinds
@@ -678,7 +692,7 @@ impl Supervisor {
             let folder = held(checked, &req.checkout)?;
             return self.prepare_directory(req, project, now, true, options, Some(folder), None);
         }
-        self.check_limits()?;
+        self.check_room(&pid)?;
         self.refuse_unconfinable(&pid, &req.kind)?;
         let target = req.worktree_root.join(&req.name);
         let relative = req
@@ -881,7 +895,7 @@ impl Supervisor {
         options: &Requested,
         folder: Option<agora_platform::HeldFolder>,
     ) -> Result<DirectoryStep, SupervisorError> {
-        self.check_limits()?;
+        self.check_room(&project.to_string())?;
         self.refuse_removing(&req.checkout)?;
         let choice = self.launch_choice(&project.to_string(), &req.kind, options)?;
         let prompt = self.next_prompt.take();

@@ -799,6 +799,7 @@ pub(super) fn mail_resume_round(
     ctx: &ControlContext,
     mesh: &crate::mesh_server::MeshServer,
     state: &mut crate::mail_resume::MailResume,
+    pauses: &crate::pause_run::PauseRun,
 ) {
     use crate::mesh_notice::WakeTerminal;
     let now = Instant::now();
@@ -821,7 +822,13 @@ pub(super) fn mail_resume_round(
         }
         state.note(agent, arrivals, now);
     }
-    for due in state.take_due(now) {
+    let held = |agent: &AgentId| {
+        pauses.any()
+            && mesh
+                .dormant_project(agent)
+                .is_some_and(|p| pauses.holds_project(&p))
+    };
+    for due in state.take_due(now, held) {
         if !mesh.is_dormant(&due.agent) {
             state.forget(&due.agent);
             continue;
@@ -909,6 +916,7 @@ pub(super) fn mail_resume_round(
                 );
                 crate::log_line!("resume: {}: brought back for mail", due.agent.as_str());
             }
+            Err(e) if e.code == agora_protocol::ErrorCode::AgentPausing => state.put_back(due, now),
             Err(e) => {
                 state.tried(&due, false, now);
                 let word = match e.code {
@@ -1618,6 +1626,7 @@ pub(super) fn look_for_notices(
     chat: &Arc<crate::chat::ChatBoard>,
     views: &[crate::supervisor::AgentView],
     ledger: &crate::ledger::Ledger,
+    pauses: &crate::pause_run::PauseRun,
 ) {
     // t-6321: the running agents no mail can reach (no mesh tools, nothing connected), said by the broker as `reach = none`.
     // From the views the loop already has, so the supervisor (whose lock the input path shares) is not asked.
@@ -1650,7 +1659,11 @@ pub(super) fn look_for_notices(
         views.iter().filter(|v| v.running).filter_map(|v| v.run_id),
         now_ms(),
     );
-    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
+    // ADR-0210: mail wakes no agent that is being paused.
+    let running: Vec<&crate::supervisor::AgentView> = views
+        .iter()
+        .filter(|v| v.running && !pauses.holds_agent(v.id.as_str()))
+        .collect();
     // ADR-0167 Amendment A: the machine's `mesh.wake_terminal`. Its cheap question asks the broker only: with no unread item addressed
     // to any running agent, and no new or ended run since the last full look (the reach the window shows), only a periodic refresh of wake estimates is due.
     let wake = notices.wake_terminal();

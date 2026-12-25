@@ -115,6 +115,7 @@ pub fn command_name(req: &CommandRequest) -> String {
         Some(C::Clipboard(_)) => return "Clipboard".into(),
         // Never expand image bytes or prompt content into a debug string.
         Some(C::AgentAttach(_)) => return "AgentAttach".into(),
+        Some(C::AgentsPause(_)) => return "AgentsPause".into(),
         Some(C::JobCancel(_)) => return "JobCancel".into(),
         Some(C::JobTailRead(_)) => return "JobTailRead".into(),
         Some(C::AgentPrompt(_)) => return "AgentPrompt".into(),

@@ -194,13 +194,13 @@ impl Uplink {
         self.phase = Phase::Streaming;
         // ADR-0041 Amendment C (t-3922): a hub clears how this machine gates typing at each new link; one that agreed hears it again
         // (a resync's announcement already says it).
-        if replay == Replay::Resumed
-            && self
-                .agreed
-                .iter()
-                .any(|c| c == agora_protocol::handshake::NODE_TYPING_V1)
-        {
+        let agreed = |cap: &str| self.agreed.iter().any(|c| c == cap);
+        if replay == Replay::Resumed && agreed(agora_protocol::handshake::NODE_TYPING_V1) {
             self.sink.restate_typing();
+        }
+        // ADR-0210: a hub that did not know of pauses until now got them without their body.
+        if replay == Replay::Resumed && agreed(agora_protocol::handshake::AGENTS_PAUSE_V1) {
+            self.sink.restate_pauses();
         }
         Ok(replay)
     }

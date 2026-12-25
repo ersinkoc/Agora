@@ -833,6 +833,13 @@ impl Supervisor {
         Ok(Some(call))
     }
 
+    /// ADR-0210: whether a turn of the structured agent `id` runs, and whether prompts wait behind it; `None` for any other agent.
+    pub fn adapter_turn(&self, id: &AgentId) -> Option<(bool, bool)> {
+        let rich = &self.adapters.get(id)?.rich;
+        let waits = !rich.queue.is_empty() || rich.due.is_some();
+        Some((rich.turn != Turn::Idle, waits))
+    }
+
     /// ADR-0090: the call of a [`Submit::Send`] failed: its turn never began, so the agent is free, and a prompt queued behind it while
     /// the call was made becomes the turn and is sent by the next poll (audit F2020).
     /// `generation` is the call's ([`AdapterCall::generation`]): a failure that comes back after the adapter restarted, or after
@@ -872,6 +879,13 @@ impl Supervisor {
         self.adapters
             .get_mut(id)
             .is_some_and(|e| e.rich.unqueue(tag))
+    }
+
+    /// How many prompts wait for a structured agent's turn.
+    pub fn adapter_queue(&self, id: &AgentId) -> usize {
+        self.adapters.get(id).map_or(0, |e| {
+            e.rich.queue.len() + usize::from(e.rich.due.is_some())
+        })
     }
 
     /// ADR-0090: the adapter took the cancel. With `drop_queue` the prompts waiting behind the turn are thrown away and their tags

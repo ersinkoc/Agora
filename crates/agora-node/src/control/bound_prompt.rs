@@ -176,6 +176,7 @@ fn submit(
             .retry(&key, &binding, now)?
             .map_or_else(|| unconfirmed(&key, &agent, run), receipt));
     }
+    super::pausing::takes_prompt(ctx, &request.agent_id)?;
     let target = super::bound_delivery::Target::capture(&ctx.sup(), &agent, run, &request.text)?;
     let shared = ctx.me().ok_or_else(capability_missing)?;
     match ctx.bound_receipts.reserve(key.clone(), binding, now, || {

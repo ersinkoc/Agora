@@ -118,6 +118,14 @@ impl Hub {
                     ),
                     _ => (None, None),
                 };
+                // ADR-0210: an agent a pause stopped just now, not one said again.
+                let paused_now = match &event.body {
+                    Some(Body::AgentExited(a)) if a.paused => changed_agent
+                        .as_ref()
+                        .filter(|k| g.view.agents.get(*k).is_some_and(|v| v.paused.is_none()))
+                        .cloned(),
+                    _ => None,
+                };
                 // Read before the event is folded in: whether an agent is new, and what a decision was about.
                 let audit = spawn_audit(&g.view, &event);
                 let reported = super::reported_decision(&g.view, &event);
@@ -282,6 +290,9 @@ impl Hub {
                         self.reconcile_after_agent_event(g, &project, at_ms);
                     }
                 } else if let Some(agent) = changed_agent {
+                    if let Some(agent) = &paused_now {
+                        self.keep_leases_through_pause(g, agent, crate::server::now_ms());
+                    }
                     // The boards where this agent waits for a handoff, holds a claim or has its leases kept: a claim or lease kept across
                     // a restart is given back once the agent's events say that run ended (ADR-0124 decision 3, Amendments A and B).
                     let projects: std::collections::BTreeSet<_> = g
@@ -319,6 +330,25 @@ impl Hub {
         Ok(outcome)
     }
 
+    /// ADR-0210 section 7: the locks of an agent a pause stopped at `now_ms` stay its own for two hours. Its node cannot renew them while it
+    /// is down, so they get that end here. If it cannot be stored they end as they would have.
+    fn keep_leases_through_pause(&self, g: &mut Inner, agent: &str, now_ms: u64) {
+        let until = now_ms.saturating_add(crate::projection::pauses::LOCKS_KEPT_MS);
+        for project in self.boards.keeping_leases_of(agent) {
+            let before = self.boards.checkpoint(&project);
+            let events = self.boards.end_leases_at(&project, agent, until, now_ms);
+            let key = format!("board.{project}");
+            let stored = events.is_empty()
+                || self
+                    .store_board(g, &project, &key, events, (&[], None), now_ms)
+                    .is_ok();
+            if !stored {
+                self.boards.restore(&project, before);
+                crate::log_line!("board: the locks of a paused agent in {project} not stored");
+            }
+        }
+    }
+
     pub(super) fn reconcile_after_agent_event(&self, g: &mut Inner, project: &str, now_ms: u64) {
         if let Err(error) =
             self.reconcile_board_runs(g, project, &format!("board.{project}"), now_ms)
@@ -334,7 +364,7 @@ impl Hub {
         key: &str,
         now_ms: u64,
     ) -> Result<(), StoreError> {
-        let runs = BoardRuns::for_project(g, project);
+        let runs = BoardRuns::for_project(g, project, crate::server::now_ms());
         // A claim kept until now that is kept no more may be given back here, which changes the board too.
         let may_change = g.board_restarts.contains_key(project)
             || !runs.lost.is_empty()

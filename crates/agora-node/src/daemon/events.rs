@@ -754,13 +754,14 @@ impl EventSink {
             if !v.running {
                 if how == Announce::Present && !ended_before.contains(id) {
                     let offer = self.ledger.get().and_then(|l| l.restart_offer(id));
+                    let pause = self.pause_of(id);
                     self.restate(Body::AgentExited(v1::AgentExited {
                         agent_id: id.to_string(),
                         exit_code: known.exits.get(id).copied().unwrap_or(i32::MIN),
                         restartable: offer.is_some(),
                         resumable: offer == Some(true) && v.resumable_kind,
-                        paused: false,
-                        pause_id: String::new(),
+                        paused: pause.is_some(),
+                        pause_id: pause.unwrap_or_default(),
                     }));
                     if known.terminals.contains(id) {
                         self.restate(Body::TerminalClosed(v1::TerminalClosed {
@@ -788,6 +789,9 @@ impl EventSink {
                     self.restate(b);
                 }
             }
+        }
+        for p in known.pauses {
+            self.restate(Body::AgentsPauseChanged(p));
         }
         if how == Announce::Present {
             for r in known.resolved {
@@ -1560,6 +1564,12 @@ impl EventSink {
         }));
     }
 
+    /// ADR-0210: the pause that stopped this agent, or stops it now: its mark is in the ledger before its process ends.
+    fn pause_of(&self, agent: &str) -> Option<String> {
+        let entry = self.ledger.get().and_then(|l| l.get(agent))?;
+        entry.pause.map(|p| p.id)
+    }
+
     /// `kind_resumes`: the agent's kind can continue a session of its own (ADR-0060 Amendment C: what its exit offers a person).
     pub(crate) fn record_exit(
         &self,
@@ -1581,13 +1591,14 @@ impl EventSink {
             .ledger
             .get()
             .and_then(|l| l.restart_offer(agent.as_str()));
+        let pause = self.pause_of(agent.as_str());
         let exited = Body::AgentExited(v1::AgentExited {
             agent_id: agent.as_str().into(),
             exit_code,
             restartable: offer.is_some(),
             resumable: offer == Some(true) && kind_resumes,
-            paused: false,
-            pause_id: String::new(),
+            paused: pause.is_some(),
+            pause_id: pause.unwrap_or_default(),
         });
         // t-13524 (F518835): an agent the node starts again after a wait stays a running one in the ledger (its process fields go), so a
         // node that stops inside the wait offers it to Resume; the hub hears its exit as before.
@@ -1974,6 +1985,22 @@ impl EventSink {
         let last = self.typing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = &*last {
             self.restate(Body::NodeTyping(t.clone()));
+        }
+    }
+
+    /// ADR-0210: a pause of this machine's agents, as it is now (`crate::pause_run::PauseRun::changes`).
+    pub fn agents_pause_changed(&self, p: v1::AgentsPauseChanged) {
+        self.record(Body::AgentsPauseChanged(p));
+    }
+
+    /// ADR-0210: the pauses again, for a new hub link that agreed on `agents.pause.v1`: one that had not got them without their body, and a
+    /// link that resumes with no resync gets no announcement.
+    pub fn restate_pauses(&self) {
+        let known = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+        let pauses = known.pauses.clone();
+        drop(known);
+        for p in pauses {
+            self.restate(Body::AgentsPauseChanged(p));
         }
     }
 

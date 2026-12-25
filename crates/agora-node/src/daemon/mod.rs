@@ -27,6 +27,7 @@ use crate::terminal::TerminalOptions;
 mod events;
 mod leader_give;
 mod node;
+mod pausing;
 mod policy;
 mod waiting;
 mod workers;
@@ -159,6 +160,20 @@ struct Reported {
     exits: std::collections::BTreeMap<String, i32>,
     terminals: std::collections::BTreeSet<String>,
     resolved: std::collections::VecDeque<v1::ApprovalResolved>,
+    /// ADR-0210: each pause as it was said last, and the last [`PAUSES_ENDED_KEPT`] that ended: a hub that lost the end of one would
+    /// show it for ever.
+    pauses: Vec<v1::AgentsPauseChanged>,
+}
+
+const PAUSES_ENDED_KEPT: usize = 8;
+
+/// Whether this is the last word about a pause.
+fn pause_ended(p: &v1::AgentsPauseChanged) -> bool {
+    use v1::AgentsPausePhase as Phase;
+    matches!(
+        p.phase(),
+        Phase::Cancelled | Phase::Unanswered | Phase::Done
+    )
 }
 
 impl Reported {
@@ -174,6 +189,7 @@ impl Reported {
                 | Body::AgentExited(_)
                 | Body::TerminalOpened(_)
                 | Body::ApprovalResolved(_)
+                | Body::AgentsPauseChanged(_)
         )
     }
 
@@ -212,6 +228,16 @@ impl Reported {
             }
             Body::TerminalOpened(t) if !t.agent_id.is_empty() => {
                 self.terminals.insert(t.agent_id.clone());
+            }
+            Body::AgentsPauseChanged(p) => {
+                self.pauses.retain(|k| k.pause_id != p.pause_id);
+                self.pauses.push(p.clone());
+                let mut ended = self.pauses.iter().filter(|k| pause_ended(k)).count();
+                self.pauses.retain(|k| {
+                    let drop = pause_ended(k) && ended > PAUSES_ENDED_KEPT;
+                    ended -= usize::from(drop);
+                    !drop
+                });
             }
             // Said again by an announcement, it is already here: the ring keeps its order and never holds one twice.
             Body::ApprovalResolved(r)

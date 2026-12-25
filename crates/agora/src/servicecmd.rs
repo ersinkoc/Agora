@@ -189,7 +189,7 @@ pub(crate) fn registered_programs() -> Vec<(String, Option<std::path::PathBuf>)>
         .collect()
 }
 
-fn service_name(role: Role) -> String {
+pub(crate) fn service_name(role: Role) -> String {
     format!("{NAME_PREFIX}-{}", role.name())
 }
 

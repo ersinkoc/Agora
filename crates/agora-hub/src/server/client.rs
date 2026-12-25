@@ -672,8 +672,7 @@ fn fitted_window_snapshot(
                 cert_ends_at_ms: n.cert_ends_at_ms,
                 // ADR-0197 (schema step): kept from the hub step on.
                 jobs: n.jobs.clone(),
-                // ADR-0210 (schema step): kept from the hub step on.
-                agents_pause: Vec::new(),
+                agents_pause: n.pauses.clone(),
             })
             .collect(),
         checkouts: view
@@ -811,10 +810,16 @@ fn fitted_window_snapshot(
                 mesh_reach_reason: a.mesh_reach_reason.clone(),
                 // ADR-0197 step 3 (t-11275): the last reading its node said of its running process; none for a stopped agent.
                 resources: a.resources.clone(),
-                // ADR-0210 (schema step): kept from the hub step on.
-                paused_at_ms: 0,
-                pause_id: String::new(),
-                pause_code: String::new(),
+                // ADR-0210: a pause stopped it and it waits to go on.
+                paused_at_ms: a.paused.as_ref().map_or(0, |p| p.at_ms),
+                pause_id: a
+                    .paused
+                    .as_ref()
+                    .map_or_else(String::new, |p| p.pause_id.clone()),
+                pause_code: a
+                    .paused
+                    .as_ref()
+                    .map_or_else(String::new, |p| p.code.clone()),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
@@ -1291,6 +1296,9 @@ impl LegacyTasks {
 /// read leaves it not known, 0).
 fn with_live_facts(view: View, hub: &Hub) -> View {
     let mut view = with_live_standbys(view, hub);
+    for p in view.nodes.values_mut().flat_map(|n| &mut n.pauses) {
+        name_pause_person(hub, p);
+    }
     match crate::enroll::Enrollment::new(hub.store())
         .cert_ends_ms_by_node(crate::ca::DEVICE_CERT_MS)
     {
@@ -1302,6 +1310,17 @@ fn with_live_facts(view: View, hub: &Hub) -> View {
         Err(e) => crate::log_line!("snapshot.cert_ends_unread[reason={e:?}]"),
     }
     view
+}
+
+/// ADR-0210: a machine says who paused it as `owner` or as the device that signed, for it knows no more. A window gets the person the hub
+/// knows for that device, or nobody; never the device's id.
+pub(super) fn name_pause_person(hub: &Hub, p: &mut v1::AgentsPauseChanged) {
+    if matches!(p.person_id.as_str(), "" | "owner") {
+        return;
+    }
+    let devices = crate::devices::Devices::new(hub.store());
+    let person = devices.live_owner_of(&p.person_id).ok().flatten();
+    p.person_id = person.map(|(user, _)| user).unwrap_or_default();
 }
 
 fn with_live_standbys(mut view: View, hub: &Hub) -> View {
@@ -2112,6 +2131,18 @@ where
                             {
                                 s.redact_team_roster(&d.event)
                             }
+                            // ADR-0210: a pause names agents of every project it covers.
+                            Some(s)
+                                if matches!(
+                                    d.event.body,
+                                    Some(v1::event::Body::AgentsPauseChanged(_))
+                                ) =>
+                            {
+                                let Some(event) = s.cut_pause_event(&d.event) else {
+                                    continue;
+                                };
+                                Some(event)
+                            }
                             Some(s) => s.redact_helper_parent(&d.event),
                             None => None,
                         };
@@ -2446,6 +2477,68 @@ mod local_board_snapshot_tests {
             .await
             .expect("window frame timed out")
             .unwrap()
+    }
+
+    /// ADR-0210: a machine names the device that asked for a pause; a window hears the person the hub knows for it, and of a device the
+    /// hub does not know, or that was removed, nobody.
+    #[tokio::test]
+    async fn a_window_hears_who_paused_a_machine_and_never_the_devices_id() {
+        use crate::session::NodeSession;
+        use crate::store::SqliteStore;
+        use std::sync::Arc;
+
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let devices = "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms, revoked_ms)
+                     VALUES ('phone', 'eda', 'Phone', x'01', 1, 1, 0), ('old', 'eda', 'Old', x'02', 1, 1, 5)";
+        hub.store().lock().unwrap().execute(devices, []).unwrap();
+        let pause = agora_protocol::handshake::AGENTS_PAUSE_V1.to_string();
+        let support = Support {
+            generations: vec![1],
+            capabilities: vec![pause.clone()],
+            required: Vec::new(),
+        };
+        let mut node = NodeSession::new(hub.store(), "n1", &support);
+        let hello = v1::Hello {
+            role: v1::Role::Node as i32,
+            protocol_generations: vec![1],
+            capabilities: vec![pause],
+            ..Default::default()
+        };
+        node.hello(&hello, 0).unwrap();
+        node.resume(&v1::Resume::default()).unwrap();
+        let mut seq = 0;
+        let mut say = |body| {
+            seq += 1;
+            let event = v1::Event {
+                producer_id: "n1".into(),
+                seq,
+                body: Some(body),
+                ..Default::default()
+            };
+            hub.ingest(&mut node, &event.encode_to_vec()).unwrap();
+        };
+        let asked_by = |device: &str| v1::AgentsPauseChanged {
+            pause_id: "p-1".into(),
+            phase: v1::AgentsPausePhase::Waiting as i32,
+            person_id: device.into(),
+            ..Default::default()
+        };
+        say(Body::NodeOnline(v1::NodeOnline {
+            node_id: "n1".into(),
+            ..Default::default()
+        }));
+        say(Body::AgentsPauseChanged(asked_by("phone")));
+        let mut window = connect_window(Arc::clone(&hub), v1::Subscribe::default()).await;
+        let frame = next_window_frame(&mut window).await.unwrap();
+        let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+        assert_eq!(snapshot.nodes[0].agents_pause, [asked_by("eda")]);
+        for (device, person) in [("phone", "eda"), ("owner", "owner"), ("old", ""), ("x", "")] {
+            say(Body::AgentsPauseChanged(asked_by(device)));
+            let frame = next_window_frame(&mut window).await.unwrap();
+            let event = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+            let body = event.event.and_then(|e| e.body);
+            assert_eq!(body, Some(Body::AgentsPauseChanged(asked_by(person))));
+        }
     }
 
     #[tokio::test]

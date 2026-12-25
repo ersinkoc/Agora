@@ -1875,6 +1875,28 @@ impl Mesh {
             .collect()
     }
 
+    /// ADR-0210: the leases `agent` holds now end at `until_ms`, sooner or later than they would have: it waits in a pause and nobody
+    /// renews them. Their ids stay.
+    pub fn end_leases_at(&mut self, agent: &AgentId, until_ms: u64, now_ms: u64) {
+        let ttl = until_ms.saturating_sub(now_ms);
+        for table in self.leases.values_mut() {
+            let held = table.all().iter().filter(|l| &l.holder == agent);
+            let held: Vec<String> = held
+                .filter(|l| !l.is_expired(now_ms) && l.expires_at_ms != until_ms)
+                .map(|l| l.path.clone())
+                .collect();
+            for path in held {
+                if table.acquire(&path, agent, now_ms, ttl).is_ok() {
+                    self.events.push(Body::LeaseGranted(LeaseGranted {
+                        agent_id: agent.as_str().to_string(),
+                        path,
+                        expires_at_ms: until_ms,
+                    }));
+                }
+            }
+        }
+    }
+
     /// Whether `agent` holds any lease on this board.
     pub fn holds_leases(&self, agent: &AgentId) -> bool {
         self.leases
@@ -2739,6 +2761,28 @@ impl Mesh {
         if n > mark.upto && mark.also.insert(n) && mark.also.len() > READ_ALSO_MAX {
             mark.also.pop_first();
         }
+    }
+
+    /// ADR-0210: whether the message `id` still waits in `agent`'s ordinary inbox, not handed to it.
+    pub fn waits_unread(&self, agent: &AgentId, id: &str) -> bool {
+        let mark = self.read_marks.get(agent);
+        self.inboxes
+            .ordinary(agent)
+            .into_iter()
+            .flatten()
+            .filter(|m| m.id == id)
+            .filter_map(|m| inbox_message_number(&m.id))
+            .any(|n| mark.is_none_or(|k| n > k.upto && !k.also.contains(&n)))
+    }
+
+    /// ADR-0210: takes the message `id` out of `agent`'s ordinary inbox again. `false`, and nothing happens, when the agent was handed
+    /// it already or it is gone. Only what this process holds: the run's file on disk has it until the node writes that file again.
+    pub fn take_back_message(&mut self, agent: &AgentId, id: &str) -> bool {
+        let waits = self.waits_unread(agent, id);
+        if waits {
+            self.inboxes.retain_ordinary(agent, |m| m.id != id);
+        }
+        waits
     }
 
     /// ADR-0147: the highest number `agent` was handed through `inbox` or `inbox_wait` (what the node keeps with its run).
@@ -5646,6 +5690,30 @@ mod tests {
             .iter()
             .all(|e| !matches!(e, Body::MessagePosted(_))));
         assert!(m.take_outbound().is_empty());
+    }
+
+    /// ADR-0210: a message is taken back only as long as nobody was handed it, and the others stay.
+    #[test]
+    fn a_message_is_taken_back_only_while_it_is_unread() {
+        let mut m = mesh();
+        let b = id("b");
+        let post = |m: &mut Mesh, text: &str| {
+            m.deliver_person("person:person-2", "Deniz", &b, text, 10)
+                .unwrap()
+        };
+        let (one, two) = (post(&mut m, "one"), post(&mut m, "two"));
+        assert!(m.waits_unread(&b, &one) && !m.waits_unread(&id("a"), &one));
+        assert!(m.take_back_message(&b, &one));
+        assert!(!m.take_back_message(&b, &one), "it is gone");
+        let read = m.inbox(&b, None, 10).unwrap();
+        assert_eq!(read.iter().map(|m| &m.id).collect::<Vec<_>>(), [&two]);
+        m.mark_read_upto(&b, inbox_message_number(&two).unwrap());
+        assert!(!m.waits_unread(&b, &two) && !m.take_back_message(&b, &two));
+        assert_eq!(m.inbox(&b, None, 10).unwrap().len(), 1, "it stays");
+        // One handed alone counts as read too.
+        let three = post(&mut m, "three");
+        m.mark_read_one(&b, inbox_message_number(&three).unwrap());
+        assert!(!m.waits_unread(&b, &three));
     }
 
     /// t-3741: only a well-formed person reaches an inbox: the `person:` form, an id that can name no agent, a bounded name. Refused,

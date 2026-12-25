@@ -121,7 +121,7 @@ impl Supervisor {
         if entry.running || entry.restart_at.is_some() {
             return Err(SupervisorError::StillRunning(id.clone()));
         }
-        self.check_limits()?;
+        self.check_room(&entry.agent.project.to_string())?;
         self.refuse_registry(&entry.agent.kind)?;
         self.account_launch(
             &entry.agent.project.to_string(),
@@ -238,7 +238,7 @@ impl Supervisor {
         if entry.terminal.is_some() || entry.restart_at.is_some() {
             return Err(SupervisorError::StillRunning(id.clone()));
         }
-        self.check_limits()?;
+        self.check_room(&entry.agent.project.to_string())?;
         self.refuse_registry(&entry.agent.kind)?;
         self.account_launch(
             &entry.agent.project.to_string(),

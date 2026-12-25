@@ -50,6 +50,7 @@ mod hub_flow_give;
 mod hub_give;
 mod hub_transfer;
 mod message_keys;
+pub(crate) mod pausing;
 mod server;
 mod sessions;
 mod sign_in;
@@ -147,6 +148,9 @@ pub struct ControlContext {
     pub(crate) remote_access: Option<Arc<crate::remote_access::Service>>,
     /// ADR-0171: new folders and clones from the Start an agent dialog. `None`: the three commands are a missing capability.
     clones: Option<Arc<crate::clones::Clones>>,
+    /// ADR-0210: the node's data folder, with the owner's policy and what the machine does after a pause. `None`: the four commands of a pause
+    /// are a missing capability.
+    pauses_data: Option<PathBuf>,
     /// ADR-0172: connecting a project's GitHub through the machine's own `gh` login. `None`: not offered here.
     gh_connect: Option<crate::github::connect::GhConnect>,
     /// Transcripts of agents without a terminal (ADR-0038).
@@ -303,6 +307,7 @@ impl ControlContext {
             agent_versions: None,
             remote_access: None,
             clones: None,
+            pauses_data: None,
             gh_connect: None,
             seen: Mutex::new(IdempotencyCache::default()),
             message_keys: None,
@@ -545,6 +550,13 @@ impl ControlContext {
         self
     }
 
+    /// ADR-0210: a person may pause this machine's agents.
+    #[must_use]
+    pub fn with_pauses(mut self, data: &Path) -> Self {
+        self.pauses_data = Some(data.to_path_buf());
+        self
+    }
+
     /// ADR-0172: the plan, connect and disconnect of a read-only GitHub binding, under the policy file at `policy` (read again at each
     /// command).
     #[must_use]
@@ -700,7 +712,7 @@ impl ControlContext {
             .then_some(entry.started_at_ms)
     }
 
-    fn sup(&self) -> MutexGuard<'_, Supervisor> {
+    pub(crate) fn sup(&self) -> MutexGuard<'_, Supervisor> {
         self.supervisor.lock().unwrap_or_else(|e| e.into_inner())
     }
 

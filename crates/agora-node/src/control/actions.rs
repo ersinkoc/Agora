@@ -186,6 +186,10 @@ pub(super) fn task_dispatch_claiming(
         return Err(unknown());
     }
     let pinned_run = leader.as_ref().and_then(|tag| tag.run);
+    // ADR-0210: an agent that is to wrap up gets no new task; the card stays where it is.
+    if ctx.sup().pauses().holds_agent(id.as_str()) {
+        return Err(Error::new(ErrorCode::AgentPausing));
+    }
     let dispatches = mesh.dispatches();
     // A terminal agent: its program must take a paste (its lines then arrive together, never as several submits), and its one slot is
     // reserved before anything is claimed.

@@ -1130,6 +1130,13 @@ impl Supervisor {
         self.parents.insert(child.clone(), parent.clone());
     }
 
+    /// The agents above `child`, the nearest first ([`Self::set_parent`]).
+    pub(crate) fn parents_of(&self, child: &str) -> Vec<String> {
+        let of = |id| self.parents.get(&AgentId::new(id)).map(AgentId::as_str);
+        let above = crate::pause::parents(child, of);
+        above.map(str::to_string).collect()
+    }
+
     /// ADR-0170: `agent` was started under the start grant `grant`, the grant of `project` (a granted start, or the ledger's record of
     /// one on a take-up).
     pub fn set_start_grant(&mut self, agent: &AgentId, grant: &str, project: &str) {

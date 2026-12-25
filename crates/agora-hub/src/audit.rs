@@ -313,6 +313,8 @@ enum Resource<'a> {
     Project(&'a str),
     Agent(&'a str),
     Job(&'a [u8]),
+    /// ADR-0210: a pause of agents, by its id on the machine.
+    Pause(&'a str),
     Approval(&'a str),
     Terminal(&'a str),
     Workspace(&'a str),
@@ -409,6 +411,10 @@ impl<'a> Target<'a> {
             C::AgentStop(c) => Agent(&c.agent_id),
             C::AgentPrompt(c) => Agent(&c.agent_id),
             C::AgentAttach(c) => Agent(&c.agent_id),
+            C::AgentsPausePreview(c) => Project(&c.project_id),
+            C::AgentsPause(c) => Project(&c.project_id),
+            C::AgentsResume(c) => Project(&c.project_id),
+            C::AgentsPauseChange(c) => Pause(&c.pause_id),
             C::JobCancel(c) => Job(&c.job_id),
             C::JobTailRead(c) => Job(&c.job_id),
             C::AgentPromptBound(c) => Agent(&c.agent_id),
@@ -467,6 +473,11 @@ impl<'a> Target<'a> {
                 }
                 None
             }
+            Pause(id) => {
+                let pauses = view.nodes.get(node).map_or(&[][..], |n| &n.pauses);
+                let pause = pauses.iter().find(|p| p.pause_id == id);
+                pause.map(|p| p.project_id.as_str())
+            }
             Project(id) => Some(id),
             Agent(id) => {
                 target.agent_id = bounded_id(id);
@@ -515,6 +526,8 @@ impl<'a> Target<'a> {
                 .map(|a| a.device_id.as_str()),
             C::AgentLaunch(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::AgentResume(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
+            C::AgentsPause(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
+            C::AgentsResume(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::DirectoryList(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::DirectoryInspect(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             // ADR-0154

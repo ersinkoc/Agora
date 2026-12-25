@@ -1662,6 +1662,13 @@ impl Supervisor {
         }
     }
 
+    /// ADR-0060 Amendment A: whether the next resume of `id`, which the supervisor still holds, carries the kind's "carry on" message.
+    pub(crate) fn resume_carrying_on(&mut self, id: &AgentId, carry_on: bool) {
+        if let Some(entry) = self.agents.get_mut(id) {
+            entry.carry_on = carry_on;
+        }
+    }
+
     /// ADR-0118 Amendment D: the id a restart of `id` resumes. Its own session, unless that is one the node forked whose program has
     /// written no conversation under it yet (it was never spoken to), proved by the kind's session files in the run's account: then
     /// the id it was forked from, which holds the conversation. The look is bounded ([`FORK_LOOK`] per tick, for all its restarts): it

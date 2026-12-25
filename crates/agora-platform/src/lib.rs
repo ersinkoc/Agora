@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
+mod boot;
+pub use boot::{boot_id, restarted_since};
 mod confined;
 #[cfg(windows)]
 mod conpty;
@@ -2338,6 +2340,22 @@ pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> 
         sync_parent_dir(path);
         Ok(())
     })
+}
+
+/// Whether replacing a file failed only because another program holds it open now, as a virus scanner, an indexer or a backup does on
+/// Windows for a moment: worth another try. Windows says "access denied" also for a place that is read-only for good, so a caller sets an
+/// end to its tries. Elsewhere an open file is no obstacle, and this is `false`.
+pub fn file_held(e: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+        matches!(e.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = e;
+        false
+    }
 }
 
 /// Creates a new, empty file private from its first byte. SQLite's `VACUUM INTO` can fill an

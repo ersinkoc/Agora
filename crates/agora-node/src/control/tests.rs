@@ -431,6 +431,100 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0210: once the stop of a pause began, a prompt for an agent of it is refused rather than lost with it.
+    #[test]
+    fn a_prompt_for_an_agent_whose_pause_stops_it_is_refused() {
+        use crate::pause::{Pause, Running, Seen, Turn};
+        struct NoMail;
+        impl crate::pause_run::Mail for NoMail {
+            fn tell(&self, _: &crate::pause_run::Person, _: &AgentId, _: &str) -> Option<String> {
+                None
+            }
+            fn unread(&self, _: &AgentId, _: &str) -> bool {
+                false
+            }
+            fn take_back(&self, _: &AgentId, _: &str) -> bool {
+                false
+            }
+        }
+        let dir = forget_dir("pause-prompt");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("pause-prompt", bare_supervisor(), Vec::new(), ledger, dir);
+        let run = Arc::clone(n.ctx.sup().pauses());
+        let t = std::time::Instant::now();
+        let ask = crate::pause_run::Ask {
+            id: "p1".into(),
+            scope: None,
+            by: crate::pause_run::Person {
+                id: "person:p".into(),
+                name: "P".into(),
+            },
+            text: "save".into(),
+            off_text: "go on".into(),
+            go_on: true,
+            wait: Duration::from_secs(60),
+        };
+        run.open(ask, t).unwrap();
+        let seen = Seen {
+            turn: Turn::Runs,
+            asks: false,
+            queued: false,
+            told: false,
+            parent: None,
+        };
+        let project = "x".to_string();
+        let agents =
+            std::collections::BTreeMap::from([("agent-1".to_string(), Running { project, seen })]);
+        let look = || run.look(agents.clone(), &NoMail, |_: &str, _: &str| false, t);
+        let prompt = || {
+            execute(
+                &n.ctx,
+                &Cmd::AgentPrompt(v1::AgentPrompt {
+                    agent_id: "agent-1".into(),
+                    text: "one more thing".into(),
+                    attachment_ids: Vec::new(),
+                }),
+            )
+            .unwrap_err()
+            .code
+        };
+        look();
+        assert_eq!(prompt(), ErrorCode::AgentNotFound, "taken until the stop");
+        run.change("p1", Pause::stop_now).unwrap();
+        look();
+        assert_eq!(prompt(), ErrorCode::AgentPausing);
+    }
+
+    /// ADR-0210: a person's stop of a paused agent after the node restarted (only the ledger knows it) is a no to its going on.
+    #[test]
+    fn a_stop_of_a_paused_agent_only_the_ledger_knows_ends_its_pause() {
+        let dir = forget_dir("pause-stop");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let started = v1::AgentStarted {
+            agent_id: "agent-1".into(),
+            kind: "claude-code".into(),
+            ..Default::default()
+        };
+        ledger.observe(&v1::event::Body::AgentStarted(started), 1);
+        let mark = mark_of("p1");
+        assert!(ledger.pause_stop("agent-1", &mark, 2).unwrap());
+        let exited = v1::AgentExited {
+            agent_id: "agent-1".into(),
+            exit_code: crate::ledger::STOPPED_ON_REQUEST,
+            ..Default::default()
+        };
+        ledger.observe(&v1::event::Body::AgentExited(exited), 3);
+        assert!(ledger.get("agent-1").unwrap().paused().is_some());
+        let n = Forgetting::new("pause-stop", bare_supervisor(), Vec::new(), ledger, dir);
+        let stop = Cmd::AgentStop(v1::AgentStop {
+            agent_id: "agent-1".into(),
+            ..Default::default()
+        });
+        assert!(execute(&n.ctx, &stop).is_ok());
+        let e = n.ledger.get("agent-1").unwrap();
+        assert!(e.ended && e.paused().is_none(), "{e:?}");
+    }
+
     #[test]
     fn an_image_chunk_for_an_absent_agent_is_refused_before_any_file_is_written() {
         let dir = forget_dir("attach-missing");
@@ -459,9 +553,131 @@ mod idempotency_tests {
         assert!(!dir.join("data/attachments").exists());
     }
 
-    /// ADR-0210: until its node step a node answers each command of a pause with the missing capability.
+    /// ADR-0210: the limits of a pause and the machine's own setting, on a node that runs nothing. Nobody is told in these.
     #[test]
-    fn a_pause_is_the_missing_capability_until_the_node_pauses() {
+    fn a_pause_is_refused_before_anybody_is_told_and_the_setting_is_kept() {
+        use v1::AgentsPauseAfterRestart as After;
+        let dir = forget_dir("pause-setting");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let mut n = Forgetting::new(
+            "pause-setting",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir.clone(),
+        );
+        n.ctx.pauses_data = Some(dir.clone());
+        let policy = dir.join(crate::daemon::POLICY_FILE);
+        let ask = |id: &str, project: &str, after: After, save: bool| {
+            Cmd::AgentsPause(v1::AgentsPause {
+                pause_id: id.into(),
+                project_id: project.into(),
+                message: "Save.".into(),
+                off_message: "Go on.".into(),
+                wait_ms: 1000,
+                after_restart: after as i32,
+                save_setting: save,
+                authorization: None,
+            })
+        };
+        let look = |ctx: &ControlContext| {
+            let cmd = Cmd::AgentsPausePreview(v1::AgentsPausePreview::default());
+            match execute(ctx, &cmd).unwrap().result {
+                Some(v1::command_ok::Result::AgentsPausePreview(p)) => p,
+                other => panic!("{other:?}"),
+            }
+        };
+        let said = |ctx: &ControlContext, cmd: &Cmd| match execute(ctx, cmd).unwrap().result {
+            Some(v1::command_ok::Result::AgentsPause(p)) => p,
+            other => panic!("{other:?}"),
+        };
+        let code = |ctx: &ControlContext, cmd: &Cmd| execute(ctx, cmd).unwrap_err().code;
+        let first = look(&n.ctx);
+        assert_eq!(first.after_restart(), After::Wait);
+        assert!(!first.starts_by_itself && first.rows.is_empty());
+
+        std::fs::write(&policy, "resume.after_pause = off\n").unwrap();
+        assert_eq!(look(&n.ctx).go_on_refused, "policy");
+        let go_on = ask("p-1", "a", After::GoOn, true);
+        assert_eq!(code(&n.ctx, &go_on), ErrorCode::NodePolicyDenied);
+        assert!(!n.ctx.sup().pauses().any());
+        std::fs::remove_file(&policy).unwrap();
+
+        // A system that does not say whether it was restarted has no "go on".
+        let known = agora_platform::boot_id().is_some();
+        assert_eq!(look(&n.ctx).go_on_refused.is_empty(), known);
+        if known {
+            let is = said(&n.ctx, &go_on);
+            assert_eq!(
+                (is.phase(), is.person_id.as_str()),
+                (v1::AgentsPausePhase::Waiting, "owner")
+            );
+            assert_eq!(is.after_restart(), After::GoOn);
+            assert_eq!(look(&n.ctx).after_restart(), After::GoOn);
+            // The machine's setting, for one that names none; the policy still wins over it.
+            let b = said(&n.ctx, &ask("p-2", "b", After::Unspecified, false));
+            assert_eq!(b.after_restart(), After::GoOn);
+            std::fs::write(&policy, "resume.after_pause = off\n").unwrap();
+            assert_eq!(look(&n.ctx).after_restart(), After::Wait);
+            let c = said(&n.ctx, &ask("p-3", "c", After::Unspecified, false));
+            assert_eq!(c.after_restart(), After::Wait);
+            assert_eq!(
+                said(&n.ctx, &go_on).after_restart(),
+                After::GoOn,
+                "asked again"
+            );
+        } else {
+            for (id, project) in [("p-1", "a"), ("p-2", "b"), ("p-3", "c")] {
+                said(&n.ctx, &ask(id, project, After::Wait, false));
+            }
+        }
+        let same = ask("p-9", "a", After::Wait, false);
+        assert_eq!(code(&n.ctx, &same), ErrorCode::AgentPauseOpen);
+        let whole = ask("p-9", "", After::Wait, false);
+        assert_eq!(code(&n.ctx, &whole), ErrorCode::AgentPauseOpen);
+        for i in 4..=crate::pause::MAX_PAUSES {
+            said(
+                &n.ctx,
+                &ask(&format!("p-{i}"), &format!("x{i}"), After::Wait, false),
+            );
+        }
+        let ninth = ask("p-9", "z", After::Wait, false);
+        assert_eq!(code(&n.ctx, &ninth), ErrorCode::NodeResourceLimit);
+
+        let change = |id: &str, kind: v1::AgentsPauseChangeKind, wait_ms: u64| {
+            Cmd::AgentsPauseChange(v1::AgentsPauseChange {
+                pause_id: id.into(),
+                change: kind as i32,
+                wait_ms,
+            })
+        };
+        use v1::AgentsPauseChangeKind as Kind;
+        for (id, kind, wait) in [
+            ("p-1", Kind::Unspecified, 1),
+            ("p-1", Kind::WaitLonger, 0),
+            ("p-1", Kind::WaitLonger, 7_200_001),
+            ("p/1", Kind::Cancel, 0),
+        ] {
+            let e = code(&n.ctx, &change(id, kind, wait));
+            assert_eq!(e, ErrorCode::ProtocolInvalidMessage);
+        }
+        let none = change("p-9", Kind::Cancel, 0);
+        assert_eq!(code(&n.ctx, &none), ErrorCode::AgentPauseGone);
+        let before = said(&n.ctx, &ask("p-1", "a", After::Wait, false)).ends_at_ms;
+        let longer = said(&n.ctx, &change("p-1", Kind::WaitLonger, 60_000)).ends_at_ms;
+        assert!(
+            longer.abs_diff(before + 60_000) < 1_000,
+            "{before} {longer}"
+        );
+        let off = said(&n.ctx, &change("p-1", Kind::Cancel, 0));
+        assert_eq!(off.phase(), v1::AgentsPausePhase::Cancelled);
+        let resume = Cmd::AgentsResume(v1::AgentsResume::default());
+        assert_eq!(code(&n.ctx, &resume), ErrorCode::AgentPauseGone);
+    }
+
+    /// ADR-0210: a node without its data folder set answers each command of a pause with the missing capability.
+    #[test]
+    fn a_pause_is_a_missing_capability_where_the_node_does_not_pause() {
         let dir = forget_dir("pause-missing");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
         let n = Forgetting::new(
@@ -1567,6 +1783,210 @@ mod idempotency_tests {
             panic!("not a start");
         };
         Some((n, AgentId::new(&s.agent_id)))
+    }
+
+    /// ADR-0210 section 4: a ledger file that another program holds for a moment (Windows) is waited for, for a while: then the agent is
+    /// paused all the same. Held for longer, nobody is stopped and nothing is marked, and the whole pause waits only so long.
+    #[test]
+    fn a_pause_waits_a_moment_for_a_ledger_that_is_held() {
+        let Some((n, id)) = ended_rig("pause-held", "sleep 600") else {
+            return;
+        };
+        n.ledger.observe(&started(id.as_str()), 1);
+        n.ledger.flush().unwrap();
+        let file = n.dir.join("data").join(crate::ledger::LEDGER_DIR);
+        let file = file.join(crate::ledger::LEDGER_FILE);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let mark = mark_of("p1");
+        let mut patience = super::pausing::Patience {
+            each: Duration::from_millis(300),
+            left: Duration::from_millis(400),
+            held: |_| true,
+        };
+        let mut stop = || {
+            let t = Instant::now();
+            let row = super::pausing::stop_one(&n.ctx, id.as_str(), &mark, &mut patience);
+            (row, t.elapsed())
+        };
+        let (first, took) = stop();
+        assert_eq!(first, Some(crate::pause::Row::NotStopped));
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        let e = n.ledger.get(id.as_str()).unwrap();
+        assert!(!e.stop_asked && e.pause.is_none() && n.ctx.sup().live(&id));
+        let (second, _) = stop();
+        assert_eq!(second, Some(crate::pause::Row::NotStopped));
+        assert!(patience.left.is_zero(), "{:?}", patience.left);
+
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::remove_dir(&file).unwrap();
+        });
+        patience.each = Duration::from_secs(20);
+        patience.left = patience.each;
+        super::pausing::stop_one(&n.ctx, id.as_str(), &mark, &mut patience);
+        free.join().unwrap();
+        assert!(!n.ctx.sup().live(&id));
+    }
+
+    fn mark_of(id: &str) -> crate::ledger::Pause {
+        crate::ledger::Pause {
+            id: id.into(),
+            go_on: true,
+            busy: false,
+            boot: String::new(),
+            code: String::new(),
+        }
+    }
+
+    /// Holds the ledger's file open for `time`, as a backup or a scanner does: it may be read meanwhile, not replaced (share mode 1).
+    #[cfg(windows)]
+    fn hold_ledger(n: &Forgetting, time: Duration) -> std::thread::JoinHandle<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = n.dir.join("data").join(crate::ledger::LEDGER_DIR);
+        let mut open = std::fs::OpenOptions::new();
+        let held = open.read(true).share_mode(1);
+        let held = held.open(file.join(crate::ledger::LEDGER_FILE)).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(time);
+            drop(held);
+        })
+    }
+
+    /// ADR-0210: Windows replaces no file another program holds. One held for a moment does not keep an agent out of the pause.
+    #[cfg(windows)]
+    #[test]
+    fn a_ledger_held_for_a_moment_still_pauses_the_agent() {
+        let (n, id) = ended_rig("pause-held", "sleep 600").expect("sh is on PATH");
+        n.ledger.observe(&started(id.as_str()), 1);
+        n.ledger.flush().unwrap();
+        let held = hold_ledger(&n, Duration::from_millis(100));
+        let row = super::pausing::stop_one(
+            &n.ctx,
+            id.as_str(),
+            &mark_of("p1"),
+            &mut super::pausing::Patience::default(),
+        );
+        held.join().unwrap();
+        assert_ne!(row, Some(crate::pause::Row::NotStopped));
+        assert!(!n.ctx.sup().live(&id));
+    }
+
+    /// ADR-0210: a helper that could not be stopped keeps the agent that started it running too. The helper here is in the ledger only,
+    /// so its stop fails on every system.
+    #[test]
+    fn a_helper_that_is_not_stopped_keeps_its_parent_running() {
+        use crate::pause::{Pause, Row, Running, Seen, Turn};
+        struct NoMail;
+        impl crate::pause_run::Mail for NoMail {
+            fn tell(&self, _: &crate::pause_run::Person, _: &AgentId, _: &str) -> Option<String> {
+                None
+            }
+            fn unread(&self, _: &AgentId, _: &str) -> bool {
+                false
+            }
+            fn take_back(&self, _: &AgentId, _: &str) -> bool {
+                false
+            }
+        }
+        let Some((n, id)) = ended_rig("pause-parent", "sleep 600") else {
+            return;
+        };
+        let helper = "agent-99";
+        n.ledger.observe(&started(id.as_str()), 1);
+        n.ledger.observe(&started(helper), 1);
+        n.ctx.sup().set_parent(&AgentId::new(helper), &id);
+        let seen = |parent: Option<&str>| Running {
+            project: "p".into(),
+            seen: Seen {
+                turn: Turn::Ended,
+                asks: false,
+                queued: false,
+                told: false,
+                parent: parent.map(str::to_string),
+            },
+        };
+        let agents: std::collections::BTreeMap<_, _> = [
+            (id.as_str().to_string(), seen(None)),
+            (helper.to_string(), seen(Some(id.as_str()))),
+        ]
+        .into();
+        let run = crate::pause_run::PauseRun::default();
+        let ask = crate::pause_run::Ask {
+            id: "p1".into(),
+            scope: None,
+            by: crate::pause_run::Person {
+                id: "person:p".into(),
+                name: "P".into(),
+            },
+            text: String::new(),
+            off_text: String::new(),
+            wait: Duration::from_secs(300),
+            go_on: true,
+        };
+        let now = Instant::now();
+        assert_eq!(run.open(ask, now), Ok(true));
+        run.look(agents.clone(), &NoMail, |_, _| false, now);
+        run.change("p1", Pause::stop_now).unwrap();
+        run.look(agents, &NoMail, |_, _| false, now);
+        let stops = run.take_stops();
+        assert_eq!(stops.len(), 1);
+        super::pausing::stop_all(&n.ctx, &run, &stops[0]);
+        assert!(n.ctx.sup().live(&id), "its helper runs on, so it does too");
+        let rows = run.rows("p1");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(_, r)| *r == Row::NotStopped), "{rows:?}");
+        assert!(!n.ledger.get(id.as_str()).unwrap().stop_asked);
+    }
+
+    /// ADR-0210 section 4: an agent is stopped only once the disk says that it was paused; otherwise it runs on.
+    #[test]
+    fn a_pause_that_cannot_be_written_down_stops_nobody() {
+        let Some((n, id)) = ended_rig("pause-disk", "sleep 600") else {
+            return;
+        };
+        n.ledger.observe(&started(id.as_str()), 1);
+        n.ledger.flush().unwrap();
+        let file = n.dir.join("data").join(crate::ledger::LEDGER_DIR);
+        let file = file.join(crate::ledger::LEDGER_FILE);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let mark = mark_of("p1");
+        let stop = || {
+            super::pausing::stop_one(
+                &n.ctx,
+                id.as_str(),
+                &mark,
+                &mut super::pausing::Patience::default(),
+            )
+        };
+        assert_eq!(stop(), Some(crate::pause::Row::NotStopped));
+        assert!(n.ctx.sup().live(&id));
+        assert!(!n.ledger.get(id.as_str()).unwrap().stop_asked);
+        std::fs::remove_dir(&file).unwrap();
+        stop();
+        assert!(!n.ctx.sup().live(&id));
+        // Already stopped: nothing to say of it.
+        assert_eq!(
+            super::pausing::stop_one(
+                &n.ctx,
+                "agent-0",
+                &mark,
+                &mut super::pausing::Patience::default()
+            ),
+            None
+        );
+        // Its stop fails: it is said, and no later start ends it for a mark left behind.
+        n.ledger.observe(&started("agent-99"), 1);
+        let failed = super::pausing::stop_one(
+            &n.ctx,
+            "agent-99",
+            &mark,
+            &mut super::pausing::Patience::default(),
+        );
+        assert_eq!(failed, Some(crate::pause::Row::NotStopped));
+        let e = n.ledger.get("agent-99").unwrap();
+        assert!(!e.stop_asked && e.pause.is_none(), "{e:?}");
     }
 
     fn watch_of(id: &AgentId, history_lines: u32) -> v1::TerminalSubscribe {

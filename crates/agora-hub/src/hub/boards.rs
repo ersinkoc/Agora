@@ -609,8 +609,12 @@ impl Hub {
             return Vec::new();
         };
         if !repeat {
-            let mut changes =
-                self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+            let mut changes = self.board_run_changes(
+                &g,
+                project,
+                BoardRuns::for_project(&g, project, crate::server::now_ms()),
+                now_ms,
+            );
             g.board_restarts.remove(project);
             let (events, joined) = self.boards.joined(&g.view, node, project, work, now_ms);
             changes.extend(events);
@@ -636,8 +640,12 @@ impl Hub {
             }
         };
         let before = self.boards.checkpoint(project);
-        let mut changes =
-            self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+        let mut changes = self.board_run_changes(
+            &g,
+            project,
+            BoardRuns::for_project(&g, project, crate::server::now_ms()),
+            now_ms,
+        );
         let restarts = g.board_restarts.remove(project);
         let (events, joined) =
             self.boards
@@ -672,8 +680,12 @@ impl Hub {
         let mut g = self.lock();
         let project = &h.project_id;
         let key = format!("board.{project}");
-        let mut changes =
-            self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+        let mut changes = self.board_run_changes(
+            &g,
+            project,
+            BoardRuns::for_project(&g, project, crate::server::now_ms()),
+            now_ms,
+        );
         g.board_restarts.remove(project);
         let reverted = self.boards.revert_handoff(h);
         let anchor = h

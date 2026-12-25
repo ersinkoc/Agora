@@ -233,7 +233,7 @@ use super::{
 };
 use agora_protocol::v1::{
     AgentActivity, AgentCommands, AgentResources, AgentSessionConfig, AgentSessionOptions,
-    AgentState, DiskUsage, JobChanged, NodeTyping,
+    AgentState, AgentsPauseChanged, DiskUsage, JobChanged, NodeTyping,
 };
 
 snap_pb!(
@@ -244,10 +244,16 @@ snap_pb!(
     AgentSessionOptions,
     DiskUsage,
     JobChanged,
+    AgentsPauseChanged,
     NodeTyping
 );
 snap_enum!(AgentState);
 
+snap_struct!(super::pauses::PausedView {
+    at_ms,
+    pause_id,
+    code
+});
 snap_struct!(MachineView {
     cpu_count,
     cpu_busy_permille,
@@ -280,6 +286,7 @@ snap_struct!(NodeView {
     root_step,
     agent_namespaces,
     typing,
+    pauses,
     cert_ends_at_ms,
     jobs
 });
@@ -356,6 +363,7 @@ snap_struct!(AgentView {
     restart,
     account_id,
     interrupted,
+    paused,
     always_allowed,
     runs_inside,
     shared_items,

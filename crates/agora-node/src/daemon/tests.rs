@@ -1425,6 +1425,64 @@ pub(super) mod announce_tests {
         assert_eq!(seen.len(), 4, "each reason was met: {seen:?}");
     }
 
+    /// ADR-0210: a node that stops says nothing more of its pauses: the stop it broke off reads as over, with agents "not stopped".
+    #[test]
+    fn a_node_on_its_way_down_says_no_state_of_a_pause() {
+        let s = sink("pause-down");
+        let ledger = interrupted_ledger(&s.dir.join("ledger"), &["agent-1"]);
+        let pauses = crate::pause_run::PauseRun::default();
+        pauses.restore([("p-1", "agent-1", false)], Instant::now());
+        let said = |stopping: bool| {
+            let mark = s.next_seq() - 1;
+            let stop = AtomicBool::new(stopping);
+            pausing::say_changes(&pauses, &ledger, &s, &stop, Instant::now());
+            s.events_after(mark).len()
+        };
+        assert_eq!((said(true), said(false)), (0, 0), "taken, and not said");
+        pauses.restore([("p-1", "agent-2", false)], Instant::now());
+        assert_eq!(said(false), 1);
+    }
+
+    /// ADR-0210: an announcement says each pause as it was said last, and the last ones that ended with it: a hub that lost only the end of
+    /// one would show it for ever.
+    #[test]
+    fn a_resync_says_the_pauses_again_and_the_last_that_ended() {
+        use v1::AgentsPausePhase as Phase;
+        let s = sink("pause-resync");
+        let say = |id: &str, phase: Phase| {
+            s.agents_pause_changed(v1::AgentsPauseChanged {
+                pause_id: id.into(),
+                phase: phase as i32,
+                ..Default::default()
+            });
+        };
+        say("open", Phase::Waiting);
+        for i in 0..10 {
+            say(&format!("p-{i}"), Phase::Waiting);
+            say(&format!("p-{i}"), Phase::Cancelled);
+        }
+        say("open", Phase::Asking);
+        let after = |mark: u64| -> Vec<(String, Phase)> {
+            let events = s.events_after(mark).into_iter();
+            events
+                .filter_map(|e| match e.body {
+                    Some(Body::AgentsPauseChanged(p)) => Some((p.pause_id.clone(), p.phase())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut want: Vec<(String, Phase)> = (2..10)
+            .map(|i| (format!("p-{i}"), Phase::Cancelled))
+            .collect();
+        want.push(("open".into(), Phase::Asking));
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[], &[], Announce::Present);
+        assert_eq!(after(mark), want);
+        let mark = s.next_seq() - 1;
+        s.restate_pauses();
+        assert_eq!(after(mark), want);
+    }
+
     /// ADR-0205: what a start said of an agent it did not bring back is said again, the same, by every later announcement; an agent
     /// that started meanwhile is said no more, and one a person stopped has no reason.
     #[test]
@@ -3749,6 +3807,7 @@ mod standby_look_tests {
                     &chat,
                     &[],
                     &crate::ledger::Ledger::in_memory(),
+                    &Default::default(),
                 );
                 let _ = tx.send(());
             });

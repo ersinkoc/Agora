@@ -1952,6 +1952,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         note: agora_node::root_step::note_path(&h),
         named: confinementcmd::profile_program(),
     });
+    // ADR-0210: before a pause a person is told whether this node starts by itself after a restart of the machine.
+    agora_node::login_service::set_name(servicecmd::service_name(frontdoor::Role::Node));
     // ADR-0079: agents start through the terminal holder where there is one, so they outlive this node.
     let node = match Node::start_with_holder(&cfg, hold::setup_for_node(&h)) {
         Ok(n) => n,

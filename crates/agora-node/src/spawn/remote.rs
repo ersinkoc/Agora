@@ -247,6 +247,14 @@ impl Spawner {
         self.st().remote.on
     }
 
+    /// The helpers on other machines `agent` started since this node runs, as `<machine>/<agent>`: the last ones it may still follow. Whether
+    /// each still runs is that machine's to say.
+    pub fn helpers_elsewhere(&self, agent: &AgentId) -> Vec<String> {
+        let st = self.st();
+        let of = st.remote.children.get(agent);
+        of.map(|c| c.iter().cloned().collect()).unwrap_or_default()
+    }
+
     /// The helpers started here for other machines that still run, by asker.
     fn remote_running(&self, st: &State, views: &[AgentView]) -> Vec<(AgentId, Asker, String)> {
         views

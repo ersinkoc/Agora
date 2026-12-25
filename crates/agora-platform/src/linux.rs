@@ -1090,6 +1090,13 @@ pub(crate) fn opened_path(file: &std::fs::File) -> io::Result<PathBuf> {
     fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+/// See [`crate::boot_id`]: made anew by the kernel at each boot; the same in every container of the machine.
+pub(crate) fn boot_uuid() -> io::Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .to_string())
+}
+
 /// Process group and start time (clock ticks after boot, `/proc/<pid>/stat` field 22) of a running process.
 pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "unexpected /proc format");
@@ -1102,9 +1109,7 @@ pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
     }
     let group = f.get(2).and_then(|v| v.parse().ok()).ok_or_else(bad)?;
     let started = f.get(19).and_then(|v| v.parse().ok()).ok_or_else(bad)?;
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
-        .trim()
-        .to_string();
+    let boot = boot_uuid()?;
     Ok(crate::ProcessIdentity {
         pid,
         group,
