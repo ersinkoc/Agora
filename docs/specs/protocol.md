@@ -2768,7 +2768,7 @@ never receives them (refused as unsupported).
   their values. The hub keeps them in its database (schema 17, table `user_settings`).
 - **Audit.** A write is a row of the person (`settings.set`, its `node` the key, `themes`) with the outcome (`ok`, `settings.stale`,
   `settings.too_large`, ...) and nothing of the value; a read writes no row, nor does a stale write (it changed nothing, and the client
-  writes again after merging).
+  writes again after merging) or a kept write of `read_marks` (what a person has read is no setting they changed). A refused one is a row.
 - Golden fixtures: `schema/fixtures/v1/agora.v1.UserSettings*` and `schema/fixtures/user-settings/`
   (`crates/agora-protocol/tests/user_settings.rs`).
 ### Plugins (ADR-0114)

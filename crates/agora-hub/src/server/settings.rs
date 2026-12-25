@@ -770,7 +770,8 @@ pub(crate) fn personal_notices_command(
 /// owner, member or viewer, reads and writes only their own: the value is keyed by the session's person (`who.user`), and nothing in
 /// the request names a person. The hub keeps the value as opaque bytes and never reads it. A write is an audit row of the person
 /// (`settings.set`, its `node` the key) with its outcome, and nothing of the value; a read and a stale write write none. A request that names a node
-/// is refused, as for the device and plugin commands.
+/// is refused, as for the device and plugin commands. A kept write of `read_marks` writes no row either (t-13484): what a person has read is no
+/// setting they changed, and its many small writes would hide the rows that matter.
 pub(crate) fn settings_command(
     hub: &Hub,
     who: &crate::users::Access,
@@ -799,6 +800,7 @@ pub(crate) fn settings_command(
             // A stale write is routine (two windows of one person writing after the same edit, the second reads, merges and writes
             // again) and changed nothing: it writes no row, so the person's Activity holds one row per change.
             match &r {
+                Ok(_) if key == crate::user_settings::READ_MARKS => {}
                 Ok(_) => {
                     audit(hub, who, "settings.set", key, "ok");
                 }

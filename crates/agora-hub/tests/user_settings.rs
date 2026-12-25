@@ -292,6 +292,41 @@ async fn a_stale_write_and_a_value_over_the_cap_change_nothing_and_writes_are_au
     }
 }
 
+/// t-13484: what a person has read is kept with no audit row, so their looks do not fill Activity. A refused write of it is a row, and
+/// a kept write of any other key is one, as before.
+#[tokio::test]
+async fn a_kept_write_of_the_read_marks_is_no_audit_row_a_refused_one_and_other_keys_are() {
+    let (st, addr) = start().await;
+    let mut eda = window(addr, "member-token").await;
+    let rows = || -> Vec<(String, String)> {
+        let rows = agora_hub::audit::Audit::new(st.hub.store())
+            .list(0, None, 100)
+            .unwrap();
+        rows.into_iter()
+            .filter(|r| r.action == "settings.set")
+            .map(|r| (r.node, r.outcome))
+            .collect()
+    };
+    let row = |key: &str, outcome: &str| (key.to_string(), outcome.to_string());
+    ok(ask(&mut eda, "", set("read_marks", b"seen", 0)).await);
+    ok(ask(&mut eda, "", set("read_marks", b"seen more", 1)).await);
+    assert_eq!(rows(), []);
+    let big = vec![b'x'; 256 * 1024 + 1];
+    let r = ask(&mut eda, "", set("read_marks", &big, 2)).await;
+    assert_eq!(err(&r), "settings.too_large");
+    assert_eq!(rows(), [row("read_marks", "settings.too_large")]);
+    ok(ask(&mut eda, "", set("agent_names", b"names", 0)).await);
+    let mut got = rows();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            row("agent_names", "ok"),
+            row("read_marks", "settings.too_large")
+        ]
+    );
+}
+
 /// What an older hub answers a window's settings request: it decodes one as a request with no command (an arm it does not know), which
 /// its routing refuses first as `auth.forbidden` naming the action `None`, whoever asks. The window takes exactly that as "this hub keeps
 /// nothing" (`apps/web/src/themes/sync.ts` `isOlderHub`). This hub answers such a request the same way.

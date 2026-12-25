@@ -21,6 +21,9 @@ use crate::store::{write_tx, SqliteStore};
 
 /// The largest value kept per person and key: 256 KiB (ADR-0113 decision 6).
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
+/// t-13484: the one key whose kept writes are no audit row (`server::settings::settings_command`).
+pub(crate) const READ_MARKS: &str = "read_marks";
+
 /// The keys a person may keep. `themes`: their themes, theme packs and theme choice, as the window writes them. `agent_names`
 /// (ADR-0140): the names they gave agents in the agent list. `projects` (ADR-0157): the projects they added to the window's left list.
 /// `ready_presets` (ADR-0096): the Helper presets they made, as the window writes them; the hub never reads them. `frame_colours`
@@ -34,7 +37,7 @@ pub const KEYS: &[&str] = &[
     "ready_presets",
     "frame_colours",
     "usage_accounts",
-    "read_marks",
+    READ_MARKS,
 ];
 
 fn to_i64(v: u64) -> i64 {
