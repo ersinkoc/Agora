@@ -363,7 +363,7 @@ export function PolishGallery() {
           <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
         </div>
         {new URLSearchParams(location.search).get('demo-flow') === 'paused' && <div className="max-w-4xl">
-          <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost' } }} />
+          <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost', lastNote: flowRuns.get(1)!.lastNote } }} />
         </div>}
         <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
       </FlowContext.Provider>

@@ -268,7 +268,8 @@ export function FlowNoteFold({ run }: { run: TaskFlowRun }) {
   </>;
 }
 
-/** A note with a check's output after it: the runner puts the output after a blank line (ADR-0169 decision 1). */
+/** The runner appends check output after a blank line (ADR-0169 decision 1). Notes can contain blank lines too.
+ *  Split only for display. The second block may contain more of the note, output, or both. */
 export function splitNote(note: string | undefined): [string | undefined, string | undefined] {
   if (!note) return [undefined, undefined];
   const at = note.indexOf('\n\n');

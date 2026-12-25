@@ -149,10 +149,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Check a slow send and draft recovery on real phones** (t-13424). On an iPhone and an Android phone, hold back the
   answer to a text send. Check that the composer explains the wait after 1.5 seconds and keeps the words until the answer.
   Try the [draft recovery limits](../ux/image-paste.md) too. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
-- **A flow step's note that holds a blank line shows its second part as the check's output** (audit t-13522, F518991, Low). A card's
-  `TaskFlowRun.last_note` joins the edge's note and the check's output with a blank line (`card_note` in `agora-mesh` flow_drive.rs), and
-  the window splits at the first one, so a note with a blank line of its own (the format allows it) shows its second part in the
-  output box. The full fix is a separate field for the output, to go along with the next flow schema change.
+- **Separate a flow note from check output on the card** (t-13522, F518991, schema decision). `card_note` in
+  `agora-mesh` joins them with a blank line in `TaskFlowRun.last_note`. Notes can contain blank lines too. Both views
+  now label the continuation neutrally. A separate output field would let them put the entire note above the output
+  and name the output with certainty when the writer supplies that field.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).

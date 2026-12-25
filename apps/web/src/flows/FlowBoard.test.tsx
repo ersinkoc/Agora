@@ -153,6 +153,17 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelector('[data-flow-section] .flow-output pre')!.textContent).toBe('error: 1 failed');
   });
 
+  it('does not present the second paragraph as confirmed check output in either view', () => {
+    const run = { ...runs.get(1)!, lastNote: 'First paragraph.\n\nSecond paragraph.\n\nMore text.' };
+    for (const node of [<FlowNoteFold run={run} />, <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />]) {
+      mount(fixedFlowSource('p', AT), node);
+      expect(host.textContent).toContain('First paragraph.');
+      expect(host.querySelector('.flow-output__head')!.textContent).toBe('Note continued or check output');
+      expect(host.querySelector('.flow-output pre')!.textContent).toBe('Second paragraph.\n\nMore text.');
+      host.remove();
+    }
+  });
+
   // ADR-0169 Amendment A (agent-224): a card's last note is untrusted (a check's output tail), so it is drawn as plain text on both kinds of
   // board: no link, markup or element from it.
   it('draws a last note and a check’s output as plain text only, in the fold and in the Flow section', () => {

@@ -46,8 +46,9 @@ explanation below the run line even when there is no note, with **Last note** an
 ## A card's Flow section (frame 2)
 
 In the card's details, under **Held by**: **Flow** *name* with the run's state, **Step** n as a sentence and who holds it, **Went back**
-n of the edge's `max`, **Last note** (the flow's text), and, when the edge asked for it, the check's output in a box headed "Output of
-`cargo test` on build · as the check printed it": mono, at most 4 KiB, never drawn as Agora's own words (it is untrusted). **Stop for
+n of the edge's `max` and **Last note**. A check can add up to 4 KiB of output after a blank line. The note itself can also
+contain blank lines. Both the details and the folded note put everything after the first blank line in a monospace box headed
+**Note continued or check output**. Both blocks show untrusted plain text. **Stop for
 this task** (the owner) asks once. The task's history shows each step as "**Flow** *name*, for *the person who set it up*: what and why"
 (ADR-0169 decision 7, audit).
 
