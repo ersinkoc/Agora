@@ -37,6 +37,7 @@ export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle
           <HeaderLinks />
         </WindowHeader>
       )}
+      {phone && <div data-phone-update-slot="" />}
       {phone && warning}
       <main className={`mx-auto grid gap-4 px-4 py-6 ${wide ? 'max-w-5xl' : 'max-w-3xl'}`}>{children}</main>
     </div>

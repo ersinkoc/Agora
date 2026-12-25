@@ -234,3 +234,23 @@ describe("a chat left whose waiting images a reload would not keep (t-13424, age
     expect(line()?.textContent).toContain('Başka bir sohbette bekleyen görseller yeniden yüklemede korunmaz.');
   });
 });
+
+it('keeps one notice below the phone header across page changes and leaves terminal focus alone', () => {
+  const draw = (page: string) => act(() => root.render(<>
+    <div key={page}><header /><div data-phone-update-slot="" /><main><textarea /></main></div>
+    <div className="window-notices"><UpdatedNotice /></div>
+  </>));
+  draw('terminal');
+  const terminal = host.querySelector('textarea')!;
+  terminal.focus();
+  act(() => appUpdated.mark());
+  const here = '[data-phone-update-slot] [data-updated-notice]';
+  expect(host.querySelector(here)).not.toBeNull();
+  expect(document.activeElement).toBe(terminal);
+  draw('projects');
+  expect(toasts()).toHaveLength(1);
+  expect(host.querySelector(here + ' [data-updated-reload]')?.textContent).toBe('Reload');
+  act(() => host.querySelector<HTMLButtonElement>(here + ' [aria-label="Close"]')!.click());
+  draw('home');
+  expect(toasts()).toHaveLength(0);
+});

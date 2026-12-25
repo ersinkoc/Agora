@@ -177,6 +177,7 @@ function PhoneShell({ top, bottom, dock, children, label, waitForView }: { waitF
   return (
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
       <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
+      <div data-phone-update-slot="" />
       <main className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}

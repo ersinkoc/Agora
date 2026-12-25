@@ -179,7 +179,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
 - **Agora was updated** (t-5444, t-5959): after the window reconnects it checks whether the hub still has the web bundle it loaded.
   A missing bundle shows **Reload** at the right of the desktop status line, leaving the project controls uncovered and the
   terminal the same size. The full sentence remains the accessible name. On a phone, in a window without a status line and
-  when a draft needs attention before reloading, the full notice appears below the top bar.
+  when a draft needs attention before reloading, the full notice appears below the top bar. On the phone it takes its
+  own space above the page so project tabs and terminal lines stay visible.
   The notice stays until closed or reloaded, and is hidden
   while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing a task draft,
   a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.

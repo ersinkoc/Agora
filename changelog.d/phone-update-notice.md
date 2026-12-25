@@ -1,0 +1,1 @@
+- On a phone the update notice now fits below the top bar and leaves the project tabs visible.

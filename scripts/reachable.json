@@ -270,6 +270,12 @@
     {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.idle-ring", "steps": [{"hash": "#/gallery"}], "expect": "[data-ring-samples] [data-ring=idle] circle[stroke-dasharray][transform='rotate(0 16 16)']", "wait": 60000},
     {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"},
+    {"id": "phone.update-notice", "steps": [{"hash": "#/board"}, {"updateNotice": true},
+      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-phone-tab=agents]"},
+      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-agent-row='laptop/agent-2']"},
+      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) button[aria-label='Back to the list']"},
+      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-phone-tab=home]"}],
+      "expect": ".phone:has([data-phone-tab=home][aria-current=page]) [data-phone-update-slot] [data-updated-reload]"},
     {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"}
   ]
 }
