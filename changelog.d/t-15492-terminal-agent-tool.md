@@ -1,0 +1,1 @@
+- A terminal agent that has gone quiet now says which tool it is waiting for, such as "Waiting for inbox_wait, 6 min". This works for Claude Code and Codex. Only the name of the tool is shown, never what the agent asked of it.

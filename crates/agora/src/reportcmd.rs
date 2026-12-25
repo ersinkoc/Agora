@@ -85,6 +85,21 @@ pub(crate) fn session_at(input: &[u8], path: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// ADR-0161 Amendment B: the tool's name and the call's id in the hook's `input`, at the dotted paths the node put in the run's
+/// environment: these two words and nothing else of the input, each only as long as the node keeps it. An input that does not parse
+/// (cut at [`MAX_INPUT`]) gives neither.
+fn call_said(input: &[u8], tool: Option<&str>, call: Option<&str>) -> [Option<String>; 2] {
+    use agora_node::tool_calls::{MAX_CALL_ID, MAX_NAME};
+    let Some(tool) = tool else {
+        return [None, None];
+    };
+    [
+        session_at(input, tool).filter(|t| t.len() <= MAX_NAME),
+        call.and_then(|path| session_at(input, path))
+            .filter(|c| c.len() <= MAX_CALL_ID),
+    ]
+}
+
 /// ADR-0175 decision 1: whether the hook's input says the tool's stop hook is already active (`stop_hook_active`, Claude Code and
 /// Codex alike). t-6382 F1: an input that does not parse says nothing, and is taken as active, the side that never blocks the same
 /// items twice (a first block for newer items still happens). Codex's Stop input carries the agent's whole last reply, so a long one
@@ -186,6 +201,7 @@ fn line(
     seq: u64,
     active: bool,
     start: Option<(String, String)>,
+    [tool, call]: [Option<String>; 2],
 ) -> String {
     let mut params = json!({"token": token, "seq": seq});
     // t-6331: a stand-only line (Claude Code's background entry) reports no state.
@@ -202,6 +218,11 @@ fn line(
         params["event"] = Value::String(event.to_string());
         if active {
             params["stop_hook_active"] = Value::Bool(true);
+        }
+        for (key, word) in [("tool", tool), ("call", call)] {
+            if let Some(word) = word {
+                params[key] = Value::String(word);
+            }
         }
     }
     if let Some((source, cwd)) = start {
@@ -282,6 +303,15 @@ fn run(args: &[String]) -> Option<Ends> {
             seq,
             stop_hook_active(&input),
             session_start(&input, ask.event.as_deref()),
+            call_said(
+                &input,
+                std::env::var(agora_node::supervisor::HOOK_TOOL_ENV)
+                    .ok()
+                    .as_deref(),
+                std::env::var(agora_node::supervisor::HOOK_CALL_ENV)
+                    .ok()
+                    .as_deref(),
+            ),
         ),
         until,
     )?;
@@ -476,7 +506,7 @@ mod tests {
             state: "blocked".into(),
             ..Ask::default()
         };
-        let text = line("tok", &ask, Some("s1"), 42, false, None);
+        let text = line("tok", &ask, Some("s1"), 42, false, None, [None, None]);
         let server = std::thread::spawn(move || {
             let stream = listener.accept().unwrap();
             let mut got = String::new();
@@ -527,7 +557,8 @@ mod tests {
             ..Ask::default()
         };
         let params = |a: &Ask, active: bool| -> Value {
-            serde_json::from_str::<Value>(&line("t", a, None, 3, active, None)).unwrap()["params"]
+            serde_json::from_str::<Value>(&line("t", a, None, 3, active, None, [None, None]))
+                .unwrap()["params"]
                 .clone()
         };
         assert_eq!(
@@ -655,6 +686,54 @@ mod tests {
         assert!(stop_hook_active(b"{\"stop_hook_active\":"));
     }
 
+    /// ADR-0161 Amendment B: the tool's name and the call's id are read where the node says, sent beside the event only, and nothing else
+    /// of the input is; without the node's word, or from an input cut at the limit, neither is sent.
+    #[test]
+    fn a_report_names_its_tool_call_and_nothing_else_of_the_input() {
+        let input = |out: usize| {
+            json!({"session_id": "s", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                "tool_input": {"command": "cat /secret"}, "tool_response": "x".repeat(out), "tool_use_id": "toolu_1"})
+            .to_string()
+            .into_bytes()
+        };
+        let cap = usize::try_from(MAX_INPUT).unwrap();
+        let paths = (Some("tool_name"), Some("tool_use_id"));
+        let said = call_said(&input(10), paths.0, paths.1);
+        assert_eq!(said, [Some("Bash".into()), Some("toolu_1".into())]);
+        let ask = Ask {
+            state: "working".into(),
+            event: Some("PostToolUse".into()),
+            ..Ask::default()
+        };
+        let sent = |ask: &Ask, said| {
+            serde_json::from_str::<Value>(&line("t", ask, None, 3, false, None, said)).unwrap()
+                ["params"]
+                .clone()
+        };
+        assert_eq!(
+            sent(&ask, said.clone()),
+            json!({"token": "t", "state": "working", "seq": 3, "event": "PostToolUse", "tool": "Bash", "call": "toolu_1"})
+        );
+        let unnamed = Ask {
+            state: "working".into(),
+            ..Ask::default()
+        };
+        assert_eq!(
+            sent(&unnamed, said),
+            json!({"token": "t", "state": "working", "seq": 3})
+        );
+        // The node named no path (an older one, a kind without the keys): as before.
+        assert_eq!(call_said(&input(10), None, paths.1), [None, None]);
+        // Cut at the limit: the end is told without a name or an id, and the node ends every call.
+        assert_eq!(
+            call_said(&input(70 * 1024)[..cap], paths.0, paths.1),
+            [None, None]
+        );
+        // Longer than the node keeps: not sent.
+        let long = json!({"tool_name": "n".repeat(65), "tool_use_id": "i".repeat(129)}).to_string();
+        assert_eq!(call_said(long.as_bytes(), paths.0, paths.1), [None, None]);
+    }
+
     #[test]
     fn f477_report_parse_rejects_plus_in_seq() {
         assert!(parse(&["--state".into(), "idle".into(), "--seq".into(), "+1".into()]).is_none());
@@ -670,8 +749,8 @@ mod tests {
             ..Ask::default()
         };
         let params = |a: &Ask| {
-            serde_json::from_str::<Value>(&line("t", a, Some("s"), 3, false, None)).unwrap()
-                ["params"]
+            serde_json::from_str::<Value>(&line("t", a, Some("s"), 3, false, None, [None, None]))
+                .unwrap()["params"]
                 .clone()
         };
         assert_eq!(
@@ -739,7 +818,7 @@ mod tests {
         };
         let answer = exchange(
             &socket,
-            &line("t", &ask, None, 1, false, None),
+            &line("t", &ask, None, 1, false, None, [None, None]),
             Instant::now() + Duration::from_secs(5),
         )
         .unwrap();

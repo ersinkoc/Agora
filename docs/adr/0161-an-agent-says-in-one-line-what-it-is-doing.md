@@ -157,7 +157,7 @@ to decide anything (no approval, detection, routing or ordering). A viewer's win
 
 ## Amendment B: a terminal agent says which tool runs
 
-Status: Proposed (2026-12-22, agent-36, asked for by agent-305; the maintainer decides)
+Status: Accepted (2026-12-25 by the maintainer, option (a); proposed 2026-12-22 by agent-36, asked for by agent-305)
 Task: t-13513
 
 ### Context
@@ -205,3 +205,32 @@ report keeps its token and session check (ADR-0118), so another program cannot n
 Node: the report's two words, the open calls per agent, one more source for `Activity::lines`. CLI: `agora agent report`. Manifests:
 Claude Code and Codex, each checked against a captured hook input. No hub, schema or window change. The report path is a hook on every
 call, so its cost is measured before and after (ADR-0022). Not measured: how often either program loses an "after" event.
+
+### As built (t-15492)
+
+- **A third key.** Which event is before a call and which after it is data too: `call = "start"` and `call = "end"` on a
+  `[[hooks.event]]`, beside `[hooks] tool` and `call` (engine 55). Without it the node would have to know the tools' event names.
+- **The environment.** `AGORA_HOOK_TOOL` and `AGORA_HOOK_CALL` hold the two paths, beside the run's report token and removed with it. A
+  test holds both kinds' hook commands byte for byte to what they are without the keys.
+- **An "after" that names no call ends every call.** The hook reads at most 64 KiB of its input, and an event with a longer output is
+  cut before its call's id. Saying nothing is safer than naming a tool that is over. A call begun by an input that long is not named.
+- **Any report that is neither before nor after a call ends all of them** (a new prompt, a question, a stop, one the node held back
+  too), and so does any state but working, wherever it comes from. After an approved question its tool is not named until the next call.
+- **The newest call that has run for 10 s is the line**, so a short call beside a long one does not take its place.
+- **Claude Code's transcript** already gives a running call for some agents (ADR-0168). That call wins, and the plan's counts stay.
+- **Looking costs no wait.** The link asks the supervisor only when it is free; while it is busy the last tools stand.
+- **Cost of the hook**, debug build on Linux, 200 runs each in turn: a 200-byte input 4.67 ms before and 4.70 ms after (median), a
+  60 KB one 5.18 ms and 5.54 ms.
+- **Checked inputs.** Codex: both words, on 0.172.0 and 0.174.0. Claude Code: both words in both events on 2.1.354, with the same id
+  (agent-36, against a loopback server, names of keys only). A command it runs in the background gives its "after" at once, so it is not
+  named. Not looked at: a subagent's calls; one whose "after" never comes stays until the turn ends.
+- **A call that failed.** Claude Code then sends `PostToolUseFailure` with the same id, and no `PostToolUse` (2.1.354 to 2.1.357, a
+  command that ends with 1 and a file that is not there). Its manifest has that event as an "after": the one hook entry this
+  amendment adds. A refused call sends `PermissionRequest`, which ends every call, and nothing after it. Esc during a command
+  sends no event at all (2.1.354 and 2.1.357, the interactive window, watched for 12 s), so the state settles by the screen as before
+  and the new event never says "working" for a turn the person stopped.
+- **Codex leaves some ends unsaid** (0.179.0 on macOS, `codex exec`, agent-36). A command has its `PostToolUse` with the same id whatever
+  it ends with. An MCP tool that answers with an error, a picture that is not there and a shell command that Codex turns into an edit
+  have none. So its manifest lists the tools whose end is said (`[hooks] ended_tools`): commands, and the two mesh tools that wait,
+  `inbox_wait` and `ask`. Only they are named, and any call that begins ends the one before. If one of the two mesh tools itself fails,
+  its name stands until the next call or the turn's end. Not looked at: several calls at once, and the interactive window.

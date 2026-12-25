@@ -119,6 +119,7 @@ pub mod task_dispatch;
 pub mod terminal;
 pub mod terminal_chat;
 pub mod terminal_modes;
+pub mod tool_calls;
 pub mod transcript;
 pub mod typing;
 pub mod unread_feed;

@@ -80,6 +80,7 @@ fn the_shipped_claude_code_manifest_reports_these_events() {
         ("PermissionRequest", "blocked", None),
         ("Notification", "blocked", Some("permission_prompt")),
         ("PostToolUse", "working", None),
+        ("PostToolUseFailure", "working", None),
         ("Stop", "idle", None),
     ];
     let events = v["hooks"].as_object().unwrap();

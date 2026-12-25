@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.25.2"
+version = "2026.12.25.3"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D). Engine 49: `[[hooks.event]] ask` and `[hooks] ask_max_s` (ADR-0200 layer 1).
-min_engine = 52
+min_engine = 55
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # The node types a prompt in one write here, after its last look at the empty box: how this box takes one pasted character and then typed
@@ -145,6 +145,11 @@ windows_shell = "git_bash"
 # node starts get none (`promptSuggestionEnabled` is a key of the 2.1.346 program); the agent's mail reaches it instead.
 settings = { promptSuggestionEnabled = false }
 session = "session_id"
+# ADR-0161 Amendment B (engine 55, t-15492): a tool that runs on says its name beside an agent that shows no other sign. The report sends
+# these two words of a hook's input and nothing else of it. The hook commands stay the same.
+# Both are in the inputs of the two events on 2.1.354, the id the same in both (seen against a loopback server, names of keys only).
+tool = "tool_name"
+call = "tool_use_id"
 trust_ms = 5000
 # t-6331 (engine 34, ADR-0175 decision 1): a second `Stop` entry runs in the background (`async`, `asyncRewake`) beside the turn's
 # own report: the turn ends at once, the entry stands by for the run's next direct item, and an item makes it exit 2 with the node's
@@ -177,6 +182,7 @@ mail = "context"
 [[hooks.event]]
 name = "PreToolUse"
 state = "working"
+call = "start"
 
 [[hooks.event]]
 name = "PermissionRequest"
@@ -191,7 +197,17 @@ state = "blocked"
 [[hooks.event]]
 name = "PostToolUse"
 state = "working"
+call = "end"
 mail = "context"
+ask = "end"
+
+# t-15492: a call that failed gives this event with the same id, and no `PostToolUse` (a command that ends with 1, a file that is not
+# there; seen on 2.1.354 to 2.1.357 against a loopback server). Without it a failed call would look as if it still ran. A Claude Code
+# that does not know an event's name skips it with a notice and keeps the rest of the file.
+[[hooks.event]]
+name = "PostToolUseFailure"
+state = "working"
+call = "end"
 ask = "end"
 
 [[hooks.event]]

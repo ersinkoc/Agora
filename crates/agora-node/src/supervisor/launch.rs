@@ -755,13 +755,18 @@ pub(super) fn set_state(
     if origin != Origin::Screen {
         entry.gate.clear();
     }
-    apply_state(
+    let changed = apply_state(
         &mut entry.agent,
         &mut entry.state_reported,
         state,
         origin,
         events,
-    )
+    );
+    // ADR-0161 Amendment B: whatever ends the work ends what was said of its calls.
+    if entry.agent.state() != AgentState::Working {
+        entry.calls.clear();
+    }
+    changed
 }
 
 /// Applies `state` from `origin` to `agent`, whose current state it reported itself when `reported`. A [`SupervisorEvent::StateChanged`]

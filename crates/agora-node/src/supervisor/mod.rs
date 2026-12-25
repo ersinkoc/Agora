@@ -65,8 +65,9 @@ pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
     await_first_reports, AskTerms, FirstReport, HookMailFacts, HookReport, StandFacts, ASK_RATE,
-    ASK_WINDOW, FIRST_REPORT_WAIT, MAX_QUOTA_REPORTS, OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV,
-    QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    ASK_WINDOW, FIRST_REPORT_WAIT, HOOK_CALL_ENV, HOOK_TOOL_ENV, MAX_QUOTA_REPORTS,
+    OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV, QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV,
+    REPORT_TOKEN_ENV,
 };
 use launch::*;
 #[cfg(test)]
@@ -2101,6 +2102,8 @@ struct Entry {
     inputs_seen: u64,
     /// ADR-0118: the order and rate of the current process's own state reports.
     report_run: ReportRun,
+    /// ADR-0161 Amendment B: the tool calls its hooks said are open; none outside `Working`.
+    calls: crate::tool_calls::OpenCalls,
     next_check: Instant,
     visible: bool,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (a `shell` agent), found by its foreground

@@ -6,13 +6,17 @@
 //! steps), which are a line on their own while the turn has a plan and nothing else to say. The line is redacted as a follower is
 //! shown the entry it comes from, then cut here to the protocol's limits.
 //!
+//! ADR-0161 Amendment B: a terminal agent's line is the tool its hooks said still runs ([`crate::tool_calls`]), given by the supervisor
+//! through [`Activity::with_tools`]. A running call its transcript already gives wins; a plan's counts stay beside either.
+//!
 //! The link sends it as a memory-only frame (`AGENT_ACTIVITY`, events stream), never as an event, and only on a link that agreed on
 //! `agent.activity.v1`. Each link has its own [`Pacer`]: at most one frame per agent every [`RATE_MS`], carrying the newest line; a
 //! line equal to the last one sent on that link is not sent again, and a new link (a welcome) starts with nothing sent, so the first
 //! look sends every line there is. The link looks every [`POLL`], off the chat path.
 //!
 //! Cost (ADR-0022): one look takes the board's lock once and walks back each working agent's ring to its turn's start (at most
-//! [`crate::chat::MAX_ENTRIES`] entries), redacting at most two entries per working agent; a terminal agent costs nothing.
+//! [`crate::chat::MAX_ENTRIES`] entries), redacting at most two entries per working agent. The supervisor is
+//! asked without waiting for it (a launch can hold it): while it is busy the last tools stand.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -114,11 +118,16 @@ fn keep_chars(s: &str, max: usize) -> (&str, bool) {
     }
 }
 
+/// The terminal agents' running tools, or `None` while the supervisor is busy.
+type Tools = Box<dyn Fn() -> Option<Vec<crate::tool_calls::Line>> + Send + Sync>;
+
 /// The node's lines: its chat board, and when each agent's current line was first seen (kept across links, so a plan step's
 /// `since_ms` does not move when the link comes back).
 pub struct Activity {
     board: Arc<crate::chat::ChatBoard>,
     seen: Mutex<HashMap<String, (AgentActivity, u64)>>,
+    tools: Option<Tools>,
+    last_tools: Mutex<Vec<crate::tool_calls::Line>>,
 }
 
 impl Activity {
@@ -126,13 +135,56 @@ impl Activity {
         Self {
             board,
             seen: Mutex::new(HashMap::new()),
+            tools: None,
+            last_tools: Mutex::default(),
+        }
+    }
+
+    /// ADR-0161 Amendment B: `tools` gives the terminal agents' running tools; it must not wait for a lock.
+    pub fn with_tools(
+        mut self,
+        tools: impl Fn() -> Option<Vec<crate::tool_calls::Line>> + Send + Sync + 'static,
+    ) -> Self {
+        self.tools = Some(Box::new(tools));
+        self
+    }
+
+    /// `all` with the terminal agents' tools: a call the board gives is kept, a plan step gives way to the tool as it does to a call.
+    fn add_tools(&self, all: &mut Vec<(agora_core::AgentId, Raw)>) {
+        let Some(tools) = &self.tools else {
+            return;
+        };
+        let mut last = self.last_tools.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(now) = tools() {
+            *last = now;
+        }
+        for line in last.iter() {
+            let at = match all.iter().position(|(agent, _)| *agent == line.agent) {
+                Some(at) => at,
+                None => {
+                    all.push((line.agent.clone(), Raw::default()));
+                    all.len() - 1
+                }
+            };
+            let raw = &mut all[at].1;
+            if raw.tool_kind == 0 && raw.tool.is_empty() {
+                *raw = Raw {
+                    tool: self.board.redact_text(&line.tool),
+                    started_ms: line.since_ms,
+                    plan_done: raw.plan_done,
+                    plan_total: raw.plan_total,
+                    ..Raw::default()
+                };
+            }
         }
     }
 
     /// Every agent on the board that has a line now, with it, cut and with `since_ms`. An agent not listed has none: the [`Pacer`]
     /// sends the clear for an agent it sent a line to.
     pub fn lines(&self, now_ms: u64) -> Vec<AgentActivity> {
-        self.lines_from(self.board.activities(), now_ms)
+        let mut all = self.board.activities();
+        self.add_tools(&mut all);
+        self.lines_from(all, now_ms)
     }
 
     fn lines_from(&self, all: Vec<(agora_core::AgentId, Raw)>, now_ms: u64) -> Vec<AgentActivity> {
@@ -202,6 +254,7 @@ impl Pacer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use agora_protocol::v1::ToolKind;
@@ -305,6 +358,59 @@ mod tests {
             next.due(vec![line("a", "1"), clear("b")], 1_100),
             vec![line("a", "1")]
         );
+    }
+
+    /// ADR-0161 Amendment B: a terminal agent's tool is a line; the board's running call wins over it, it wins over a plan step and keeps
+    /// the plan's counts; while the supervisor is busy the last tools stand.
+    #[test]
+    fn a_terminal_agents_tool_is_its_line() {
+        let tool = |agent: &str, since_ms| crate::tool_calls::Line {
+            agent: agora_core::AgentId::new(agent),
+            tool: "inbox_wait".into(),
+            since_ms,
+        };
+        let answers = Mutex::new(vec![
+            None,
+            Some(vec![tool("a", 7), tool("b", 8), tool("c", 9)]),
+        ]);
+        let a = Activity::new(Arc::new(crate::chat::ChatBoard::new()))
+            .with_tools(move || answers.lock().unwrap().pop().unwrap());
+        for look in ["given", "busy"] {
+            let mut all = vec![
+                (
+                    agora_core::AgentId::new("b"),
+                    Raw {
+                        tool_kind: ToolKind::Read as i32,
+                        started_ms: 3,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    agora_core::AgentId::new("c"),
+                    Raw {
+                        step: "Write tests".into(),
+                        plan_done: 2,
+                        plan_total: 5,
+                        ..Default::default()
+                    },
+                ),
+            ];
+            a.add_tools(&mut all);
+            let lines = a.lines_from(all, 1_000);
+            let of = |id: &str| lines.iter().find(|l| l.agent_id == id).unwrap();
+            assert_eq!(
+                (of("a").tool.as_str(), of("a").since_ms),
+                ("inbox_wait", 7),
+                "{look}"
+            );
+            assert_eq!((of("b").tool.as_str(), of("b").since_ms), ("", 3), "{look}");
+            let c = of("c");
+            assert_eq!(
+                (c.tool.as_str(), c.step.as_str(), c.plan_done, c.plan_total),
+                ("inbox_wait", "", 2, 5),
+                "{look}"
+            );
+        }
     }
 
     #[test]

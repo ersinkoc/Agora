@@ -2,8 +2,8 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.25.1"
-min_engine = 47
+version = "2026.12.25.2"
+min_engine = 55
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
 input_box = '^─{20,}\n[›»][^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^[›»][^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
@@ -205,6 +205,20 @@ format = "codex_config_flags"
 # docs/reviews/2026-12-05-codex-hooks-windows.md), so the node quotes the commands for it; without PowerShell it gives none.
 windows_shell = "powershell"
 session = "session_id"
+# ADR-0161 Amendment B (engine 55, t-15492): a tool that runs on says its name beside an agent that shows no other sign. The report sends
+# these two words of a hook's input and nothing else of it. The hook commands stay the same.
+# Both are in the inputs captured on codex-cli 0.172.0 and 0.174.0 (docs/reviews/2026-12-04-codex-hooks-real-login.md, 2026-12-06).
+tool = "tool_name"
+call = "tool_use_id"
+# Codex says the end of a call only when the tool itself worked: a command that ends with 1 has its `PostToolUse`, an MCP tool that
+# answers with an error, a picture that is not there and a shell command it turns into an edit have none (0.179.0 on macOS, `codex exec`,
+# loopback server). So only these are named: commands, and the two mesh tools that wait (Codex
+# writes the server's name with `-` or `_`; which one a hook gets was not seen).
+ended_tools = [
+  "Bash",
+  "mcp__agora-mesh__inbox_wait", "mcp__agora_mesh__inbox_wait",
+  "mcp__agora-mesh__ask", "mcp__agora_mesh__ask",
+]
 trust_ms = 5000
 # t-6331 (engine 34, ADR-0175 decision 1): the `Stop` report stands by after it for the run's next direct item (codex-cli 0.175.0
 # holds the turn until a stop hook answers, and kills it at its `timeout`, uncapped for `Stop`); an item blocks the stop with the
@@ -227,6 +241,7 @@ mail = "context"
 [[hooks.event]]
 name = "PreToolUse"
 state = "working"
+call = "start"
 
 [[hooks.event]]
 name = "PermissionRequest"
@@ -235,6 +250,7 @@ state = "blocked"
 [[hooks.event]]
 name = "PostToolUse"
 state = "working"
+call = "end"
 mail = "context"
 
 [[hooks.event]]

@@ -611,7 +611,7 @@ mod server_tests {
     fn a_report_naming_its_event_is_answered_with_the_runs_mail_only_when_taken() {
         use std::sync::Mutex;
         #[derive(Default)]
-        struct Judge(Mutex<Vec<(String, bool)>>);
+        struct Judge(Mutex<Vec<(String, bool, Option<String>)>>);
         impl StateReports for Judge {
             fn report(
                 &self,
@@ -634,10 +634,14 @@ mod server_tests {
                 if report.token != "t" {
                     return Err("token");
                 }
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((ask.event.to_string(), ask.stop_hook_active));
+                self.0.lock().unwrap().push((
+                    ask.event.to_string(),
+                    ask.stop_hook_active,
+                    ask.call
+                        .tool
+                        .zip(ask.call.call)
+                        .map(|(t, c)| format!("{t} {c}")),
+                ));
                 Ok((ask.event == "Stop").then_some(crate::hook_mail::Verdict {
                     say: crate::hook_mail::Say::Block,
                     count: 2,
@@ -665,7 +669,9 @@ mod server_tests {
             json!({"accepted": true, "mail": {"say": "block", "count": 2}}),
             "never the newest item's number, a body or a sender"
         );
-        let nothing = answer(r#"{"token":"t","state":"working","seq":2,"event":"PostToolUse"}"#);
+        let nothing = answer(
+            r#"{"token":"t","state":"working","seq":2,"event":"PostToolUse","tool":"Bash","call":"c1"}"#,
+        );
         assert_eq!(nothing["result"], json!({"accepted": true}));
         let refused = answer(r#"{"token":"x","state":"idle","seq":3,"event":"Stop"}"#);
         assert_eq!(
@@ -680,8 +686,12 @@ mod server_tests {
         assert_eq!(
             *judge.0.lock().unwrap(),
             vec![
-                ("Stop".to_string(), true),
-                ("PostToolUse".to_string(), false)
+                ("Stop".to_string(), true, None),
+                (
+                    "PostToolUse".to_string(),
+                    false,
+                    Some("Bash c1".to_string())
+                )
             ],
             "asked only for named, plain events that passed the token"
         );

@@ -213,6 +213,7 @@ ask = "end"
         state,
         mail: None,
         ask: None,
+        call: None,
     };
     spec.event.insert(0, other("Bash", HookState::Blocked));
     spec.event.push(other("mcp__srv__.*", HookState::Working));
@@ -335,6 +336,7 @@ fn the_shipped_claude_code_manifest_asks_on_its_permission_prompt_only() {
         [
             ("PermissionRequest", HookAsk::Permission),
             ("PostToolUse", HookAsk::End),
+            ("PostToolUseFailure", HookAsk::End),
             ("Stop", HookAsk::End),
         ]
     );

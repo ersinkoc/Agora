@@ -1339,6 +1339,80 @@ fn claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_comm
     }
 }
 
+/// ADR-0161 Amendment B: both kinds name a tool call, and their hook commands are byte for byte what they are without it.
+#[test]
+fn claude_code_and_codex_name_their_tool_calls_without_changing_their_hook_commands() {
+    use agora_adapters::manifest::HookCall;
+    let agora = std::path::Path::new("/opt/agora/bin/agora");
+    for kind in ["claude-code", "codex"] {
+        let text = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
+        let hooks = Manifest::parse(&text).unwrap().hooks.unwrap();
+        assert_eq!(
+            (hooks.tool.as_deref(), hooks.call.as_deref()),
+            (Some("tool_name"), Some("tool_use_id")),
+            "{kind}"
+        );
+        assert_eq!(hooks.call_of("PreToolUse"), Some(HookCall::Start), "{kind}");
+        assert_eq!(hooks.call_of("PostToolUse"), Some(HookCall::End), "{kind}");
+        for other in ["UserPromptSubmit", "PermissionRequest", "Stop"] {
+            assert_eq!(hooks.call_of(other), None, "{kind} {other}");
+        }
+        // Claude Code says a call that failed with an event of its own; it is the one entry this added.
+        let mut names: Vec<&str> = hooks.event.iter().map(|e| e.name.as_str()).collect();
+        if kind == "claude-code" {
+            assert_eq!(hooks.call_of("PostToolUseFailure"), Some(HookCall::End));
+            names.retain(|n| *n != "PostToolUseFailure");
+        }
+        let before: &[&str] = if kind == "claude-code" {
+            &[
+                "SessionStart",
+                "UserPromptSubmit",
+                "PreToolUse",
+                "PermissionRequest",
+                "Notification",
+                "PostToolUse",
+                "Stop",
+            ]
+        } else {
+            &[
+                "UserPromptSubmit",
+                "PreToolUse",
+                "PermissionRequest",
+                "PostToolUse",
+                "Stop",
+                "Interrupt",
+            ]
+        };
+        assert_eq!(names, before, "{kind}");
+        // Codex says no end of a call whose tool failed: only commands and the mesh tools that wait are named.
+        let codex = kind == "codex";
+        for (tool, named) in [
+            ("Bash", true),
+            ("mcp__agora-mesh__inbox_wait", true),
+            ("mcp__agora-mesh__ask", true),
+            ("mcp__other__tool", !codex),
+            ("apply_patch", !codex),
+        ] {
+            assert_eq!(hooks.says_end_of(tool), named, "{kind} {tool}");
+        }
+        let mut plain = hooks.clone();
+        (plain.tool, plain.call, plain.ended_tools) = (None, None, None);
+        for e in &mut plain.event {
+            e.call = None;
+        }
+        assert_eq!(
+            agora_adapters::inject::claude_settings_json(&hooks, agora),
+            agora_adapters::inject::claude_settings_json(&plain, agora),
+            "{kind}"
+        );
+        assert_eq!(
+            agora_adapters::inject::codex_config_flags(&hooks, agora),
+            agora_adapters::inject::codex_config_flags(&plain, agora),
+            "{kind}"
+        );
+    }
+}
+
 /// t-6331 (ADR-0175 decision 1): Claude Code stands by in a background `Stop` entry of its own, beside the turn's report; Codex's
 /// `Stop` report stands by itself. Every other entry is byte for byte what it was, so only Codex's `Stop` entry is new to review.
 #[test]

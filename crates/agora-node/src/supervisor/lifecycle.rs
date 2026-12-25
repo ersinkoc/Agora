@@ -311,6 +311,7 @@ impl Supervisor {
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
         cfg.env_remove
             .extend(super::host_launch::HOST_ENV.map(String::from));
+        cfg.env_remove.extend(REPORT_ENV.map(String::from));
         // ADR-0047 decision 1: this agent's confinement, by its project and kind, refused before the file for this launch is written.
         cfg.sandbox = self.terminal_profile(
             id,
@@ -413,11 +414,19 @@ impl Supervisor {
             }),
             Some(socket) if hooks && !self.self_report_off => {
                 new_report_token().ok().inspect(|token| {
-                    cfg.env
-                        .retain(|(k, _)| k != REPORT_SOCKET_ENV && k != REPORT_TOKEN_ENV);
+                    cfg.env.retain(|(k, _)| !REPORT_ENV.contains(&k.as_str()));
                     cfg.env
                         .push((REPORT_SOCKET_ENV.into(), socket.display().to_string()));
                     cfg.env.push((REPORT_TOKEN_ENV.into(), token.clone()));
+                    // ADR-0161 Amendment B: what the hook's command reads of a call, beside its token.
+                    let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
+                    for (name, path) in [
+                        (HOOK_TOOL_ENV, spec.and_then(|h| h.tool.as_ref())),
+                        (HOOK_CALL_ENV, spec.and_then(|h| h.call.as_ref())),
+                    ] {
+                        cfg.env
+                            .extend(path.map(|path| (name.to_string(), path.clone())));
+                    }
                 })
             }
             _ => None,
@@ -1958,6 +1967,7 @@ impl Supervisor {
                 gate: agora_adapters::Gate::default(),
                 inputs_seen: 0,
                 report_run: ReportRun::default(),
+                calls: Default::default(),
                 next_check: Instant::now(),
                 inside: None,
                 front: FrontLook::default(),

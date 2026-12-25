@@ -813,6 +813,17 @@ pub(super) fn selected_worktree_directory(
 /// ADR-0118 decision 2: the variables a terminal agent with hooks is given: its mesh socket and its run's report token.
 pub const REPORT_SOCKET_ENV: &str = "AGORA_AGENT_SOCKET";
 pub const REPORT_TOKEN_ENV: &str = "AGORA_REPORT_TOKEN";
+/// ADR-0161 Amendment B: where the hook's input holds the tool's name and the call's id (`[hooks] tool` and `call`). In the environment,
+/// so the hook's command line stays the one the person reviewed (Codex).
+pub const HOOK_TOOL_ENV: &str = "AGORA_HOOK_TOOL";
+pub const HOOK_CALL_ENV: &str = "AGORA_HOOK_CALL";
+/// The variables of a run whose hooks report: never taken from the node's own environment.
+pub(super) const REPORT_ENV: [&str; 4] = [
+    REPORT_SOCKET_ENV,
+    REPORT_TOKEN_ENV,
+    HOOK_TOOL_ENV,
+    HOOK_CALL_ENV,
+];
 /// ADR-0196: a tool may pass these to children without sharing its reporting identity.
 pub const OPEN_URL_SOCKET_ENV: &str = "AGORA_OPEN_URL_SOCKET";
 pub const OPEN_URL_TOKEN_ENV: &str = "AGORA_OPEN_URL_TOKEN";

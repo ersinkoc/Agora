@@ -3656,6 +3656,145 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// ADR-0161 Amendment B: the run is given where its hook's input holds a call's words, and never the node's own; the open call is a
+    /// line only while the agent works, and each end the record lists ends it.
+    #[test]
+    #[cfg(unix)]
+    fn a_terminal_agents_open_tool_call_is_known_until_its_work_ends() {
+        use crate::tool_calls::{Said, SHOWN_AFTER};
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("tool-calls");
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let kind = Manifest::parse(
+            r#"
+kind = "tools"
+display_name = "Tools"
+version = "1"
+min_engine = 55
+[process]
+launch = ["sh", "-c", "env > env.part; mv env.part env.txt; sleep 60"]
+[hooks]
+format = "claude_settings_json"
+flag = ["--settings", "{hooks_file}"]
+tool = "tool_name"
+call = "tool_use_id"
+[[hooks.event]]
+name = "UserPromptSubmit"
+state = "working"
+[[hooks.event]]
+name = "PreToolUse"
+state = "working"
+call = "start"
+[[hooks.event]]
+name = "PostToolUse"
+state = "working"
+call = "end"
+[[hooks.event]]
+name = "PostToolUseFailure"
+state = "working"
+call = "end"
+[[hooks.event]]
+name = "Stop"
+state = "idle"
+"#,
+        )
+        .unwrap();
+        sup.register(kind);
+        let t = Instant::now();
+        let a = sup.start(&req(&repo, &root, "tools", "one"), t).unwrap();
+        let file = sup.agents[&a].worktree.join("env.txt");
+        let end = Instant::now() + Duration::from_secs(20);
+        while !file.exists() {
+            assert!(Instant::now() < end, "the run never wrote its environment");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let env = std::fs::read_to_string(&file).unwrap();
+        for line in ["AGORA_HOOK_TOOL=tool_name", "AGORA_HOOK_CALL=tool_use_id"] {
+            assert!(env.lines().any(|l| l == line), "{line}");
+        }
+        let token = sup.report_token(&a).unwrap();
+        let mut seq = 0;
+        let mut hook = |sup: &mut Supervisor, state: &str, event: &str, id: &str| {
+            seq += 1;
+            let report = HookReport {
+                token: &token,
+                state,
+                seq,
+                session: None,
+            };
+            sup.report_hook(&a, &report, t).unwrap();
+            let said = Said {
+                tool: Some("inbox_wait"),
+                call: Some(id),
+            };
+            sup.note_tool_call(&a, Some(event), said, t, 5_000);
+        };
+        let said = |sup: &Supervisor| {
+            let lines = sup.tool_lines(t + SHOWN_AFTER);
+            lines.first().map(|l| (l.tool.clone(), l.since_ms))
+        };
+        let open = Some(("inbox_wait".to_string(), 5_000));
+        hook(&mut sup, "working", "PreToolUse", "1");
+        assert!(sup.tool_lines(t).is_empty(), "not before its ten seconds");
+        assert_eq!(said(&sup), open);
+        hook(&mut sup, "working", "PostToolUse", "1");
+        assert_eq!(said(&sup), None, "its own end");
+        for (state, event, why) in [
+            ("working", "UserPromptSubmit", "a new prompt"),
+            ("blocked", "PermissionRequest", "a question"),
+            ("idle", "Stop", "the turn's end"),
+            ("working", "Stop", "a stop the node held back"),
+        ] {
+            hook(&mut sup, "working", "PreToolUse", "2");
+            assert_eq!(said(&sup), open);
+            hook(&mut sup, state, event, "2");
+            assert_eq!(said(&sup), None, "{why}");
+            // Working again without a call says none either.
+            hook(&mut sup, "working", "Other", "2");
+            assert_eq!(said(&sup), None, "{why}");
+        }
+        // The state changed by no hook.
+        hook(&mut sup, "working", "PreToolUse", "3");
+        sup.report_state(&a, AgentState::Blocked).unwrap();
+        sup.report_state(&a, AgentState::Working).unwrap();
+        assert_eq!(said(&sup), None, "a state from elsewhere");
+        // A call that failed, where the kind has an event for it, and a turn that goes on for minutes.
+        hook(&mut sup, "working", "PreToolUse", "4");
+        hook(&mut sup, "working", "PostToolUseFailure", "4");
+        assert!(sup.tool_lines(t + 40 * SHOWN_AFTER).is_empty());
+        // A kind that leaves some ends unsaid: only its named tools are shown, and any call that begins ends the one before.
+        let kinds = &mut sup.kinds;
+        let hooks = kinds.get_mut("tools").unwrap().manifest.hooks.as_mut();
+        hooks.unwrap().ended_tools = Some(vec!["Bash".into()]);
+        for (tools, line) in [
+            (&["Bash"][..], Some("Bash")),
+            (&["Bash", "apply_patch"], None),
+            (&["view_image"], None),
+            (&["view_image", "Bash"], Some("Bash")),
+        ] {
+            sup.note_tool_call(&a, Some("UserPromptSubmit"), Said::default(), t, 5_000);
+            for (i, tool) in tools.iter().enumerate() {
+                let id = format!("t{i}");
+                let said = Said {
+                    tool: Some(tool),
+                    call: Some(&id),
+                };
+                sup.note_tool_call(&a, Some("PreToolUse"), said, t, 5_000);
+            }
+            let lines = sup.tool_lines(t + SHOWN_AFTER);
+            assert_eq!(lines.first().map(|l| l.tool.as_str()), line, "{tools:?}");
+            assert!(lines.len() < 2);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {

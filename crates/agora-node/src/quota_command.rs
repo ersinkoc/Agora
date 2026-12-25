@@ -150,6 +150,8 @@ pub fn run_command(c: &QuotaCommand, home: &Path, agora_home: &Path) -> Vec<Quot
         [
             crate::supervisor::REPORT_SOCKET_ENV,
             crate::supervisor::REPORT_TOKEN_ENV,
+            crate::supervisor::HOOK_TOOL_ENV,
+            crate::supervisor::HOOK_CALL_ENV,
         ]
         .map(String::from),
     );

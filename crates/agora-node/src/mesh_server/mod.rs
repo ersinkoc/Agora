@@ -1020,6 +1020,8 @@ pub struct MailAsk<'a> {
     pub event: &'a str,
     pub session_start: Option<SessionStart<'a>>,
     pub stop_hook_active: bool,
+    /// ADR-0161 Amendment B: the tool's name (`tool`) and the call's id (`call`) the hook's input gave.
+    pub call: crate::tool_calls::Said<'a>,
     /// t-6388: when the report's connection began, so a verdict is given only while the hook still waits
     /// ([`crate::hook_mail::ANSWER_WITHIN`]); the node may hold the connection before it reads the line.
     pub arrived: Instant,
@@ -1055,6 +1057,10 @@ fn mail_ask(p: Option<&Value>, arrived: Instant, within: Duration) -> Option<Mai
                     .then_some(SessionStart { source, cwd })
             }),
         stop_hook_active: p.get("stop_hook_active").and_then(Value::as_bool) == Some(true),
+        call: crate::tool_calls::Said {
+            tool: p.get("tool").and_then(Value::as_str),
+            call: p.get("call").and_then(Value::as_str),
+        },
         arrived,
         within,
     })

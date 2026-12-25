@@ -3890,7 +3890,8 @@ says in one line what an agent is doing now, from its structured stream only, ne
 pending or in progress (its `ToolKind` and first path), else its plan step in progress; an adapter's call has no status, so its tool
 name is the line until the agent says something or makes another call. Only the current turn is read: a call left running in an earlier
 turn, one seeded from the transcript file or a resumed session's replay, and a plan not reported again this turn give no line. A terminal
-agent has none. The line exists only while the agent works, and a frame with none of `tool_kind`, `path`, `tool` or `step` clears it.
+agent whose kind says where its hooks' input names a tool call (`docs/specs/agent-manifest.md`, `[hooks] tool`) has the tool's name in
+`tool`, once the call has run for 10 s (ADR-0161 Amendment B); any other terminal agent has none of its own. The line exists only while the agent works, and a frame with none of `tool_kind`, `path`, `tool` or `step` clears it.
 `path`, `tool` and `step` are the agent's untrusted words, redacted for the node's secrets as a chat follower is shown the entry they come
 from (the same redaction, at the same cuts), then cut to 256 bytes (the end kept), 64 bytes and 120 characters, on a character boundary,
 with `cut` set; a window adds "…". `since_ms` is the node's clock: a call's start, or when the node first saw the plan step.

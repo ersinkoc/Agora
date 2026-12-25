@@ -368,7 +368,7 @@ fn without_hooks_file(cfg: &mut PtyConfig, args: &[String], reports: bool) -> bo
     }
     if reports {
         cfg.env
-            .retain(|(k, _)| k != super::REPORT_SOCKET_ENV && k != super::REPORT_TOKEN_ENV);
+            .retain(|(k, _)| !super::REPORT_ENV.contains(&k.as_str()));
     }
     true
 }
@@ -721,6 +721,7 @@ mod tests {
         cfg.env = vec![
             (super::super::REPORT_SOCKET_ENV.into(), "s".into()),
             (super::super::REPORT_TOKEN_ENV.into(), "t".into()),
+            (super::super::HOOK_TOOL_ENV.into(), "tool_name".into()),
             ("KEEP".into(), "1".into()),
         ];
         let mut planned = cfg.clone();
@@ -741,7 +742,7 @@ mod tests {
             &v(&["--settings", "h.json"]),
             false
         ));
-        assert_eq!(host.env.len(), 3);
+        assert_eq!(host.env.len(), 4);
         // Not there as one run: nothing changes.
         let mut other = cfg.clone();
         assert!(!without_hooks_file(

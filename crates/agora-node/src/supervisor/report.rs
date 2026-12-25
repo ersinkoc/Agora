@@ -608,6 +608,62 @@ impl Supervisor {
         Ok(events)
     }
 
+    /// ADR-0161 Amendment B: what a report just taken from `id` ([`Self::report_hook`], under the same lock) says of its tool calls. The
+    /// kind's manifest says which event is before a call and which is after it; any other report (a new prompt, a question, the turn's
+    /// end) ends every call, and so does any state but working. Never for a run in host mode.
+    pub fn note_tool_call(
+        &mut self,
+        id: &AgentId,
+        event: Option<&str>,
+        said: crate::tool_calls::Said<'_>,
+        now: Instant,
+        now_ms: u64,
+    ) {
+        use agora_adapters::manifest::HookCall;
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
+        let part = entry
+            .terminal
+            .as_ref()
+            .filter(|t| t.host_protocol().is_none())
+            .zip(event)
+            .and_then(|(t, event)| {
+                let hooks = self.kinds.get(&entry.agent.kind)?.manifest.hooks.as_ref()?;
+                Some((hooks.call_of(event)?, t.launch(), hooks))
+            })
+            .filter(|_| entry.agent.state() == AgentState::Working);
+        match part {
+            Some((HookCall::Start, launch, hooks)) => {
+                // A kind that leaves some ends unsaid: whatever began before is over, and only a call whose end is said is named.
+                if hooks.ended_tools.is_some() {
+                    entry.calls.clear();
+                }
+                if said.tool.is_some_and(|t| hooks.says_end_of(t)) {
+                    entry.calls.start(launch, said, now, now_ms);
+                }
+            }
+            Some((HookCall::End, launch, _)) => entry.calls.end(launch, said),
+            None => entry.calls.clear(),
+        }
+    }
+
+    /// ADR-0161 Amendment B: each working terminal agent whose tool has run for a while: the tool, and since when (the node's clock).
+    pub fn tool_lines(&self, now: Instant) -> Vec<crate::tool_calls::Line> {
+        self.agents
+            .iter()
+            .filter(|(_, e)| e.agent.state() == AgentState::Working)
+            .filter_map(|(id, e)| {
+                let (tool, since_ms) = e.calls.line(e.terminal.as_ref()?.launch(), now)?;
+                Some(crate::tool_calls::Line {
+                    agent: id.clone(),
+                    tool: tool.to_string(),
+                    since_ms,
+                })
+            })
+            .collect()
+    }
+
     /// Called only on a verified report or initial stand refused for its session. A malformed,
     /// stale or unbound id is not evidence that the conversation changed.
     pub(crate) fn mismatched_run(

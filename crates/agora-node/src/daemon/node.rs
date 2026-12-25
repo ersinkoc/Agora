@@ -921,7 +921,21 @@ impl Node {
                     crate::log_line!("jobs: on");
                 });
         }
-        events.set_activity(Arc::new(crate::activity::Activity::new(Arc::clone(&chat))));
+        // ADR-0161 Amendment B: held weakly, since the supervisor's own threads hold the events that hold this.
+        let tools_of = Arc::downgrade(&supervisor);
+        events.set_activity(Arc::new(
+            crate::activity::Activity::new(Arc::clone(&chat)).with_tools(move || {
+                let sup = tools_of.upgrade()?;
+                let lines = match sup.try_lock() {
+                    Ok(sup) => Some(sup.tool_lines(std::time::Instant::now())),
+                    Err(std::sync::TryLockError::Poisoned(p)) => {
+                        Some(p.into_inner().tool_lines(std::time::Instant::now()))
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => None,
+                };
+                lines
+            }),
+        ));
         for (id, _) in &taken_up {
             chat.seed_from_disk(id, now_ms());
         }

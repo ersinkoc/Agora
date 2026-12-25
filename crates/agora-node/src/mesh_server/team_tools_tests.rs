@@ -1205,6 +1205,7 @@ fn the_leader_view_counts_only_the_bound_leaders_items_addressed_to_the_agent() 
             event: "PostToolUse",
             session_start: None,
             stop_hook_active: false,
+            call: Default::default(),
             arrived: now,
             within: crate::hook_mail::ANSWER_WITHIN,
         };

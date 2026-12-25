@@ -58,7 +58,9 @@ use serde::Deserialize;
 /// 53: `[resume]` with only `continue`, the sentence a chat kind (`[structured] acp`) gets as a prompt (ADR-0060 Amendment A, item 4).
 /// 54: `[sessions] format = "document"`, a chat kind's (`[structured] acp`, the built-in bridge) sessions read from the head of one JSON
 /// document each, picked and resumed only by `session/load` (ADR-0154 Amendment A).
-pub const ENGINE_VERSION: u32 = 54;
+/// 55: `[hooks] tool` and `call`, and `[[hooks.event]] call`: where a hook's input names the tool call, and which event is before and
+/// which after it (ADR-0161 Amendment B, t-15492).
+pub const ENGINE_VERSION: u32 = 55;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1313,7 +1315,18 @@ pub struct HooksSpec {
     /// ADR-0200 layer 1 (engine 49, t-12291): the longest a permission prompt's hook waits for the person's answer from the window, in
     /// seconds ([`MIN_ASK_S`]..=[`MAX_ASK_S`]). Required with an event whose `ask` is `permission`, and only with one.
     pub ask_max_s: Option<u64>,
+    /// ADR-0161 Amendment B (engine 55): dotted paths in the hook's standard input JSON that hold the tool's name and the call's id. The
+    /// node gives them to the hook's command in the run's environment, so the command line stays the same (Codex asks the person to
+    /// review a changed one). `tool` and the events' [`HookEvent::call`] go together; `call` needs `tool`.
+    pub tool: Option<String>,
+    pub call: Option<String>,
+    /// ADR-0161 Amendment B: for a tool that does not say the end of every call: the names whose end it does say,
+    /// the only ones shown. Every call that begins then ends the one before it. Absent: each call ends by its own event.
+    pub ended_tools: Option<Vec<String>>,
 }
+
+/// The most names in [`Hooks::ended_tools`].
+pub const MAX_ENDED_TOOLS: usize = 32;
 
 /// t-6331: how a kind's agent stands by in its `Stop` hook ([`HooksSpec::stand`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1360,6 +1373,19 @@ pub struct HookEvent {
     /// node only (and by the writer of the hooks file, for the one `permission` event).
     #[serde(default)]
     pub ask: Option<HookAsk>,
+    /// ADR-0161 Amendment B (engine 55): the event is before a tool call or after it. Read by the node only.
+    #[serde(default)]
+    pub call: Option<HookCall>,
+}
+
+/// ADR-0161 Amendment B: an event's part in a tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookCall {
+    /// Before the call (`PreToolUse`).
+    Start,
+    /// After it (`PostToolUse`).
+    End,
 }
 
 /// ADR-0200 layer 1: an event's part in a permission prompt answered from the window.
@@ -1413,6 +1439,19 @@ impl HooksSpec {
             .iter()
             .find(|e| e.name == name && e.mail.is_some())
             .and_then(|e| e.mail)
+    }
+
+    /// ADR-0161 Amendment B: the part of the hook event `name` in a tool call, if the manifest gives it one (its entries agree, checked
+    /// at load).
+    pub fn call_of(&self, name: &str) -> Option<HookCall> {
+        self.event.iter().find(|e| e.name == name)?.call
+    }
+
+    /// Whether the end of a call of `tool` is said ([`Self::ended_tools`]).
+    pub fn says_end_of(&self, tool: &str) -> bool {
+        self.ended_tools
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|n| n == tool))
     }
 }
 
@@ -2860,6 +2899,34 @@ impl Manifest {
         }
         if !(1000..=60_000).contains(&h.trust_ms) {
             return Err(at("trust_ms"));
+        }
+        // ADR-0161 Amendment B: engine 55; a name and the events around a call go together, and an id needs the name.
+        for (path, field) in [(&h.tool, "tool"), (&h.call, "call")] {
+            if path
+                .as_deref()
+                .is_some_and(|p| self.min_engine < 55 || !word(p, b".") || h.tool.is_none())
+            {
+                return Err(at(field));
+            }
+        }
+        for (i, e) in h.event.iter().enumerate() {
+            if h.event.iter().any(|o| o.name == e.name && o.call != e.call)
+                || (e.call.is_some() && (h.tool.is_none() || e.state != HookState::Working))
+            {
+                return Err(at(&format!("event[{i}].call")));
+            }
+        }
+        let has = |part| h.event.iter().any(|e| e.call == Some(part));
+        if h.tool.is_some() && !(has(HookCall::Start) && has(HookCall::End)) {
+            return Err(at("tool"));
+        }
+        if h.ended_tools.as_ref().is_some_and(|names| {
+            h.tool.is_none()
+                || names.is_empty()
+                || names.len() > MAX_ENDED_TOOLS
+                || names.iter().any(|n| !text(n) || n.len() > 64)
+        }) {
+            return Err(at("ended_tools"));
         }
         if h.event.len() > MAX_HOOK_EVENTS {
             return Err(at("event"));
@@ -6050,6 +6117,65 @@ mod hooks_tests {
 
     fn parse(tail: &str) -> Result<Manifest, ManifestError> {
         Manifest::parse(&format!("{BASE}{tail}"))
+    }
+
+    /// ADR-0161 Amendment B: `tool`, `call` and the events around a call go together, from engine 55.
+    #[test]
+    fn a_tool_calls_words_and_events_go_together() {
+        let at = |engine: u32, paths: &str, before: &str, after: &str| {
+            Manifest::parse(&format!(
+                "{}[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n{paths}\
+                 [[hooks.event]]\nname = \"PreToolUse\"\nstate = \"working\"\n{before}\
+                 [[hooks.event]]\nname = \"PostToolUse\"\nstate = \"working\"\n{after}\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let (tool, both) = (
+            "tool = \"tool_name\"\n",
+            "tool = \"tool_name\"\ncall = \"tool_use_id\"\n",
+        );
+        let (start, end) = ("call = \"start\"\n", "call = \"end\"\n");
+        for paths in [tool, both] {
+            let h = at(55, paths, start, end).unwrap().hooks.unwrap();
+            assert_eq!(h.call_of("PreToolUse"), Some(HookCall::Start));
+            assert_eq!(h.call_of("PostToolUse"), Some(HookCall::End));
+            assert_eq!((h.call_of("Stop"), h.call_of("Other")), (None, None));
+        }
+        assert!(at(54, "", "", "").is_ok());
+        for (engine, paths, before, after, why) in [
+            (54, both, start, end, "engine 55"),
+            (55, "call = \"id\"\n", start, end, "an id without a name"),
+            (55, "tool = \"a b\"\n", start, end, "no plain path"),
+            (55, "", start, end, "events without a name"),
+            (55, tool, "", "", "a name without events"),
+            (55, tool, start, "", "no end"),
+            (55, tool, "", end, "no start"),
+            (55, tool, start, "call = \"over\"\n", "an unknown part"),
+        ] {
+            assert!(at(engine, paths, before, after).is_err(), "{why}");
+        }
+        // The names whose end is said: all without the key, else those alone.
+        assert!(at(55, both, start, end)
+            .unwrap()
+            .hooks
+            .unwrap()
+            .says_end_of("X"));
+        let named = |names: &str| at(55, &format!("{both}ended_tools = {names}\n"), start, end);
+        let h = named(r#"["Bash", "mcp__a__b"]"#).unwrap().hooks.unwrap();
+        for (tool, says) in [
+            ("Bash", true),
+            ("mcp__a__b", true),
+            ("mcp__a", false),
+            ("bash", false),
+            ("", false),
+        ] {
+            assert_eq!(h.says_end_of(tool), says, "{tool}");
+        }
+        for bad in [r#"[]"#, r#"[""]"#, r#"["a\nb"]"#] {
+            assert!(named(bad).is_err(), "{bad}");
+        }
+        assert!(at(55, "ended_tools = [\"Bash\"]\n", "", "").is_err());
     }
 
     #[test]

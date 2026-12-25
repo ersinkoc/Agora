@@ -4016,9 +4016,12 @@ mod hook_ask_taker_tests {
         assert!(ok, "git {args:?}");
     }
 
-    const KIND: &str = "kind = \"asks\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n\
+    const KIND: &str = "kind = \"asks\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 55\n\
         [process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
         [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nask_max_s = 120\n\
+        tool = \"tool_name\"\ncall = \"tool_use_id\"\n\
+        [[hooks.event]]\nname = \"PreToolUse\"\nstate = \"working\"\ncall = \"start\"\n\
+        [[hooks.event]]\nname = \"PostToolUse\"\nstate = \"working\"\ncall = \"end\"\n\
         [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n\
         [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"end\"\n";
 
@@ -4119,6 +4122,7 @@ mod hook_ask_taker_tests {
                     event,
                     session_start: None,
                     stop_hook_active: false,
+                    call: Default::default(),
                     arrived: Instant::now(),
                     within: Duration::from_secs(1),
                 },
@@ -4182,6 +4186,43 @@ mod hook_ask_taker_tests {
             Ok(AskDecision::Ended(AskEnd::Elsewhere))
         );
         assert_eq!(asks.open_count(), 0);
+        // ADR-0161 Amendment B: a report taken names its tool call; one refused (an old sequence, another token) names none.
+        let call = |event: &str, id: &str, seq: u64, token: &str| {
+            taker.report_mail(
+                &a,
+                peer,
+                &crate::supervisor::HookReport {
+                    token,
+                    state: "working",
+                    seq,
+                    session: None,
+                },
+                &MailAsk {
+                    event,
+                    session_start: None,
+                    stop_hook_active: false,
+                    call: crate::tool_calls::Said {
+                        tool: Some(id),
+                        call: Some(id),
+                    },
+                    arrived: Instant::now(),
+                    within: Duration::from_secs(1),
+                },
+            )
+        };
+        let tools = || {
+            let later = Instant::now() + crate::tool_calls::SHOWN_AFTER;
+            let sup = taker.supervisor.lock().unwrap();
+            let lines = sup.tool_lines(later);
+            lines.into_iter().map(|l| l.tool).collect::<Vec<_>>()
+        };
+        call("PreToolUse", "old", 4, &token).unwrap_err();
+        call("PreToolUse", "foreign", 5, "nope").unwrap_err();
+        assert!(tools().is_empty());
+        call("PreToolUse", "inbox_wait", 5, &token).unwrap();
+        assert_eq!(tools(), ["inbox_wait"]);
+        call("PostToolUse", "inbox_wait", 6, &token).unwrap();
+        assert!(tools().is_empty());
         drop(taker);
         let _ = std::fs::remove_dir_all(&root);
     }

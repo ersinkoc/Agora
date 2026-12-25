@@ -1074,9 +1074,24 @@ impl HookReports {
         report: &crate::supervisor::HookReport<'_>,
         now: Instant,
     ) -> Result<(), &'static str> {
+        self.accept_report_of(agent, report, None, Default::default(), now)
+    }
+
+    /// [`Self::accept_report`] of a report that names its hook `event`, and with it the tool call it is about (ADR-0161 Amendment B).
+    fn accept_report_of(
+        &self,
+        agent: &AgentId,
+        report: &crate::supervisor::HookReport<'_>,
+        event: Option<&str>,
+        call: crate::tool_calls::Said<'_>,
+        now: Instant,
+    ) -> Result<(), &'static str> {
         let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
         let events = match sup.report_hook(agent, report, now) {
-            Ok(events) => events,
+            Ok(events) => {
+                sup.note_tool_call(agent, event, call, now, now_ms());
+                events
+            }
             Err("session") => {
                 let run = sup.mismatched_run(agent, report.session, Some(report.seq));
                 drop(sup);
@@ -1242,7 +1257,7 @@ impl HookReports {
             state: if blocks { "working" } else { report.state },
             ..*report
         };
-        self.accept_report(agent, &report, now)?;
+        self.accept_report_of(agent, &report, Some(ask.event), ask.call, now)?;
         if host == Some(None) {
             self.note_unknown_host_event(agent, ask.event);
         }
@@ -1718,6 +1733,7 @@ impl crate::mesh_server::StateReports for HookReports {
             event: ask.event,
             session_start: None,
             stop_hook_active: false,
+            call: Default::default(),
             arrived: now,
             within: crate::hook_mail::ANSWER_WITHIN,
         };
