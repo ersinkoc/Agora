@@ -163,3 +163,16 @@ The private trial moved the working symbol's opacity animation from the SVG to i
 Changing the observer reduced the apparent DOM delay much more than the frame delay. In the baseline textContent trace, the slowest 13 keys averaged 25.4 ms overlapping UpdateLayoutTree and 0.7 ms overlapping Layout. The other 237 averaged 14.8 and 0.2 ms. Trace events can nest, so these durations should not be added. Only four Layout events exceeded 2 ms. Their root was the document, with 166–279 dirty objects out of about 2,245. UpdateLayoutTree exposed no element count. A separate 50-key trace recorded 10,208 animation invalidations on working state SVGs. This count motivated the trial but gives no duration per invalidation.
 
 Chromium frame p95 fell in both comparisons. The five untraced trial groups ranged from 31.9 to 51.1 ms at p95. The slowest 13 keys in the traced trial still averaged 27.8 ms in UpdateLayoutTree, against 14.7 ms for the others. WebKit showed no frame gain. With this spread and no clear reduction in style time, the trial CSS stayed out of the product.
+
+## Does moving the working symbol's animation still help?
+
+On 25 December 2026 on blackview, I repeated the private opacity trial on `9c41d943c` with the production web build and matching debug binaries. Both browsers used an untraced MutationObserver reading `textContent`. A local shell had focus while 40 fake adapters each sent five chat updates and one usage report per second. The sidebar showed 40 working rows with 40 rings at the start and end of every sample. Only one working symbol matched the trial selector. Its computed `breathe` animation moved from the icon to the wrapper. The rings kept their own animation.
+
+Each condition ran once, with five groups of 50 synthetic key presses separated by Ctrl+U. Chromium 156 ran the baseline first and WebKit 27.2 ran the trial first. All 1,000 keys echoed with no page errors. Times in milliseconds run from keydown to the DOM change or the next animation frame callback. Each pair shows baseline → trial. The first three columns pool all 250 keys per condition using nearest ranks. The last shows the range of the five group p95s.
+
+| Engine | DOM p95 | Frame median | Frame p95 | Group frame p95 range |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium | 26.4 → 21.8 | 30.2 → 30.1 | 49.9 → 50.7 | 42.2–57.2 → 41.1–66.5 |
+| WebKit | 23 → 22 | 28 → 28 | 47 → 46 | 40–55 → 36–53 |
+
+The repeat showed no consistent difference in frame delay. In both engines the spread between groups exceeded the change in frame p95. This comparison says nothing about the cost of the rings. The product CSS stays unchanged.
