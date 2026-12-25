@@ -200,8 +200,10 @@ fn the_replication_kinds_are_their_own_on_stream_two() {
         kinds::REPLICA_SNAPSHOT_CHUNK,
         kinds::REPLICA_TABLE,
         kinds::REPLICA_ACK,
+        // t-3558. 17 between them is a node's link's.
+        kinds::REPLICA_MEMBERS,
     ];
-    assert_eq!(replica, [10, 11, 12, 13, 14, 15, 16]);
+    assert_eq!(replica, [10, 11, 12, 13, 14, 15, 16, 18]);
     let others = [
         kinds::EVENT,
         kinds::EVENT_ACK,
@@ -210,6 +212,7 @@ fn the_replication_kinds_are_their_own_on_stream_two() {
         kinds::POSITIONED_EVENT,
         kinds::PAIR_REQUESTED,
         kinds::PAIR_DECIDED,
+        kinds::EVENT_REFUSED,
     ];
     for k in 0..=u8::MAX {
         assert_eq!(kinds::is_replica(k), replica.contains(&k), "kind {k}");

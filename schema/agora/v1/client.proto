@@ -8,6 +8,7 @@ import "agora/v1/devices.proto";
 import "agora/v1/flow.proto";
 import "agora/v1/events.proto";
 import "agora/v1/jobs.proto";
+import "agora/v1/open_url.proto";
 import "agora/v1/pause.proto";
 import "agora/v1/share.proto";
 import "agora/v1/team.proto";
@@ -111,8 +112,17 @@ message NodeSnapshot {
   // each job's agent. Empty from a node that does not offer `job.v1`.
   repeated JobChanged jobs = 36;
   // ADR-0210: the machine's pauses, at most 8: the open ones, and the finished ones whose agents still wait. A person who may see only some
-  // projects gets only the rows of those. 37 is held for ADR-0083's follow-up.
+  // projects gets only the rows of those.
   repeated AgentsPauseChanged agents_pause = 38;
+  // `NodeOnline.confinement_sockets` (ADR-0083 Amendment B) and `confinement_offline` (t-10728) of this node's latest start, for every window
+  // that sees the machine. Empty: not known (an older node or hub).
+  string confinement_sockets = 37;
+  string confinement_offline = 39;
+  // t-13685: the latest `StandbyReadyChanged` of a machine that is a standby now; the owner's full snapshot only, never set for anyone else.
+  StandbyReadyChanged standby_ready = 40;
+  // ADR-0032: the latest `SshTunnelChanged` with a reason; the owner's full snapshot only, never set for anyone else. Absent: the tunnel is
+  // up, the hub holds none, or it is an older hub.
+  SshTunnelChanged ssh_tunnel = 41;
 }
 
 message CheckoutSnapshot {
@@ -184,8 +194,8 @@ message AgentSnapshot {
   // ADR-0119 decision 10: a helper started from another machine: its parent's machine and agent there (`parent_agent_id` stays empty).
   string parent_node_id = 47;
   string parent_node_agent_id = 48;
-  // ADR-0123: the model the agent runs on, from the first known of: the adapter's current model, the launch setting `model`, the
-  // model it last reported with its usage (`provider/model` when the manifest maps it); empty when none is known.
+  // ADR-0123 Amendment A: the model the agent runs on, from the first known of: the adapter's current model, the model it reported with its
+  // usage since it started (`provider/model` when the manifest maps it), the launch setting `model`; empty when none is known.
   string model = 49;
   // ADR-0123: the adapter's THOUGHT_LEVEL option's current value, else the launch setting `effort`; empty when neither is known.
   string effort = 50;
@@ -240,11 +250,20 @@ message AgentSnapshot {
   // ADR-0205: the latest `AgentInterrupted.not_brought_back` and its code, cleared with `interrupted` by the next `AgentStarted`.
   string not_brought_back = 72;
   string not_brought_back_code = 73;
-  // ADR-0210: when the hub got its `AgentExited.paused` (hub clock, milliseconds since the Unix epoch), 0: not paused; which pause; and why it
-  // did not come back when that was tried (a stable error code). Cleared by the next `AgentStarted`. 74 is held for ADR-0190 Amendment E.
+  // ADR-0210: `Event.at_ms` of its `AgentExited.paused` (the machine's clock, as `state_since_ms`), 0: not paused; which pause; and why it did
+  // not come back when that was tried (a stable error code). Cleared by the next `AgentStarted`.
   uint64 paused_at_ms = 75;
   string pause_id = 76;
   string pause_code = 77;
+  // ADR-0190 Amendment E: the last `AgentUnreadChanged.wake_turn`, cleared as `unread_wake_outcome` is.
+  UnreadWakeTurn unread_wake_turn = 74;
+  // t-14604: the last `AgentUnreadChanged.box`, cleared as `unread_wake_reason` is.
+  UnreadBox unread_box = 78;
+  // ADR-0202 part 3: from the latest `AgentStarted.kept` or `AgentInterrupted.kept`.
+  KeptThroughRestart kept = 79;
+  // t-11594, a hub that states `browser.seen.kept.v1`: the browsers seen in its process tree now (`BrowserSeen` without a later
+  // `BrowserGone`), at most 4; `agent_id` in each as this snapshot names the agent. Scoped as the `BrowserSeen` event. Cleared when it stops.
+  repeated BrowserSeen browsers = 80;
 }
 
 message TerminalSnapshot {

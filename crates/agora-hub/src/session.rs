@@ -496,11 +496,15 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
             h.keys.clear();
             h.wake_reason = 0;
             h.wake_outcome = 0;
+            h.wake_turn = 0;
+            h.r#box = 0;
             let mut sent = ev.clone();
             if let Some(Body::AgentUnreadChanged(s)) = sent.body.as_mut() {
                 s.keys.clear();
                 s.wake_reason = 0;
                 s.wake_outcome = 0;
+                s.wake_turn = 0;
+                s.r#box = 0;
             }
             return sent == held;
         }
@@ -1393,6 +1397,8 @@ pub(crate) mod tests {
                     keys,
                     wake_reason: 0,
                     wake_outcome: 0,
+                    wake_turn: 0,
+                    r#box: 0,
                 })),
             }
             .encode_to_vec()
@@ -1520,9 +1526,9 @@ pub(crate) mod tests {
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
             AgentReachChanged, AgentResources, AgentUnreadChanged, AgentsPauseChanged, BrowserGone,
-            BrowserSeen, FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, NodeResources,
-            NodeTyping, NodeTypingMode, OpenUrlOffered, PreviewSuggestionGone, QuotaRouteObserved,
-            TeamChanged, WorkspaceHeldChanged,
+            BrowserSeen, FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, JobResources,
+            NodeResources, NodeTyping, NodeTypingMode, OpenUrlOffered, PreviewSuggestionGone,
+            QuotaRouteObserved, StandbyReadyChanged, TeamChanged, WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1609,6 +1615,14 @@ pub(crate) mod tests {
             }),
             Body::AgentsPauseChanged(AgentsPauseChanged {
                 pause_id: "p-1".into(),
+                ..Default::default()
+            }),
+            Body::StandbyReadyChanged(StandbyReadyChanged {
+                checked_at_ms: 9,
+                ..Default::default()
+            }),
+            Body::JobResources(JobResources {
+                agent_id: "agent-7".into(),
                 ..Default::default()
             }),
         ];

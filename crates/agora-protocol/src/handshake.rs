@@ -390,6 +390,25 @@ pub const CHAT_IMAGES_ONLY_V1: &str = "chat.images_only.v1";
 /// `AgentsPauseChanged` and says `AgentExited.paused`. The hub routes those commands only to a node that offers it, and keeps a paused
 /// agent's tasks and leases. Offered by the node; published to windows.
 pub const AGENTS_PAUSE_V1: &str = "agents.pause.v1";
+// The schema step of 2026-12-25 names the seven below; offered by nobody until each one's own build step.
+/// t-14604: the node says in `AgentUnreadChanged.box` why it cannot write "messages wait" to an idle agent (text in its box, a terminal too
+/// narrow); the hub keeps it in `AgentSnapshot.unread_box`. With `mesh.unread.v1`.
+pub const MESH_UNREAD_BOX_V1: &str = "mesh.unread_box.v1";
+/// ADR-0190 Amendment E: the node says in `AgentUnreadChanged.wake_turn` that a turn began after the latest wake; the hub keeps it in
+/// `AgentSnapshot.unread_wake_turn`. With `mesh.unread.v1`.
+pub const MESH_WAKE_TURN_V1: &str = "mesh.wake_turn.v1";
+/// t-12005: the node sends `JobResources`, what a running job uses.
+pub const JOB_RESOURCES_V1: &str = "job.resources.v1";
+/// t-13685: a standby machine's node sends `StandbyReadyChanged`, whether it could take the hub over.
+pub const HUB_STANDBY_READY_V1: &str = "hub.standby_ready.v1";
+/// t-11594: the hub keeps the browsers it was told of (`AgentSnapshot.browsers`), so a node need not say each again every few minutes.
+/// Offered by the hub.
+pub const BROWSER_SEEN_KEPT_V1: &str = "browser.seen.kept.v1";
+/// ADR-0067 Amendment B: the node on the hub's own machine turns the public name of a proxy on or off for a signed `RemoteProxy`. As
+/// `remote.access.v1` it is not in the hub's published list.
+pub const REMOTE_PROXY_V1: &str = "remote.proxy.v1";
+/// t-3558: the hub tells a standby the other machines of the group (`ReplicaMembers`), on a replication connection only.
+pub const HUB_REPLICA_MEMBERS_V1: &str = "hub.replica.members.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
@@ -497,6 +516,13 @@ pub const NAMED: &[&str] = &[
     AGENT_ATTACH_V1,
     CHAT_IMAGES_ONLY_V1,
     AGENTS_PAUSE_V1,
+    MESH_UNREAD_BOX_V1,
+    MESH_WAKE_TURN_V1,
+    JOB_RESOURCES_V1,
+    HUB_STANDBY_READY_V1,
+    BROWSER_SEEN_KEPT_V1,
+    REMOTE_PROXY_V1,
+    HUB_REPLICA_MEMBERS_V1,
 ];
 
 /// What one side supports.

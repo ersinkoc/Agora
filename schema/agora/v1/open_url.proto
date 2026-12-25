@@ -77,7 +77,7 @@ message BrowserSeen {
   uint32 devtools_port = 5;
   // The value of the browser's `--remote-allow-origins=<list>` as given (the origins separated by commas, `*` for all), read from its
   // arguments like the rest; empty when the flag is not there, which is also what an older node says. A browser refuses a DevTools
-  // WebSocket whose `Origin` is not on that list, so a window offers View (ADR-0196 D3) only for `*` or its own origin on the list.
+  // WebSocket whose `Origin` is not on that list. A window offers View (ADR-0196 D3) for `*` only.
   // At most 256 visible ASCII characters; anything else is empty.
   string allow_origins = 6;
 }

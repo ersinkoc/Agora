@@ -424,6 +424,8 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
             build: "b".into(),
             binary: String::new(),
             retained_agent_runs: Vec::new(),
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         }),
         Body::NodeTrustedDevices(v1::NodeTrustedDevices {
             device_ids: vec!["web-old".into()],

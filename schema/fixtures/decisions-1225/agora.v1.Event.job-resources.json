@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "jobResources": {
+    "jobId": "ABEiM0RVZneImaq7zN3u/w==",
+    "agentId": "agent-7",
+    "cpuPermille": 125,
+    "memoryBytes": "2147483648",
+    "memoryPeakBytes": "3221225472",
+    "atMs": "1798200299000"
+  }
+}

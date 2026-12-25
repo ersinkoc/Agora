@@ -1,0 +1,17 @@
+{
+  "agentId": "laptop/agent-7",
+  "unreadMessages": 2,
+  "unreadWakeTurn": "UNREAD_WAKE_TURN_STARTED",
+  "unreadBox": "UNREAD_BOX_TOO_NARROW",
+  "kept": "KEPT_THROUGH_RESTART_YES",
+  "browsers": [
+    {
+      "agentId": "laptop/agent-7",
+      "browserId": "b-1",
+      "kind": "BROWSER_KIND_CHROMIUM",
+      "headed": true,
+      "devtoolsPort": 9222,
+      "allowOrigins": "*"
+    }
+  ]
+}

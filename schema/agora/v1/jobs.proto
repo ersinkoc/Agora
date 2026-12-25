@@ -98,6 +98,28 @@ message JobChanged {
   uint64 cpu_ms = 13;
   // The agent's short note on what it is, at most 200 bytes; untrusted text.
   string note = 14;
+  // t-13310: why it ended otherwise than by itself, the word `job_status` gives the agent: `time_limit`, `memory_cap`, `node_restart`,
+  // `agent_gone`, `not_started_checkout`, `not_started_confinement` or `not_started_start`; and `memory_cap_not_set` for a job that ran
+  // without the cap it should have had. Empty: none, or not known (an older node). A reader reads a word it does not know as empty.
+  string reason = 15;
+  // The most memory it may use, in bytes. Absent: no cap, or not known.
+  optional uint64 memory_cap_bytes = 16;
+  // The latest `JobResources` of a running job. The hub sets it in a snapshot only (`NodeSnapshot.jobs`); a node never does.
+  JobResources resources = 17;
+}
+
+// t-12005, capability `job.resources.v1`: what one running job uses, measured and sent as `AgentResources` is (when it moves, at most every
+// 10 s per job). Zero means "not measured", never "none".
+message JobResources {
+  // As in `JobChanged`: the job, and the node's own id of its agent.
+  bytes job_id = 1;
+  string agent_id = 2;
+  // Its share of all the machine's CPU time since the previous reading, 0..1000.
+  uint32 cpu_permille = 3;
+  uint64 memory_bytes = 4;
+  uint64 memory_peak_bytes = 5;
+  // When the node read these figures, ms since the epoch.
+  uint64 at_ms = 6;
 }
 
 // The owner ends a waiting or running job on a machine (ADR-0197 section 3). Owner only, routed by the hub to the job's node; not signed:

@@ -88,6 +88,7 @@ fn the_typed_list_reads_the_interrupted_agent_as_the_event_says_it() {
             parent_node_agent_id: String::new(),
             not_brought_back: String::new(),
             not_brought_back_code: String::new(),
+            kept: 0,
         }]
     );
 }

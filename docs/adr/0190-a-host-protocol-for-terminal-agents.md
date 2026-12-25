@@ -868,7 +868,8 @@ Step 3, the joint run with a real WrongStack, has not been made.
 
 ## Amendment E. A wake that started a turn is shown for every agent (t-10517)
 
-Status: Proposed (2026-12-22, blackview/agent-304). Nothing is built on it before the maintainer's word.
+Status: Accepted 2026-12-25 as recommended (the maintainer, relayed by agent-305; proposed 2026-12-22, blackview/agent-304). The fields are in
+the schema since then; the node, hub and window steps are not built yet.
 
 ### Context
 

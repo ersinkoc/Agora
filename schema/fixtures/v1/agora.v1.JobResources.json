@@ -1,0 +1,8 @@
+{
+  "jobId": "AQID",
+  "agentId": "x",
+  "cpuPermille": 1,
+  "memoryBytes": "1",
+  "memoryPeakBytes": "1",
+  "atMs": "1"
+}

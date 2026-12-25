@@ -134,6 +134,8 @@ fn sixty_four_keys_cost_at_most_512_bytes_more() {
         keys: Vec::new(),
         wake_reason: 0,
         wake_outcome: 0,
+        wake_turn: 0,
+        r#box: 0,
     };
     let with = v1::AgentUnreadChanged {
         keys: vec![u64::MAX; 64],

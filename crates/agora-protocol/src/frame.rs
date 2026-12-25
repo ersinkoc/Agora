@@ -231,10 +231,13 @@ pub mod kinds {
     /// t-6238: hub to node on stream 2, to a node that offers `events.refused.v1` only: an encoded `EventRefused` (the hub cannot store
     /// the node's event and is ending the link). Above the replica kinds.
     pub const EVENT_REFUSED: u8 = 17;
+    /// t-3558: hub to standby, a replication connection's as those above, where both agreed on `hub.replica.members.v1`: an encoded
+    /// `ReplicaMembers`.
+    pub const REPLICA_MEMBERS: u8 = 18;
 
-    /// Whether `kind` on stream 2 is one of a replication connection's ([`REPLICA_HELLO`]..=[`REPLICA_ACK`]).
+    /// Whether `kind` on stream 2 is one of a replication connection's ([`REPLICA_HELLO`]..=[`REPLICA_ACK`], [`REPLICA_MEMBERS`]).
     pub const fn is_replica(kind: u8) -> bool {
-        kind >= REPLICA_HELLO && kind <= REPLICA_ACK
+        (kind >= REPLICA_HELLO && kind <= REPLICA_ACK) || kind == REPLICA_MEMBERS
     }
 }
 

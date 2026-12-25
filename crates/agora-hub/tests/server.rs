@@ -84,6 +84,8 @@ fn online(node: &str) -> Body {
         build: "b".into(),
         binary: String::new(),
         retained_agent_runs: Vec::new(),
+        confinement_sockets: String::new(),
+        confinement_offline: String::new(),
     })
 }
 
@@ -112,6 +114,7 @@ fn agent(node: &str, id: &str) -> Body {
         grant_id: String::new(),
         parent_node_id: String::new(),
         parent_node_agent_id: String::new(),
+        kept: 0,
     })
 }
 
@@ -2983,6 +2986,7 @@ fn started(id: &str, project: &str) -> Body {
         grant_id: String::new(),
         parent_node_id: String::new(),
         parent_node_agent_id: String::new(),
+        kept: 0,
     })
 }
 
@@ -3040,6 +3044,8 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
             build: "b".into(),
             binary: path.into(),
             retained_agent_runs: Vec::new(),
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         })
     };
     for (seq, body) in [

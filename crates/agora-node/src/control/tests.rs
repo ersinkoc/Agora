@@ -700,6 +700,10 @@ mod idempotency_tests {
                 Some(&agora_protocol::ParamValue::Str("agents.pause.v1".into()))
             );
         }
+        // ADR-0067 Amendment B: the same for the public name of a proxy.
+        let proxy = Cmd::RemoteProxy(v1::RemoteProxy::default());
+        let e = execute(&n.ctx, &proxy).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
     }
 
     /// ADR-0196 (B): a take answers an offer's full address for its own agent alone, while the machine's policy sends opens to the

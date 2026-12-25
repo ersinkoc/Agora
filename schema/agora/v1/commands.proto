@@ -346,6 +346,9 @@ message CommandRequest {
     AgentsPause agents_pause = 241;
     AgentsPauseChange agents_pause_change = 242;
     AgentsResume agents_resume = 243;
+    // ADR-0067 Amendment B, capability `remote.proxy.v1` (the node on the hub's machine): the owner turns on or off the public name a proxy in
+    // front of the hub answers for. Signed.
+    RemoteProxy remote_proxy = 244;
   }
 }
 
@@ -492,6 +495,7 @@ message CommandOk {
     AgentsPausePreviewResult agents_pause_preview = 116; // ADR-0210: who a pause would cover.
     AgentsPauseChanged agents_pause = 117; // ADR-0210: the pause as it is now.
     DeviceRevokeResult device_revoke = 118; // ADR-0203: how many sign-ins the removal ended, 0 included.
+    RemoteProxyResult remote_proxy = 119; // ADR-0067 Amendment B. 115 is held for ADR-0206.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }
@@ -1464,6 +1468,38 @@ message RemoteAccessResult {
   uint32 port = 3;
   string refusal = 4;
   string refusal_param = 5;
+}
+
+enum RemoteProxyOp {
+  // Refused.
+  REMOTE_PROXY_OP_UNSPECIFIED = 0;
+  REMOTE_PROXY_OP_ON = 1;
+  REMOTE_PROXY_OP_OFF = 2;
+}
+
+// ADR-0067 Amendment B, capability `remote.proxy.v1`. The node verifies `signature` (ES256, fixed 64 bytes r || s) by `signer_device_id`, a
+// device this node trusts, over `agora-remote-proxy-v1`, one NUL, then F(node_id) F(signer_device_id) F(operation) F(header) F(host)
+// F(expires_at_ms) F(nonce) (F(x) is the decimal byte length of x, `:`, then x; `operation` the ASCII words `proxy-on` and `proxy-off`;
+// `expires_at_ms` a canonical decimal; `nonce` the 16 bytes as 32 lowercase hex characters; docs/specs/protocol.md, vectors in
+// schema/fixtures/signing/remote-proxy-v1.json). `node_id` is the target node's own id, never a field of this message. `nonce` and
+// `expires_at_ms` as in `RemoteAccess`. A `RemoteAccess` signature never stands for this one.
+message RemoteProxy {
+  RemoteProxyOp operation = 1;
+  // The header the proxy puts the visitor's address in, lowercase, at most 64 bytes.
+  string header = 2;
+  // The public name, lowercase, no scheme, port, wildcard or final dot, at most 253 bytes.
+  string host = 3;
+  uint64 expires_at_ms = 4;
+  bytes nonce = 5;
+  string signer_device_id = 6;
+  bytes signature = 7;
+}
+
+// What the node did. `refusal` and `refusal_param` as in `RemoteAccessResult`; with a refusal nothing was changed.
+message RemoteProxyResult {
+  RemoteProxyOp operation = 1;
+  string refusal = 2;
+  string refusal_param = 3;
 }
 
 // ADR-0181: the selected installed program and its update evidence, for the machine's page.

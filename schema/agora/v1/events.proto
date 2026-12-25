@@ -176,6 +176,14 @@ message Event {
     PreviewSuggestionGone preview_suggestion_gone = 148;
     // ADR-0210 (pause.proto), capability `agents.pause.v1`: a pause of this machine's agents, as it is now.
     AgentsPauseChanged agents_pause_changed = 149;
+    // t-13685, capability `hub.standby_ready.v1`: whether this machine, a standby of the hub, could take over. The owner's
+    // full window only.
+    StandbyReadyChanged standby_ready_changed = 150;
+    // t-12005 (jobs.proto), capability `job.resources.v1`: what a running job uses now. Scoped as the job's agent.
+    JobResources job_resources = 151;
+    // ADR-0032, the hub's own: why it cannot reach a machine it opens an SSH tunnel to. The owner's full window
+    // only.
+    SshTunnelChanged ssh_tunnel_changed = 152;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -239,6 +247,13 @@ message NodeOnline {
   // It names the machine's folders: only the owner's full window receives it; the hub clears it for every other window, an owner's
   // device limited to some projects too. Empty: none, or an older node.
   string agent_namespaces_fix = 16;
+  // ADR-0083 Amendment B (t-12813): what this machine's kernel really closes to a confined agent of the unix sockets that are not its own:
+  // `full`, `abstract_only` (sockets that are files stay open) or `none`.
+  string confinement_sockets = 17;
+  // t-10728: what the "offline" confinement really closes here: `full`, `no_ip` (unix sockets stay open) or `none`. Both words: empty when
+  // not known (an older node); a reader reads a word it does not know as empty, and never says more than the word does. Every window that
+  // sees the machine receives them.
+  string confinement_offline = 18;
 }
 
 message RetainedAgentRun {
@@ -264,6 +279,38 @@ message NodeLink {
   // Milliseconds since the Unix epoch, hub clock: when the hub last received anything from the node on this connection (for
   // `up`, when it opened). What the window shows as "last seen".
   uint64 last_heard_ms = 5;
+}
+
+// t-13685: whether a standby machine could take the hub over, as its own node finds it: on a change, and at most once an hour to renew the
+// time.
+message StandbyReadyChanged {
+  StandbyReady state = 1;
+  // With NO: `revoked`, `no_copy`, `diverged`, `broken`, `schema`, `other_group`, `newer`, `no_commit`, `address`, `signer`, `terminal`,
+  // `trust`, `link` or `folder`, as `agora status` says it there. A reader that does not know the word says only "not ready".
+  string reason = 2;
+  // When it was looked at, ms since the Unix epoch, the machine's clock.
+  uint64 checked_at_ms = 3;
+}
+
+enum StandbyReady {
+  // Not known, never "ready".
+  STANDBY_READY_UNSPECIFIED = 0;
+  STANDBY_READY_YES = 1;
+  STANDBY_READY_NO = 2;
+}
+
+// ADR-0032: the state of the SSH tunnel the hub holds to a machine, when it changes. Never the destination, the account or what ssh printed.
+message SshTunnelChanged {
+  // Sent only for a tunnel whose name in the hub's SSH list is the machine's id: a hub does not know which machine another name is.
+  string node_id = 1;
+  // Empty: the tunnel is up, or the hub holds none. `port_held` (the far machine refused the port: it is still held there, or forwarding
+  // is not allowed), `signin_refused`, `host_key` (not known, or another one than before), `unreachable` or `other`. A reader shows a word
+  // it does not know as a machine that is offline, without a reason.
+  string reason = 2;
+  // With `port_held`: the port on the far machine; 0 otherwise.
+  uint32 port = 3;
+  // When the hub tries again, ms since the Unix epoch, hub clock; 0: not planned.
+  uint64 retry_at_ms = 4;
 }
 
 enum NodeLinkReason {
@@ -462,6 +509,16 @@ message AgentStarted {
   bytes parent_run_id = 42;
   // ADR-0060 Amendment B: why a cold resume omitted the recorded permission-skipping launch option.
   optional string resume_permission_reason = 43;
+  // ADR-0202 part 3: whether this run goes on when the node restarts.
+  KeptThroughRestart kept = 44;
+}
+
+// ADR-0202 part 3: whether an agent's program goes on when its node restarts, because another process holds it.
+enum KeptThroughRestart {
+  // Not known (an older node). A reader reads a value it does not know as this one, never as YES.
+  KEPT_THROUGH_RESTART_UNSPECIFIED = 0;
+  KEPT_THROUGH_RESTART_YES = 1;
+  KEPT_THROUGH_RESTART_NO = 2;
 }
 
 message AgentStateChanged {
@@ -491,6 +548,25 @@ message AgentUnreadChanged {
   // ADR-0190 Amendment B (t-11064): the latest host wake's outcome; sent only with mesh.unread_wake_outcome.v1, and cleared when
   // the count drops to 0 as wake_reason is.
   UnreadWakeOutcome wake_outcome = 6;
+  // ADR-0190 Amendment E, only with mesh.wake_turn.v1: a turn really began after the latest wake; cleared as wake_outcome is.
+  UnreadWakeTurn wake_turn = 7;
+  // t-14604, only with mesh.unread_box.v1: why the node cannot write "messages wait" to this idle agent now; cleared as wake_reason is.
+  UnreadBox box = 8;
+}
+
+// ADR-0190 Amendment E. Unspecified: not known, never "no turn began".
+enum UnreadWakeTurn {
+  UNREAD_WAKE_TURN_UNSPECIFIED = 0;
+  UNREAD_WAKE_TURN_STARTED = 1;
+}
+
+// t-14604. Unspecified: nothing stands in the way, or not known. A reader shows a value it does not know as this one.
+enum UnreadBox {
+  UNREAD_BOX_UNSPECIFIED = 0;
+  // Text stands in the agent's input box.
+  UNREAD_BOX_HOLDS_TEXT = 1;
+  // Its terminal is too narrow for the node to tell whether the box is empty.
+  UNREAD_BOX_TOO_NARROW = 2;
 }
 
 enum UnreadWakeReason {
@@ -624,6 +700,8 @@ message AgentInterrupted {
   string not_brought_back = 13;
   // With `refused`: the refusal's error code, never its parameters.
   string not_brought_back_code = 14;
+  // ADR-0202 part 3: YES when the process that held it still answers, so its program goes on though this node does not hold it.
+  KeptThroughRestart kept = 15;
 }
 
 message AgentForgotten {

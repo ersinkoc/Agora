@@ -1,0 +1,10 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "agentInterrupted": {
+    "agentId": "agent-7",
+    "resumable": true,
+    "kept": "KEPT_THROUGH_RESTART_NO"
+  }
+}

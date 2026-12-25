@@ -903,6 +903,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentVersions(_) => "agent.versions",
         // ADR-0067 Amendment A3: answered once the node verifies and runs it (t-6760 node step).
         Cmd::RemoteAccess(_) => "remote.access",
+        Cmd::RemoteProxy(_) => "remote.proxy",
         // ADR-0170: answered once the node keeps start grants (t-5861 step 2).
         Cmd::StartGrantSet(_) => "agent.start_grant_set",
         Cmd::StartGrantEnd(_) => "agent.start_grant_end",

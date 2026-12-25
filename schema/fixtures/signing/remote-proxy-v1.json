@@ -1,0 +1,38 @@
+{
+ "about": "ADR-0067 Amendment B agora-remote-proxy-v1: what a trusted device signs for a RemoteProxy, in RemoteProxy.signature. The bytes: the domain `agora-remote-proxy-v1`, one NUL byte, then F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce) (F(x) = decimal byte length, `:`, x; strings as UTF-8; the end time as a canonical decimal). Written from the ADR by a separate implementation; checked by crates/agora-protocol/tests/decisions_1225.rs, the node and the web window.",
+ "cases": [
+  {
+   "name": "on",
+   "node_id": "laptop",
+   "signer_device_id": "dev-1",
+   "operation": "proxy-on",
+   "header": "cf-connecting-ip",
+   "host": "agora.example.com",
+   "expires_at_ms": 1798200600000,
+   "nonce": "0123456789abcdef0123456789abcdef",
+   "signed_hex": "61676f72612d72656d6f74652d70726f78792d763100363a6c6170746f70353a6465762d31383a70726f78792d6f6e31363a63662d636f6e6e656374696e672d697031373a61676f72612e6578616d706c652e636f6d31333a3137393832303036303030303033323a3031323334353637383961626364656630313233343536373839616263646566"
+  },
+  {
+   "name": "off",
+   "node_id": "laptop",
+   "signer_device_id": "dev-1",
+   "operation": "proxy-off",
+   "header": "cf-connecting-ip",
+   "host": "agora.example.com",
+   "expires_at_ms": 1798200600000,
+   "nonce": "fedcba9876543210fedcba9876543210",
+   "signed_hex": "61676f72612d72656d6f74652d70726f78792d763100363a6c6170746f70353a6465762d31393a70726f78792d6f666631363a63662d636f6e6e656374696e672d697031373a61676f72612e6578616d706c652e636f6d31333a3137393832303036303030303033323a6665646362613938373635343332313066656463626139383736353433323130"
+  },
+  {
+   "name": "another machine and device",
+   "node_id": "white",
+   "signer_device_id": "dev-22",
+   "operation": "proxy-on",
+   "header": "x-real-ip",
+   "host": "a.example",
+   "expires_at_ms": 1798200600001,
+   "nonce": "0123456789abcdef0123456789abcdef",
+   "signed_hex": "61676f72612d72656d6f74652d70726f78792d763100353a7768697465363a6465762d3232383a70726f78792d6f6e393a782d7265616c2d6970393a612e6578616d706c6531333a3137393832303036303030303133323a3031323334353637383961626364656630313233343536373839616263646566"
+  }
+ ]
+}

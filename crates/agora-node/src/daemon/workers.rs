@@ -1915,6 +1915,9 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         keys: now.keys,
         wake_reason: now.wake_reason as i32,
         wake_outcome: now.wake_outcome as i32,
+        // The schema step of 2026-12-25: not said before its own build step.
+        wake_turn: 0,
+        r#box: 0,
     })
 }
 

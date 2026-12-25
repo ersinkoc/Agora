@@ -1,0 +1,14 @@
+{
+  "members": [
+    {
+      "nodeId": "laptop",
+      "addresses": [
+        "192.0.2.7",
+        "2001:db8::7"
+      ]
+    },
+    {
+      "nodeId": "white"
+    }
+  ]
+}

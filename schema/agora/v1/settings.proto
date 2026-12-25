@@ -10,13 +10,14 @@ package agora.v1;
 // is refused (`settings.stale`); the client reads again, merges and writes again. Keys are a closed set the hub knows: `themes` (the
 // person's themes, theme packs and theme choice, docs/ux/themes.md "Keeping themes the same on your devices"), from ADR-0140,
 // `agent_names` (the names the person gave agents, docs/ux/main-window.md "Rename"), and from ADR-0157, `projects` (the projects the
-// person added to the window's left list, with the folders they added them from, docs/ux/sidebar-projects.md). Everyone
+// person added to the window's left list, with the folders they added them from, docs/ux/sidebar-projects.md), and from t-13484,
+// `read_marks` (what the person has read, so their other windows show it as read). Everyone
 // signed in, owner, member or viewer, reads and writes only their own values: the hub keys them by the session's person, never by
 // anything a request names. Every message here is answered by the hub itself and names no node (`CommandRequest.target_node` empty).
 
 // client -> hub, answered with `UserSettingsValue`: the caller's own value under `key`. One never written is version 0, empty.
 message UserSettingsGet {
-  // `themes`, `agent_names` (ADR-0140) or `projects` (ADR-0157); any other key is refused (`protocol.invalid_message`, `field: key`).
+  // `themes`, `agent_names` (ADR-0140), `projects` (ADR-0157) or `read_marks` (t-13484); any other key is refused (`protocol.invalid_message`, `field: key`).
   string key = 1;
 }
 

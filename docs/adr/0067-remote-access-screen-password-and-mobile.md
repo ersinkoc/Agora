@@ -129,7 +129,9 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
 
 - Decision 4 names `agora remote cloudflare` and a supervised `cloudflared`. The built commands are `agora remote tailscale|proxy|status|off`, and Amendment A4 says Agora runs no `cloudflared` and holds no Cloudflare credentials.
 
-## Amendment B — Authorising the proxy in A4 (Proposed, 2026-12-22, t-6761)
+## Amendment B — Authorising the proxy in A4 (Accepted 2026-12-25 as recommended; proposed 2026-12-22, t-6761)
+
+The messages and the signed bytes are in the schema since 2026-12-25; the node, the hub and the window are not built yet.
 
 A4 needs the owner to sign the public name and the client address header. The shipped
 [A3 request](../specs/protocol.md#turn-tailscale-access-on-or-off-from-the-window-adr-0067-amendment-a3-t-6760) signs only the machine, operation, port, expiry and nonce.

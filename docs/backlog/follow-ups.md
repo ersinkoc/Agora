@@ -186,10 +186,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   still says blocked for a permission question or AskUserQuestion. The same quoted words also keep the `[[ready]]` rules (which
   exclude "Esc to cancel" and "Enter to confirm") from typing into an idle agent until its screen changes. Unverified on 2.1.353:
   the exclusions rest on the 2.1.319–2.1.351 captures.
-- **`AgentSnapshot.model`'s comment in `schema/agora/v1/client.proto` still lists ADR-0123's old order** (t-12073, 2026-12-20). The
-  model reported since the start now comes before the launch setting `model` (ADR-0123 Amendment A). The field's shape and meaning
-  are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
-  one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
+- **Two models in one WrongStack session file** (left from t-12073, 2026-12-20): one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
 - **The refocus check of ADR-0200's card is owed** (t-12689, from the ADR's "Owed after the push"). With a real Claude Code on Linux and
   a card open in Needs you, give the window the focus again and see that the card stays and still answers. It needs a person with a login
@@ -701,7 +698,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`agora node follow` and a standby's takeover look at this machine's kept hub record again after the person's answer, but not under a
   lock** (t-12881, F517601 and F517602). The command and the node are two processes and share no lock for `hub-record`, so a newer record
   the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
-- **Fix the `allow_origins` comment in `schema/agora/v1/open_url.proto`** (ADR-0196 D3, t-11594): it says a window offers View "for `*` or its own origin"; View is for `*` only now. A comment only, but the schema directory needs the maintainer's OK: do it with the next schema step.
 - **A hook's or an L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
   `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`; the node's
   hook path (ADR-0200) and an L3 adapter pass the input as it is. Such an agent can only lie about its own question, its command stays beside

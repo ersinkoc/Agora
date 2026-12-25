@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "agentUnreadChanged": {
+    "agentId": "agent-7",
+    "count": 2,
+    "oldestAtMs": "1798200200000",
+    "wakeTurn": "UNREAD_WAKE_TURN_STARTED",
+    "box": "UNREAD_BOX_HOLDS_TEXT"
+  }
+}

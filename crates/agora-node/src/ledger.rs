@@ -1276,6 +1276,8 @@ impl Entry {
             parent_node_agent_id: self.parent_node_agent_id.clone(),
             not_brought_back,
             not_brought_back_code,
+            // The schema step of 2026-12-25: not said before its own build step.
+            kept: 0,
         }
     }
 
@@ -6417,6 +6419,8 @@ mod carry_on_tests {
                 grant_id: String::new(),
                 parent_node_id: String::new(),
                 parent_node_agent_id: String::new(),
+                // The schema step of 2026-12-25: not said before its own build step.
+                kept: 0,
             }),
             now,
         );

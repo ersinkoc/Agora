@@ -1,0 +1,10 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "standbyReadyChanged": {
+    "state": "STANDBY_READY_NO",
+    "reason": "no_commit",
+    "checkedAtMs": "1798200299000"
+  }
+}

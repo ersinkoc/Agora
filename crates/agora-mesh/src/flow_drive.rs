@@ -230,6 +230,9 @@ impl FlowRuntime {
             } else {
                 String::new()
             },
+            // The schema step of 2026-12-25: not said before its own build step.
+            note: String::new(),
+            check_output: String::new(),
         }
     }
 }

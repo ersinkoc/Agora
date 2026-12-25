@@ -1,0 +1,11 @@
+{
+  "producerId": "hub",
+  "seq": "43",
+  "atMs": "1798200300000",
+  "sshTunnelChanged": {
+    "nodeId": "laptop",
+    "reason": "port_held",
+    "port": 8443,
+    "retryAtMs": "1798200330000"
+  }
+}

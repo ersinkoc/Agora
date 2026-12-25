@@ -4181,6 +4181,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 last_note: String::new(),
                 state: v1::TaskFlowRunState::Waiting as i32,
                 paused_why: String::new(),
+                note: String::new(),
+                check_output: String::new(),
             }
         );
         assert_eq!(n.mesh.drive_flows(now + 1000, &mut cache), 0);

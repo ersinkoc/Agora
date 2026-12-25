@@ -200,6 +200,7 @@ device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
 device-trust_file_unreadable = { $node_id } makinesi { $file } dosyasını okuyamıyor. Dosya düzelene kadar o makine cihazlarınızın orada imzaladıklarını reddeder, cihaz onaylayamaz ya da kaldıramaz; bu yüzden kaldırdığınız bir cihaz orada hâlâ güvenilir olabilir. O makinede dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin. Dosyanın tamamını silmeyin: diğer satırları o makinenin hangi cihazlara güvendiğini ya da hangilerini dışarıda tuttuğunu belirler.
 lease-held = { $path } dosyasını { $holder_agent_id }, { $expires_at } zamanına kadar kilitledi. Düzenlemeden önce kilidin kaldırılmasını bekleyin.
 board-unavailable = { $project_id } projesinin ortak görev listesine şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
+board-not_saved = { $project_id } projesinin görev listesi bu makinede kaydedilemedi, bu yüzden hiçbir şey değişmedi. Makinedeki boş disk alanına bakın.
 board-full = { $limit ->
         [shared_active] { $project_id } projesinin ortak görev listesinde { $count } / { $max } kart var. Arşivlemeye yetecek kadar kart bitmedi. Önce birkaç kartı bitirin ya da arşivleyin.
         [shared_archive] { $project_id } projesinin ortak görev listesi arşivinde başka kartların hâlâ başvurduğu { $count } / { $max } kart var. Yeni kart arşivlemek için önce bu bağlantıları kaldırın.
@@ -233,6 +234,7 @@ mesh-helper_limit = Ajan şu anda başka bir yardımcı başlatamaz (sınır: { 
        *[other] Zaten izin verilen sayıda yardımcı çalıştırıyor.
     }
 mesh-unavailable = Ajanlar arasındaki bağlantı yeniden kuruluyor. Biraz sonra tekrar deneyin.
+mesh-inbox_full = { $to } ajanının gelen kutusu okunmamış mesajlarla dolu. Hiçbir şey gönderilmedi. Ajan birkaçını okuduktan sonra yeniden deneyin.
 mesh-start_denied = Başlatma reddedildi ({ $approval_id }).
 task-not_found = { $task_id } görevi bulunamadı.
 task-not_open = { $task_id } görevi zaten alınmış veya bitmiş.

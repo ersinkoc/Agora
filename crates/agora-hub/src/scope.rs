@@ -1092,6 +1092,10 @@ impl Scope {
                 }
                 self.shown_pauses.contains(&key)
             }
+            // t-13685, ADR-0032: the owner's full window only.
+            Body::StandbyReadyChanged(_) | Body::SshTunnelChanged(_) => false,
+            // t-12005: as the job's agent.
+            Body::JobResources(e) => self.agent_visible(node, &e.agent_id),
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
@@ -1948,6 +1952,7 @@ mod tests {
                 grant_id: String::new(),
                 parent_node_id: String::new(),
                 parent_node_agent_id: String::new(),
+                kept: 0,
             }),
         )
     }
@@ -4042,6 +4047,8 @@ mod tests {
                     build: "b".into(),
                     binary: String::new(),
                     retained_agent_runs: Vec::new(),
+                    confinement_sockets: String::new(),
+                    confinement_offline: String::new(),
                 }),
             ),
             ev(
@@ -4063,6 +4070,8 @@ mod tests {
                     build: "b".into(),
                     binary: String::new(),
                     retained_agent_runs: Vec::new(),
+                    confinement_sockets: String::new(),
+                    confinement_offline: String::new(),
                 }),
             ),
         ]
@@ -4328,6 +4337,8 @@ mod tests {
                     build: "b".into(),
                     binary: String::new(),
                     retained_agent_runs: Vec::new(),
+                    confinement_sockets: String::new(),
+                    confinement_offline: String::new(),
                 }),
             ),
         ] {

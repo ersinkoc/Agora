@@ -1,0 +1,9 @@
+{
+  "operation": "REMOTE_PROXY_OP_ON",
+  "header": "x",
+  "host": "x",
+  "expiresAtMs": "1",
+  "nonce": "AQID",
+  "signerDeviceId": "x",
+  "signature": "AQID"
+}

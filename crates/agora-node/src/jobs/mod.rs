@@ -195,6 +195,10 @@ impl From<&JobView> for v1::JobChanged {
             memory_peak_bytes: j.memory_peak_bytes.unwrap_or(0),
             cpu_ms: j.cpu_ms.unwrap_or(0),
             note: j.note.clone(),
+            // The schema step of 2026-12-25: not said before its own build step.
+            reason: String::new(),
+            memory_cap_bytes: None,
+            resources: None,
         }
     }
 }

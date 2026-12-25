@@ -673,6 +673,11 @@ fn fitted_window_snapshot(
                 // ADR-0197 (schema step): kept from the hub step on.
                 jobs: n.jobs.clone(),
                 agents_pause: n.pauses.clone(),
+                // The schema step of 2026-12-25: each is kept from its own hub step on.
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
+                standby_ready: None,
+                ssh_tunnel: None,
             })
             .collect(),
         checkouts: view
@@ -820,6 +825,11 @@ fn fitted_window_snapshot(
                     .paused
                     .as_ref()
                     .map_or_else(String::new, |p| p.code.clone()),
+                // The schema step of 2026-12-25: each is kept from its own hub step on.
+                unread_wake_turn: 0,
+                unread_box: 0,
+                kept: 0,
+                browsers: Vec::new(),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
@@ -3235,6 +3245,8 @@ mod local_board_snapshot_tests {
             last_note: "The tests failed.".into(),
             state: v1::TaskFlowRunState::Running as i32,
             paused_why: String::new(),
+            note: String::new(),
+            check_output: String::new(),
         };
         view.apply(&v1::Event {
             producer_id: "a".into(),

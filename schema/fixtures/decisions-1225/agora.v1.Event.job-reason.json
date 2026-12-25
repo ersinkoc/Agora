@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "jobChanged": {
+    "jobId": "ABEiM0RVZneImaq7zN3u/w==",
+    "agentId": "agent-7",
+    "state": "JOB_STATE_ENDED",
+    "reason": "memory_cap",
+    "memoryCapBytes": "4294967296"
+  }
+}

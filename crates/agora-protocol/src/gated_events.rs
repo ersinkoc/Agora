@@ -56,6 +56,9 @@ pub const GATED: &[(u32, &str)] = &[
     (148, handshake::PREVIEW_SUGGEST_GONE_V1),
     // ADR-0210: `AgentsPauseChanged`, sent only to a hub that agreed (named by the schema step).
     (149, handshake::AGENTS_PAUSE_V1),
+    // t-13685 and t-12005: `StandbyReadyChanged` and `JobResources`, the same way (named by the schema step). 152 is the hub's own.
+    (150, handshake::HUB_STANDBY_READY_V1),
+    (151, handshake::JOB_RESOURCES_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -108,13 +111,17 @@ pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [
             Err(_) => Cow::Borrowed(payload),
         },
         Some(handshake::MESH_UNREAD_V1) => {
-            let keys = has(handshake::MESH_UNREAD_KEYS_V1);
-            let wake = has(handshake::MESH_UNREAD_WAKE_V1);
-            let outcome = has(handshake::MESH_UNREAD_WAKE_OUTCOME_V1);
-            if keys && wake && outcome {
+            let keep = Unread {
+                keys: has(handshake::MESH_UNREAD_KEYS_V1),
+                wake: has(handshake::MESH_UNREAD_WAKE_V1),
+                outcome: has(handshake::MESH_UNREAD_WAKE_OUTCOME_V1),
+                turn: has(handshake::MESH_WAKE_TURN_V1),
+                in_box: has(handshake::MESH_UNREAD_BOX_V1),
+            };
+            if keep == Unread::ALL {
                 Cow::Borrowed(payload)
             } else {
-                filter_unread(payload, keys, wake, outcome)
+                filter_unread(payload, keep)
             }
         }
         Some(_) => Cow::Borrowed(payload),
@@ -150,27 +157,65 @@ pub fn without_items_not_given(payload: &[u8]) -> Cow<'_, [u8]> {
 /// ADR-0147 Amendment B: an unread count without its keys, as a link that did not agree on `mesh.unread_keys.v1` gets it; any other
 /// event, or a count that carries none, unchanged (borrowed).
 pub fn without_unread_keys(payload: &[u8]) -> Cow<'_, [u8]> {
-    filter_unread(payload, false, true, true)
+    filter_unread(
+        payload,
+        Unread {
+            keys: false,
+            ..Unread::ALL
+        },
+    )
 }
 
-fn filter_unread(payload: &[u8], keys: bool, wake: bool, outcome: bool) -> Cow<'_, [u8]> {
+/// Which parts of an `AgentUnreadChanged` beside its count a link takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+struct Unread {
+    keys: bool,
+    wake: bool,
+    outcome: bool,
+    turn: bool,
+    in_box: bool,
+}
+
+impl Unread {
+    const ALL: Self = Self {
+        keys: true,
+        wake: true,
+        outcome: true,
+        turn: true,
+        in_box: true,
+    };
+
+    fn cut(self, u: &mut crate::v1::AgentUnreadChanged) {
+        if !self.keys {
+            u.keys.clear();
+        }
+        if !self.wake {
+            u.wake_reason = 0;
+        }
+        if !self.outcome {
+            u.wake_outcome = 0;
+        }
+        if !self.turn {
+            u.wake_turn = 0;
+        }
+        if !self.in_box {
+            u.r#box = 0;
+        }
+    }
+}
+
+fn filter_unread(payload: &[u8], keep: Unread) -> Cow<'_, [u8]> {
     match Event::decode(payload) {
         Ok(mut ev) => match ev.body.as_mut() {
-            Some(Body::AgentUnreadChanged(u))
-                if (!keys && !u.keys.is_empty())
-                    || (!wake && u.wake_reason != 0)
-                    || (!outcome && u.wake_outcome != 0) =>
-            {
-                if !keys {
-                    u.keys.clear();
+            Some(Body::AgentUnreadChanged(u)) => {
+                let whole = u.clone();
+                keep.cut(u);
+                if *u == whole {
+                    Cow::Borrowed(payload)
+                } else {
+                    Cow::Owned(ev.encode_to_vec())
                 }
-                if !wake {
-                    u.wake_reason = 0;
-                }
-                if !outcome {
-                    u.wake_outcome = 0;
-                }
-                Cow::Owned(ev.encode_to_vec())
             }
             _ => Cow::Borrowed(payload),
         },
@@ -323,6 +368,20 @@ mod tests {
                 }),
                 handshake::AGENTS_PAUSE_V1,
             ),
+            (
+                Body::StandbyReadyChanged(v1::StandbyReadyChanged {
+                    state: v1::StandbyReady::Yes as i32,
+                    ..Default::default()
+                }),
+                handshake::HUB_STANDBY_READY_V1,
+            ),
+            (
+                Body::JobResources(v1::JobResources {
+                    agent_id: "agent-7".into(),
+                    ..Default::default()
+                }),
+                handshake::JOB_RESOURCES_V1,
+            ),
         ];
         assert_eq!(arms.len(), GATED.len());
         for (body, cap) in arms {
@@ -440,6 +499,8 @@ mod tests {
                 keys,
                 wake_reason: 0,
                 wake_outcome: 0,
+                wake_turn: 0,
+                r#box: 0,
             })))
         };
         let full = count(vec![7, 8]).encode_to_vec();

@@ -1106,6 +1106,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::NodeForgotten(_) => return Err("node_forgotten"),
         // ADR-0073 Amendment A (t-6196): a machine's display name is the owner's, written by the hub only.
         Body::NodeRenamed(_) => return Err("node_renamed"),
+        // ADR-0032: the hub's word on a tunnel it holds; a node never writes it.
+        Body::SshTunnelChanged(_) => return Err("ssh_tunnel_changed"),
         Body::AgentForgotten(_) => return Err("agent_forgotten"),
         Body::NodeOnline(e) => &e.node_id,
         // ADR-0019 Amendment A: a node's own update.
@@ -1182,6 +1184,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::JobChanged(_)
         // ADR-0210: a pause of the producer's own agents; it names no other node.
         | Body::AgentsPauseChanged(_)
+        // t-13685: the producer's own readiness. t-12005: a job of its own. They name no other node.
+        | Body::StandbyReadyChanged(_)
+        | Body::JobResources(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2917,6 +2922,8 @@ impl View {
             }
             Body::JobChanged(j) => self.job_changed(producer,j),
             Body::AgentsPauseChanged(p) => self.pause_changed(producer, p),
+            // The schema step of 2026-12-25: nothing is kept of these until each one's hub step.
+            Body::StandbyReadyChanged(_) | Body::JobResources(_) | Body::SshTunnelChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),
@@ -3375,6 +3382,15 @@ pub(crate) mod tests {
                 StandbyFollowingChanged::default()
             )),
             Err("standby_following_changed")
+        );
+        // ADR-0032: so is why a machine's tunnel is down; a standby's own readiness is the machine's to say.
+        assert_eq!(
+            named_node(&Body::SshTunnelChanged(Default::default())),
+            Err("ssh_tunnel_changed")
+        );
+        assert_eq!(
+            named_node(&Body::StandbyReadyChanged(Default::default())),
+            Ok(None)
         );
     }
 
@@ -4395,6 +4411,7 @@ pub(crate) mod tests {
             grant_id: String::new(),
             parent_node_id: String::new(),
             parent_node_agent_id: String::new(),
+            kept: 0,
         })
     }
 
@@ -4453,6 +4470,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         let mut v = View::default();
@@ -4533,6 +4552,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         let mut v = View::default();
@@ -4640,6 +4661,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: binary.into(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         let mut v = View::default();
@@ -4742,6 +4765,8 @@ pub(crate) mod tests {
             build: "b".into(),
             binary: String::new(),
             retained_agent_runs: Vec::new(),
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         });
         let interrupted = |id: &str, resumable: bool| {
             Body::AgentInterrupted(AgentInterrupted {
@@ -4759,6 +4784,7 @@ pub(crate) mod tests {
                 parent_node_agent_id: String::new(),
                 not_brought_back: String::new(),
                 not_brought_back_code: String::new(),
+                kept: 0,
             })
         };
         let mut v = View::default();
@@ -5308,6 +5334,8 @@ pub(crate) mod tests {
             build: "b".into(),
             binary: String::new(),
             retained_agent_runs: Vec::new(),
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         })
     }
 
@@ -5466,6 +5494,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             }),
         ));
         v.apply(&ev(
@@ -5512,6 +5542,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         let mut v = View::default();
@@ -5558,6 +5590,8 @@ pub(crate) mod tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         let terminal = |agent: &str| {
@@ -5922,6 +5956,8 @@ pub(crate) mod tests {
             build: "b".into(),
             binary: String::new(),
             retained_agent_runs: Vec::new(),
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         });
         let log = [
             ev("n1", 4, online),
@@ -6520,6 +6556,8 @@ pub(crate) mod tests {
                 keys,
                 wake_reason: agora_protocol::v1::UnreadWakeReason::Busy as i32,
                 wake_outcome: agora_protocol::v1::UnreadWakeOutcome::AcceptedWaiting as i32,
+                wake_turn: 0,
+                r#box: 0,
             })
         };
         let keys = |v: &View| {

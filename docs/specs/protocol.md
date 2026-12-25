@@ -3322,6 +3322,35 @@ node offers it yet. The messages are in `schema/agora/v1/pause.proto`, the two s
 Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`, `node.resource_limit` (`paused_agents`, `pauses`), `node.policy_denied`
 (`resume.after_pause`; `pause.authorization` on a node that trusts no device). Fixtures: `schema/fixtures/agents-pause/`.
 
+### The schema step of 2026-12-25
+
+Schema step built; nobody states one of its capabilities yet, and each part's own section says more once it is built. The table, with who
+writes and reads each part and what an older version does: [the supplement](../reviews/2026-12-25-schema-step-supplement.md).
+- **Why mail waits, and that a turn began.** `AgentUnreadChanged.box` (8: text in the agent's box, or a terminal too narrow; t-14604, with
+  `mesh.unread_box.v1`) and `wake_turn` (7; ADR-0190 Amendment E, with `mesh.wake_turn.v1`); the last ones are `AgentSnapshot.unread_box`
+  (78) and `unread_wake_turn` (74). A link that did not agree gets the count without them (`gated_events.rs`).
+- **Kept through a restart** (ADR-0202 part 3): `kept` is `YES`, `NO` or not known, in `AgentStarted` (44), `AgentInterrupted` (15) and
+  `AgentSnapshot` (79).
+- **Jobs.** `JobChanged.reason` (15) is `job_status`'s word and `memory_cap_bytes` (16) the cap, absent when there is none or it is not known
+  (t-13310). `JobResources` (Event 151, gated by `job.resources.v1`; t-12005) says what a running job uses; the hub puts the latest into
+  `JobChanged.resources` (17), in a snapshot only.
+- **What confinement really closes on a machine.** `confinement_sockets` (`full`, `abstract_only`, `none`; ADR-0083 Amendment B) and
+  `confinement_offline` (`full`, `no_ip`, `none`; t-10728) in `NodeOnline` (17, 18) and `NodeSnapshot` (37, 39). Empty is not known.
+- **A standby's readiness** (t-13685): `StandbyReadyChanged` (Event 150, gated by `hub.standby_ready.v1`), kept in `NodeSnapshot.standby_ready`
+  (40). The owner's full window only.
+- **Why an SSH machine is offline** (ADR-0032): `SshTunnelChanged` (Event 152), the hub's own word, sent only for a tunnel whose name is the machine's id and refused from a node; kept in
+  `NodeSnapshot.ssh_tunnel` (41). The owner's full window only.
+- **Browsers in the snapshot** (t-11594): `AgentSnapshot.browsers` (80), at most 4, from a hub that states `browser.seen.kept.v1`.
+- **The public name of a proxy** (ADR-0067 Amendment B): `RemoteProxy` (CommandRequest 244) and `RemoteProxyResult` (CommandOk 119), under
+  `remote.proxy.v1`, the unscoped owner's, for the node on the hub's machine. **Signed bytes** (ES256, 64 bytes): `agora-remote-proxy-v1`, NUL,
+  `F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)`, `operation` as `proxy-on` or `proxy-off`, the nonce
+  as 32 lowercase hex characters. Vectors: `schema/fixtures/signing/remote-proxy-v1.json`.
+- **The members of a takeover group** (t-3558): `ReplicaMembers`, kind 18 on a replication connection only, where both agreed on
+  `hub.replica.members.v1`. An address is a hint, never proof of a machine.
+- **A flow run's note and its check's output apart** (t-13522): `TaskFlowRun.note` (8) and `check_output` (9); `last_note` keeps both in one.
+
+Errors: `mesh.inbox_full`, `board.not_saved`. Fixtures: `schema/fixtures/decisions-1225/`.
+
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
 Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); the hub accepts `job.v1` (t-11805) and publishes it only for machines that negotiate it. The node runner step follows. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).

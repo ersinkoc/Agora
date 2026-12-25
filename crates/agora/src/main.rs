@@ -3364,6 +3364,7 @@ mod agent_list_tests {
             parent_node_agent_id: String::new(),
             not_brought_back: String::new(),
             not_brought_back_code: String::new(),
+            kept: 0,
         }
     }
 

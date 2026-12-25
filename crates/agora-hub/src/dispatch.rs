@@ -219,7 +219,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0181: the machine's installed programs and update evidence are the unscoped owner's.
             && (!matches!(c, C::AgentVersions(_)) || unscoped_owner)
             // ADR-0067 Amendment A3 (t-6760): turning a way in on or off is the unscoped owner's; the node checks the device's signature.
-            && (!matches!(c, C::RemoteAccess(_)) || unscoped_owner)
+            // Amendment B: so is the public name of a proxy.
+            && (!matches!(c, C::RemoteAccess(_) | C::RemoteProxy(_)) || unscoped_owner)
             // ADR-0192: a message to every agent crosses projects: the unscoped owner's alone in version 1.
             && (!matches!(c, C::BroadcastPost(_)) || unscoped_owner)
             // ADR-0196 (t-11156, the schema step): an agent's offered address and a browser in its tree are for the person who started
@@ -656,13 +657,13 @@ pub fn transfer_target(
     None
 }
 
-/// ADR-0067 Amendment A3 (t-6760 step 3): for the owner's `RemoteAccess`, why the hub refuses it, or `None` to let it on (any other
+/// ADR-0067 Amendment A3 (t-6760 step 3): for the owner's `RemoteAccess` (and Amendment B's `RemoteProxy`), why the hub refuses it, or `None` to let it on (any other
 /// command too). Turning a way in on or off changes the machine that runs the hub, so the request must name exactly that machine
 /// (`local_node`, the node of the hub's own home, `Hub::local_node`): another machine, an empty `target_node` and a hub with no machine
 /// of its own are all `remote.not_hub_machine` (`node_id` names what the window asked, empty when it named none). The node still
 /// checks the device's signature, its policy and the clock; this is only where the request may go.
 pub fn remote_access_target(req: &CommandRequest, local_node: Option<&str>) -> Option<Error> {
-    if !matches!(req.command, Some(C::RemoteAccess(_))) {
+    if !matches!(req.command, Some(C::RemoteAccess(_) | C::RemoteProxy(_))) {
         return None;
     }
     let named = req.target_node.as_str();
@@ -778,6 +779,11 @@ mod tests {
             ..Default::default()
         };
         assert!(remote_access_target(&ask("home"), Some("home")).is_none());
+        // Amendment B: so is the public name of a proxy.
+        let mut proxy = ask("desk");
+        proxy.command = Some(C::RemoteProxy(v1::RemoteProxy::default()));
+        let e = remote_access_target(&proxy, Some("home")).unwrap();
+        assert_eq!(e.code, ErrorCode::RemoteNotHubMachine);
         for (named, local) in [
             ("desk", Some("home")),
             ("", Some("home")),
@@ -2278,6 +2284,7 @@ mod tests {
             C::AgentSelfUpdate(v1::AgentSelfUpdate::default()),
             C::AgentVersions(v1::AgentVersions {}),
             C::RemoteAccess(v1::RemoteAccess::default()),
+            C::RemoteProxy(v1::RemoteProxy::default()),
             C::BroadcastPost(v1::BroadcastPost::default()),
             // ADR-0170: so is a machine's start grant.
             C::StartGrantSet(v1::StartGrantSet::default()),

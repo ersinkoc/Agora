@@ -1,0 +1,11 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "agentStarted": {
+    "agentId": "agent-7",
+    "nodeId": "laptop",
+    "kind": "fake",
+    "kept": "KEPT_THROUGH_RESTART_YES"
+  }
+}

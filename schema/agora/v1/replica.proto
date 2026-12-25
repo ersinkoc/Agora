@@ -128,3 +128,18 @@ message ReplicaAck {
   uint64 audit_id = 3;
   uint64 chain_seq = 4;
 }
+
+// hub -> standby (t-3558), kind `REPLICA_MEMBERS`, only when both sides agreed on `hub.replica.members.v1`: the other machines of the
+// takeover group, after `ReplicaWelcome` and whole again when one changes, so a standby can ask them for their word without a search of the
+// local network. Never sent to a window. What it says is a hint: an address is where the hub saw the machine and may be a router's, and a
+// standby trusts an answer only by the machine's own certificate.
+message ReplicaMembers {
+  // At most 16.
+  repeated ReplicaMember members = 1;
+}
+
+message ReplicaMember {
+  string node_id = 1;
+  // IP addresses as text, without a port, at most 8; one that is not an IP address is left out by the reader.
+  repeated string addresses = 2;
+}

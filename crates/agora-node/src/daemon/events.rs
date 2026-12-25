@@ -915,6 +915,8 @@ impl EventSink {
             grant_id: String::new(),
             parent_node_id,
             parent_node_agent_id,
+            // The schema step of 2026-12-25: not said before its own build step.
+            kept: 0,
         }));
         record(Body::AgentStateChanged(v1::AgentStateChanged {
             agent_id: agent.into(),
@@ -1309,6 +1311,8 @@ impl EventSink {
             grant_id: remote.map(|r| r.grant_id.clone()).unwrap_or_default(),
             parent_node_id: remote.map(|r| r.node.clone()).unwrap_or_default(),
             parent_node_agent_id: remote.map(|r| r.agent.clone()).unwrap_or_default(),
+            // The schema step of 2026-12-25: not said before its own build step.
+            kept: 0,
         }));
     }
 
@@ -1919,6 +1923,9 @@ impl EventSink {
             root_step_command,
             agent_namespaces,
             agent_namespaces_fix,
+            // The schema step of 2026-12-25: not said before its own build step.
+            confinement_sockets: String::new(),
+            confinement_offline: String::new(),
         }));
     }
 

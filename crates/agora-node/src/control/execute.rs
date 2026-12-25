@@ -1701,6 +1701,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         Cmd::AgentsResume(r) => super::pausing::resume(ctx, r)
             .map(Ok_::AgentsPause)
             .map(|r| v1::CommandOk { result: Some(r) }),
+        // ADR-0067 Amendment B: not offered until the node step.
+        Cmd::RemoteProxy(_) => Err(capability_missing(
+            agora_protocol::handshake::REMOTE_PROXY_V1,
+        )),
         other => Err(capability_missing(command_name(other))),
     }
 }

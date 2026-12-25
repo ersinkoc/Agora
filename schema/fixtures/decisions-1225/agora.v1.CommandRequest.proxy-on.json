@@ -1,0 +1,13 @@
+{
+  "requestId": "r-1",
+  "targetNode": "laptop",
+  "remoteProxy": {
+    "operation": "REMOTE_PROXY_OP_ON",
+    "header": "cf-connecting-ip",
+    "host": "agora.example.com",
+    "expiresAtMs": "1798200600000",
+    "nonce": "ASNFZ4mrze8BI0VniavN7w==",
+    "signerDeviceId": "dev-1",
+    "signature": "AQID"
+  }
+}

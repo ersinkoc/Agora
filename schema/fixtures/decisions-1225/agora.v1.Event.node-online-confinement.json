@@ -1,0 +1,11 @@
+{
+  "producerId": "laptop",
+  "seq": "42",
+  "atMs": "1798200300000",
+  "nodeOnline": {
+    "nodeId": "laptop",
+    "os": "linux",
+    "confinementSockets": "abstract_only",
+    "confinementOffline": "no_ip"
+  }
+}

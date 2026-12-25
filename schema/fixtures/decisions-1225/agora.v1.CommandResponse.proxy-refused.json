@@ -1,0 +1,9 @@
+{
+  "requestId": "r-1",
+  "ok": {
+    "remoteProxy": {
+      "operation": "REMOTE_PROXY_OP_ON",
+      "refusal": "remote.password_required"
+    }
+  }
+}

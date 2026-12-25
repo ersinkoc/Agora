@@ -1366,6 +1366,7 @@ audit-action-releasekeep = Yeni bir Agora sürümünü sakladı
 audit-action-hubrestart = Agora'nızı yeni bir sürümle yeniden başlattı
 audit-action-noderestart = Bir makinenin Agora'sını yeniden başlattı
 audit-action-remoteaccess = Tailscale erişiminin değiştirilmesini istedi
+audit-action-remoteproxy = Herkese açık web adresinin değiştirilmesini istedi
 audit-action-hubrestartplain = Agora'nızı yeniden başlattı
 audit-action-noderename = Bir makineyi yeniden adlandırdı
 audit-action-specialistflowenable = Uzmanlık rolleriyle bir akış açtı

@@ -1121,6 +1121,10 @@ impl Router {
             Some(command_request::Command::RemoteAccess(_)) => {
                 Some(agora_protocol::handshake::REMOTE_ACCESS_V1)
             }
+            // Its Amendment B: the same for the public name of a proxy.
+            Some(command_request::Command::RemoteProxy(_)) => {
+                Some(agora_protocol::handshake::REMOTE_PROXY_V1)
+            }
             // ADR-0170: a start grant goes only to a node that keeps and checks one.
             Some(
                 command_request::Command::StartGrantSet(_)
@@ -2306,6 +2310,33 @@ mod tests {
             let mut request = req(node);
             request.command = Some(command_request::Command::RemoteAccess(
                 v1::RemoteAccess::default(),
+            ));
+            request
+        };
+        assert_eq!(
+            r.send("old", ask("old")).err().unwrap().code,
+            ErrorCode::ProtocolCapabilityMissing
+        );
+        assert!(old_rx.try_recv().is_err());
+        assert!(r.send("new", ask("new")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0067 Amendment B: the public name of a proxy goes only to a node that offers `remote.proxy.v1`, not to one that turns only
+    /// Tailscale access on or off.
+    #[test]
+    fn a_proxys_name_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) =
+            r.register_with_capabilities("old", vec!["remote.access.v1".into()]);
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec![agora_protocol::handshake::REMOTE_PROXY_V1.into()],
+        );
+        let ask = |node| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::RemoteProxy(
+                v1::RemoteProxy::default(),
             ));
             request
         };

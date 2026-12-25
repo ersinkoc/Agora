@@ -153,6 +153,7 @@ mod hub_tests {
             grant_id: String::new(),
             parent_node_id: String::new(),
             parent_node_agent_id: String::new(),
+            kept: 0,
         }));
         let row = spawn_audit(&view, &started).unwrap();
         assert_eq!((row.0.as_str(), row.3.as_str()), ("n1/a", "ok:n1/b"));
@@ -195,6 +196,7 @@ mod hub_tests {
                 grant_id: String::new(),
                 parent_node_id: String::new(),
                 parent_node_agent_id: String::new(),
+                kept: 0,
             }))
         };
         assert!(spawn_audit(&view, &started(false, &[])).is_none());
@@ -266,6 +268,8 @@ mod hub_tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })),
         }
         .encode_to_vec()
@@ -300,6 +304,7 @@ mod hub_tests {
                 grant_id: String::new(),
                 parent_node_id: String::new(),
                 parent_node_agent_id: String::new(),
+                kept: 0,
             })),
         }
         .encode_to_vec()
@@ -8892,6 +8897,8 @@ mod hub_tests {
                 build: "b".into(),
                 binary: String::new(),
                 retained_agent_runs: Vec::new(),
+                confinement_sockets: String::new(),
+                confinement_offline: String::new(),
             })
         };
         // "up": its connection (generation 2) was open when the hub was killed; it was last heard at 500.

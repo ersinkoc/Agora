@@ -194,6 +194,7 @@ device-revoked = The device { $device_id } was removed after it was approved.
 device-trust_file_unreadable = The machine { $node_id } cannot read its { $file } file. Until it is fixed, that machine refuses what your devices sign there and cannot approve or remove a device, so a device you removed may still be trusted there. On that machine, fix or remove the damaged line in the file (keep the others), or restore the file from a backup. Do not delete the whole file: its other lines decide which devices that machine trusts or keeps out.
 lease-held = { $path } is locked by { $holder_agent_id } until { $expires_at }. Wait for the lock to be released before editing.
 board-unavailable = The shared board for { $project_id } is not reachable right now. Your work continues locally.
+board-not_saved = The board for { $project_id } could not be saved on this machine, so nothing was changed. Check its free disk space.
 board-full = { $limit ->
         [shared_active] The board for { $project_id } holds { $count } of the { $max } cards it can hold, and too few are finished to archive. Finish or archive some first.
         [shared_archive] The archive of the board for { $project_id } holds { $count } of { $max } cards that other cards still refer to, so nothing can be archived. Remove those links first.
@@ -227,6 +228,7 @@ mesh-helper_limit = The agent cannot start another helper now (limit: { $limit }
        *[other] It already runs as many helpers as allowed.
     }
 mesh-unavailable = The agents are reconnecting. Try again in a moment.
+mesh-inbox_full = The inbox of { $to } is full of unread messages. Nothing was sent. Try again after that agent has read some.
 mesh-start_denied = The start was refused ({ $approval_id }).
 task-not_found = Task { $task_id } was not found.
 task-not_open = Task { $task_id } is already taken or done.
