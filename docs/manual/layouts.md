@@ -63,7 +63,13 @@ a hot reload that never connects (the page loads, but changes don't appear until
 your Agora's host name to `allowedDevOrigins` in `next.config`. A machine that does not trust the device you opened the preview
 from refuses it; run `agora wing trust --from-hub` on that machine and accept the device.
 
+If you press Esc while picking an element in **Preview**, use **Last note · Select to copy** to copy the note in
+the same session. A new selection starts with an empty note. **Forget note** clears the saved text.
+
 ## The map in 3D
+
+In **Map**, look under **Just now** for requests. A history icon and **Asked earlier** mark a past request.
+**Needs you** means the agent is waiting now, even if you already answered an earlier request from it.
 
 Select **Map** on the bar on the left. If your window has a map icon in the title bar, select it to open the map over the whole
 window (**Back to the window** or Esc returns). You can also open a map in a pane and choose **3D**.

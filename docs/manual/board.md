@@ -130,6 +130,10 @@ the whole request is refused. Hold only what you will work on and call `lease_re
 when the paths are free. The node renews shared-board leases of at least 30 seconds while the holder runs.
 A node-local lease runs for its requested duration unless it ends sooner.
 
+If you edit a file outside the window while the folder's agents are quiet, allow about 15 seconds for the change to
+appear. With **Changes** open, or while an agent starts, receives input or produces output, the machine checks every
+5 seconds. **Files** also shows who holds a file when the folder name is written with `ß` in one place and `ss` in another.
+
 ## Cards and controls
 
 A web card shows its title, assigned agent, and available machine, branch and workspace information. A claimed
@@ -137,9 +141,16 @@ card can show the agent's current state and **Does not ask**. The folder chip sh
 full path on hover. A subtask links to its parent, and the held-files count expands to show paths. The terminal
 client uses one-line cards and previews up to three held paths under the selected card, with a count for the rest.
 
+In **Set up a flow**, scroll down when you see **More steps below**. If a number is too large, reduce it before
+enabling the flow. For a check that can repeat, **When the times are used up** sets where the task goes after the last try.
+
 A card that is in a project's flow shows a **Flow** block in its details, in the terminal client as in the web window: the flow's name
 and whether the run is running, waiting, paused or ended, the step, how many times it went back, and the last note. The note is the
 flow's own text, shown as plain text and cut short. The terminal client shows it read-only for now.
+
+If the flow pauses, look on the card for a reason and the owner's next step. A check can continue after an update
+under the agent's original restrictions. If those restrictions changed, the machine can refuse the check. If the
+machine lost the result, starting the same flow again repeats the check. Before retrying, verify which actions already took place.
 
 The terminal client's board also names the project's flow in force under the title: its name and state, and the tasks taken and the
 checks run this hour against the budget the owner set. It names a limit only where the window was told it (the owner's window), and a

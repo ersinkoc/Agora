@@ -47,6 +47,9 @@ etiket soluk ve kesik çizgili görünür. Nedenini görmek için işaretçiyi e
 Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede yalnızca bir harf görünür.
 İpucunda ve ekran okuyucuda rolün tam adı yer alır. Rolü olmayan ajanda etiket görünmez.
 
+Ajanın simgesinin altındaki halkadan durumunu renkleri ayırt etmeden de anlayabilirsiniz. Yarım halka **Boşta**,
+tam halka **Bitti** anlamına gelir. Telefonda ekran okuyucu açık konuşmanın veya terminalin adını söyler.
+
 ## Bir makine çevrimdışı olduğunda
 
 **Makineler** bölümünde çevrimdışı makineyi seçin. Makinenin en son ne zaman görüldüğünü ve o sırada kaç ajanın
@@ -62,9 +65,17 @@ Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede 
   Bildirilen ajan sayısına, mesajı almayan ajanlara ve nedenlerine bakın. Çevrimdışı bir makine için mesajı bekletmek istiyorsanız aşağıdaki
   komutu kullanın ve kaç makinenin beklendiğini kontrol edin.
 
+Mesaj gönderirken sayfa yeniden yüklenirse **Ekip sohbeti** bölümündeki gönderim uyarısını açın. Yeniden göndermeden
+önce alıcıyı ve mesajın kopyasını son mesajlarınızla karşılaştırın. Metnin eşleşmesi tek başına mesajın ulaştığını
+göstermez. **Bu kopyayı kaldır** ile uyarıdaki kopyayı silebilirsiniz.
+
 Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Makine komutu göndermeden önce çevrimdışıysa hiçbir işlem yapılmamıştır.
 
 ## Herkese mesaj gönderme
+
+**Herkes** bölümünden mesajı göndermeden çıkarsanız aynı pencerede geri döndüğünüzde yazmaya devam edebilirsiniz.
+Alıcıları, **Boştaki ajanlara şimdi bildir** seçeneğini ve süreyi yeniden belirleyin. Ulaşıp ulaşmadığı belirsiz olan
+bir mesaj taslak olarak geri gelmez.
 
 Sahip olarak farklı projelerde çalışan ajanlara ulaşabilirsiniz. Terminalde Ekip sohbetini gösteren bir yerleşimde listedeyken **B** tuşuna basın.
 Alanlar arasında yukarı ve aşağı oklarla geçin. Kimlikleri boşlukla ayırın. Tümünü kapsamak için ilgili süzgeci boş bırakın.

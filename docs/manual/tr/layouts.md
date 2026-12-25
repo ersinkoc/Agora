@@ -61,7 +61,14 @@ reddedebilir. Next.js'te hiç bağlanmayan bir anında yenileme (sayfa açılır
 Agora'nızın makine adını `next.config` içindeki `allowedDevOrigins` listesine ekleyin. Önizlemeyi açtığınız cihaza güvenmeyen bir
 makine onu reddeder; o makinede `agora wing trust --from-hub` çalıştırıp cihazı onaylayın.
 
+**Önizleme** bölümünde öğe seçerken Esc tuşuna basarsanız aynı oturumda **Son not · Kopyalamak için seçin** ile
+notu kopyalayabilirsiniz. Yeni seçim boş bir notla başlar. Saklanan metni silmek için **Notu unut** seçeneğini kullanın.
+
 ## 3B harita
+
+**Harita** bölümünde istekleri **Az önce** listesinde bulabilirsiniz. Geçmiş simgesi ve **Daha önce sordu** ifadesi
+geçmiş bir isteği gösterir. **Sizi bekliyor**, önceki isteğini yanıtlamış olsanız bile ajanın şu anda yanıt beklediği
+anlamına gelir.
 
 Soldaki çubukta **Harita** bölümünü seçin. Başlık çubuğunda harita simgesi varsa simgeyi seçerek haritayı pencerenin tamamında açabilirsiniz.
 **Pencereye dön** veya Esc ile geri dönün. Bir bölmede harita açıp **3B** görünümünü de seçebilirsiniz.

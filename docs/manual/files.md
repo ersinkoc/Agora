@@ -98,9 +98,15 @@ The web window keeps these in the browser. Each can be exported to a file and im
 | keybindings | `keybindings.json` | `agora manual keys` |
 | plugins | a package file | `agora manual plugins` |
 
+If you edit agent names, account groups, projects or frame colours in one window, other windows in the same browser
+pick up the changes. After an update, look for **Reload** in the status bar on a desktop or below the top bar on a phone.
+
 The saved conversation of a chat agent that ended can still be read after its machine restarts the service.
 
-For a terminal agent that has ended, **Last output** shows its last screen and recent lines when available. They are
+If an ended chat fails to load, choose **Try again**. If the machine no longer has the agent's record, neither
+**Resume** nor **Start again** can recover it. Choose **Start an agent** to begin a new conversation.
+
+On a phone, open the summary of an ended terminal agent and choose **Last output**. Its last screen and recent lines are
 read-only. The machine keeps them in memory for up to 24 hours for the last 16 agents to finish, up to 8 MiB in total.
 Older output can disappear sooner. Starting the agent again, removing it or restarting Agora on that machine clears it.
 

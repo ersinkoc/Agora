@@ -62,6 +62,7 @@ No other field is allowed, at any level. Every value is optional except `agora-t
   - `syntax`: code colours: `keyword`, `string`, `comment`, `number`, `function`, `type`, `attr`, `meta`.
 - `shape`: `text-16` (the base text size, 16–24 px), `space-1` (the spacing unit, 3–6 px), and corners `radius-xs` (0–16 px),
   `radius-s` (0–24 px), `radius-m` (0–32 px), `radius-l` (0–40 px). A size is `"18px"` or the number `18`.
+  Buttons, cards and dialogs use the same corner size on both sides. A chat bubble keeps a smaller trailing corner.
 - `text`: `font-ui` and `font-mono` (installed font names separated by commas, at most 200 characters of letters, digits, spaces
   and `_ . , ' " -`), `weight` (300, 400 or 500), `line-height` (`"normal"` or a number from 1.2 to 1.8), `ligatures` (`true` or
   `false`).

@@ -99,6 +99,8 @@ the board, and **Workspaces** shows the project folders and locked files across 
   in the node's policy does it for a message from any agent, `mesh.wake_terminal = off` turns it off (the local service reads that
   line when it starts), and `agora agent standby AGENT_ID off` leaves one agent out until it stops. The same limits hold: one line
   for several messages, at most 20 an hour, a post to the whole project starts none, and `agora doctor` says which setting is on.
+- A post to the project channel wakes nobody. If someone needs to read it, address that agent directly.
+  Check `agora doctor` for the machine's peer message setting.
 - Claude Code and Codex agents that are at work are also told, in their running turn, when any other agent writes to them. Such a
   message never starts a turn and never keeps one going; an idle agent hears of it when its next turn begins. `mesh.peer_mail = off`
   in the node's policy leaves only the leader's messages.

@@ -129,6 +129,10 @@ Yalnızca üzerinde çalışacağınız yolları tutun. İşiniz bittiğinde dö
 Paylaşılan panoda yerel hizmet en az 30 saniyelik tutma sürelerini ajan çalıştığı sürece yeniler.
 Tek makinede tutulan panoda dosya tutma, daha önce bırakılmadıkça istenen süre boyunca geçerlidir.
 
+Klasördeki ajanlar etkin değilken başka bir düzenleyicide yaptığınız değişikliğin görünmesi yaklaşık 15 saniye
+sürebilir. **Değişiklikler** açıkken veya bir ajan başlarken, girdi alırken ya da çıktı üretirken makine 5 saniyede
+bir kontrol eder. Klasör adı bir yerde `ß`, başka bir yerde `ss` ile yazılsa da **Dosyalar** dosyayı kimin tuttuğunu gösterir.
+
 ## Kartlar ve denetimler
 
 Web kartında başlık, atanan ajan ve varsa makine, dal ve çalışma alanı bilgileri görünür.
@@ -137,9 +141,17 @@ Klasör etiketinde yolun son bölümü görünür. Tam yolu görmek için işare
 Alt görevden üst göreve geçebilir, tutulan dosya sayısını genişletip yolları görebilirsiniz.
 Terminal istemcisi kartları tek satırda gösterir. Seçili kartın altında tutulan en fazla üç yol ve kalanların sayısı görünür.
 
+**Akış kur** penceresinde **Aşağıda başka adımlar var** yazısını görürseniz aşağı kaydırın. Çok büyük bir sayı
+girdiyseniz akışı açmadan önce küçültün. Tekrarlanabilen bir denetimde son denemeden sonra görevin nereye gideceğini
+**Hakları bitince** alanından seçin.
+
 Projenin akışındaki kartın ayrıntılarında hem terminal istemcisinde hem web penceresinde **Akış** bölümü bulunur.
 Akışın adını, çalışmanın sürüp sürmediğini, beklediğini, duraklatıldığını veya sona erdiğini, geçerli adımı, kaç kez geri dönüldüğünü ve son notu görürsünüz.
 Akışın kendi notu kısaltılmış düz metin olarak gösterilir. Terminal istemcisinde bu bölüm şimdilik salt okunurdur.
+
+Akış duraklarsa nedenini ve sahibinin ne yapabileceğini karttan kontrol edin. Güncellemeden sonra denetim, ajanın
+başlatıldığı sıradaki kısıtlamalarla sürdürülebilir. Kısıtlamalar değiştiyse makine denetimi reddedebilir. Sonuç
+kaybolduysa aynı akışı yeniden başlatmak denetimi tekrarlar. Önce hangi işlemlerin gerçekleştiğine bakın.
 
 Terminal istemcisinin panosunda başlığın altında projenin geçerli akışının adı ve durumu da görünür.
 Bu saat içinde alınan görevleri ve yapılan kontrolleri sahibin belirlediği bütçeyle karşılaştırabilirsiniz.

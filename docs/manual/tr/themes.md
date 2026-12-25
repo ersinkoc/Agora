@@ -60,6 +60,7 @@ Hiçbir düzeyde başka alan kabul edilmez. `agora-theme`, `name` ve en az bir g
   - `syntax` kod renklerini belirler. Alanları `keyword`, `string`, `comment`, `number`, `function`, `type`, `attr` ve `meta` olarak adlandırılır.
 - `shape` temel yazı boyutunu (`text-16`, 16–24 px), boşluk birimini (`space-1`, 3–6 px) ve köşe yarıçaplarını belirler.
   `radius-xs` 0–16 px, `radius-s` 0–24 px, `radius-m` 0–32 px, `radius-l` 0–40 px olabilir. Boyutu `"18px"` veya `18` olarak yazabilirsiniz.
+  Düğme, kart ve iletişim kutularının iki yanında aynı köşe boyutu kullanılır. Sohbet balonunun son köşesi daha küçüktür.
 - `text` içinde `font-ui` ve `font-mono` için yüklü yazı tiplerinin adlarını virgülle ayırın. En fazla 200 karakter kullanın.
   Harf, rakam, boşluk ve `_ . , ' " -` kabul edilir. `weight` için 300, 400 veya 500, `line-height` için `"normal"` veya 1.2 ile 1.8 arasında bir sayı,
   `ligatures` için `true` veya `false` kullanın.

@@ -118,6 +118,13 @@ The usage lines below are the same as `agora --help`; square brackets mean optio
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
 - `agora manual [TOPIC] [--json]` — Prints a manual topic or its list without changing the running Agora.
 
+To check release files in a local folder, use `agora update --check`. Supply `--release-url` with the folder's
+`file://` address and `--version X.Y.Z` with the exact version. A local folder cannot report the latest version.
+
+If `agora doctor` warns that other users can open the folder for agents' working copies, check the permissions on
+the path it names. Agora tries to restrict access the next time it starts an agent there. If the warning persists,
+follow the instructions for that system.
+
 **Finishing a Linux update.** If `agora update` queues the release for the Linux updater, follow its progress with
 `agora doctor`. After installation the updater tries to restart the running local service and standby copy.
 

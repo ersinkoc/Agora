@@ -70,6 +70,10 @@ agora agent resume agent-1 --again
   Hizmet zorla kapatıldığında ajan hâlâ çalışıyorsa Durdur, elle sonlandıracağınız süreci adlandırabilir.
 - `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz. Kendinizin durdurduğu bir ajanı da, makine onu tuttuğu sürece (14 gün) geri getirir.
 
+`--cwd` için bu makinede açabildiğiniz bir klasör belirtin. Desteklenen her `--setting` kimliğini yalnızca bir kez
+kullanın. Talimat gönderirken `--wait --timeout 120` yanıtı en fazla 120 saniye bekler. Beklemeyecekseniz `--timeout`
+seçeneğini kullanmayın. Çalışma alanlarını temizlerken süreyi birimiyle yazın. Örneğin `--older-than 7d`, `12h` veya `30m`.
+
 Klasörü Git deposuna dönüştürseniz de konuşmayı sürdürebilirsiniz. Aynı kök commit’e sahip bir depoya ilk uzak adresi
 eklediğinizde de konuşma sürer. Ajan ilk projesinde kalır. Aynı klasörde yeni bir ajan başlatırsanız deponun projesini
 kullanır. Kök commit veya mevcut uzak adres değişirse o klasörde yeni bir ajan başlatın.
@@ -103,6 +107,9 @@ Ajanın bulunduğu makinede `agora agent list` komutunu çalıştırın. Etkile�
 Ajanı çalışır durumda bırakarak ayrılmak için Ctrl+] tuşlarına basın.
 Pencerede önceki çıktılarda arama yapmak için docs/guides/add-an-agent.md içindeki “Read a running terminal agent's conversation” bölümüne bakın.
 
+Web penceresinde izin beklerken yazdıklarınız ayrılan alana sığmazsa yalnızca baştaki bölüm saklanır. İzin geldikten
+sonra eksik kısmı yazmadan önce terminali kontrol edin.
+
 ## Kayıtlı sohbet geçmişini silme
 
 **Bu işlem seçtiğiniz veri klasöründe bu makinedeki tüm ajanların kayıtlı sohbetlerini siler.**
@@ -131,6 +138,10 @@ Okuyanın kapandığını bir sonraki satırda fark eder: çıktısı `head -1` 
 - Kimlikler, durumlar ve yukarıdaki sütunlar sabittir. Cümlelerin dili sırasıyla `AGORA_LANG`, `LC_ALL`, `LC_MESSAGES` ve `LANG` ile belirlenir.
   İngilizce için `AGORA_LANG=en` kullanın.
 - Ajan isteklerini komutla yanıtlayamazsınız. Güvendiğiniz bir cihazda **İzin ver** veya **Reddet** seçeneğini kullanın.
+
+Başka bir ajanın başlattığı yardımcı, Agora hemen ardından yeniden başlasa da hesabını korur.
+
+**Kullanım** bölümünde indirilen listedeki fiyatlar önceliklidir. Listede bulunmayan bir model için varsa uygulamayla gelen tahmin kullanılır.
 
 ## Diğer komutlar
 

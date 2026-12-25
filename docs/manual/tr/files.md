@@ -99,9 +99,15 @@ Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda
 | Kısayollar | `keybindings.json` | `agora manual keys` |
 | Eklentiler | Paket dosyası | `agora manual plugins` |
 
+Bir pencerede ajan adlarını, hesap gruplarını, projeleri veya çerçeve renklerini değiştirdiğinizde aynı tarayıcıdaki
+diğer pencereler de güncellenir. Güncellemeden sonra **Yeniden yükle** düğmesini masaüstünde durum çubuğunda, telefonda üst çubuğun altında bulabilirsiniz.
+
 Bitmiş bir sohbet ajanının kayıtlı konuşmasını, makinesindeki hizmet yeniden başladıktan sonra da okuyabilirsiniz.
 
-Sona eren bir terminal ajanının son ekranı ve son satırları hâlâ saklanıyorsa bunları **Son çıktı** ile okuyabilirsiniz.
+Sona eren bir sohbet yüklenmezse **Yeniden dene** seçeneğini kullanın. Makinede ajanın kaydı artık yoksa **Devam Et**
+ve **Yeniden başlat** işlemleri kullanılamaz. Yeni bir konuşma için **Ajan başlat** seçeneğini kullanın.
+
+Telefonda, sona eren terminal ajanının özetinde **Son çıktı** ile saklanan son ekranı ve son satırları okuyabilirsiniz.
 Bu ekrana yazamazsınız. Makine en son biten 16 ajanın çıktısını en fazla 24 saat bellekte tutar. Toplam 8 MiB sınırına
 ulaşılırsa eski çıktılar daha erken silinebilir. Ajanı yeniden başlattığınızda, kaldırdığınızda veya o makinede Agora’yı
 yeniden başlattığınızda çıktı silinir.

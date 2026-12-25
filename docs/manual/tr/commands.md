@@ -118,6 +118,13 @@ Aşağıdaki kullanım satırları `agora --help` ile aynıdır; köşeli ayraç
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Bu makinenin kurulumunu ve bağlantılarını denetler; çalışan Agora'yı değiştirmez.
 - `agora manual [TOPIC] [--json]` — Bir kılavuz konusunu veya konu listesini yazdırır; çalışan Agora'yı değiştirmez.
 
+Yerel sürüm dosyalarını denetlerken `agora update --check` komutuna `--release-url` ile klasörün `file://` adresini,
+`--version X.Y.Z` ile tam sürüm numarasını verin. Yerel klasör hangi sürümün en yeni olduğunu bildiremez.
+
+`agora doctor` başka kullanıcıların ajanların çalışma kopyalarını içeren klasörü açabildiğini bildirirse belirtilen
+yolun izinlerini kontrol edin. Agora o klasörde bir sonraki ajanı başlatırken erişimi kısıtlamayı dener. Uyarı sürerse
+işletim sisteminiz için gösterilen adımları izleyin.
+
 **Linux güncellemesini tamamlama.** `agora update` sürümü Linux güncelleyicisinin sırasına aldıysa ilerlemeyi `agora doctor`
 ile izleyin. Güncelleyici kurulumdan sonra çalışan yerel hizmeti ve yedek kopyayı yeniden başlatmayı dener.
 

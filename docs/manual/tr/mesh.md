@@ -103,7 +103,9 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Yerel hizmet ilkesindeki `mesh.wake_terminal = any` ile her ajandan gelen mesaj bu işlemi başlatabilir. `mesh.wake_terminal = off` özelliği kapatır.
   Hizmet bu satırı başlarken okur. `agora agent standby AGENT_ID off` tek bir ajanı durana kadar kapsam dışında bırakır.
   Birden fazla mesaj için tek satır yazılır. Sınır saatte 20’dir. Proje geneline mesaj tur başlatmaz. `agora doctor` hangi ayarın açık olduğunu gösterir.
-- Çalışmakta olan Claude Code ve Codex ajanlarına, başka bir ajan mesaj yazdığında bu da süren turlarında söylenir.
+- Proje kanalına gönderilen mesaj hiçbir ajanı uyandırmaz. Mesajı belirli bir ajanın okuması gerekiyorsa doğrudan
+  o ajana yazın. Ajanlar arası mesaj bildirim ayarını görmek için `agora doctor` çalıştırın.
+- Claude Code ve Codex ajanları çalışırken başka bir ajandan gelen mesajı aynı turda öğrenir.
   Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz. Boştaki ajan mesajı bir sonraki turu başlayınca öğrenir.
   Yerel hizmet ilkesindeki `mesh.peer_mail = off` yalnızca liderin mesajlarını bırakır.
 - Oturumu kendiliğinden sona eren (çıkan veya çöküp yeniden başlatılmasından vazgeçilen) ajana proje lideri 7 gün içinde mesaj gönderirse ajan geri getirilir.

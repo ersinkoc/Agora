@@ -44,6 +44,9 @@ A muted chip with a dashed outline means the assigned run is inactive (`not_runn
 Point to the chip for the reason. Where space is tight the chip shows one letter. Its tooltip and a screen reader give
 the full role. An agent with no role has no chip.
 
+The ring below an agent's mark tells you its state without colour. A half ring means **Idle** and a full ring
+means **Finished**. On a phone, the screen reader names the open conversation or terminal.
+
 ## When a machine goes offline
 
 In **Machines**, choose the offline machine to see when it was last seen and how many agents were running then.
@@ -57,9 +60,15 @@ In Team chat's **To** menu, the role and status appear as text beside the name, 
   A project room post can reach just the connected machines. Check the reported count and which agents missed it, with the reason.
   To hold a message for an offline machine, use the broadcast command below and check the waiting count.
 
+If the page reloads while you send a message, expand the delivery warning in **Team chat**. Compare the recipient and
+the copy with your recent messages before sending again. A text match alone does not confirm delivery. **Dismiss this copy** clears the copy from the warning.
+
 If a machine disconnects before answering a command, the action may already have happened. Check its state before repeating the command. If the machine was offline before you sent it, nothing was done.
 
 ## Message everyone
+
+If you leave **Everyone** with an unsent draft, return in the same window to continue writing. Choose the audience,
+whether to **Tell idle agents now** and the deadline again. A message with uncertain delivery does not return as a draft.
 
 The owner can reach running agents across projects. In a terminal layout showing Team chat, press **B** from the list.
 Use the up and down arrows to move between fields. Separate IDs with spaces and leave a filter blank for all.

@@ -73,6 +73,10 @@ agora agent resume agent-1 --again
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
 
+For `--cwd`, give a folder you can open on this machine. Use each supported `--setting` ID once. On a prompt,
+`--wait --timeout 120` waits up to 120 seconds for the reply. Omit `--timeout` if you do not wait. For workspace
+cleanup, give an age with a unit, such as `--older-than 7d`, `12h` or `30m`.
+
 If you make the folder a Git repository, you can still resume the conversation. The same applies when you add the first
 remote to a repository with the same root commit. The agent stays in its original project. A new agent in the same folder
 uses the repository's project. If the root commit or an existing remote changes, start a new agent there.
@@ -106,6 +110,9 @@ Run `agora agent list` on the machine hosting the agent. In an interactive termi
 to match yours. Your keystrokes go to the agent. Press Ctrl+] to detach and leave it running.
 To search earlier output in the window, see "Read a running terminal agent's conversation" in docs/guides/add-an-agent.md.
 
+In the web window, if you type while waiting for permission and the waiting keys fill the buffer, the window
+keeps only the beginning. After permission arrives, check the terminal before typing the missing part.
+
 ## Remove saved chat history
 
 **This deletes the saved chat transcripts for every agent on this machine in the selected data folder.**
@@ -135,6 +142,10 @@ with 0 when its reader went away, which it notices at its next line: piped into 
 - Ids, states and the columns above are fixed words. Sentences follow the person's language (`AGORA_LANG`, then `LC_ALL`,
   `LC_MESSAGES`, `LANG`); `AGORA_LANG=en` gives English.
 - Answering an agent's request (Allow, Deny) is never a command: the person answers it on a device they trust.
+
+A helper launched by another agent keeps its account if Agora restarts immediately after launch.
+
+In **Usage**, prices from a downloaded list take precedence. For a model missing from that list, the bundled estimate still applies if available.
 
 ## Other commands
 
