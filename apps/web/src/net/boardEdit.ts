@@ -40,7 +40,9 @@ export interface BoardEditApi {
   away?: true;
   byId?: boolean;
   read?: (projectId: string, taskId: string) => Promise<agora.v1.TaskReadResult.$Properties>;
-  edit?: (projectId: string, edit: Edit) => Promise<void>;
+  /** ADR-0208: a new task goes with a `requestKey`; sent again under it after a lost answer, a board that keeps keys answers the task it
+   *  already made. An older one makes another, as it always did. */
+  edit?: (projectId: string, edit: Edit, requestKey?: string) => Promise<void>;
   takeBack?: (projectId: string, taskId: string, claimRevision: ClaimRevision) => Promise<void>;
   /** ADR-0156 slice 3 (t-3205 S9): hand a held task on at its holder's checkpoint; the owner of the whole hub only. */
   transfer?: (request: TransferRequest) => Promise<TransferResult>;
@@ -63,6 +65,13 @@ export interface BoardEditApi {
 export interface FinishSigner {
   device: Device;
   hubSigned: boolean;
+}
+
+function editCaller(command: Live['command'], nodeId: string): NonNullable<BoardEditApi['edit']> {
+  return async (projectId, edit, requestKey) => {
+    const body = { boardEdit: { ...edit, projectId } };
+    await (requestKey ? command(nodeId, body, requestKey) : command(nodeId, body));
+  };
 }
 
 function finishCaller(command: Live['command'], nodeId: string, signer?: FinishSigner): NonNullable<BoardEditApi['finish']> {
@@ -112,7 +121,7 @@ export function machineBoardEditApi(
       api = {
         // ADR-0195 (t-12065): the machine keeps the hub's review-dependency rule on its own board (`board.review_deps.v1`).
         ...(reviewDepsNodes.has(nodeId) ? { reviewDeps: true } : {}),
-        ...(canStage ? { stage: true, edit: async (projectId: string, edit: Edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
+        ...(canStage ? { stage: true, edit: editCaller(command, nodeId) } : {}),
         ...(canFinish ? { finish: finishCaller(command, nodeId, signer) } : {}),
         ...(canRead ? {
           read: async (projectId: string, taskId: string) => {
@@ -149,7 +158,7 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
       },
     } : {}),
     ...(owner && caps.includes(BOARD_EDIT_CAPABILITY) ? {
-      edit: async (projectId, edit) => { await command('', { boardEdit: { ...edit, projectId } }); },
+      edit: editCaller(command, ''),
     } : {}),
     ...(owner && caps.includes(BOARD_EDIT_CAPABILITY) && caps.includes(BOARD_FINISH_CAPABILITY) ? {
       finish: finishCaller(command, ''),

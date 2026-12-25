@@ -1,0 +1,1 @@
+- **Add task** no longer makes the same task twice when the answer was lost and you press it again. This holds after a restart too, on a shared board and on a machine's own board. The hub or the machine must be on this version.

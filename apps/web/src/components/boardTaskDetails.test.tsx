@@ -235,7 +235,7 @@ it('sends a new task with dependencies, priority and labels after explicit submi
   expect(edit).not.toHaveBeenCalled();
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(edit).toHaveBeenCalledOnce();
-  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Verify release', detail: 'Run the suite.', labels: ['release', 'QA'], priority: 3, dependsOn: ['t-1'] } });
+  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Verify release', detail: 'Run the suite.', labels: ['release', 'QA'], priority: 3, dependsOn: ['t-1'] } }, expect.any(String));
 });
 
 it('adds a task inside To do from its column, where the hub keeps To do (ADR-0163 follow-up)', async () => {
@@ -256,7 +256,7 @@ it('adds a task inside To do from its column, where the hub keeps To do (ADR-016
   const form = document.querySelector('form')!;
   await act(async () => { inputValue(form.querySelector('input')!, 'Next up'); });
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
+  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } }, expect.any(String));
 });
 
 it('sends the owner\'s edits of a machine\'s own board to that machine, only where it takes them (ADR-0163, t-6186, t-6360)', async () => {
@@ -341,7 +341,7 @@ it('moves and adds cards on a machine\'s own board that takes the owner\'s edits
   const form = document.querySelector('form')!;
   await act(async () => { inputValue(form.querySelector('input')!, 'Next up'); });
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-  expect(edit).toHaveBeenLastCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
+  expect(edit).toHaveBeenLastCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } }, expect.any(String));
 });
 
 it('reads a card of a machine\'s own board from that machine, for whoever the hub lets read it there (ADR-0163, t-6381)', async () => {
@@ -707,6 +707,62 @@ describe('unfinished task text stays in this window', () => {
     await draw('b');
     await draw('a');
     expect(description().value).toBe('');
+  });
+});
+
+describe('a new task asked for again is the same request (ADR-0208)', () => {
+  afterEach(() => clearReloadDrafts());
+  const lost = { code: 'node.offline', unanswered: true };
+  const refused = { code: 'board.full' };
+  const setup = (answers: unknown[]) => {
+    const keys: string[] = [];
+    const edit = vi.fn(async (_project: string, _edit: unknown, key?: string) => { keys.push(key ?? ''); const answer = answers.shift(); if (answer) throw answer; });
+    const open = async () => { await act(async () => root.render(<BoardTaskDialog board={board([])} api={{ edit }} onClose={() => root.render(null)} />)); };
+    const title = (value: string) => act(() => inputValue(document.querySelector<HTMLInputElement>('[data-board-task-dialog] form input')!, value));
+    const leave = async () => { await act(async () => { document.querySelector('[data-board-task-dialog] form')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }); };
+    return { keys, open, title, leave };
+  };
+
+  it('keeps its key after a lost answer, when the window was closed and opened too', async () => {
+    const { keys, open, title, leave } = setup([lost, lost, refused]);
+    await open();
+    title('Release');
+    await click('Add task');
+    await click('Add task');
+    await leave();
+    await open();
+    // A refusal of the repeat does not say what became of the first one.
+    await click('Add task');
+    await click('Add task');
+    expect(keys).toHaveLength(4);
+    expect(keys[0]).not.toBe('');
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('is a new request when the text changed, after a refusal, and after Undo', async () => {
+    const { keys, open, title, leave } = setup([lost, refused, lost]);
+    await open();
+    title('Release');
+    await click('Add task');
+    title('Release notes');
+    await click('Add task');
+    await click('Add task');
+    await leave();
+    await open();
+    await click('Undo');
+    title('Release notes');
+    await click('Add task');
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it('sends the key to the hub and to a machine, and none with another edit', async () => {
+    const command = vi.fn(async () => ({}));
+    const hub = boardEditApi(command, [BOARD_EDIT_CAPABILITY], 'owner');
+    await hub.edit?.('p', { create: { title: 'A' } }, 'k');
+    expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', create: { title: 'A' } } }, 'k');
+    await hub.edit?.('p', { archive: { taskId: 't-1' } });
+    expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', archive: { taskId: 't-1' } } });
   });
 });
 

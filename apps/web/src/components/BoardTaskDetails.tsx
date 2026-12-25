@@ -6,6 +6,7 @@ import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { mayHaveHappened } from '../net/errorText';
 import { boardEditError, boardProblem, boardText, PRIORITIES, type BoardProblem, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
+import { newRequestKey } from '../net/requestKey';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
@@ -107,7 +108,9 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
 }
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 // Like a room left in Team chat, these words live only in this window. Lock and sign-out clear them.
-type TaskDraft = { original: Draft; value: Draft; uncertain: boolean };
+type TaskDraft = { original: Draft; value: Draft; uncertain: boolean; sent?: SentTask };
+/** ADR-0208: the new task as it was last sent, and the key it went with. `lost`: it may have been made, so the key stays with it. */
+type SentTask = { task: string; key: string; lost: boolean };
 type NoteDraft = { key: string; text: string; uncertain: boolean };
 // A later refusal cannot rule out an earlier save whose answer never came.
 const uncertainSave = (error: unknown) => boardEditError(error) === 'board-task-answer-lost' || mayHaveHappened(error);
@@ -138,6 +141,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   const [draft, setDraft] = useState(restored?.value ?? initial);
   const changed = !!restored && !sameFields(restored.original, initial);
   const uncertain = useRef(restored?.uncertain ?? false);
+  const sent = useRef(restored?.sent);
   const forget = useRef(false);
   const [problem, setProblem] = useState<BoardProblem>('');
   const [pending, setPending] = useState(false);
@@ -152,7 +156,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   useUnsavedForm(edited);
   useWindowDraft(key, () => {
     if (forget.current || !edited) return;
-    return { key, value: { original: restored?.original ?? initial, value: draft, uncertain: uncertain.current } satisfies TaskDraft };
+    return { key, value: { original: restored?.original ?? initial, value: draft, uncertain: uncertain.current, sent: sent.current } satisfies TaskDraft };
   });
   useEffect(() => {
     genRef.current++;
@@ -189,14 +193,21 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
         };
         if (Object.keys(changes).length) await edit(board.projectId, { change: { taskId: task.taskId, ...changes } });
       } else {
-        await edit(board.projectId, { create: { title, detail: body, priority, labels, dependsOn, ...(stage ? { stage } : {}) } });
+        const create = { title, detail: body, priority, labels, dependsOn, ...(stage ? { stage } : {}) };
+        const same = JSON.stringify(create);
+        if (sent.current?.task !== same) sent.current = { task: same, key: newRequestKey(), lost: false };
+        await edit(board.projectId, { create }, sent.current.key);
       }
       if (genRef.current !== gen) return;
       onDone();
     } catch (error) {
       if (genRef.current === gen) {
         forget.current = false;
-        uncertain.current ||= uncertainSave(error);
+        const lost = uncertainSave(error);
+        uncertain.current ||= lost;
+        if (sent.current && lost) sent.current.lost = true;
+        // Refused, so nothing was made: the next press is a new request (an older machine gives a refusal again under its key).
+        else if (!sent.current?.lost) sent.current = undefined;
         setProblem(boardProblem(error));
       }
       // F518905: left by Cancel while it was on its way: said on the board.
@@ -213,7 +224,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   return <form className="grid gap-3" onSubmit={event => void submit(event)}>
     {restored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
       <span role="status">{t(changed ? 'board-draft-changed' : uncertain.current ? 'board-draft-uncertain' : 'board-draft-unsaved')}</span>
-      <Button size="sm" disabled={pending} onClick={() => { uncertain.current = false; restore(undefined); setDraft(initial); setProblem(''); }}>{t('board-draft-undo')}</Button>
+      <Button size="sm" disabled={pending} onClick={() => { uncertain.current = false; sent.current = undefined; restore(undefined); setDraft(initial); setProblem(''); }}>{t('board-draft-undo')}</Button>
     </div>}
     <fieldset disabled={pending} className="m-0 grid min-w-0 gap-3 border-0 p-0">
       <label className={labelStyle}>{t('board-task-field-title')}

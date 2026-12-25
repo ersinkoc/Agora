@@ -58,7 +58,7 @@ describe('Add task over a dropped link (F518994)', () => {
     expect(submit()!.disabled).toBe(false);
     await act(async () => form()!.requestSubmit());
     expect(edit).toHaveBeenCalledTimes(1);
-    expect(edit).toHaveBeenCalledWith('p', { create: expect.objectContaining({ title: 'Write the release notes', detail: 'Mention the new flags.', labels: ['release'] }) });
+    expect(edit).toHaveBeenCalledWith('p', { create: expect.objectContaining({ title: 'Write the release notes', detail: 'Mention the new flags.', labels: ['release'] }) }, expect.any(String));
   });
 
   it('ends when the person may no longer edit: made a viewer with the link live, or back as one after a drop', async () => {

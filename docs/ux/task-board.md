@@ -6,7 +6,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   `board.stage.v1`), **Doing**, **Review** when available, **Blocked** and **Done**; each has an icon, a task count and an empty state.
   To do holds the open tasks a person marked as next, and agents are told to take them first; where this window may add tasks, its head
   has a **+** ("Add a task to To do", at the top of its tab on a phone) that adds the new task there, while **Add task** adds to the
-  Backlog. On a shared board the owner's window puts **Archive all Done…** at the head of Done (t-7127): one confirmation with the count,
+  Backlog. When no answer came, pressing **Add task** again with the same text gives the task already made, not a second one (ADR-0208;
+  a hub or machine from before it makes a second). On a shared board the owner's window puts **Archive all Done…** at the head of Done (t-7127): one confirmation with the count,
   then each Done task is archived in turn with progress and Cancel, stopping at the first refusal and saying why; the board's 1000-card cap
   no longer needs one click per card. Blocked holds the open tasks that wait on a
   task that is not done, the same rule `task_claim` keeps; its cards say so, and keep the column a person put them in for when the wait
