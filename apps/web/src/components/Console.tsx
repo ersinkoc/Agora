@@ -371,9 +371,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const previewMachine = useRef<string | undefined>(undefined);
   if (current?.machineId) previewMachine.current = current.machineId;
   // What is on screen for the sounds and the finished mark: the agents whose own view (the agent or its terminal) is in a visible pane, and
-  // the focused pane's agent when that pane is one of them.
+  // the focused pane's agent when that pane is one of them. The panes are the Agents place: on Home or Projects none of them is looked at.
   const viewPanes = visiblePanes(ws, narrow).filter((p) => p.panel === 'agent' || p.panel === 'terminal');
-  useOnScreen(focusedPane && viewPanes.some((p) => p.id === focusedPane.id) ? agentOf(focusedPane, bindings) : undefined, viewPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x));
+  const lookedAt = shellAt.place === 'agents' ? viewPanes : [];
+  useOnScreen(focusedPane && lookedAt.some((p) => p.id === focusedPane.id) ? agentOf(focusedPane, bindings) : undefined, lookedAt.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x));
   // The tools (Terminal, Changes, Files, File manager) as panes beside the agent in focus. A pane that already shows that tool for that
   // agent comes to the front instead of a second one; a terminal for an agent that is already on screen brings that agent forward.
   const openTool = (panel: ToolPanel, agentId?: string) => {

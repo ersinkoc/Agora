@@ -23,7 +23,7 @@ const agents = ['n1/a', 'n1/b', 'n1/c', 'n1/d'].map(agent);
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { setLanguage('en'); savePlace('agents'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); savePlace('agents');
   forgetLoaded(); });
 
@@ -42,6 +42,12 @@ describe('what the window says is on screen', () => {
     ] }, 'p1');
     expect(onScreen.get().focused).toBe('n1/a');
     expect([...onScreen.get().visible].sort()).toEqual(['n1/a', 'n1/b']);
+  });
+
+  it('is nothing on another place, whatever the panes of Agents would show', () => {
+    savePlace('home');
+    drawWith({ type: 'pane', id: 'p1', panel: 'agent', bind: { agent: 'n1/a' } }, 'p1');
+    expect([onScreen.get().focused, onScreen.get().visible.size]).toEqual([undefined, 0]);
   });
 
   it('has no focused agent when the focused pane is a tool, and nothing once the window is gone', () => {
