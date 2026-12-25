@@ -1927,6 +1927,15 @@ pub(super) fn unread_now(
                         _ => Default::default(),
                     };
                 }
+                if u.count > 0
+                    && !waiting
+                    && matches!(
+                        view.state,
+                        agora_core::AgentState::Idle | agora_core::AgentState::Done
+                    )
+                {
+                    now.in_the_way = mesh.notices().unread_box(id, view.run_id, at);
+                }
                 if keyed {
                     now.with_keys(mesh.unread_keys(&u))
                 } else {
@@ -1949,8 +1958,7 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         wake_reason: now.wake_reason as i32,
         wake_outcome: now.wake_outcome as i32,
         wake_turn: now.wake_turn as i32,
-        // The schema step of 2026-12-25: not said before its own build step.
-        r#box: 0,
+        r#box: now.in_the_way as i32,
     })
 }
 

@@ -378,6 +378,7 @@ snap_struct!(AgentView {
     unread_keys,
     unread_wake_reason,
     unread_wake_outcome,
+    unread_box,
     mesh_reach,
     mesh_reach_reason,
     resources,

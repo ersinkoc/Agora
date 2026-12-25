@@ -810,6 +810,8 @@ fn fitted_window_snapshot(
                 unread_keys: a.unread_keys.clone(),
                 unread_wake_reason: a.unread_wake_reason,
                 unread_wake_outcome: a.unread_wake_outcome,
+                // t-14604 (78).
+                unread_box: a.unread_box,
                 // ADR-0175 decision 6 (65, 66): how mail reaches it, scoped like the agent itself.
                 mesh_reach: a.mesh_reach.clone(),
                 mesh_reach_reason: a.mesh_reach_reason.clone(),
@@ -827,7 +829,6 @@ fn fitted_window_snapshot(
                     .map_or_else(String::new, |p| p.code.clone()),
                 // The schema step of 2026-12-25: each is kept from its own hub step on.
                 unread_wake_turn: 0,
-                unread_box: 0,
                 kept: 0,
                 // t-11594: only what [`with_live_facts`] left for this window.
                 browsers: a.browsers.clone(),

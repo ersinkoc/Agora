@@ -59,7 +59,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
     // The schema step of 2026-12-25: each leaves this list with its own build step.
-    agora_protocol::handshake::MESH_UNREAD_BOX_V1,
     agora_protocol::handshake::MESH_WAKE_TURN_V1,
     agora_protocol::handshake::BROWSER_SEEN_KEPT_V1,
     agora_protocol::handshake::REMOTE_PROXY_V1,
@@ -243,6 +242,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+    // t-14604: why an idle agent cannot be told that messages wait, kept in `AgentSnapshot.unread_box` with its count.
+    agora_protocol::handshake::MESH_UNREAD_BOX_V1,
     // ADR-0175 decision 6 (t-6332 slice C, the hub step): a running agent's last `AgentReachChanged`, in words only, kept in
     // `AgentSnapshot.mesh_reach` and `mesh_reach_reason` and cleared with its process (`agora_hub::projection`); scoped as the agent.
     // No node offers it before its node step, so `an_agents_reach_is_kept_while_it_runs_in_words_only` is its own test.
@@ -6198,6 +6199,7 @@ mod tests {
             agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
             agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
             agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+            agora_protocol::handshake::MESH_UNREAD_BOX_V1,
         ] {
             assert!(HUB_CAPABILITIES.contains(&c));
             assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));

@@ -28,6 +28,8 @@ pub struct UnreadNow {
     pub wake_reason: agora_protocol::v1::UnreadWakeReason,
     /// ADR-0190 Amendment E: the newest direct item's notice began a turn.
     pub wake_turn: agora_protocol::v1::UnreadWakeTurn,
+    /// t-14604: what keeps the node from writing to this idle agent that messages wait.
+    pub in_the_way: agora_protocol::v1::UnreadBox,
 }
 
 impl UnreadNow {
@@ -41,6 +43,7 @@ impl UnreadNow {
             wake_reason: Default::default(),
             wake_outcome: Default::default(),
             wake_turn: Default::default(),
+            in_the_way: Default::default(),
         }
     }
 

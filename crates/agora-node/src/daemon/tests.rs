@@ -1422,6 +1422,96 @@ pub(super) mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-14604: the count of an idle agent says what kept the notice from it at the last look; it goes when the agent works.
+    #[test]
+    fn an_unread_count_says_what_stands_in_the_way_of_an_idle_agent() {
+        use crate::mesh_notice::{Outcome, Route, Seen, Skip, TellIdle, GRACE};
+        use agora_core::AgentState;
+        use agora_protocol::v1::UnreadBox;
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-unread-box-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("events"), "n1").unwrap();
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        for id in ["a", "b"] {
+            mesh.register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "n1".into(),
+                project: "p".into(),
+                label: id.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        }
+        mesh.mesh()
+            .lock()
+            .unwrap()
+            .send_message(&AgentId::new("b"), "a", "one", &[], None, 1_000)
+            .unwrap();
+        let idle = crate::supervisor::AgentView {
+            state: AgentState::Idle,
+            ..view("a", true, false)
+        };
+        let t0 = Instant::now();
+        let seen = Seen {
+            id: idle.id.clone(),
+            run: idle.run_id,
+            kind: "codex".into(),
+            state: AgentState::Idle,
+            route: Some(Route::Terminal),
+            starting: false,
+            waiting: false,
+            unread: mesh.unread_of(std::slice::from_ref(&idle.id)).remove(0).1,
+            helper: true,
+            turned: true,
+            leader_known: false,
+            direct_before_filter: None,
+            enrolled: false,
+            machine: false,
+            input_at: None,
+            no_leader: None,
+        };
+        let notices = mesh.notices();
+        notices.set_policy(TellIdle::All);
+        notices.tick(std::slice::from_ref(&seen), t0, 100_000);
+        let attempt = notices
+            .tick(std::slice::from_ref(&seen), t0 + GRACE, 100_000)
+            .pop()
+            .expect("a notice is due");
+        notices.finished(&attempt, Outcome::Skipped(Skip::Narrow), t0 + GRACE);
+
+        let told = |mark: u64| -> Vec<(u32, i32)> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentUnreadChanged(u) => Some((u.count, u.r#box)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut feed = crate::unread_feed::UnreadFeed::new();
+        s.set_unread_link(true);
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, std::slice::from_ref(&idle), t0);
+        assert_eq!(told(mark), [(1, UnreadBox::TooNarrow as i32)]);
+        let works = crate::supervisor::AgentView {
+            state: AgentState::Working,
+            ..idle
+        };
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &[works], t0 + Duration::from_secs(6));
+        assert_eq!(told(mark), [(1, 0)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn launched(s: &EventSink, id: &str, terminal: bool) {
         s.agent_launched(
             &AgentId::new(id),

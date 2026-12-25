@@ -483,6 +483,8 @@ struct PerRun {
     /// it began a turn.
     awaits_start: Option<(Attempt, Vec<agora_mesh::broker::Overdue>)>,
     wake_observation: Option<(Instant, usize, u64, agora_protocol::v1::UnreadWakeReason)>,
+    /// t-14604: what stood in the way of the last notice this idle run was looked at for, and when ([`Notices::unread_box`]).
+    in_the_way: Option<(Instant, agora_protocol::v1::UnreadBox)>,
     /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
     no_leader_noted: u64,
     first_turn_noted: u64,
@@ -1074,6 +1076,13 @@ impl Notices {
             }
             r.turned = v.turned;
             r.worked |= v.turned || v.state == AgentState::Working;
+            // t-14604: someone is at the box, or the agent works: what the last look saw there no longer holds.
+            if r.in_the_way.is_some_and(|(at, _)| {
+                !matches!(v.state, AgentState::Idle | AgentState::Done)
+                    || v.input_at.is_some_and(|input| input > at)
+            }) {
+                r.in_the_way = None;
+            }
             let seen_at = *r.seen_at.get_or_insert(now);
             // ADR-0147 Amendment C: a helper or an agent running a dispatched task, of a kind the policy covers. ADR-0167: or a
             // structured agent whose run the owner enrolled in standby, woken only for what is addressed to it. Amendment A: or a
@@ -1350,6 +1359,25 @@ impl Notices {
             .unwrap_or_default()
     }
 
+    /// t-14604: what kept the notice from this idle run at the last look, for as long as `agora doctor` says it ([`REPEAT`]): text in
+    /// its input box, or a terminal too narrow. Unspecified: nothing did, or it is not known any more. Never any text of the box.
+    pub(crate) fn unread_box(
+        &self,
+        id: &AgentId,
+        run: Option<[u8; 16]>,
+        now: Instant,
+    ) -> agora_protocol::v1::UnreadBox {
+        let s = self.s();
+        let repeat = s.timing.repeat;
+        s.runs
+            .get(id)
+            .filter(|r| r.run == run)
+            .and_then(|r| r.in_the_way)
+            .filter(|(at, _)| now.saturating_duration_since(*at) < repeat)
+            .map(|(_, what)| what)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn unread_outcome(
         &self,
         id: &AgentId,
@@ -1507,6 +1535,25 @@ impl Notices {
                 if matches!(outcome, Outcome::Skipped(_)) && r.leader_claim == Some(attempt.newest)
                 {
                     r.leader_claim = None;
+                }
+                match outcome {
+                    Outcome::Skipped(Skip::OccupiedBox) => {
+                        r.in_the_way = Some((now, agora_protocol::v1::UnreadBox::HoldsText));
+                    }
+                    Outcome::Skipped(Skip::Narrow) => {
+                        r.in_the_way = Some((now, agora_protocol::v1::UnreadBox::TooNarrow));
+                    }
+                    // No look at the box was taken: what the last one saw stays.
+                    Outcome::Skipped(
+                        Skip::Busy
+                        | Skip::Input
+                        | Skip::Consent
+                        | Skip::Budget
+                        | Skip::NoLeader
+                        | Skip::FirstTurn
+                        | Skip::Fault,
+                    ) => {}
+                    _ => r.in_the_way = None,
                 }
                 if !clearing {
                     r.tried = Some((
@@ -3530,6 +3577,74 @@ mod tests {
         assert_eq!(refresh(&view, true), Why::Busy);
         view.waiting = true;
         assert_eq!(refresh(&view, true), Why::Unspecified);
+    }
+
+    /// t-14604: a look that found text in the box, or no room for the notice, is said of that run until the notice reaches it, someone
+    /// types there, it works, another run takes its place, or the look is older than the repeat time.
+    #[test]
+    fn what_stands_in_the_way_of_a_notice_is_said_until_it_no_longer_holds() {
+        use agora_protocol::v1::UnreadBox;
+        let start = Instant::now();
+        let view = Seen {
+            route: Some(Route::Terminal),
+            ..seen(AgentState::Idle, unread(1, 1, 1))
+        };
+        let tried = |outcome| {
+            let n = on();
+            n.tick(std::slice::from_ref(&view), start, 100_000);
+            let at = start + GRACE;
+            let attempt = n
+                .tick(std::slice::from_ref(&view), at, 100_000)
+                .pop()
+                .expect("a notice is due");
+            n.finished(&attempt, outcome, at);
+            (n, at)
+        };
+        let says = |n: &Notices, at| n.unread_box(&view.id, view.run, at);
+        for (skip, word) in [
+            (Skip::OccupiedBox, UnreadBox::HoldsText),
+            (Skip::Narrow, UnreadBox::TooNarrow),
+        ] {
+            let (n, at) = tried(Outcome::Skipped(skip));
+            assert_eq!(says(&n, at), word);
+            assert_eq!(
+                n.unread_box(&view.id, Some([9; 16]), at),
+                UnreadBox::Unspecified,
+                "another run"
+            );
+            assert_eq!(says(&n, at + REPEAT), UnreadBox::Unspecified, "too old");
+            // A look that was not taken changes nothing; one that found the box free clears it.
+            let next = n
+                .tick(std::slice::from_ref(&view), at + RETRY, 100_000)
+                .pop()
+                .expect("tried again");
+            n.finished(&next, Outcome::Skipped(Skip::Busy), at + RETRY);
+            assert_eq!(says(&n, at + RETRY), word);
+            let typed = Seen {
+                input_at: Some(at + RETRY),
+                ..view.clone()
+            };
+            n.tick(&[typed], at + RETRY, 100_000);
+            assert_eq!(says(&n, at + RETRY), UnreadBox::Unspecified, "typed");
+
+            let (n, at) = tried(Outcome::Skipped(skip));
+            let works = Seen {
+                state: AgentState::Working,
+                ..view.clone()
+            };
+            n.tick(&[works], at + SEC, 100_000);
+            assert_eq!(says(&n, at + SEC), UnreadBox::Unspecified, "works");
+
+            let (n, at) = tried(Outcome::Skipped(skip));
+            let next = n
+                .tick(std::slice::from_ref(&view), at + RETRY, 100_000)
+                .pop()
+                .expect("tried again");
+            n.finished(&next, Outcome::Typed, at + RETRY);
+            assert_eq!(says(&n, at + RETRY), UnreadBox::Unspecified, "delivered");
+        }
+        let (n, at) = tried(Outcome::Skipped(Skip::NotReady(None)));
+        assert_eq!(says(&n, at), UnreadBox::Unspecified);
     }
 
     #[test]

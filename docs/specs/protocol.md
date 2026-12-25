@@ -3331,10 +3331,10 @@ Errors: `agent.pausing`, `agent.pause_open`, `agent.pause_gone`, `node.resource_
 
 ### The schema step of 2026-12-25
 
-Schema step built; nobody states one of its capabilities yet, and each part's own section says more once it is built. The table, with who
+Schema step built; a capability is stated from its own build step on (`mesh.unread_box.v1` is), and each part's own section says more once it is built. The table, with who
 writes and reads each part and what an older version does: [the supplement](../reviews/2026-12-25-schema-step-supplement.md).
 - **Why mail waits, and that a turn began.** `AgentUnreadChanged.box` (8: text in the agent's box, or a terminal too narrow; t-14604, with
-  `mesh.unread_box.v1`) and `wake_turn` (7; ADR-0190 Amendment E, with `mesh.wake_turn.v1`); the last ones are `AgentSnapshot.unread_box`
+  `mesh.unread_box.v1`; built, see "What stands in the way" below) and `wake_turn` (7; ADR-0190 Amendment E, with `mesh.wake_turn.v1`); the last ones are `AgentSnapshot.unread_box`
   (78) and `unread_wake_turn` (74). A link that did not agree gets the count without them (`gated_events.rs`).
 - **Kept through a restart** (ADR-0202 part 3): `kept` is `YES`, `NO` or not known, in `AgentStarted` (44), `AgentInterrupted` (15) and
   `AgentSnapshot` (79).
@@ -3796,6 +3796,14 @@ the field. The hub keeps the last outcome in `AgentSnapshot.unread_wake_outcome`
 or window ignores the field. For a sender on another machine, the outcome notice uses `MeshPost.node_notice` word `outcome` only
 between nodes that agreed on `mesh.wake_notice.v1`; its body shape is in `docs/specs/mesh-tools.md`. Fixtures:
 `schema/fixtures/mesh-unread-wake-outcome/` (`crates/agora-protocol/tests/mesh_unread_wake_outcome.rs`).
+
+**What stands in the way (t-14604).** On a node link that negotiated `mesh.unread.v1` and `mesh.unread_box.v1`, `AgentUnreadChanged.box`
+(8) says why the node could not write its notice to an idle terminal agent at the last look: `UNREAD_BOX_HOLDS_TEXT` (text stands in the
+input box) or `UNREAD_BOX_TOO_NARROW` (not even the short notice fits). Never any of the text. It goes when the notice reaches the agent,
+a later look finds something else, someone types there, the agent works, another run takes its place, the count drops to 0, or the look is
+older than 5 minutes; a change follows the count's five-second limit. The hub keeps it in `AgentSnapshot.unread_box` (78), cleared as
+`unread_wake_reason` is, and a value it does not know as unspecified. On any other link `gated_events::for_link` strips the field, and an
+older hub or window shows the count alone. `agora doctor` on the machine names the same agents.
 
 ### How mail reaches an agent (ADR-0175 decision 6)
 

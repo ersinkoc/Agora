@@ -520,6 +520,8 @@ pub struct AgentView {
     pub unread_keys: Vec<u64>,
     pub unread_wake_reason: i32,
     pub unread_wake_outcome: i32,
+    /// t-14604: that event's `box`, why the node cannot tell this idle agent that messages wait; cleared as the reason above is.
+    pub unread_box: i32,
     /// ADR-0175 decision 6 (t-6332 slice C): the last `AgentReachChanged` of its running process, how mail reaches it (`waiting`,
     /// `wake`, `unread`, `none`, ...) and why for `none`; words only, each at most 32 bytes of `[a-z_]` (any other clears both).
     /// Cleared with the unread count; empty from an older node or a link that did not agree on `mesh.reach.v1`.
@@ -2084,6 +2086,7 @@ impl View {
                     a.unread_keys.clear();
                     a.unread_wake_reason = 0;
                     a.unread_wake_outcome = 0;
+                    a.unread_box = 0;
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
                     a.resources = None;
@@ -2189,6 +2192,7 @@ impl View {
                     for a in self.agents.values_mut().filter(|a| a.node_id == e.node_id) {
                         a.unread_wake_reason = 0;
                     a.unread_wake_outcome = 0;
+                    a.unread_box = 0;
                     }
                     n.online = e.up;
                     if e.up {
@@ -2458,6 +2462,7 @@ impl View {
                         unread_keys: Vec::new(),
                         unread_wake_reason: 0,
                         unread_wake_outcome: 0,
+                        unread_box: 0,
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
                         resources: None,
@@ -2544,6 +2549,7 @@ impl View {
                         unread_keys: Vec::new(),
                         unread_wake_reason: 0,
                         unread_wake_outcome: 0,
+                        unread_box: 0,
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
                         resources: None,
@@ -2565,6 +2571,7 @@ impl View {
                 a.unread_keys.clear();
                     a.unread_wake_reason = 0;
                     a.unread_wake_outcome = 0;
+                    a.unread_box = 0;
                 a.mesh_reach.clear();
                 a.mesh_reach_reason.clear();
                 a.resources = None;
@@ -2616,6 +2623,7 @@ impl View {
                     a.unread_keys = agora_protocol::unread_keys_kept(e.count, &e.keys);
                     a.unread_wake_outcome = if e.count > 0 { e.wake_outcome() as i32 } else { 0 };
                     a.unread_wake_reason = if e.count > 0 { e.wake_reason() as i32 } else { 0 };
+                    a.unread_box = if e.count > 0 { e.r#box() as i32 } else { 0 };
                 }
             }
             Body::AgentSessionReported(e) => {
@@ -2767,6 +2775,7 @@ impl View {
                     a.unread_keys.clear();
                     a.unread_wake_reason = 0;
                     a.unread_wake_outcome = 0;
+                    a.unread_box = 0;
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
                     a.resources = None;
@@ -6769,7 +6778,7 @@ pub(crate) mod tests {
                 wake_reason: agora_protocol::v1::UnreadWakeReason::Busy as i32,
                 wake_outcome: agora_protocol::v1::UnreadWakeOutcome::AcceptedWaiting as i32,
                 wake_turn: 0,
-                r#box: 0,
+                r#box: agora_protocol::v1::UnreadBox::HoldsText as i32,
             })
         };
         let keys = |v: &View| {
@@ -6820,9 +6829,14 @@ pub(crate) mod tests {
                 v.agents["n1/a"].unread_wake_outcome,
                 agora_protocol::v1::UnreadWakeOutcome::AcceptedWaiting as i32
             );
+            assert_eq!(
+                v.agents["n1/a"].unread_box,
+                agora_protocol::v1::UnreadBox::HoldsText as i32
+            );
             v.apply(&ev("n1", seq + 2, end));
             assert_eq!(keys(&v), (0, Vec::new()), "{n}");
             assert_eq!(v.agents.get("n1/a").map_or(0, |a| a.unread_wake_outcome), 0);
+            assert_eq!(v.agents.get("n1/a").map_or(0, |a| a.unread_box), 0);
             seq += 3;
         }
     }
