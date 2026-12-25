@@ -424,11 +424,12 @@ pub(crate) fn run(
             // before the look, so its link is seen and kept. The guard is let go before anything is printed (Codex review of F1032).
             let url = format!("wss://{dial}");
             // ADR-0212: asked before the save, since a running node sets the record aside at its next dial.
-            let stays =
-                agora_node::daemon::record_of_another_hub(&crate::home().join("data"), &v.ca_pem);
+            let data = crate::home().join("data");
+            let stays = agora_node::daemon::record_of_another_hub(&data, &v.ca_pem);
             let saved = hold_link(&link).and_then(|held| {
                 let d = decide(held.dir(), &id, &v.ca_pem, &v.cert_pem, replace);
                 if d == Decision::Store {
+                    held.leave_other(&data, &v.ca_pem)?;
                     held.store(&url, &id, &v.ca_pem, &v.cert_pem, &key_pem)?;
                 }
                 Ok(d)

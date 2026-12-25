@@ -30,6 +30,15 @@ pub fn read_before(dir: &Path) -> Option<HubRecord> {
         agora_platform::read_small_regular_file_no_follow(&dir.join(BEFORE_FILE), MAX_FILE).ok()?;
     HubRecord::decode(bytes.as_slice()).ok()
 }
+/// Which CA this node pinned when it took [`FILE`] (`<record hash> <fingerprint>`), written before the record: whether a kept record that
+/// names another CA than the pinned one is a follow that stopped halfway ([`reconcile`] finishes it) or the record of an Agora this
+/// machine has left ([`leave_strange`]). Without one that names the kept record (a version before this took it), [`stands`] says how it
+/// is told.
+pub const FROM_FILE: &str = "hub-record.from";
+
+/// How a kept record set aside for another Agora is named: `hub-record.left-<fingerprint>.<unix_secs>` ([`set_aside`]).
+pub const LEFT: &str = "left-";
+
 /// The last offer this node refused because another record of the same pair, or a record of another Agora, was offered
 /// (`<code> <epoch> <serial> <signer> <at ms>`): what `agora status` shows the owner. Other refusals (stale, untrusted, malformed) are
 /// in the node's log and its device-trust log only.
@@ -99,6 +108,26 @@ fn pins(pinned_ca_pem: &str, fingerprint: &str) -> bool {
     fingerprints(pinned_ca_pem).first().map(String::as_str) == Some(fingerprint)
 }
 
+/// The fingerprint [`pins`] goes by, as [`FROM_FILE`] writes it.
+fn pinned_as(pinned_ca_pem: &str) -> String {
+    let first = fingerprints(pinned_ca_pem).into_iter().next();
+    first.unwrap_or_else(|| "none".into())
+}
+
+/// The note of the CA `r` was taken from ([`FROM_FILE`]), for the caller to write before the record.
+fn from_note(r: &HubRecord, pinned_ca_pem: &str) -> String {
+    format!("{} {}\n", record_hash(r), pinned_as(pinned_ca_pem))
+}
+
+/// The fingerprint of the CA pinned when `r` was taken, when the note beside it is `r`'s.
+fn came_from(dir: &Path, r: &HubRecord) -> Option<String> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&dir.join(FROM_FILE), 256).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    let (hash, from) = text.trim().split_once(' ')?;
+    (hash == record_hash(r)).then(|| from.to_string())
+}
+
 /// The record this node keeps, or `None` (none taken, or a file that is not one: too large, a link, not a record).
 pub fn read(dir: &Path) -> Option<HubRecord> {
     let bytes =
@@ -145,12 +174,29 @@ pub fn read_file(path: &Path) -> Option<HubRecord> {
 }
 
 /// ADR-0086 step 3: keeps `r` as this node's record (written whole, durable, owner-only), for `agora node follow` after its checks; a
-/// record kept before it is kept as the one before when `r` moves the pin (its addresses, for the proof-only notify).
-pub fn keep(dir: &Path, r: &HubRecord) -> std::io::Result<()> {
+/// record kept before it is kept as the one before when `r` moves the pin (its addresses, for the proof-only notify). First of all it notes
+/// the CA pinned now ([`FROM_FILE`]), so a follow that stops anywhere after this is finished by the node itself ([`reconcile`]).
+pub fn keep(dir: &Path, r: &HubRecord, pinned_ca_pem: &str) -> std::io::Result<()> {
+    keep_with(
+        dir,
+        r,
+        pinned_ca_pem,
+        &agora_platform::write_private_durable,
+    )
+}
+
+/// [`keep`], writing with `write`: for the tests of a stop between two writes.
+pub fn keep_with(
+    dir: &Path,
+    r: &HubRecord,
+    pinned_ca_pem: &str,
+    write: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    write(&dir.join(FROM_FILE), from_note(r, pinned_ca_pem).as_bytes())?;
     if let Some(k) = read(dir).filter(|k| k.epoch < r.epoch) {
-        agora_platform::write_private_durable(&dir.join(BEFORE_FILE), &k.encode_to_vec())?;
+        write(&dir.join(BEFORE_FILE), &k.encode_to_vec())?;
     }
-    agora_platform::write_private_durable(&dir.join(FILE), &r.encode_to_vec())
+    write(&dir.join(FILE), &r.encode_to_vec())
 }
 
 /// The epoch of the record this node keeps (0: none): what its `Hello` states.
@@ -399,6 +445,11 @@ pub fn offer(
             (true, Some(pin)) => Some(pin),
             (false, _) => None,
         };
+        agora_platform::write_private_durable(
+            &place.dir.join(FROM_FILE),
+            from_note(r, &place.ca_pem).as_bytes(),
+        )
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record"))?;
         // A takeover's record: the one before is kept for its addresses (the proof-only notify dials them).
         if let (true, Some(k)) = (new_ca, &kept) {
             let _ = agora_platform::write_private_durable(
@@ -485,9 +536,145 @@ fn trust_stamp(
         .collect()
 }
 
+/// What a kept record is to the CA this machine pins now ([`stands`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// It names that CA.
+    Here,
+    /// A takeover of the hub with that CA, whose own CA is not pinned yet: the follow stopped halfway.
+    Unfinished,
+    /// Neither: this machine has since been joined to another Agora.
+    Left,
+}
+
+/// What the kept record `r` is to the CA pinned now. [`FROM_FILE`] says it for certain. A record a version before this took has no such
+/// note; then the record kept before it says it, and where that says nothing, whether this node ever reached a hub at `r`'s epoch
+/// ([`connected`]): once it did, the follow was finished, and another CA pinned now is a join's. Only a node that never reached one is
+/// taken as unfinished, as it always was.
+fn stands(dir: &Path, r: &HubRecord, pinned_ca_pem: &str) -> Stands {
+    if pins(pinned_ca_pem, &r.ca_fingerprint) {
+        return Stands::Here;
+    }
+    let pinned = pinned_as(pinned_ca_pem);
+    let unfinished = r.epoch >= 2
+        && match came_from(dir, r) {
+            Some(from) => from == pinned,
+            None => {
+                read_before(dir).is_some_and(|b| {
+                    b.group_id == r.group_id && b.epoch < r.epoch && b.ca_fingerprint == pinned
+                }) || connected(dir).is_none_or(|e| e < r.epoch)
+            }
+        };
+    if unfinished {
+        Stands::Unfinished
+    } else {
+        Stands::Left
+    }
+}
+
+/// A join to another Agora: the kept record, when it does not name the CA `ca_pem` of the hub joined now, is set aside
+/// ([`set_aside`]) before the new link is saved, so that Agora's CA is never pinned again by it and its epoch never told to the new hub.
+/// Joining the same hub again keeps it. A file that is no record goes too: it says nothing of this hub. One that cannot be read just now
+/// (its rights, the disk) is an error and nothing moves: it may be this hub's, with the epoch this node must not forget. Returns where
+/// the record is now.
+pub fn leave_for(dir: &Path, ca_pem: &str, unix_secs: u64) -> std::io::Result<Option<PathBuf>> {
+    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let kept = match read_kept(dir) {
+        Ok(kept) => kept,
+        // A folder, a link, far too long: no record, whatever its rights.
+        Err(_)
+            if std::fs::symlink_metadata(dir.join(FILE))
+                .is_ok_and(|m| !m.is_file() || m.len() > MAX_FILE) =>
+        {
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    if kept.is_some_and(|r| pins(ca_pem, &r.ca_fingerprint)) {
+        return Ok(None);
+    }
+    set_aside(dir, unix_secs)
+}
+
+/// Before a dial: a kept record that names neither the CA `pinned_ca_pem` the link folder holds now nor a takeover of its hub is the
+/// record of an Agora this machine has left (joined to another one by a version before [`leave_for`], or offered once more by the old hub
+/// during the join). It is set aside, never deleted, and said in the log and by `agora doctor`. Never on a hub's word.
+pub fn leave_strange(dir: &Path, pinned_ca_pem: &str, unix_secs: u64) {
+    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(r) = read(dir).filter(|r| stands(dir, r, pinned_ca_pem) == Stands::Left) else {
+        return;
+    };
+    match set_aside(dir, unix_secs) {
+        Ok(to) => crate::log_line!(
+            "hub record: the one kept (epoch {}) is of another Agora than the one this machine is joined to; kept as {}",
+            r.epoch,
+            to.unwrap_or_default().display()
+        ),
+        Err(e) => crate::log_line!(
+            "hub record: the one kept (epoch {}) is of another Agora and cannot be set aside: {e}",
+            r.epoch
+        ),
+    }
+}
+
+/// Renames the kept record and what is noted beside it to free names; the record first, since without its notes it could be read as a
+/// follow that stopped halfway. A stop before the rest leaves notes that name no kept record. Returns where the record went.
+fn set_aside(dir: &Path, unix_secs: u64) -> std::io::Result<Option<PathBuf>> {
+    let label = read(dir)
+        .map(|r| r.ca_fingerprint)
+        .filter(|f| is_hash(f))
+        .unwrap_or_else(|| "unknown".into());
+    let mut end = format!("{LEFT}{label}.{unix_secs}");
+    let taken = |end: &str| {
+        BESIDE
+            .iter()
+            .any(|n| std::fs::symlink_metadata(dir.join(format!("{n}.{end}"))).is_ok())
+    };
+    let mut n = 1;
+    while taken(&end) {
+        n += 1;
+        end = format!("{LEFT}{label}.{unix_secs}-{n}");
+    }
+    let mut went = None;
+    for name in BESIDE {
+        let to = dir.join(format!("{name}.{end}"));
+        let moved = std::fs::rename(dir.join(name), &to);
+        if crate::if_there::none_if_missing(moved)?.is_some() && name == FILE {
+            went = Some(to);
+        }
+    }
+    Ok(went)
+}
+
+/// The kept record and every file about it, in the order [`set_aside`] renames them.
+const BESIDE: [&str; 7] = [
+    FILE,
+    FROM_FILE,
+    BEFORE_FILE,
+    CONNECTED_FILE,
+    REFUSED_FILE,
+    UNTRUSTED_FILE,
+    OFFERED_FILE,
+];
+
+/// The records [`set_aside`] kept in `dir`, by name, for `agora doctor`.
+pub fn left(dir: &Path) -> Vec<PathBuf> {
+    let prefix = format!("{FILE}.{LEFT}");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found
+}
+
 /// ADR-0086 step 3: before a dial, finishes a follow that stopped between keeping a takeover's record and pinning its CA (a crash, a
 /// full disk). The kept record is checked again (its signer one of the owner's own devices trusted here now, the signature over its
 /// bytes, its CA certificate hashing to its fingerprint) before its CA is pinned; a record that no longer passes pins nothing.
+/// Only the hub whose takeover it is ([`stands`]) is left for it: a machine since joined to another Agora stays there.
 /// Returns the CA pinned, when it pinned one.
 pub fn reconcile(
     dir: &Path,
@@ -498,7 +685,7 @@ pub fn reconcile(
 ) -> Option<String> {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
     let r = read(dir)?;
-    if r.epoch < 2 || pins(pinned_ca_pem, &r.ca_fingerprint) {
+    if stands(dir, &r, pinned_ca_pem) != Stands::Unfinished {
         return None;
     }
     if !takeover_passes(&r, devices, now_ms) {
@@ -538,10 +725,10 @@ pub fn followed_ca(
 }
 
 /// ADR-0212: whether the owner signed that the hub whose CA's fingerprint is `from` went on as the hub whose CA is `to_pem`: the kept
-/// record passes [`reconcile`]'s checks here, names `to_pem`, and is the takeover of `from`. That last is said by the record this node
-/// followed before it or, when it followed none (`agora node follow`, where the person confirmed the CA), by the CA the link folder
-/// pinned before that epoch. A kept record that only names `to_pem` is not enough: a machine that followed a takeover, joined another
-/// Agora and came back still keeps it.
+/// record passes [`reconcile`]'s checks here, names `to_pem`, and is the takeover of `from`. That last is said by the note of the CA it was
+/// taken from ([`FROM_FILE`]), by the record this node followed before it or, when it followed none (`agora node follow`, where the
+/// person confirmed the CA), by the CA the link folder pinned before that epoch. A kept record that only names `to_pem` is not enough: a
+/// machine that followed a takeover, joined another Agora and came back may still keep it.
 pub fn followed_from(
     dir: &Path,
     from: &str,
@@ -556,6 +743,9 @@ pub fn followed_from(
     };
     if !pins(to_pem, &r.ca_fingerprint) || !takeover_passes(&r, devices, now_ms) {
         return false;
+    }
+    if came_from(dir, &r).is_some_and(|f| f == from && !pins(to_pem, &f)) {
+        return true;
     }
     match read_before(dir) {
         Some(b) => b.group_id == r.group_id && b.epoch < r.epoch && b.ca_fingerprint == from,
@@ -762,7 +952,7 @@ pub(crate) mod tests {
             );
             assert!(!takeover_passes(&r, &devices, now), "{case}: kept record");
             // Kept before the fix: neither pinned by reconcile nor served as the followed CA.
-            keep(&d, &r).unwrap();
+            keep(&d, &r, "").unwrap();
             assert_eq!(followed_ca(&d, &devices, now), None, "{case}");
         }
         // A pinned PEM stands for its first certificate only: a bundle pinned before the fix does not make its second one "pinned".
@@ -839,7 +1029,7 @@ pub(crate) mod tests {
         let kept = |name: &str| {
             let d = base.join(name);
             std::fs::create_dir_all(&d).unwrap();
-            keep(&d, &r).unwrap();
+            keep(&d, &r, "").unwrap();
             d
         };
         let d = kept("seen");
@@ -1136,6 +1326,7 @@ pub(crate) mod tests {
         keep(
             &state,
             &sign(&mine, record(&followed, 2, 1, ""), "web-mine"),
+            &started.0,
         )
         .unwrap();
         put("ca.pem", &followed.0);
@@ -1348,10 +1539,10 @@ pub(crate) mod tests {
         let said = |from: &str, to: &str| followed_from(&d, from, to, &devices, None, now);
         assert!(!said(&old.1, &new.0), "no record");
         let first = sign(&mine, record(&old, 1, 1, ""), "web-mine");
-        keep(&d, &first).unwrap();
+        keep(&d, &first, &old.0).unwrap();
         assert!(!said(&other.1, &old.0), "a first record is no takeover");
         let takeover = sign(&mine, record(&new, 2, 1, &record_hash(&first)), "web-mine");
-        keep(&d, &takeover).unwrap();
+        keep(&d, &takeover, &old.0).unwrap();
         assert!(said(&old.1, &new.0));
         assert!(!said(&other.1, &new.0), "back from another Agora");
         assert!(!said(&old.1, &other.0), "the record names another CA");
@@ -1375,12 +1566,172 @@ pub(crate) mod tests {
         }
         std::fs::remove_file(d.join(BEFORE_FILE)).unwrap();
         agora_platform::write_private_durable(&d.join(FILE), &takeover.encode_to_vec()).unwrap();
+        assert!(said(&old.1, &new.0), "the note of the CA it was taken from");
+        assert!(!said(&other.1, &new.0));
+        std::fs::remove_file(d.join(FROM_FILE)).unwrap();
         assert!(!said(&old.1, &new.0), "nothing says whose takeover it is");
         let pin = Before(old.0.clone());
         let by_folder = |from: &str| followed_from(&d, from, &new.0, &devices, Some(&pin), now);
         assert!(by_folder(&old.1));
         assert!(!by_folder(&other.1));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15485: whether a kept record that names another CA than the pinned one is a follow to finish or an Agora this machine left. The
+    /// note of the CA it was taken from says it; without one (a version before this took the record) the record before it, then whether a
+    /// hub at its epoch was ever reached. A record left is set aside whole, under a free name, once.
+    #[test]
+    fn a_kept_record_of_an_agora_this_machine_left_moves_nothing_and_is_set_aside() {
+        let base = dir("left");
+        let file = base.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mine = key();
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let (old, new, other) = (ca(), ca(), ca());
+        let now = crate::grants::now_ms();
+        let first = sign(&mine, record(&old, 1, 1, ""), "web-mine");
+        let takeover = sign(&mine, record(&new, 2, 1, &record_hash(&first)), "web-mine");
+        // What is on disk, the CA pinned now, and whether the follow is finished (else: the record is left).
+        type Case<'a> = (&'a str, bool, bool, Option<u64>, &'a (String, String), bool);
+        let cases: [Case; 9] = [
+            ("noted, unfinished", true, true, None, &old, true),
+            (
+                "noted, joined elsewhere",
+                true,
+                true,
+                Some(2),
+                &other,
+                false,
+            ),
+            (
+                "noted, never reached, joined",
+                true,
+                true,
+                None,
+                &other,
+                false,
+            ),
+            ("noted, no record before", true, false, None, &old, true),
+            ("old version, unfinished", false, true, None, &old, true),
+            (
+                "old version, joined elsewhere",
+                false,
+                true,
+                Some(2),
+                &other,
+                false,
+            ),
+            (
+                "old version, no record before",
+                false,
+                false,
+                None,
+                &old,
+                true,
+            ),
+            (
+                "old version, once elsewhere",
+                false,
+                false,
+                Some(1),
+                &old,
+                true,
+            ),
+            (
+                "old version, reached, joined",
+                false,
+                false,
+                Some(2),
+                &other,
+                false,
+            ),
+        ];
+        for (i, (what, noted, before, reached, pinned, finishes)) in cases.into_iter().enumerate() {
+            let d = base.join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            if before {
+                keep(&d, &first, &old.0).unwrap();
+            }
+            keep(&d, &takeover, &old.0).unwrap();
+            if !noted {
+                std::fs::remove_file(d.join(FROM_FILE)).unwrap();
+            }
+            if let Some(epoch) = reached {
+                note_connected(&d, epoch);
+            }
+            let pins = Pins::default();
+            leave_strange(&d, &pinned.0, 7);
+            let moved = reconcile(&d, &pinned.0, &devices, &pins, now);
+            assert_eq!(moved.is_some(), finishes, "{what}");
+            assert_eq!(epoch(&d), if finishes { 2 } else { 0 }, "{what}");
+            let names = |suffix: &str| {
+                BESIDE
+                    .iter()
+                    .filter(|n| d.join(format!("{n}{suffix}")).exists())
+                    .count()
+            };
+            let end = format!(".{LEFT}{}.7", new.1);
+            if finishes {
+                assert!(left(&d).is_empty(), "{what}");
+            } else {
+                assert_eq!(left(&d), [d.join(format!("{FILE}{end}"))], "{what}");
+                assert_eq!(names(""), 0, "{what}");
+                assert_eq!(
+                    names(&end),
+                    1 + usize::from(noted) + usize::from(before) + usize::from(reached.is_some()),
+                    "{what}"
+                );
+            }
+        }
+        // Pinned as it should be: nothing moves. A join to the same hub keeps the record; one to another sets it aside, and a second
+        // record left in the same second gets a name of its own.
+        let d = base.join("join");
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(leave_for(&d, &other.0, 7).unwrap(), None, "none kept");
+        keep(&d, &takeover, &old.0).unwrap();
+        leave_strange(&d, &new.0, 7);
+        assert_eq!(leave_for(&d, &new.0, 7).unwrap(), None);
+        assert_eq!(epoch(&d), 2);
+        let one = leave_for(&d, &other.0, 7).unwrap().unwrap();
+        assert_eq!(epoch(&d), 0);
+        assert_eq!(read_file(&one), Some(takeover.clone()));
+        keep(&d, &takeover, &old.0).unwrap();
+        let two = leave_for(&d, &other.0, 7).unwrap().unwrap();
+        assert_ne!(one, two);
+        assert_eq!(read_file(&two), Some(takeover.clone()));
+        // The old hub, still connected during the join, offers its record once more: it is left at the next dial.
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: new.0.clone(),
+            pin: None,
+        };
+        offer(&place, &devices, &takeover, now).unwrap();
+        assert_eq!(
+            reconcile(&d, &other.0, &devices, &Pins::default(), now),
+            None
+        );
+        leave_strange(&d, &other.0, 8);
+        assert_eq!((epoch(&d), left(&d).len()), (0, 3));
+        // A file that is no record says nothing of the hub joined now, so it goes too.
+        std::fs::write(d.join(FILE), b"not a record").unwrap();
+        let odd = leave_for(&d, &other.0, 9).unwrap().unwrap();
+        assert!(odd.ends_with(format!("{FILE}.{LEFT}unknown.9")));
+        std::fs::create_dir_all(d.join(FILE)).unwrap();
+        assert!(leave_for(&d, &other.0, 10).unwrap().is_some());
+        // One that cannot be read just now may be this very hub's: nothing moves.
+        #[cfg(unix)]
+        {
+            keep(&d, &takeover, &old.0).unwrap();
+            seal(&d.join(FILE), 0o000);
+            // The administrator reads every file.
+            if std::fs::read(d.join(FILE)).is_err() {
+                leave_for(&d, &new.0, 11).unwrap_err();
+                leave_for(&d, &other.0, 11).unwrap_err();
+            }
+            seal(&d.join(FILE), 0o600);
+            assert_eq!(epoch(&d), 2);
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// t-2416: the browser signs the record before the machine trusts it (the guides' order). The refusal stands while trust does not

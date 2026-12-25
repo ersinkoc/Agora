@@ -4941,6 +4941,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                             crate::grants::now_ms(),
                                         ) {
                                             ca = Some(moved);
+                                        } else if let Some(pinned) = &ca {
+                                            // Only by the folder's own CA: while it cannot be read, nothing is judged.
+                                            let secs = crate::grants::now_ms() / 1000;
+                                            crate::hub_record::leave_strange(dir, pinned, secs);
                                         }
                                     }
                                     // t-966: also after a takeover it followed (the folder's CA is then the kept record's).

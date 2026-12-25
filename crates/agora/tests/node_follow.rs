@@ -340,7 +340,7 @@ fn a_newer_record_taken_while_the_question_stands_is_not_replaced() {
             .to_vec();
         r
     };
-    agora_node::hub_record::keep(&data, &old(1)).unwrap();
+    agora_node::hub_record::keep(&data, &old(1), &m.old_ca).unwrap();
     let newer = old(3);
     let (_, file) = takeover(&m, &m.owner, "web-owner");
     let mut cfg = PtyConfig::new(vec![

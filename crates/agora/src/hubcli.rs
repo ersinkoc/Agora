@@ -4322,7 +4322,7 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0212: asked before the save, since a running node sets the record aside at its next dial.
     let data = o.data.clone().unwrap_or_else(|| home().join("data"));
     let stays = agora_node::daemon::record_of_another_hub(&data, &ca_pem);
-    match enroll_and_save_with_devices(url, &ca_pem, code, id) {
+    match enroll_and_save_with_devices(&data, url, &ca_pem, code, id) {
         Ok((dir, devices)) => {
             let notice = if before.needs_restart() {
                 key!("cli-enrolled-restart")
@@ -4359,6 +4359,10 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
                 key,
                 &[("address", url.as_str().into()), ("reason", reason.into())],
             );
+            ExitCode::from(1)
+        }
+        Err(EnrollFailure::NotSaved(reason)) => {
+            say.err(key!("cli-enroll-not-saved"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
         Err(EnrollFailure::Other(reason)) => {
@@ -4461,6 +4465,8 @@ pub(crate) enum EnrollFailure {
     AnswerInvalid(&'static str),
     /// The hub was not reached, or the connection failed: the system's own text (F517957).
     Link(String),
+    /// The hub took this machine, but the result could not be saved here (the system's text): the one-time code is used up.
+    NotSaved(String),
     Other(String),
 }
 
@@ -4477,6 +4483,7 @@ pub(crate) fn enroll_unless_linked(
 ) -> Result<bool, EnrollFailure> {
     enroll_into(
         &link_dir(),
+        &home().join("data"),
         LINK_GUARD_WAIT,
         url,
         ca_pem,
@@ -4497,8 +4504,10 @@ pub(crate) fn enroll_unless_linked(
 /// keeps one live certificate per node id and revokes the earlier ones when it issues a new one, so of two enrollments of one machine
 /// the one that asked the hub last has the certificate that works, and it must also be the one that saves last. With the guard held
 /// from before the hub is asked to after the save, the enrollments of this machine ask and save in the same order.
+#[allow(clippy::too_many_arguments)]
 fn enroll_into(
     dir: &Path,
+    data: &Path,
     wait: std::time::Duration,
     url: &str,
     ca_pem: &str,
@@ -4524,8 +4533,9 @@ fn enroll_into(
                 now,
             )
             .map_err(EnrollFailure::AnswerInvalid)?;
-            held.store(url, id, &r.ca_pem, &r.cert_pem, &key_pem)
-                .map_err(|e| EnrollFailure::Other(e.to_string()))?;
+            held.leave_other(data, &r.ca_pem)
+                .and_then(|()| held.store(url, id, &r.ca_pem, &r.cert_pem, &key_pem))
+                .map_err(|e| EnrollFailure::NotSaved(e.to_string()))?;
             Ok(Some(r.devices))
         }
         Err(LinkError::Refused(code)) => Err(EnrollFailure::Refused(code)),
@@ -4541,13 +4551,14 @@ fn enroll_into(
 /// registered (ADR-0061: candidates the owner may trust here). The folder's guard is held from before the hub is asked to the end of the
 /// save ([`enroll_into`]).
 pub(crate) fn enroll_and_save_with_devices(
+    data: &Path,
     url: &str,
     ca_pem: &str,
     code: &str,
     id: &str,
 ) -> Result<(PathBuf, Vec<agora_protocol::v1::DeviceInfo>), EnrollFailure> {
     let dir = link_dir();
-    let devices = enroll_into(&dir, LINK_GUARD_WAIT, url, ca_pem, id, true, &|csr| {
+    let devices = enroll_into(&dir, data, LINK_GUARD_WAIT, url, ca_pem, id, true, &|csr| {
         enroll(url, ca_pem, code, id, csr)
     })?;
     Ok((dir, devices.unwrap_or_default()))
@@ -4692,6 +4703,24 @@ impl HeldLink {
             [url, id, ca_pem, cert_pem, key_pem],
             &agora_platform::write_private,
         )
+    }
+
+    /// The person joins the hub whose CA is `ca_pem`: what this machine keeps of another Agora's hub is set aside, never deleted, before
+    /// the new link is saved ([`Self::store`]). In the data folder `data` that is its hub record, which would pin that Agora's CA again
+    /// and tell its epoch to the new hub; in this folder the CAs and addresses from before its takeovers, whose names a takeover of the
+    /// new hub needs. A stop before the save leaves the old link, whose hub offers its record again.
+    pub(crate) fn leave_other(&self, data: &Path, ca_pem: &str) -> std::io::Result<()> {
+        let secs = server::now_ms() / 1000;
+        if agora_node::hub_record::leave_for(data, ca_pem, secs)?.is_none() {
+            return Ok(());
+        }
+        for e in std::fs::read_dir(&self.dir)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("ca.pem.before-") || name.starts_with("url.before-") {
+                std::fs::rename(e.path(), self.dir.join(format!("left-{secs}.{name}")))?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -5037,6 +5066,7 @@ mod store_tests {
         let pin = test_ca().cert_pem();
         let first = enroll_into(
             &dir,
+            &dir,
             LINK_GUARD_WAIT,
             "wss://h:1",
             pin,
@@ -5045,6 +5075,7 @@ mod store_tests {
             &|csr| {
                 let asked = Cell::new(false);
                 let r = enroll_into(
+                    &dir,
                     &dir,
                     std::time::Duration::ZERO,
                     "wss://h:1",
@@ -5067,6 +5098,7 @@ mod store_tests {
         assert_eq!(*second.borrow(), Some((true, false)));
         let later = enroll_into(
             &dir,
+            &dir,
             LINK_GUARD_WAIT,
             "wss://h:1",
             pin,
@@ -5084,6 +5116,7 @@ mod store_tests {
         let refused = tmp("enroll-refused");
         let r = enroll_into(
             &refused,
+            &refused,
             LINK_GUARD_WAIT,
             "wss://h:1",
             pin,
@@ -5098,6 +5131,86 @@ mod store_tests {
         let _ = std::fs::remove_dir_all(refused);
     }
 
+    /// t-15485: joining another Agora sets the hub record of the one before aside, with the CAs from before its takeovers, and saves the
+    /// new link after it. A refusal or a lost connection moves nothing; joining the same hub again keeps the record; a stop between the
+    /// two leaves the old link as it was.
+    #[test]
+    fn joining_another_agora_leaves_the_hub_record_of_the_one_before() {
+        use agora_node::hub_record;
+        let ca = test_ca();
+        let other = agora_hub::ca::Ca::generate("another CA").unwrap();
+        let of = |pem: &str| agora_protocol::v1::HubRecord {
+            epoch: 2,
+            ca_fingerprint: hub_record::fingerprints(pem)[0].clone(),
+            ca_cert_pem: pem.into(),
+            ..Default::default()
+        };
+        let machine = |name: &str, r: &agora_protocol::v1::HubRecord| {
+            let d = tmp(name);
+            let (link, data) = (d.join("link"), d.join("data"));
+            std::fs::create_dir_all(&link).unwrap();
+            std::fs::create_dir_all(&data).unwrap();
+            for (f, text) in [
+                ("node-id", "me"),
+                ("ca.pem", "old"),
+                ("ca.pem.before-2", "older"),
+            ] {
+                std::fs::write(link.join(f), text).unwrap();
+            }
+            hub_record::keep(&data, r, "").unwrap();
+            (d, link, data)
+        };
+        type Ask<'a> = &'a dyn Fn(&str) -> Result<agora_protocol::v1::EnrollResponse, LinkError>;
+        let join = |link: &Path, data: &Path, ask: Ask| {
+            enroll_into(
+                link,
+                data,
+                FREE_WAIT,
+                "wss://h:1",
+                ca.cert_pem(),
+                "me",
+                true,
+                ask,
+            )
+        };
+        let (d, link, data) = machine("leave-other", &of(other.cert_pem()));
+        assert!(join(&link, &data, &|_| Err(LinkError::Refused(
+            "enroll.bad_code".into()
+        )))
+        .is_err());
+        assert!(join(&link, &data, &|_| Err(LinkError::Silent)).is_err());
+        assert_eq!(hub_record::epoch(&data), 2);
+        assert_eq!(std::fs::read_to_string(link.join("ca.pem")).unwrap(), "old");
+        // The stop between the two.
+        let held = hold_link_within(&link, FREE_WAIT).unwrap();
+        held.leave_other(&data, ca.cert_pem()).unwrap();
+        drop(held);
+        assert_eq!(hub_record::epoch(&data), 0);
+        assert_eq!(std::fs::read_to_string(link.join("ca.pem")).unwrap(), "old");
+        assert!(link.join("node-id").exists());
+        assert!(!link.join("ca.pem.before-2").exists());
+        hub_record::keep(&data, &of(other.cert_pem()), "").unwrap();
+        assert!(matches!(
+            join(&link, &data, &|csr| Ok(answer(csr))),
+            Ok(Some(_))
+        ));
+        assert_eq!(hub_record::epoch(&data), 0);
+        assert_eq!(hub_record::left(&data).len(), 2);
+        assert_eq!(
+            std::fs::read_to_string(link.join("ca.pem")).unwrap(),
+            ca.cert_pem()
+        );
+        let _ = std::fs::remove_dir_all(d);
+        let (d, link, data) = machine("leave-same", &of(ca.cert_pem()));
+        assert!(matches!(
+            join(&link, &data, &|csr| Ok(answer(csr))),
+            Ok(Some(_))
+        ));
+        assert_eq!(hub_record::epoch(&data), 2);
+        assert!(link.join("ca.pem.before-2").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     /// t-832 F2300: what the hub answers an enrollment is kept only when it is right for this machine: a certificate for another key
     /// or another node id, or a CA that is not the one pinned, is refused (each by its check's name) and nothing is written; the right
     /// answer is kept, also when the certificate starts an hour after this machine's clock (a clock behind, ADR-0085 Amendment A).
@@ -5108,6 +5221,7 @@ mod store_tests {
         let (_, other_csr) = agora_hub::ca::new_device_request().unwrap();
         let d = tmp("f2300-good");
         let r = enroll_into(
+            &d,
             &d,
             LINK_GUARD_WAIT,
             "wss://h:1",
@@ -5146,6 +5260,7 @@ mod store_tests {
         for (i, (what, bad)) in cases.iter().enumerate() {
             let d = tmp(&format!("f2300-bad-{i}"));
             let r = enroll_into(
+                &d,
                 &d,
                 LINK_GUARD_WAIT,
                 "wss://h:1",
@@ -5258,17 +5373,33 @@ mod store_tests {
         let pin = test_ca().cert_pem();
         let (d, h, b) = (&dir, &hub, &by_name);
         std::thread::scope(|s| {
-            let first = enroll_into(d, LINK_GUARD_WAIT, "wss://h:1", pin, "me", false, &|csr| {
-                s.spawn(move || {
-                    let r = enroll_into(d, LINK_GUARD_WAIT, "wss://h:1", pin, "me", true, &|csr| {
-                        h("by name", csr)
+            let first = enroll_into(
+                d,
+                d,
+                LINK_GUARD_WAIT,
+                "wss://h:1",
+                pin,
+                "me",
+                false,
+                &|csr| {
+                    s.spawn(move || {
+                        let r = enroll_into(
+                            d,
+                            d,
+                            LINK_GUARD_WAIT,
+                            "wss://h:1",
+                            pin,
+                            "me",
+                            true,
+                            &|csr| h("by name", csr),
+                        );
+                        *b.lock().unwrap() = Some(r.is_ok());
                     });
-                    *b.lock().unwrap() = Some(r.is_ok());
-                });
-                // Time for the command by name to ask the hub, were it not kept out.
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                h("agora", csr)
-            });
+                    // Time for the command by name to ask the hub, were it not kept out.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    h("agora", csr)
+                },
+            );
             assert!(matches!(first, Ok(Some(_))));
         });
         assert_eq!(*by_name.lock().unwrap(), Some(true));

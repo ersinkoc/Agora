@@ -1888,7 +1888,10 @@ fn enroll_self(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
     match enroll_unless_linked(&own_hub_url(listen), &ca_pem, &code, &id) {
         Ok(_) => Ok(()),
         Err(
-            EnrollFailure::Refused(code) | EnrollFailure::Other(code) | EnrollFailure::Link(code),
+            EnrollFailure::Refused(code)
+            | EnrollFailure::Other(code)
+            | EnrollFailure::NotSaved(code)
+            | EnrollFailure::Link(code),
         ) => Err(failed(say, &code)),
         Err(EnrollFailure::AnswerInvalid(what)) => {
             say.err(key!("cli-enroll-answer-invalid"), &[("what", what.into())]);

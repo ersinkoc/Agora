@@ -444,6 +444,7 @@ cli-open-url-usage = Give one address: agora open-url ADDRESS
 cli-open-url-no-agent = This program could not send its link to the window. If the agent shows the link, open it in the agent’s pane.
 cli-open-url-unreachable = This machine's Agora did not answer, so the address was not offered.
 doctor-event-buffer-set-aside = An update buffer set aside with "agora wing reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
+doctor-hub-record-kept-aside = What this machine kept about an Agora it has left is at { $detail }. Agora no longer reads or deletes it; remove it by hand when you no longer need it.
 doctor-activity-kept-aside = The activity record from before this machine joined another Agora is kept at { $detail } ({ $size } MB). Agora never sends or deletes it; remove it by hand when you no longer need it.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
@@ -928,6 +929,7 @@ cli-hub-code = Enrollment code: { $code } (valid for 10 minutes). On the other m
 cli-enrolled = This machine is enrolled as { $id }. Start it with "agora wing run"; it will connect to your Agora by itself. Saved in { $dir }.
 cli-enrolled-restart = This machine is enrolled as { $id }. Saved in { $dir }. To use its new connection, run `agora down`, then `agora` on this machine.
 cli-record-stays = This Agora sees what happens from now on. The earlier activity record stays on this machine: { $path }
+cli-enroll-not-saved = The Agora accepted this machine, but the result could not be saved here: { $reason }. The code is used up. Put that right, then ask for a new code.
 cli-enroll-refused = Your Agora refused to enroll this machine ({ $code }). The code may be wrong, expired or already used.
 cli-enroll-unreachable = Could not reach your Agora at { $address } ({ $reason }). Is it running, and is the address right? Nothing was saved.
 cli-enroll-kept-off = Could not reach your Agora at { $address }: macOS answered "{ $reason }". If your Agora is running, this Mac has not let `agora` reach the local network: allow `agora` in System Settings > Privacy & Security > Local Network, then run the command again. Nothing was saved.
@@ -1649,7 +1651,7 @@ join-closed = Your Agora ended the conversation before it answered. Nothing was 
 join-unexpected = Your Agora answered in a way this machine does not accept. Nothing was saved.
 join-name-hint = The certificate for your Agora has to name the address you typed. Ask the owner to start your Agora with `--name { $name }`.
 join-certificate-invalid = What your Agora sent did not check out ({ $what }). Nothing was saved.
-join-store-failed = The result could not be saved: { $reason }
+join-store-failed = The result could not be saved: { $reason }. Put that right, then join again: the owner has to approve this machine once more.
 join-settings-unsaved = This machine's settings could not be saved. Run `agora` to set it up.
 frontdoor-join-address = Your Agora’s address (like 192.168.1.20:7443; Enter if you do not have it):
 

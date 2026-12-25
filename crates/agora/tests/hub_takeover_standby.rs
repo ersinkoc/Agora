@@ -1740,7 +1740,7 @@ fn a_takeover_made_elsewhere_while_the_question_stands_stops_this_one() {
     let mut other = rig.record.clone();
     other.epoch = 2;
     other.hub_name = "mac".into();
-    agora_node::hub_record::keep(&rig.laptop.join("data"), &other).unwrap();
+    agora_node::hub_record::keep(&rig.laptop.join("data"), &other, "").unwrap();
     std::thread::sleep(Duration::from_millis(900));
     p.write_input(b"blackview\r").unwrap();
     let status = p.wait().unwrap();

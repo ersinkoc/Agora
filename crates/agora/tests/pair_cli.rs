@@ -1177,6 +1177,98 @@ fn a_link_made_while_the_join_waited_is_kept_unless_the_person_asked_to_replace_
     assert!(key.contains("PRIVATE KEY"), "{text}");
 }
 
+/// t-15484, t-15485: `agora join --replace` on a machine of another Agora that was once taken over: the hub record it kept is set aside,
+/// the new link is saved, and the person is told where the earlier activity record stays. A join the owner refuses moves nothing. One
+/// whose record cannot be read just now saves nothing and says the owner has to approve again.
+#[test]
+fn a_machine_that_joins_another_agora_leaves_what_it_kept_of_the_one_before() {
+    use agora_node::hub_record;
+    let root = tmp("leaves");
+    let old_ca = agora_hub::ca::Ca::generate("old")
+        .unwrap()
+        .cert_pem()
+        .to_string();
+    let fingerprint = hub_record::fingerprints(&old_ca)[0].clone();
+    let kept = agora_protocol::v1::HubRecord {
+        epoch: 2,
+        ca_fingerprint: fingerprint.clone(),
+        ca_cert_pem: old_ca.clone(),
+        ..Default::default()
+    };
+    let joins = |name: &str, answer: &str, readable: bool| {
+        let hub = hub(&root.join(format!("hub-{name}")));
+        let owner_home = root.join(format!("owner-{name}"));
+        std::fs::create_dir_all(&owner_home).unwrap();
+        let machine = root.join(name);
+        let (link, data) = (machine.join("link"), machine.join("data"));
+        std::fs::create_dir_all(&link).unwrap();
+        std::fs::create_dir_all(data.join("events")).unwrap();
+        for (f, text) in [
+            ("ca.pem", old_ca.as_str()),
+            ("url", "wss://old:1"),
+            ("node-id", "old"),
+        ] {
+            std::fs::write(link.join(f), text).unwrap();
+        }
+        std::fs::write(data.join("events").join("hub-ca"), &fingerprint).unwrap();
+        hub_record::keep(&data, &kept, "").unwrap();
+        #[cfg(unix)]
+        if !readable {
+            use std::os::unix::fs::PermissionsExt;
+            let none = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(data.join(hub_record::FILE), none).unwrap();
+        }
+        let _ = readable;
+        let mut owner = hub.open(&owner_home);
+        let address = format!("localhost:{}", hub.port);
+        let mut m = join(&machine, &address, &["--id", name, "--replace"]);
+        m.wait_for("Number ");
+        owner.wait_for("wants to join");
+        owner.answer(answer);
+        let (ok, text) = m.finish();
+        let now = |f: &str| std::fs::read_to_string(link.join(f)).unwrap();
+        let left = hub_record::left(&data);
+        (
+            ok,
+            now("node-id"),
+            now("ca.pem") == old_ca,
+            left,
+            data,
+            text,
+        )
+    };
+    let (ok, id, on_old, left, data, text) = joins("taken", "y\r", true);
+    assert!(ok, "{text}");
+    assert_eq!((id.as_str(), on_old), ("taken", false), "{text}");
+    assert_eq!(hub_record::epoch(&data), 0, "{text}");
+    assert_eq!(
+        hub_record::read_file(&left[0]),
+        Some(kept.clone()),
+        "{text}"
+    );
+    let events = data.join("events").display().to_string();
+    assert!(text.contains("stays on this machine"), "{text}");
+    assert!(text.contains(&events), "{text}");
+    let (ok, id, on_old, left, data, text) = joins("refused", "n\r", true);
+    assert!(!ok, "{text}");
+    assert_eq!((id.as_str(), on_old), ("old", true), "{text}");
+    assert_eq!((hub_record::epoch(&data), left.len()), (2, 0), "{text}");
+    assert!(!text.contains("stays on this machine"), "{text}");
+    #[cfg(unix)]
+    {
+        let (ok, id, on_old, left, data, text) = joins("unread", "y\r", false);
+        // The administrator reads every file.
+        if std::fs::read(data.join(hub_record::FILE)).is_err() {
+            assert!(
+                !ok && text.contains("approve this machine once more"),
+                "{text}"
+            );
+            assert_eq!((id.as_str(), on_old), ("old", true), "{text}");
+            assert!(left.is_empty(), "{text}");
+        }
+    }
+}
+
 /// Audit F1032: the join's second look at "already joined" used to come before it took the link folder's guard, so a save that was
 /// under way then (another `agora` enrolling with its own hub, `agora node enroll`) passed it with `node-id` removed; the join waited for
 /// the guard and then overwrote the link that save had just completed, without `--replace`. The order is forced: the test is that

@@ -170,29 +170,11 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         Ok(Taken::New { new_ca, .. }) => new_ca,
     };
     // The order an offered record follows: kept first (durable), then the CA pinned, under the link folder's guard.
-    if hub_record::keep(&data, &r).is_err() {
+    let (link, write) = (held.dir(), &agora_platform::write_private_durable);
+    if save(link, &data, &r, new_ca, &pinned, write).is_err() {
+        // Once the record is kept, it pins its CA at the node's next dial (`hub_record::reconcile`).
         say.err(key!("cli-follow-failed"), &[]);
         return ExitCode::from(1);
-    }
-    if new_ca {
-        let before = held.dir().join(format!("ca.pem.before-{}", r.epoch));
-        // The folder's own address first (the old one kept beside the CA before, once per epoch), then the CA, as `Renewer::pin_ca`
-        // does (t-832): `reconcile` finishes a follow only while the CA is not pinned, so a stop between two writes is finished at the
-        // node's next dial, and a renewal and a later start reach the new hub.
-        let pinned_ok = hub_record::first_url(&r).is_none_or(|url| {
-            let kept = held.dir().join(format!("url.before-{}", r.epoch));
-            (kept.exists()
-                || read("url")
-                    .is_none_or(|old| agora_platform::write_private(&kept, old.as_bytes()).is_ok()))
-                && agora_platform::write_private(&held.dir().join("url"), url.as_bytes()).is_ok()
-        }) && agora_platform::write_private(&before, pinned.as_bytes()).is_ok()
-            && agora_platform::write_private(&held.dir().join("ca.pem"), r.ca_cert_pem.as_bytes())
-                .is_ok();
-        if !pinned_ok {
-            // The kept record pins its CA at the node's next dial (`hub_record::reconcile`).
-            say.err(key!("cli-follow-failed"), &[]);
-            return ExitCode::from(1);
-        }
     }
     say.out(
         key!("cli-follow-done"),
@@ -202,4 +184,131 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         ],
     );
     ExitCode::SUCCESS
+}
+
+/// Every write of a follow, in order: the record with what is noted beside it ([`hub_record::keep_with`]), then, when `new_ca`, the link
+/// folder `link` (whose guard the caller holds; `pinned` is its CA until now): the folder's own address first (the old one kept beside
+/// the CA before, once per epoch), then the CA, as `Renewer::pin_ca` does (t-832). `reconcile` finishes a follow only while the CA is not
+/// pinned, so a stop between two writes is finished at the node's next dial, and a renewal and a later start reach the new hub.
+fn save(
+    link: &std::path::Path,
+    data: &std::path::Path,
+    r: &agora_protocol::v1::HubRecord,
+    new_ca: bool,
+    pinned: &str,
+    write: &dyn Fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    hub_record::keep_with(data, r, pinned, write)?;
+    if !new_ca {
+        return Ok(());
+    }
+    if let Some(url) = hub_record::first_url(r) {
+        let kept = link.join(format!("url.before-{}", r.epoch));
+        if !kept.exists() {
+            if let Ok(old) = std::fs::read_to_string(link.join("url")) {
+                write(&kept, old.as_bytes())?;
+            }
+        }
+        write(&link.join("url"), url.as_bytes())?;
+    }
+    write(
+        &link.join(format!("ca.pem.before-{}", r.epoch)),
+        pinned.as_bytes(),
+    )?;
+    write(&link.join("ca.pem"), r.ca_cert_pem.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use agora_node::uplink_client::CertSource;
+
+    /// The link folder as the node pins in it.
+    struct Folder(std::path::PathBuf);
+    impl CertSource for Folder {
+        fn current(&self) -> Option<(String, String)> {
+            None
+        }
+        fn welcomed(&self, _capabilities: &[String]) {}
+        fn accepted(&self, _cert_pem: &str) {}
+        fn current_ca(&self) -> Option<String> {
+            std::fs::read_to_string(self.0.join("ca.pem")).ok()
+        }
+        fn pin_ca(&self, ca_pem: &str, _epoch: u64, _url: Option<&str>) -> std::io::Result<()> {
+            std::fs::write(self.0.join("ca.pem"), ca_pem)
+        }
+    }
+
+    /// t-15485: `agora node follow` stopped between any two of its writes, on a machine that kept no record: before the record is kept
+    /// nothing changed, and from then on the next dial finishes it. Never does the machine lose the record or end on no hub.
+    #[test]
+    fn a_follow_that_stops_anywhere_is_finished_at_the_next_dial() {
+        let cert = |n: &str| {
+            agora_hub::ca::Ca::generate(n)
+                .unwrap()
+                .cert_pem()
+                .to_string()
+        };
+        let (old_ca, new_ca) = (cert("old"), cert("new"));
+        let (owner, _) = agora_tui::device::Device::generate().unwrap();
+        let now = agora_node::grants::now_ms();
+        let mut r = agora_protocol::v1::HubRecord {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 2,
+            serial: 1,
+            hub_name: "new".into(),
+            addresses: vec!["new.local:7443".into()],
+            ca_fingerprint: hub_record::fingerprints(&new_ca)[0].clone(),
+            ca_cert_pem: new_ca.clone(),
+            issued_at_ms: now,
+            signer_device_id: owner.id.clone(),
+            ..Default::default()
+        };
+        r.signature = owner
+            .sign(&agora_protocol::hub_record::signed_message(&r))
+            .unwrap();
+        let base = std::env::temp_dir().join(format!("agora-follow-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut whole = false;
+        for stop in 0.. {
+            let (link, data) = (
+                base.join(format!("{stop}/link")),
+                base.join(format!("{stop}/data")),
+            );
+            std::fs::create_dir_all(&link).unwrap();
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::write(link.join("ca.pem"), &old_ca).unwrap();
+            std::fs::write(link.join("url"), "wss://old.local:7443").unwrap();
+            let trusted = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+            agora_node::device_trust::confirm(&trusted, &owner.id, &owner.public_key(), true)
+                .unwrap();
+            let devices = agora_node::device_trust::DeviceTrust::new("laptop", &trusted);
+            let left = std::cell::Cell::new(stop);
+            let write = |p: &std::path::Path, b: &[u8]| {
+                if left.get() == 0 {
+                    return Err(std::io::Error::other("stopped"));
+                }
+                left.set(left.get() - 1);
+                std::fs::write(p, b)
+            };
+            whole = save(&link, &data, &r, true, &old_ca, &write).is_ok();
+            // The next dial, as the uplink does it.
+            let folder = Folder(link.clone());
+            let ca = folder.current_ca().unwrap();
+            let moved = hub_record::reconcile(&data, &ca, &devices, &folder, now);
+            hub_record::leave_strange(&data, &folder.current_ca().unwrap(), 1);
+            let kept = hub_record::read(&data).is_some();
+            assert_eq!(kept, stop >= 2, "stop {stop}");
+            assert_eq!(moved.is_some(), kept && !whole, "stop {stop}");
+            let pinned = if kept { &new_ca } else { &old_ca };
+            assert_eq!(&folder.current_ca().unwrap(), pinned, "stop {stop}");
+            assert!(hub_record::left(&data).is_empty(), "stop {stop}");
+            if whole {
+                break;
+            }
+        }
+        assert!(whole);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

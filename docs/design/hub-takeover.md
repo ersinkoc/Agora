@@ -142,7 +142,8 @@ The same epoch with another CA is still refused.
 since B issues from the new CA, the node's old client certificate is B's to check, and A is refused by the epoch floor):
 - the order is: verify the record, keep it (durable), write `link/ca.pem` as **the new CA alone** (atomic, under the link folder's
   guard), then dial. The CA before is kept as `link/ca.pem.before-<E>` for diagnostics only and **is never read for trust**;
-- a crash between keeping the record and pinning its CA is finished before the next dial (`hub_record::reconcile`): the kept record
+- a crash between keeping the record and pinning its CA is finished before the next dial (`hub_record::reconcile`), only while the CA
+  pinned is the one the record was taken from (a machine since joined to another Agora stays there, t-15485): the kept record
   is checked again (the owner's device trusted here now, the signature, the CA hashing to its fingerprint, alone in its PEM) and only
   then pinned. So the folder never pins a CA without the record that names it;
 - the dial trusts only the first certificate of `link/ca.pem` (F2415: a folder that pinned a PEM with a certificate appended, before a

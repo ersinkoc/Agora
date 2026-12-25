@@ -612,6 +612,134 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     }
 }
 
+/// A machine that followed a takeover of its Agora joins another one (another owner, another group, a CA of its own): t-15485: before,
+/// the kept hub record pinned the old CA again and the machine reached neither. It stays where the person joined it, there and back.
+#[test]
+fn a_machine_that_followed_a_takeover_can_join_another_agora() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let root = tmp("leaves");
+    let (owner, _) = agora_tui::device::Device::generate().unwrap();
+    let hub = |name: &str| {
+        let ca = Ca::generate(name).unwrap();
+        let store = SqliteStore::open(&root.join(format!("{name}.db"))).unwrap();
+        let (cert, key) = enroll(&store, &ca, "laptop");
+        let pem = ca.cert_pem().to_string();
+        let h = start_hub(store, ca, None, 0);
+        h.facts(name);
+        (h, pem, cert, key)
+    };
+    // The hub that took over its first Agora, at epoch 2.
+    let (old, old_ca, cert, key) = hub("old");
+    register_owner(&old.state.hub, &owner);
+    let facts = old.state.hub.record_facts().unwrap();
+    let before_ca = Ca::generate("before").unwrap().cert_pem().to_string();
+    let record = |epoch: u64, ca: &str, before: String| {
+        signed(
+            &owner,
+            HubRecord {
+                group_id: old.state.hub.group_id().unwrap(),
+                epoch,
+                serial: 1,
+                hub_name: facts.name.clone(),
+                addresses: facts.addresses.clone(),
+                ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca).unwrap(),
+                ca_cert_pem: ca.to_string(),
+                previous_record_hash: before,
+                issued_at_ms: server::now_ms(),
+                ..Default::default()
+            },
+        )
+    };
+    let first = record(1, &before_ca, String::new());
+    let takeover = record(2, &old_ca, agora_hub::hub_record::record_hash(&first));
+    old.state
+        .hub
+        .publish_hub_record(first, server::now_ms())
+        .unwrap();
+    old.state
+        .hub
+        .take_over(&takeover, server::now_ms())
+        .unwrap();
+    let old_url = format!("wss://localhost:{}", old.addr.port());
+    let mut m = Machine::start("leaver", "laptop", &old_url, &old_ca, &cert, &key, &owner);
+    let within = Duration::from_secs(60);
+    wait("the machine at epoch 2", within, || {
+        old.online("laptop") && m.epoch() == 2
+    });
+    let link = m.dir.join("link");
+    let put = |url: &str, ca: &str, cert: &str, key: &str| {
+        for (f, text) in [
+            ("url", url),
+            ("ca.pem", ca),
+            ("cert.pem", cert),
+            ("key.pem", key),
+        ] {
+            std::fs::write(link.join(f), text).unwrap();
+        }
+    };
+    let pinned = || std::fs::read_to_string(link.join("ca.pem")).unwrap();
+    // The person joins another Agora with a version that leaves the kept record in place: the next dial sets it aside.
+    m.uplink = None;
+    let (new, new_ca, new_cert, new_key) = hub("new");
+    let new_url = format!("wss://localhost:{}", new.addr.port());
+    put(&new_url, &new_ca, &new_cert, &new_key);
+    std::fs::remove_file(m.data.join(agora_node::hub_record::FROM_FILE)).unwrap();
+    m.connect(&new_url, &new_ca, &new_cert, &new_key);
+    wait("the machine where it joined", within, || {
+        new.online("laptop")
+    });
+    assert_eq!(pinned(), new_ca);
+    assert_eq!(std::fs::read_to_string(link.join("url")).unwrap(), new_url);
+    assert_eq!(m.epoch(), 0, "its Hello says no epoch");
+    assert_eq!(agora_node::hub_record::left(&m.data).len(), 1);
+    let claim = |h: &HubProc| {
+        use agora_hub::store::EventStore;
+        let store = h.state.hub.store();
+        store.setting("hub.newer_epoch_claim").unwrap()
+    };
+    assert_eq!(claim(&new), None);
+    // Back to the first Agora, as `agora join` does it: it offers its record again and the machine takes it.
+    m.uplink = None;
+    agora_node::hub_record::leave_for(&m.data, &old_ca, 1).unwrap();
+    put(&old_url, &old_ca, &cert, &key);
+    m.connect(&old_url, &old_ca, &cert, &key);
+    wait("the machine back at epoch 2", within, || {
+        old.online("laptop") && m.epoch() == 2
+    });
+    // And away again, as `agora join` does it.
+    m.uplink = None;
+    wait("the machine gone from the new hub", within, || {
+        !new.online("laptop")
+    });
+    let kept = agora_node::hub_record::leave_for(&m.data, &new_ca, 2).unwrap();
+    put(&new_url, &new_ca, &new_cert, &new_key);
+    m.connect(&new_url, &new_ca, &new_cert, &new_key);
+    wait("the machine at the other hub again", within, || {
+        new.online("laptop")
+    });
+    assert_eq!((m.epoch(), claim(&new)), (0, None));
+    // What the epoch would have done there: a machine that says it is told that hub is superseded.
+    m.uplink = None;
+    let mut said = agora_node::hub_record::read_file(&kept.unwrap()).unwrap();
+    said.ca_fingerprint = agora_hub::hub_record::ca_fingerprint(&new_ca).unwrap();
+    said.ca_cert_pem = new_ca.clone();
+    agora_node::hub_record::keep(&m.data, &said, &new_ca).unwrap();
+    m.connect(&new_url, &new_ca, &new_cert, &new_key);
+    wait("the new hub to hear of an epoch", within, || {
+        claim(&new).is_some()
+    });
+    m.uplink = None;
+    old.stop();
+    new.stop();
+    let home = m.dir.clone();
+    drop(m);
+    for d in [&home, &root] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 /// A TCP relay in front of hub A for one machine's path, which can be cut while A keeps running: cut, it ends every connection it
 /// carries and drops each new one at once (what a pulled cable or a dead switch port does to a machine's link); healed, it carries
 /// again. Not a restart: A never stops.

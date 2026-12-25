@@ -1670,6 +1670,12 @@ node with no record, a refused record or no hub keeps its agents running.
   or a new offer. A record whose signature verified but refused because this machine cannot read its `device-revocations` file whole
   (`device.trust_file_unreadable`, t-11955) is kept and noted the same way, with its own code, and `agora status` and `agora doctor`
   name the file to fix instead of the device to trust.
+- **Joining another Agora leaves the record.** Beside the record the node notes the CA it was taken from (`<data>/hub-record.from`).
+  `agora join` and `agora node enroll` to a hub with another CA than the record's rename the record and all that is noted beside it to
+  `<name>.left-<fingerprint>.<seconds>` before they save the new link, so the old CA is never pinned again and the new hub is never told
+  its epoch. A join that fails moves nothing, and joining the same hub again keeps the record. Before a dial, a kept record that names
+  neither the CA pinned now nor the takeover of its hub is set aside in the same way (a join by an earlier version), never on a hub's
+  word. `agora doctor` names each record set aside; Agora never reads or deletes it again.
 - **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
   none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
   connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit

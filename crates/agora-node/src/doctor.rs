@@ -999,6 +999,12 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         out.push(c);
     }
 
+    // t-15485: the hub records of Agoras this machine has left; never read again, never removed by Agora.
+    for left in crate::hub_record::left(data_dir) {
+        let path = left.display().to_string();
+        out.push(check("hub-record-kept-aside", Status::Ok, path));
+    }
+
     out.push(check(
         "skip-permissions",
         Status::Ok,
@@ -3472,6 +3478,31 @@ mod tests {
 
     fn key(n: u8) -> String {
         format!("04{}", format!("{n:02x}").repeat(64))
+    }
+
+    /// t-15485: a hub record set aside for another Agora is named; the one in use and what is noted beside it are not.
+    #[test]
+    fn a_hub_record_kept_from_an_agora_this_machine_left_is_named() {
+        let d = tmp("record-left");
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        for name in [
+            "hub-record",
+            "hub-record.before",
+            "hub-record.before.left-ab.5",
+        ] {
+            std::fs::write(d.join(name), b"x").unwrap();
+        }
+        assert!(find(&authority(&d, &p, 1_000), "hub-record-kept-aside").is_empty());
+        let left = d.join("hub-record.left-ab.5");
+        std::fs::write(&left, b"x").unwrap();
+        let c = authority(&d, &p, 1_000);
+        let got = find(&c, "hub-record-kept-aside");
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].status, got[0].detail.clone()),
+            (Status::Ok, left.display().to_string())
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ADR-0212: each activity record kept from an Agora before is named with its size; other files beside the log are not.

@@ -344,7 +344,7 @@ fn elsewhere(s: &Setup) -> HubRecord {
 fn an_export_older_than_the_record_this_machine_follows_is_refused_unattended() {
     let s = setup("kept-newer", true, true);
     let data = s.home.join("data");
-    agora_node::hub_record::keep(&data, &elsewhere(&s)).unwrap();
+    agora_node::hub_record::keep(&data, &elsewhere(&s), "").unwrap();
     let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
     assert_eq!(code, 1, "{out}");
     assert!(
@@ -367,7 +367,7 @@ fn a_newer_record_that_comes_during_the_question_stops_the_takeover() {
         return;
     }
     let s = setup("newer-meanwhile", true, true);
-    let keep = || agora_node::hub_record::keep(&s.home.join("data"), &elsewhere(&s)).unwrap();
+    let keep = || agora_node::hub_record::keep(&s.home.join("data"), &elsewhere(&s), "").unwrap();
     let (ok, seen) = at_the_question(&s, &s.export, &s.root.join("hub"), keep, b"blackview\r");
     assert!(!ok, "{seen}");
     assert!(seen.contains("newer address"), "{seen}");
@@ -385,7 +385,7 @@ fn an_old_export_leads_past_a_lost_newer_hub_in_two_steps() {
     let s = setup("lost-newer", true, true);
     let data = s.home.join("data");
     let lost = elsewhere(&s);
-    agora_node::hub_record::keep(&data, &lost).unwrap();
+    agora_node::hub_record::keep(&data, &lost, "").unwrap();
     std::fs::write(s.home.join("link").join("ca.pem"), &lost.ca_cert_pem).unwrap();
     let run = |args: &[&str]| {
         let out = Command::new(AGORA)
