@@ -527,6 +527,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   unread at their next line more than ten minutes later (busy ones among them). A second line after a longer time would end it; it
   changes ADR-0147's one notice for each newest item, so an amendment first.
 
+- **An SSH tunnel over a shared connection is shown as down** (2026-12-25, seen with 0.3.101 and OpenSSH 10.2). When the person's settings share
+  one connection (`ControlMaster`) and it is open, the hub's `ssh -N -R` hands the forward to it and ends at once with status 0. `agora hub
+  ssh` then says "down: ssh ended" and the hub dials again up to once a minute. Not checked: whether the forward the shared connection
+  now holds carries the machine's traffic all the same. A way: ask the shared connection (`ssh -O check`, `-O forward`) instead of a process.
+- **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
+  read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
+  Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
+- **The quiet time and the wakes an hour are fixed** (2026-12-25). `QUIET` (2 minutes) and `STANDBY_BUDGET` (20 wakes in an hour) in
+  `crates/agora-node/src/mesh_notice.rs` are constants: a busy team reaches the budget and then waits, and nobody can raise it on their own
+  machine. A way: two policy lines with a least and a most value, and the numbers in force in `agora doctor`.
+- **Claude Code may ask before each of Agora's own message tools** (2026-12-25). An agent that asks its person before `inbox` or
+  `send_message` stands still until somebody answers. Agora sets no permission for them and must not do so by itself. A way: an offer the
+  person accepts once, for the tools that only read and send messages, never for one that starts an agent.
+
 ## Windows (**win**)
 
 - **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
@@ -589,6 +603,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **Two waits of the node's tests are too short for WHITE inside a whole run** (Windows, 2026-12-25). `tests/resume_fork.rs`
+  `restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable` saw 2 of its 4 starts in the 10 seconds of `wait_for`; alone it
+  passed 5 of 5, about 3 s each. `tests/host_updated.rs` `the_first_start_after_the_tool_updated_itself_is_in_host_mode` gave up after
+  16.5 s. Both passed on AERO in a whole run of the same code. WHITE's processor is slowed by a tool of another maker, so a time measured
+  there proves nothing about Agora.
 - **The reachable walk can miss three different steps under high disk load** (t-14579, blackview, 2026-12-24).
   `machine.clean-up.folders` did not show `[data-workspace-folders]` in Updates. Later the temporary restart peer did
   not answer on `node-restart-peer/node.sock` when starting its fake agent after the harness's three-second wait.
