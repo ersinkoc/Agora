@@ -1,3 +1,5 @@
+import { AGENTS_PAUSE_CAPABILITY } from './net/agentsPause';
+import type { PauseActions } from './components/PauseAgents';
 import type { PreviewState } from './layout/panels';
 import { demoFlowOn, demoFlowRuns } from './flows/flowDemo';
 import type { PairingUi } from './components/Pairing';
@@ -197,6 +199,26 @@ export function demoRestart(): boolean {
   try { return new URLSearchParams(location.search).has('demo-restart'); } catch { return false; }
 }
 export const demoRestartMachine = async (): Promise<void> => undefined;
+/** `?demo-pause=<phase>` (screenshots only): the machines take a pause of their agents (ADR-0210), and the laptop has one in that phase
+ *  (`waiting`, `asking`, `paused`; none for any other word). The stand-in machine lists the demo's agents and takes whatever is asked. */
+export function demoPause(): string | undefined {
+  try { return new URLSearchParams(location.search).get('demo-pause') ?? undefined; } catch { return undefined; }
+}
+export const demoPauseActions: PauseActions = {
+  preview: async () => ({ startsByItself: false, afterRestart: 1, rows: [{ agentId: 'claude-1', canContinue: true, jobs: 1 }, { agentId: 'codex-2', canContinue: true, promptsWaiting: 2 }, { agentId: 'shell-3', terminal: true }] }),
+  pause: async () => undefined, change: async () => undefined, resume: async () => undefined,
+};
+export function withDemoPause(machines: readonly MachineModel[], agents: readonly AgentTileModel[]): MachineModel[] {
+  const phase = demoPause();
+  return machines.map((m) => {
+    if (!m.online) return m;
+    const its = agents.filter((a) => (a.machineId === m.id || a.machine === m.name) && !a.closed).slice(0, 4);
+    const states = phase === 'paused' ? ['paused'] as const : ['ready', 'wrapping-up', 'needs-you'] as const;
+    const open = its.length > 0 && (phase === 'waiting' || phase === 'asking' || phase === 'paused');
+    return { ...m, capabilities: [...(m.capabilities ?? []), AGENTS_PAUSE_CAPABILITY], ...(open ? { pauses: [{ id: 'demo', projectId: '', phase, endsAtMs: Date.now() + 4 * 60_000, goOn: phase === 'paused', askedBy: 'Deniz',
+      rows: its.map((a, i) => ({ agentId: a.id, state: states[i % states.length] ?? 'ready', code: '' })) }] } : {}) };
+  });
+}
 /** What the demo machines offer with `?demo-restart`: the restart, and with `&demo-holder-confined` (t-6584 step 8) that their holder
  *  keeps their confined agents through it (ADR-0160 Amendment A decision 7), so the confirm counts those as kept. */
 export function demoRestartCapabilities(): string[] {

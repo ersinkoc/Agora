@@ -3063,6 +3063,70 @@ machine-restart-err-offline = Makine çevrimdışı. Bağlandığında yeniden d
 machine-restart-err-other = Yeniden başlatma gerçekleşmedi.
 machine-restart-not-done = Makine yeniden başlatılmadı.
 machine-restart-uncertain = Yeniden başlıyor olabilir: tekrar yeniden başlatmadan önce makine yanıt verdiğinde ona bakın.
+# ADR-0210: kişi, yeniden başlatmadan önce bir makinenin ya da oradaki bir projenin ajanlarını duraklatır.
+pause-menu = Tüm ajanları duraklat…
+pause-project-menu = { $name } üzerindeki ajanlarını duraklat…
+pause-too-old = Ajanlarını duraklatmak için önce bu makineyi güncelleyin.
+pause-section = Duraklatılan ajanlar
+pause-title-waiting = Ajanlar işlerini bitiriyor: { $minutes } dakika kaldı
+pause-title-asking = { $count ->
+    [0] Süre doldu
+   *[other] Süre doldu ve { $count } ajan hâlâ çalışıyor
+}
+pause-title-stopping = Ajanlar durduruluyor
+pause-title-paused = { $count } ajan duraklatıldı
+pause-restart-now = Bu makineyi şimdi yeniden başlatabilirsiniz.
+pause-some-run = Her ajan duraklatılmadı. Bu makineyi yeniden başlatmadan önce hâlâ çalışanlara bakın.
+pause-goes-on = Yeniden başlatmadan sonra kendiliklerinden devam ederler.
+pause-waits-for-you = Siz sürdürene kadar beklerler.
+pause-asked-by = İsteyen: { $name }
+pause-row-wrapping-up = Toparlıyor
+pause-row-ready = Hazır
+pause-row-needs-you = Sizi bekliyor
+pause-row-paused = Duraklatıldı
+pause-row-not-stopped = Hâlâ çalışıyor
+pause-row-resumed = Yeniden çalışıyor
+pause-row-not-back = Geri gelmedi.
+pause-wait-longer = 5 dakika daha bekle
+pause-stop-now = Şimdi durdur
+pause-stop-anyway = Yine de durdur
+pause-cancel = Duraklatmayı iptal et
+pause-resume-all = Tümünü sürdür
+pause-stop-title = Ajanlar şimdi durdurulsun mu?
+pause-stop-explain = { $count ->
+    [0] Onları sürdürdüğünüzde konuşmalarına devam ederler.
+   *[other] { $count } ajan hâlâ çalışıyor ve işinin ortasında durdurulur. Sürdürdüğünüzde konuşmalarına devam ederler.
+}
+pause-stop-keep = Bitirmelerini bekle
+pause-stop-confirm = Durdur
+pause-dialog-title = { $name } üzerindeki tüm ajanlar duraklatılsın mı?
+pause-dialog-title-project = { $project } projesinin { $name } üzerindeki ajanları duraklatılsın mı?
+pause-dialog-explain = Makineyi yeniden başlatmadan önce: ajanlar yaptıklarını bitirir, sonra durdurulur. Konuşmaları kalır.
+pause-looking = Makinenin ajanlarına bakılıyor…
+pause-none = Burada çalışan ajan yok, duraklatılacak bir şey de yok.
+pause-who = Duraklatılacak ajanlar
+pause-who-terminal = Düz terminal: kapanır ve geri gelmez.
+pause-who-again = Sürdürebileceği bir konuşma yok, yalnızca yeniden başlatılabilir.
+pause-who-jobs = { $count } arka plan işi biter ve yeniden başlatılmaz.
+pause-who-prompts = Kuyruğunda { $count } talimat bekliyor.
+pause-who-helpers = Başka makinelerdeki { $count } yardımcısı çalışmaya devam eder.
+pause-message-label = Ajanlara ne söylenecek
+pause-message-default = Bu makine yeniden başlatılacak. İşini kaydet, nerede kaldığını yaz ve yeni bir şeye başlama.
+pause-off-message = Duraklatma iptal edildi. Bu makine şimdi yeniden başlatılmıyor, işine devam et.
+pause-wait-label = Bitirmeleri için süre
+pause-wait-minutes = { $minutes } dakika
+pause-go-on = Yeniden başlatmadan sonra kendiliğinden devam etsinler
+pause-go-on-policy = Makinenin kendi ayarları buna izin vermiyor.
+pause-go-on-unknown = Bu makine yeniden başlatılıp başlatılmadığını söylemiyor, bu yüzden ajanları siz sürdürürsünüz.
+pause-go-on-windows = Windows'ta bu, Yeniden başlat'tan sonra çalışır. Kapatıp açarsanız ajanları siz sürdürürsünüz.
+pause-keep-setting = Bu makinede her duraklatmadan sonra böyle yap
+pause-no-start = Agora bu makinede yeniden başlatmadan sonra kendiliğinden başlamayabilir. Orada başlatmak için:
+pause-hub-machine = Agora'nız da bu makinede çalışıyor, bu yüzden pencere yeniden başlatma sırasında kapanır ve makineyle birlikte geri gelir.
+pause-dialog-close = Vazgeç
+pause-dialog-confirm = Duraklat
+pause-failed = Bu işlem yapılamadı. Yeniden deneyin.
+pause-not-done = Hiçbir şey değiştirilmedi.
+pause-uncertain = İşlem yapılmış olabilir: yeniden denemeden önce makinenin ajanlarına bakın.
 machine-update-err-other = Güncelleme gerçekleşmedi. Daha sonra yeniden deneyin.
 machine-update-not-done = Hiçbir şey değişmedi.
 machine-update-uncertain = Güncelleme başlamış olabilir: makine yanıt verdiğinde sürümüne bakın.

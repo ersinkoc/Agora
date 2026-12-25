@@ -92,7 +92,8 @@ agora agent resume agent-1 --again
   durdurmayı veya iptal etmeyi sorar. `--yes` yalnızca ilk soruyu atlar. Terminal yoksa bu soru başka yerden yanıt bekler ve bir saat
   sonra duraklatma iptal edilir. Komut yalnızca her ajan duraklatıldığında 0 ile biter.
 - `agora agent resume --paused` yeniden başlatmadan sonra duraklatılmış ajanları geri getirir. Duraklatırken
-  `--after-restart go-on` verirseniz Agora yeniden çalışınca kendiliklerinden devam ederler.
+  `--after-restart go-on` verirseniz Agora yeniden çalışınca kendiliklerinden devam ederler. Pencerede aynısı
+  makinenin **Güncellemeler** sekmesindedir: **Tüm ajanları duraklat…**.
 
 `--cwd` için bu makinede açabildiğiniz bir klasör belirtin. Desteklenen her `--setting` kimliğini yalnızca bir kez
 kullanın. Talimat gönderirken `--wait --timeout 120` yanıtı en fazla 120 saniye bekler. Beklemeyecekseniz `--timeout`

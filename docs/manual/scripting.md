@@ -95,7 +95,7 @@ agora agent resume agent-1 --again
   question. Without a terminal the late question waits for an answer elsewhere, and after an hour the pause is cancelled.
   The command ends with 0 only when every agent is paused.
 - `agora agent resume --paused` brings the paused agents back after the restart. With `--after-restart go-on` on the pause they go on
-  by themselves once Agora runs again.
+  by themselves once Agora runs again. In the window the same is on the machine's **Updates** tab: **Pause all agents…**.
 
 For `--cwd`, give a folder you can open on this machine. Use each supported `--setting` ID once. On a prompt,
 `--wait --timeout 120` waits up to 120 seconds for the reply. Omit `--timeout` if you do not wait. For workspace

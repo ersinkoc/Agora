@@ -3195,6 +3195,90 @@ machine-restart-err-offline = The machine is not connected. Try again when it is
 machine-restart-err-other = The restart did not go through.
 machine-restart-not-done = The machine was not restarted.
 machine-restart-uncertain = It may be restarting: look at the machine once it answers, before you restart it again.
+# ADR-0210: a person pauses the agents of a machine, or of one project there, before a restart.
+pause-menu = Pause all agents…
+pause-project-menu = Pause its agents on { $name }…
+pause-too-old = Update this machine first to pause its agents.
+pause-section = Agents being paused
+pause-title-waiting = { $minutes ->
+    [one] The agents finish their work: 1 minute left
+   *[other] The agents finish their work: { $minutes } minutes left
+}
+pause-title-asking = { $count ->
+    [0] The time is over
+    [one] The time is over and 1 agent still works
+   *[other] The time is over and { $count } agents still work
+}
+pause-title-stopping = The agents are being stopped
+pause-title-paused = { $count ->
+    [one] 1 agent is paused
+   *[other] { $count } agents are paused
+}
+pause-restart-now = You can restart this machine now.
+pause-some-run = Not every agent is paused. Look at the ones that still run before you restart this machine.
+pause-goes-on = They go on by themselves after the restart.
+pause-waits-for-you = They wait until you resume them.
+pause-asked-by = Asked for by { $name }
+pause-row-wrapping-up = Wrapping up
+pause-row-ready = Ready
+pause-row-needs-you = Needs you
+pause-row-paused = Paused
+pause-row-not-stopped = Still running
+pause-row-resumed = Running again
+pause-row-not-back = It did not come back.
+pause-wait-longer = Wait 5 more minutes
+pause-stop-now = Stop now
+pause-stop-anyway = Stop them anyway
+pause-cancel = Cancel the pause
+pause-resume-all = Resume all
+pause-stop-title = Stop the agents now?
+pause-stop-explain = { $count ->
+    [0] They go on with their conversations when you resume them.
+    [one] 1 agent still works and is stopped in the middle of it. It goes on with its conversation when you resume it.
+   *[other] { $count } agents still work and are stopped in the middle of it. They go on with their conversations when you resume them.
+}
+pause-stop-keep = Let them finish
+pause-stop-confirm = Stop them
+pause-dialog-title = Pause all agents on { $name }?
+pause-dialog-title-project = Pause the agents of { $project } on { $name }?
+pause-dialog-explain = Before you restart the machine: the agents finish what they do and are then stopped. They keep their conversations.
+pause-looking = Looking at the machine’s agents…
+pause-none = No agent runs here, so there is nothing to pause.
+pause-who = Agents that will pause
+pause-who-terminal = A plain terminal: it closes and does not come back.
+pause-who-again = It has no conversation to continue, so it can only be started again.
+pause-who-jobs = { $count ->
+    [one] 1 background job ends and is not started again.
+   *[other] { $count } background jobs end and are not started again.
+}
+pause-who-prompts = { $count ->
+    [one] 1 prompt waits in its queue.
+   *[other] { $count } prompts wait in its queue.
+}
+pause-who-helpers = { $count ->
+    [one] 1 helper on another machine goes on.
+   *[other] { $count } helpers on other machines go on.
+}
+pause-message-label = What the agents are told
+pause-message-default = This machine will be restarted. Save your work, write down where you stand, and start nothing new.
+pause-off-message = The pause was cancelled. This machine is not restarted now, so go on with your work.
+pause-wait-label = Time to finish
+pause-wait-minutes = { $minutes ->
+    [one] 1 minute
+   *[other] { $minutes } minutes
+}
+pause-go-on = Go on by themselves after a restart
+pause-go-on-policy = The machine’s own settings do not allow this.
+pause-go-on-unknown = This machine does not say whether it was restarted, so you resume the agents yourself.
+pause-go-on-windows = On Windows this works after Restart. After Shut down, resume them yourself.
+pause-keep-setting = Do this after every pause on this machine
+pause-no-start = Agora may not start by itself on this machine after a restart. Start it there with
+pause-hub-machine = Your Agora runs on this machine too, so this window is gone during the restart and comes back with the machine.
+pause-dialog-close = Cancel
+pause-dialog-confirm = Pause
+pause-failed = This did not go through. Try again.
+pause-not-done = Nothing was changed.
+pause-uncertain = It may have gone through: look at the machine’s agents before you try again.
 machine-update-err-other = The update did not go through. Try again later.
 machine-update-not-done = Nothing was changed.
 machine-update-uncertain = The update may have started: look at the machine's version once it answers.

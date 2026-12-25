@@ -18,7 +18,7 @@ export interface Seen { states: ReadonlyMap<string, UiState>; asking: ReadonlySe
 export const askerOf = (it: AttentionItem): string => (it.kind === 'approval' ? it.approval.agentId : it.kind === 'agent' ? it.agent.id : it.key);
 
 // A closed agent finished only when its program exited by itself with status 0 (model.ts has what the exit codes mean).
-const endedCleanly = (a: AgentTileModel): boolean => !a.closed || (a.exitCode === 0 && !a.interrupted);
+const endedCleanly = (a: AgentTileModel): boolean => !a.closed || (a.exitCode === 0 && !a.interrupted && !a.paused);
 
 export interface Changes {
   // Sounds that may play, at most one per agent and change.

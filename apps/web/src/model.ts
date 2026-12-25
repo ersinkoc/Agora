@@ -121,6 +121,8 @@ export interface AgentTileModel {
   // ADR-0060 Amendment C: it ended (a person stopped it, or it ended by itself) and its machine still keeps it: Resume brings it back
   // under the same name in the same folder, continuing its own conversation when `resumable` (otherwise the machine offers no Resume).
   restartable?: { resumable: boolean };
+  // ADR-0210: a pause of its machine or project stopped it, and it comes back with Resume all, a Resume of its own, or by itself.
+  paused?: boolean;
 }
 
 // ADR-0060: what to do with an interrupted agent: continue its conversation, start a new one in its folder, or stop its process that
@@ -177,8 +179,8 @@ export const agentKind = (a: { kind?: string; name: string }): string => a.kind 
  *  Explorer and, since t-14016, the phone's Home through this same test). */
 export const interruptedNow = (a: { closed?: boolean; interrupted?: unknown }): boolean => !!a.closed && !!a.interrupted;
 
-export function endedWithError(a: { closed?: boolean; exitCode?: number; interrupted?: unknown }): boolean {
-  if (!a.closed || a.interrupted || a.exitCode === undefined) return false;
+export function endedWithError(a: { closed?: boolean; exitCode?: number; interrupted?: unknown; paused?: boolean }): boolean {
+  if (!a.closed || a.interrupted || a.paused || a.exitCode === undefined) return false;
   const code = a.exitCode;
   return code > 0 || CRASH_SIGNALS.has(-code) || isWindowsCrash(code);
 }

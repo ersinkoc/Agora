@@ -22,8 +22,9 @@ import { deflateRawSync, gzipSync } from 'node:zlib';
  *  a window opened with a session kept at the 935 kB the entry alone had. The whole dist rose by 140 kB on 2026-12-17 for the UI font the
  *  window now ships (ADR-0024 Amendment B: two woff2 subsets, 124 kB, which deflate cannot shrink), and by 40 kB more on 2026-12-19,
  *  for ADR-0024 Amendment C's build (down again when S5 and S6 remove the old frame and the moved panels), and by 60 kB
- *  more on 2026-12-20, for Nightfall (t-12096). The cleanup left about 4 % headroom at the same limit (t-12428). */
-const BUDGETS = { entryGzip: 207_000, windowGzip: 776_000, sessionGzip: 987_000, officeGzip: 221_000, distDeflate: 1_860_000 };
+ *  more on 2026-12-20, for Nightfall (t-12096). The cleanup left about 4 % headroom at the same limit (t-12428).
+ *  It rose by 30 kB on 2026-12-25 (the maintainer), for the pause of all agents (ADR-0210) and the window parts that waited with it. */
+const BUDGETS = { entryGzip: 207_000, windowGzip: 776_000, sessionGzip: 987_000, officeGzip: 221_000, distDeflate: 1_890_000 };
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {

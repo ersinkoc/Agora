@@ -5,6 +5,7 @@ import type { SelfUpdateActions, SelfUpdates } from './components/AgentSelfUpdat
 import { actionBytes as selfUpdateActionBytes, addLine, SELF_UPDATE_CAPABILITY, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
 import { type HelperGrant } from './components/HelperGrants';
 import { NetworkView } from './components/NetworkView';
+import type { PauseActions } from './components/PauseAgents';
 import { machinePartHash, machinesHash } from './net/paletteExtras';
 import { MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, type MachinePart } from './shell/machineItem';
 import { visible } from './net/hidden';
@@ -102,7 +103,7 @@ export function useDemoAgentUpdates(): AgentUpdates {
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
-export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, confirmAddressFirst, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
+export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, confirmAddressFirst, agentUpdates, pauses }: { pauses?: PauseActions; agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
   /** t-6183: the owner's window (the demo's too), shown how to join a machine again. */
   owner?: boolean; confirmAddressFirst?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string;
   /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
@@ -129,7 +130,7 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
       {selected && <DetailTabs label={t('machine-tabs', { name: visible(selected.name) })} current={part}
         tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(MACHINE_PART_KEYS[p]), settings: p === 'settings', href: machinePartHash(selected.id, p) }))}
         attrs={(p) => ({ 'data-machine-part': p })} />}
-      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} confirmAddressFirst={confirmAddressFirst} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} />
+      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} confirmAddressFirst={confirmAddressFirst} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} pauses={pauses} />
     </PageFrame>
   );
 }

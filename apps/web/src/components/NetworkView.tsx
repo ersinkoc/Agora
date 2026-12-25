@@ -26,6 +26,8 @@ import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
 import { JoinAgain } from './JoinAgain';
 import { RenameMachine } from './RenameMachine';
+import { AGENTS_PAUSE_CAPABILITY } from '../net/agentsPause';
+import { PauseAgentsDialog, PausePanel, type PauseActions } from './PauseAgents';
 import { RestartMachine } from './RestartMachine';
 import { restartable } from '../net/nodeRestart';
 import { ForgetMachines } from './ForgetMachines';
@@ -56,7 +58,7 @@ import { MachineTypingLine } from './MachineTyping';
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
 
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
   /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
   agentUpdates?: AgentUpdates;
   /** With `focus`: only this part of the machine's details, under the Machines place's own head and tabs (no card head). */
@@ -94,6 +96,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   workspaces?: WorkspaceActions;
   /** ADR-0019 Amendment A (t-645): the owner's updates of a machine from the hub's releases (signed by this device). Absent: not offered. */
   updates?: UpdateActions;
+  /** ADR-0210: pausing agents before a restart, where this window may; the whole machine's only as its owner (section 8). */
+  pauses?: PauseActions;
   /** The machine that runs the hub, when known otherwise than by the snapshot's mark: an update takes it last and says so. */
   hubMachine?: string;
 }) {
@@ -161,6 +165,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const [renaming, setRenaming] = useState<MachineModel | undefined>();
   // The machine whose restart dialog is open, by id: the dialog follows the live machine (its link going away and coming back).
   const [restarting, setRestarting] = useState<{ id: string; opener?: HTMLElement }>();
+  const [pausing, setPausing] = useState<{ id: string; opener?: HTMLElement }>();
+  const pausingMachine = pausing && all.find((x) => x.id === pausing.id);
   const restartingMachine = restarting && all.find((x) => x.id === restarting.id);
   // t-6183: a machine that needs to join again is the owner's to act on, so it stays among the cards however long it has been away.
   const isOldHere = (m: MachineModel) => isOld(m, now) && m.certEndedMs === undefined;
@@ -242,6 +248,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
         <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onRename={rename ? () => setRenaming(m) : undefined}
+          pauses={pauses} onPause={pauses && canAdd && m.online && m.capabilities?.includes(AGENTS_PAUSE_CAPABILITY) ? opener => setPausing({ id: m.id, opener }) : undefined}
           onRestart={restart && restartable(m, hubCanPlainRestart) ? opener => setRestarting({ id: m.id, opener }) : undefined}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? opener => setCleaning({ machine: m, opener }) : undefined}
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? opener => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion, opener }); } : undefined}
@@ -287,6 +294,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
     {renaming && rename && <RenameMachine m={renaming} onRename={rename} onClose={() => setRenaming(undefined)} />}
     {restartingMachine && restart && <RestartMachine machine={restartingMachine} agents={agents} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart}
       returnFocus={() => restarting?.opener ?? null} fallbackFocus={() => machineFocus(restartingMachine.id)} onClose={() => setRestarting(undefined)} />}
+    {pausingMachine && pauses && <PauseAgentsDialog machine={pausingMachine} agents={agents} actions={pauses}
+      returnFocus={() => pausing?.opener ?? null} fallbackFocus={() => machineFocus(pausingMachine.id)} onClose={() => setPausing(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget}
       returnFocus={() => forgetting.opener ?? null} fallbackFocus={() => view.current} onClose={() => setForgetting(undefined)} />}
   </div>;
@@ -305,6 +314,8 @@ export interface MachineActs {
   updateTo?: string; onUpdate?: () => void; takeOver?: MenuItem[];
   /** ADR-0019 Amendment D (t-6297): the owner restarts the machine's Agora (online, and it takes a restart from the window). */
   onRestart?: () => void;
+  /** ADR-0210: pausing all agents of the machine before a restart. */
+  onPause?: () => void;
 }
 /** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
 export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
@@ -314,6 +325,7 @@ export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
     { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
     ...(a.onCleanUp ? [{ label: t('machine-clean-up'), run: a.onCleanUp }] : []),
     ...(a.onUpdate && a.updateTo ? [{ label: t('machine-update-menu', { version: a.updateTo }), run: a.onUpdate }] : []),
+    ...(a.onPause ? [{ label: t('pause-menu'), run: a.onPause }] : []),
     ...(a.onRestart ? [{ label: t('machine-restart-menu'), run: a.onRestart }] : []),
     ...(a.takeOver ?? []),
   ];
@@ -335,7 +347,7 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, owner, confirmAddressFirst, linkLive, hubMachineName }: {
+function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, onPause, pauses, owner, confirmAddressFirst, linkLive, hubMachineName }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   /** One part of a focused card alone (the Machines place's tab), without the card's head. */
   part?: MachinePart;
@@ -358,6 +370,8 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
   onRename?: () => void;
   /** ADR-0019 Amendment D (t-6297): opening the machine's restart. */
   onRestart?: (opener?: HTMLElement) => void;
+  /** ADR-0210: opening the pause of all its agents, and what can be done about an open one. */
+  onPause?: (opener?: HTMLElement) => void; pauses?: PauseActions;
 }) {
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
@@ -365,7 +379,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
   const startAccess = useStartGrantAccess();
   const { grants: startGrants, known: startGrantsKnown, reload: reloadStartGrants } = useMachineStartGrants(m, linkLive);
   const startMenu = onStartGrant ? startGrantItems(m, startAccess, startGrants, (ask) => onStartGrant(ask, reloadStartGrants)) : [];
-  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu], onRename, onRestart };
+  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu], onRename, onRestart, onPause };
   const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, acts));
   const start = m.online && (onStart || onNewTerminal) && <div className="machine-card__actions">
     {onStart && <Button size="sm" variant={focused ? 'primary' : undefined} onClick={() => onStart(m.id)}><Icon name="plus" className="size-3.5" />{t('machine-start-here')}</Button>}
@@ -400,6 +414,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
       {!m.hostname && m.id !== m.name && <> · <code dir="ltr">{visible(m.id)}</code></>}
     </p>}
     {focused && show('overview') && start}
+    {(show('overview') || part === 'updates') && m.pauses?.map((p) => <PausePanel key={p.id} machine={m} pause={p} agents={agents} now={now} actions={owner || p.projectId ? pauses : undefined} live={linkLive} />)}
     {focused && <div className={`machine-management${part ? ' machine-management--part' : ''}`}>
       {show('permissions') && <MachineFlow key={m.id} machine={m} owner={owner} live={linkLive} />}
       {(show('settings') || show('updates')) && <div className="grid min-w-0 content-start gap-3">
@@ -415,10 +430,12 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
           {maintenance}
           <div className="machine-card__actions">
             {onUpdate && updateTo && <Button size="sm" onClick={(event) => onUpdate(event.currentTarget)}>{t('machine-update-menu', { version: updateTo })}</Button>}
+            {onPause && <Button size="sm" onClick={(event) => onPause(event.currentTarget)}>{t('pause-menu')}</Button>}
             {onRestart && <Button size="sm" onClick={(event) => onRestart(event.currentTarget)}>{t('machine-restart-menu')}</Button>}
             {onCleanUp && <Button size="sm" onClick={(event) => onCleanUp(event.currentTarget)}>{t('machine-clean-up')}</Button>}
           </div>
-          {!onUpdate && !onRestart && !onCleanUp && <p className="m-0 text-xs text-muted">{t('machine-maintenance-unavailable')}</p>}
+          {pauses && owner && m.capabilities && !m.capabilities.includes(AGENTS_PAUSE_CAPABILITY) && <p className="m-0 text-xs text-muted" data-pause-too-old="">{t('pause-too-old')}</p>}
+          {!onUpdate && !onRestart && !onPause && !onCleanUp && <p className="m-0 text-xs text-muted">{t('machine-maintenance-unavailable')}</p>}
         </MachineSection>}
       </div>}
       {show('permissions') && (m.typing || (m.online && (held || takeOverMenu.length > 0 || startMenu.length > 0 || startGrants.length > 0 || m.takeOver))) &&

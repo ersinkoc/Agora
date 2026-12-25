@@ -68,6 +68,8 @@ import { answerLost } from './net/requestKey';
 import { forgetMissingInstructions, onInstructionDue, firstFailure, type FirstResult, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
+import { CHANGE_WAIT_LONGER, newPauseId, PAUSE_WAIT_MS, signPause, signPauseResume } from './net/agentsPause';
+import { PauseAccess, type PauseActions } from './components/PauseAgents';
 import { HUB_RESTART_PLAIN_CAPABILITY, signRestart } from './net/nodeRestart';
 import { signRemoteAccess } from './net/remoteAccess';
 import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
@@ -317,7 +319,7 @@ export function App() {
   const demo = useDemo(!hub);
   // The demo's machines as the window shows them (a `?demo-update`, `-lan`, rename or restart adds or changes some): the Machines page, the
   // phone's Machines and the Machines place all take this one list, so the desktop place draws the Mac `?demo-lan` adds too (t-12064).
-  const shownDemoMachines: MachineModel[] = hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines;
+  const shownDemoMachines: MachineModel[] = hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoPause() !== undefined ? demo.withDemoPause(demo.demoMachines, demo.demoAgents) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines;
   const activeHub = useRef(hub);
   activeHub.current = hub;
   // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
@@ -793,6 +795,17 @@ export function App() {
     if (!device) throw new CommandError('node.offline');
     await api.command(nodeId, { nodeRestart: await signRestart(device, nodeId) });
   }, [api, device, live]);
+  // ADR-0210: a pause of a machine's agents before a restart; the pause and Resume all carry this device's signature.
+  const pauseActions = useMemo((): PauseActions => {
+    const ready = () => { if (!api) throw new CommandError('node.offline'); return api; };
+    const signer = () => { if (!device) throw new CommandError('node.offline'); return device; };
+    return {
+      preview: async (node, projectId) => (await ready().command(node, { agentsPausePreview: { projectId } })).agentsPausePreview ?? {},
+      pause: async (node, choice) => { await ready().command(node, { agentsPause: await signPause(signer(), node, { pauseId: newPauseId(), ...choice }) }); },
+      change: async (node, pauseId, change) => { await ready().command(node, { agentsPauseChange: { pauseId, change, waitMs: change === CHANGE_WAIT_LONGER ? PAUSE_WAIT_MS : 0 } }); },
+      resume: async (node, pauseId, projectId) => { await ready().command(node, { agentsResume: await signPauseResume(signer(), node, pauseId, projectId) }); },
+    };
+  }, [api, device]);
   // ADR-0067 Amendment A3 (t-6760 step 4): the owner's signed turn on or off of Tailscale access, to the machine that runs this Agora.
   const setAccess = useCallback(async (on: boolean) => {
     const hubNode = live ? machines(live).find((m) => m.hubLocal)?.id : undefined;
@@ -2066,6 +2079,7 @@ export function App() {
     onForget: hub && ownsMachines(role) ? forgetMachines : undefined,
     rename: hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined),
     restart: hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined),
+    pauses: hub && changes && device ? pauseActions : (!hub && demo?.demoPause() !== undefined ? demo?.demoPauseActions : undefined),
     hubCanPlainRestart: hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart(),
     workspaces: hub && changes && ownsMachines(role) ? workspaceActions : undefined,
     updates: (hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined,
@@ -2077,6 +2091,7 @@ export function App() {
     onStart: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node); } : undefined,
     onNewTerminal: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node, true); } : undefined,
   };
+  const pauseAccess = { machines: machinesProps.machines, live: machinesProps.live, actions: machinesProps.pauses };
   const machineHost: ShellHost['machine'] = (id, part) => (id === undefined
     ? <NetworkView {...machinesProps} hubName={window.location.host} fleetLines />
     : <NetworkView {...machinesProps} hubName={window.location.host} focus={id} part={part} />);
@@ -2099,6 +2114,7 @@ export function App() {
     <TypingOkContext.Provider value={giveTypingOk}>
     <PaneImagesContext.Provider value={paneImages}><ComposerImagesContext.Provider value={composerImages}>
     <TypingOwnerContext.Provider value={owner}>
+    <PauseAccess.Provider value={pauseAccess}>
     <TypingGrantsContext.Provider value={typingGrants}>
     <MachineTypingContext.Provider value={machineTyping}>
     <AnswerHoldsProvider listed={heldIds}>
@@ -2314,7 +2330,7 @@ export function App() {
     </AnswerHoldsProvider>
     </MachineTypingContext.Provider>
     </TypingGrantsContext.Provider>
-    </TypingOwnerContext.Provider>
+    </PauseAccess.Provider></TypingOwnerContext.Provider>
     </ComposerImagesContext.Provider></PaneImagesContext.Provider>
     </TypingOkContext.Provider>
     </WindowFrame.Provider>

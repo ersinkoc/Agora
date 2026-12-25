@@ -29,7 +29,9 @@ export function Mark({ state, failed }: { state: UiState; failed?: boolean }) {
 /** How an agent's state is drawn: an agent stopped with its machine did not finish, so it is the neutral idle shape with its own words
  *  ("Stopped with its machine"; `short`, "Stopped", for a pill on a narrow tile), never the Finished check (real-machine run 2026-12-03,
  *  RM-20). `word` and `short` are undefined otherwise. */
-export function shownState(a: { state: UiState; closed?: boolean; interrupted?: unknown; exitCode?: number; away?: boolean }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
+export function shownState(a: { state: UiState; closed?: boolean; interrupted?: unknown; paused?: boolean; exitCode?: number; away?: boolean }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
+  // ADR-0210: an agent a pause stopped waits for the restart; it did not finish either.
+  if (a.closed && a.paused) return { state: 'idle', word: t('pause-row-paused') };
   if (a.closed && a.interrupted && !endedWithError(a)) return { state: 'idle', word: t('interrupted-state'), short: t('interrupted-section-short') };
   // t-10753: the agent view of a running agent whose machine is not connected says so ("Machine away", and when it last reported in the
   // longer word), the unknown shape, never its last known state as if it were now ("Idle"). Callers pass `machine` only while the window

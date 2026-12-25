@@ -1,6 +1,7 @@
 // A project's Overview tab (ADR-0024 Amendment C, S4): what needs the person in this project first (Needs you and Review), then who is
 // working in it, how its tasks stand, what changed and what it used. Every part reads what the window already knows; each one opens
 // the tab or place that has the rest. Pure reading: nothing here changes state.
+import { ProjectPauses } from '../components/PauseAgents';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { useMemo } from 'react';
 import { t } from '../i18n';
@@ -55,6 +56,8 @@ export function ProjectOverview({ board, state, onNeeds, onOpen }: {
           : <div className="shell-list">{own.slice(0, 6).map((a) => <ListRow key={a.id} leading={<StateAvatar agent={a} />}
             label={visible(a.name)} sub={<>{a.machine && <>{a.machine} · </>}<span className={`kit-word kit-tone-${stateTone(a.state)}`} data-project-agent-state="">{t(`state-${a.state}`)}</span></>}
             meta={<QuietNote agent={a} />} />)}</div>}
+        {/* ADR-0210: pausing its agents before a machine is restarted, and the pauses that are open. */}
+        <div className="mt-2 empty:hidden"><ProjectPauses project={board.projectId} name={board.project} agents={state.fleet} now={state.now} /></div>
       </Card>
       <Card label={t('projects-tab-tasks')}>
         <h3 className="m-0 mb-2 text-sm font-semibold">{t('projects-tab-tasks')}</h3>

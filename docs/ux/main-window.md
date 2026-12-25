@@ -442,6 +442,27 @@ does the same from the hub's machine.
 ![Rename a machine](screens/machine-rename-dialog-dark.png)
 ![Rename a machine, light](screens/machine-rename-dialog-light.png)
 
+**Pause all agents…** (ADR-0210): beside Restart, on an online machine that offers `agents.pause.v1`, and in the machine's **More** menu, for the owner. A
+machine too old for it says in Maintenance that it must be updated first. The dialog lists who pauses and what is lost (a plain
+terminal closes, a background job ends, a prompt waits), the words the agents get, which the person can change, the time to finish (5 minutes) and whether they go on by themselves after a restart. That choice is off with a
+reason where the machine refuses it; on Windows it says that it works after Restart and not after Shut down. **Do this after every pause
+on this machine** saves the choice on the machine and is not in a project's dialog. When your Agora runs on that machine, the dialog says that
+the window is gone during the restart. An open pause is a card on the machine's Overview and Updates tabs: each agent as **Wrapping up**,
+**Ready** or **Needs you**, the minutes left, **Stop now** and **Cancel the pause**; when the time is over **Wait 5 more minutes** and **Stop them
+anyway**. A stop is asked once more. Once all are stopped it says "You can restart this machine now." and offers **Resume all**; an agent that did not
+come back keeps its reason. "You can restart" is never said while one still runs, for one project's pause, or when the window does not know a
+machine's word. A project's Overview has the same for its agents, with a button for each machine where they run. Pause and Resume all are signed by this device.
+A member sees a pause of a whole machine without its buttons and may pause a project. The window does not know whether its own device is
+limited to projects: there the machine refuses, in words. The minutes left are counted from the machine's clock to this window's, so they are
+wrong by what the two differ, at least 1 and at most 120.
+Lists say **Paused** for an agent a pause stopped, never Finished or an error. The card names the person who asked for the pause, where the hub says it: to the owner, never to a person limited to projects, and not for a
+pause asked for on the machine itself.
+
+![A pause while the agents finish](screens/agents-pause-waiting-wide-dark.png)
+![A pause whose time is over, on a phone, light](screens/agents-pause-asking-phone-light.png)
+![The agents are paused, light](screens/agents-pause-paused-wide-light.png)
+![The dialog](screens/agents-pause-dialog-wide-dark.png)
+
 **Restart Agora on this machine** (ADR-0019 Amendment D, t-6297): for the owner of the whole Agora, an online machine's **Maintenance** section offers
 it where the machine takes a restart from the window (it runs under a service that restarts it, and its policy keeps `node.restart`
 on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again, except those

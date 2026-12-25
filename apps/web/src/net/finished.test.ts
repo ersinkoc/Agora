@@ -38,7 +38,7 @@ describe('what changed for the person', () => {
   });
 
   it('calls a closed agent finished only when its program exited by itself with 0, not when stopped or interrupted', () => {
-    const ids = ['clean', 'stopped', 'signal', 'unknown', 'interrupted'];
+    const ids = ['clean', 'stopped', 'signal', 'unknown', 'interrupted', 'paused'];
     const s = look(undefined, ids.map((id) => agent(id, 'working'))).next;
     const c = look(s, [
       agent('clean', 'finished', { closed: true, exitCode: 0 }),
@@ -46,6 +46,7 @@ describe('what changed for the person', () => {
       agent('signal', 'finished', { closed: true, exitCode: -15 }), // the node's own SIGTERM
       agent('unknown', 'finished', { closed: true }),
       agent('interrupted', 'finished', { closed: true, exitCode: 0, interrupted: { resumable: true } }),
+      agent('paused', 'finished', { closed: true, exitCode: 0, paused: true }),
     ]);
     expect(c.finished).toEqual(['clean']);
     expect(c.events).toEqual([{ kind: 'finished', agent: 'clean' }]);

@@ -1931,7 +1931,7 @@ same commit.
 | The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,860,000 (1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,890,000 (1,860,000 until 2026-12-25's ADR-0210 raise; 1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
 
 **Where to look first (2026-12-24, t-15178).** On tree `0279fdd0f4d6` the window's 37 chunks take 766,353 of
 776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
@@ -1955,6 +1955,12 @@ cold starts justify another trial. Check sign-in in safe mode and with storage u
 **After the frame and Nightfall cleanup (t-12428).** The build on d206f6d7a measured 1,788,361 embedded bytes. Removing five
 unused groups of CSS brought it to 1,788,018 bytes. Adding 5 % to that measurement gives 1,877,419 bytes. The existing limit of
 1,860,000 leaves about 4 % headroom, so it stays in place.
+
+**Raised for the pause of all agents and what waits beside it (ADR-0210, 2026-12-25).** With the pause's window part the whole app as
+embedded came to 1,862,367, 2,367 over 1,860,000; the part itself takes about 7,200: its dialog 2,186, its texts in two languages 1,788,
+its demo 340 and the rest its card, its signing and its view. Nothing in it could go without a control or a text. The maintainer approved
+1,890,000 ("ikisi de evet", 2026-12-25, relayed by the project leader). The gzip budgets stay: the window stands at 774,319 of 776,000,
+so the next part needs a look at what must load at startup.
 
 **Raised for a while again, for Nightfall (t-12096, 2026-12-20).** The whole app as embedded stood at 1,778,100 of 1,800,000 (98.8 %)
 on c8cc393a9, with Nightfall's screens still to land. A measured search found no cut of the size needed that changes nothing: no

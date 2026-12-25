@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { AGENTS_PAUSE_CAPABILITY, pauseOf, withPause, type PauseEnd, type PauseV } from './agentsPause';
 import { agentSurface, type Surface } from './agentSurface';
 import type { PastMessage } from './everyone';
 import { oneDecimal } from '../i18n';
@@ -70,8 +71,9 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
   // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
-  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192), and job.v1 for a machine's Jobs (ADR-0197).
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1', JOB_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192), job.v1 for a machine's Jobs (ADR-0197), and agents.pause.v1 for
+  // "Pause all agents…" (ADR-0210).
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1', JOB_CAPABILITY, AGENTS_PAUSE_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
@@ -96,6 +98,8 @@ export function num(x: Num): number {
 export interface NodeV { hostname: string; displayName?: string; os: string; online: boolean; lastEventMs: number; agentsRunning: number; memoryBytes?: number; build?: string; terminalsOpen?: number; linkGen?: number; forgotten?: boolean; binary?: string; machine?: MachineFigures;
   // ADR-0132: the published capabilities of the node's current link (`task.dispatch`, ...); undefined: not known.
   capabilities?: string[];
+  // ADR-0210: its pauses that are open or whose agents still wait, and how the last one ended that this window saw end.
+  pauses?: readonly PauseV[]; pauseEnded?: { id: string; end: PauseEnd };
   // ADR-0019 Amendment A (t-645): what an update is signed for (the release target it runs, the channel it follows), whether its link
   // offers `node.update.v1` (read from the whole list, never the cut one above), and how its latest update goes.
   releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState;
@@ -254,6 +258,8 @@ export interface AgentV {
   session?: SessionModel; // ADR-0058: options, context and its own cost, once reported
   parentId?: string; // ADR-0057: the hub-wide key of the agent that started it
   interrupted?: InterruptedV; // ADR-0060: it was running when its machine stopped; cleared by its next start
+  // ADR-0210: a pause stopped it and it waits; `code`: why it did not come back when that was tried. Cleared by its next start.
+  paused?: { pauseId: string; atMs: number; code: string };
   restartable?: { resumable: boolean }; // ADR-0060 Amendment C: an ended agent a person may bring back; cleared by its next start
   skipsPermissions?: boolean; // ADR-0059: started with an option that skips permissions, for its whole life
   resumePermissionReason?: ResumePermissionReason;
@@ -698,6 +704,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
       ...(num(n.certEndsAtMs) > 0 ? { certEndsMs: num(n.certEndsAtMs) } : {}),
       ...(jobsOf(n.jobs) ? { jobs: jobsOf(n.jobs) } : {}),
+      ...(n.agentsPause?.length ? { pauses: n.agentsPause.slice(0, 8).map((p) => pauseOf(p, (id) => id).pause) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -720,6 +727,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.running && a.runId?.length === 16 ? { runId: a.runId } : {}),
       tokens: num(a.inputTokens) + num(a.outputTokens),
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
+      ...(!a.running && num(a.pausedAtMs) > 0 ? { paused: { pauseId: a.pauseId ?? '', atMs: num(a.pausedAtMs), code: a.pauseCode ?? '' } } : {}),
       ...(!a.running && !a.interrupted && a.restartable ? { restartable: { resumable: !!a.resumable } } : {}),
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning, reasonKey: interruptionReason(a) }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
       skipsPermissions: !!a.skipsPermissions,
@@ -1512,6 +1520,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         if (a.state !== 4 || !a.sinceMs) a.sinceMs = at;
         a.resumed = undefined;
         a.running = false; a.runId = undefined; a.state = 4 /* done */; a.exitCode = e.agentExited.exitCode ?? 0;
+        a.paused = e.agentExited.paused ? { pauseId: e.agentExited.pauseId ?? '', atMs: at, code: '' } : undefined; // ADR-0210
         a.restartable = e.agentExited.restartable ? { resumable: !!e.agentExited.resumable } : undefined; // ADR-0060 Amendment C
         // ADR-0101: an always answer lives in the agent's process.
         a.alwaysAllowed = undefined;
@@ -1521,6 +1530,19 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         a.reach = undefined; // ADR-0175 decision 6: nor reached
         // ADR-0090: an ended agent can be asked nothing; its settings and commands are gone (the hub drops them too).
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
+      }
+      break;
+    }
+    // ADR-0210: a pause of the machine's agents, whole each time.
+    case 'agentsPauseChanged': {
+      const n = v.nodes.get(producer);
+      if (!n) break;
+      const said = pauseOf(e.agentsPauseChanged, q);
+      n.pauses = withPause(n.pauses, said);
+      if (said.end) n.pauseEnded = { id: said.pause.id, end: said.end };
+      for (const r of said.pause.rows) {
+        const a = v.agents.get(r.agentId);
+        if (a?.paused && r.state === 'paused') a.paused = { ...a.paused, code: r.code };
       }
       break;
     }
@@ -1865,6 +1887,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.running && agentJobs(v, id, a.nodeId) ? { jobs: agentJobs(v, id, a.nodeId) } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
+      ...(a.paused && !a.running ? { paused: true } : {}),
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, reasonKey: a.interrupted.reasonKey, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.resumePermissionReason,
@@ -2031,6 +2054,8 @@ export function quotaObs(v: View): QuotaObs[] {
 }
 
 export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; notReady?: string; tunnel?: string; missingProjects?: string[]; rootStep?: RootStep; agentNamespaces?: AgentNamespaces; typing?: MachineTyping; /** ADR-0197 (t-12005): the jobs it runs for its agents; none when it reports none. */ jobs?: readonly JobV[];
+  /** ADR-0210: as `NodeV`. */
+  pauses?: readonly PauseV[]; pauseEnded?: { id: string; end: PauseEnd };
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
   keptTeams?: TeamRefusalV[];
   /** t-6183 (M7.3): when its certificate ended, set only while it needs to join again (`net/certLapse.ts`): offline since before that
@@ -2058,7 +2083,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.takeOver?.allowed && n.notReady !== undefined ? { notReady: n.notReady } : {}), ...(!n.online && n.tunnel ? { tunnel: n.tunnel } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.jobs ? { jobs: n.jobs } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.takeOver?.allowed && n.notReady !== undefined ? { notReady: n.notReady } : {}), ...(!n.online && n.tunnel ? { tunnel: n.tunnel } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.jobs ? { jobs: n.jobs } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...(n.pauses ? { pauses: n.pauses } : {}), ...(n.pauseEnded ? { pauseEnded: n.pauseEnded } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
