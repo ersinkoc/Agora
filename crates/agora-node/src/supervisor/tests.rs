@@ -4365,6 +4365,49 @@ mail = "stop"
         );
     }
 
+    /// t-15390: prompts refused in a startup window are told of once, when the window is over, and not at all once one was entered; a
+    /// window that began anew (a restart) ends the one before and counts from zero.
+    #[test]
+    fn a_startup_window_with_only_refused_prompts_is_told_of_once_when_it_is_over() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("refused");
+        shell(&mut sup);
+        let start = Instant::now();
+        let id = sup
+            .start(&req(&repo, &root, "shell", "one"), start)
+            .unwrap();
+        let over = start + crate::spawn::PROMPT_WAIT + Duration::from_secs(1);
+        let no = Some(("not_ready", None));
+        assert!(sup.startup_unsent(over).is_empty(), "nothing was refused");
+
+        sup.startup_done(&id, false, no);
+        sup.startup_done(&id, false, no);
+        assert!(sup.startup_unsent(start).is_empty(), "the window is open");
+        let told = sup.startup_unsent(over);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("window=passed refused=2 reason=not_ready"),
+            "{told:?}"
+        );
+        assert!(sup.startup_unsent(over).is_empty(), "told once");
+
+        sup.startup_done(&id, false, no);
+        sup.agents.get_mut(&id).unwrap().startup = Some(start + Duration::from_secs(5));
+        sup.startup_done(&id, false, None);
+        let told = sup.startup_unsent(start);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("window=ended refused=1"), "{told:?}");
+
+        sup.startup_done(&id, false, no);
+        sup.startup_done(&id, true, None);
+        assert!(sup.startup_unsent(over).is_empty(), "one was entered");
+        let _ = sup.stop(&id);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-6088 B: between its launch's preparation and its put-back (its process spawned without the lock), a starting agent is in no
     /// list: a stop for its id answers `not_found`, as while the whole start held the lock, and the start puts it in afterwards. It
     /// keeps its place among the limits all along (`max_agents = 1`: a second start is refused), and its mesh connections are held

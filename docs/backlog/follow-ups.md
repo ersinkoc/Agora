@@ -135,9 +135,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writable by everyone and cannot store the narrower mode required by T53. The writer refuses the
   replacement before rename. The mode decision has unit coverage, with no run on a real FAT volume.
 
-- **A first message that is only ever refused leaves no trace** (t-15390 follow-up). A message the window or `agora agent start` sends to a
-  new agent, refused as `not_ready` again and again, writes no line in the node's log, so a report of one brings no evidence. One line when
-  the agent's startup window ends with a refused message unsent: the agent, the last look's state, ready or not. Never the text.
 - **Other owner changes still save first and log after** (t-13611 follow-up). `agora hub user login ID` prints a sign-in code and writes no
   row for that; the use of the code writes a `sign_in` row, after the session is made. `set_fleet_switch`, `set_remote_helpers_switch` and
   `agora password set|clear` make their change and then write the row. `Audit::owner_change` puts both in one transaction.

@@ -1484,15 +1484,63 @@ impl Supervisor {
             || self.adapters.get(id).is_some_and(|e| e.rich.turned)
     }
 
-    /// ADR-0145: a prompt [`Self::startup_gate`] let through is over; `entered` closes the agent's startup window.
-    pub fn startup_done(&mut self, id: &AgentId, entered: bool) {
-        if let Some(e) = self.agents.get_mut(id) {
-            e.startup_prompt = false;
-            if entered {
-                e.startup = None;
-                e.entered = true;
-            }
+    /// ADR-0145: a prompt [`Self::startup_gate`] let through is over; `entered` closes the agent's startup window. `refused`: nothing of
+    /// it was left in the box, why, and what the last look saw ([`Self::startup_unsent`]).
+    pub fn startup_done(
+        &mut self,
+        id: &AgentId,
+        entered: bool,
+        refused: Option<(&'static str, Option<ScreenCheck>)>,
+    ) {
+        let Some(e) = self.agents.get_mut(id) else {
+            return;
+        };
+        e.startup_prompt = false;
+        if entered {
+            e.startup = None;
+            e.entered = true;
+            e.refused = None;
+        } else if let (Some((reason, last)), Some(since)) = (refused, e.startup) {
+            let before = e.refused.as_ref().filter(|r| r.since == since);
+            e.refused = Some(super::StartupRefused {
+                since,
+                times: before.map_or(0, |r| r.times).saturating_add(1),
+                after: since.elapsed(),
+                reason,
+                last,
+            });
         }
+    }
+
+    /// t-15390: one log line for each agent whose startup window is over (its time passed, or its process ended or was replaced) with a
+    /// prompt refused in it and none entered, so a report of a first message that never arrived brings its own evidence. Each window is
+    /// told of once. Counts and rule names only, never the text or the screen.
+    pub(super) fn startup_unsent(&mut self, now: Instant) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (id, e) in &mut self.agents {
+            let Some(since) = e.refused.as_ref().map(|r| r.since) else {
+                continue;
+            };
+            let ended = e.terminal.is_none() || e.startup.is_some_and(|s| s != since);
+            if !ended && now.saturating_duration_since(since) < crate::spawn::PROMPT_WAIT {
+                continue;
+            }
+            let Some(r) = e.refused.take() else {
+                continue;
+            };
+            lines.push(format!(
+                "agent first prompt never entered: agent={} window={} refused={} reason={} after_ms={} state={:?} ready={} holds={}",
+                id.as_str(),
+                if ended { "ended" } else { "passed" },
+                r.times,
+                r.reason,
+                r.after.as_millis(),
+                r.last.and_then(|c| c.state),
+                r.last.is_some_and(|c| c.ready),
+                r.last.is_some_and(|c| c.holds),
+            ));
+        }
+        lines
     }
 
     /// As if the startup window of `id` had passed, for a test that cannot wait [`crate::spawn::PROMPT_WAIT`].

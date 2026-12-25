@@ -269,6 +269,72 @@ fn a_first_prompt_waits_for_the_ready_screen() {
     assert_eq!(env.prompt(&id, "later"), Ok(()));
 }
 
+/// t-15390: a first message that is only ever refused leaves one line in the node's log once the agent is closed: how often, why and
+/// what the last look saw, never its text. The node runs in a process of its own here, whose error output is the log.
+#[test]
+fn a_first_message_that_is_only_ever_refused_leaves_one_line_in_the_log() {
+    use std::io::{BufRead, Read};
+    const CHILD: &str = "AGORA_TEST_REFUSED_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let env = Env::new("refused");
+        let id = env.launch("boot");
+        env.wait_screen(&id, "the sign-in screen", |s| s.contains("SIGN IN"));
+        for _ in 0..2 {
+            let refused = env.prompt(&id, "zebra crossing");
+            assert!(not_ready(&refused), "{refused:?}");
+        }
+        let _ = env
+            .node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .stop(&AgentId::new(&id));
+        // Until the test has read the line (it closes our input then), for half a minute at most.
+        let (told, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::stdin().read(&mut [0u8; 1]);
+            let _ = told.send(());
+        });
+        let _ = read.recv_timeout(Duration::from_secs(30));
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_first_message_that_is_only_ever_refused_leaves_one_line_in_the_log",
+        ])
+        .env(CHILD, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take();
+    let mut log = Vec::new();
+    for line in std::io::BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line.unwrap();
+        if line.contains("agent first prompt never entered") {
+            drop(input.take());
+        }
+        log.push(line);
+    }
+    assert!(child.wait().unwrap().success(), "{log:#?}");
+    let told: Vec<_> = log
+        .iter()
+        .filter(|l| l.contains("agent first prompt never entered"))
+        .collect();
+    assert_eq!(told.len(), 1, "{log:#?}");
+    for part in [
+        "window=ended",
+        "refused=2",
+        "reason=not_ready",
+        "ready=false",
+    ] {
+        assert!(told[0].contains(part), "{part}: {}", told[0]);
+    }
+    assert!(!log.iter().any(|l| l.contains("zebra")), "{log:#?}");
+}
+
 /// Text that does not show in the box as asked (here: the footer the typed rule needs never shows, as when a dialog comes up) gets no
 /// Enter and is refused with `typed`; a second try is refused with `not_ready`, as the box still holds the first text.
 #[test]

@@ -534,6 +534,16 @@ pub enum StartupRefusal {
 }
 
 impl StartupRefusal {
+    /// The `reason` of its `agent.blocked`.
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Typed => "typed",
+            Self::Waits(w) => w.reason(),
+            Self::BoxNotEmpty => "box_not_empty",
+            Self::NotReady | Self::Narrow | Self::Gone => "not_ready",
+        }
+    }
+
     /// The error the asker gets.
     pub fn error(self, agent: &AgentId) -> Error {
         match self {
@@ -541,15 +551,7 @@ impl StartupRefusal {
             Self::NotReady | Self::Typed | Self::Narrow | Self::Waits(_) | Self::BoxNotEmpty => {
                 Error::new(ErrorCode::AgentBlocked)
                     .with("agent_id", agent.as_str())
-                    .with(
-                        "reason",
-                        match self {
-                            Self::Typed => "typed",
-                            Self::Waits(w) => w.reason(),
-                            Self::BoxNotEmpty => "box_not_empty",
-                            _ => "not_ready",
-                        },
-                    )
+                    .with("reason", self.reason())
             }
         }
     }
@@ -600,10 +602,15 @@ pub fn deliver_at_startup(
         };
         unsent_line(agent, step, after.unwrap_or_default(), last, text);
     }
+    // One that is typed but not entered has its line above, and its text is in the box for the person to enter.
+    let refused = outcome
+        .err()
+        .filter(|r| !matches!(r, StartupRefusal::Typed | StartupRefusal::Gone))
+        .map(|r| (r.reason(), last));
     supervisor
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .startup_done(agent, outcome.is_ok());
+        .startup_done(agent, outcome.is_ok(), refused);
     outcome
 }
 

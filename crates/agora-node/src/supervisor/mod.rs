@@ -2147,6 +2147,9 @@ struct Entry {
     /// ADR-0145: when its current process started (a start, a restart or a resume; never a take-up from the holder), until a prompt
     /// was entered by the startup rule or [`crate::spawn::PROMPT_WAIT`] passed: meanwhile an `AgentPrompt` waits for its ready screen.
     startup: Option<Instant>,
+    /// t-15390: the prompts the startup rule refused in one startup window, none entered since: one line in the node's log once that
+    /// window is over ([`Supervisor::startup_unsent`]).
+    refused: Option<StartupRefused>,
     /// ADR-0145: a prompt is being delivered by the startup rule now; another one meanwhile is refused (`not_ready`).
     startup_prompt: bool,
     /// ADR-0147 Amendment C point 3: a prompt was entered into its current process by the startup rule (or it was taken up from the
@@ -2190,6 +2193,16 @@ impl Entry {
             })
             .map(|(_, from)| from.as_str())
     }
+}
+
+/// t-15390: what is kept of the prompts refused in the startup window that began at `since`, in counts and rule names only.
+struct StartupRefused {
+    since: Instant,
+    times: u32,
+    /// How long after `since` the last one was refused, why, and what its last look saw.
+    after: Duration,
+    reason: &'static str,
+    last: Option<ScreenCheck>,
 }
 
 /// ADR-0145: how an `AgentPrompt` for an agent is delivered now ([`Supervisor::startup_gate`]).

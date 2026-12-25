@@ -878,6 +878,9 @@ impl Supervisor {
                 .get(&AgentId::new(id))
                 .is_some_and(|e| e.restart_at.is_some())
         });
+        for line in self.startup_unsent(now) {
+            crate::log_line!("{line}");
+        }
         self.poll_adapters(now, &mut events, false);
         self.drop_old_looks();
         self.keep_terminal_modes(now);
@@ -1963,6 +1966,7 @@ impl Supervisor {
                 carried_on: false,
                 // Restored without a process: a take-up from the holder (`adopt_held`) is long past its start; a resume opens it.
                 startup: None,
+                refused: None,
                 startup_prompt: false,
                 entered: true,
                 notice_typing: false,
