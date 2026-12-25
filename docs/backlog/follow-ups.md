@@ -200,13 +200,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
-- **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
+- **Measure whether large uploads slow typing** (ADR-0199, t-11788; no limit until then, the maintainer, 2026-12-25). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
-  the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps
-  typing responsive during large uploads.
-- **When can a chat agent release an image sent inline?** (decision, ADR-0199, t-11700, 2026-12-20). A consumed image still
-  counts toward the agent's 32 MiB and 64 files until the agent ends. Decide whether to reclaim space after the adapter confirms
-  delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
+  the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Measure first; a
+  byte budget is a new question.
+- **A chat agent releases an image it received inline** (ADR-0199, t-11700; accepted by the maintainer, 2026-12-25). A consumed image still
+  counts toward the agent's 32 MiB and 64 files until the agent ends. Remove it and free its
+  room once the adapter confirms delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
   sent by path for the life of the agent.
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps the
   browsers and puts them into `AgentSnapshot.browsers`, and the node can stop its renewals; the window does not read the field yet. The
@@ -535,6 +535,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Agora started right after `agora down` can say once that its address is in use** (Windows, AERO, 2026-12-25; red once in
+  `hub_takeover_keep`, 0 in 21 runs since; the cause is read, not proven). Agora ran in one of its own panes, the pane was closed, then
+  `agora down` and `agora` followed at once. A start knows a hub that is still ending by its dead supervisor's lock
+  (`ends_after_its_supervisor`, `frontdoor.rs`); `agora down` may have taken that lock away already. The next try works.
+- **A private file that another program holds for a moment is not replaced on Windows** (t-15487, t-15488 rest). `agora agent standby on`
+  then says there is no answer though it is on (`mesh_standby.rs` `answer`), and an agent that restarts gets none of its shared servers
+  when its servers' file cannot be written (removed on purpose, `shared_items.rs`). The update's put-back, its record and a withdrawn item
+  are mended. Planned: one helper in `agora-platform` that a caller asks for by name, outside its lock.
 - **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
   `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` and its `…_node_stops_…` twin failed
   once each with "timed out waiting for crash 1 of both on disk after 20.1 s" (`front_door.rs`, the wait after killing both
@@ -607,6 +615,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [Separate readiness checks](../reviews/2026-12-24-reachable-readiness.md) passed twice without reproducing the load.
   On a recurrence, record which readiness check failed before changing any timeout.
 
+- **`a_lagged_subscriber_of_a_crashed_process_is_never_repainted_with_the_restarted_one`** (agora-node, 2026-12-25). Red once on Linux in a
+  whole run under load: "snapshot, resize, snapshot, resize, exit(3)" where only the unknown exit belongs; 6 of 6 green alone. The second
+  snapshot holds no text of the next process, so whether it is the test's wait or a repaint of the wrong process is not known.
+- **`hub_dial`'s `a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_own`** (Windows, AERO, 2026-12-25). Red once
+  beside the file's other tests on all 16 cores: "did not reach the hub within 2 s"; green 19 of 19 alone and in 5 whole runs of the file.
+  That it was only load is a reading, not proven.
 - **Windows waits under load** (t-13262, t-15337). Why the terminal echo exceeded 2 s and four fork launches exceeded 10 s is unknown.
 
 - **`a_short_notice_left_in_the_box_gets_its_enter_once_it_is_seen_whole` in `mesh_notice.rs`** waited 30 s for two tries that leave
@@ -684,7 +698,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   says both in `JobChanged` (`reason`, `memory_cap_bytes`) and the hub keeps them; the window's part is left.
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
-- **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
+- **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven; it stays so, the maintainer, 2026-12-25). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). A wedged hub is the person's to restart: taking over could also unseat one that is only slow. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
 - **Going past a lost hub from an older export costs the machines their certificates** (t-12881, F517603, measured on 2026-12-22 on Linux).
   It takes two takeovers (`docs/design/hub-takeover.md` section 1), and the hub of the second trusts only the CA the first one made: it
   refused a machine's certificate of the first hub (`unknown ca`), and the machine had to enroll again. After one takeover the same machine

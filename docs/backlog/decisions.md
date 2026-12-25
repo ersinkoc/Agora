@@ -1,6 +1,6 @@
 # Decisions that wait on the maintainer
 
-Updated 2026-12-18. One page of everything that waits on the maintainer today, gathered from the ADRs and their
+Updated 2026-12-25. One page of everything that waits on the maintainer today, gathered from the ADRs and their
 amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line says what it is, what it blocks, the options and our
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
@@ -26,11 +26,9 @@ this page's history at 3284eebb2).
 
 ## Waiting for an answer
 
-- [ADR-0167 Amendment D](../adr/0167-opt-in-mesh-standby-for-agents.md) (t-14604). One question; we recommend yes: by default, two agents that are equals never hear that the other wrote, not even while they work. An agent at work would get a line saying how many messages wait. Nothing is woken by it, and one line in the machine's policy file turns it off. No schema change.
-- **An agent's row in the window says why its messages wait** (t-14604). When text stands in an idle agent's input box, or its terminal is too narrow, Agora cannot tell it that messages wait; today only `agora doctor` says so. We recommend yes: the row says it beside the unread count. Two new values of a field in the schema.
-- [ADR-0154 Amendment A](../adr/0154-pick-an-agents-earlier-session-when-starting-it.md) (t-13187). The start window would offer a WrongStack chat agent's earlier conversations, as it does for its terminal version. We recommend yes: Agora reads only the first part of each saved conversation (its name, folder and date), and never opens a new conversation in place of a picked one. No schema change.
-- [ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md) (t-13191). In the Linux desktop app an image cannot be pasted, and Paste in the right-click menu only names the keys. The app could let the hub's page read the clipboard for one second after a press. We recommend it for images only: a copied password then stays out of reach, though a copied screenshot can show private things too. No schema change.
-- [ADR-0190 Amendment E](../adr/0190-a-host-protocol-for-terminal-agents.md) (t-10517, GitHub #1286). When a message wakes an agent, Agora would say that its turn really started, for Claude Code, Codex and the chat agents too, not only for WrongStack. We recommend yes, with one new field in the schema; where Agora cannot be sure, it says nothing.
+- [ADR-0206](../adr/0206-which-board-can-read-a-task.md) (t-13517). A window shows a machine's own card but says the task is gone when it
+  is opened. The hub could say which board can read a card before a window offers anything. We recommend option A of the record: one
+  read-only question to the hub. Schema: one request and one answer. It was never put to the maintainer.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
@@ -44,6 +42,56 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-25 · Everything that waited, 31 answers
+
+The maintainer answered every row in dialogs on 25 December, each as recommended (in agent-305's window). The build state is in each record
+and in [follow-ups](follow-ups.md); a row that stays as it is needs nothing.
+
+| Row | Decision | Record |
+|---|---|---|
+| 1 | A silent terminal agent names the tool it waits for. | ADR-0161 B, t-15492 |
+| 2 | A new task whose answer was lost is made once. | ADR-0208, t-15491 |
+| 3 | Agents go on through a stall of more than 10 s. | ADR-0202 decisions 1 and 2 |
+| 4 | Paste an image in the Linux desktop app: images only, no text. | ADR-0204, t-13191 |
+| 5 | A WrongStack chat agent can start from an earlier conversation. | ADR-0154 A, t-15493 |
+| 6 | Fewer notices of waiting work in a shared folder. | ADR-0173 B, t-15496 |
+| 7 | An image that reached its chat agent is removed and frees its room. | ADR-0199, t-11700 |
+| 8 | No search box where nothing is left to search. | t-13964 |
+| 9 | An idle agent's row says why its messages wait; schema. | t-14604 |
+| 10 | A restart names the agents that will stop; schema. | ADR-0202 decision 3 |
+| 11 | What was read is shared by a person's own devices, kept at the hub; schema. | t-13484 |
+| 12 | An ended job says why it did not finish, a running one what it uses; schema. | t-13310, t-12005 |
+| 13 | A turn started by a message is shown for every agent; schema. | ADR-0190 E, t-10517 |
+| 14 | The window says whether a standby could take over; schema. | t-13685 |
+| 15 | Two error codes: a full inbox, a full disk; schema. | t-14036 |
+| 16 | The confinement label says what the machine really closes; schema. | t-10728 |
+| 17 | An agent's browser shows at once in a new window; schema. | ADR-0196, t-11594 |
+| 18 | A relay of the owner's own is named from the window; schema. | ADR-0067 B, t-6761 |
+| 19 | Standbys learn each other's addresses; schema. | ADR-0086 E, t-3558 |
+| 20 | A flow's note and its check's output apart, and two comments; schema. | t-13522, t-11594, t-12073 |
+| 21 | A second copy of the list of running agents. | ADR-0079 A |
+| 22 | Agents stopped on a full disk wait for Resume. | ADR-0060 D, t-15507 |
+| 23 | Stop works after a reboot; the check of the program's name goes. | ADR-0060 E, t-15508 |
+| 24 | A takeover by hand asks whether it is for good. | ADR-0086 F |
+| 25 | A sign-in that looks ended is refused, and deleted only later. | F518959 |
+| 26 | Terminal modes are looked at ten times a second, the idle cost measured first. | ADR-0201, t-15495 |
+| 27 | The review card of work that was sent back counts as done. | t-6675 |
+| 28 | A late review report asks for no second yes. | t-6675 |
+| 29 | No takeover from a hub that hangs: stays as it is. | t-6793 |
+| 30 | The first start after an update still reads the whole log: stays as it is. | t-14091 |
+| 31 | No limit on a window's bytes over time until it is measured: stays as it is. | t-11788 |
+
+The same day also:
+
+- [ADR-0212](../adr/0212-a-machine-that-joins-another-agora-starts-a-clean-record.md), with one more answer: the team (ids and roles) and the
+  flows in force go to the new Agora; ended flows stay behind.
+- [ADR-0210](../adr/0210-pause-all-agents-before-a-restart.md): a second signed text for taking a pause back, and at most eight pauses at once.
+- A second keeper beside the old one after an update (ADR-0079), a guard that ends its own cut SSH session on the far machine (ADR-0032), and
+  a field that says why an SSH machine is offline; schema.
+- Whatever a person would have to do to change over to a new version is done by Agora itself.
+
+[ADR-0167 Amendment D](../adr/0167-opt-in-mesh-standby-for-agents.md) (an equal hears that messages wait) was accepted on 24 December.
 
 ### 2026-12-22 · Confinement on Linux: jobs, sockets and a test machine (t-12772, t-12813, t-12834)
 
