@@ -86,7 +86,14 @@ producer (it ran as `local` before it was enrolled, was enrolled again under a n
 replays them. It renames the log to
 `events.<old id>.<unix seconds>.log` (and its ack file to `.ack`) in the same folder, never deleting it, starts a fresh log
 numbered from 1, and says so in its output (`cli-node-events-set-aside`). The hub would refuse them anyway (section 3, hub node
-session). The log is size-capped (oldest events dropped first). An event the disk refuses (a full disk) waits in memory with
+session). ADR-0212: the log also belongs to one hub, by its CA. The `hub-ca` file beside it holds the CA's fingerprint on its first line.
+Before every dial the node compares it with the CA it is about to trust. Another one means another Agora: the node renames the log to
+`events.hub-<fingerprint>.<unix seconds>.log` (and its ack to `.ack`), starts a fresh one and announces what is true now, led by
+`NodeOnline`, without the agents that had ended, the approvals that were decided and the cards of its own board that were finished (the
+ids of those cards are the file's other lines, so no later start states them either). A takeover's record the owner signed keeps the
+log (ADR-0086). The hub is never asked. If the old log cannot be set aside or the file cannot be written, the node does not dial
+(`link.record_not_set_aside`). With no such file (a log from before this) the node writes the CA it pins and sets nothing aside.
+The log is size-capped (oldest events dropped first). An event the disk refuses (a full disk) waits in memory with
 everything after it, at most 4 MiB, and is numbered and written, oldest first, once there is room; it is sent only then (t-13332). Past
 that bound the oldest go, and once the rest is written the node announces what is true now, led by `NodeOnline`; those that went, and
 what waits in a node that ends before there is room, are in no record, which the hub is not told. An acknowledgement that cannot be

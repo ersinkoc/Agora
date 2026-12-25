@@ -70,6 +70,9 @@ pub(crate) fn rest(time: Duration, stop: &AtomicBool) -> bool {
 const GIT_POLL: Duration = Duration::from_secs(5);
 /// In the event buffer's folder: the producer (node id) whose events the log holds.
 const PRODUCER_FILE: &str = "producer";
+/// ADR-0212: beside the event log, whose it is ([`EventSink::belong_to`]): the fingerprint of the hub's CA on the first line, then the
+/// id of each card of this machine's own board that was finished before the log began, one on a line.
+pub(crate) const HUB_FILE: &str = "hub-ca";
 /// Default size cap of the on-disk event buffer.
 pub const EVENT_BUFFER_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -255,6 +258,15 @@ pub struct EventSink {
     process_run_id: String,
     /// See [`EventSink::set_aside`].
     set_aside: Option<SetAside>,
+    /// ADR-0212: whose log this is. Taken before every other lock of the sink.
+    hub: Mutex<LogHub>,
+    /// ADR-0212: the ids of the finished cards of the boards kept on this machine. Set once.
+    finished_cards: std::sync::OnceLock<FinishedCards>,
+    /// ADR-0212: the agents of this process that had ended before the log began: not said by a later announcement either. `None`: the
+    /// log is new, and its first announcement notes them.
+    ended_before: Mutex<Option<std::collections::BTreeSet<String>>>,
+    /// ADR-0212: one more each time a new log began while this process ran: an acknowledgement of the log before is not this one's.
+    life: AtomicU64,
     /// ADR-0060: learns from every event recorded (see [`crate::ledger::Ledger::observe`]). Never held with another lock.
     ledger: std::sync::OnceLock<Arc<crate::ledger::Ledger>>,
     /// ADR-0122: the shared items each agent was given at its launch (`AgentStarted.shared_items`). Set once.
@@ -327,6 +339,112 @@ pub struct EventSink {
     /// ADR-0200 layer 1 (D1): the hub link as the uplink loop last said it ([`HubLinkState`], as its `u8`). Set only by that loop;
     /// read when an agent's permission prompt asks, never on the terminal's path.
     hub_link: std::sync::atomic::AtomicU8,
+}
+
+/// ADR-0212: which hub the event log belongs to, by its CA's fingerprint ([`EventSink::belong_to`]).
+struct LogHub {
+    /// [`HUB_FILE`] in the log's folder.
+    file: PathBuf,
+    /// The fingerprint, from [`HUB_FILE`] or decided here.
+    known: Option<String>,
+    /// The cards that were finished before the log began. The hub does not have them, and an announcement does not say them, until one is
+    /// opened again.
+    cards: std::collections::BTreeSet<String>,
+    /// What [`HUB_FILE`] does not hold yet.
+    owed: Owed,
+    /// [`HUB_FILE`] could not be read when the log was opened: what this start said so far may name cards it must not.
+    unread: bool,
+}
+
+type FinishedCards = Box<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// ADR-0212: whether the event log in the data folder `data` is another hub's than the one whose CA is `ca_pem`, so the node will set it
+/// aside before it dials that one: its folder. For `agora join` and `agora node enroll`, which ask before they save the new link.
+pub fn record_of_another_hub(data: &Path, ca_pem: &str) -> Option<PathBuf> {
+    let dir = data.join("events");
+    let file = dir.join(HUB_FILE);
+    let ca = crate::hub_record::fingerprints(ca_pem).into_iter().next()?;
+    // Only a look: a damaged file is renamed by the node before its dial, never by this question.
+    let another = match agora_platform::read_small_regular_file_no_follow(&file, HUB_FILE_MAX) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            text.lines().next().unwrap_or_default().trim() != ca
+        }
+        Err(_) => damaged(&file),
+    };
+    another.then_some(dir)
+}
+
+/// The largest [`HUB_FILE`] read: at most 4,096 cards a board, each id a few bytes.
+const HUB_FILE_MAX: u64 = 4 * 1024 * 1024;
+
+/// Whether the [`HUB_FILE`] `file` is something this node never writes, whatever its rights.
+fn damaged(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > HUB_FILE_MAX)
+}
+
+impl LogHub {
+    fn open(dir: &Path) -> Self {
+        let mut hub = Self {
+            file: dir.join(HUB_FILE),
+            known: None,
+            cards: Default::default(),
+            owed: Owed::Nothing,
+            unread: false,
+        };
+        hub.unread = hub.read().is_err();
+        hub
+    }
+
+    /// Takes what [`HUB_FILE`] holds; none: `known` stays `None`.
+    fn read(&mut self) -> io::Result<()> {
+        let read = agora_platform::read_small_regular_file_no_follow(&self.file, HUB_FILE_MAX);
+        let bytes = match crate::if_there::none_if_missing(read) {
+            Ok(None) => return Ok(()),
+            Ok(Some(bytes)) => bytes,
+            // Damaged for good (a folder, a link, far too long): waiting would keep the machine off its hub for ever. It is kept under
+            // another name and names no hub, so a new log begins. Any other error (rights, the disk) may pass: the caller waits.
+            Err(e) if damaged(&self.file) => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let to = self
+                    .file
+                    .with_file_name(format!("{HUB_FILE}.damaged-{secs}"));
+                std::fs::rename(&self.file, &to)?;
+                crate::log_line!(
+                    "events: whose log this is cannot be told ({e}); that file is kept as {}",
+                    to.display()
+                );
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines().map(str::trim);
+        self.known = Some(lines.next().unwrap_or_default().to_string());
+        self.cards = lines.filter(|l| !l.is_empty()).map(String::from).collect();
+        Ok(())
+    }
+
+    fn write(&self) -> io::Result<()> {
+        let mut text = self.known.clone().unwrap_or_default();
+        for card in &self.cards {
+            text.push('\n');
+            text.push_str(card);
+        }
+        agora_platform::write_private(&self.file, text.as_bytes())
+    }
+}
+
+/// ADR-0212: whether [`HUB_FILE`] holds what [`LogHub::known`] says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    /// To be written when there is room; the hub may be dialled meanwhile (the log was this hub's before, too).
+    Later,
+    /// The file still names another hub than this new log's: nothing is dialled before it is written.
+    First,
 }
 
 /// ADR-0200 layer 1 (D1): the node's hub link, as the uplink loop says it. A permission prompt is brought to the window only while it
@@ -1865,5 +1983,8 @@ fn own_data_dir(data_dir: &Path) -> io::Result<fs::File> {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod another_hub_tests;
 #[cfg(test)]
 mod tests;

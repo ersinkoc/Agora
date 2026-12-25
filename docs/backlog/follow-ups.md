@@ -86,7 +86,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     replay of processor time per update, beside the running hub, instead of a wait. It needs an ADR (it amends ADR-0135) and nothing
     is built. Until a hub has several million events the gain is a second or two, once per update,
     so the advice is: not now (agent-305, 2026-12-24).
-- **A machine that joins another Agora still sends it its earlier activity** (t-13914; decided in [ADR-0212](../adr/0212-a-machine-that-joins-another-agora-starts-a-clean-record.md), not built). A machine that keeps its name and changes its hub sends every event it still holds, up to 64 MiB; the [audit](../reviews/2026-12-23-backup-guide.md#what-goes-to-an-unrelated-hub-after-enrollment) says what those hold. Done: a hub with another CA gets only what is true at the change and what comes after, the old log stays on the machine, and a person is told where.
 - **A person's message to an agent whose mail a restart deletes is lost without a word** (t-13886, read, not built). A start that
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
   wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.

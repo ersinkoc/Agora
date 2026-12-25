@@ -131,6 +131,10 @@ impl EventSink {
             started: Mutex::new(std::collections::BTreeSet::new()),
             process_run_id: Self::new_process_run_id(),
             set_aside,
+            hub: Mutex::new(LogHub::open(dir)),
+            finished_cards: std::sync::OnceLock::new(),
+            ended_before: Mutex::new(Some(Default::default())),
+            life: AtomicU64::new(0),
             ledger: std::sync::OnceLock::new(),
             shared: std::sync::OnceLock::new(),
             quota_routes: std::sync::OnceLock::new(),
@@ -550,6 +554,149 @@ impl EventSink {
         Ok(())
     }
 
+    /// ADR-0212: the hub about to be dialled is the one whose CA is `ca_pem`. Called before every dial, off the runtime. A log that
+    /// belongs to another hub is set aside with its ack, never deleted, and a new one begins with what is true now; nothing of the old
+    /// one reaches this hub. `follows(from)` says whether the owner signed that the hub with the CA `from` went on as this one (a
+    /// takeover, ADR-0086): then the log goes on. The hub itself is never asked.
+    ///
+    /// An error means: do not dial (the old log could not be set aside, or whose it is cannot be read or written down).
+    ///
+    /// A log without a fingerprint beside it (from a version before this) is taken as this hub's: nothing is set aside.
+    pub fn belong_to(&self, ca_pem: &str, follows: impl FnOnce(&str) -> bool) -> io::Result<()> {
+        // No CA at all (a `ws://` hub of a local test): there is nothing to tell hubs apart by.
+        let Some(ca) = crate::hub_record::fingerprints(ca_pem).into_iter().next() else {
+            return Ok(());
+        };
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        // What this start said before the file could be read may name a card it must not, so that log is not sent either.
+        let mut anew = false;
+        if hub.unread {
+            hub.read()?;
+            hub.unread = false;
+            anew = !hub.cards.is_empty();
+        }
+        let mut began = false;
+        match hub.known.clone() {
+            Some(known) if known == ca && !anew => {}
+            None => hub.owed = Owed::Later,
+            Some(known) if known != ca && !anew && follows(&known) => {
+                crate::log_line!(
+                    "events: the hub was taken over, signed by its owner; the event log goes on"
+                );
+                hub.owed = Owed::Later;
+            }
+            Some(known) => {
+                let finished = self.finished_cards.get().map(|f| f()).unwrap_or_default();
+                if let Err(e) = self.begin_anew(&known) {
+                    hub.unread |= anew;
+                    return Err(e);
+                }
+                if known != ca {
+                    hub.cards = finished.into_iter().collect();
+                }
+                hub.owed = Owed::First;
+                began = true;
+            }
+        }
+        hub.known = Some(ca);
+        let mut written = Ok(());
+        if hub.owed != Owed::Nothing {
+            match hub.write() {
+                Ok(()) => hub.owed = Owed::Nothing,
+                Err(e) => {
+                    crate::log_line!("events: whose log this is could not be written down: {e}");
+                    if hub.owed == Owed::First {
+                        written = Err(e);
+                    }
+                }
+            }
+        }
+        drop(hub);
+        if began {
+            self.announce();
+        }
+        written
+    }
+
+    /// ADR-0212: whether the hub hears of this change of a card. One finished before the log began is not said, however often the whole
+    /// board is stated, until it is opened again: from then on it is a card like the others.
+    fn says_card(&self, body: &Body) -> bool {
+        use v1::local_task_board_changed::Task;
+        // The board's team and its flows go along as they stand: this is the one place that decides it.
+        let Body::LocalTaskBoardChanged(change) = body else {
+            return true;
+        };
+        let (id, says) = match &change.task {
+            Some(Task::Upsert(row)) => (&row.task_id, !row.done),
+            Some(Task::RemoveTaskId(id)) => (id, false),
+            None => return true,
+        };
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if !hub.cards.contains(id) {
+            return true;
+        }
+        if says || matches!(change.task, Some(Task::RemoveTaskId(_))) {
+            hub.cards.remove(id);
+            // Kept only for the next start. What cannot be written now is written with the next change, or before the next dial.
+            if hub.write().is_err() && hub.owed == Owed::Nothing {
+                hub.owed = Owed::Later;
+            }
+        }
+        says
+    }
+
+    /// ADR-0212: where [`belong_to`](Self::belong_to) learns which cards are finished when another hub's log begins. Set once.
+    pub(crate) fn set_finished_cards(&self, cards: FinishedCards) {
+        let _ = self.finished_cards.set(cards);
+    }
+
+    /// The log of the hub whose CA was `known` set aside, and a new one in its place. On an error the old one goes on.
+    fn begin_anew(&self, known: &str) -> io::Result<()> {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // A file that holds no fingerprint names no hub, so it is not this one's either; what it holds is never part of a name.
+        let label = if known.len() == 64 && known.bytes().all(|b| b.is_ascii_hexdigit()) {
+            known
+        } else {
+            "unknown"
+        };
+        self.flush_all_usage();
+        let _one = self.acking.lock().unwrap_or_else(|e| e.into_inner());
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        // t-13332: what waits for room is the old log's too, and goes nowhere else.
+        if log.unwritten() > 0 {
+            let _ = log.write_waiting();
+            if !log.nothing_waits() {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            let _ = log.take_lost();
+        }
+        let _ = log.sync();
+        let path = log.begin_anew(label, secs)?;
+        self.life.fetch_add(1, Ordering::AcqRel);
+        self.last_online.store(0, Ordering::Release);
+        self.ack_unkept.store(false, Ordering::Relaxed);
+        drop(log);
+        // What an announcement would say again of the time before.
+        {
+            let mut reported = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+            reported.resolved.clear();
+            reported.exits.clear();
+        }
+        *self.ended_before.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        crate::log_line!(
+            "events: this machine belongs to another hub now; its event log so far is kept as {} and a new one begins",
+            path.display()
+        );
+        Ok(())
+    }
+
+    /// ADR-0212: which log this is, for [`ack_of`](Self::ack_of).
+    pub(crate) fn life(&self) -> u64 {
+        self.life.load(Ordering::Acquire)
+    }
+
     /// The present part of an announcement (see [`announce`](Self::announce) and [`resync`](Self::resync)): the folders this node
     /// registered, the devices it last said it trusts (F2041), then every agent in `views` that is running, in the order a launch
     /// reports it, then `waiting` approvals. For [`Announce::Present`] also every agent in `views` that ended (`AgentExited` with the last exit code recorded for it, or the
@@ -592,10 +739,20 @@ impl EventSink {
                 self.restate(Body::GithubStateReported(report.clone()));
             }
         }
+        // ADR-0212: an agent that had ended before this log began is none of this hub's.
+        let ended_before = {
+            let mut ended = self.ended_before.lock().unwrap_or_else(|e| e.into_inner());
+            ended
+                .get_or_insert_with(|| {
+                    let ended = views.iter().filter(|v| !v.running);
+                    ended.map(|v| v.id.as_str().to_string()).collect()
+                })
+                .clone()
+        };
         for v in views {
             let id = v.id.as_str();
             if !v.running {
-                if how == Announce::Present {
+                if how == Announce::Present && !ended_before.contains(id) {
                     let offer = self.ledger.get().and_then(|l| l.restart_offer(id));
                     self.restate(Body::AgentExited(v1::AgentExited {
                         agent_id: id.to_string(),
@@ -993,6 +1150,12 @@ impl EventSink {
             Body::AgentStarted(e) => Some(AgentId::new(&e.agent_id)),
             _ => None,
         };
+        // ADR-0212: one that had ended before this log began and runs again is this hub's from here on.
+        if let Some(agent) = &started {
+            if let Some(ended) = &mut *self.ended_before.lock().unwrap_or_else(|e| e.into_inner()) {
+                ended.remove(agent.as_str());
+            }
+        }
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         let mut ev = v1::Event {
             producer_id: self.producer.clone(),
@@ -1547,6 +1710,9 @@ impl EventSink {
 
     pub(super) fn record_local_board_bodies(&self, bodies: Vec<Body>) -> io::Result<()> {
         for body in bodies {
+            if !self.says_card(&body) {
+                continue;
+            }
             self.try_write_as(self.redact_body(body), false, false)?;
         }
         Ok(())
@@ -2141,7 +2307,15 @@ impl EventSink {
     ///
     /// Waits for the disk, so never called on the uplink's thread; the log is free meanwhile (t-13496).
     pub fn ack(&self, seq: u64) {
+        self.ack_of(self.life(), seq);
+    }
+
+    /// [`ack`](Self::ack) for the log that [`life`](Self::life) named: one that comes after another log began is not this log's.
+    pub(crate) fn ack_of(&self, life: u64, seq: u64) {
         let _one = self.acking.lock().unwrap_or_else(|e| e.into_inner());
+        if self.life() != life {
+            return;
+        }
         let log = || self.log.lock().unwrap_or_else(|e| e.into_inner());
         let due = log().ack_due(seq);
         let kept = match due {

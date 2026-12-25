@@ -791,6 +791,14 @@ impl Node {
                 crate::grants::Place::Agent(agent) => ledger.get(agent).map(|e| e.project_id),
             }));
         }
+        // ADR-0212: the cards another hub never hears of, asked for when this machine's log becomes that hub's.
+        let board = Arc::downgrade(&mesh);
+        events.set_finished_cards(Box::new(move || {
+            board
+                .upgrade()
+                .map(|m| m.finished_local_cards())
+                .unwrap_or_default()
+        }));
         // What this node says when the hub's record of it cannot be continued (ADR-0054, ADR-0055): see `node_announcer`.
         events.set_announcer(node_announcer(
             cfg.node_id.clone(),

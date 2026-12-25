@@ -1,5 +1,5 @@
 # 0212. A machine that joins another Agora starts a clean record
-Status: Accepted 2026-12-25 (the maintainer, in agent-305's window, with the four recommended answers); not built yet
+Status: Accepted 2026-12-25 (the maintainer, in agent-305's window, with the four recommended answers); built (t-15484)
 Date: 2026-12-25
 
 Written by agent-36 for card t-13914. The maintainer chose the outcome on 2026-12-24 ("a clean record starts: the new Agora sees only
@@ -42,6 +42,19 @@ machine that keeps its **id** and changes its hub. A new CA at the same address 
    next start finds the old fingerprint or an empty log, and finishes.
 5. **The first start with this version** finds no fingerprint. It writes the CA pinned at that moment and sets nothing aside: nobody can
    tell afterwards which hub the older events were for.
+
+**As built.** Three things the points above leave open, each decided toward a clean record, never toward joining two logs:
+
+- A takeover is told by the hub record this node keeps: it must still pass the usual checks, name the CA about to be dialled, and be the
+  takeover of the hub the log belongs to (said by the record kept before it or, after `agora node follow`, by the CA the link folder
+  pinned before). A machine that follows two takeovers without once reaching a hub in between therefore starts a clean record, although
+  the owner signed both.
+- The ids of the cards that were finished at the change stay beside the fingerprint, because every start states the whole board again. A
+  card is said once somebody opens it. If the file cannot be read just now (its rights, the disk), nothing is dialled until it can be, and
+  a log that this start already wrote is then set aside too when the file lists cards. A file that is damaged for good names no hub: it
+  is kept under another name and a clean record begins, so one bad file never keeps a machine off its hub.
+- A stop after the new log began and before the fingerprint was written costs one more small file: the next start's own events are set
+  aside as well.
 
 ## What a person loses, and what they are told
 

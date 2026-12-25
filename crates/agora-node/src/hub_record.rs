@@ -537,6 +537,34 @@ pub fn followed_ca(
     takeover_passes(&r, devices, now_ms).then_some(r.ca_cert_pem)
 }
 
+/// ADR-0212: whether the owner signed that the hub whose CA's fingerprint is `from` went on as the hub whose CA is `to_pem`: the kept
+/// record passes [`reconcile`]'s checks here, names `to_pem`, and is the takeover of `from`. That last is said by the record this node
+/// followed before it or, when it followed none (`agora node follow`, where the person confirmed the CA), by the CA the link folder
+/// pinned before that epoch. A kept record that only names `to_pem` is not enough: a machine that followed a takeover, joined another
+/// Agora and came back still keeps it.
+pub fn followed_from(
+    dir: &Path,
+    from: &str,
+    to_pem: &str,
+    devices: &crate::device_trust::DeviceTrust,
+    pin: Option<&dyn crate::uplink_client::CertSource>,
+    now_ms: u64,
+) -> bool {
+    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(r) = read(dir) else {
+        return false;
+    };
+    if !pins(to_pem, &r.ca_fingerprint) || !takeover_passes(&r, devices, now_ms) {
+        return false;
+    }
+    match read_before(dir) {
+        Some(b) => b.group_id == r.group_id && b.epoch < r.epoch && b.ca_fingerprint == from,
+        None => pin
+            .and_then(|p| p.previous_ca(r.epoch))
+            .is_some_and(|(pem, _)| pins(&pem, from)),
+    }
+}
+
 /// t-966: the link folder's address for the next dial (whoever wrote it: the folder is this node's own), when the folder still holds
 /// this node's enrollment and a CA it trusts: the one the process started with or, after a takeover it followed, the kept record's
 /// ([`followed_ca`]). A new hub that moved its listener is then followed without a restart. Read off the runtime, once per dial.
@@ -1303,6 +1331,55 @@ pub(crate) mod tests {
         assert_eq!(connected(&d), None);
         note_connected(&d, 2);
         assert_eq!(connected(&d), Some(2));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0212: only a kept record of the owner that is the takeover of the very hub the log belongs to says the log goes on. A machine
+    /// that followed a takeover, joined another Agora and came back still keeps the record, which then says nothing of that other one.
+    #[test]
+    fn a_kept_takeover_speaks_only_for_the_hub_it_took_over() {
+        let d = dir("followed-from");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mine = key();
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let (old, new, other) = (ca(), ca(), ca());
+        let now = crate::grants::now_ms();
+        let said = |from: &str, to: &str| followed_from(&d, from, to, &devices, None, now);
+        assert!(!said(&old.1, &new.0), "no record");
+        let first = sign(&mine, record(&old, 1, 1, ""), "web-mine");
+        keep(&d, &first).unwrap();
+        assert!(!said(&other.1, &old.0), "a first record is no takeover");
+        let takeover = sign(&mine, record(&new, 2, 1, &record_hash(&first)), "web-mine");
+        keep(&d, &takeover).unwrap();
+        assert!(said(&old.1, &new.0));
+        assert!(!said(&other.1, &new.0), "back from another Agora");
+        assert!(!said(&old.1, &other.0), "the record names another CA");
+        assert!(!said(&new.1, &old.0), "never backwards");
+        // A record that no longer passes says nothing.
+        let mut broken = takeover.clone();
+        broken.signature[0] ^= 1;
+        agora_platform::write_private_durable(&d.join(FILE), &broken.encode_to_vec()).unwrap();
+        assert!(!said(&old.1, &new.0));
+        // `agora node follow` where no record was kept: the CA the link folder pinned before says whose it was.
+        struct Before(String);
+        impl crate::uplink_client::CertSource for Before {
+            fn current(&self) -> Option<(String, String)> {
+                None
+            }
+            fn welcomed(&self, _capabilities: &[String]) {}
+            fn accepted(&self, _cert_pem: &str) {}
+            fn previous_ca(&self, epoch: u64) -> Option<(String, std::time::SystemTime)> {
+                (epoch == 2).then(|| (self.0.clone(), std::time::SystemTime::now()))
+            }
+        }
+        std::fs::remove_file(d.join(BEFORE_FILE)).unwrap();
+        agora_platform::write_private_durable(&d.join(FILE), &takeover.encode_to_vec()).unwrap();
+        assert!(!said(&old.1, &new.0), "nothing says whose takeover it is");
+        let pin = Before(old.0.clone());
+        let by_folder = |from: &str| followed_from(&d, from, &new.0, &devices, Some(&pin), now);
+        assert!(by_folder(&old.1));
+        assert!(!by_folder(&other.1));
         let _ = std::fs::remove_dir_all(&d);
     }
 

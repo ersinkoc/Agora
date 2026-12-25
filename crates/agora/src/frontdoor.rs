@@ -2162,6 +2162,9 @@ pub(crate) fn link_line(
                 (link_state::CLOSED, _) => key!("status-node-link-closed"),
                 (link_state::EVENT_REFUSED, _) => key!("status-node-link-event-refused"),
                 (link_state::RECORD_UNREADABLE, _) => key!("status-node-link-record-unreadable"),
+                (link_state::RECORD_NOT_SET_ASIDE, _) => {
+                    key!("status-node-link-record-not-set-aside")
+                }
                 _ => key!("status-node-link-other"),
             };
             say.text(key, &args(&param))
@@ -3044,6 +3047,7 @@ mod tests {
             link_state::EVENT_REFUSED,
             link_state::UNREACHABLE,
             link_state::RECORD_UNREADABLE,
+            link_state::RECORD_NOT_SET_ASIDE,
         ] {
             assert!(!may_need_link_help(Some(LinkState::down(code, ""))));
         }

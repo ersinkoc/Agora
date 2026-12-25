@@ -460,12 +460,7 @@ impl DiskEventLog {
             })
             .collect();
         let label = if label.is_empty() { "_".into() } else { label };
-        let mut stem = format!("events.{label}.{unix_secs}");
-        let mut n = 1;
-        while dir.join(format!("{stem}.log")).exists() || dir.join(format!("{stem}.ack")).exists() {
-            n += 1;
-            stem = format!("events.{label}.{unix_secs}-{n}");
-        }
+        let stem = free_stem(&dir, &label, unix_secs);
         let log = dir.join(format!("{stem}.log"));
         fs::rename(dir.join("events.log"), &log)?;
         let ack = dir.join("ack");
@@ -473,6 +468,54 @@ impl DiskEventLog {
             fs::rename(ack, dir.join(format!("{stem}.ack")))?;
         }
         Ok(log)
+    }
+
+    /// ADR-0212: sets this log and its ack aside, never deleting them, as `events.hub-<label>.<unix_secs>.log` and `.ack`, and goes on
+    /// as a new, empty log numbered from 1. Returns where the old log is now. For a log in use: on an error nothing has changed, and it
+    /// goes on as it was.
+    ///
+    /// The new log is made and on the disk before anything is renamed, so a disk without room stops this first. The ack goes before the
+    /// log: a stop in between leaves the whole old log in its place (without its ack), and a stop after both finds no log, which
+    /// [`open`](Self::open) makes empty.
+    pub fn begin_anew(&mut self, label: &str, unix_secs: u64) -> io::Result<PathBuf> {
+        let next = self.dir.join("events.next");
+        write_log(&next, 1, &[])?;
+        let mut file = OpenOptions::new().read(true).write(true).open(&next)?;
+        file.seek(SeekFrom::End(0))?;
+        let stem = free_stem(&self.dir, &format!("{HUB_LABEL}{label}"), unix_secs);
+        let (log, ack) = (self.dir.join("events.log"), self.dir.join("ack"));
+        let old_log = self.dir.join(format!("{stem}.log"));
+        let old_ack = self.dir.join(format!("{stem}.ack"));
+        let ack_moved = match fs::rename(&ack, &old_ack) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        // Back in its place. Should that fail too, the log only sends again what the hub knows by its numbers.
+        let ack_back = || {
+            if ack_moved {
+                let _ = fs::rename(&old_ack, &ack);
+            }
+        };
+        if let Err(e) = fs::rename(&log, &old_log) {
+            ack_back();
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&next, &log) {
+            fs::rename(&old_log, &log)?;
+            ack_back();
+            return Err(e);
+        }
+        agora_platform::sync_parent_dir(&log);
+        self.file = file;
+        self.offsets.clear();
+        self.first_seq = 1;
+        self.acked = 0;
+        self.end = HEADER_LEN;
+        self.torn = false;
+        self.hold = None;
+        self.mark();
+        Ok(old_log)
     }
 
     /// Events after `after`, in order, for replay following a reconnect (`after` is the consumer's ack).
@@ -602,6 +645,20 @@ impl DiskEventLog {
     }
 }
 
+/// ADR-0212: how the label of a log set aside for another Agora begins ([`DiskEventLog::begin_anew`]).
+pub const HUB_LABEL: &str = "hub-";
+
+/// A name in `dir` that neither a log nor an ack set aside has yet: `events.<label>.<unix_secs>`, with `-2`, `-3`, ... when taken.
+fn free_stem(dir: &Path, label: &str, unix_secs: u64) -> String {
+    let mut stem = format!("events.{label}.{unix_secs}");
+    let mut n = 1;
+    while dir.join(format!("{stem}.log")).exists() || dir.join(format!("{stem}.ack")).exists() {
+        n += 1;
+        stem = format!("events.{label}.{unix_secs}-{n}");
+    }
+    stem
+}
+
 /// t-10727 (decisions.md 2026-12-13 item 16 (a), t-6727): the label of a buffer the owner set aside after the hub refused one of its
 /// events as divergent ([`set_aside_refused`]).
 pub const REFUSED_LABEL: &str = "refused";
@@ -617,7 +674,15 @@ pub fn set_aside_refused(dir: &Path, unix_secs: u64) -> io::Result<PathBuf> {
 
 /// t-10727: the logs [`set_aside_refused`] set aside in `dir`, oldest name first, for `agora doctor`.
 pub fn refused_set_asides(dir: &Path) -> Vec<PathBuf> {
-    let prefix = format!("events.{REFUSED_LABEL}.");
+    logs_named(dir, &format!("events.{REFUSED_LABEL}."))
+}
+
+/// ADR-0212: the logs [`DiskEventLog::begin_anew`] set aside in `dir`, by name, for `agora doctor`.
+pub fn hub_set_asides(dir: &Path) -> Vec<PathBuf> {
+    logs_named(dir, &format!("events.{HUB_LABEL}"))
+}
+
+fn logs_named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -626,7 +691,7 @@ pub fn refused_set_asides(dir: &Path) -> Vec<PathBuf> {
                 .filter(|p| {
                     p.file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".log"))
+                        .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".log"))
                 })
                 .collect()
         })
@@ -719,6 +784,93 @@ mod tests {
 
     fn evs(range: std::ops::RangeInclusive<u32>) -> Vec<Vec<u8>> {
         range.map(ev).collect()
+    }
+
+    /// ADR-0212: the log and its ack go aside whole and the same log goes on empty, numbered from 1; what is read without the lock too.
+    #[test]
+    fn a_log_begun_anew_keeps_the_old_one_whole_and_numbers_from_one() {
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        for i in 1..=5 {
+            log.append(&ev(i)).unwrap();
+        }
+        log.ack(3).unwrap();
+        log.hold_from(4);
+        let marks = log.marks();
+        let old = log.begin_anew("ab12", 7).unwrap();
+        assert_eq!(old, d.join("events.hub-ab12.7.log"));
+        assert!(d.join("events.hub-ab12.7.ack").is_file());
+        assert!(log.is_pristine());
+        assert_eq!((marks.last(), marks.acked()), (0, 0));
+        assert_eq!(log.append(&ev(9)).unwrap().seq, 1);
+        assert_eq!(log.replay_after(0).unwrap(), evs(9..=9));
+        // A second one in the same second has a name of its own.
+        let again = log.begin_anew("ab12", 7).unwrap();
+        assert_eq!(again, d.join("events.hub-ab12.7-2.log"));
+        drop(log);
+        assert!(DiskEventLog::open(&d, 1 << 20).unwrap().is_pristine());
+        // The one set aside is a whole log: put in a folder of its own it reads as it did.
+        let look = dir();
+        fs::create_dir_all(&look).unwrap();
+        fs::copy(&old, look.join("events.log")).unwrap();
+        fs::copy(old.with_extension("ack"), look.join("ack")).unwrap();
+        let kept = DiskEventLog::open(&look, 1 << 20).unwrap();
+        assert_eq!(kept.replay_after(0).unwrap(), evs(1..=5));
+        assert_eq!(kept.acked(), 3);
+    }
+
+    /// ADR-0212: when the new log cannot be made (no room, stood for by a folder in its place) nothing has moved, and the log goes on.
+    #[test]
+    fn a_log_that_cannot_begin_anew_goes_on_as_it_was() {
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        for i in 1..=3 {
+            log.append(&ev(i)).unwrap();
+        }
+        log.ack(2).unwrap();
+        fs::create_dir_all(d.join("events.next").join("full")).unwrap();
+        assert!(log.begin_anew("ab12", 7).is_err());
+        assert!(!d.join("events.hub-ab12.7.log").exists());
+        assert!(!d.join("events.hub-ab12.7.ack").exists());
+        assert_eq!(log.append(&ev(4)).unwrap().seq, 4);
+        drop(log);
+        let log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!(log.replay_after(0).unwrap(), evs(1..=4));
+        assert_eq!(log.acked(), 2);
+    }
+
+    /// ADR-0212 decision 4: a stop between the steps leaves the whole old log, or none at all, never a part of it under the new one's
+    /// numbers.
+    #[test]
+    fn a_stop_while_a_log_begins_anew_leaves_the_old_one_or_an_empty_one() {
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        for i in 1..=3 {
+            log.append(&ev(i)).unwrap();
+        }
+        log.ack(2).unwrap();
+        drop(log);
+        // The new log is made, nothing renamed.
+        write_log(&d.join("events.next"), 1, &[]).unwrap();
+        let log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!((log.next_seq(), log.acked()), (4, 2));
+        drop(log);
+        // The ack renamed, the log not yet.
+        fs::rename(d.join("ack"), d.join("events.hub-ab12.7.ack")).unwrap();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!(log.replay_after(0).unwrap(), evs(1..=3));
+        // Finished later in the same second: the ack already there keeps its name.
+        assert_eq!(
+            log.begin_anew("ab12", 7).unwrap(),
+            d.join("events.hub-ab12.7-2.log")
+        );
+        log.append(&ev(8)).unwrap();
+        log.ack(1).unwrap();
+        drop(log);
+        // Both renamed, the new log not in its place.
+        fs::rename(d.join("ack"), d.join("events.hub-ab12.8.ack")).unwrap();
+        fs::rename(d.join("events.log"), d.join("events.hub-ab12.8.log")).unwrap();
+        assert!(DiskEventLog::open(&d, 1 << 20).unwrap().is_pristine());
     }
 
     #[test]

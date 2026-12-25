@@ -29,9 +29,12 @@ pub const EVENT_REFUSED: &str = "link.event_refused";
 /// The hub record this machine keeps cannot be read (the parameter is the system's text), so it cannot tell whether a hub is the one it
 /// follows: no link is opened until it can.
 pub const RECORD_UNREADABLE: &str = "link.record_unreadable";
+/// ADR-0212: this machine belongs to another Agora now and its earlier activity record could not be set aside (the parameter is the
+/// system's text): no link is opened until it can be.
+pub const RECORD_NOT_SET_ASIDE: &str = "link.record_not_set_aside";
 pub const OTHER: &str = "link.other";
 
-const KNOWN: [&str; 10] = [
+const KNOWN: [&str; 11] = [
     UNREACHABLE,
     NOT_PERMITTED,
     REFUSED,
@@ -41,6 +44,7 @@ const KNOWN: [&str; 10] = [
     CLOSED,
     EVENT_REFUSED,
     RECORD_UNREADABLE,
+    RECORD_NOT_SET_ASIDE,
     OTHER,
 ];
 

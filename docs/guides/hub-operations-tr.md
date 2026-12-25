@@ -60,6 +60,12 @@ yetkilisinin özel anahtarını içermez. Mevcut makinelerin güveni korunacaksa
 [sertifika taşıma yönergelerini](../design/backup-restore.md) izleyin. Yeni sertifika yetkilisinde
 [makineleri yeniden katın](add-a-machine.md).
 
+**Sertifika yetkilisi farklı bir Agora'ya katılan makine temiz bir etkinlik kaydı başlatır.** Yeniden kurduğunuz kendi hub'ınız da
+buna dahildir. O Agora, o anda geçerli olanı (projeler, çalışan ve sürdürülebilir ajanlar, bekleyen istekler, makinede tutulan panonun
+açık kartları) ve sonrasını görür. Hiçbir ajan durmaz. Önceki etkinlik kaydı makinede, Agora klasöründeki `data/events/` içinde kalır.
+`agora doctor` saklanan her dosyayı boyutuyla gösterir; dosyayı yalnızca siz silersiniz. İlk Agora'ya dönmek bu kaydı sonradan
+göndermez. İmzaladığınız bir devralma ve kendi sertifika dosyalarıyla taşınan hub aynı kayıtla sürer.
+
 **Kurulumdan önce içe aktarırsanız** varsayılan hub klasöründe bile `agora` veritabanına dokunmaz.
 Hub'ı elle başlattığınızı varsayar. `agora hub run --listen ADRES:PORT --hub-dir DIR` çalıştırın.
 İçe aktardığınız klasörü ve makinelerin erişebileceği bir adresi kullanın. Terminali açık tutun.

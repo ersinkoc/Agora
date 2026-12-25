@@ -958,6 +958,14 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     {
         if code == crate::link_state::EVENT_REFUSED {
             out.push(check("hub-event-refused", Status::Warn, param));
+        } else if code == crate::link_state::RECORD_NOT_SET_ASIDE {
+            let mut c = check(
+                "hub-record-not-set-aside",
+                Status::Warn,
+                data_dir.join("events").display().to_string(),
+            );
+            c.args = vec![("reason", param)];
+            out.push(c);
         } else if code == crate::link_state::RECORD_UNREADABLE {
             // This machine's own file, not the network or the hub's address.
             let mut c = check(
@@ -976,6 +984,19 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             Status::Ok,
             aside.display().to_string(),
         ));
+    }
+    // ADR-0212: the activity records from before this machine joined another Agora, each with its size in MB (one decimal, rounded up,
+    // so a small one is not "0.0"); Agora never removes them.
+    for aside in crate::event_buffer::hub_set_asides(&data_dir.join("events")) {
+        let bytes = std::fs::metadata(&aside).map_or(0, |m| m.len());
+        let tenths = bytes.saturating_mul(10).div_ceil(1024 * 1024);
+        let mut c = check(
+            "activity-kept-aside",
+            Status::Ok,
+            aside.display().to_string(),
+        );
+        c.args = vec![("size", format!("{}.{}", tenths / 10, tenths % 10))];
+        out.push(c);
     }
 
     out.push(check(
@@ -3451,6 +3472,53 @@ mod tests {
 
     fn key(n: u8) -> String {
         format!("04{}", format!("{n:02x}").repeat(64))
+    }
+
+    /// ADR-0212: each activity record kept from an Agora before is named with its size; other files beside the log are not.
+    #[test]
+    fn an_activity_record_kept_from_another_agora_is_named_with_its_size() {
+        let d = tmp("kept-aside");
+        let events = d.join("events");
+        std::fs::create_dir_all(&events).unwrap();
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        for name in ["events.log", "events.hub-ab.5.ack", "events.local.5.log"] {
+            std::fs::write(events.join(name), b"x").unwrap();
+        }
+        assert!(find(&authority(&d, &p, 1_000), "activity-kept-aside").is_empty());
+        std::fs::write(events.join("events.hub-ab.5.log"), b"x").unwrap();
+        std::fs::write(events.join("events.hub-cd.9.log"), vec![0; 3 * 512 * 1024]).unwrap();
+        let c = authority(&d, &p, 1_000);
+        let got: Vec<_> = find(&c, "activity-kept-aside")
+            .iter()
+            .map(|c| (c.status, c.detail.clone(), c.args.clone()))
+            .collect();
+        let line = |name: &str, size: &str| {
+            let path = events.join(name).display().to_string();
+            (Status::Ok, path, vec![("size", size.to_string())])
+        };
+        assert_eq!(
+            got,
+            [
+                line("events.hub-ab.5.log", "0.1"),
+                line("events.hub-cd.9.log", "1.5")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0212: a record that could not be set aside, so nothing is dialled, is a warning naming the folder and why.
+    #[test]
+    fn a_record_that_could_not_be_set_aside_is_a_warning() {
+        let d = tmp("not-set-aside");
+        let code = crate::link_state::RECORD_NOT_SET_ASIDE;
+        crate::link_state::LinkState::down(code, "disk full").write(&d);
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        let c = authority(&d, &p, 1_000);
+        let w = find(&c, "hub-record-not-set-aside");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(w[0].detail, d.join("events").display().to_string());
+        assert_eq!(w[0].args, [("reason", "disk full".to_string())]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// t-6238: a refused event (as the running node wrote it for `agora status`) is a warning naming its number; another link state,

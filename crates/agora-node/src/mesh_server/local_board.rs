@@ -1701,6 +1701,15 @@ impl LocalBoards {
         events
     }
 
+    /// ADR-0212: the ids of the finished cards.
+    pub(super) fn finished(&self) -> Vec<String> {
+        let done = self
+            .committed_rows
+            .values()
+            .filter(|r| r.state == State::Done);
+        done.map(|r| r.id.clone()).collect()
+    }
+
     /// Whether a project on this board has its Review on (one adopted for its team has it off, ADR-0155).
     pub(super) fn offers_review(&self) -> bool {
         self.projects.iter().any(|p| !self.review_off.contains(p))

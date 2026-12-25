@@ -61,6 +61,12 @@ The export leaves out the certificate authority's private key. Before the first 
 [certificate transfer instructions](../design/backup-restore.md) if you need to preserve the existing
 machines' trust. With a new certificate authority, plan to [join the machines again](add-a-machine.md).
 
+**A machine that joins an Agora with another certificate authority starts a clean activity record**, also when it is your own hub set up
+anew. That Agora sees what is true at that moment (projects, running agents and those you can resume, requests that wait, open cards of a
+board kept on the machine) and what happens from then on. No agent stops. The earlier activity record stays on the machine, in
+`data/events/` in the Agora folder; `agora doctor` names each kept file with its size, and only you delete it. Coming back to the first
+Agora does not send it later. A takeover you signed goes on with the same record, and so does a hub moved with its own certificate files.
+
 **If you import before setup**, even into the default hub folder, `agora` leaves the database alone.
 It treats the hub as one you started by hand. Run `agora hub run --listen ADDRESS:PORT --hub-dir DIR`
 with the imported folder and an address your machines can reach. Keep that terminal open. In a second terminal,

@@ -588,6 +588,16 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     // A certificate minted with A's CA key for N2's real serial and another key: B refuses it.
     assert!(refused_by(&b, &ca_a_pem, &ca_a_key, &n2_cert, &ca_b_pem));
     assert!(b.online("laptop") && prompt(&n, &agent));
+    // ADR-0212: a takeover the owner signed is the same Agora: each machine's event log went on, and belongs to B now.
+    let b_mark = agora_hub::hub_record::ca_fingerprint(&ca_b_pem).unwrap();
+    for m in [&n, &n2] {
+        let events = m.data.join("events");
+        let names = std::fs::read_dir(&events).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        assert_eq!(names.filter(|n| n.starts_with("events.hub-")).count(), 0);
+        let whose = std::fs::read_to_string(events.join("hub-ca")).unwrap();
+        assert_eq!(whose.lines().next(), Some(b_mark.as_str()));
+    }
 
     n.uplink = None;
     n2.uplink = None;

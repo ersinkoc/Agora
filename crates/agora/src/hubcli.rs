@@ -4319,6 +4319,9 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     };
     let before = EnrollmentStart::capture(o);
+    // ADR-0212: asked before the save, since a running node sets the record aside at its next dial.
+    let data = o.data.clone().unwrap_or_else(|| home().join("data"));
+    let stays = agora_node::daemon::record_of_another_hub(&data, &ca_pem);
     match enroll_and_save_with_devices(url, &ca_pem, code, id) {
         Ok((dir, devices)) => {
             let notice = if before.needs_restart() {
@@ -4333,6 +4336,7 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
                     ("dir", dir.display().to_string().into()),
                 ],
             );
+            say_record_stays(say, stays);
             // ADR-0061: the owner is at this machine now; the devices they registered can be trusted here in one step. An old hub
             // sends none, and nothing is asked.
             if devices.is_empty() {
@@ -4361,6 +4365,14 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// ADR-0212: what a person who joined another Agora is told of the activity record from before, when there is one.
+pub(crate) fn say_record_stays(say: &Say, folder: Option<PathBuf>) {
+    if let Some(folder) = folder {
+        let path = folder.display().to_string();
+        say.out(key!("cli-record-stays"), &[("path", path.into())]);
     }
 }
 

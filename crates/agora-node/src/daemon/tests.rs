@@ -383,7 +383,7 @@ mod memory_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod announce_tests {
+pub(super) mod announce_tests {
     use super::*;
 
     /// A test's sink and its folder, removed (after the sink) when the test ends: before, every run left its agora-announce-*
@@ -681,7 +681,7 @@ mod announce_tests {
         );
     }
 
-    pub(super) fn view(id: &str, running: bool, terminal: bool) -> AgentView {
+    pub(in crate::daemon) fn view(id: &str, running: bool, terminal: bool) -> AgentView {
         AgentView {
             resumable_kind: false,
             launch_settings: Vec::new(),

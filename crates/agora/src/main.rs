@@ -1471,6 +1471,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("store-alias", _) => key!("doctor-store-alias"),
         ("hub-event-refused", _) => key!("doctor-hub-event-refused"),
         ("hub-record-unreadable", _) => key!("doctor-hub-record-unreadable"),
+        ("hub-record-not-set-aside", _) => key!("doctor-hub-record-not-set-aside"),
+        ("activity-kept-aside", _) => key!("doctor-activity-kept-aside"),
         ("event-buffer-set-aside", _) => key!("doctor-event-buffer-set-aside"),
         ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
         ("sockets-abstract", _) => key!("doctor-sockets-abstract"),

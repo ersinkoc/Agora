@@ -394,6 +394,12 @@ impl MeshServer {
         Ok(())
     }
 
+    /// ADR-0212: the ids of the finished cards of the boards kept on this machine.
+    pub(crate) fn finished_local_cards(&self) -> Vec<String> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards.as_ref().map(|b| b.finished()).unwrap_or_default()
+    }
+
     /// Full restatements and live deltas use the same event-log writer order.
     /// Release the board lock before touching the buffer.
     pub(crate) fn record_local_board_events(

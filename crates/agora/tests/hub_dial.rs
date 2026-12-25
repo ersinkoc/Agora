@@ -11462,3 +11462,153 @@ fn an_agent_starts_agents_on_another_machine_under_the_owners_start_grant() {
             .all(|v| v.id.as_str() != local || !v.running)
     });
 }
+
+/// ADR-0212: a link folder whose certificate, key and CA a join replaces while the node runs.
+struct Joined(Mutex<(String, String, String)>);
+
+impl agora_node::uplink_client::CertSource for Joined {
+    fn current(&self) -> Option<(String, String)> {
+        let at = self.0.lock().unwrap();
+        Some((at.0.clone(), at.1.clone()))
+    }
+    fn welcomed(&self, _capabilities: &[String]) {}
+    fn accepted(&self, _cert_pem: &str) {}
+    fn current_ca(&self) -> Option<String> {
+        Some(self.0.lock().unwrap().2.clone())
+    }
+}
+
+/// Everything `hub` ever stored, as text: a word is in it or was never sent.
+fn stored(hub: &Hubside) -> String {
+    use agora_hub::store::EventStore;
+    let store = hub.state.hub.store();
+    let mut all = String::new();
+    let mut after = 0;
+    loop {
+        let page = store.events_after(after, 500).unwrap();
+        let Some(last) = page.last() else {
+            return all;
+        };
+        after = last.pos;
+        for e in &page {
+            all.push_str(&String::from_utf8_lossy(&e.payload));
+            all.push('\n');
+        }
+    }
+}
+
+const WORD: &str = "before-the-change";
+
+fn node_with_a_past(dir: &Path) -> Arc<EventSink> {
+    let sink = Arc::new(EventSink::open(dir, "laptop").unwrap());
+    sink.set_announcer(Box::new(|ev, how| {
+        if how == Announce::Restart {
+            ev.node_online("laptop");
+        }
+        ev.checkout_discovered("laptop", "now", Path::new("/work/now"));
+    }));
+    sink.node_online("laptop");
+    sink.checkout_discovered("laptop", WORD, Path::new("/work/before-the-change"));
+    sink
+}
+
+fn now_at(hub: &Hubside) -> bool {
+    let checkouts = hub.state.hub.view().0.checkouts;
+    checkouts
+        .values()
+        .any(|(node, project, _)| node == "laptop" && project == "now")
+}
+
+fn logs_kept(dir: &Path) -> usize {
+    let names = std::fs::read_dir(dir).unwrap();
+    let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+    names
+        .filter(|n| n.starts_with("events.hub-") && n.ends_with(".log"))
+        .count()
+}
+
+/// ADR-0212: the machine joins another Agora while its node runs (another CA at the same address, dialled at the next try). What it
+/// recorded before never reaches the new hub, also what the old one had not received yet; what is true now does.
+#[test]
+fn a_running_node_that_joins_another_agora_sends_nothing_from_before() {
+    let first = hubside("laptop");
+    let home = tmp("other-agora-live");
+    let sink = node_with_a_past(&home);
+    let addr = first.listen("127.0.0.1:0");
+    let certs = |h: &Hubside| (h.cert_pem.clone(), h.key_pem.clone(), h.ca_pem.clone());
+    let folder = Arc::new(Joined(Mutex::new(certs(&first))));
+    let mut link = first.link(addr);
+    link.certs = Some(folder.clone());
+    let _link = spawn(Arc::clone(&sink), link).unwrap();
+    wait("the first hub to have it all", || {
+        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
+    });
+    assert!(stored(&first).contains(WORD));
+    assert_eq!(logs_kept(&home), 0);
+    // The first hub goes away; the node records on.
+    let Hubside { rt, state, .. } = first;
+    rt.shutdown_timeout(Duration::from_secs(2));
+    drop(state);
+    sink.checkout_discovered(
+        "laptop",
+        "before-the-change-unsent",
+        Path::new("/work/unsent"),
+    );
+    let second = hubside("laptop");
+    *folder.0.lock().unwrap() = certs(&second);
+    second.listen(&addr.to_string());
+    sink.node_resources("laptop", 3, 3, 0);
+    wait("all of the new log to arrive", || {
+        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
+    });
+    assert!(
+        !stored(&second).contains(WORD),
+        "the past reached the second hub"
+    );
+    assert!(now_at(&second), "what is there now did not");
+    assert_eq!(logs_kept(&home), 1);
+}
+
+/// ADR-0212: the same over a restart, and with a hub that already counts this machine's events further than the new log goes: its number
+/// is no reason to send it anything from before.
+#[test]
+fn a_restarted_node_sends_another_agora_nothing_from_before_whatever_number_it_asks_for() {
+    let home = tmp("other-agora-restart");
+    let first = hubside("laptop");
+    let addr = first.listen("127.0.0.1:0");
+    let sink = node_with_a_past(&home);
+    for n in 0..12 {
+        sink.node_resources("laptop", n, 0, 0);
+    }
+    let link = spawn(Arc::clone(&sink), first.link(addr)).unwrap();
+    wait("the first hub to have it all", || {
+        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
+    });
+    drop(link);
+    drop(sink);
+    // The second hub knows an earlier life of this machine: its next number is in the middle of the old log.
+    let second = hubside("laptop");
+    let addr = second.listen("127.0.0.1:0");
+    let earlier_home = tmp("other-agora-earlier");
+    let earlier = Arc::new(EventSink::open(&earlier_home, "laptop").unwrap());
+    earlier.node_online("laptop");
+    for n in 0..5 {
+        earlier.node_resources("laptop", n, 0, 0);
+    }
+    let link = spawn(Arc::clone(&earlier), second.link(addr)).unwrap();
+    wait("the earlier life to arrive", || {
+        earlier.acked() == earlier.next_seq() - 1
+    });
+    drop(link);
+    let sink = node_with_a_past(&home);
+    let _link = spawn(Arc::clone(&sink), second.link(addr)).unwrap();
+    wait("all of the new log to arrive", || {
+        sink.acked() > 0 && sink.acked() == sink.next_seq() - 1
+    });
+    assert!(
+        !stored(&second).contains(WORD),
+        "the past reached the second hub"
+    );
+    assert!(now_at(&second), "what is there now did not");
+    assert_eq!(logs_kept(&home), 1);
+}

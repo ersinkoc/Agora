@@ -1160,6 +1160,8 @@ pub enum LinkError {
     },
     /// The kept hub record cannot be read and none was read before ([`crate::hub_record::follows`]): the hub is not dialled.
     RecordUnreadable(String),
+    /// ADR-0212: the event log is another hub's and could not be set aside ([`EventSink::belong_to`]): the hub is not dialled.
+    RecordNotSetAside(String),
 }
 
 impl LinkError {
@@ -1174,6 +1176,9 @@ impl LinkError {
             }
             Self::RecordUnreadable(why) => {
                 LinkState::down(crate::link_state::RECORD_UNREADABLE, why)
+            }
+            Self::RecordNotSetAside(why) => {
+                LinkState::down(crate::link_state::RECORD_NOT_SET_ASIDE, why)
             }
             // Nothing answered, so nothing was ended by the hub: a dial that hung, or a link that went quiet (F517956).
             Self::Silent => LinkState::down(UNREACHABLE, "timed out"),
@@ -4966,6 +4971,41 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             }
                             None => link.clone(),
                         };
+                        // ADR-0212: the CA this dial trusts is the hub's the event log belongs to, or that log is set aside first. Before
+                        // every dial, since a join can change the CA while this node runs.
+                        let ours = {
+                            let (sink, l) = (Arc::clone(&sink), dialled.clone());
+                            tokio::task::spawn_blocking(move || {
+                                sink.belong_to(&l.ca_pem, |from| {
+                                    let (Some(dir), Some(devices)) = (&l.state_dir, &l.devices)
+                                    else {
+                                        return false;
+                                    };
+                                    crate::hub_record::followed_from(
+                                        dir,
+                                        from,
+                                        &l.ca_pem,
+                                        devices,
+                                        l.certs.as_deref(),
+                                        crate::grants::now_ms(),
+                                    )
+                                })
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+                        };
+                        if let Err(e) = ours {
+                            let e = LinkError::RecordNotSetAside(e.to_string());
+                            note(e.link_state());
+                            let now = format!("{e:?}");
+                            if now != last {
+                                crate::log_line!("hub link: {now}");
+                                last = now;
+                            }
+                            let wait = redial.next(false, std::time::Instant::now(), 0);
+                            hold_off(wait, &stop, Wake::now).await;
+                            continue;
+                        }
                         // The offers this dial says, read once: the `Hello` carries this value and the watcher compares against it, so a
                         // change at any moment after it is seen.
                         let (dir, holder) =

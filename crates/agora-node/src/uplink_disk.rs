@@ -27,10 +27,10 @@ impl Acks {
         if self.0.writing.swap(true, Ordering::SeqCst) {
             return;
         }
-        let (wanted, sink) = (Arc::clone(&self.0), Arc::clone(sink));
+        let (wanted, sink, life) = (Arc::clone(&self.0), Arc::clone(sink), sink.life());
         tokio::task::spawn_blocking(move || loop {
             let seq = wanted.seq.load(Ordering::SeqCst);
-            sink.ack(seq);
+            sink.ack_of(life, seq);
             wanted.writing.store(false, Ordering::SeqCst);
             // One that came after the load saw a writer at work and left it to this one.
             if wanted.seq.load(Ordering::SeqCst) == seq
