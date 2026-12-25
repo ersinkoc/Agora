@@ -27,8 +27,8 @@
 // second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
 // on the old version beside the new hub; then lin. After each step: the same agent processes, conversations, terminals (their first
 // line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
-// `agora doctor`, `agora agent list`. Before it all, on Linux and macOS, a first try fails: the new hub takes the store and then hangs,
-// and the old one must come back by itself and lose nothing.
+// `agora doctor`, `agora agent list`. Before it all a first try fails: the new hub takes the store and then hangs, and the old one must
+// come back by itself and lose nothing.
 //
 // What it does not show: systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
@@ -353,8 +353,9 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     const top = async (name) => {
       for (const [m, k] of [[desk, 'tick'], [lin, 'lt']]) {
         await see(m, k); await page.locator('.xterm-helper-textarea:visible').last().focus();
-        let low = Infinity; for (let i = 0; i < 60 && low > 3; i++) { await page.keyboard.press('Shift+PageUp'); await sleep(120); low = Math.min(low, ...ticks(await rows())); }
-        check(`${name}: ${m.id}'s terminal, scrolled up in the window, begins at tick ${low}`, low <= 3);
+        const first = Math.max(3, ...ticks(await rows()).map((n) => n - 2000)); // a node keeps the last 2000 lines above the screen
+        let low = Infinity; for (let i = 0; i < 150 && low > first; i++) { await page.keyboard.press('Shift+PageUp'); await sleep(120); low = Math.min(low, ...ticks(await rows())); }
+        check(`${name}: ${m.id}'s terminal, scrolled up in the window, begins at tick ${low}`, low <= first, `at the latest ${first}`);
       }
     };
     let mail = 0;
@@ -430,16 +431,17 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     };
 
     // A first try that fails: the new hub takes the store and serves, then answers nothing more. The old hub's supervisor waits its
-    // minute, puts the old program back and starts it, on the store the new one had. The program's file is here a script of two turns:
+    // minute, puts the old program back and starts it, on the store the new one had. The program's file is here a stand-in of two turns:
     // the first ends as a hub that hands over to an update, the second is the new hub, without the word to its supervisor that it is up.
+    // It is a shell script; on Windows, which starts only programs, the same made by the C# compiler that comes with Windows.
     const hangs = async () => {
       console.log(`\n######## desk: ${NEW} hangs as the hub and is put back by itself`);
       const prog = desk.service, kept = await rowsOf(), run = `${desk.home}/run`, said = `${W}/hang.log`, mine = sha256(prog);
       fs.copyFileSync(prog, `${prog}.previous`);
-      fs.writeFileSync(`${prog}.next`, `#!/bin/sh
+      if (!WIN) fs.writeFileSync(`${prog}.next`, `#!/bin/sh
 if [ ! -e '${W}/hang.1' ]; then
   : > '${W}/hang.1'; umask 077
-  printf 'version=%s\\nsha256=%s\\nprevious=%s\\n' '${NEW}' '${sha256(`${P}/new`)}' '${prog}.previous' > '${run}/hub.update'
+  printf 'version=%s\\nsha256=%s\\nprevious=%s\\n' '${NEW}' '${sha256(`${P}/new${EXE}`)}' '${prog}.previous' > '${run}/hub.update'
   exit 75
 fi
 env -u AGORA_SUPERVISOR -u AGORA_SUPERVISOR_PID -u AGORA_PROGRAM '${P}/new' "$@" & hub=$!
@@ -448,6 +450,31 @@ while [ ! -e '${W}/hang.2' ]; do sleep 0.1; done
 kill -9 $hub; wait $hub 2>/dev/null; echo hangs >> '${said}'
 exec sleep 600
 `, { mode: 0o755 });
+      else {
+        fs.writeFileSync(`${W}/hang.cs`, `using System; using System.Diagnostics; using System.IO; using System.Threading;
+class Hub {
+  static int Main(string[] args) {
+    if (!File.Exists("${W}/hang.1")) {
+      File.WriteAllText("${W}/hang.1", "");
+      File.WriteAllText("${run}/hub.update", "version=${NEW}\\nsha256=${sha256(`${P}/new${EXE}`)}\\nprevious=" + Environment.GetEnvironmentVariable("AGORA_PROGRAM") + ".previous\\n");
+      return 75;
+    }
+    var hub = new ProcessStartInfo("${P}/new${EXE}", "\\"" + string.Join("\\" \\"", args) + "\\"") { UseShellExecute = false, CreateNoWindow = true };
+    foreach (var name in new[] { "AGORA_SUPERVISOR", "AGORA_SUPERVISOR_PID", "AGORA_PROGRAM" }) hub.EnvironmentVariables.Remove(name);
+    using (var p = Process.Start(hub)) {
+      File.AppendAllText("${said}", "new " + p.Id + "\\n");
+      while (!File.Exists("${W}/hang.2")) Thread.Sleep(100);
+      p.Kill(); p.WaitForExit();
+    }
+    File.AppendAllText("${said}", "hangs\\n");
+    Thread.Sleep(600000);
+    return 0;
+  }
+}
+`);
+        execFileSync(`${process.env.SystemRoot}/Microsoft.NET/Framework64/v4.0.30319/csc.exe`, ['/nologo', `/out:${prog}.next`, `${W}/hang.cs`], { windowsHide: true });
+        fs.renameSync(prog, `${prog}.was`); // a running program can be moved, not replaced
+      }
       fs.renameSync(`${prog}.next`, prog);
       const at = Date.now(), old = +read(`${run}/hub.version`).split(' ')[1]; process.kill(old, 'SIGKILL');
       const served = await until(async () => read(said).includes('new ') && await listening(), 60, 50); await sleep(1500); // the killed hub is a crash, which its supervisor waits 30 s after
@@ -465,7 +492,7 @@ exec sleep 600
     const updated = async () => {
       await look('before'); await top('before'); await messages('before'); was = agents(); check('all ten agent processes', was.split(',').length === 10, was);
 
-      if (!WIN) await hangs();
+      await hangs();
 
       console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
       // The message for `q` and `lq` waits unread behind the notice of a role, which up to 0.3.99 hid it, and itself, from the next start.

@@ -12,7 +12,7 @@ node scripts/update-rehearsal.mjs --from 0.3.96 --from 0.3.97 --to /path/to/the/
 ```
 
 Linux, macOS and Windows. It needs Git, Node.js 24, `ssh-keygen`, Chromium or Chrome and, for a published version, `gh`; Linux and macOS
-also Python 3, Linux also Bubblewrap. A run takes about four and a half minutes, on Windows about four and a half; several `--from` run side
+also Python 3, Linux also Bubblewrap. A run takes about four and a half minutes, on Windows about six and a half; several `--from` run side
 by side on Linux and one after another on macOS and Windows. It exits with 1 when one check is false or a run did not reach its end, and
 then keeps its folder (logs and pictures) and prints where.
 
@@ -41,14 +41,16 @@ which restarts `desk`'s hub and node together. Ten fake agents work on them: two
 three agents with mesh tools, and a terminal that prints ten lines a second; on `lin` a chat, two with mesh tools and the same terminal. A
 browser window stays open and is never reloaded.
 
-First, on Linux and macOS, an update that fails: the new hub takes `desk`'s store, serves, and then answers nothing more. After its
+First an update that fails: the new hub takes `desk`'s store, serves, and then answers nothing more. After its
 minute the supervisor puts the old program back by itself; that hub must serve again on the store the new one had, with the same agents
 and with every event, setting, user, device and audit row from before. This adds about two minutes to a run.
+The hanging program is a shell script; on Windows a small one the run makes with the C# compiler that comes with Windows.
 
 The order is the one for real machines: the hub, then the node beside it, while `lin` stays on the old version; then `lin`. After each step:
 
 - the same agent processes (process number and start time), and each agent listed as running;
-- the conversations, and the terminals, which go on and still begin at their first line when scrolled up;
+- the conversations, and the terminals, which go on and still begin at their first line when scrolled up, or at the first of the last 2000,
+  which is what a node keeps;
 - messages between the agents, on one machine and in both directions between the two;
 - a mesh wait that was held over the restart: it is answered, and the message sent meanwhile arrives;
 - `agora status` and `agora doctor` end well.
@@ -73,7 +75,7 @@ the window was away for 17.7 s.
 
 ## What it does not show
 
-- Windows: a new hub that hangs and is put back, the start at sign-in, the desktop app, the hub's restart without its node, and the second name `wing`, which `agora update` makes in a
+- Windows: the start at sign-in, the desktop app, the hub's restart without its node, and the second name `wing`, which `agora update` makes in a
   terminal only.
 - launchd, the macOS question about the local network after a new program, and confined agents on macOS.
 - systemd itself, and the root step of a machine whose services run a root-owned copy: the protected updater, its path unit and the
