@@ -1229,6 +1229,7 @@ tui-task-flow-went-back = Went back { $count } { $count ->
        *[other] times
     }
 tui-task-flow-note = Last note
+tui-task-flow-output = Check output
 tui-task-flow-state-running = Running
 tui-task-flow-state-waiting = Waiting
 tui-task-flow-state-paused = Paused

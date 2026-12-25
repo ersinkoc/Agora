@@ -25,7 +25,8 @@ pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 /// (ADR-0140): the names they gave agents in the agent list. `projects` (ADR-0157): the projects they added to the window's left list.
 /// `ready_presets` (ADR-0096): the Helper presets they made, as the window writes them; the hub never reads them. `frame_colours`
 /// (ADR-0113, "frame colours are kept the same"): the frame colour they chose for a machine or a project, with a time per choice; the
-/// merge (the later `at` wins, an empty colour is a removal mark) is the window's, the hub keeps the bytes.
+/// merge (the later `at` wins, an empty colour is a removal mark) is the window's, the hub keeps the bytes. `read_marks` (t-13484): what
+/// they have read, so their other windows show it as read; the window bounds how many it keeps.
 pub const KEYS: &[&str] = &[
     "themes",
     "agent_names",
@@ -33,6 +34,7 @@ pub const KEYS: &[&str] = &[
     "ready_presets",
     "frame_colours",
     "usage_accounts",
+    "read_marks",
 ];
 
 fn to_i64(v: u64) -> i64 {
@@ -461,6 +463,23 @@ mod tests {
         }
         assert!(users.remove(&eda.id).unwrap());
         assert_eq!(u.get(&eda.id, "usage_accounts").unwrap().version, 0);
+    }
+
+    #[test]
+    fn the_read_marks_are_a_value_of_their_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Viewer, 1).unwrap();
+        let ada = users.add("Ada", Role::Member, 1).unwrap();
+        let u = UserSettings::new(&s);
+        let kept = u.set(&eda.id, &set("read_marks", b"r", 0), 2).unwrap();
+        assert_eq!((kept.key.as_str(), kept.version), ("read_marks", 1));
+        assert_eq!(u.get(&eda.id, "read_marks").unwrap().value, b"r");
+        assert_eq!(u.get(&ada.id, "read_marks").unwrap().version, 0);
+        for key in ["read-marks", "Read_marks", "read_marks ", "read"] {
+            assert!(u.set(&eda.id, &set(key, b"x", 0), 3).is_err(), "{key:?}");
+        }
     }
 
     /// Removing a person forgets their settings, and nobody else's.

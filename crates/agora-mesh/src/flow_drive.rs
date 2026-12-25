@@ -218,40 +218,58 @@ impl FlowRuntime {
             },
             None => TaskFlowRunState::Waiting,
         };
+        let words = run.map_or_else(CardNote::default, |r| {
+            let tail = r.carried.as_ref().and_then(|c| c.tail.as_deref());
+            CardNote::of(r.last_note.as_deref(), tail)
+        });
         v1::TaskFlowRun {
             name: statement.name.clone(),
             flow_sha256: self.sha256.to_vec(),
             step_id,
             loop_count: run.map_or(0, |r| r.loop_count),
-            last_note: run.map(card_note).unwrap_or_default(),
+            last_note: words.both,
             state: state as i32,
             paused_why: if state == TaskFlowRunState::Paused {
                 self.paused_why().to_string()
             } else {
                 String::new()
             },
-            // The schema step of 2026-12-25: not said before its own build step.
-            note: String::new(),
-            check_output: String::new(),
+            note: words.note,
+            check_output: words.output,
         }
     }
 }
 
-/// The most of a card's flow note (`TaskFlowRun.last_note`).
+/// The most of a card's flow note (`TaskFlowRun.last_note`), and of its two parts together (`note`, `check_output`).
 const MAX_CARD_NOTE: usize = 1024;
 
-/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail after a blank line
-/// (untrusted, already redacted by the node; the window shows what follows the first blank line as the output), at most
-/// [`MAX_CARD_NOTE`] bytes cut on a character.
-fn card_note(run: &RunState) -> String {
-    let mut note = run.last_note.clone().unwrap_or_default();
-    if let Some(tail) = run.carried.as_ref().and_then(|c| c.tail.as_deref()) {
-        note.push_str("\n\n");
-        note.push_str(tail);
+/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail (untrusted, already
+/// redacted by the node).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CardNote {
+    /// The two in one text, a blank line between them, for a reader that knows no parts.
+    both: String,
+    /// Each part as `both` holds it (t-13522): a note may have blank lines of its own, so nobody can tell them apart there.
+    note: String,
+    output: String,
+}
+
+impl CardNote {
+    /// At most [`MAX_CARD_NOTE`] bytes, cut on a character: the output gives way first.
+    fn of(note: Option<&str>, tail: Option<&str>) -> Self {
+        let cut = |text: &str, max: usize| text[..text.floor_char_boundary(max)].to_owned();
+        let note = cut(note.unwrap_or_default(), MAX_CARD_NOTE);
+        let Some(tail) = tail else {
+            return Self {
+                both: note.clone(),
+                note,
+                output: String::new(),
+            };
+        };
+        let both = cut(&format!("{note}\n\n{tail}"), MAX_CARD_NOTE);
+        let output = both.get(note.len() + 2..).unwrap_or_default().to_owned();
+        Self { both, note, output }
     }
-    let end = note.floor_char_boundary(MAX_CARD_NOTE);
-    note.truncate(end);
-    note
 }
 
 /// What a board's writer heard of the check its run sent.
@@ -1247,5 +1265,35 @@ mod stop_tests {
             !rt.stopped.contains(&"t-1".to_string()),
             "the oldest went first"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CardNote, MAX_CARD_NOTE};
+
+    /// t-13522: a card says the note and the check's output apart, and both in one as before; the three agree when they are cut.
+    #[test]
+    fn a_cards_note_and_its_checks_output_are_said_apart() {
+        let of = |note, tail| {
+            let c = CardNote::of(note, tail);
+            (c.both, c.note, c.output)
+        };
+        let words = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(of(None, None), words("", "", ""));
+        assert_eq!(of(Some("a\n\nb"), None), words("a\n\nb", "a\n\nb", ""));
+        assert_eq!(
+            of(Some("a\n\nb"), Some("c")),
+            words("a\n\nb\n\nc", "a\n\nb", "c")
+        );
+        assert_eq!(of(None, Some("c")), words("\n\nc", "", "c"));
+        let e = "é".repeat(MAX_CARD_NOTE);
+        for note in ["", "a", "ab", &e[..MAX_CARD_NOTE - 2], &e] {
+            let (both, note, output) = of(Some(note), Some(&e));
+            assert!(both.len() <= MAX_CARD_NOTE);
+            assert!(note.len() + output.len() <= MAX_CARD_NOTE);
+            assert!(format!("{note}\n\n{output}").starts_with(&both));
+            assert!(e.starts_with(&output));
+        }
     }
 }

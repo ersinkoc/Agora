@@ -4208,9 +4208,11 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             (
                 again.step_id.as_str(),
                 again.loop_count,
-                again.last_note.as_str()
+                again.last_note.as_str(),
+                again.note.as_str(),
+                again.check_output.as_str()
             ),
-            ("wait", 1, "Please try again.")
+            ("wait", 1, "Please try again.", "Please try again.", "")
         );
         // Stopped: the card shows its run paused.
         info(&n, stop(&sha)).unwrap();

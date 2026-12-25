@@ -1148,6 +1148,7 @@ tui-task-flow = Akış · { $name } · { $state }
 tui-task-flow-step = Adım · { $step }
 tui-task-flow-went-back = { $count } kez geri döndü
 tui-task-flow-note = Son not
+tui-task-flow-output = Denetim çıktısı
 tui-task-flow-state-running = Çalışıyor
 tui-task-flow-state-waiting = Bekliyor
 tui-task-flow-state-paused = Duraklatıldı

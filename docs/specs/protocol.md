@@ -2764,7 +2764,7 @@ never receives them (refused as unsupported).
   changes; only the first refusal in a minute is an audit row.
 - **Opaque and per person.** `value` is bytes the hub never parses, checks or shows; every client checks what it reads. The value is
   keyed by the session's person (`owner` on a hub with one person) and the key, never by anything the request names, so nobody reads or
-  writes another person's. `key` is a closed set (`themes`, `agent_names` from ADR-0140, `projects` from ADR-0157, and `ready_presets` from ADR-0096, a person's Helper presets, `frame_colours` from ADR-0113, the colours they chose for machines and projects, and `usage_accounts` from ADR-0156 Amendment A, the machines they called one account in Usage; display only); any other is `protocol.invalid_message` (`key`). Removing a person forgets
+  writes another person's. `key` is a closed set (`themes`, `agent_names` from ADR-0140, `projects` from ADR-0157, and `ready_presets` from ADR-0096, a person's Helper presets, `frame_colours` from ADR-0113, the colours they chose for machines and projects, and `usage_accounts` from ADR-0156 Amendment A, the machines they called one account in Usage, and `read_marks` (t-13484), what they have read, so their other windows show it as read; display only); any other is `protocol.invalid_message` (`key`). Removing a person forgets
   their values. The hub keeps them in its database (schema 17, table `user_settings`).
 - **Audit.** A write is a row of the person (`settings.set`, its `node` the key, `themes`) with the outcome (`ok`, `settings.stale`,
   `settings.too_large`, ...) and nothing of the value; a read writes no row, nor does a stale write (it changed nothing, and the client
@@ -4914,7 +4914,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   for the task a flow has in hand and the review task it made for it; the hub carries it into that card's `TaskSnapshot.flow_run`, and a
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
   `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then, after a blank
-  line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. `paused_why` is the node's word. A row from
+  line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. `note` (8) and `check_output` (9) are the
+  same two parts apart, as `last_note` holds them (t-13522). `paused_why` is the node's word. A row from
   an older node has none.
 - **`TaskChanged.flow_run`** (7, `TaskFlowRun`, ADR-0169 Amendment A): the same for a card of a shared project's board, as the hub's
   flow stands after the change, for the task the flow has in hand and the review task it made for it. Set by the hub only; a node's

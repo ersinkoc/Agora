@@ -140,18 +140,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Window access queue under 64 competing windows** (t-13504 follow-up). The fair queue kept a second window's heartbeat live during a 500 ms store hold, but raised route p95 by roughly 50–75 ms under a repeated 20/25 ms hold on Linux; remeasure and tune if this load becomes typical.
 - **An audit first write can be lost when the hub crashes before a routed command answers** (t-13600 follow-up, T108). Answer-time retry and the local `agora status` loss count cover completed replies; they cannot recover a command whose process died before its answer. Counts reset at hub restart; a full disk can also refuse the count file, leaving stale counts for that run until a later write succeeds and the hub log as the remaining signal. The hub writers covered in t-13612 count and log a failed row without retry; whether any of those rows should get a retry remains open. CLI catalog commands log a failed row or show a local warning, and do not enter the running hub's count.
 - **What one window has read, the other still marks as new** (t-13484). The "New" mark of a finished agent and the closed agents cleared
-  from the list are each window's own, so a phone marks what was read on the computer. Making them the person's needs a state in the
-  hub and a schema change. See the [two windows report](../reviews/2026-12-22-two-windows.md).
+  from the list are each window's own, so a phone marks what was read on the computer. The hub keeps them for the
+  person (`UserSettingsGet.key` `read_marks`); the window's part is left. See the [two windows report](../reviews/2026-12-22-two-windows.md).
 - **Check a slow send and draft recovery on real phones** (t-13424). On an iPhone and an Android phone, hold back the
   answer to a text send. Check that the composer explains the wait after 1.5 seconds and keeps the words until the answer.
   Try the [draft recovery limits](../ux/image-paste.md) too. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
-- **Separate a flow note from check output on the card** (t-13522, F518991, schema decision). `card_note` in
-  `agora-mesh` joins them with a blank line in `TaskFlowRun.last_note`. Notes can contain blank lines too. Both views
-  now label the continuation neutrally. A separate output field would let them put the entire note above the output
-  and name the output with certainty when the writer supplies that field.
 - **The window does not say why an agent with an unsaved last state was not brought back** (t-15507, ADR-0060 Amendment D, schema).
   The node's log names it, and the window shows it like any interrupted agent. A word `state_late` beside those of ADR-0205
   (`AgentInterrupted.not_brought_back`) would say it. Take it with the next schema step.
+- **The window's card does not yet read the flow's note and the check's output apart** (t-13522). The board's writer says both
+  (`TaskFlowRun.note`, `check_output`) and the terminal client shows them; the window still splits `last_note` at its blank line.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).

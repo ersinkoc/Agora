@@ -305,11 +305,20 @@ pub(super) fn flow_lines(run: Option<&TaskFlowRun>, t: Text<'_>) -> Vec<String> 
             )
         ));
     }
-    let note = plain_keeping_emoji(&run.last_note);
-    if !note.trim().is_empty() {
-        out.push(format!("  {}", t(key!("tui-task-flow-note"), &[])));
+    // t-13522: a writer that says the note and the check's output apart says them here; an older one has both in `last_note`.
+    let apart = !run.note.is_empty() || !run.check_output.is_empty();
+    let note = if apart { &run.note } else { &run.last_note };
+    for (title, text) in [
+        (key!("tui-task-flow-note"), note),
+        (key!("tui-task-flow-output"), &run.check_output),
+    ] {
+        let text = plain_keeping_emoji(text);
+        if text.trim().is_empty() {
+            continue;
+        }
+        out.push(format!("  {}", t(title, &[])));
         out.extend(
-            note.lines()
+            text.lines()
                 .take(FLOW_NOTE_LINES)
                 .map(|line| format!("    {}", one_line(line, FLOW_NOTE_COLS))),
         );
@@ -317,7 +326,7 @@ pub(super) fn flow_lines(run: Option<&TaskFlowRun>, t: Text<'_>) -> Vec<String> 
     out
 }
 
-/// A run's last note is at most 1 KiB on the wire; the screen shows no more than this much of it.
+/// A run's note and its check's output are at most 1 KiB on the wire; the screen shows no more than this much of each.
 const FLOW_NOTE_LINES: usize = 6;
 const FLOW_NOTE_COLS: usize = 200;
 
@@ -551,6 +560,25 @@ mod tests {
         assert!(!lines
             .iter()
             .any(|l| l.contains('\x1b') || l.contains('\u{202e}')));
+        let apart = TaskFlowRun {
+            loop_count: 0,
+            note: "Fix it.\n\nThen again.".into(),
+            check_output: "2 failed\u{202e}".into(),
+            ..run.clone()
+        };
+        let lines = flow_lines(Some(&apart), &text);
+        assert_eq!(
+            lines[2..7],
+            [
+                "  Last note",
+                "    Fix it.",
+                "    ",
+                "    Then again.",
+                "  Check output"
+            ]
+        );
+        assert!(lines.len() == 8 && lines[7].starts_with("    2 failed"));
+        assert!(!lines[7].contains('\u{202e}'));
         let once = TaskFlowRun {
             loop_count: 1,
             state: TaskFlowRunState::Ended.into(),
