@@ -1,1 +1,0 @@
-- Task cards in a project on one machine now survive a normal restart even without Review or a team. When the project becomes shared, the machine saves the handover before sending it so a lost answer can be repeated safely.

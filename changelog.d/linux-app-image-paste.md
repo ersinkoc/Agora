@@ -1,1 +1,0 @@
-- In the desktop app on Linux, Alt+V pastes a copied image into an agent's terminal. Until now it had to be saved as a file and dropped there.

@@ -1,1 +1,0 @@
-- When the disk was full as the local service died, an agent whose last state could not be saved is no longer brought back by itself or for mail: it waits with its Resume button. Before, an agent you had stopped could start again.

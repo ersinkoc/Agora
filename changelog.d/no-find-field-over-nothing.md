@@ -1,1 +1,0 @@
-- An ended agent whose output is no longer on its machine shows that line alone, without a search field that had nothing to search.

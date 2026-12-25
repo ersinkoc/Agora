@@ -1,1 +1,0 @@
-- The terminal window (`agora tui`) shows an agent that a pause stopped as paused, and brings it back with the keys for resume and start again.

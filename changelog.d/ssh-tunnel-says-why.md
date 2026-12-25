@@ -1,1 +1,0 @@
-- `agora hub ssh` says why a machine reached over SSH is not connected: its port is still held by an earlier connection, it refused the sign-in, its SSH key is not known, or it cannot be reached. Before, it said only that ssh had ended.

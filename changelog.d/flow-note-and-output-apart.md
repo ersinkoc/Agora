@@ -1,1 +1,0 @@
-- In the terminal client, a task's card now shows a flow's last note and its check's output under their own headings; before, they ran together.

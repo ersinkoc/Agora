@@ -1,1 +1,0 @@
-- A machine reached over SSH comes back by itself after its line was cut. The old connection used to keep the port on that machine for a long time, sometimes hours, and no new one could be made. It now frees the port within a minute and a half. Where the SSH account may run no command, or your SSH settings share one connection between sessions, the tunnel works as before.

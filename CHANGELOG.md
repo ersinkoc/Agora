@@ -6,6 +6,128 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.102
+
+### In short
+- An update no longer puts new agents into the old program that keeps your agents running: a new one starts beside it, and the old one ends by itself with its last agent. You need not do anything for it. If that program was started by 0.3.93 or later, you see no difference this time; it matters for older ones and for later updates.
+- A machine that is very busy, or whose list of agents was damaged, keeps its running agents.
+- A machine that did not come back online after an update that failed now comes back by itself, on the version before.
+- You can pause all agents before a restart and bring them back with their conversations.
+- An agent with many messages sees the new ones again, and unread messages follow a conversation you resume.
+- Claude Code with work in the background, and Codex with its other input signs, get their messages.
+- Task cards of a project on one machine survive a restart.
+- After a takeover, the new machine can keep running your Agora, and the old one can stop.
+- A machine reached over SSH comes back by itself after its line was cut, and the window says why one is not connected.
+
+### Before you update
+- Once more in this update, because 0.3.101 is the version that stops: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. From 0.3.102 on they are kept. Projects shared by two or more machines are not affected.
+- This also holds for one last time: should 0.3.102 not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too.
+- If you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Your agents through a restart or an update
+- After an update, new agents no longer go into an agent keeper from the earlier version: a new keeper starts beside it, and the older one
+  ends by itself with its last agent. No agent is ended or moved for it, and nothing has to be done. `agora update` and the window say
+  when agents still run in an older keeper and what that means until they end.
+- An unchanged copy of an older built-in agent description left in the manifests folder no longer hides the newer one after an update:
+  the built-in one is used and the file stays. A copy you changed still wins; `agora update` and `agora doctor` name it when it is older,
+  and `agora manifests set-aside KIND` renames it so the built-in one is used.
+- A machine that is so busy that Agora's own process there answers late no longer costs its agents: they were ended and started again
+  after 10 seconds, and now they go on. Until it answers, starting and stopping an agent on that machine is refused with the reason.
+- A machine whose list of agents was damaged or removed keeps its running agents at the next start: it now writes a second copy of the list and uses it then. Before, all of them ended.
+- If an update does not start and Agora goes back to the version before, the machine now always comes back online. On Windows, another program holding a file for a moment could leave it offline until the next sign-in.
+- If a Linux machine stays online on the older version for 90 seconds after announcing an update restart, the window now explains how to check whether an administrator needs to finish the update.
+- You can now pause all agents of a machine before you restart it: **Pause all agents…** on the machine's Updates tab, or
+  `agora agent pause --all`. The agents are told to save their work and start nothing new, and once they are ready they are stopped. After
+  the restart **Resume all** (`agora agent resume --paused`) brings them back with their conversations, or they go on by themselves when you
+  chose that. A project's Overview and `--project ID` do the same for one project's agents.
+- The terminal window (`agora tui`) shows an agent that a pause stopped as paused, and brings it back with the keys for resume and start again.
+- After `agora down --agents` or a restart of the machine, an agent that comes back in the same conversation within a day reads the
+  messages it had not read before; one started on a new conversation does not, and their senders are told. A sender whose message
+  waits unread ten minutes meanwhile is told once that it waits for the resume.
+- When Agora itself brings back a chat agent that was in the middle of something, it now tells the agent to check where it stopped and then
+  carry on, as it already did for terminal agents. Before, a chat agent came back and waited. The conversation shows that Agora said it.
+- When the disk was full as the local service died, an agent whose last state could not be saved is no longer brought back by itself or for mail: it waits with its Resume button. Before, an agent you had stopped could start again.
+- An agent that went on running after Agora's service was killed, under another program name than the one written down, is ended by Stop. Before, Stop was refused and you had to end its process on that machine yourself.
+- `agora down --agents` now also works when the process that keeps the agents no longer answers: after 10 seconds it ends the agents
+  itself and names each one, and it names any it cannot be sure about and sends them nothing.
+- When Agora's background service on a machine crashes moments after a program started in a terminal, the mouse wheel, clicks and focus
+  still reach that program once the service is back. Before, what the program had just asked for could be lost for up to a second.
+
+### Messages that reach the agent
+- An agent that has received many messages sees a new one again. Its `inbox` tool used to start with the oldest messages kept, so with more than 50 of them a new message never appeared and the agent was woken for it again and again. It now starts with the first unread message and says how many are left.
+- **A Claude Code agent that has finished its turn and still has a monitor or several background tasks gets its messages again.** Agora knew only
+  the line Claude Code shows for shells, so such an agent counted as not ready, and no message or prompt reached it.
+- A first message should now also reach a newly started Codex with the effort "ultra", whose input box has another sign in front, and one that shows small stars around its empty box.
+- When a message wakes Claude Code, Codex or a chat agent and the agent itself says that its turn began, the agent that sent the
+  message is told so once, also on another machine once both run this version. Its unread chip says
+  "started" then too. When that is not certain, nothing is said.
+- When messages wait for an idle agent in a terminal and Agora cannot tell it, the agent's unread count now says why: text stands in its input box, or its terminal is too narrow. The count's tooltip says what to do.
+- A terminal agent that has gone quiet now says which tool it is waiting for, such as "Waiting for inbox_wait, 6 min". This works for Claude Code and Codex. Only the name of the tool is shown, never what the agent asked of it.
+- Agents are told less often about uncommitted or unpushed work in a shared folder. While somebody is working there, a second notice comes at the earliest after half the set time (one hour by default), and only when the work has grown a lot. These notices wait in the inbox and no longer wake an idle agent.
+- An agent that cannot save a task because the machine's disk is full is now told so. Before, it was told that the board could not be reached, and it waited for a connection.
+- An agent whose message is refused because the other agent's inbox is full is now told that. Before, it was told that it was sending too fast.
+
+### The board and flows
+- Task cards in a project on one machine now survive a normal restart even without Review or a team. When the project becomes shared, the machine saves the handover before sending it so a lost answer can be repeated safely.
+- **Add task** no longer makes the same task twice when the answer was lost and you press it again. This holds after a restart too, on a shared board and on a machine's own board. Your Agora, or the machine for a board of its own, must be on this version.
+- A team member with a role this version does not know (written by a newer version) no longer keeps a machine's whole board from opening. All cards and teams come up, only that member has no role until you give it one, the board as it was is kept in a file beside it, and `agora doctor` says who it is. A board an earlier version had set aside for this comes back by itself.
+- When you accept or return work that a flow had reviewed, the review's own card is done too. Before, returning the work put the finished
+  review back on the board, where another agent could take it, and a review that came in after your decision asked you a second time.
+- In the terminal client, a task's card now shows a flow's last note and its check's output under their own headings; before, they ran together.
+- A blank line in a flow note used to make the rest look like the result of a check. The card now says that the text may be more of the note or output from a check.
+- **A machine whose board moved to the shared one no longer writes `could not settle orphaned claims` into its log at each start.** Nothing was
+  wrong there; the line stays for real failures.
+
+### Machines, and moving your Agora
+- After you move your Agora to another machine with `agora hub takeover`, it asks once whether that machine should run it from now on. Yes starts it there, also after a restart, and that machine follows the new address by itself. No, or Enter, leaves everything as before.
+- When another machine took over your Agora, `agora` on the old one asks once whether to stop starting the old one there. Its data and its other settings stay.
+- A machine whose Agora had once been taken over by another machine could not be joined to a different Agora: at its next
+  connection it went back to the old one's address and then reached neither. It now stays with the Agora you join it to; join a
+  machine this happened to once more. What it kept of the old one is set aside, never deleted, and `agora doctor` names it.
+- A machine that joins another Agora no longer sends it what happened there before. The new Agora sees the projects, the running agents
+  and those you can resume, waiting requests and open cards, and everything from then on; no agent stops. The earlier activity record
+  stays on the machine: joining says where, and `agora doctor` lists each kept file with its size. A takeover you signed keeps its
+  history as before.
+- A machine reached over SSH comes back by itself after its line was cut. The old connection used to keep the port on that machine for a long time, sometimes hours, and no new one could be made. It now frees the port within a minute and a half. Where the SSH account may run no command, or your SSH settings share one connection between sessions, the tunnel works as before.
+- `agora hub ssh` says why a machine reached over SSH is not connected: its port is still held by an earlier connection, it refused the sign-in, its SSH key is not known, or it cannot be reached. Before, it said only that ssh had ended.
+- The Machines page says why a standby machine cannot take over now, and why an offline machine is not reached over SSH. Before, the
+  first looked ready and the second only said "offline".
+
+### Access and shared items
+- Adding a person, raising a role, sharing a project with `agora hub user`, and `agora hub metrics-token create` now give access only
+  together with the entry in the activity log: when the entry cannot be written, the command fails and nothing has changed. Taking access
+  away still works then, with a warning. The same holds for `agora hub fleet`, `agora hub remote-helpers` and `agora password`: turning
+  the two on and removing the password need the entry; turning them off and setting a password do not.
+- `agora hub plugins on|off`, `key set`, `install` and `upgrade` say in plain words when the change was made but its entry in the
+  activity log could not be saved, as the other owner commands do.
+- An Agora whose clock reads far ahead for a moment no longer deletes every sign-in: one that looks ended then is refused, and counts again once the clock has been right for a quarter of an hour. A window that was refused in that time still asks you to sign in.
+- A shared MCP server or prompt you took back no longer returns after a restart when its file could not be deleted at that moment.
+
+### The window
+- An agent you looked at on one device no longer says **New** on your others, and closed agents you clear from the list on your phone leave it on your computer too.
+- An agent that finishes while you are on Home or Projects is marked **New** and plays its sound, also when it is the one open under Agents. The window took it for looked at.
+- A window you open or reload shows at once that an agent has a browser open on its machine. Until now that line could take up to five minutes to appear.
+- In the desktop app on Linux, Alt+V pastes a copied image into an agent's terminal. Until now it had to be saved as a file and dropped there.
+- On an agent held offline, a Linux machine's label now says "Confined to its folder, no internet" instead of "no network", since programs
+  on that machine can still be reached. Where a machine's system cannot fully close the way out, pointing at the label says that it protects
+  against mistakes, not against an agent that tries to get out.
+- In the 3D Office, a bar above each working agent makes it easier to see who is working from across campus, even with motion paused.
+- A WrongStack chat agent can now start on one of its earlier conversations in the chosen folder: the start window lists them by
+  their first prompt and date, and a picked one is loaded as it was or not started at all, never replaced by a new one.
+- When a chat message takes time to send, the box now says it is waiting for delivery confirmation. Your text stays in the box while you wait.
+- An ended agent whose output is no longer on its machine shows that line alone, without a search field that had nothing to search.
+- When a window closes with commands still on their way while Agora's storage is busy, your other windows no longer stand still for that time.
+
 ## 0.3.101
 
 ### In short

@@ -1,1 +1,0 @@
-- An agent that finishes while you are on Home or Projects is marked **New** and plays its sound, also when it is the one open under Agents. The window took it for looked at.

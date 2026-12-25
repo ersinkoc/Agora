@@ -1,1 +1,0 @@
-- A hub whose clock reads far ahead for a moment no longer deletes every sign-in: one that looks ended then is refused, and counts again once the clock has been right for a quarter of an hour. A window that was refused in that time still asks you to sign in.

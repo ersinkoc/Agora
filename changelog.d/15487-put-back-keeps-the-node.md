@@ -1,1 +1,0 @@
-- If an update does not start and Agora goes back to the version before, the machine now always comes back online. On Windows, another program holding a file for a moment could leave it offline until the next sign-in.

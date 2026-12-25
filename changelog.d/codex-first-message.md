@@ -1,1 +1,0 @@
-- A first message should now also reach a newly started Codex with the effort "ultra", whose input box has another sign in front, and one that shows small stars around its empty box.

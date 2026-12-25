@@ -1,1 +1,0 @@
-- When a window closes with commands still on their way while Agora's storage is busy, your other windows no longer stand still for that time.

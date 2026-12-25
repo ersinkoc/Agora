@@ -1,1 +1,0 @@
-- A blank line in a flow note used to make the rest look like the result of a check. The card now says that the text may be more of the note or output from a check.

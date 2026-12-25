@@ -1,1 +1,0 @@
-- A shared MCP server or prompt you took back no longer returns after a restart when its file could not be deleted at that moment.

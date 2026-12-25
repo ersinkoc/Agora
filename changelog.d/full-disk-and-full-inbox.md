@@ -1,2 +1,0 @@
-- An agent that cannot save a task because the machine's disk is full is now told so. Before, it was told that the board could not be reached, and it waited for a connection.
-- An agent whose message is refused because the other agent's inbox is full is now told that. Before, it was told that it was sending too fast.
