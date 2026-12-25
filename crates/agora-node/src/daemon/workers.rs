@@ -2323,6 +2323,12 @@ fn recorded_process(entry: &crate::ledger::Entry, pid: u32) -> bool {
     })
 }
 
+/// ADR-0079 Amendment A: an entry of the ledger's second copy, which may be a few minutes old, stands only for the very process it names;
+/// one of the ledger itself needs no such proof here.
+fn as_the_copy_says(entry: &crate::ledger::Entry, pid: u32) -> bool {
+    !entry.from_copy || recorded_process(entry, pid)
+}
+
 /// ADR-0190 Amendment D decision 1: the host protocol version the ledger recorded for the run the holder reports as `pid`, only when
 /// that is the very process it was recorded for ([`recorded_process`]); `None` for another one, and for a run not in host mode.
 fn recorded_mode(entry: &crate::ledger::Entry, pid: u32) -> Option<u32> {
@@ -2549,7 +2555,11 @@ pub(super) fn take_up_held(
         let adoptable =
             // t-14149: one a stop was asked for is ended, not taken up.
             entry.filter(|e| {
-                running && (theirs || recorded.is_some()) && e.interrupted() && !e.stop_asked
+                running
+                    && (theirs || recorded.is_some())
+                    && e.interrupted()
+                    && !e.stop_asked
+                    && as_the_copy_says(e, h.info.info.pid)
             });
         let Some(entry) = adoptable else {
             ended.push(h);
@@ -2705,6 +2715,7 @@ pub(super) fn take_up_held(
                 && e.interrupted()
                 && !e.stop_asked
                 && session_of_this_run(e, held_run)
+                && as_the_copy_says(e, p.info.pid)
         });
         // A pipe agent this node does not take up is ended through the holder, like a terminal: an agent nobody reads is one nobody
         // answers.

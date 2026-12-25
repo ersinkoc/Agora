@@ -1,5 +1,5 @@
 # 0079. A terminal holder keeps agents alive when the node stops
-Status: Accepted; Amendment A Proposed 2026-12-24
+Status: Accepted; Amendment A Accepted 2026-12-25, built
 Date: 2026-11-15
 Accepted: 2026-11-15 (the maintainer's explicit message in the merger chat, accepting the ADRs listed by number (#613 ADR-0060 Amendment A, #614 ADR-0078, #615 ADR-0080, #616 ADR-0079): they accepted all of them). The open questions' proposed answers stand.
 Built (Linux service unit): the node's `agora service` unit has `KillMode=process`, so stopping or restarting it signals only the supervisor and the holder and its agents keep running (the hub's unit keeps `control-group`); `agora service install` rewrites a unit Agora wrote earlier (and reloads systemd, never restarts); the service uses it after `systemctl --user restart`.
@@ -232,7 +232,7 @@ None of them changes a decision the maintainer accepted. **Confirmed 2026-11-16 
 
 ## Amendment A: a damaged or missing ledger does not cost the running agents (2026-12-24)
 
-Status: Proposed. Nothing is built.
+Status: Accepted 2026-12-25 (the maintainer, in agent-305's window). Built (t-15506); see the notes at the end of this amendment.
 
 Decision 9 lets a starting node take up exactly the agents its ledger names, and decision 4 ends every other held agent, because nobody
 would read or answer it. So one damaged `data/sessions/ledger.json` ends every agent of the machine at the node's next start, and its
@@ -244,7 +244,7 @@ the node does not start; the agents stay with the holder. What is left is a file
 edit, and a file that is **gone** (a scanner's quarantine, a clean-up), for which the node today starts an empty ledger. Rare, but the
 loss is everything that runs.
 
-**Decision proposed.**
+**Decision.**
 
 1. **A second copy**, `data/sessions/ledger-last.json`, private and written like the ledger itself, right after the ledger was written:
    - when an agent starts, when a stop is asked for, when an agent is forgotten, and when the node stops cleanly (so an update's down and
@@ -287,6 +287,18 @@ own.
 **Tests.** A damaged ledger and a missing one, with a terminal agent and a chat agent running: both are the same process after the start,
 and a stopped chat agent can still be resumed. A stop asked for before a crash; the same id with a new process; a forgotten agent; a
 withdrawn start grant; both files damaged; a clean-up that removes nothing afterwards. On all three systems.
+
+**Notes from the build** (t-15506); none changes a decision.
+
+- The copy is written at once whenever a write of the ledger changed which process an agent is, its holder, its run, or whether its stop was
+  asked for or done. That is decision 1's list, and it also covers an agent's own end. A copy that cannot be written stops nothing: the log
+  says it once and it is tried again.
+- An entry read from the copy says so in the ledger (`from_copy`) until its agent is taken up or started again. A node that ends before it
+  took the agents up therefore leaves decision 3's condition in force for the next one.
+- A ledger made from a copy says `"partial": true` from then on, so decision 5 holds at every later start too, not only at the first. Only the
+  sweeps that need a whole ledger stay off; an agent known to have ended is cleaned up as before.
+- A withdrawn start grant still counts as withdrawn (`start_grants.rs`, a test of its own), so such an entry is taken up like any other.
+- `version` in both files is still 1.
 
 ## Status of the build (2026-12-13, t-6778)
 

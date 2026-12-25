@@ -886,9 +886,10 @@ fn an_agent_that_ends_while_the_node_is_attached_is_collected_and_the_holder_end
     wait_for("the holder to end", || !rig.hold_pid_file().exists());
 }
 
-/// ADR-0079: a process the next node cannot match to an agent record is ended. The warning describes that result.
+/// ADR-0079: a process the next node cannot match to an agent record is ended, as when the list and its second copy are both damaged. The
+/// warning describes that result.
 #[test]
-fn an_unreadable_list_means_a_held_agent_cannot_be_taken_up() {
+fn an_unreadable_list_and_copy_mean_a_held_agent_cannot_be_taken_up() {
     if !holder_here() {
         return;
     }
@@ -904,6 +905,7 @@ fn an_unreadable_list_means_a_held_agent_cannot_be_taken_up() {
     let path = rig.root.join("data/sessions/ledger.json");
     assert!(path.is_file());
     std::fs::write(&path, "{broken").unwrap();
+    std::fs::write(rig.root.join("data/sessions/ledger-last.json"), "{broken").unwrap();
     let _next = rig.node();
     wait_for("the unmatched agent to end", || !alive(pid));
     let copy = std::fs::read_dir(rig.root.join("data/sessions"))
@@ -1385,13 +1387,71 @@ fn a_held_agent_the_ledger_does_not_know_is_ended_not_left_unread() {
     }
     let _serial = serial();
     let (rig, node, pid) = next_node_finds("unknown", |rig| {
-        std::fs::remove_file(rig.root.join("data/sessions/ledger.json")).expect("ledger");
+        for f in ["ledger.json", "ledger-last.json"] {
+            std::fs::remove_file(rig.root.join("data/sessions").join(f)).expect("ledger");
+        }
     });
     wait_for("the unknown agent to be ended", || !alive(pid));
     wait_for("the holder to end", || !rig.hold_pid_file().exists());
     // The holder is usable for the next agent.
     let id = rig.launch(&node);
     assert!(held(&node, &id));
+}
+
+/// ADR-0079 Amendment A: a list that was damaged or is gone costs no running agent: the second copy names the very process.
+#[test]
+fn a_held_agent_is_taken_up_from_the_second_copy_of_a_lost_list() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    for damaged in [true, false] {
+        let (rig, node, pid) = next_node_finds("copy", |rig| {
+            let list = rig.root.join("data/sessions/ledger.json");
+            if damaged {
+                std::fs::write(&list, "{broken").expect("ledger");
+            } else {
+                std::fs::remove_file(&list).expect("ledger");
+            }
+        });
+        let id = node.ledger.entries()[0].agent_id.clone();
+        assert!(alive(pid) && held(&node, &id), "damaged: {damaged}");
+        assert_eq!(pid_of(&node, &id), pid);
+        let entry = node.ledger.get(&id).unwrap();
+        assert!(!entry.interrupted() && !entry.from_copy);
+        // Its next id is above every one that may have been given, and the next start finds the agent in the list as before.
+        drop(node);
+        let node = rig.node();
+        assert_eq!(pid_of(&node, &id), pid);
+        assert_ne!(rig.launch(&node), id);
+    }
+}
+
+/// ADR-0079 Amendment A: an entry of the copy does not stand for another process than the one it names, nor for one a stop was asked for.
+#[test]
+fn an_agent_the_second_copy_does_not_name_exactly_is_ended() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    for (tag, key, value) in [
+        ("copy-other", "process_started", serde_json::json!(1)),
+        ("copy-none", "pid", serde_json::json!(0)),
+        ("copy-stop", "stop_asked", serde_json::json!(true)),
+    ] {
+        let (_rig, node, pid) = next_node_finds(tag, |rig| {
+            let folder = rig.root.join("data/sessions");
+            std::fs::remove_file(folder.join("ledger.json")).expect("ledger");
+            let copy = folder.join("ledger-last.json");
+            let mut v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&copy).expect("copy")).expect("json");
+            assert!(v["entries"][0].get("pid").is_some());
+            v["entries"][0][key] = value.clone();
+            std::fs::write(&copy, v.to_string()).expect("copy");
+        });
+        wait_for("the agent to be ended", || !alive(pid));
+        assert!(node.supervisor.lock().unwrap().list().is_empty(), "{tag}");
+    }
 }
 
 /// t-13863: a folder deleted under a running agent ends it no more at a node's start than it does while a node runs: it is taken up, is

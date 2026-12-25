@@ -1,0 +1,1 @@
+- A machine whose list of agents was damaged or removed keeps its running agents at the next start: it now writes a second copy of the list and uses it then. Before, all of them ended.

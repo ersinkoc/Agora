@@ -1635,6 +1635,35 @@ mod tests {
         }
     }
 
+    /// ADR-0079 Amendment A: whether a grant holds is said by the grants' own file. An agent known only from the ledger's second copy still
+    /// names the grant it started under, and a grant withdrawn since stays withdrawn.
+    #[test]
+    fn a_withdrawn_grant_stays_withdrawn_when_the_ledger_is_read_from_its_copy() {
+        use crate::ledger::{Ledger, LEDGER_DIR, LEDGER_FILE};
+        let d = dir("end-copy");
+        let work = dir("end-copy-work");
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        s.set(grant("p-1", &work), NOW, &ok, &fresh).unwrap();
+        let l = Ledger::open(&d, NOW).unwrap();
+        l.observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                kind: "codex".into(),
+                project_id: "p-1".into(),
+                start_grant_id: s.grant_id("p-1").unwrap().into(),
+                ..Default::default()
+            }),
+            NOW,
+        );
+        drop(l);
+        assert!(s.end("p-1").unwrap());
+        std::fs::remove_file(d.join(LEDGER_DIR).join(LEDGER_FILE)).unwrap();
+        let e = Ledger::open(&d, NOW).unwrap().get("agent-1").unwrap();
+        assert!(e.from_copy && !e.start_grant_id.is_empty());
+        let (s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        assert!(!s.in_force("p-1", NOW) && s.grant_id("p-1").is_none());
+    }
+
     #[test]
     fn ending_a_grant_keeps_it_off_disk_and_the_other_projects_grant_on() {
         let d = dir("end");

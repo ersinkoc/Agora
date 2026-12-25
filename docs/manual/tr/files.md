@@ -46,6 +46,7 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | --- | --- |
 | `node.sock` | Yerel hizmetin denetim soketi (`agora manual scripting`) |
 | `data/` | Yerel hizmetin ajan kayıtları, sohbet geçmişi, gizli değerleri ve Mesh kimlikleri. Saklanan gizli değerlerin adlarını `agora wing secret list` ile görebilirsiniz. |
+| `data/sessions/ledger.json`, `data/sessions/ledger-last.json` | bu makinenin ajan listesi ve onun ikinci kopyası. Liste bozulur ya da kaybolursa yerel hizmet kopyayı kullanır ve çalışan ajanlar sürer. Baştan başlamak için ajanları ve hizmeti `agora down --agents` ile durdurun, sonra iki dosyayı da silin |
 | `data/sessions/ledger.json.unreadable-…` | Yerel hizmetin okuyamadığı eski ajan listesinin kopyası. `agora doctor` ve `agora status` yolunu gösterir. Liste boşsa `agora agent list` aynı uyarıyı standart hata akışına yazar. Uyarıyı kaldırmak için kopyayı bu klasörün dışında güvenli bir yere taşıyın. |
 | `link/` | Makinenin `agora join` veya `agora wing enroll` ile aldığı Agora bağlantı sertifikası |
 | `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |

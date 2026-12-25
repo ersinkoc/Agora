@@ -1063,7 +1063,8 @@ All additions; nothing published changed.
   and branch, parent agent (ADR-0057), the agent's own session id once reported (`AgentSessionReported`), the launch options of
   ADR-0059 (recorded from `AgentStarted`, never applied by `agent.resume`: a resumed or restarted-again agent asks before acting,
   and its `AgentStarted` carries no options, so the "does not ask" badge goes), start time, last state, whether it ended, and when it was found interrupted. Never
-  terminal contents, prompts, or secrets. It learns from the events the node records: written when an agent starts, reports its
+  terminal contents, prompts, or secrets. A second copy beside it, `ledger-last.json`, is read only when the ledger is missing or is no
+  ledger, and an agent known from it is taken up only as the very process it names (ADR-0079 Amendment A). It learns from the events the node records: written when an agent starts, reports its
   session and ends; a state change is written with the next write and when the node stops cleanly. The ledger also keeps the next
   agent id, so an id is never given twice across restarts. A file that cannot be read is renamed (`ledger.json.unreadable-<ms>`),
   never deleted. Entries are dropped 14 days after they were last touched (an interrupted one 14 days after it was found), not

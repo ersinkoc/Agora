@@ -16,6 +16,9 @@
 //! at once, and those ends are the shutdown's, so the agents are interrupted at the next start and offered to Resume. A stop someone
 //! asked for ([`STOPPED_ON_REQUEST`]) is an end whenever it is recorded. t-6322: each end keeps why ([`Entry::end`]): the run's own end
 //! (`self`) or a stop someone asked for (`request`); only the first may ever be resumed for mail (ADR-0167 Amendment B).
+//!
+//! ADR-0079 Amendment A: `ledger-last.json` beside it is a second copy, written right after the ledger. It is read only at a start whose
+//! ledger is missing or is not a ledger, and an entry read from it ([`Entry::from_copy`]) counts only for the very process it names.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -44,6 +47,10 @@ const MAX_PAUSE_ID: usize = 64;
 pub const LEDGER_DIR: &str = "sessions";
 /// The ledger file in [`LEDGER_DIR`].
 pub const LEDGER_FILE: &str = "ledger.json";
+/// ADR-0079 Amendment A: the second copy of [`LEDGER_FILE`] beside it.
+pub const LEDGER_COPY_FILE: &str = "ledger-last.json";
+/// The copy follows at once when who runs, or whose stop was asked for, changed; else it is at most this old once the ledger was written.
+const COPY_AGE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// How long an interrupted agent is offered, and an ended one kept (ADR-0060: 14 days).
 pub const KEEP_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// Most entries kept; the oldest ended ones go first.
@@ -308,6 +315,9 @@ pub struct Entry {
     /// t-6322 (ADR-0167 Amendment B): the run of its latest start (a restatement of the same process included), kept after it ended:
     /// the durable inbox of a dormant agent is that run's. `None` when no start said one, and in an entry from before.
     pub run: Option<[u8; 16]>,
+    /// ADR-0079 Amendment A: read from the ledger's second copy, which may be a few minutes old, and not seen running since. Such an
+    /// agent is taken up only as the very process this entry names. Kept in the file, for a node that ends before it took them up.
+    pub from_copy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -321,8 +331,41 @@ struct Workspace {
 /// t-13332: how long after a write that failed the ledger tries again by itself.
 const RETRY_WRITE_MS: u64 = 1_000;
 
+/// ADR-0079 Amendment A: what the second copy holds, beside what the ledger does.
+#[derive(Default)]
+struct Copied {
+    /// [`who_runs`] as the copy says it; `None` before this node wrote one.
+    who: Option<u64>,
+    /// When it was written; the ledger was written since (`behind`).
+    at: Option<std::time::Instant>,
+    behind: bool,
+    /// When its last write failed, if it did; [`Ledger::tick`] tries again.
+    failed: Option<std::time::Instant>,
+}
+
+impl Copied {
+    fn due(&self, who: u64, now: bool) -> bool {
+        self.behind
+            && (now || self.who != Some(who) || self.at.is_none_or(|at| at.elapsed() >= COPY_AGE))
+    }
+}
+
+/// What the second copy must not be behind in: which process each agent is and where, and whether its stop was asked for or done.
+fn who_runs(st: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for e in st.entries.values() {
+        (&e.agent_id, e.pid, e.process_started, &e.process_boot).hash(&mut h);
+        (e.holder_pid, e.holder_started, e.stop_asked, e.ended, e.run).hash(&mut h);
+    }
+    h.finish()
+}
+
 #[derive(Default)]
 struct State {
+    /// ADR-0079 Amendment A: made from the second copy at some start, so an agent it does not list may still be one of this node's.
+    partial: bool,
+    copied: Copied,
     /// Whether the clock may be trusted for an entry's age (F517953).
     sweep: crate::steady_clock::AgedSweep,
     next_id: u64,
@@ -378,6 +421,16 @@ impl State {
     /// recorded as an end, so the next start finds the agent interrupted and offers it to Resume. A stop someone asked for still is.
     fn stopping(&self) -> bool {
         self.stopping || self.stops_when.is_some_and(|f| f())
+    }
+
+    /// Whether the second copy must be written though the ledger need not be: it became too old, or its last write failed a moment ago.
+    fn copy_waits(&self) -> bool {
+        let c = &self.copied;
+        c.behind
+            && match c.failed {
+                Some(at) => at.elapsed().as_millis() >= u128::from(RETRY_WRITE_MS),
+                None => c.at.is_none_or(|at| at.elapsed() >= COPY_AGE),
+            }
     }
 
     fn mark_kept_pending(&mut self, agent: String) {
@@ -870,6 +923,9 @@ impl Entry {
         if let (true, Some(o)) = (self.stop_asked, v.as_object_mut()) {
             o.insert("stop_asked".into(), json!(true));
         }
+        if let (true, Some(o)) = (self.from_copy, v.as_object_mut()) {
+            o.insert("from_copy".into(), json!(true));
+        }
         // ADR-0210: only for a paused agent, for the same reason.
         if let (Some(p), Some(o)) = (&self.pause, v.as_object_mut()) {
             o.insert("pause_id".into(), json!(p.id));
@@ -995,6 +1051,7 @@ impl Entry {
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             stop_asked: flag(v, "stop_asked"),
+            from_copy: flag(v, "from_copy"),
             not_brought_back: None,
             pause: Pause::from_json(v),
             start_grant_id: field(v, "start_grant_id"),
@@ -1370,6 +1427,28 @@ pub fn read_entries(data_dir: &Path) -> io::Result<Vec<Entry>> {
         .collect())
 }
 
+/// What a file of the ledger's folder holds: `None` when it was read and is not a ledger. One that cannot be read now (a disk error, no
+/// permission) is an error, and so is a missing one.
+fn read_ledger(path: &Path) -> io::Result<Option<Value>> {
+    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice::<Value>(&std::fs::read(path)?)
+        .ok()
+        .filter(|v| number(v, "version") == VERSION))
+}
+
+/// Takes in what `v` holds; whether every row of it was read, and none is known to be missing.
+fn take_in(state: &mut State, v: &Value) -> bool {
+    state.next_id = state.next_id.max(number(v, "next_id"));
+    state.partial |= flag(v, "partial");
+    let rows = v.get("entries").and_then(Value::as_array);
+    for e in rows.into_iter().flatten().filter_map(Entry::from_json) {
+        state.entries.insert(e.agent_id.clone(), e);
+    }
+    !state.partial && rows.is_some_and(|rows| rows.len() == state.entries.len())
+}
+
 impl Ledger {
     pub(crate) fn data_dir(&self) -> Option<&Path> {
         // The ledger lives under a private subdirectory of the node's data directory.
@@ -1392,7 +1471,8 @@ impl Ledger {
     /// Opens the ledger in `data_dir` (made owner-only), as the node starts. Every entry that had not ended was running when the
     /// node last stopped: it is interrupted from `now_ms` on. At most [`MAX_ENTRIES`]
     /// are kept; those older than [`KEEP_MS`] go once the clock may be trusted ([`Self::tick`]), so never at the start itself. A file
-    /// that cannot be read as a ledger is set aside (renamed, never deleted) and a new one starts.
+    /// that cannot be read as a ledger is set aside (renamed, never deleted) and a new one starts, from the second copy when there is one
+    /// (ADR-0079 Amendment A), as it does when the ledger is missing.
     pub fn open(data_dir: &Path, now_ms: u64) -> io::Result<Self> {
         let dir = data_dir.join(LEDGER_DIR);
         std::fs::create_dir_all(&dir)?;
@@ -1404,42 +1484,15 @@ impl Ledger {
         };
         let mut complete = false;
         let aside = format!("{LEDGER_FILE}.unreadable-");
-        match std::fs::metadata(&path) {
-            Ok(meta) => {
-                // A file that cannot be read now (a disk error, no permission) is an error, never set aside: the next start may read
-                // it. Only one that was read and is not a ledger is.
-                let bytes = if meta.len() <= MAX_FILE_BYTES {
-                    Some(std::fs::read(&path)?)
-                } else {
-                    None
-                };
-                let parsed = bytes
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                    .filter(|v| number(v, "version") == VERSION);
-                match parsed {
-                    Some(v) => {
-                        state.next_id = number(&v, "next_id").max(1);
-                        for e in v
-                            .get("entries")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Entry::from_json)
-                        {
-                            state.entries.insert(e.agent_id.clone(), e);
-                        }
-                        complete = v
-                            .get("entries")
-                            .and_then(Value::as_array)
-                            .is_some_and(|rows| rows.len() == state.entries.len());
-                    }
-                    None => {
-                        agora_platform::set_aside(&path, &format!("unreadable-{now_ms}"))?;
-                        // The ids it gave are not known any more: start above any id a node could have given until now (one a
-                        // second at most), so no agent id is given twice.
-                        state.next_id = now_ms / 1000;
-                    }
-                }
+        let mut lost = false;
+        match read_ledger(&path) {
+            Ok(Some(v)) => complete = take_in(&mut state, &v),
+            Ok(None) => {
+                agora_platform::set_aside(&path, &format!("unreadable-{now_ms}"))?;
+                // The ids it gave are not known any more: start above any id a node could have given until now (one a
+                // second at most), so no agent id is given twice.
+                state.next_id = now_ms / 1000;
+                lost = true;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // Stopped after an unreadable one was set aside and before the new one was written: the ids it gave are not known here.
@@ -1448,8 +1501,12 @@ impl Ledger {
                         state.next_id = now_ms / 1000;
                     }
                 }
+                lost = true;
             }
             Err(e) => return Err(e),
+        }
+        if lost {
+            from_the_copy(&dir.join(LEDGER_COPY_FILE), &mut state, now_ms)?;
         }
         let whole = complete
             && std::fs::read_dir(&dir)?
@@ -2374,6 +2431,7 @@ impl Ledger {
             return false;
         }
         e.interrupted_at_ms = 0;
+        e.from_copy = false;
         e.updated_at_ms = now_ms;
         st.dirty = true;
         true
@@ -2749,7 +2807,8 @@ impl Ledger {
 
     /// The node's supervision tick: entries older than [`KEEP_MS`] go once an hour, and never before the clock may be trusted
     /// ([`crate::steady_clock`]). The file is written only when one went, or when its last write failed (t-13332: an agent a person
-    /// stopped while the disk was full must be known as stopped as soon as there is room, or a node that starts would bring it back).
+    /// stopped while the disk was full must be known as stopped as soon as there is room, or a node that starts would bring it back), or
+    /// when the second copy is due.
     pub fn tick(&self, now_ms: u64) {
         let write = {
             let mut st = self.st();
@@ -2760,6 +2819,7 @@ impl Ledger {
             st.unsaved_ms
                 .is_some_and(|at| now_ms.abs_diff(at) >= RETRY_WRITE_MS)
                 || st.entries.len() < before
+                || st.copy_waits()
         };
         if write {
             let _ = self.flush();
@@ -2899,41 +2959,71 @@ impl Ledger {
         self.st().stops_when = Some(check);
     }
 
-    /// Writes what changed since the last write, if anything (the node calls it when it stops cleanly).
+    /// Writes what changed since the last write, if anything, and then the second copy when it is due (ADR-0079 Amendment A). A copy that
+    /// cannot be written is no error: the ledger is what counts, and the next write or tick tries again.
     pub fn flush(&self) -> io::Result<()> {
+        self.write_out(false)
+    }
+
+    /// [`Self::flush`]; with `copy_now` the copy is brought up to date whatever its age.
+    fn write_out(&self, copy_now: bool) -> io::Result<()> {
         let _writing = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = &self.path else {
             self.st().dirty = false;
             return Ok(());
         };
-        let bytes = {
+        let (bytes, who, changed) = {
             let mut st = self.st();
-            if !st.dirty {
+            let who = who_runs(&st);
+            if !st.dirty && !st.copied.due(who, copy_now) {
                 return Ok(());
             }
             let bytes = ledger_bytes(&st)?;
-            st.dirty = false;
-            bytes
+            (bytes, who, std::mem::take(&mut st.dirty))
         };
-        let written = agora_platform::write_private(path, &bytes);
-        let mut st = self.st();
-        st.dirty |= written.is_err();
-        let unsaved = st.unsaved_ms.is_some();
-        st.unsaved_ms = written.is_err().then(crate::grants::now_ms);
-        drop(st);
-        // Operational log, not UI text: once when it begins and once when it ends.
-        match &written {
-            Err(e) if !unsaved => crate::log_line!("ledger: not written, tried again: {e}"),
-            Ok(()) if unsaved => crate::log_line!("ledger: written again"),
-            _ => {}
+        if changed {
+            let written = agora_platform::write_private(path, &bytes);
+            let mut st = self.st();
+            st.dirty |= written.is_err();
+            let unsaved = st.unsaved_ms.is_some();
+            st.unsaved_ms = written.is_err().then(crate::grants::now_ms);
+            st.copied.behind |= written.is_ok();
+            drop(st);
+            // Operational log, not UI text: once when it begins and once when it ends.
+            match &written {
+                Err(e) if !unsaved => crate::log_line!("ledger: not written, tried again: {e}"),
+                Ok(()) if unsaved => crate::log_line!("ledger: written again"),
+                _ => {}
+            }
+            written?;
         }
-        written
+        if self.st().copied.due(who, copy_now) {
+            let written =
+                agora_platform::write_private(&path.with_file_name(LEDGER_COPY_FILE), &bytes);
+            let now = std::time::Instant::now();
+            let mut st = self.st();
+            match written {
+                Ok(()) => {
+                    st.copied = Copied {
+                        who: Some(who),
+                        at: Some(now),
+                        ..Copied::default()
+                    }
+                }
+                Err(e) => {
+                    if st.copied.failed.replace(now).is_none() {
+                        crate::log_line!("ledger: second copy not written, tried again: {e}");
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// [`Self::flush`], and the kept session files a report changed that are not written yet (their writer threads may not have run):
     /// what the node calls when it stops cleanly, so what a kept agent reported last is on disk for the next node.
     pub fn flush_all(&self) -> io::Result<()> {
-        let written = self.flush();
+        let written = self.write_out(true);
         write_kept_pending(&self.state, &self.write, self.dir().as_deref());
         written
     }
@@ -2943,7 +3033,12 @@ impl Ledger {
 /// omit entries in the same order as count pruning, keeping the next id for every entry we saw.
 fn ledger_bytes(st: &State) -> io::Result<Vec<u8>> {
     let head = b"{\"entries\":[";
-    let tail = format!("],\"next_id\":{},\"version\":{VERSION}}}", st.next_id);
+    // ADR-0079 Amendment A: said only when it is so, so every other ledger stays as it was.
+    let partial = if st.partial { "\"partial\":true," } else { "" };
+    let tail = format!(
+        "],\"next_id\":{},{partial}\"version\":{VERSION}}}",
+        st.next_id
+    );
     let mut entries = st
         .entries
         .values()
@@ -3092,6 +3187,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if let Ok(run) = <[u8; 16]>::try_from(a.run_id.as_slice()) {
                 e.run = Some(run);
             }
+            e.from_copy = false;
             e.kind = bounded(&a.kind);
             e.project_id = bounded(&a.project_id);
             e.parent_agent_id = bounded(&a.parent_agent_id);
@@ -3311,6 +3407,34 @@ fn end_of(exit_code: i32) -> &'static str {
     } else {
         END_SELF
     }
+}
+
+/// ADR-0079 Amendment A: the ledger is gone or was not one; what its second copy at `copy` knows, each entry marked. One that is not a
+/// ledger either is set aside too. The copy may miss agents, so from here on the ledger is not whole, also at later starts.
+fn from_the_copy(copy: &Path, state: &mut State, now_ms: u64) -> io::Result<()> {
+    match read_ledger(copy) {
+        Ok(Some(v)) => {
+            take_in(state, &v);
+            for e in state.entries.values_mut() {
+                e.from_copy = true;
+            }
+            // Operational log, not UI text.
+            crate::log_line!(
+                "ledger: lost or not readable; {} agents known from its second copy",
+                state.entries.len()
+            );
+        }
+        Ok(None) => {
+            agora_platform::set_aside(copy, &format!("unreadable-{now_ms}"))?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // The ledger is lost and this may be the last word on who runs: the error names the file a person has to look at.
+        Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", copy.display()))),
+    }
+    state.partial = true;
+    // Above any id a node could have given until now, as for a ledger that was not one.
+    state.next_id = state.next_id.max(now_ms / 1000);
+    Ok(())
 }
 
 /// Drops entries older than [`KEEP_MS`] when the clock may be trusted, then the oldest ended ones (and then the oldest of any) above
@@ -6017,12 +6141,13 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&file), 0o600);
-        // Nothing but the ledger in its folder: no temporary file left behind.
-        let names: Vec<_> = std::fs::read_dir(&folder)
+        // Nothing but the ledger and its copy in its folder: no temporary file left behind.
+        let mut names: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from(LEDGER_FILE)]);
+        names.sort();
+        assert_eq!(names, [LEDGER_COPY_FILE, LEDGER_FILE]);
     }
 
     #[test]
@@ -6229,11 +6354,12 @@ mod tests {
         }
         let again = Ledger::open(&dir, 3).unwrap();
         assert_eq!(again.interrupted().len(), 80);
-        let names: Vec<_> = std::fs::read_dir(dir.join(LEDGER_DIR))
+        let mut names: Vec<_> = std::fs::read_dir(dir.join(LEDGER_DIR))
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from(LEDGER_FILE)]);
+        names.sort();
+        assert_eq!(names, [LEDGER_COPY_FILE, LEDGER_FILE]);
     }
 
     #[test]
@@ -6338,6 +6464,163 @@ mod tests {
             .join(LEDGER_DIR)
             .join(format!("{LEDGER_FILE}.unreadable-1800000000000"))
             .exists());
+    }
+
+    /// ADR-0079 Amendment A: a node with two agents of known processes, one of them asked to stop, whose files a test then harms.
+    fn with_two_agents(dir: &Path) -> Ledger {
+        let me = agora_platform::process_identity(std::process::id()).unwrap();
+        let l = Ledger::open(dir, 1).unwrap();
+        for id in ["agent-1", "agent-2"] {
+            l.observe(&started(id, "/wt/a", ""), 2);
+            l.set_process(id, Some(me.clone()), 3, 4);
+            l.set_holder(id, Some((4242, 99)), 5);
+        }
+        l.ask_stop(&["agent-2"], 6);
+        l
+    }
+
+    fn sessions(dir: &Path, name: &str) -> PathBuf {
+        dir.join(LEDGER_DIR).join(name)
+    }
+
+    #[test]
+    fn a_lost_ledger_is_read_from_its_second_copy() {
+        let now = 1_800_000_000_000;
+        for damaged in [true, false] {
+            let dir = temp(if damaged {
+                "copy-damaged"
+            } else {
+                "copy-missing"
+            });
+            drop(with_two_agents(&dir));
+            let file = sessions(&dir, LEDGER_FILE);
+            if damaged {
+                std::fs::write(&file, b"{not json").unwrap();
+            } else {
+                std::fs::remove_file(&file).unwrap();
+            }
+            let l = Ledger::open(&dir, now).unwrap();
+            let one = l.get("agent-1").unwrap();
+            assert!(one.interrupted() && one.from_copy && !one.stop_asked);
+            assert_eq!((one.holder_pid, one.pid), (4242, std::process::id()));
+            let two = l.get("agent-2").unwrap();
+            assert!(two.stop_asked, "a stop asked for right before counts");
+            assert_eq!(l.next_id(), now / 1000);
+            assert!(!l.knows_all(), "it may miss an agent");
+            drop(l);
+            // A node that ended before it took anyone up: the next one still knows where the entries come from, and that some may miss.
+            let l = Ledger::open(&dir, now).unwrap();
+            assert!(l.get("agent-1").unwrap().from_copy && !l.knows_all());
+            // Seen running, or started again: an entry like any other.
+            assert!(l.reclaim("agent-1", (4242, 99), now));
+            assert!(!l.get("agent-1").unwrap().from_copy);
+            l.observe(&started("agent-2", "/wt/a", ""), now);
+            assert!(!l.get("agent-2").unwrap().from_copy);
+        }
+    }
+
+    #[test]
+    fn a_ledger_that_reads_counts_and_its_copy_does_not() {
+        let dir = temp("copy-unused");
+        let l = with_two_agents(&dir);
+        l.forget("agent-2");
+        l.flush().unwrap();
+        drop(l);
+        std::fs::write(sessions(&dir, LEDGER_COPY_FILE), b"{not json").unwrap();
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert!(l.knows_all() && !l.get("agent-1").unwrap().from_copy);
+        // The start wrote it anew. A forgotten agent does not come back from it.
+        drop(l);
+        std::fs::remove_file(sessions(&dir, LEDGER_FILE)).unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        assert!(l.get("agent-1").unwrap().from_copy);
+        assert!(l.get("agent-2").is_none());
+    }
+
+    #[test]
+    fn a_copy_that_does_not_read_either_is_set_aside_and_a_missing_one_changes_nothing() {
+        let now = 1_800_000_000_000;
+        let dir = temp("copy-both");
+        drop(with_two_agents(&dir));
+        std::fs::write(sessions(&dir, LEDGER_FILE), b"{not json").unwrap();
+        // A newer Agora's, which this one does not know.
+        std::fs::write(
+            sessions(&dir, LEDGER_COPY_FILE),
+            br#"{"entries":[],"next_id":9,"version":2}"#,
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, now).unwrap();
+        assert!(l.entries().is_empty() && !l.knows_all());
+        assert_eq!(l.next_id(), now / 1000);
+        for f in [LEDGER_FILE, LEDGER_COPY_FILE] {
+            assert!(sessions(&dir, &format!("{f}.unreadable-{now}")).exists());
+        }
+        // A home without either file is a new one, whose ids start at 1.
+        assert_eq!(Ledger::open(&temp("copy-none"), now).unwrap().next_id(), 1);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_read_now_is_an_error_that_names_it() {
+        let dir = temp("copy-held");
+        drop(with_two_agents(&dir));
+        std::fs::remove_file(sessions(&dir, LEDGER_FILE)).unwrap();
+        // A folder in its place: there, and not to be read.
+        std::fs::remove_file(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        std::fs::create_dir(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        let e = Ledger::open(&dir, 9)
+            .err()
+            .expect("the node does not start");
+        assert!(e.to_string().contains(LEDGER_COPY_FILE), "{e}");
+    }
+
+    #[test]
+    fn the_copy_follows_who_runs_at_once_and_the_rest_at_a_clean_stop() {
+        let dir = temp("copy-when");
+        let l = with_two_agents(&dir);
+        let copy = || {
+            let v = read_ledger(&sessions(&dir, LEDGER_COPY_FILE))
+                .unwrap()
+                .unwrap();
+            let mut st = State::default();
+            take_in(&mut st, &v);
+            st.entries
+        };
+        assert_eq!(copy()["agent-1"].holder_pid, 4242);
+        assert!(copy()["agent-2"].stop_asked);
+        // A report of the session is written to the ledger alone; the copy is younger than five minutes.
+        l.observe(
+            &Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: "agent-1".into(),
+                session_id: "s-1".into(),
+            }),
+            7,
+        );
+        assert_eq!(read_entries(&dir).unwrap()[0].session_id, "s-1");
+        assert_eq!(copy()["agent-1"].session_id, "");
+        l.tick(8);
+        assert_eq!(copy()["agent-1"].session_id, "", "not yet");
+        // The node stops cleanly: nothing new for the ledger, and the copy is brought up to date.
+        l.flush_all().unwrap();
+        assert_eq!(copy()["agent-1"].session_id, "s-1");
+        l.forget("agent-1");
+        l.flush().unwrap();
+        assert!(!copy().contains_key("agent-1"));
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_stops_nothing_and_is_tried_again() {
+        let dir = temp("copy-refused");
+        drop(Ledger::open(&dir, 1).unwrap());
+        std::fs::remove_file(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        std::fs::create_dir_all(sessions(&dir, LEDGER_COPY_FILE).join("in-the-way")).unwrap();
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 2);
+        assert_eq!(read_entries(&dir).unwrap().len(), 1);
+        assert!(l.flush().is_ok());
+        std::fs::remove_dir_all(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(RETRY_WRITE_MS + 50));
+        l.tick(3);
+        assert!(sessions(&dir, LEDGER_COPY_FILE).is_file());
     }
 
     #[test]

@@ -2821,6 +2821,26 @@ fn a_held_adapter_whose_start_recorded_nothing_is_ended_by_the_next_node() {
     wait_for("the adapter to be ended", || !alive(pid));
 }
 
+/// ADR-0079 Amendment A: a chat agent is taken up from the second copy of a lost list too, with its session, and answers.
+#[test]
+fn a_held_adapter_is_taken_up_from_the_second_copy_of_a_lost_list() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("copy");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let pid = pid_of(&node, &id);
+    drop(node);
+    std::fs::write(rig.root.join("data/sessions/ledger.json"), "{broken").expect("ledger");
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up");
+    assert_eq!(pid_of(&node, &id), pid);
+    prompt(&node, &id, "after");
+    wait_for("the answer after the take-up", || said(&node, &id, "after"));
+}
+
 /// t-9709: what the ledger file says of `id`: its holder's pid, its run, the run its adapter session is bound to, and whether it has
 /// a session.
 fn recorded_on_disk(rig: &Rig, id: &str) -> (u64, String, String, bool) {
