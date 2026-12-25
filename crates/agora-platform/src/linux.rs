@@ -2412,6 +2412,11 @@ pub(crate) fn disks(marks: &[&std::path::Path]) -> io::Result<Vec<crate::DiskSpa
 
 /// See [`crate::terminate_if_started`]: a pidfd first, then the start time compared, then `SIGTERM` through the pidfd.
 pub(crate) fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
+    signal_if_started(pid, start, libc::SIGTERM)
+}
+
+/// [`terminate_if_started`] with the signal given.
+pub(crate) fn signal_if_started(pid: u32, start: u64, signal: libc::c_int) -> io::Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let gone = || io::Error::from(io::ErrorKind::NotFound);
     let raw =
@@ -2427,7 +2432,12 @@ pub(crate) fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
                 if crate::process_start_time(pid) != Some(start) {
                     return Err(gone());
                 }
-                crate::unix::terminate(pid)
+                // SAFETY: a plain signal to a positive pid number (0 never has a start time).
+                if unsafe { libc::kill(raw, signal) } == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
             }
             _ => Err(e),
         };
@@ -2444,7 +2454,7 @@ pub(crate) fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
         libc::syscall(
             libc::SYS_pidfd_send_signal,
             fd.as_raw_fd(),
-            libc::SIGTERM,
+            signal,
             std::ptr::null::<libc::siginfo_t>(),
             0u32,
         )

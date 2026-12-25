@@ -1,5 +1,6 @@
 # 0202. A keeper that answers late does not cost a machine its agents
-Status: Proposed
+Status: Accepted 2026-12-25 (the maintainer, in agent-305's window), all three decisions as recommended. Decision 2 is built (t-15489);
+decision 1 follows on the same card, decision 3 with the next schema step.
 Date: 2026-12-22
 
 Proposed by agent-304 for card t-13472 (agent-305 read the design). It amends ADR-0160 Amendment A (a failed call closes the link at once) and

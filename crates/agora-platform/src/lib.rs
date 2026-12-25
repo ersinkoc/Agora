@@ -5143,6 +5143,33 @@ pub fn session_members(session: u32) -> io::Result<Vec<ProcessIdentity>> {
     }
 }
 
+/// The processes now in process group `group`, but those that cannot be read (ended, or another user's). `Unsupported` where there are
+/// no process groups (Windows).
+pub fn group_members(group: u32) -> io::Result<Vec<ProcessIdentity>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // Never "every process" (0) nor the group of the system's first one.
+        let gid = i32::try_from(group)
+            .ok()
+            .filter(|g| *g > 1)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: a plain system call with an integer argument; a process that is gone is an error (-1, never `gid`).
+        let inside = |pid: u32| unsafe { libc::getpgid(pid as libc::pid_t) } == gid;
+        Ok(procinfo::table()?
+            .pids()
+            .filter(|pid| *pid > 1 && inside(*pid))
+            .filter_map(|pid| process_identity(pid).ok())
+            // Its group as it was read with its start time.
+            .filter(|id| id.group == group)
+            .collect())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = group;
+        Err(unsupported())
+    }
+}
+
 /// Whether the process `id` names still runs: the same pid with the same start time, in the same boot, running the same program (a
 /// reused pid is not it, and neither is a record that names nothing: an empty name never matches).
 pub fn process_still_running(id: &ProcessIdentity) -> bool {
@@ -5151,6 +5178,28 @@ pub fn process_still_running(id: &ProcessIdentity) -> bool {
         && process_identity(id.pid).is_ok_and(|now| {
             now.started == id.started && now.boot == id.boot && now.name == id.name
         })
+}
+
+/// Ends the one process `id` names by force, never its group, only if it is still the process that started then. Linux: through a
+/// pidfd, as [`terminate_if_started`]. `NotFound` when that process no longer runs.
+pub fn kill_one_if_same(id: &ProcessIdentity) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::signal_if_started(id.pid, id.started, libc::SIGKILL)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // No group: this process alone.
+        let one = ProcessIdentity {
+            group: 0,
+            ..id.clone()
+        };
+        if kill_process_if_same(&one)? {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
 }
 
 /// Ends the process `id` names (ADR-0060), and with it its process group when it leads one (an agent's terminal does), only if it

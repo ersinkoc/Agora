@@ -1466,6 +1466,12 @@ down-agents-stopped = { $count ->
    *[other] Stopped { $count } agents.
   }
 down-holder = agents' keeper
+down-holder-silent = The agents' keeper does not answer. Ending its agents directly.
+down-holder-forced = Ended the agents' keeper.
+down-agent-ended = Ended agent { $agent } (process { $pid }).
+down-agent-unproved = Sent nothing to agent { $agent }: it could not be confirmed that process { $pid } is still the one started for it. Its terminal closes with the keeper, so it may have ended. Look at that process, and end it yourself if it is the agent.
+down-agent-running = Agent { $agent } (process { $pid }) is still running after being told to end.
+down-agents-unknown = Which agents it keeps could not be read, so nothing was ended. You can end the keeper yourself (process { $pid }); on Linux and macOS its agents may go on running without it.
 service-description = Starts the Agora { $role } when you log in (it keeps it running).
 service-unsupported = Starting Agora when you log in is not available on this system yet. Start it with `agora` after logging in.
 service-registering = Registering "{ $name }" to start the { $role } when you log in. It runs: { $command }

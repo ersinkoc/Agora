@@ -1359,6 +1359,83 @@ fn down_agents_does_not_call_an_agent_stopped_that_still_runs() {
     assert!(text.contains("still running"), "{text}");
 }
 
+/// ADR-0202 decision 2: `agora down --agents` beside a holder that never answers (stopped with a signal) ends the agents the ledger
+/// proves, with what they started in their group though it ignores being asked, then the holder; an agent whose recorded process
+/// is another one now is sent nothing and named (both ignore the hangup their terminal's end is).
+#[cfg(unix)]
+#[test]
+fn down_agents_ends_what_a_silent_keeper_keeps_and_names_what_it_cannot_prove() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "forced",
+        &agent(
+            "trap '' HUP; (trap '' TERM; echo child-$(exec sh -c 'echo $PPID')-; while :; do sleep 1; done) & echo up; wait",
+            "",
+        ),
+    );
+    let node = rig.node();
+    let (first, second) = (rig.launch(&node), rig.launch(&node));
+    let child_of = |id: &str| {
+        wait_for("the child", || screen(&node, id).contains("child-"));
+        let text = screen(&node, id);
+        let after = text.split("child-").nth(1).expect("its number").to_string();
+        after
+            .split('-')
+            .next()
+            .and_then(|p| p.trim().parse::<u32>().ok())
+            .expect("a number")
+    };
+    let (child, other_child) = (child_of(&first), child_of(&second));
+    let (pid, other) = (pid_of(&node, &first), pid_of(&node, &second));
+    wait_for("both in the ledger", || {
+        [&first, &second].iter().all(|id| {
+            node.ledger
+                .get(id)
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+        })
+    });
+    let started = node.ledger.get(&second).expect("entry").process_started;
+    drop(node);
+    let holder: u32 = std::fs::read_to_string(rig.hold_pid_file())
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.parse().ok())
+        .expect("the holder's pid");
+    std::fs::remove_file(rig.root.join("run/node.lock")).expect("lock");
+    // The second agent's record names another process than the one that runs under its number.
+    let ledger = rig.root.join("data/sessions/ledger.json");
+    let text = std::fs::read_to_string(&ledger).expect("the ledger");
+    let wrong = text.replace(&started.to_string(), &(started + 1).to_string());
+    assert_ne!(wrong, text, "the test's own premise");
+    std::fs::write(&ledger, wrong).expect("the ledger");
+    let signal = |name: &str, pid: u32| {
+        let done = Command::new("kill").args([name, &pid.to_string()]).status();
+        assert!(done.expect("kill").success());
+    };
+    signal("-STOP", holder);
+
+    let (ok, text) = agora(&rig, &["down", "--agents"]);
+    let now = [pid, child, other, other_child, holder].map(alive);
+    for (p, runs) in [pid, child, other, other_child, holder].iter().zip(now) {
+        if runs {
+            signal("-KILL", *p);
+        }
+    }
+    assert_eq!(now, [false, false, true, true, false], "{text}");
+    assert!(!ok, "one was left: {text}");
+    assert!(
+        text.contains(&format!("Ended agent {first} (process {pid})")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("Sent nothing to agent {second}")) && text.contains(&other.to_string()),
+        "{text}"
+    );
+    assert!(text.contains("Ended the agents' keeper"), "{text}");
+}
+
 /// A node that started, ran an agent and stopped; then `change` is done to what the next node will find; then a node starts. Returns the
 /// agent's pid.
 fn next_node_finds(tag: &str, change: impl FnOnce(&Rig)) -> (Rig, Node, u32) {

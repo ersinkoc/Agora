@@ -2960,6 +2960,9 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
     while left() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
     }
+    if crate::hold::read_info(h).is_some() {
+        return end_silent_holder(say, h, (pid, start), code);
+    }
     if left() {
         failed(code, say.text(key!("down-still-running"), &[]).into());
         return false;
@@ -2969,6 +2972,55 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
         &[("count", (running as i64).into())],
     );
     true
+}
+
+/// ADR-0202 decision 2: the holder was asked to end and is still there: its agents are ended here, each one named, then the holder.
+/// `true` when something was ended.
+fn end_silent_holder(say: &Say, h: &Path, holder: (u32, u64), code: &mut ExitCode) -> bool {
+    say.err(key!("down-holder-silent"), &[]);
+    let entries = match agora_node::ledger::read_entries(&h.join("data")) {
+        Ok(entries) => entries,
+        Err(_) => {
+            // Which agents it keeps cannot be known, so none is proved and the holder is left with them.
+            say.err(
+                key!("down-agents-unknown"),
+                &[("pid", i64::from(holder.0).into())],
+            );
+            *code = ExitCode::from(1);
+            return false;
+        }
+    };
+    let done = agora_node::keeper_end::end_by_force(&entries, holder);
+    let args = |n: &agora_node::keeper_end::Named| {
+        [
+            ("agent", n.agent.as_str().into()),
+            ("pid", i64::from(n.pid).into()),
+        ]
+    };
+    for n in &done.ended {
+        say.out(key!("down-agent-ended"), &args(n));
+    }
+    for n in &done.unproved {
+        say.err(key!("down-agent-unproved"), &args(n));
+    }
+    for n in &done.running {
+        say.err(key!("down-agent-running"), &args(n));
+    }
+    if done.holder_ended {
+        say.out(key!("down-holder-forced"), &[]);
+    } else {
+        say.err(
+            key!("down-failed"),
+            &[
+                ("role", say.text(key!("down-holder"), &[]).into()),
+                ("reason", say.text(key!("down-still-running"), &[]).into()),
+            ],
+        );
+    }
+    if !(done.holder_ended && done.unproved.is_empty() && done.running.is_empty()) {
+        *code = ExitCode::from(1);
+    }
+    done.holder_ended || !done.ended.is_empty()
 }
 
 /// `agora down`: stops what the front door started, the node first, then the hub. Agents the terminal holder keeps running (ADR-0079)

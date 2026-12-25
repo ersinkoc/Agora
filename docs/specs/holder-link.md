@@ -222,6 +222,13 @@ next frame's.
   The signal goes only to the process the note names by pid and start time (`agora_platform::terminate_if_started`:
   on Linux through a pidfd opened before the start time is compared, so a pid given to another process meanwhile is never signalled;
   elsewhere the check, then the signal), and `agora down` stops the node's lock holder the same way.
+- **A holder that never answers (ADR-0202 decision 2):** when it is still there 10 s after that signal, `agora down --agents` itself ends
+  the agents the node's ledger names in this holder (`agora-node/src/keeper_end.rs`). An agent is proved by its recorded process (pid,
+  start time, boot); its process group is listed first, each member is asked to end, and after 5 s each one still running is ended by
+  force, checked again right before each signal and never by the group's number. The groups are read again after each round, for a
+  process made in between. Then the holder is ended the same way. It names each agent it ended and each it could not prove, which it
+  sends nothing (exit code 1); that one still loses its terminal as the holder ends (a hangup; on Windows its job ends it). Windows has no process groups: the agent's process, then the holder, whose job ends the rest. Nothing but
+  the person's own command does this.
 - **Known limits:** (1) a selected folder is checked to be in place right before and right after the start, but the holder changes
   into the *path*, not into the handle the node holds (the node's own start uses `fchdir` on the handle): a swap within that window is
   possible, and the agent is ended at once if the check after fails; carrying the folder handle needs a new tag. This is narrowed

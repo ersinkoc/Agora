@@ -66,6 +66,7 @@ mod inbox_kept;
 mod inbox_store;
 pub mod job_queue;
 pub mod jobs;
+pub mod keeper_end;
 pub mod kept;
 pub mod last_reply;
 pub mod launch_options;
