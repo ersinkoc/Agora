@@ -214,6 +214,26 @@ impl MissingRow {
         &self.log_action
     }
 
+    /// [`Self::record`], and what of it could not be written is counted as lost.
+    pub(crate) fn record_or_note(
+        &self,
+        store: &SqliteStore,
+        answer: MissingAnswer<'_>,
+        loss: &crate::hub::AuditLoss,
+    ) {
+        let ending = answer.ending();
+        match self.record(store, answer) {
+            Ok(MissingRecorded::Complete) => {}
+            Ok(MissingRecorded::FinishFailed) => loss.note(&self.log_action, "outcome_missing"),
+            Err(_) => {
+                loss.note(&self.log_action, "row_missing");
+                if self.abandon(store, ending) {
+                    loss.note(&self.log_action, "report_missing");
+                }
+            }
+        }
+    }
+
     pub(crate) fn record(
         &self,
         store: &SqliteStore,

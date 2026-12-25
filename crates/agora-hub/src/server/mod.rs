@@ -191,5 +191,7 @@ where
 mod tests;
 
 #[cfg(test)]
+mod ended_rows_tests;
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod event_run_tests;

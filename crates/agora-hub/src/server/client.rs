@@ -1758,7 +1758,9 @@ async fn still_access(
 /// Commands still on their way when the client left (a reload, a closed tab) or was refused: nobody will read their answers, but
 /// the audit trail (ADR-0049) says how each one really ended, the node's answer, `node.offline` or `node.timeout`, instead of
 /// staying `sent` for good (L17).
+/// The rows are written off the runtime's workers, in the order the commands ended ([`crate::ended_rows`]).
 pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
+    use crate::ended_rows::{End, Row};
     // Deadlines are not in list order (a held answer is appended with its own deadline). Waiting on the later deadline first would let
     // an older request's late reply queue up and beat its expired timeout when we finally poll it. Visit the earliest deadline first.
     inflight.sort_unstable_by_key(|item| item.deadline);
@@ -1822,39 +1824,36 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
                 hub.quota_word_taken(&item.node, word.clone(), now_ms());
             }
         }
-        if let Some(missing) = &item.audit_missing {
-            let answer = match &outcome {
-                Ok(r) => crate::audit::MissingAnswer::Response {
-                    response: r,
-                    fresh: item.fresh_command,
-                    decision: item.approval_decision,
-                    at_ms: now_ms(),
-                },
-                Err(code) => crate::audit::MissingAnswer::Error(code.as_str()),
-            };
-            hub.record_missing_audit(missing, answer);
-            continue;
-        }
-        // K14: terminal input that may roll up has no row yet; how it ended counts it or writes it.
-        if let (None, Some(key)) = (item.audit, item.rollup.clone()) {
-            match &outcome {
-                Ok(r) => hub.audit_rollup_answered(key, Ok(r), now_ms()),
-                Err(code) => hub.audit_rollup_answered(key, Err(code.as_str()), now_ms()),
+        // The rows go to a queue: this worker serves other windows too, and the store may be held. Nothing below awaits, so an ending known
+        // here is written also when this task is dropped.
+        if item.audit_missing.is_none() && item.audit.is_none() {
+            // K14: terminal input that may roll up has no row yet; how it ended counts it or writes it.
+            if let Some(key) = item.rollup {
+                let answer = outcome.as_ref().map_err(|code| code.as_str());
+                if let Some((key, outcome)) = hub.audit_rollup_counted(key, answer) {
+                    hub.ended_rows().push(Row::Unrolled {
+                        key,
+                        at_ms: now_ms(),
+                        outcome,
+                    });
+                }
             }
             continue;
         }
-        let Some(id) = item.audit else { continue };
-        let audit = crate::audit::Audit::new(hub.store());
-        let finished = match &outcome {
-            Ok(r) => {
-                audit.finish_response(id, r, item.fresh_command, item.approval_decision, now_ms())
-            }
-            Err(code) => audit.finish(id, code.as_str()),
+        let end = match outcome {
+            Ok(r) => End::answer(r, item.fresh_command, item.approval_decision, now_ms()),
+            Err(code) => End::Without(code),
         };
-        if finished.is_err() {
-            hub.note_lost_audit("routed", "finish_or_report_missing");
+        if let Some(row) = item.audit_missing {
+            hub.ended_rows().push(Row::Missing {
+                row: Box::new(row),
+                end,
+            });
+        } else if let Some(id) = item.audit {
+            hub.ended_rows().push(Row::Sent { id, end });
         }
     }
+    hub.ended_rows().settled().await;
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

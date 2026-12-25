@@ -737,6 +737,8 @@ pub struct Hub {
     store: Arc<SqliteStore>,
     /// Audit rows or outcomes still missing after their permitted write attempts.
     audit_loss: Arc<AuditLoss>,
+    /// The rows of commands whose window has left, written off the runtime's workers.
+    ended_rows: Arc<crate::ended_rows::EndedRows>,
     audit_started_ms: u64,
     audit_process_start: u64,
     audit_rows_delayed: std::sync::atomic::AtomicU64,
@@ -1100,6 +1102,7 @@ impl Hub {
         let local_board_adopted_at = Arc::new(std::sync::atomic::AtomicU64::new(
             view.local_board_adopted_at,
         ));
+        let audit_loss = Arc::new(AuditLoss::default());
         let hub = Self {
             metrics: crate::metrics::Metrics::default(),
             metrics_on: std::sync::atomic::AtomicBool::new(false),
@@ -1148,8 +1151,12 @@ impl Hub {
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
             replication: crate::server::Replication::default(),
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
+            ended_rows: crate::ended_rows::EndedRows::new(
+                Arc::clone(&store),
+                Arc::clone(&audit_loss),
+            ),
             store,
-            audit_loss: Arc::new(AuditLoss::default()),
+            audit_loss,
             audit_started_ms: crate::server::now_ms(),
             audit_process_start: agora_platform::process_start_time(std::process::id())
                 .unwrap_or(0),
@@ -1704,24 +1711,16 @@ impl Hub {
             .fetch_sub(1, std::sync::atomic::Ordering::Relaxed)
     }
 
+    pub(crate) fn ended_rows(&self) -> &Arc<crate::ended_rows::EndedRows> {
+        &self.ended_rows
+    }
+
     pub(crate) fn record_missing_audit(
         &self,
         row: &crate::audit::MissingRow,
         answer: crate::audit::MissingAnswer<'_>,
     ) {
-        let ending = answer.ending();
-        match row.record(&self.store, answer) {
-            Ok(crate::audit::MissingRecorded::Complete) => {}
-            Ok(crate::audit::MissingRecorded::FinishFailed) => {
-                self.note_lost_audit(row.log_action(), "outcome_missing");
-            }
-            Err(_) => {
-                self.note_lost_audit(row.log_action(), "row_missing");
-                if row.abandon(&self.store, ending) {
-                    self.note_lost_audit(row.log_action(), "report_missing");
-                }
-            }
-        }
+        row.record_or_note(&self.store, answer, &self.audit_loss);
     }
 
     /// ADR-0108: the forgets owed to each node.
@@ -2404,6 +2403,24 @@ impl Hub {
         answer: Result<&agora_protocol::v1::CommandResponse, &str>,
         now_ms: u64,
     ) {
+        let Some((key, outcome)) = self.audit_rollup_counted(candidate, answer) else {
+            return;
+        };
+        if crate::audit::Audit::new(&self.store)
+            .record_unrolled(&key, now_ms, &outcome)
+            .is_err()
+        {
+            self.note_lost_audit("TerminalInput", "row_missing");
+        }
+    }
+
+    /// The part of [`Self::audit_rollup_answered`] without the store: counts the input into its minute, or gives back what its own row
+    /// says.
+    pub(crate) fn audit_rollup_counted(
+        &self,
+        candidate: crate::audit::RollupCandidate,
+        answer: Result<&agora_protocol::v1::CommandResponse, &str>,
+    ) -> Option<(crate::audit::RollupKey, String)> {
         use agora_protocol::v1::command_response::Result as R;
         let outcome = match answer {
             Ok(r) => match &r.result {
@@ -2424,13 +2441,9 @@ impl Hub {
         };
         if outcome == "ok" && unchanged {
             self.audit_rollup_add(key);
+            None
         } else {
-            if crate::audit::Audit::new(&self.store)
-                .record_unrolled(&key, now_ms, &outcome)
-                .is_err()
-            {
-                self.note_lost_audit("TerminalInput", "row_missing");
-            }
+            Some((key, outcome))
         }
     }
 

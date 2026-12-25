@@ -782,14 +782,22 @@ pub(super) async fn flush_audit_rollups(hub: Arc<Hub>) {
 
 /// K14: on a stop request, the audit trail's open minutes and the refused sign-ins counted so far are written, waiting at most `within`
 /// for the store (a held store must not hold up the stop). `None`: the store did not answer in time, and those are lost as a crash
-/// loses them.
+/// loses them. The rows of ended commands still queued then are counted as lost, in the log.
+/// The one row being written at that moment is neither counted nor sure: it is there if the store answers before the process ends.
 pub async fn flush_audit_rollups_at_stop(hub: Arc<Hub>, within: Duration) -> Option<usize> {
+    let ended = Arc::clone(hub.ended_rows());
     let flushing = tokio::task::spawn_blocking(move || {
+        // First: a command's end can release a decision report that waited for it.
+        hub.ended_rows().write_queued();
         hub.flush_held_decisions(now_ms(), true);
         hub.flush_refused_sign_ins(std::time::Instant::now(), now_ms(), true);
         hub.flush_audit_rollup(now_ms(), true)
     });
-    tokio::time::timeout(within, flushing).await.ok()?.ok()
+    let flushed = tokio::time::timeout(within, flushing).await;
+    if flushed.is_err() {
+        ended.give_up();
+    }
+    flushed.ok()?.ok()
 }
 
 pub(super) async fn refresh_review_projects(hub: &Hub) {

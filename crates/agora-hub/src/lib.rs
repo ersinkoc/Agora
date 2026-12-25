@@ -26,6 +26,7 @@ pub mod devices;
 pub mod discovery;
 pub mod dispatch;
 pub mod dispatch_ref;
+mod ended_rows;
 pub mod enroll;
 mod event_run;
 pub mod forgets;
