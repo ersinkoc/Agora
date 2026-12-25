@@ -79,10 +79,14 @@ try {
   await send.tap();
   await desk.waitForFunction(told, ['water the plants', 1], { timeout: 20000 });
   check((await box.inputValue()) === 'water the plants', 'the agent has the message, the phone has heard nothing and keeps the words');
+  const waiting = phone.locator('form [data-send-wait]');
+  await phone.getByText('Waiting for delivery confirmation…').waitFor({ timeout: 5000 });
+  check(await send.isDisabled() && await box.inputValue() === 'water the plants', 'while the answer is held the phone explains the wait and keeps the text');
   link.cut();
   await phone.waitForFunction(() => /No answer came back/.test(document.body.innerText), null, { timeout: 20000 }).then(
     () => check(true, 'the link breaks: the phone says the message may have arrived'),
     async () => check(false, `the link breaks: the phone says the message may have arrived (it says: ${(await said()).slice(0, 300)})`));
+  check(!await waiting.textContent(), 'the unanswered notice replaces the wait');
   link.mend();
   await phone.waitForFunction(told, ['water the plants', 1], { timeout: 30000 });
   check((await box.inputValue()) === 'water the plants', 'the link is back: the conversation shows the message, the box still holds it');

@@ -146,8 +146,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **What one window has read, the other still marks as new** (t-13484). The "New" mark of a finished agent and the closed agents cleared
   from the list are each window's own, so a phone marks what was read on the computer. Making them the person's needs a state in the
   hub and a schema change. See the [two windows report](../reviews/2026-12-22-two-windows.md).
-- **A silent link on a phone** (t-13424). A message held by a silent link says nothing for about 10 seconds. Try this and the
-  [draft recovery limits](../ux/image-paste.md) on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
+- **Check a slow send and draft recovery on real phones** (t-13424). On an iPhone and an Android phone, hold back the
+  answer to a text send. Check that the composer explains the wait after 1.5 seconds and keeps the words until the answer.
+  Try the [draft recovery limits](../ux/image-paste.md) too. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
 - **A flow step's note that holds a blank line shows its second part as the check's output** (audit t-13522, F518991, Low). A card's
   `TaskFlowRun.last_note` joins the edge's note and the check's output with a blank line (`card_note` in `agora-mesh` flow_drive.rs), and
   the window splits at the first one, so a note with a blank line of its own (the format allows it) shows its second part in the

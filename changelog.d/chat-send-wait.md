@@ -1,0 +1,1 @@
+- When a chat message takes time to send, the box now says it is waiting for delivery confirmation. Your text stays in the box while you wait.

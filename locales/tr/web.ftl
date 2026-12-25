@@ -899,6 +899,7 @@ prompt-label = Ne yapmalı?
 prompt-send = Gönder
 prompt-sent = Gönderildi.
 prompt-failed = Gönderilemedi. Yeniden deneyin.
+prompt-waiting-confirmation = İletim onayı bekleniyor…
 prompt-unanswered = Yanıt gelmedi; mesaj ulaşmış olabilir. Yeniden göndermeden önce yukarıya bakın.
 prompt-no-answer = Ajan bunu aldığını onaylamadı. Biraz bekleyin; bir şey olmazsa yeniden gönderin.
 prompt-agent-exited = Ajan durdu, bu yüzden bunu almadı. Ajanı yeniden başlatın.

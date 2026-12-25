@@ -185,6 +185,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing a task draft,
   a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.
   Escape keeps the draft. These edits stay in memory only. The browser’s own reload does not ask.
+  When sending text in Agent Chat takes 1.5 seconds, the composer says it is waiting for delivery confirmation.
+  The text stays editable and Send waits for the result. Image sends show their own progress.
   Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. A page that goes away by itself (a phone drops it while the person is in another
   app, or the browser's own reload) keeps the same drafts of the open composers, and an agent's message still on its way with them; its

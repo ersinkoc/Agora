@@ -957,6 +957,7 @@ prompt-label = What should it do?
 prompt-send = Send
 prompt-sent = Sent.
 prompt-failed = It did not go through. Try again.
+prompt-waiting-confirmation = Waiting for delivery confirmation…
 prompt-unanswered = No answer came back, so the message may have arrived. Look above before you send it again.
 prompt-no-answer = The agent did not confirm it got this. Wait a moment, and send it again only if nothing happens.
 prompt-agent-exited = The agent stopped, so it did not get this. Start the agent again.

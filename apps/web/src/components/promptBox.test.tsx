@@ -172,6 +172,41 @@ describe('the composer', () => {
     expect(sendsOnEnter({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 }, 1000)).toBe(false);
     expect(sendsOnEnter({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13 }, 10)).toBe(false); // just after compositionend
   });
+  it('waits before announcing a slow send, keeps the draft and clears the notice on an answer or switch', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish: (ok: boolean) => void = () => {};
+      const send = vi.fn(() => new Promise<boolean>((r) => { finish = r; }));
+      act(() => root.render(<PromptBox agent={agent()} send={send} />));
+      const box = host.querySelector('textarea') as HTMLTextAreaElement;
+      const submit = host.querySelector('button[type=submit]') as HTMLButtonElement;
+      const wait = () => host.querySelector('[data-send-wait]')?.textContent;
+      const start = () => act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'hello');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      start();
+      act(() => submit.click());
+      act(() => { vi.advanceTimersByTime(1499); });
+      expect(wait()).toBeFalsy();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(wait()).toBe('Waiting for delivery confirmation…');
+      expect(box.value).toBe('hello');
+      expect(submit.disabled).toBe(true);
+      await act(async () => { finish(true); });
+      expect(wait()).toBeFalsy();
+      expect(box.value).toBe('');
+      start();
+      act(() => submit.click());
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(wait()).toBeTruthy();
+      act(() => root.render(<PromptBox agent={agent({ id: 'other' })} send={send} />));
+      expect(wait()).toBeFalsy();
+      await act(async () => { finish(false); });
+      expect(wait()).toBeFalsy();
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
   it('keeps text typed while a send is in flight, and is off with a reason once the agent has ended', async () => {
     let finish: (ok: boolean) => void = () => {};
     const send = vi.fn(() => new Promise<boolean>((r) => { finish = r; }));

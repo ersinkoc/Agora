@@ -289,6 +289,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   imagesNow.current = images.images;
   const imagePick = useRef<HTMLInputElement>(null);
   const [imagesSending, setImagesSending] = useState(0);
+  // The text stays editable until the send settles. Image sends already have their own progress line.
+  const [waitingFor, setWaitingFor] = useState<string>();
+  useEffect(() => {
+    if (!busy || imagesSending > 0) return;
+    const timer = setTimeout(() => setWaitingFor(agent.id), 1500);
+    return () => { clearTimeout(timer); setWaitingFor(undefined); };
+  }, [busy, agent.id, imagesSending]);
+  const waiting = busy && waitingFor === agent.id;
   // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
   const stopGen = useRef(0);
   const stopBusyRef = useRef(false);
@@ -1036,7 +1044,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{composerNoteWords(images.note, images.leftOut, t)}</span>
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
-          {sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
+          <span role="status" data-send-wait="" className={waiting ? 'text-xs text-muted' : 'sr-only'}>{waiting && t('prompt-waiting-confirmation')}</span>
+          {!busy && sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{stopFailed}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
           {send && !agent.closed && <span ref={hintEl} id={hintId} className={hintOffAt === undefined ? 'text-xs text-muted' : 'sr-only'} data-prompt-hint>{t('prompt-hint')}</span>}
