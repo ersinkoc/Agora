@@ -14,6 +14,7 @@ import { FIXED_KEYS, type CommandDef, type FixedReason, allCommands, commandById
 import { keptFromPlugins, pluginMayNotHave } from './file';
 import { PluginMark } from '../plugins/PluginMark';
 import { type Conflict, type KeyIssue, MAX_FILE_BYTES, conflicts, keysOf, readKeys, withKeys, writeKeys } from './file';
+import { issueText } from './issueText';
 import { CHORD_MS } from './registry';
 import { type KeyStore, keyStore } from './store';
 import { IS_MAC, type Stroke, bindingLabel, bindingText, parseBinding, strokeLabel, strokeOf } from './strokes';
@@ -23,19 +24,6 @@ import { useShowCommandNames } from './commandNames';
 const FIXED_REASONS: readonly FixedReason[] = ['safe-mode', 'navigation', 'terminal', 'editing'];
 // The fixed keys this system has: ⌘ ones on a Mac, Ctrl ones elsewhere (each is fixed everywhere; this only keeps the list short).
 const shownHere = (keys: string, mac: boolean) => !keys.split('+').includes(mac ? 'ctrl' : 'meta');
-
-/** A problem of a keybindings file in words. */
-export function issueText(i: KeyIssue): string {
-  switch (i.code) {
-    case 'field': return t('keys-error-field', { name: i.at });
-    case 'command': case 'request': case 'fixed-command': case 'twice': case 'too-many-keys': return t(`keys-error-${i.code}`, { command: i.command });
-    case 'key': return t('keys-error-key', { command: i.command, key: i.key });
-    case 'fixed-key': return t('keys-error-fixed-key', { command: i.command, key: i.key, reason: t(`keys-fixed-${i.reason}`) });
-    case 'plugin-key': return t('keys-error-plugin-key', { command: i.command, key: i.key });
-    case 'more': return t('keys-error-more', { count: i.count });
-    default: return t(`keys-error-${i.code}`);
-  }
-}
 
 function download(text: string) {
   try {

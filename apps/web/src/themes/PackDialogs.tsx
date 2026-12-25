@@ -12,7 +12,7 @@ import { type KeyStore, keyStore } from '../keys/store';
 import { mergeKeys } from '../keys/file';
 import { commandById } from '../keys/commands';
 import { commandLabel } from '../keys/view';
-import { issueText as keyIssueText } from '../keys/KeyboardSettings';
+import { issueText as keyIssueText } from '../keys/issueText';
 import { errorText as layoutErrorText } from '../layout/LayoutMenu';
 import { PANEL_INFO } from '../layout/panels';
 import { MAX_SAVED, addNamed, savedLayouts } from '../layout/store';
