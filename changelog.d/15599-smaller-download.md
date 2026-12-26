@@ -1,1 +1,0 @@
-- The window loads about 4 % fewer bytes the first time, and the program is a little smaller: its web files are packed more tightly.

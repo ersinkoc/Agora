@@ -1,1 +1,0 @@
-- The window's font files are a quarter smaller, so a first visit loads faster. Every letter looks as before.

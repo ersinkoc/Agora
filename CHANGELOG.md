@@ -6,6 +6,46 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.105
+
+### In short
+- A machine, a project, a kind of agent or a state in the Agents list can have any colour you like.
+- The number of unread messages beside an agent is true again, and a message that crossed with one of the agent's own is no longer skipped.
+- A first visit to the window has less to load: its font files are a quarter smaller and everything else is packed more tightly.
+- A standby copy of your Agora waits for room when its disk is full, instead of stopping.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- After the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### The window
+- A machine, a project, a kind of agent and a state in the Agents list can have any colour, not only one of four: choose **Custom colour…** and pick one, or type its code. Names, icons and lines stay readable whatever the colour, in dark and light, and **Back to the automatic colour** undoes the choice. Machine and project colours follow you to your other devices, as before.
+- A group's title drawn as a card stays readable under the pointer, in every look. In the solid look the head lost its colour there and its light words stood on a light ground (or dark on dark). Now it keeps its colour, a shade stronger and with a thin line around it, and its + and ⋯ buttons, pressed or reached by the keyboard, are drawn to match.
+- The window's font files are a quarter smaller, so a first visit has less to load. Every letter looks as before.
+- The window loads about 4 % fewer bytes the first time, and the program is a little smaller: its web files are packed more tightly.
+
+### Your agents and their messages
+- The number of unread messages beside an agent is true again. Messages an agent had read before a restart of Agora no longer count, and a message that crossed with one of the agent's own is no longer skipped: the agent gets it with its next look into its inbox.
+- An agent is no longer told again, after a restart of Agora on its machine, of messages it had already read.
+
+### Machines and your Agora
+- When the disk of the machine that keeps a standby copy of your Agora was full just while the copy moved on to a new version, the copy stopped. Now it waits for room and goes on; if the new version does not start, the version from before comes back.
+- `agora status` says again that a standby copy runs once it has been started again after a crash. It went on saying "not running" for as long as the copy ran.
+- On a busy Windows machine the check whether an agent's folder was made again starts Git four times instead of seven, so it says less often that the folder did not answer in time.
+
 ## 0.3.104
 
 ### In short
