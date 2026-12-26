@@ -272,10 +272,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Counting them once on the sign-in side gives 220,436 and 749,251 bytes. The proposed 220,000 and 767,000 split
   would miss by 436 bytes at sign-in. The session still fits at 969,687 of 987,000 bytes. Keep the current check
   until the maintainer decides how to count shared files and divide the same total.
-- **The draft store out of the sign-in screen's first load** (2026-12-25, agreed, not now). Signing in needs only "forget the drafts"
-  of `apps/web/src/net/reloadDrafts.ts`. Tried and taken back: with that function and the two storage names in a file of their own, the
-  entry goes from 206,577 to 204,679 gzip bytes of 207,000, the window from 774,240 to 776,565 of 776,000, and both together from 980,817
-  to 981,244 of 987,000. It fits once about 600 bytes have left the window's first load.
+- **Keep the draft store out of the sign-in screen's first load** (2026-12-25, agreed, deferred). Move `clearReloadDrafts`
+  and the two storage names out of `apps/web/src/net/reloadDrafts.ts`, then measure again. The earlier split added
+  2,325 gzip bytes to the window and exceeded its limit. After a21deed25 the window has 4,792 bytes to spare
+  (771,208 of 776,000, [measurements](../design/performance.md), t-15541).
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
   `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and
@@ -617,8 +617,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   rate and lifetime total unlimited. Six busy tabs took command p95 from 7.6 to 13.2 ms. Staggering requests brought it to
   6.9 ms. In the [loopback measurements](../design/performance.md#terminal-echo-during-a-preview-load-t-12641-2026-12-22)
   (t-12641), a page load increased median key-to-display time from 50.4 to 317 ms at a simulated 5 Mbit/s and 40 ms RTT.
-  Before changing the relay, compare aggregate preview pacing with the current queue on the same fixtures (t-12953),
-  including the cost to page loads, and verify on a direct network link with an RTT baseline.
+  [Preview pacing](../design/performance.md#pacing-previews-while-typing-t-12953-2026-12-22) shipped in 747b2ca98.
+  On the same simulated link it cut the median from 317.2 to 67.6 ms and added 5.7% to page load time.
+  Repeat on a link between two machines with a measured RTT baseline. The script's direct run uses loopback.
 
 ## Flaky tests (fix with a proof)
 
@@ -627,12 +628,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   passed 5 of 5, about 3 s each. `tests/host_updated.rs` `the_first_start_after_the_tool_updated_itself_is_in_host_mode` gave up after
   16.5 s. Both passed on AERO in a whole run of the same code. WHITE's processor is slowed by a tool of another maker, so a time measured
   there proves nothing about Agora.
-- **The reachable walk can miss three different steps under high disk load** (t-14579, blackview, 2026-12-24).
-  `machine.clean-up.folders` did not show `[data-workspace-folders]` in Updates. Later the temporary restart peer did
-  not answer on `node-restart-peer/node.sock` when starting its fake agent after the harness's three-second wait.
-  A second run timed out seeding a job with `job_submit`. The same tree at normal I/O priority reached 220/220.
-  [Separate readiness checks](../reviews/2026-12-24-reachable-readiness.md) passed twice without reproducing the load.
-  On a recurrence, record which readiness check failed before changing any timeout.
+- **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
+  the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
+  tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)
+  did not reproduce the original disk load. On a recurrence, record which step failed before changing any timeout.
 
 - **`a_lagged_subscriber_of_a_crashed_process_is_never_repainted_with_the_restarted_one`** (agora-node, 2026-12-25). Red once on Linux in a
   whole run under load: "snapshot, resize, snapshot, resize, exit(3)" where only the unknown exit belongs; 6 of 6 green alone. The second
