@@ -102,7 +102,7 @@ tui-device-card =
     Parmak izi: { $fingerprint } (o cihazın gösterdiğiyle karşılaştırın)
     Bu terminale güvenilen yerlerde ona da güvenilecek: { $machines }
     Bu terminalin anahtarıyla onaylamak için y'ye, vazgeçmek için başka bir tuşa basın.
-tui-device-approved = { $name } onaylandı. Her makine onayı kendisi denetler; denetleyince cihaz güvenilir görünür.
+tui-device-approved = { $name } onaylandı. Her makine onayınızı kendisi denetler; denetleyince cihaz güvenilir görünür.
 tui-approval-answered-allowed = Bu istek zaten yanıtlandı: izin verildi. Bu yanıt bir şey değiştirmedi.
 tui-approval-answered-denied = Bu istek zaten yanıtlandı: reddedildi. Bu yanıt bir şey değiştirmedi.
 tui-approval-answered = Bu istek zaten yanıtlandı ya da sona erdi. Bu yanıt bir şey değiştirmedi.
@@ -199,7 +199,7 @@ tui-chat-answer-first = Önce isteği cevaplayın (Alt+Y izin verin, Alt+N redde
 tui-view-asked = ! Bir istek sizi bekliyor: cevaplamak için q ile geri dönün
 # t-944: needs a native read.
 tui-request-choices = Ajan seçim yapmanızı istiyor:
-tui-request-allow = İzin ver şu yanıtı gönderir: { $item }
+tui-request-allow = İzin verirseniz gönderilecek yanıt: { $item }
 tui-request-files = Değiştireceği dosyalar:
 tui-request-locations = Ajanın belirttiği diğer konumlar
 tui-request-unknown = Ajan ne yapmak istediğini söylemedi.
@@ -523,7 +523,7 @@ tui-board-flow-stop-confirm-keys = Durdurmak için y, vazgeçmek için başka bi
 tui-board-flow-stopped-run = Bu görevin akış çalışması durduruldu.
 tui-board-flow-stopped-all = Akış durduruldu.
 tui-board-flow-no-run = Bu görevin durdurulacak bir akış çalışması yok.
-tui-board-flow-none = Bu tahtada çalışan bir akış yok.
+tui-board-flow-none = Bu görev listesinde çalışan bir akış yok.
 tui-board-controls = G grupla: { $group } · a ajan: { $agent } · M makine: { $machine }
 # t-10886: the board's find line (`/`): words that each match a task's number, title, labels, parent's title, agent or machine.
 tui-board-find = / süz
@@ -818,7 +818,7 @@ tui-chat-thought-shown = düşünme:
 ## ADR-0090 TUI dilimi 4: bir araç çağrısının yazdığı, satırının altında katlanmış.
 tui-chat-output-more = { $count } satır daha (/output hepsini gösterir)
 tui-chat-output-rest = { $count } satır daha gösterilmiyor
-tui-chat-output-fold = (/output daraltır)
+tui-chat-output-fold = (/output katlar)
 tui-chat-output-cut = (çıktının kalanını makine kesti)
 tui-chat-queued = (bu tur bitince gönderilir)
 tui-chat-images = { $count ->
@@ -832,7 +832,7 @@ tui-chat-permission-approved = izin verildi
 tui-chat-permission-always = her zaman için izin verildi
 tui-chat-permission-denied = reddedildi
 tui-chat-permission-cancelled = istedi; tur bitmeden kimse yanıtlamadı
-tui-chat-effort = çaba { $effort }
+tui-chat-effort = efor { $effort }
 tui-plan-step-done = ✓ { $text }
 tui-plan-step-now = ▸ { $text }
 tui-plan-step-todo = · { $text }
@@ -849,7 +849,7 @@ tui-config-confirm = { $option } { $value } olunca ajan size sormadan çalışı
 tui-config-current = { $option } zaten { $value }.
 tui-config-unknown = Ajanın “{ $id }” adlı bir ayarı yok. Ayarları: { $ids }
 tui-config-values = { $option } şunları alır: { $values }
-tui-config-no-effort = Bu ajan çalışırken çabasını sunmuyor; çaba ajan başlarken seçilir.
+tui-config-no-effort = Bu ajan çalışırken eforunu sunmuyor; efor ajan başlarken seçilir.
 tui-config-approval-needed = Makine geçmeden önce imzalı onayınızı bekliyor: istek görününce yanıtlayın.
 
 ## ADR-0066: başlatmanın ayarları (model, çaba, ...).
@@ -1053,7 +1053,7 @@ tui-workspaces-stays = { $count ->
        *[other] Kalır ({ $count })
     }
 tui-workspaces-kept-in-use = orada bir ajan çalışıyor
-tui-workspaces-kept-changes = işlenmemiş değişiklikleri var
+tui-workspaces-kept-changes = commit edilmemiş değişiklikleri var
 tui-workspaces-kept-submodules = içinde açılmış bir alt modül var
 tui-workspaces-kept-unmerged = başka hiçbir yerde olmayan commit'leri var
 tui-workspaces-kept-links-moved = Git bağlantıları değişmiş, bu yüzden dokunulmuyor

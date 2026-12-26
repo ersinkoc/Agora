@@ -2341,7 +2341,7 @@ mod tab_answer_tests {
             (
                 Say(Catalog::turkish()),
                 "Ajan seçim yapmanızı istiyor",
-                "İzin ver şu yanıtı gönderir",
+                "İzin verirseniz gönderilecek yanıt",
                 "Değiştireceği dosyalar",
                 "Ajanın belirttiği diğer konumlar",
             ),

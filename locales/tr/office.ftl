@@ -131,7 +131,7 @@ office-route-sender = Gönderen
 office-route-recipient = Alıcı
 office-recalls = İşe dönen ajanlar
 office-recall-returning = Bahçeden dönüyor
-office-recall-to-board = Görev tahtasına gidiyor
+office-recall-to-board = Görev listesine gidiyor
 office-tally-needs-you = { $count ->
     [one] Bir ajan sizi bekliyor
    *[other] { $count } ajan sizi bekliyor

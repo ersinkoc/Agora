@@ -41,7 +41,7 @@ node-resource_limit =
 remote-not_hub_machine = Dışarıdan erişim yalnızca Agora'yı çalıştıran makinede değiştirilebilir, { $node_id } makinesinde değil.
 workspace-unknown = Bu makine { $path } klasörünü bir ajan için oluşturmadı, orada hiçbir şey temizlemez.
 project-not_found = { $project_id } projesi bulunamadı.
-worktree-dirty = { $path } içinde kaydedilmemiş değişiklikler var. Önce saklamak istediğiniz değişiklikleri Git'e kaydedin (commit).
+worktree-dirty = { $path } içinde commit edilmemiş değişiklikler var. Saklamak istediklerinizi önce commit edin.
 worktree-exists = { $branch } dalı için bir çalışma alanı zaten var. Mevcut çalışma alanını kullanın ya da başka bir dal seçin.
 worktree-unmerged = { $branch } dalındaki değişiklikler başka hiçbir yerde kayıtlı değil. Çalışmanızı başka bir yere kaydedene kadar çalışma alanını koruyun.
 agent-not_found = { $agent_id } ajanı bulunamadı.
@@ -360,7 +360,7 @@ enroll-renew_refused = Bu makine sertifikasını yenileyemedi ({ $reason }). Mev
 task-dispatch_limited = Son bir dakikada ajanlara { $limit } kez görev vermeyi denediniz. Biraz bekleyip yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
 agent-program_missing = { $kind } başlamadı: bu makine { $program } programını PATH içinde bulamıyor. Programı oraya kurun ya da o makinedeki Agora'yı { $program } komutunun çalıştığı bir terminalden başlatın.
-agent-node_restart_needed = { $kind } başlamadı: bu makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanları kendi ad alanlarını alamıyor. Agora'yı yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmeti), sonra ajanı yeniden başlatın.
+agent-node_restart_needed = { $kind } başlamadı: bu makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanlar kendi ad alanlarını alamıyor. Agora'yı yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmeti), sonra ajanı yeniden başlatın.
 agent-keeper_late = { $since ->
     [long] Bu yapılmadı: bu makine iki dakikadan uzun süredir ajan başlatıp durduramıyor. Ajanları çalışmaya devam ediyor. Böyle kalırsa orada agora down --agents çalıştırın: bütün ajanlarını sonlandırır. Sonra agora çalıştırın.
    *[other] Bu yapılmadı: bu makine şu anda yavaş, ajan başlatıp durduramıyor. Ajanları çalışmaya devam ediyor. Birazdan yeniden deneyin.

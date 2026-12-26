@@ -449,7 +449,7 @@ mod tests {
         };
         for (source, want) in [
             ("built-in", "yerleşik"),
-            ("folder", "manifest klasöründen"),
+            ("folder", "tanım dosyaları klasöründen"),
             ("registry", "herkese açık ajan listesinden"),
         ] {
             let header = &render(&say, "codex", source, size, &why)[0];

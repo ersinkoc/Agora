@@ -37,7 +37,7 @@ describe('secret files in the file tree', () => {
 
   it('says the same in Turkish', () => {
     setLanguage('tr');
-    expect(t('files-secret')).toBe('Gizli tutuluyor: bir sır içeriyor olabilir');
+    expect(t('files-secret')).toBe('Gizli tutuluyor: bir gizli değer içeriyor olabilir');
     expect(row(tree(), '.env')).toContain('aria-label=".env, gizli tutuluyor"');
   });
 });
