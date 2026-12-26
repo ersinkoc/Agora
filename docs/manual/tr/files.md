@@ -50,6 +50,7 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | `data/sessions/ledger.json.unreadable-…` | Yerel hizmetin okuyamadığı eski ajan listesinin kopyası. `agora doctor` ve `agora status` yolunu gösterir. Liste boşsa `agora agent list` aynı uyarıyı standart hata akışına yazar. Uyarıyı kaldırmak için kopyayı bu klasörün dışında güvenli bir yere taşıyın. |
 | `link/` | Makinenin `agora join` veya `agora wing enroll` ile aldığı Agora bağlantı sertifikası |
 | `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |
+| `hub/hub.db.before-raise` | Agora'nızın veritabanının, biçimini değiştiren bir güncellemeden önceki hâli. 7 gün saklanır, sonra silinir; `agora status` adını söyler. O zamandan beri silinenler hâlâ içinde olabilir. Güncellenen program açılmadan bir hatayla sonlanırsa Agora onu kendiliğinden geri koyar |
 | `hub/ca.pem` | Agora’nızın sertifika yetkilisinin herkese açık sertifikası. Konumunu `agora hub ca path` ile bulun. `hub/ca.key` özel anahtarını bu makinede tutun. |
 | `hub/releases/` | Diğer makineler için program kopyaları yalnızca Agora'nızı çalıştıran makinede tutulur. Yalnızca başka bir Agora'ya bağlanmış makinedeki eski kopyalar silinebilir. |
 | `hub/backups/` | `agora hub backup` veritabanı kopyasını burada saklar. Varsayılan olarak otomatik alınan son yedi kopya tutulur. Ayrı anahtar dosyaları kopyaya girmez. Otomatik temizliğin dokunmayacağı bir kopya için `agora hub backup FILE` kullanın ve Agora'nın `hub-<zaman damgası>.db` biçiminden farklı bir ad seçin. |
