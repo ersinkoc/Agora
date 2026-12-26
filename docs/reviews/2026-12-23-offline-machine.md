@@ -34,4 +34,9 @@ The service PID on Beta and all three fake agent PIDs stayed the same. No proces
 The observations establish order within these inboxes in this run. They do not establish an ordering across channels.
 One draft was empty after changing the language and reloading during the first outage. Later drafts survived navigation,
 reload and reconnect. The test did not establish the cause of the first observation. Keep a separate copy before reloading.
+
+Added on 2026-12-26: a likely cause. The language is changed in Settings, which takes the chat off the screen, and in 0.3.97 only the
+chat on the screen kept its words over a reload. A reload made in Settings loses them in 0.3.97 and keeps them since 0.3.98 (t-13750),
+run in a test of the message box. Whether that reload was made in Settings was not written down.
+
 With different checkout names the project room and the posted row used different names for one project (F519161).

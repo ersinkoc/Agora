@@ -39,6 +39,17 @@ describe("a chat's draft after the person left it", () => {
     expect(box().value).toBe('words for b');
   });
 
+  // t-13925: opening Settings takes the chat off the screen. In 0.3.97 a reload made there lost its words (mended in 0.3.98 by t-13750).
+  it('comes back after the language was changed in Settings and the page reloaded there', () => {
+    open('n/a', source());
+    type('words of an offline chat');
+    act(() => root.render(<p>Settings</p>));
+    act(() => setLanguage('tr'));
+    reload();
+    open('n/a', source());
+    expect(box().value).toBe('words of an offline chat');
+  });
+
   it('is gone with the session (Lock, sign-out)', () => {
     open('n/a', source());
     type('for a');

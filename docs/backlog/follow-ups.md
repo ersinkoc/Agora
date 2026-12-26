@@ -39,11 +39,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`chmod +a "everyone allow list,search"`, shown by `ls -le`) can let others into a folder whose mode stays 0700, and
   `folder_access` does not read it. Nothing of Agora's makes such a list; reading it needs the ACL calls of macOS.
 
-- **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
-  In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
-  On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
-  The last key preceded reload by 4.6–9.2 ms in ten trials and 2006–2011.1 ms in ten. If it recurs, check the agent
-  and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
 - **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
   [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
 - **A queued task prompt over a node's restart on a hub's shared board: not run** (F519067). On a board the node keeps
