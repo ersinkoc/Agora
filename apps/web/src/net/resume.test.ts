@@ -41,6 +41,28 @@ it('marks an interrupted agent whose process outlived the restart until the node
   expect(tiles(v)[0]?.interrupted).toEqual({ resumable: true, stillRunning: false });
 });
 
+it('knows from an event and from a snapshot whether an agent is kept through a restart (ADR-0202 decision 3)', () => {
+  const { KEPT_THROUGH_RESTART_YES: YES, KEPT_THROUGH_RESTART_NO: NO } = agora.v1.KeptThroughRestart;
+  const v = emptyView();
+  const start = (pos: number, kept: number) => applyEvent(v, pos, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'n', kind: 'codex', kept } });
+  start(1, YES);
+  expect(tiles(v)[0]?.kept).toBe(true);
+  start(2, NO);
+  expect(tiles(v)[0]?.kept).toBe(false);
+  // Not said, and a word this window does not know.
+  for (const unknown of [0, 9]) {
+    start(3 + unknown, unknown);
+    expect(tiles(v)[0]).not.toHaveProperty('kept');
+  }
+  applyEvent(v, 20, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: { agentId: 'agent-1', kind: 'codex', resumable: true, stillRunning: true, kept: YES } });
+  expect(tiles(v)[0]).not.toHaveProperty('kept');
+  expect(tiles(v)[0]?.interrupted).toMatchObject({ stillRunning: true, kept: true });
+  const snap = fromSnapshot(agora.v1.Snapshot.create({ pos: 7, nodes: [{ nodeId: 'n', online: true }], agents: [
+    { agentId: 'n/a', nodeId: 'n', kind: 'codex', running: true, kept: NO }, { agentId: 'n/b', nodeId: 'n', kind: 'codex', interrupted: true, stillRunning: true, kept: YES }] }));
+  expect(tiles(snap).find((a) => a.id === 'n/a')?.kept).toBe(false);
+  expect(tiles(snap).find((a) => a.id === 'n/b')?.interrupted?.kept).toBe(true);
+});
+
 it('names why a resume did not happen in words of its own', () => {
   expect(resumeReasonKey('agent.folder_changed')).toBe('resume-failed-folder');
   expect(resumeReasonKey('agent.parent_not_running')).toBe('resume-failed-parent');

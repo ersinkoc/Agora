@@ -212,6 +212,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Measure first; a
   byte budget is a new question.
+- **The page of an agent that outlived its machine's service says both "Stopped with its machine" and "It is still running"** (ADR-0202 decision
+  3, 2026-12-25). The first line is the same for every agent that did not come back; it needs words of its own while the process runs on.
 - **A long conversation can still fill the image room of a terminal agent** (ADR-0199, t-15494, 2026-12-25). An agent may hold 32 MiB and
   64 images. A chat agent that was given an image's bytes frees it when it answered; an agent that opens images by their path (every
   terminal agent, and a chat agent whose adapter takes no image bytes or does not report its turns) keeps them until it ends, because

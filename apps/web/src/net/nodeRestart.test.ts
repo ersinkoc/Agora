@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
 import type { AgentTileModel } from '../model';
-import { HOLDER_CONFINED_CAPABILITY, HOLDER_CONFINED_TERMINALS_CAPABILITY, KEEPER_OLDER_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, keeperOlder, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
+import { HOLDER_CONFINED_CAPABILITY, HOLDER_CONFINED_TERMINALS_CAPABILITY, KEEPER_OLDER_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, agentsStopping, keeperOlder, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
 import { applyEvent, emptyView, machines } from './view';
 
 interface Case { name: string; node_id: string; expires_at_ms: number; nonce: string; signed_hex: string }
@@ -109,10 +109,10 @@ describe('what a restart or an update does to a machine\'s agents', () => {
     ({ id: 'laptop', os: 'linux', agentsRunning: 4, ...over });
 
   it('counts the running confined agents of that machine only, never more than run there', () => {
-    expect(confinedStopping(m(), agents)).toBe(2);
-    expect(confinedStopping(m({ agentsRunning: 1 }), agents)).toBe(1);
-    expect(confinedStopping(m(), [])).toBe(0);
-    expect(confinedStopping(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toBe(0);
+    expect(agentsStopping(m(), agents)).toBe(2);
+    expect(agentsStopping(m({ agentsRunning: 1 }), agents)).toBe(1);
+    expect(agentsStopping(m(), [])).toBe(0);
+    expect(agentsStopping(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toBe(0);
   });
 
   // ADR-0160 Amendment B: the terminals word keeps the confined agents that have a terminal; the adapters (no terminal) and the ones whose
@@ -127,10 +127,10 @@ describe('what a restart or an update does to a machine\'s agents', () => {
       agent('x1', { confinement: 'worktree', terminal: true, closed: true }),
     ];
     const caps = [HOLDER_CONFINED_TERMINALS_CAPABILITY];
-    expect(confinedStopping(m({ os: 'macos', agentsRunning: 5 }), mixed)).toBe(4);
-    expect(confinedStopping(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed)).toBe(2);
-    expect(confinedStopping(m({ os: 'macos', agentsRunning: 1, capabilities: caps }), mixed)).toBe(1);
-    expect(confinedStopping(m({ os: 'macos', capabilities: [...caps, HOLDER_CONFINED_CAPABILITY] }), mixed)).toBe(0);
+    expect(agentsStopping(m({ os: 'macos', agentsRunning: 5 }), mixed)).toBe(4);
+    expect(agentsStopping(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed)).toBe(2);
+    expect(agentsStopping(m({ os: 'macos', agentsRunning: 1, capabilities: caps }), mixed)).toBe(1);
+    expect(agentsStopping(m({ os: 'macos', capabilities: [...caps, HOLDER_CONFINED_CAPABILITY] }), mixed)).toBe(0);
     expect(restartAgentsLines(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed))
       .toEqual([['machine-restart-agents-confined-stop', 2], ['machine-restart-agents-others-kept', 3]]);
     expect(updateAgentsLines(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed))
@@ -144,8 +144,8 @@ describe('what a restart or an update does to a machine\'s agents', () => {
     const renamed = agent('r1', { confinement: 'worktree', machineId: undefined, machine: 'Old laptop name' });
     const byNode = agent('r2', { confinement: 'worktree', machineId: undefined, workspaceRef: { node: 'laptop', id: 'w' } });
     const otherNode = agent('r3', { confinement: 'worktree', machineId: undefined, workspaceRef: { node: 'laptop-2', id: 'w' } });
-    expect(confinedStopping(m(), [renamed, otherNode])).toBe(0);
-    expect(confinedStopping(m(), [renamed, byNode, otherNode])).toBe(1);
+    expect(agentsStopping(m(), [renamed, otherNode])).toBe(0);
+    expect(agentsStopping(m(), [renamed, byNode, otherNode])).toBe(1);
     expect(restartAgentsLines(m(), [renamed, otherNode])).toEqual([['machine-restart-agents-kept', 4]]);
   });
 
@@ -164,5 +164,17 @@ describe('what a restart or an update does to a machine\'s agents', () => {
     expect(updateAgentsLines(m(), [])).toEqual([['machine-update-agents-keep', 4]]);
     expect(updateAgentsLines(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toEqual([['machine-update-agents-keep', 4]]);
     expect(updateAgentsLines(m({ os: 'windows' }), agents)).toEqual([['machine-update-agents-confined-stop', 2], ['machine-update-agents-others-keep', 2]]);
+  });
+
+  // ADR-0202 decision 3.
+  it('counts each agent by what its machine says of it, and one it says nothing of as before', () => {
+    const said = [agent('k1', { kept: true, confinement: 'worktree' }), agent('k2', { kept: false, confinement: 'off' }), agent('k3', { confinement: 'worktree' }), agent('k4'),
+      agent('k5', { kept: false, closed: true }), agent('k6', { kept: false, machineId: 'other' })];
+    expect(agentsStopping(m(), said)).toBe(2);
+    expect(agentsStopping(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), said)).toBe(1);
+    expect(restartAgentsLines(m(), said)).toEqual([['machine-agents-stop', 2], ['machine-restart-agents-others-kept', 2]]);
+    expect(updateAgentsLines(m(), said)).toEqual([['machine-agents-stop', 2], ['machine-update-agents-others-keep', 2]]);
+    expect(restartAgentsLines(m({ os: 'windows' }), said.slice(0, 1))).toEqual([['machine-restart-agents-kept', 4]]);
+    expect(restartAgentsLines(m({ os: 'windows' }), said.slice(1, 2))).toEqual([['machine-agents-stop', 1], ['machine-restart-agents-others-kept', 3]]);
   });
 });

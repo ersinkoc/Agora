@@ -1890,6 +1890,7 @@ interrupted-state = Stopped with its machine
 agent-machine-away = Machine away
 agent-machine-away-seen = Machine away, last seen { $when }
 interrupted-note-running = Its process from before the machine's restart is still running. Stop it first; then it can be resumed. Or leave it running.
+interrupted-note-kept = It is still running. Agora takes it up when it next starts on that machine.
 action-stop-old = Stop it
 action-resume = Resume
 action-start-again = Start again
@@ -3163,6 +3164,10 @@ machine-restart-agents-kept = { $count ->
 machine-restart-agents-confined-stop = { $count ->
     [one] The agent there that is confined to its folder stops, and comes back as the machine's Resume setting says.
    *[other] The { $count } agents there that are confined to their folders stop, and come back as the machine's Resume setting says.
+}
+machine-agents-stop = { $count ->
+    [one] 1 agent stops, and comes back as the machine's Resume setting says.
+   *[other] { $count } agents stop, and come back as the machine's Resume setting says.
 }
 machine-restart-agents-others-kept = { $count ->
     [one] The other agent keeps running, and Agora takes it up again once it is back.
@@ -6084,7 +6089,7 @@ release-toast-later = Later
 everything-open = Update everything
 everything-title = Update everything to Agora { $version }
 everything-explain = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Agents keep running. The first step that does not work stops the rest.
-everything-explain-confined = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Agents keep running, except those confined to their folder, which stop and come back as each machine's Resume setting says. The first step that does not work stops the rest.
+everything-explain-confined = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Some agents stop, and come back as each machine's Resume setting says; the others keep running. The first step that does not work stops the rest.
 everything-row-keep = Download Agora { $version }
 everything-row-keep-detail = Your Agora downloads it and checks its signature before anything changes.
 everything-row-home-detail = Runs your Agora, so it goes first.

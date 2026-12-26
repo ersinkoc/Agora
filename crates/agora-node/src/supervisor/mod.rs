@@ -1185,6 +1185,8 @@ pub struct AgentView {
     pub confinement: Option<&'static str>,
     /// t-577: the level a launch of this agent would get now, under this node's policy.
     pub confinement_next: &'static str,
+    /// ADR-0202 decision 3: a holder runs it, so it goes on when this node restarts.
+    pub held: bool,
     /// t-6584 step 5 (ADR-0160 Amendment A): the holder runs it confined, as this node checked when it started it or took it up:
     /// whether its own namespaces were planned, and its Git file. `None`: not confined through the holder (or not running).
     pub held_confined: Option<(bool, Option<PathBuf>)>,

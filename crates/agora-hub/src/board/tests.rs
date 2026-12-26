@@ -527,6 +527,7 @@ mod board_tests {
                     account_id: String::new(),
                     confinement: String::new(),
                     confinement_on_restart: String::new(),
+                    kept: 0,
                     restart: None,
                     launch_settings: Vec::new(),
                     run_id: None,

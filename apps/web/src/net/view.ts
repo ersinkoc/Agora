@@ -249,6 +249,8 @@ const leavesOpenField = (n: { confinementSockets?: string | null; confinementOff
 };
 /** ADR-0134 decision 4: an agent's account id as a machine gives it (`acct-` and 16 lowercase hex); anything else is no account. */
 const accountField = (id: string | null | undefined) => (id && /^acct-[0-9a-f]{16}$/.test(id) ? { account: id } : {});
+/** ADR-0202 decision 3: `KeptThroughRestart`: whether its run goes on when its machine's Agora restarts; none: not known. */
+const keptField = (k: number | null | undefined) => (k === 1 || k === 2 ? { kept: k === 1 } : {});
 const confinementFields = (now: string | null | undefined, next: string | null | undefined) => {
   const c = confinementOf(now);
   const r = confinementOf(next);
@@ -288,6 +290,7 @@ export interface AgentV {
   // t-577 (ADR-0047): how its run is confined, and the stricter level a new start would get now (only when it differs).
   confinement?: Confinement;
   confinementOnRestart?: Confinement;
+  kept?: boolean; // ADR-0202 decision 3: its run goes on when its machine's Agora restarts, when its machine said
   // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id; the owner's window only gets it).
   account?: string;
   hidden?: boolean; // ADR-0073: still running when its machine was forgotten; shown again only if still running when it comes back
@@ -757,6 +760,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.skipsPermissions ? undefined : resumePermissionReason(a.resumePermissionReason),
       ...confinementFields(a.confinement, a.confinementOnRestart),
+      ...keptField(a.kept),
       ...accountField(a.accountId),
       // #902: how a closed agent ended (`AgentSnapshot.exit_code`), so a reloaded window still shows one that failed as failed.
       ...(!a.running && a.exitCode !== undefined && a.exitCode !== null ? { exitCode: a.exitCode } : {}),
@@ -1276,6 +1280,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         skipsPermissions: !!b.skipsPermissions,
         resumePermissionReason: b.skipsPermissions ? undefined : resumePermissionReason(b.resumePermissionReason),
         ...confinementFields(b.confinement, b.confinementOnRestart),
+        ...keptField(b.kept),
         ...accountField(b.accountId),
         ...(session ? { session } : {}),
         // ADR-0123 Amendment A: the model it reported is kept with the same process, as the hub keeps it.
@@ -1514,6 +1519,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (previous && b.notBroughtBack === 'refused') {
         if (previous.interrupted && previous.interrupted.atMs === num(b.interruptedAtMs)) {
           previous.interrupted = { ...previous.interrupted, reasonKey: interruptionReason(b) };
+          previous.kept = keptField(b.kept).kept;
         }
         break;
       }
@@ -1533,6 +1539,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.resumed = undefined;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning, reasonKey: interruptionReason(b) };
+      a.kept = keptField(b.kept).kept;
       a.restartable = undefined;
       if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; // F1421: ended, as the hub drops them
       v.agents.set(key, a);
@@ -1916,9 +1923,10 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
       ...(a.paused && !a.running ? { paused: true } : {}),
-      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, reasonKey: a.interrupted.reasonKey, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
+      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, reasonKey: a.interrupted.reasonKey, ...(a.interrupted.stillRunning && a.kept ? { kept: true } : {}), ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.resumePermissionReason,
+      ...(a.running && a.kept !== undefined ? { kept: a.kept } : {}),
       ...(a.confinement ? { confinement: a.confinement } : {}),
       ...(a.confinement && a.confinement !== 'off' && node?.leavesOpen ? { leavesOpen: node.leavesOpen } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),

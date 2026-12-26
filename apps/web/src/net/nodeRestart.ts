@@ -93,44 +93,48 @@ export const KEEPER_OLDER_CAPABILITY = 'node.keeper.older.v1';
 export const keeperOlder = (m: Pick<MachineModel, 'online' | 'capabilities'>): boolean =>
   m.online && m.capabilities?.includes(KEEPER_OLDER_CAPABILITY) === true;
 
-/** F2662 (t-6439, t-6589): how many of a machine's running agents stop when its Agora restarts or updates, on any system: those
- *  confined to their folder, which the node starts itself and which end with it, unless the machine says its holder keeps them
- *  ([`HOLDER_CONFINED_CAPABILITY`]). Never more than the machine says run. */
-export function confinedStopping(
-  m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>,
-  agents: readonly AgentTileModel[],
-): number {
-  if (m.capabilities?.includes(HOLDER_CONFINED_CAPABILITY)) return 0;
+/** How many of a machine's running agents stop when its Agora restarts or updates, never more than the machine says run. ADR-0202
+ *  decision 3: each agent's machine says whether that one is kept. F2662 (t-6439, t-6589): of an agent whose machine did not say, one confined
+ *  to its folder stops, unless the machine says its holder keeps them ([`HOLDER_CONFINED_CAPABILITY`]). */
+export const agentsStopping = (m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>, agents: readonly AgentTileModel[]): number =>
+  stopping(m, agents).count;
+
+/** `said`: the machine said it of at least one agent. */
+function stopping(m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>, agents: readonly AgentTileModel[]) {
+  const all = m.capabilities?.includes(HOLDER_CONFINED_CAPABILITY);
   // The terminals word keeps the confined agents that have a terminal; only the adapters (no terminal) stop with the node.
-  const terminalsKept = m.capabilities?.includes(HOLDER_CONFINED_TERMINALS_CAPABILITY) === true;
-  const confined = agents.filter((a) => !a.closed && machineKey(a) === m.id
-    && (a.confinement === 'worktree' || a.confinement === 'worktree-offline') && !(terminalsKept && a.terminal === true)).length;
-  return Math.min(confined, m.agentsRunning);
+  const terminals = m.capabilities?.includes(HOLDER_CONFINED_TERMINALS_CAPABILITY);
+  const here = agents.filter((a) => !a.closed && machineKey(a) === m.id);
+  const count = here.filter((a) => (a.kept !== undefined ? !a.kept
+    : !all && (a.confinement === 'worktree' || a.confinement === 'worktree-offline') && !(terminals && a.terminal === true))).length;
+  return { count: Math.min(count, m.agentsRunning), said: here.some((a) => a.kept !== undefined) };
 }
 
 /** A line of the words that say what happens to a machine's agents: its locale key and the count it takes. */
 export type AgentsLine = readonly [key: string, count: number];
 
 /** What happens to a machine's agents when its Agora restarts (D4): on Windows every one ends and comes back as the machine's Resume
- *  setting says. On Linux and macOS the terminal holder keeps them, except the confined ones [`confinedStopping`] counts. */
+ *  setting says, unless the machine says of each what becomes of it. Else the terminal holder keeps them, except the ones that
+ *  [`agentsStopping`] counts. */
 export function restartAgentsLines(
   m: Pick<MachineModel, 'id' | 'os' | 'agentsRunning' | 'capabilities'>,
   agents: readonly AgentTileModel[],
 ): AgentsLine[] {
-  if (m.os.toLowerCase().startsWith('windows')) return [['machine-restart-agents-windows', m.agentsRunning]];
-  const stopping = confinedStopping(m, agents);
-  if (stopping === 0) return [['machine-restart-agents-kept', m.agentsRunning]];
-  const kept = m.agentsRunning - stopping;
-  return [['machine-restart-agents-confined-stop', stopping], ...(kept > 0 ? [['machine-restart-agents-others-kept', kept] as const] : [])];
+  if (m.os.toLowerCase().startsWith('windows') && !stopping(m, agents).said) return [['machine-restart-agents-windows', m.agentsRunning]];
+  return agentsLines(m, agents, 'machine-restart-agents-kept', 'machine-restart-agents-confined-stop', 'machine-restart-agents-others-kept');
 }
 
-/** The same for an update (ADR-0075, ADR-0079 decision 7): the machine's agents keep running, except the confined ones. */
+/** The same for an update (ADR-0075, ADR-0079 decision 7). */
 export function updateAgentsLines(
   m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>,
   agents: readonly AgentTileModel[],
 ): AgentsLine[] {
-  const stopping = confinedStopping(m, agents);
-  if (stopping === 0) return [['machine-update-agents-keep', m.agentsRunning]];
-  const kept = m.agentsRunning - stopping;
-  return [['machine-update-agents-confined-stop', stopping], ...(kept > 0 ? [['machine-update-agents-others-keep', kept] as const] : [])];
+  return agentsLines(m, agents, 'machine-update-agents-keep', 'machine-update-agents-confined-stop', 'machine-update-agents-others-keep');
+}
+
+function agentsLines(m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>, agents: readonly AgentTileModel[], all: string, confined: string, others: string): AgentsLine[] {
+  const { count, said } = stopping(m, agents);
+  if (!count) return [[all, m.agentsRunning]];
+  const kept = m.agentsRunning - count;
+  return [[said ? 'machine-agents-stop' : confined, count], ...(kept > 0 ? [[others, kept] as const] : [])];
 }

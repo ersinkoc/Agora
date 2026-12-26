@@ -829,8 +829,7 @@ fn fitted_window_snapshot(
                     .paused
                     .as_ref()
                     .map_or_else(String::new, |p| p.code.clone()),
-                // The schema step of 2026-12-25: each is kept from its own hub step on.
-                kept: 0,
+                kept: a.kept,
                 // t-11594: only what [`with_live_facts`] left for this window.
                 browsers: a.browsers.clone(),
                 // The Office state-time supplement (62): when the agent entered `state`.

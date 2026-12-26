@@ -1109,6 +1109,11 @@ All additions; nothing published changed.
   program's name may differ from the recorded one (a launcher hands over to the agent's program): it is ended as what it is now. One that
   could not be ended stays recorded and listed, and the stop is refused. `agent.stop` of any interrupted agent succeeds: when its old process has ended meanwhile nothing is signalled, and it is
   announced again without `still_running`, so clients offer Resume and Start again. Not on Windows, where a node's agents end with it.
+- **Kept through a restart** (ADR-0202 decision 3). `AgentStarted.kept` (44, snapshot `AgentSnapshot.kept` 79) says whether the run goes on
+  when its node restarts: `YES` when a holder runs it, `NO` when the node itself does, unspecified from an older node. A window counts the
+  two groups apart in its restart and update dialogs, and an agent whose node did not say as before (by its confinement and the machine's
+  capabilities). `AgentInterrupted.kept` (15) is `YES` beside `still_running` when the holder the agent was in runs on: the node's next
+  start takes it up. A reader takes a value it does not know as unspecified.
   A terminal agent's process is also written down as it is spawned, before the start is answered (t-6465, the node's
   `spawned-processes.json`, private, until the ledger holds it; on Linux before the agent's program runs, t-10976): a node killed before its next tick recorded the process leaves it found
   at the next start, as the interrupted agent's (`still_running`), or ended when the ledger says its agent was stopped or ended, holds

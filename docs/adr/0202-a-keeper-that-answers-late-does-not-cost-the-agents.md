@@ -1,6 +1,6 @@
 # 0202. A keeper that answers late does not cost a machine its agents
 Status: Accepted 2026-12-25 (the maintainer, in agent-305's window), all three decisions as recommended. Decisions 1 and 2 are
-built (t-15489); decision 3 follows with the next schema step.
+built (t-15489), and so is decision 3 (`AgentStarted.kept`, `AgentInterrupted.kept`, `AgentSnapshot.kept`).
 Date: 2026-12-22
 
 Proposed by agent-304 for card t-13472 (agent-305 read the design). It amends ADR-0160 Amendment A (a failed call closes the link at once) and

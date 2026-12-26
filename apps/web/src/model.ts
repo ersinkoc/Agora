@@ -84,6 +84,7 @@ export interface AgentTileModel {
   confinement?: 'off' | 'worktree' | 'worktree-offline'; // t-577: how its run is confined, when its machine said
   leavesOpen?: import('./net/view').LeavesOpen; // t-10728: what its machine says that confinement leaves open there; none: nothing said
   confinementOnRestart?: 'off' | 'worktree' | 'worktree-offline'; // t-577: the level a new start would get now, when it differs
+  kept?: boolean; // ADR-0202 decision 3: whether its run goes on when its machine's Agora restarts, while it runs and its machine said
   account?: string; // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id), owner's window only
   launchSettings?: [string, string][]; // ADR-0123: the launch settings it was started with, as its machine applied them (t-4126: Restart…)
   model?: string; // ADR-0123: the model it runs on (`modelAndEffort`), empty when not known; the agent's own words
@@ -118,7 +119,8 @@ export interface AgentTileModel {
   // `stillRunning`: its process from before the restart still runs; it must be stopped before it can be resumed.
   // `chatResume`: its kind runs as a chat agent (ACP, or an adapter process), whose Resume continues the conversation only when the
   // agent can load it; a terminal kind with a resume command always continues it. Unset when this window does not know the kind.
-  interrupted?: { resumable: boolean; stillRunning?: boolean; chatResume?: boolean; reasonKey?: string };
+  // `kept`: what keeps it runs on too, so its machine takes it up at its next start.
+  interrupted?: { resumable: boolean; stillRunning?: boolean; kept?: boolean; chatResume?: boolean; reasonKey?: string };
   // ADR-0060 Amendment C: it ended (a person stopped it, or it ended by itself) and its machine still keeps it: Resume brings it back
   // under the same name in the same folder, continuing its own conversation when `resumable` (otherwise the machine offers no Resume).
   restartable?: { resumable: boolean };

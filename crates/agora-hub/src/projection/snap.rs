@@ -368,6 +368,7 @@ snap_struct!(AgentView {
     launch_settings,
     confinement,
     confinement_on_restart,
+    kept,
     restart,
     account_id,
     interrupted,

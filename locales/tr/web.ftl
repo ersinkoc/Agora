@@ -1809,6 +1809,7 @@ interrupted-state = Makinesiyle birlikte durdu
 agent-machine-away = Makine çevrim dışı
 agent-machine-away-seen = Makine çevrim dışı, son görülme: { $when }
 interrupted-note-running = Makinenin yeniden başlamasından önceki işlemi hâlâ çalışıyor. Önce durdurun; sonra devam ettirilebilir. Ya da çalışmaya bırakın.
+interrupted-note-kept = Hâlâ çalışıyor. Agora o makinede bir sonraki başlayışında onu yeniden üstlenir.
 action-stop-old = Durdur
 action-resume = Devam Et
 action-start-again = Yeniden başlat
@@ -3034,6 +3035,10 @@ machine-restart-agents-kept = { $count ->
 machine-restart-agents-confined-stop = { $count ->
     [one] Oradaki, klasörüyle sınırlı ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
    *[other] Oradaki, klasörüyle sınırlı { $count } ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+}
+machine-agents-stop = { $count ->
+    [one] 1 ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+   *[other] { $count } ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
 }
 machine-restart-agents-others-kept = { $count ->
     [one] Diğer ajan çalışmaya devam eder; Agora geri gelince onu yeniden üstlenir.
@@ -5706,7 +5711,7 @@ release-toast-later = Sonra
 everything-open = Her şeyi güncelle
 everything-title = Her şeyi Agora { $version } sürümüne güncelle
 everything-explain = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Ajanlar çalışmaya devam eder. İşe yaramayan ilk adım kalanları durdurur.
-everything-explain-confined = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Ajanlar çalışmaya devam eder; yalnızca klasörüyle sınırlı olanlar durur ve her makinenin Sürdürme ayarının dediği gibi geri gelir. İşe yaramayan ilk adım kalanları durdurur.
+everything-explain-confined = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Bazı ajanlar durur ve her makinenin Sürdürme ayarının dediği gibi geri gelir; diğerleri çalışmaya devam eder. İşe yaramayan ilk adım kalanları durdurur.
 everything-row-keep = Agora { $version } sürümünü indir
 everything-row-keep-detail = Agora'nız onu indirir ve hiçbir şey değişmeden önce imzasını denetler.
 everything-row-home-detail = Agora'nızı çalıştırıyor, bu yüzden ilk o güncellenir.

@@ -60,6 +60,8 @@ pub struct LaunchChoice {
     pub confinement: String,
     /// t-577: the level a new launch would get, when it differs (`AgentStarted.confinement_on_restart`), empty otherwise.
     pub confinement_on_restart: String,
+    /// ADR-0202 decision 3: whether the run goes on when the node restarts (`AgentStarted.kept`); `None` when not known.
+    pub kept: Option<bool>,
     /// ADR-0134 decision 4 (M3.10): the account the run started with (`AgentStarted.account_id`), empty for none or not known.
     pub account: String,
     /// ADR-0170: the start grant a granted start was let through by (`AgentStarted.start_grant_id`), empty for every other start.
@@ -71,6 +73,16 @@ pub struct LaunchChoice {
     pub resume_permission_reason: Option<&'static str>,
     /// The local policy read for this cold resume, also used to check a structured agent's mode reports.
     pub resume_skip_policy: Option<SkipPermissions>,
+}
+
+/// ADR-0202 decision 3: `kept` as an event says it.
+pub fn kept_word(kept: Option<bool>) -> i32 {
+    use agora_protocol::v1::KeptThroughRestart as Kept;
+    match kept {
+        None => Kept::Unspecified as i32,
+        Some(true) => Kept::Yes as i32,
+        Some(false) => Kept::No as i32,
+    }
 }
 
 /// t-577: the two confinement words an announcement carries: the level the run was launched with (`launched`, `None` when not known)

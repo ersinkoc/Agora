@@ -319,6 +319,11 @@ fn confinement_word(w: &str) -> String {
     }
 }
 
+/// ADR-0202 decision 3: a word this hub does not know is "not known".
+fn kept_word(kept: i32) -> i32 {
+    agora_protocol::v1::KeptThroughRestart::try_from(kept).unwrap_or_default() as i32
+}
+
 /// The published subset of `names`: allow-listed, sorted, once each.
 pub fn published_capabilities(names: &[String]) -> Vec<String> {
     let mut out: Vec<String> = names
@@ -496,6 +501,8 @@ pub struct AgentView {
     /// t-577 (ADR-0047): `AgentStarted.confinement` and `confinement_on_restart`, each one of the known words or empty.
     pub confinement: String,
     pub confinement_on_restart: String,
+    /// ADR-0202 decision 3: `KeptThroughRestart` of the latest `AgentStarted` or `AgentInterrupted`; a value this hub does not know is 0.
+    pub kept: i32,
     /// ADR-0060 Amendment C: `AgentExited.restartable`: `Some(resumable)` while a person may bring this ended agent back; cleared by the
     /// next `AgentStarted` (a new view) and by `AgentInterrupted`.
     pub restart: Option<bool>,
@@ -2455,6 +2462,7 @@ impl View {
                         }),
                         confinement: confinement_word(&e.confinement),
                         confinement_on_restart: confinement_word(&e.confinement_on_restart),
+                        kept: kept_word(e.kept),
                         restart: None,
                         account_id: account_word(&e.account_id),
                         always_allowed: Vec::new(),
@@ -2513,6 +2521,7 @@ impl View {
                     match &mut a.interrupted {
                         Some(i) if stopped && i.at_ms == said.at_ms => {
                             *i = said;
+                            a.kept = kept_word(e.kept);
                             return;
                         }
                         None if a.running && e.not_brought_back == "refused" => return,
@@ -2556,6 +2565,7 @@ impl View {
                         launch_settings: Vec::new(),
                         confinement: String::new(),
                         confinement_on_restart: String::new(),
+                        kept: 0,
                         restart: None,
                         account_id: String::new(),
                         always_allowed: Vec::new(),
@@ -2601,6 +2611,7 @@ impl View {
                 a.set_state(AgentState::Done, ev.at_ms);
                 a.restart = None;
                 a.interrupted = Some(said);
+                a.kept = kept_word(e.kept);
                 a.paused = None;
             }
             Body::AgentSessionOptions(e) => {
@@ -4543,6 +4554,35 @@ pub(crate) mod tests {
             parent_node_agent_id: String::new(),
             kept: 0,
         })
+    }
+
+    /// ADR-0202 decision 3: the word of the latest start or interruption reaches a window's snapshot; one this hub does not know is none.
+    #[test]
+    fn a_window_learns_whether_an_agent_is_kept_through_a_restart() {
+        let mut view = View::default();
+        let word = |v: &View| crate::server::snapshot_of(v, 1).agents[0].kept;
+        for (seq, kept, shown) in [(1, 1, 1), (2, 2, 2), (3, 9, 0), (4, 1, 1), (5, 0, 0)] {
+            let Body::AgentStarted(mut start) = started("agent-1") else {
+                unreachable!();
+            };
+            start.kept = kept;
+            view.apply(&ev("n1", seq, Body::AgentStarted(start)));
+            assert_eq!(word(&view), shown, "started {kept}");
+        }
+        let stopped = |kept| {
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "agent-1".into(),
+                interrupted_at_ms: 9,
+                still_running: true,
+                kept,
+                ..Default::default()
+            })
+        };
+        // The same stop said again changes it too.
+        for (seq, kept) in [(6, 1), (7, 0)] {
+            view.apply(&ev("n1", seq, stopped(kept)));
+            assert_eq!(word(&view), kept, "interrupted {kept}");
+        }
     }
 
     #[test]

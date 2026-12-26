@@ -84,9 +84,9 @@ describe('updating everything', () => {
     show([home, m('a')], actions);
     expect(explain()).toContain('Agents keep running. The first step');
     show([home, m('a')], actions, { agents: [confined('a')] });
-    expect(explain()).toContain('Agents keep running, except those confined to their folder, which stop');
+    expect(explain()).toContain('Some agents stop, and come back');
     show([home, m('a')], actions, { agents: [confined('h')] });
-    expect(explain()).toContain('except those confined to their folder');
+    expect(explain()).toContain('Some agents stop');
     // A machine that is not in the run (not updatable) does not change the line.
     show([home, m('a'), m('x', { takesUpdates: false })], actions, { agents: [confined('x')] });
     expect(explain()).toContain('Agents keep running. The first step');

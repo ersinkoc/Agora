@@ -3573,6 +3573,9 @@ fn a_keeper_silent_at_the_nodes_start_does_not_lose_its_agents_at_the_next_launc
     let node = rig.node();
     signal("-CONT");
     assert!(node.ledger.get(&id).is_some_and(|e| e.still_running()));
+    // ADR-0202 decision 3: its keeper runs on, so it does too.
+    let kept = node.ledger.get(&id).expect("kept").interrupted_event(false);
+    assert_eq!(kept.kept, v1::KeptThroughRestart::Yes as i32);
     // It answers again: a second agent starts, in the node itself, and the first one is left alone.
     let second = rig.launch(&node);
     wait_for("the second agent", || {

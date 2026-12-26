@@ -889,6 +889,7 @@ impl Supervisor {
             // The words are an announcement's (`launch_options::confinement_words`), not part of what the supervisor keeps.
             confinement: String::new(),
             confinement_on_restart: String::new(),
+            kept: None,
             account: String::new(),
             start_grant: String::new(),
             parent_run: Vec::new(),

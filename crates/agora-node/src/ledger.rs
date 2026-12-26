@@ -1353,6 +1353,7 @@ impl Entry {
             .filter(|(at, _)| *at == self.interrupted_at_ms && !self.stop_asked)
             .map(|(_, why)| why.said())
             .unwrap_or_default();
+        let still_running = self.still_running();
         v1::AgentInterrupted {
             agent_id: self.agent_id.clone(),
             kind: self.kind.clone(),
@@ -1363,14 +1364,22 @@ impl Entry {
             started_at_ms: self.started_at_ms,
             interrupted_at_ms: self.interrupted_at_ms,
             last_state: proto_state(&self.last_state) as i32,
-            still_running: self.still_running(),
+            still_running,
             parent_node_id: self.parent_node_id.clone(),
             parent_node_agent_id: self.parent_node_agent_id.clone(),
             not_brought_back,
             not_brought_back_code,
-            // The schema step of 2026-12-25: not said before its own build step.
-            kept: 0,
+            kept: crate::launch_options::kept_word(
+                (still_running && self.keeper_runs()).then_some(true),
+            ),
         }
+    }
+
+    /// ADR-0202 decision 3: the holder the agent was in runs on, so the agent does too and the next start of this node takes it up.
+    fn keeper_runs(&self) -> bool {
+        self.holder_pid > 1
+            && self.holder_started != 0
+            && agora_platform::process_start_time(self.holder_pid) == Some(self.holder_started)
     }
 
     /// The process it ran as, when one was recorded.
