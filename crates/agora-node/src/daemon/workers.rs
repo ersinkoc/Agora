@@ -3128,7 +3128,11 @@ pub(super) fn record_running(
     let run_known = v.terminal || run.is_some();
     if run_known {
         let holder = held.1.get(&v.id).copied();
-        ledger.set_holder_in(id, run, holder, now_ms);
+        // One that runs in a holder this pass could not name (its link just failed) keeps the name the entry has: without it the next
+        // node would end a pipe agent as an unknown one.
+        if holder.is_some() || !held.0.contains(&v.id) {
+            ledger.set_holder_in(id, run, holder, now_ms);
+        }
     }
     // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
     if let Some(account) = &v.account {

@@ -3302,6 +3302,45 @@ fn a_granted_helper_is_still_found_by_the_stop_after_its_node_restarts() {
     );
 }
 
+/// A terminal agent whose entry in the list names no keeper is taken up by the process the entry names, also with no row in the spawn
+/// record (a row goes once the list has the process).
+#[test]
+fn a_held_agent_whose_entry_names_no_keeper_is_taken_up_by_its_process() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let (_rig, node, pid) = next_node_finds("nokeeper", |rig| {
+        let list = rig.root.join("data/sessions/ledger.json");
+        let mut whole: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&list).expect("ledger")).expect("json");
+        fn forget(v: &mut serde_json::Value, found: &mut u32) {
+            match v {
+                serde_json::Value::Object(o) => {
+                    if o.get("holder_pid").is_some_and(|p| p != 0) {
+                        assert_ne!(o["pid"], 0, "its process is in the list");
+                        o.insert("holder_pid".into(), 0.into());
+                        o.insert("holder_started".into(), 0.into());
+                        *found += 1;
+                    }
+                    o.values_mut().for_each(|v| forget(v, found));
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(|v| forget(v, found)),
+                _ => {}
+            }
+        }
+        let mut found = 0;
+        forget(&mut whole, &mut found);
+        assert_eq!(found, 1);
+        std::fs::write(&list, whole.to_string()).expect("ledger");
+        let _ = std::fs::remove_file(rig.root.join("data/spawned-processes.json"));
+    });
+    let id = node.ledger.entries()[0].agent_id.clone();
+    assert!(alive(pid) && held(&node, &id));
+    assert_eq!(pid_of(&node, &id), pid);
+    assert_ne!(node.ledger.get(&id).unwrap().holder_pid, 0);
+}
+
 /// t-6472 follow-up: a held agent whose node went away right after its start, before a supervision tick wrote its holder to the ledger
 /// (ADR-0079 decision 9), is the holder's still. The next node takes it up from the holder, the same process, instead of ending it as
 /// one the ledger names no holder for: the node's spawn record (t-6465), or the process a tick wrote in the instant the ledger began to

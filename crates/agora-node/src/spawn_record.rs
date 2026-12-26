@@ -298,14 +298,18 @@ impl SpawnRecord {
     }
 
     /// t-6472 (F2694): `rows` [`reconcile`] could not handle (their process still runs), kept for the next start (at most
-    /// [`MAX_ROWS`], the newest kept) beside any noted since.
+    /// [`MAX_ROWS`], the newest kept) beside any noted since. As in [`Self::note`], only a row of the same process replaces one.
     pub fn keep(&self, left: Vec<Spawned>) {
         if left.is_empty() {
             return;
         }
         let mut s = self.state();
         let mut all = left;
-        all.retain(|l| !s.rows.iter().any(|r| r.agent == l.agent));
+        all.retain(|l| {
+            !s.rows
+                .iter()
+                .any(|r| r.agent == l.agent && same_process(&r.process, &l.process))
+        });
         all.append(&mut s.rows);
         while all.len() > MAX_ROWS {
             all.remove(0);
@@ -1051,6 +1055,20 @@ mod tests {
             written[written.len() - 1]
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A left row stays beside its agent's newer process, and is one row with its own.
+    #[test]
+    fn a_left_row_stays_beside_its_agents_newer_process() {
+        let r = SpawnRecord::in_memory();
+        let a = AgentId::new("agent-1");
+        r.note(&a, proc(10, "fake"), 1);
+        let left = r.take_all();
+        r.note(&a, proc(11, "fake"), 2);
+        r.keep(left.clone());
+        r.keep(left);
+        let pids: Vec<_> = r.rows_now().iter().map(|s| s.process.pid).collect();
+        assert_eq!(pids, [10, 11]);
     }
 
     /// t-6714: a process kept after a refused end stays when its agent starts again; the same pid noted again is one row; the tick lets

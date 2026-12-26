@@ -3049,6 +3049,31 @@ mod process_record_tests {
         assert_eq!(seen(), (30, "worktree".to_string(), by));
     }
 
+    /// A pass that cannot name the holder of an agent that runs in one (its link just failed) leaves the entry's: the next node takes the
+    /// agent up by it. One the node runs itself has none.
+    #[test]
+    fn a_pass_that_cannot_name_the_holder_leaves_the_name_in_the_entry() {
+        let ledger = crate::ledger::Ledger::in_memory();
+        let id = AgentId::new("agent-1");
+        let mut v = super::announce_tests::view("agent-1", true, true);
+        v.run_id = Some([1; 16]);
+        started(&ledger, 1, 1);
+        let holder = || {
+            let e = ledger.get("agent-1").unwrap();
+            (e.holder_pid, e.holder_started)
+        };
+        let named = (
+            vec![id.clone()],
+            std::iter::once((id.clone(), (20, 7))).collect(),
+        );
+        record_running(&ledger, &v, &named, 2);
+        assert_eq!(holder(), (20, 7));
+        record_running(&ledger, &v, &(vec![id], HashMap::new()), 3);
+        assert_eq!(holder(), (20, 7), "held, its holder not known now");
+        record_running(&ledger, &v, &(Vec::new(), HashMap::new()), 4);
+        assert_eq!(holder(), (0, 0), "the node's own");
+    }
+
     /// t-13860: what a start hands the ledger is what the supervision pass writes of the same agent: the pass then changes nothing in the
     /// entry and writes nothing, however the agent is confined. Whoever adds a field to one of the two finds it here.
     #[test]

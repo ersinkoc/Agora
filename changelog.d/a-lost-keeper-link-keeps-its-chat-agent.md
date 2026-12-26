@@ -1,0 +1,1 @@
+- A chat agent keeps running over a restart also when Agora stops in the moment its connection to the agent's keeper was lost.
