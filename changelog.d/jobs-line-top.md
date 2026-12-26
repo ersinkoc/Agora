@@ -1,0 +1,1 @@
+- On the phone, a job's state stands right under its command, not at the foot of its row beside Cancel.

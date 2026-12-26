@@ -386,7 +386,7 @@ span.machine-jobs__agent { cursor: default; }
   .machine-jobs__confirm { flex-basis: 100%; margin-inline-start: 0; }
   /* The state words go under the job, indented past its mark (0.75rem and the row's 0.5rem gap), so its name keeps the width. */
   .machine-jobs__row > .kit-row { flex-wrap: wrap; row-gap: 0; }
-  .machine-jobs__row .kit-row__meta { flex-basis: 100%; flex-shrink: 1; min-width: 0; padding-inline-start: 1.25rem; align-items: flex-end; }
+  .machine-jobs__row .kit-row__meta { flex-basis: 100%; flex-shrink: 1; min-width: 0; padding-inline-start: 1.25rem; align-items: flex-start; }
   .machine-jobs__state { white-space: normal; }
 }
 @media (pointer: coarse) { .machine-jobs__fold { min-height: 44px; } }
