@@ -233,13 +233,28 @@ fn numbers(folder: &Path) -> std::io::Result<String> {
 
 /// Whose `folder` is now, asked of Git and the folder's project file by the rules a resume goes by (ADR-0052, ADR-0209).
 fn whose(node: &str, folder: &Path, project: &str) -> Place {
-    let own = match crate::git::discover_checkout(folder) {
+    whose_between(node, folder, project, || {})
+}
+
+/// [`whose`], with `between` run after Git was asked and before the folder's project file is read (a test swaps the folder there).
+/// Git is asked once for both (t-15598): its answer goes on to the folder's inspection within this look and is not kept. A folder
+/// swapped meanwhile is caught by the caller, which reads the folder's numbers again after the last look into it.
+fn whose_between(node: &str, folder: &Path, project: &str, between: impl FnOnce()) -> Place {
+    // The inspection asks about the folder's plain path: Git is asked about the same one.
+    let Ok(plain) = agora_platform::canonicalize_plain(folder) else {
+        return Place::NoAnswer;
+    };
+    let found = crate::git::discover_checkout(&plain);
+    let own = match &found {
         Ok(c) => agora_core::same_project(&c.project.to_string(), project),
         Err(GitError::NotARepository(_) | GitError::LinksMoved(_)) => false,
         // Git could not say: that is not "no repository".
         Err(_) => return Place::NoAnswer,
     };
-    let Ok((info, now)) = crate::directory::inspect(&folder.to_string_lossy(), node, false) else {
+    between();
+    let Ok((info, now)) =
+        crate::directory::inspect_found(&plain.to_string_lossy(), node, false, Some(found))
+    else {
         return Place::NoAnswer;
     };
     let its = own
@@ -418,6 +433,50 @@ mod tests {
         for d in [dir, data] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// t-15598: Git is asked once a look, and its answer goes on to the reading of the folder's project file. A folder swapped between
+    /// the two is still caught by its numbers, read again after the look: another project's folder is never taken as the agent's.
+    #[test]
+    fn a_folder_swapped_between_git_and_its_project_file_is_not_taken_as_the_agents() {
+        const MINE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        const OTHER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        static SWAPS: AtomicUsize = AtomicUsize::new(0);
+        fn mark(dir: &Path, id: &str) {
+            let file = dir.join(crate::directory::METADATA);
+            std::fs::write(file, format!(r#"{{"project_id":"{id}"}}"#)).unwrap();
+        }
+        let dir = scratch("swapped");
+        mark(&dir, MINE);
+        let places = Places::asking(
+            "n",
+            None,
+            |node, folder, project| {
+                whose_between(node, folder, project, || {
+                    if SWAPS.fetch_add(1, SeqCst) == 0 {
+                        made_again(folder);
+                        mark(folder, MINE);
+                    }
+                })
+            },
+            numbers,
+        );
+        let mine = format!("id:{MINE}");
+        assert_eq!(places.look(&dir, &mine), Place::Its);
+        made_again(&dir);
+        mark(&dir, OTHER);
+        assert_ne!(
+            places.look(&dir, &mine),
+            Place::Its,
+            "asked about the other project's folder, answered about the agent's"
+        );
+        assert_eq!(SWAPS.load(SeqCst), 1);
+        assert_eq!(
+            places.look(&dir, &mine),
+            Place::Its,
+            "the folder as it is now is asked about anew"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What one look costs while nothing changed (run by hand: `--ignored --nocapture`).

@@ -28,6 +28,18 @@ pub fn inspect(
     node: &str,
     create_identity: bool,
 ) -> Result<(v1::DirectoryInfo, ProjectId), Error> {
+    inspect_found(path, node, create_identity, None)
+}
+
+/// [`inspect`] with Git's answer for the same folder in `found`, asked a moment ago within one look, so that Git is not started again
+/// for the same question (t-15598: each start costs 0.1 to 0.4 s on a loaded Windows machine). `found` is used for that one call only
+/// and never kept; whoever passes it checks afterwards that the folder is still the one it asked about.
+pub(crate) fn inspect_found(
+    path: &str,
+    node: &str,
+    create_identity: bool,
+    found: Option<Result<crate::git::CheckoutInfo, crate::git::GitError>>,
+) -> Result<(v1::DirectoryInfo, ProjectId), Error> {
     if path.is_empty() || path.len() > 4096 || path.contains('\0') {
         return Err(invalid("directory.path"));
     }
@@ -40,7 +52,7 @@ pub fn inspect(
     }
     // Git and the OS may spell the same root differently (Windows extended paths, macOS temp aliases).
     // Use canonical paths on both sides before computing a selected subdirectory's relative path.
-    let checkout = match crate::git::discover_checkout(&path) {
+    let checkout = match found.unwrap_or_else(|| crate::git::discover_checkout(&path)) {
         Ok(mut checkout) => {
             checkout.root = agora_platform::canonicalize_plain(&checkout.root)
                 .map_err(|_| invalid("directory.git_root"))?;
