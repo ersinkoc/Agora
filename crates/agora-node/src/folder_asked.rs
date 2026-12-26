@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,47 @@ impl<T: Send + 'static> Asked<T> {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+        match self.begin(open, folder) {
+            Ok(said) => said
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .ok(),
+            Err(answer) => Some(answer),
+        }
+    }
+
+    /// [`Self::of`] for several folders at once (each named once), for `limit` altogether: one that hangs keeps no other waiting.
+    pub(crate) fn each(
+        self: &Arc<Self>,
+        folders: &[PathBuf],
+        limit: Duration,
+    ) -> Vec<Option<Answer<T>>> {
+        let until = Instant::now() + limit;
+        let begun: Vec<_> = folders
+            .iter()
+            .map(|f| {
+                let open = self.open();
+                (!open.contains_key(f)).then(|| self.begin(open, f))
+            })
+            .collect();
+        begun
+            .into_iter()
+            .zip(folders)
+            .map(|(begun, folder)| match begun {
+                Some(Ok(said)) => said
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .ok(),
+                Some(Err(answer)) => Some(answer),
+                None => self.of(folder, limit, false),
+            })
+            .collect()
+    }
+
+    /// Has another thread ask about `folder`, which nobody asks about now. `Err`: no thread was to be had, and it was asked here.
+    fn begin(
+        self: &Arc<Self>,
+        mut open: MutexGuard<'_, HashMap<PathBuf, Instant>>,
+        folder: &Path,
+    ) -> Result<Receiver<Answer<T>>, Answer<T>> {
         open.insert(folder.to_path_buf(), Instant::now());
         drop(open);
         let kept = self.kept().pop();
@@ -69,7 +110,7 @@ impl<T: Send + 'static> Asked<T> {
             // No thread to be had: asked here.
             self.open().remove(folder);
             self.ended.notify_all();
-            return Some((self.ask)(folder));
+            return Err((self.ask)(folder));
         };
         let (say, said) = channel();
         let _ = thread.send(Question {
@@ -79,8 +120,7 @@ impl<T: Send + 'static> Asked<T> {
             again: thread.clone(),
         });
         drop(thread);
-        said.recv_timeout(until.saturating_duration_since(Instant::now()))
-            .ok()
+        Ok(said)
     }
 
     /// Asked on this very thread, with no limit: for one that may be left behind itself.
@@ -137,5 +177,31 @@ mod tests {
         assert_eq!(asked.of(Path::new("/a"), limit, true).unwrap().unwrap(), 1);
         assert_eq!(asked.kept().len(), 1, "the same thread each time");
         assert!(asked.open().is_empty());
+    }
+
+    #[test]
+    fn one_that_hangs_keeps_no_other_waiting_and_is_asked_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static HUNG: AtomicUsize = AtomicUsize::new(0);
+        let asked = Asked::new(|p| {
+            if p.ends_with("gone") {
+                HUNG.fetch_add(1, SeqCst);
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            Ok(())
+        });
+        let folders: Vec<PathBuf> = ["/gone", "/a", "/b", "/c"].map(PathBuf::from).into();
+        let limit = Duration::from_millis(400);
+        for look in 0..5 {
+            let began = Instant::now();
+            let said: Vec<bool> = asked
+                .each(&folders, limit)
+                .iter()
+                .map(Option::is_some)
+                .collect();
+            assert_eq!(said, [false, true, true, true], "look {look}");
+            assert!(began.elapsed() < limit * 4, "{:?}", began.elapsed());
+        }
+        assert_eq!(HUNG.load(SeqCst), 1);
     }
 }

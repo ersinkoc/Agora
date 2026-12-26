@@ -117,6 +117,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
   it is up. With only an agent's folder there it is 10 to 13 s. An agent that waited, and whose folder then proves not to be listed in
   `resume.folders`, stays offered without a reason shown.
+- **A clean-up of workspaces can still be held by a drive that goes away inside it** (t-15568, by reading). `workspaces.rs` asks whether
+  the workspace's repository answers, then asks Git about it on the same thread; a drive that goes away between the two holds that one
+  clean-up (the node's own pass until the drive is back). Nothing is removed by it.
 - **What the check of a folder made again does not see** (t-13863, `folder_place.rs`). A folder made again within the first moments of a run,
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both).

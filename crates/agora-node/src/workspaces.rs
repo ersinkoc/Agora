@@ -967,6 +967,34 @@ impl Workspaces {
         }
     }
 
+    /// Which of `records` lie, or have their repository, where the system gives no answer ([`REAL_WAIT`] for all together): neither Git
+    /// nor the disk is asked about these, as such a question never ends.
+    /// Each distinct folder has a thread of its own for that moment: one for the worktree folder and two for each project, however many
+    /// workspaces a project has.
+    fn silent(records: &[Record], real: &Arc<Asked<PathBuf>>) -> Vec<bool> {
+        let places = |r: &Record| {
+            // Each workspace lies directly in the node's worktree folder: that one is asked for them all.
+            let work = r.links.work.parent().unwrap_or(&r.links.work).to_path_buf();
+            [work, r.checkout.clone(), r.links.common.clone()]
+        };
+        let asked: Vec<PathBuf> = records
+            .iter()
+            .flat_map(places)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let silent: Vec<PathBuf> = real
+            .each(&asked, REAL_WAIT)
+            .into_iter()
+            .zip(asked)
+            .filter_map(|(said, place)| said.is_none().then_some(place))
+            .collect();
+        records
+            .iter()
+            .map(|r| places(r).iter().any(|p| silent.contains(p)))
+            .collect()
+    }
+
     fn missing(r: &Record) -> bool {
         std::fs::symlink_metadata(&r.links.work).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
     }
@@ -975,13 +1003,17 @@ impl Workspaces {
     pub fn list(&self, users: &Users, now_ms: u64, by_node: bool) -> Vec<Listed> {
         let grace = self.settings().grace_ms;
         let mut out = Vec::new();
-        for r in self.records() {
+        let records = self.records();
+        let silent = Self::silent(&records, &users.real);
+        for (r, silent) in records.into_iter().zip(silent) {
             let used = users.of(&r.links.work);
             let (state, free) = match used {
                 Use::Busy => (State::InUse, None),
                 Use::Free { last_end_ms } => {
                     let from = grace_from(r.free_since_ms, last_end_ms, now_ms);
-                    let state = if Self::missing(&r) {
+                    let state = if silent {
+                        State::LeftBehind(Reason::GitFailed)
+                    } else if Self::missing(&r) {
                         State::LeftBehind(Reason::Moved)
                     } else {
                         decide(used, self.work_of(&r), from, now_ms, grace, by_node)
@@ -989,9 +1021,10 @@ impl Workspaces {
                     (state, Some(from))
                 }
             };
-            let (size_bytes, size_truncated) = match crate::files::disk_usage(&r.links.work) {
-                Ok(u) => (u.bytes, u.truncated),
-                Err(_) => (r.size_bytes, r.size_truncated),
+            let now = (!silent).then(|| crate::files::disk_usage(&r.links.work).ok());
+            let (size_bytes, size_truncated) = match now.flatten() {
+                Some(u) => (u.bytes, u.truncated),
+                None => (r.size_bytes, r.size_truncated),
             };
             out.push(Listed {
                 path: r.links.work.clone(),
@@ -1077,6 +1110,11 @@ impl Workspaces {
                 action,
                 needed: Vec::new(),
             };
+            // Asked anew for each: a drive may have gone since the list was made.
+            if Self::silent(std::slice::from_ref(&r), &first.real) == [true] {
+                out.push(outcome(Action::Kept(State::LeftBehind(Reason::GitFailed))));
+                continue;
+            }
             if Self::missing(&r) && build_output_only {
                 out.push(outcome(Action::Kept(State::LeftBehind(Reason::Moved))));
                 continue;
@@ -1273,6 +1311,11 @@ impl Workspaces {
     /// How much of the workspace at `path` is build output that may go (see [`Self::build_output_names`]); 0 when it holds none or
     /// is not one the node recorded.
     pub fn build_output_bytes(&self, path: &Path) -> u64 {
+        // Git is asked about it, which it is not where the system gives no answer.
+        let recorded = Self::read(&self.file(path, RECORD_EXT));
+        if recorded.is_some_and(|r| Self::silent(&[r], &REAL) == [true]) {
+            return 0;
+        }
         let extra = self.settings().build_output;
         Self::build_output_names(path, &extra)
             .unwrap_or_default()
@@ -1290,7 +1333,8 @@ impl Workspaces {
         if !path.is_absolute() {
             return None;
         }
-        let canonical = |p: &Path| agora_platform::canonicalize_plain(p).ok();
+        // A folder the system does not answer for is not the one meant, or cannot be cleaned now.
+        let canonical = |p: &Path| REAL.of(p, REAL_WAIT, false)?.ok();
         let wanted = canonical(path)?;
         let root = canonical(&self.root).unwrap_or_else(|| self.root.clone());
         let mut seen: Vec<PathBuf> = Vec::new();
@@ -1702,6 +1746,73 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(users(false).of(Path::new("/wt/two")), Use::Busy);
+    }
+
+    /// t-15568: the workspace's own repository on a drive that is gone. It is shown with "Git could not answer" and no click removes it; one
+    /// on a healthy disk keeps its real state, and neither waits longer than the limit.
+    #[test]
+    fn a_workspace_whose_repository_never_answers_stays_and_holds_no_other_up() {
+        let real = Asked::new(|folder| {
+            if folder.components().any(|c| c.as_os_str() == "gone-drive") {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            Ok(folder.to_path_buf())
+        });
+        let top = std::env::temp_dir().join(format!("agora-silent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let ws = Workspaces::open(&top.join("data"), &top.join("wt")).unwrap();
+        let record = |name: &str, project: PathBuf| Record {
+            links: MadeLinks {
+                work: top.join("wt").join(name),
+                admin: project.join(".git").join("worktrees").join("w"),
+                common: project.join(".git"),
+                dotgit: Vec::new(),
+                commondir: Vec::new(),
+                gitdir: Vec::new(),
+                alternates: Alternates::Legacy,
+                trusted_record: None,
+            },
+            checkout: project,
+            branch: "b".into(),
+            created_at_ms: 1,
+            free_since_ms: 1,
+            size_bytes: 77,
+            size_truncated: false,
+            build_output_removed: false,
+        };
+        let gone = record("there", top.join("gone-drive").join("project"));
+        std::fs::create_dir_all(&gone.links.work).unwrap();
+        ws.write(&gone).unwrap();
+        // Its folder is no longer there: found out at once, as on any healthy disk.
+        ws.write(&record("here", top.join("project"))).unwrap();
+        let users = || Users {
+            real: Arc::clone(&real),
+            ..Users::default()
+        };
+        let silent = State::LeftBehind(Reason::GitFailed);
+        for _ in 0..3 {
+            let began = std::time::Instant::now();
+            let listed = ws.list(&users(), 100 * H, true);
+            assert!(began.elapsed() < REAL_WAIT * 2, "{:?}", began.elapsed());
+            let of = |name: &str| listed.iter().find(|l| l.path.ends_with(name)).unwrap();
+            assert_eq!((of("there").state, of("there").size_bytes), (silent, 77));
+            assert_eq!(of("here").state, State::LeftBehind(Reason::Moved));
+        }
+        for by_node in [false, true] {
+            let how = Clean {
+                by_node,
+                older_than_ms: None,
+                dry_run: false,
+                from_window: !by_node,
+            };
+            let there = [gone.links.work.clone()];
+            let done = ws
+                .clean_chosen(&users, 100 * H, &there, how, false, &AtomicBool::new(false))
+                .unwrap();
+            assert_eq!(done[0].action, Action::Kept(silent));
+        }
+        assert!(gone.links.work.is_dir() && ws.file(&gone.links.work, RECORD_EXT).is_file());
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]
