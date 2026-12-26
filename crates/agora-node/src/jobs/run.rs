@@ -686,8 +686,9 @@ fn run_timed(
         } else {
             None
         };
-        // Wherever its thread reads the tree itself.
-        if place.memory_watch.is_some() || apart.is_some() {
+        // Wherever its thread reads the tree itself, and beside a scope: that one is gone with the job's last process, so its last figure
+        // is from while the job still worked.
+        if place.memory_watch.is_some() || apart.is_some() || unit.is_some() {
             watched.own_cpu(pid);
         }
         let looked = agora_platform::try_wait_tree(&mut child, &tree);
@@ -786,7 +787,7 @@ fn run_timed(
             .or(watched.peak)
             .max(reached),
         cpu_ms: found
-            .then_some(scope.cpu_usec / 1000)
+            .then_some(scope.cpu_usec.max(watched.cpu_usec) / 1000)
             .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000))
             .or((place.memory_watch.is_some() || apart.is_some())
                 .then_some(watched.cpu_usec / 1000)),
