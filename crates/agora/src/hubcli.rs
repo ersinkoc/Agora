@@ -853,7 +853,8 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 }));
             // ADR-0019 Amendment C: from here this hub is up, so a database it brought up to date stays; a hub that ends with an error
             // before this puts the one of before back (below). Not said is not served: later writes could be lost otherwise.
-            agora_hub::store::raise::stands(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+            agora_hub::store::raise::stands(&dir.join("hub.db"), env!("CARGO_PKG_VERSION"))
+                .map_err(|e| e.to_string())?;
             tokio::spawn(sweep_raised(dir.join("hub.db")));
             // ADR-0019 Amendment C, C3 step 3 (t-5509): under `agora supervise hub` of a release that restarts into an update (it
             // names the program it runs), the owner's `HubRestart` restarts the hub into the release its machine's node put in place,

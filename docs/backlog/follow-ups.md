@@ -734,11 +734,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the window now suggests checking `agora status`. Only the machine can confirm that an administrator must act.
   Reporting that state to the window needs a field and an ADR. A systemd timer could take up a waiting release even
   if the path unit stopped, at the cost of a larger setup.
-- **An update that raises the hub store's version leaves no way back for the put-back** (t-15214, 2026-12-24). When a new hub does not say
-  it is up within 60 seconds, its supervisor puts the previous program back (`crates/agora/src/supervise.rs` `HubUpdater::put_back`), and
-  that one refuses a store file of a higher `SCHEMA_VERSION`: the hub stays down until a person restores a backup. The version is still
-  29, as in 0.3.78 to 0.3.100. Before a change that must raise it: keep a copy of the file from before the migration that the put-back can
-  use, or refuse the update beforehand. The supervisor that decides is the old release's, so the new hub has to carry the way out.
+- **The first release that raises the hub database's version has to come after one with the new supervisor** (t-15539, ADR-0019). A
+  machine that jumps from 0.3.102 or before straight to it, and whose new hub hangs between the swap and being up, gets only the program
+  back, which refuses the newer file. The kept `hub.db.before-raise` is beside it then. Before `SCHEMA_VERSION` rises: say which release
+  carried the supervisor, and whether the manifest should ask for that one first.
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.

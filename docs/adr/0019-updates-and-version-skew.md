@@ -471,11 +471,12 @@ hub changed `hub.db` in its place, and the release put back refused the newer fi
   putting the old one back later would lose what was written since.
 - **What going back loses** is only what was written between the swap and the hub being up, or by a hub its supervisor never read as up.
   A command such as `agora hub user add`, run by hand in between, is lost.
-- **The supervisor puts the database back before the program** when a new hub hangs or is killed before it is up. It does so, too, when
-  the hub had just said in the note that it is up but was ended before `run/hub.version` was written, and only for the very process it
-  started for that release: never for a raise that an earlier hub ran on. While something else holds the database, neither goes back,
-  and both are tried again. When the hub was still taking the steps after 60 s, `agora status` names that as the reason. The 60 s stay:
-  a standby asks for votes after 90 s without its hub.
+- **The supervisor puts the database back before the program** when a new hub hangs or is killed before it is up. The note names the
+  release whose hub said it is up; while a release is still being checked, its own raise goes back too, however often it was started and
+  whichever supervisor checks it. Never a raise of an earlier release, and never once a hub of the new one wrote `run/hub.version`: then
+  it may have served. Where the database cannot go back (that, something else holds it, or the kept one is gone), the program does not
+  either: the new release is started and checked again. When the steps were not finished in the 60 s, `agora status` names that as the
+  reason. The 60 s stay: a standby asks for votes after 90 s without its hub.
 - **Nothing else is put back.** Only a database that is still at the version the raise made is taken away. A backup restored since then
   by the older program stays.
 - **The files beside it.** A replay checkpoint (ADR-0135) of the new hub is refused by the old one: it carries the version of the program
@@ -490,7 +491,9 @@ hub changed `hub.db` in its place, and the release put back refused the newer fi
   is removed 7 days after the raise.
 - **What stays open under an older supervisor.** When the new hub hangs or is killed after the swap and before it is up, an older
   supervisor puts back only the program, which then refuses the newer database. Such a supervisor also ends a raise that takes longer
-  than its 60 s; the database is unchanged then, but that release counts as failed on that machine.
+  than its 60 s; the database is unchanged then, but that release counts as failed on that machine. So an update that jumps
+  from 0.3.102 or before straight to a release that raises the version has no way back by itself between the swap and the hub being up:
+  the first release that raises it should come after one with this supervisor.
 
 ## Amendment D: restart a machine's Agora or the hub from the window, without an update (Accepted 2026-12-11, t-6172)
 

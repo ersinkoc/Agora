@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agora_core::restart::{Ending, Next, RestartRule, Restarts};
+use agora_hub::store::raise::Back;
 use agora_i18n::{key, Arg};
 
 use crate::frontdoor::{self, Claim, LockInfo, Role};
@@ -530,6 +531,8 @@ impl Updater for NodeUpdater {
 pub(crate) struct HubUpdater {
     program: PathBuf,
     run: PathBuf,
+    /// The hub's database: put back before the program, which could not open a newer one.
+    database: PathBuf,
     /// The home's node's data folder (`<home>/data`, where `agora node run` keeps it when the front door starts it).
     node_data: PathBuf,
     handoff: Option<crate::hubrestart::Handoff>,
@@ -545,11 +548,38 @@ pub(crate) struct HubUpdater {
 /// after its wait. So the home's node is ended only once it has run longer than that refusal time.
 const NODE_BACK_SETTLE: Duration = Duration::from_secs(11);
 
+/// `<home>/run/hub.raise-too-slow`: the release that was put back while it still brought the hub's database up to date, for
+/// `agora status`.
+const SLOW_RAISE_FILE: &str = "hub.raise-too-slow";
+
+fn write_slow_raise(run_dir: &Path, version: Option<&str>) -> std::io::Result<()> {
+    let file = run_dir.join(SLOW_RAISE_FILE);
+    match version {
+        Some(v) => agora_platform::write_private(&file, format!("{v}\n").as_bytes()),
+        None => match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The release a too slow raise kept out, while a hub older than it runs (`running`).
+pub(crate) fn slow_raise(run_dir: &Path, running: &str) -> Option<String> {
+    let text =
+        agora_platform::read_small_regular_file_no_follow(&run_dir.join(SLOW_RAISE_FILE), 256)
+            .ok()?;
+    let version = std::str::from_utf8(&text).ok()?.trim().to_string();
+    (agora_protocol::release::version_shape(&version)
+        && agora_protocol::release::newer(&version, running))
+    .then_some(version)
+}
+
 impl HubUpdater {
-    pub(crate) fn new(program: PathBuf, home: &Path) -> Self {
+    pub(crate) fn new(program: PathBuf, home: &Path, hub_dir: &Path) -> Self {
         let at = home.to_path_buf();
         Self {
             program,
+            database: hub_dir.join("hub.db"),
             run: home.join("run"),
             node_data: home.join("data"),
             handoff: None,
@@ -621,7 +651,23 @@ impl Updater for HubUpdater {
         let Some(h) = self.handoff.clone() else {
             return Ok(None);
         };
+        // ADR-0019 Amendment C: the program of before opens no database a newer one brought up to date. When it cannot be put back now,
+        // neither is the program, and both are tried again: the release is started and checked once more. It stays when a hub of it wrote
+        // `run/hub.version`, which a supervisor stopped at that moment did not read: that hub may have served.
+        let ran = crate::hubrestart::read_started(&self.run).is_some_and(|(v, _)| v == h.version);
+        let back = agora_hub::store::raise::go_back(&self.database, &h.version, ran)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        if back == Back::Stays {
+            return Err(std::io::Error::other(
+                "the hub's database is this release's now, and the one before cannot open it",
+            ));
+        }
         agora_platform::replace_program(&h.previous, &self.program)?;
+        // Best effort: without it `agora status` does not name the reason.
+        let _ = write_slow_raise(
+            &self.run,
+            (back == Back::Unfinished).then_some(h.version.as_str()),
+        );
         self.handoff = None;
         Ok(self.node_goes_back(&h))
     }
@@ -1319,7 +1365,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
             agora_node::updates::SUPERVISOR_UPDATE,
         )
         .env(agora_node::updates::PROGRAM_ENV, &program);
-        let u = HubUpdater::new(program, &h);
+        let u = HubUpdater::new(program, &h, &m.hub_dir);
         u.clean_leftovers();
         hub_updates = Some(u);
     }
@@ -2325,7 +2371,7 @@ mod tests {
         let run = home.join("run");
         std::fs::create_dir_all(&run).unwrap();
         let mut node = NodeUpdater::new(home.join("bin/agora"), run.clone());
-        let mut hub = HubUpdater::new(home.join("bin/agora"), &home);
+        let mut hub = HubUpdater::new(home.join("bin/agora"), &home, &home.join("hub"));
         agora_node::updates::mark_restart(&run, 41).unwrap();
         assert!(!hub.asked_restart(41));
         assert!(node.asked_restart(41));
@@ -2683,7 +2729,7 @@ mod tests {
             previous: beside(&program, ".previous"),
         };
         let ended = Arc::new(Mutex::new(Vec::new()));
-        let mut u = HubUpdater::new(program.clone(), &dir);
+        let mut u = HubUpdater::new(program.clone(), &dir, &dir.join("hub"));
         let e = Arc::clone(&ended);
         u.end_node = Box::new(move |pid| e.lock().unwrap().push(pid));
         u.settle = Duration::from_millis(600);
@@ -2755,6 +2801,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0019 Amendment C: a new hub that raised the database and did not come up. The database of before is back when the program is;
+    /// while the database is held, neither goes back; a raise that was cut short is remembered as the reason.
+    #[test]
+    fn a_put_back_brings_the_hubs_database_of_before_first() {
+        use crate::hubrestart::Handoff;
+        use agora_hub::store::SqliteStore;
+        use agora_node::updates::{beside, EXIT_UPDATE};
+        let dir = std::env::temp_dir().join(format!("agora-hub-database-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (run_dir, hub) = (dir.join("run"), dir.join("hub"));
+        for d in [&run_dir, &hub, &dir.join("data")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let db = hub.join("hub.db");
+        let version = || -> i64 {
+            rusqlite::Connection::open(&db)
+                .unwrap()
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap()
+        };
+        drop(SqliteStore::open(&db).unwrap());
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE plugin_grants DROP COLUMN package_sha256; PRAGMA user_version = 28;",
+            )
+            .unwrap();
+        let program = dir.join("agora");
+        let mut u = HubUpdater::new(program.clone(), &dir, &hub);
+        let mut handed = || {
+            std::fs::write(&program, b"new").unwrap();
+            std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+            Handoff {
+                version: "0.3.70".into(),
+                sha256: "e".repeat(64),
+                previous: beside(&program, ".previous"),
+            }
+            .write(&run_dir)
+            .unwrap();
+            let end = End {
+                code: EXIT_UPDATE,
+                signal: 0,
+            };
+            assert_eq!(u.handed_over(end), Some("0.3.70".into()));
+        };
+        // Killed after the swap; first something still holds the database.
+        handed();
+        let store = SqliteStore::open(&db).unwrap();
+        assert!(version() > 28);
+        assert!(u.put_back().is_err());
+        assert_eq!(std::fs::read(&program).unwrap(), b"new");
+        drop(store);
+        assert!(u.put_back().unwrap().is_none());
+        assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        assert_eq!(version(), 28);
+        assert_eq!(slow_raise(&run_dir, "0.3.69"), None);
+        // The same release, started once more after that: the first hub had said it is up (never read), the second hangs. A new
+        // supervisor knows of neither.
+        let mut u = HubUpdater::new(program.clone(), &dir, &hub);
+        let again = || {
+            std::fs::write(&program, b"new").unwrap();
+            std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+            Some(Handoff {
+                version: "0.3.70".into(),
+                sha256: "e".repeat(64),
+                previous: beside(&program, ".previous"),
+            })
+        };
+        u.handoff = again();
+        for _hub in 0..2 {
+            let store = SqliteStore::open(&db).unwrap();
+            agora_hub::store::raise::stands(&db, "0.3.70").unwrap();
+            assert!(u.put_back().is_err(), "held");
+            drop(store);
+        }
+        // Its `run/hub.version` was written: it ran, so neither the database nor the program goes back.
+        crate::hubrestart::write_started(&run_dir, "0.3.70", 1).unwrap();
+        assert!(u.put_back().is_err());
+        assert_eq!(std::fs::read(&program).unwrap(), b"new");
+        assert!(version() > 28);
+        crate::hubrestart::write_started(&run_dir, "0.3.69", 1).unwrap();
+        let mut u = HubUpdater::new(program.clone(), &dir, &hub);
+        u.handoff = again();
+        assert!(u.put_back().unwrap().is_none());
+        assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        assert_eq!(version(), 28);
+        // Killed while it still copied.
+        let mut u = HubUpdater::new(program.clone(), &dir, &hub);
+        u.handoff = Some(Handoff {
+            version: "0.3.70".into(),
+            sha256: "e".repeat(64),
+            previous: beside(&program, ".previous"),
+        });
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        std::fs::write(hub.join("hub.db.raising"), b"half").unwrap();
+        assert!(u.put_back().unwrap().is_none());
+        assert_eq!(version(), 28);
+        assert!(!hub.join("hub.db.raising").exists());
+        assert_eq!(slow_raise(&run_dir, "0.3.69"), Some("0.3.70".into()));
+        // Said only as long as an older hub runs.
+        assert_eq!(slow_raise(&run_dir, "0.3.70"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A stop that comes while the new hub has not said it is up leaves the check to the next supervisor, only while the program is
     /// still that release (its SHA-256) with its previous program beside it.
     #[test]
@@ -2773,22 +2923,28 @@ mod tests {
             sha256: program_sha256(&program).unwrap(),
             previous: beside(&program, ".previous"),
         };
-        let mut u = HubUpdater::new(program.clone(), &dir);
+        let mut u = HubUpdater::new(program.clone(), &dir, &dir.join("hub"));
         u.handoff = Some(handoff.clone());
         u.keep_unchecked();
         assert!(run_dir.join(UNCHECKED_FILE).exists());
-        let mut next = HubUpdater::new(program.clone(), &dir);
+        let mut next = HubUpdater::new(program.clone(), &dir, &dir.join("hub"));
         assert_eq!(next.unchecked(), Some("0.3.70".into()));
         assert!(!run_dir.join(UNCHECKED_FILE).exists(), "taken");
         // The program changed since (put in place by hand): forgotten.
         handoff.keep_unchecked(&run_dir).unwrap();
         std::fs::write(&program, b"other").unwrap();
-        assert_eq!(HubUpdater::new(program.clone(), &dir).unchecked(), None);
+        assert_eq!(
+            HubUpdater::new(program.clone(), &dir, &dir.join("hub")).unchecked(),
+            None
+        );
         // No previous program beside it: forgotten.
         std::fs::write(&program, b"new").unwrap();
         std::fs::remove_file(beside(&program, ".previous")).unwrap();
         handoff.keep_unchecked(&run_dir).unwrap();
-        assert_eq!(HubUpdater::new(program, &dir).unchecked(), None);
+        assert_eq!(
+            HubUpdater::new(program, &dir, &dir.join("hub")).unchecked(),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

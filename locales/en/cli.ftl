@@ -1437,6 +1437,7 @@ status-hub-stepped-down = This machine stepped down and no longer serves request
 status-hub = listens on { $addr }; data folder { $dir }
 status-hub-next = listens on { $addr } now. From the next start: { $next }. Data folder: { $dir }
 status-hub-configured = configured to listen on { $next } at the next start. Data folder: { $dir }
+status-hub-raise-too-slow = Version { $version } was not kept: preparing your Agora's database for it was not finished within a minute. Nothing was lost, and the version before runs. A later version tries again.
 status-hub-database-kept = The last update changed your Agora's database. The one from before is kept in { $path } for { $days ->
     [one] 1 more day
    *[other] { $days } more days

@@ -2636,6 +2636,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         .and_then(|pid| {
                             agora_platform::process_start_time(pid).map(|start| (pid, start))
                         });
+                    if let Some(version) = crate::hubrestart::read_started(&home().join("run"))
+                        .and_then(|(v, _)| crate::supervise::slow_raise(&home().join("run"), &v))
+                    {
+                        detail(
+                            say,
+                            key!("status-hub-raise-too-slow"),
+                            &[("version", version.into())],
+                        );
+                    }
                     let kept = agora_hub::store::raise::kept(
                         &m.hub_dir.join("hub.db"),
                         agora_node::grants::now_ms(),

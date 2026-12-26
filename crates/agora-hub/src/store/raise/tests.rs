@@ -232,9 +232,10 @@ fn a_supervisor_finds_the_database_of_before_after_any_kill() {
                 .join()
                 .is_err()
         );
-        assert_eq!(go_back(&db, None).unwrap(), cut, "{step}");
+        let first = if cut { Back::Unfinished } else { Back::Ready };
+        assert_eq!(go_back(&db, "2.0.0", false).unwrap(), first, "{step}");
         assert_eq!((version(&db), holds(&db)), (28, before()), "{step}");
-        assert!(!go_back(&db, None).unwrap(), "{step}");
+        assert_eq!(go_back(&db, "2.0.0", false).unwrap(), Back::Ready, "{step}");
         assert_eq!(
             names(&db)
                 .into_iter()
@@ -253,7 +254,7 @@ fn a_raise_a_hub_is_up_on_stands_and_its_copy_goes_after_a_week() {
     version_28(&db);
     let s = SqliteStore::open(&db).unwrap();
     assert!(undo(&db).is_err(), "undone under an open database");
-    stands(&db).unwrap();
+    stands(&db, "2.0.0").unwrap();
     s.set_setting("k", b"after").unwrap();
     drop(s);
     assert!(!undo(&db).unwrap());
@@ -274,7 +275,7 @@ fn a_clock_set_back_keeps_the_copy() {
     let (_d, db) = folder("clock");
     version_28(&db);
     drop(SqliteStore::open(&db).unwrap());
-    stands(&db).unwrap();
+    stands(&db, "2.0.0").unwrap();
     let raise = read(&db).unwrap();
     let earlier = raise.at_ms - 1_000;
     assert!(!sweep(&db, earlier).unwrap());
@@ -283,21 +284,36 @@ fn a_clock_set_back_keeps_the_copy() {
     assert!(sweep(&db, earlier + KEPT_FOR_MS).unwrap());
 }
 
-/// A hub that said it is up, but was ended before its supervisor could read so: that supervisor puts the database back with the program.
-/// A raise an earlier hub ran on is never touched for a later one.
+/// A release still under its check whose hub said it is up only to itself: its supervisor puts the database back. Not when it had told
+/// its supervisor too, and never the raise of an earlier release.
 #[test]
-fn only_the_supervisor_of_the_hub_that_raised_it_goes_back_after_it_was_up() {
+fn only_the_check_of_the_release_that_raised_it_goes_back_after_it_was_up() {
     let (_d, db) = folder("window");
     version_28(&db);
     drop(SqliteStore::open(&db).unwrap());
-    stands(&db).unwrap();
-    let (me, at) = read(&db).unwrap().up.unwrap();
-    for other in [None, Some((me + 1, at)), Some((me, at + 60_000))] {
-        assert!(!go_back(&db, other).unwrap());
-        assert_eq!(version(&db), SCHEMA_VERSION, "{other:?}");
-    }
-    go_back(&db, Some((me, at))).unwrap();
+    stands(&db, "2.0.0").unwrap();
+    // A second hub of it, and then one of a later release.
+    stands(&db, "2.0.0").unwrap();
+    stands(&db, "2.1.0").unwrap();
+    assert_eq!(go_back(&db, "2.1.0", false).unwrap(), Back::Ready);
+    assert_eq!(version(&db), SCHEMA_VERSION, "another release's");
+    assert_eq!(go_back(&db, "2.0.0", true).unwrap(), Back::Stays);
+    assert_eq!(version(&db), SCHEMA_VERSION, "it ran");
+    assert_eq!(go_back(&db, "2.0.0", false).unwrap(), Back::Ready);
     assert_eq!((version(&db), holds(&db)), (28, before()));
+}
+
+/// The database of before was removed by hand: the program of before must not come back to one it cannot open.
+#[test]
+fn without_the_kept_database_nothing_goes_back() {
+    let (_d, db) = folder("gone");
+    version_28(&db);
+    drop(SqliteStore::open(&db).unwrap());
+    std::fs::remove_file(read(&db).unwrap().kept).unwrap();
+    for _ in 0..2 {
+        assert_eq!(go_back(&db, "2.0.0", false).unwrap(), Back::Stays);
+    }
+    assert_eq!(version(&db), SCHEMA_VERSION);
 }
 
 /// A command raised it and wrote; then a hub that fails for a reason of its own leaves that alone.
@@ -311,7 +327,7 @@ fn a_failing_hub_leaves_what_a_command_raised() {
     raise.write(&db).unwrap();
     assert!(!undo(&db).unwrap());
     assert_eq!(version(&db), SCHEMA_VERSION);
-    go_back(&db, None).unwrap();
+    assert_eq!(go_back(&db, "2.0.0", false).unwrap(), Back::Ready);
     assert_eq!(version(&db), 28);
 }
 

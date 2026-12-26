@@ -26,8 +26,6 @@ pub const KEPT_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const SPARE_BYTES: u64 = 64 << 20;
 /// Pages copied at once.
 const PAGES: std::os::raw::c_int = 4096;
-/// A supervisor looks at a new hub at once; the clock may be this much off between the two looks.
-const SEEN_LATE_MS: u64 = 2_000;
 
 /// What `hub.db.raised` says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,9 +37,9 @@ pub struct Raise {
     pub at_ms: u64,
     /// The process that raised it.
     pub by: u32,
-    /// The hub (its process, and when) that said it was up on the new database: from then on only its own supervisor puts the old one
-    /// back, when that hub did not get further.
-    pub up: Option<(u32, u64)>,
+    /// The version of the program whose hub said it was up on the new database. From then on only the supervisor that still checks that
+    /// very release puts the old one back ([`go_back`]).
+    pub up: Option<String>,
 }
 
 impl Raise {
@@ -53,13 +51,12 @@ impl Raise {
             .and_then(|k| k.strip_prefix(dest.file_name()?.to_str()?))
             .ok_or_else(|| StoreError("a database path that is not valid UTF-8".into()))?;
         let text = format!(
-            "kept={suffix}\nfrom={}\nto={}\nat_ms={}\nby={}\nup={}\nup_ms={}\n",
+            "kept={suffix}\nfrom={}\nto={}\nat_ms={}\nby={}\nup={}\n",
             self.from,
             self.to,
             self.at_ms,
             self.by,
-            self.up.map_or(0, |u| u.0),
-            self.up.map_or(0, |u| u.1)
+            self.up.as_deref().unwrap_or_default()
         );
         agora_platform::write_private_durable(&beside(dest, NOTE), text.as_bytes())
             .map_err(io_error)
@@ -85,7 +82,7 @@ pub fn read(dest: &Path) -> Option<Raise> {
         to: get("to")?.parse().ok()?,
         at_ms: get("at_ms")?.parse().ok()?,
         by: get("by")?.parse().ok()?,
-        up: Some((get("up")?.parse().ok()?, get("up_ms")?.parse().ok()?)).filter(|u| u.0 != 0),
+        up: Some(get("up")?.to_string()).filter(|v| !v.is_empty()),
     })
 }
 
@@ -227,11 +224,11 @@ fn room_for(dest: &Path, size: u64) -> Result<(), StoreError> {
     }
 }
 
-/// A hub is up on the database at `dest`: the raise it began with, if any, stands.
-pub fn stands(dest: &Path) -> Result<(), StoreError> {
+/// A hub of the program `version` is up on the database at `dest`: the raise it began with, if any, stands.
+pub fn stands(dest: &Path, version: &str) -> Result<(), StoreError> {
     match read(dest) {
         Some(mut raise) if raise.up.is_none() => {
-            raise.up = Some((std::process::id(), now_ms()));
+            raise.up = Some(version.to_string());
             raise.write(dest)
         }
         _ => Ok(()),
@@ -307,23 +304,41 @@ fn undo_alone(alone: &Alone<'_>, wanted: impl Fn(&Raise) -> bool) -> Result<bool
     Ok(true)
 }
 
-/// For the supervisor of a hub that did not come up and has ended, before the program of before is put back: that program finds its own
-/// database. `hub` is that hub's process and when it was first seen: a raise it said it was up on goes back too, since it got no further
-/// (its supervisor never read that it was up), but never one an earlier hub ran on. Gives whether the hub was stopped while it still
-/// brought the database up to date (it took too long).
-pub fn go_back(dest: &Path, hub: Option<(u32, u64)>) -> Result<bool, StoreError> {
+/// What a supervisor found of a raise when it wants to put the program of before back ([`go_back`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Back {
+    /// The program of before finds its own database.
+    Ready,
+    /// The same, and bringing it up to date had not been finished.
+    Unfinished,
+    /// The database stays as the new release made it, and the program of before cannot open it: it must not come back.
+    Stays,
+}
+
+/// For the supervisor that still checks `release`, whose hubs have ended, before the program of before is put back. A raise that nobody
+/// was up on goes back, and one that a hub of `release` itself said it was up on: the check of that release is still open, so its
+/// supervisor never read it. Not when a hub of it had come so far as to say so to its supervisor too (`ran`): then it may have served,
+/// and nothing is taken back. A raise an earlier release was up on is none of this one's, and the program of before knows its form.
+pub fn go_back(dest: &Path, release: &str, ran: bool) -> Result<Back, StoreError> {
     let copying = there(&beside(dest, RAISING))?;
-    let noted = there(&beside(dest, NOTE))?;
+    let unfinished = copying && !there(&beside(dest, NOTE))?;
     if copying {
         let _alone = Alone::take(dest)?;
         remove_with_logs(&beside(dest, RAISING))?;
     }
-    undo_if(dest, |r| match (r.up, hub) {
-        (None, _) => true,
-        (Some((pid, at)), Some((of, seen))) => pid == of && at.saturating_add(SEEN_LATE_MS) >= seen,
-        (Some(_), None) => false,
-    })?;
-    Ok(copying && !noted)
+    let its = |r: &Raise| r.up.is_none() || r.up.as_deref() == Some(release);
+    if let Some(raise) = read(dest).filter(its) {
+        let raised = version_of(dest) == Some(raise.to);
+        if raised && ((ran && raise.up.is_some()) || !there(&raise.kept)?) {
+            return Ok(Back::Stays);
+        }
+        undo_if(dest, its)?;
+    }
+    Ok(if unfinished {
+        Back::Unfinished
+    } else {
+        Back::Ready
+    })
 }
 
 /// What a hub needs to leave its database although parts of it still run: its connection and its lock.
