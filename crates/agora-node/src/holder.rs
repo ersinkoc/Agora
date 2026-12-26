@@ -38,6 +38,11 @@ const END_WAIT: Duration = Duration::from_secs(3);
 const ENDING_WAIT: Duration = Duration::from_secs(1);
 /// After a holder could not be started or reached, new agents run in the node for this long before it is tried again.
 const BACKOFF: Duration = Duration::from_secs(30);
+/// t-13472: how long a node's start waits in all for a holder that does not answer, while an agent of its own runs in it. Asked beside
+/// Git's answers about the projects ([`crate::git::CHECKOUTS_WAIT`]), never after them, so the two together take no longer than one.
+pub(crate) const START_ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// And never past this long after the node began: a new release that does not say it is up within 60 s is put back.
+pub(crate) const START_ANSWER_END: Duration = Duration::from_secs(40);
 /// An answer that took this long is noted in the log (t-13472).
 const SLOW_ANSWER: Duration = Duration::from_secs(3);
 
@@ -1257,6 +1262,23 @@ enum Why {
     Other,
 }
 
+/// The holders a node's start said hello to ([`HolderHub::greet_existing`]). Dropped unused (the start failed): nothing waits on.
+///
+/// Until the attach a holder reads its agents' output for the node, but not when a node before this one had left it and its process
+/// still ended at the hello. A supervisor waits for that end, so it takes a new supervisor beside a node stuck at its end; the output
+/// then waits for the attach.
+#[derive(Default)]
+pub struct Greeting {
+    asked: Vec<(Place, std::thread::JoinHandle<Result<Client, Why>>)>,
+    over: Arc<AtomicBool>,
+}
+
+impl Drop for Greeting {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::Release);
+    }
+}
+
 /// What a new connection handed over: terminals and (ADR-0093) pipe agents.
 struct Opened {
     session: Arc<HolderSession>,
@@ -1264,25 +1286,28 @@ struct Opened {
     pipes: Vec<HeldPipe>,
 }
 
-fn open(
+/// Connects to the holder in `place` and has its answer to hello; nothing is handed over yet. `more`: [`Client::connect_while`].
+fn greet(
     setup: &HolderSetup,
     place: Place,
-    lose_reply: &Arc<AtomicBool>,
     below_passing: bool,
-    spare: Option<&Spare>,
-) -> Result<Opened, Why> {
+    more: &mut dyn FnMut() -> bool,
+) -> Result<Client, Why> {
     let socket = socket_in(&setup.home, place);
-    let end = Instant::now() + BUSY_WAIT;
+    // From the first `Busy` on: the answer itself may have taken long.
+    let mut end = None;
     // `Busy` is "try again" (the holder has not noticed that the node before this one is gone yet), never "a second node exists".
-    let mut client = loop {
+    loop {
         let connected = if below_passing {
-            Client::connect_below_passing(&socket)
+            Client::connect_below_passing_while(&socket, more)
         } else {
-            Client::connect(&socket)
+            Client::connect_while(&socket, more)
         };
         match connected {
-            Ok(c) => break c,
-            Err(LinkError::Refused(Refusal::Busy, _)) if Instant::now() < end => {
+            Ok(c) => return Ok(c),
+            Err(LinkError::Refused(Refusal::Busy, _))
+                if Instant::now() < *end.get_or_insert_with(|| Instant::now() + BUSY_WAIT) =>
+            {
                 std::thread::sleep(Duration::from_millis(100));
             }
             Err(LinkError::Io(e))
@@ -1306,7 +1331,17 @@ fn open(
             }
             Err(_) => return Err(Why::Other),
         }
-    };
+    }
+}
+
+/// Takes what the greeted holder in `place` keeps.
+fn open(
+    setup: &HolderSetup,
+    place: Place,
+    lose_reply: &Arc<AtomicBool>,
+    mut client: Client,
+    spare: Option<&Spare>,
+) -> Result<Opened, Why> {
     let (pid, start) = (client.holder_pid, client.holder_start);
     let watch = ProcessWatch::open(pid, start).map_err(|_| Why::Other)?;
     // t-13472: asked before the attach, which would take their terminals and buffered output.
@@ -1632,13 +1667,9 @@ impl HolderHub {
     }
 
     fn open(&self, place: Place, spare: Option<&Spare>) -> Result<Opened, Why> {
-        open(
-            &self.setup,
-            place,
-            &self.lose_reply,
-            self.below_passing.load(Ordering::Acquire),
-            spare,
-        )
+        let below_passing = self.below_passing.load(Ordering::Acquire);
+        let client = greet(&self.setup, place, below_passing, &mut || false)?;
+        open(&self.setup, place, &self.lose_reply, client, spare)
     }
 
     fn take(&self, st: &mut HubState, session: &Arc<HolderSession>) {
@@ -1650,21 +1681,86 @@ impl HolderHub {
         self.current().sessions[at] = Some(Arc::clone(session));
     }
 
-    /// At the node's start: attaches to the holders that are already running (what a node before this one left), each with the terminals
-    /// and output it holds. Empty when none runs or none can be used (then agents run in the node).
-    pub fn attach_existing(&self) -> Vec<(Arc<HolderSession>, Vec<Held>, Vec<HeldPipe>)> {
+    /// At the node's start: says hello to the holders that run (what a node before this one left), each on a thread of its own, so the
+    /// start goes on meanwhile. One that does not answer is waited for until `until` while it lives and `keeps` says that an agent of
+    /// this node runs in it (pid, start time): what is not taken up now waits for the node's next start.
+    pub fn greet_existing(
+        &self,
+        until: Instant,
+        keeps: impl Fn((u32, u64)) -> bool + Clone + Send + 'static,
+    ) -> Greeting {
+        let mut greeting = Greeting::default();
         if !agora_platform::HOLDER_BUILT {
-            return Vec::new();
+            return greeting;
         }
-        let mut st = self.st();
-        Place::ALL
+        for place in Place::ALL {
+            let setup = self.setup.clone();
+            let below_passing = self.below_passing.load(Ordering::Acquire);
+            let (over, keeps) = (Arc::clone(&greeting.over), keeps.clone());
+            let ask = move || {
+                let mut kept = None;
+                let mut waited = false;
+                let from = Instant::now();
+                let greeted = greet(&setup, place, below_passing, &mut || {
+                    let on = !over.load(Ordering::Acquire)
+                        && !crate::stop_or_shutdown()
+                        && Instant::now() < until
+                        && crate::holder_note::read_identity(&setup.home, place).is_some_and(
+                            |(pid, start, _)| *kept.get_or_insert_with(|| keeps((pid, start))),
+                        );
+                    waited |= on;
+                    on
+                });
+                if waited {
+                    // Operational log, not UI text.
+                    crate::log_line!(
+                        "holder: it was slow to answer this start and keeps agents: waited {:.0} s, {}",
+                        from.elapsed().as_secs_f32(),
+                        if greeted.is_ok() {
+                            "it answered"
+                        } else {
+                            "no answer: this start goes on without them"
+                        }
+                    );
+                }
+                greeted
+            };
+            // One that cannot be asked now is left to the first agent's start, as one that did not answer.
+            if let Ok(asked) = std::thread::Builder::new()
+                .name("holder-hello".into())
+                .spawn(ask)
+            {
+                greeting.asked.push((place, asked));
+            }
+        }
+        greeting
+    }
+
+    /// Attaches to the holders that answered, each with the terminals and output it holds. Empty when none runs or none can be used (then
+    /// agents run in the node).
+    pub fn attach_greeted(
+        &self,
+        mut greeting: Greeting,
+    ) -> Vec<(Arc<HolderSession>, Vec<Held>, Vec<HeldPipe>)> {
+        let asked = std::mem::take(&mut greeting.asked);
+        let answered: Vec<_> = asked
             .into_iter()
-            .filter_map(|place| {
-                let opened = self.open(place, None).ok()?;
+            .filter_map(|(place, asked)| Some((place, asked.join().ok()?.ok()?)))
+            .collect();
+        let mut st = self.st();
+        answered
+            .into_iter()
+            .filter_map(|(place, client)| {
+                let opened = open(&self.setup, place, &self.lose_reply, client, None).ok()?;
                 self.take(&mut st, &opened.session);
                 Some((opened.session, opened.held, opened.pipes))
             })
             .collect()
+    }
+
+    /// Both at once, waiting for no late answer.
+    pub fn attach_existing(&self) -> Vec<(Arc<HolderSession>, Vec<Held>, Vec<HeldPipe>)> {
+        self.attach_greeted(self.greet_existing(Instant::now(), |_| false))
     }
 
     /// A live session for a new agent: of a holder with the newest link version, started when none runs and a place is free; else of an

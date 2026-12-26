@@ -164,8 +164,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Unix it asks for 1 MiB of room, which a system may cut (Linux by `net.core.wmem_max`: about 200 KiB of the link's small pieces where
   that is the default 208 KiB); on Windows the pipe has 64 KiB. Keeping a half-sent frame and sending the rest once the keeper reads
   again would close it.
-- **Agents of a keeper that was silent at the node's start wait for the next start** (t-13472). They run on and are shown as interrupted,
-  still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
+- **Agents of a keeper that was silent for 30 s at the node's start wait for the next start** (t-13472; the start waits that long while a
+  living agent of its own runs in it, else 10 s). They run on and are shown as interrupted, still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
   of the start (hooks files, kept sessions, job recipes) to spare them first. The window says that such an agent is taken up
   at the next start (ADR-0202 decision 3).
 - **A few Mesh waits still look ten times a second** (t-13368). A quiet connection and one that waits in `inbox_wait` sleep now. What is

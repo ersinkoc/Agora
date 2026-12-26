@@ -71,6 +71,15 @@ can then say "still running; Agora takes it up when it next starts on that machi
 
 **What the person gets.** No promise that is not kept. It changes `schema/` (append only), so it needs the maintainer's yes.
 
+## Note 2026-12-26: a node's start (t-13472)
+
+A start still waits 10 s for a keeper's first answer. While the keeper lives and the node's ledger names a living agent in it, it now
+waits on, up to 30 s in all and never past 40 s after the node began. It is the same link all the time, and the start asks Git about its
+projects meanwhile: the two waits overlap, so a keeper and a drive that both say nothing do not bring an update near the 60 s after which
+it is put back. Where a supervisor is gone and its node hangs at its very end, the agents' output waits until the new node takes them up,
+up to these 40 s; nothing is lost. A keeper that dies and a stop end the wait at once. After it, all is as before: the agents run on, and the next start
+takes them up.
+
 ## Alternatives considered
 
 - **Wait longer than 10 s.** The number moves, the loss stays, and every caller that waits under the supervisor's lock waits longer.

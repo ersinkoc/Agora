@@ -117,6 +117,18 @@ impl Node {
         // Only a process that catches stop requests (`agora node`) ever has one.
         ledger.stops_when(crate::stop_or_shutdown);
         events.set_ledger(Arc::clone(&ledger));
+        // ADR-0079: hello to the agents' holders, answered while the start goes on; what they keep is taken up further down.
+        let holder = holder.map(|setup| {
+            let hub = Arc::new(crate::holder::HolderHub::new(setup));
+            let until = (Instant::now() + crate::holder::START_ANSWER_WAIT)
+                .min(began + crate::holder::START_ANSWER_END);
+            // t-13472: by the ledger, the holder and the process (its pid and start time).
+            let known = Arc::clone(&ledger);
+            let greeting = hub.greet_existing(until, move |holder| {
+                known.entries().iter().any(|e| e.left_in(holder, e.pid))
+            });
+            (hub, greeting)
+        });
         // ADR-0089, #1147: the store of chat transcripts, and the node's secret values it reads, which every event that carries the
         // agent's own words has replaced (from the first event recorded, the agents taken up included).
         let policy = read_policy(&cfg.data_dir.join(POLICY_FILE));
@@ -444,10 +456,16 @@ impl Node {
         // t-6465: opened first, so the holder's take-up finds a held agent started just before the node went (t-6472 follow-up).
         let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
         let mut holder_confined = crate::holder::HolderConfined::new(hold_confined, None);
-        if let Some(setup) = holder {
-            let hub = Arc::new(crate::holder::HolderHub::new(setup));
+        if let Some((hub, greeting)) = holder {
             let from = Instant::now();
-            taken_up = take_up_held(&hub, &mut sup, &ledger, cfg, &spawn_record.rows_now());
+            taken_up = take_up_held(
+                &hub,
+                greeting,
+                &mut sup,
+                &ledger,
+                cfg,
+                &spawn_record.rows_now(),
+            );
             taking_up = from.elapsed();
             holder_confined =
                 crate::holder::HolderConfined::new(hold_confined, Some(Arc::clone(&hub)));

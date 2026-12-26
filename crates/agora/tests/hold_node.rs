@@ -1735,6 +1735,161 @@ fn late_costs_no_agent(tag: &str, launch: &[String]) {
     assert!(alive(pids[1]));
 }
 
+/// Two agents in a holder that says nothing when the next node starts: that node, how long its start took, and the agents' processes.
+/// `meanwhile` is run beside the start, from its beginning on, with the holder's process.
+#[cfg(unix)]
+fn start_beside_a_silent_keeper(
+    rig: &Rig,
+    meanwhile: impl FnOnce(u32) + Send,
+) -> (Node, Duration, [(String, u32); 2]) {
+    let node = rig.node();
+    let agents = [(); 2].map(|()| {
+        let id = rig.launch(&node);
+        wait_for("ready", || screen(&node, &id).contains("ready"));
+        wait_for("the holder in the ledger", || {
+            node.ledger
+                .get(&id)
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+        });
+        let pid = pid_of(&node, &id);
+        (id, pid)
+    });
+    let keeper = keeper_of(rig);
+    drop(node);
+    let stopped = Stopped::new(keeper);
+    let began = Instant::now();
+    let (node, took) = std::thread::scope(|s| {
+        s.spawn(|| {
+            meanwhile(keeper);
+            drop(stopped);
+        });
+        let node = rig.node();
+        (node, began.elapsed())
+    });
+    (node, took, agents)
+}
+
+/// The agents are the node's as before: the same processes, none started twice, and they answer.
+#[cfg(unix)]
+fn taken_up(rig: &Rig, node: &Node, agents: &[(String, u32)], word: &str) {
+    for (id, pid) in agents {
+        assert!(held(node, id), "{id} was not taken up");
+        assert_eq!(pid_of(node, id), *pid);
+        type_into(node, id, &format!("{word}{ENTER}"));
+        wait_for("its answer", || {
+            screen(node, id).contains(&format!("got-{word}"))
+        });
+    }
+    assert_eq!(noted(rig).len(), agents.len(), "one was started again");
+}
+
+/// t-13472: the holder of this home's agents answers the start of the node only after `silent`: the start waits, and has them all.
+#[cfg(unix)]
+fn a_start_waits_for_a_keeper_silent_for(tag: &str, silent: Duration) {
+    let rig = Rig::new(tag, &noting());
+    let (node, took, agents) = start_beside_a_silent_keeper(&rig, |_| std::thread::sleep(silent));
+    taken_up(&rig, &node, &agents, "one");
+    assert!(took < silent + Duration::from_secs(5), "{took:?}");
+    // One node and one link: the holder is the same, and a new agent runs in it too.
+    let third = rig.launch(&node);
+    assert!(held(&node, &third), "it did not run in the holder");
+}
+
+/// Past the time a start has, the node comes up without them; they run on, nothing is ended, and the next start has them.
+#[cfg(unix)]
+fn a_start_beside_a_keeper_silent_for_45_s_leaves_its_agents_to_the_next() {
+    let rig = Rig::new("wait45", &noting());
+    let (node, took, agents) =
+        start_beside_a_silent_keeper(&rig, |_| std::thread::sleep(Duration::from_secs(45)));
+    assert!(took < Duration::from_secs(40), "{took:?}");
+    for (id, pid) in &agents {
+        assert!(alive(*pid), "an agent was ended");
+        let e = node.ledger.get(id).expect("its entry");
+        assert!(e.interrupted() && e.still_running(), "{e:?}");
+    }
+    drop(node);
+    let node = rig.node();
+    taken_up(&rig, &node, &agents, "two");
+}
+
+/// A holder that dies while a start waits for it is not waited for any longer.
+#[cfg(unix)]
+fn a_start_does_not_wait_on_for_a_keeper_that_died() {
+    let rig = Rig::new("waitdies", &noting());
+    let (node, took, _) = start_beside_a_silent_keeper(&rig, |keeper| {
+        std::thread::sleep(Duration::from_secs(14));
+        let done = Command::new("kill")
+            .args(["-KILL", &keeper.to_string()])
+            .status();
+        assert!(done.expect("kill").success());
+    });
+    assert!(took > Duration::from_secs(13), "it did not wait: {took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    let id = rig.launch(&node);
+    wait_for("a new agent", || screen(&node, &id).contains("ready"));
+}
+
+/// A holder that keeps no agent of this node is waited for no longer than before.
+#[cfg(unix)]
+fn a_start_does_not_wait_on_for_a_keeper_without_a_living_agent() {
+    let rig = Rig::new("waitnone", &noting());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("ready", || screen(&node, &id).contains("ready"));
+    wait_for("the holder in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    let pid = pid_of(&node, &id);
+    let keeper = keeper_of(&rig);
+    drop(node);
+    let stopped = Stopped::new(keeper);
+    let done = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    assert!(done.expect("kill").success());
+    let began = Instant::now();
+    let node = rig.node();
+    let took = began.elapsed();
+    drop(stopped);
+    drop(node);
+    assert!(took < Duration::from_secs(15), "{took:?}");
+}
+
+/// Each in a home of its own, beside each other: they mostly wait.
+#[cfg(unix)]
+#[test]
+fn a_start_beside_a_silent_keeper_waits_where_it_pays() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let runs: [(&str, fn()); 5] = [
+        ("silent for 15 s", || {
+            a_start_waits_for_a_keeper_silent_for("wait15", Duration::from_secs(15));
+        }),
+        ("silent for 25 s", || {
+            a_start_waits_for_a_keeper_silent_for("wait25", Duration::from_secs(25));
+        }),
+        (
+            "silent for 45 s",
+            a_start_beside_a_keeper_silent_for_45_s_leaves_its_agents_to_the_next,
+        ),
+        ("dies", a_start_does_not_wait_on_for_a_keeper_that_died),
+        (
+            "no living agent",
+            a_start_does_not_wait_on_for_a_keeper_without_a_living_agent,
+        ),
+    ];
+    let bad: Vec<_> = runs
+        .map(|(what, run)| (what, std::thread::spawn(run)))
+        .into_iter()
+        .filter_map(|(what, run)| run.join().is_err().then_some(what))
+        .collect();
+    assert!(bad.is_empty(), "failed: {bad:?}");
+}
+
 /// ADR-0202 decision 1: a node that ends while its holder is late leaves the agents to the next one, which takes them all up; the agent
 /// of a start whose answer nobody waited for runs on for nobody.
 #[cfg(unix)]

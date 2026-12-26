@@ -1955,6 +1955,8 @@ impl std::fmt::Debug for KeptSpawn {
 
 /// How long the node waits for the holder's answer to begin.
 const REPLY_WAIT: Duration = Duration::from_secs(10);
+/// How often a hello that waits on ([`Client::connect_while`]) is asked whether it still should.
+const LOOK_WAIT: Duration = Duration::from_millis(200);
 
 /// Room asked for on the node's side of the link. A holder that reads nothing for a while must still take a whole start (its command and
 /// environment), so that the node waits for the answer ([`LinkError::Late`], ADR-0202); a frame that does not go out within
@@ -2027,34 +2029,43 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
+        Self::connect_while(socket, &mut || false)
+    }
+
+    /// [`Self::connect`]; while no byte of an answer to a hello came, `more` says after [`REPLY_WAIT`], and then every [`LOOK_WAIT`],
+    /// whether to wait on. It is the same connection all the time, so a holder that wakes finds one node, asked once.
+    pub(crate) fn connect_while(
+        socket: &Path,
+        more: &mut dyn FnMut() -> bool,
+    ) -> Result<Self, LinkError> {
         // ADR-0118 Amendment E: version 9 first; a holder of 8 or older refuses it and is greeted down the same chain as before.
-        match Self::connect_with_version(socket, LINK_VERSION_TOKEN) {
+        match Self::hello(socket, LINK_VERSION_TOKEN, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_TOKEN => {}
             other => return other,
         }
         // ADR-0160 Amendment D: version 8 next; a holder of 7 or older refuses it and is greeted down the same chain as before.
-        match Self::connect_with_version(socket, LINK_VERSION_KEPT) {
+        match Self::hello(socket, LINK_VERSION_KEPT, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_KEPT => {}
             other => return other,
         }
         // ADR-0160 Amendment A: version 7 next; a holder of 6 or older refuses it and is greeted down the same chain as before.
-        match Self::connect_with_version(socket, LINK_VERSION_CONFINED) {
+        match Self::hello(socket, LINK_VERSION_CONFINED, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_CONFINED => {}
             other => return other,
         }
-        match Self::connect_with_version(socket, LINK_VERSION_VT) {
+        match Self::hello(socket, LINK_VERSION_VT, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_VT => {}
             other => return other,
         }
-        match Self::connect_with_version(socket, LINK_VERSION_TERMINAL_AGENT) {
+        match Self::hello(socket, LINK_VERSION_TERMINAL_AGENT, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v))
                 if v < LINK_VERSION_TERMINAL_AGENT => {}
             other => return other,
         }
         // ADR-0162 (b): a holder of version 3 answers `Hello(4)` with `VersionMismatch` and is greeted again as before.
-        match Self::connect_with_version(socket, LINK_VERSION_PASS) {
+        match Self::hello(socket, LINK_VERSION_PASS, more) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_PASS => {
-                Self::connect_below_passing(socket)
+                Self::connect_below_passing_while(socket, more)
             }
             other => other,
         }
@@ -2063,7 +2074,14 @@ impl Client {
     /// [`Self::connect`] at link version 3 at most: what a node meets at a holder from before ADR-0162 (b) (tests).
     #[doc(hidden)]
     pub fn connect_below_passing(socket: &Path) -> Result<Self, LinkError> {
-        match Self::connect_with_version(socket, LINK_VERSION_PROOF) {
+        Self::connect_below_passing_while(socket, &mut || false)
+    }
+
+    pub(crate) fn connect_below_passing_while(
+        socket: &Path,
+        more: &mut dyn FnMut() -> bool,
+    ) -> Result<Self, LinkError> {
+        match Self::hello(socket, LINK_VERSION_PROOF, more) {
             // ADR-0137: a holder of an older version cannot prove it holds the key, so it is never taken. Where nothing else proves
             // who serves the endpoint (Windows) it is not this user's holder as far as the node can tell. On Unix the endpoint lies in
             // the owner-only `run` folder, so it is this home's holder, only too old: it was taken for one release, and since
@@ -2081,6 +2099,14 @@ impl Client {
 
     /// As [`Self::connect`] with another version (tests of the mismatch rule). `Refused(VersionMismatch, v)` carries the holder's.
     pub fn connect_with_version(socket: &Path, version: u16) -> Result<Self, LinkError> {
+        Self::hello(socket, version, &mut || false)
+    }
+
+    fn hello(
+        socket: &Path,
+        version: u16,
+        more: &mut dyn FnMut() -> bool,
+    ) -> Result<Self, LinkError> {
         let mut stream = agora_platform::local_connect(socket)?;
         stream.grow_send_buffer(REQUEST_ROOM);
         stream.set_read_timeout(Some(REPLY_WAIT))?;
@@ -2101,7 +2127,11 @@ impl Client {
         // terminal reference here (`StartedRef`/`TerminalRef`) is never imported: it is `Malformed` below, and the handles it names,
         // which may be the node's own for something else, are neither taken nor closed (review of M2.6, finding 1). A terminal that
         // came beside the frame (Unix) is this process's own new descriptor, closed as it is dropped.
-        let answer = match read_frame(&mut stream, REPLY_WAIT)? {
+        let mut first = read_frame(&mut stream, REPLY_WAIT)?;
+        while first.is_none() && more() {
+            first = read_frame(&mut stream, LOOK_WAIT)?;
+        }
+        let answer = match first {
             Some((payload, _beside)) => Reply::decode(&payload)?,
             None => return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut))),
         };

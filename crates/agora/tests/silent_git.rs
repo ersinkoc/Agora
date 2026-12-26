@@ -11,6 +11,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use agora_node::control::Client;
+use agora_node::holder_note::{read_identity, Place};
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
@@ -128,6 +129,13 @@ impl Drop for Rig {
     fn drop(&mut self) {
         // Every `git` that still waits ends.
         let _ = std::fs::remove_file(self.root.join("silent"));
+        // The holder of a node that had one, with its agents.
+        for place in Place::ALL {
+            if let Some((pid, _, _)) = read_identity(&self.root, place) {
+                signal("-CONT", pid);
+                let _ = agora_platform::terminate_process(pid);
+            }
+        }
         if std::thread::panicking() {
             eprintln!("the rig's home is kept at {}", self.root.display());
         } else {
@@ -141,6 +149,20 @@ struct RealNode(std::process::Child);
 
 impl RealNode {
     fn start(rig: &Rig, resume: &str, project: bool, most: Duration) -> RealNode {
+        let node = Self::spawn(rig, resume, project, false);
+        node.up(rig, most);
+        node
+    }
+
+    fn up(&self, rig: &Rig, most: Duration) {
+        wait_for("the node's socket", most, || {
+            Client::connect(&rig.root.join("node.sock")).is_ok()
+        });
+    }
+
+    /// `kept`: it holds the home's role lock, as under `agora supervise node`, so its agents run in a holder and outlive it.
+    fn spawn(rig: &Rig, resume: &str, project: bool, kept: bool) -> RealNode {
+        use std::io::Write;
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -149,24 +171,29 @@ impl RealNode {
         let _ = std::fs::remove_file(rig.root.join("node.sock"));
         let path = std::env::var_os("PATH").unwrap();
         let path = std::iter::once(rig.root.join("bin")).chain(std::env::split_paths(&path));
-        let node = RealNode(
-            Command::new(AGORA)
-                .args(["node", "run", "--resume", resume])
-                .args(project.then_some("--project"))
-                .args(project.then_some(&rig.folder))
-                .env("AGORA_HOME", &rig.root)
-                .env("PATH", std::env::join_paths(path).unwrap())
-                .current_dir(&rig.root)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(log)
-                .spawn()
-                .unwrap(),
-        );
-        wait_for("the node's socket", most, || {
-            Client::connect(&rig.root.join("node.sock")).is_ok()
-        });
-        node
+        // The shell becomes the node, with its number and start time, once the lock names them.
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read go; exec \"$0\" \"$@\" </dev/null", AGORA])
+            .args(["node", "run", "--resume", resume])
+            .args(project.then_some("--project"))
+            .args(project.then_some(&rig.folder))
+            .env("AGORA_HOME", &rig.root)
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .current_dir(&rig.root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let lock = rig.root.join("run/node.lock");
+        if kept {
+            let start = agora_platform::process_start_time(child.id()).unwrap();
+            std::fs::write(lock, format!("{} {start} test\n", child.id())).unwrap();
+        } else {
+            let _ = std::fs::remove_file(lock);
+        }
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        RealNode(child)
     }
 
     /// Told to end; how long it took.
@@ -187,6 +214,13 @@ impl Drop for RealNode {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn signal(which: &str, pid: u32) {
+    let done = Command::new("kill")
+        .args([which, &pid.to_string()])
+        .status();
+    assert!(done.unwrap().success());
 }
 
 /// The agent's entry in the ledger file.
@@ -244,6 +278,18 @@ impl Rig {
         drop(node);
         assert_eq!(self.starts(), 1);
         id
+    }
+
+    /// An agent in a holder, whose node was ended at once: its id and the holder.
+    fn kept(&self) -> (String, u32) {
+        let node = RealNode::spawn(self, "ask", false, true);
+        node.up(self, SOON);
+        let id = self.launch(&mut self.client());
+        wait_for("the agent's holder and session on disk", SOON, || {
+            let e = ledger_entry(self, &id);
+            e.pid != 0 && e.holder_pid != 0 && !e.session_id.is_empty()
+        });
+        (id.clone(), ledger_entry(self, &id).holder_pid)
     }
 
     /// The next node, which brings that agent back by itself and waits for Git: up all the same, and the agent waits.
@@ -358,4 +404,53 @@ fn an_agent_waits_for_the_person_once_its_folder_is_not_listed() {
     let node = RealNode::start(&rig, "ask", false, SOON);
     wait_for("the agent to come back", SOON, || rig.runs(&id));
     node.end();
+}
+
+/// t-13472: the two waits of a start together, each to its end: Git never answers for a project and for the folder of an agent that is
+/// to go on, and the holder of another agent never answers either. An update would be put back after 60 s (`UPDATE_START_WAIT`).
+#[test]
+fn a_silent_git_and_a_silent_keeper_together_hold_up_no_start() {
+    let rig = Rig::new("both");
+    let waits = rig.interrupted();
+    let (id, keeper) = rig.kept();
+    let pid = ledger_entry(&rig, &id).pid;
+    rig.silent(true);
+    signal("-STOP", keeper);
+    let began = Instant::now();
+    let node = RealNode::spawn(&rig, "auto", true, true);
+    node.up(&rig, Duration::from_secs(54));
+    let took = began.elapsed();
+    eprintln!("up after {took:?}");
+    assert!(took > Duration::from_secs(29), "it did not wait: {took:?}");
+    for id in [&id, &waits] {
+        assert!(ledger_entry(&rig, id).interrupted());
+    }
+    let start = agora_platform::process_start_time(pid);
+    assert!(start.is_some(), "the agent in the holder was ended");
+    drop(node);
+    signal("-CONT", keeper);
+    rig.silent(false);
+    let node = RealNode::spawn(&rig, "ask", false, true);
+    node.up(&rig, SOON);
+    wait_for("the agent to be taken up", SOON, || rig.runs(&id));
+    assert_eq!(ledger_entry(&rig, &id).pid, pid);
+}
+
+/// A stop asked for while a start waits for a holder ends the wait at once, and no agent.
+#[test]
+fn a_stop_while_a_start_waits_for_its_keeper_ends_it() {
+    let rig = Rig::new("stop");
+    let (id, keeper) = rig.kept();
+    let pid = ledger_entry(&rig, &id).pid;
+    signal("-STOP", keeper);
+    let node = RealNode::spawn(&rig, "ask", false, true);
+    std::thread::sleep(Duration::from_secs(13));
+    assert!(Client::connect(&rig.root.join("node.sock")).is_err());
+    let took = node.end();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    signal("-CONT", keeper);
+    let node = RealNode::spawn(&rig, "ask", false, true);
+    node.up(&rig, SOON);
+    wait_for("the agent to be taken up", SOON, || rig.runs(&id));
+    assert_eq!(ledger_entry(&rig, &id).pid, pid);
 }

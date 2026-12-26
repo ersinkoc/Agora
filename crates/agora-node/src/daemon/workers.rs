@@ -2762,6 +2762,7 @@ impl Drop for TakeUpTurn {
 /// needs agent-249's review of the sweep again (follow-ups).
 pub(super) fn take_up_held(
     hub: &std::sync::Arc<crate::holder::HolderHub>,
+    greeting: crate::holder::Greeting,
     sup: &mut Supervisor,
     ledger: &crate::ledger::Ledger,
     cfg: &NodeConfig,
@@ -2769,7 +2770,7 @@ pub(super) fn take_up_held(
 ) -> Vec<(AgentId, Option<String>)> {
     let mut taken_up = Vec::new();
     // ADR-0079 Amendment B decision 4: each holder is judged alone; the ledger says which one has an agent.
-    for (session, held, pipes) in hub.attach_existing() {
+    for (session, held, pipes) in hub.attach_greeted(greeting) {
         taken_up.extend(take_up_of(
             hub, sup, ledger, cfg, spawned, &session, held, pipes,
         ));
