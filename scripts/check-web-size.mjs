@@ -84,8 +84,8 @@ for (const [key, label] of [['entryGzip', `entry ${sizes.entry} (the sign-in scr
 const locales = join(root, 'locales');
 const scripts = files(join(dist, 'assets')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
 for (const lang of readdirSync(locales)) {
-  // reach-proxy.ftl: a rarely opened card's own words (t-15510), once too, in that card's chunk.
-  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl']) {
+  // The others: the own words of a part that opens later (t-15510, t-15541), once too, in that part's chunk.
+  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl', 'device.ftl', 'office.ftl']) {
     const ftl = join(locales, lang, file);
     let head;
     // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.

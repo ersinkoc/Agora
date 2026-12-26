@@ -17,6 +17,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { SettingsHost } from './shell/place';
 import type { SettingsSection } from './shell/places/settings/sections';
 import { t } from './i18n';
+import './pages/deviceWords';
 import { FirstMessageNote } from './components/FirstMessageLeft';
 import type { AgentTileModel, UiState } from './model';
 import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';

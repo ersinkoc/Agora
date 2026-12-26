@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { namesIn, templatesIn } from './messageUse';
 
-// t-12101: a message of web.ftl that no code can name is dead weight in every window (both locales ship in the bundle). Each one is
+// t-12101: a message of the window (web.ftl, or the file of a part that brings its own words) that no code can name is dead weight in every window (both locales ship in the bundle). Each one is
 // named literally somewhere in the window's code, by another message, or by a shipped manifest's label (ADR-0059), or it matches a
 // key the code builds from a template (`team-role-${role}`): a template's fixed parts must hold a word, so `${a}-${b}` matches nothing.
 // This cannot prove a message reachable (a template's value may never be one), but a message nothing can name at all fails here.
@@ -18,56 +19,20 @@ function files(dir: string, keep: (path: string) => boolean): string[] {
   });
 }
 
-const code = (path: string) => /\.(tsx?|mjs|js)$/.test(path) && !/\.test\.tsx?$/.test(path) && !path.endsWith('testSetup.ts');
+const code = (path: string) => /\.(tsx?|mjs|js)$/.test(path) && !/\.test\.tsx?$/.test(path) && !path.endsWith('testSetup.ts') && !path.endsWith('messageUse.ts');
 
-function templates(source: string): RegExp[] {
-  const out: RegExp[] = [];
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  for (const m of source.matchAll(/`([^`]*\$\{[^`]*)`/g)) {
-    const body = m[1] as string;
-    const parts: string[] = [];
-    let literal = '';
-    let i = 0;
-    let closed = true;
-    while (i < body.length) {
-      if (body[i] === '$' && body[i + 1] === '{') {
-        let depth = 1;
-        let k = i + 2;
-        while (k < body.length && depth) {
-          if (body[k] === '{') depth += 1;
-          else if (body[k] === '}') depth -= 1;
-          k += 1;
-        }
-        if (depth) { closed = false; break; }
-        parts.push(literal);
-        literal = '';
-        i = k;
-      } else {
-        literal += body[i];
-        i += 1;
-      }
-    }
-    if (!closed) continue;
-    parts.push(literal);
-    if (!parts.some((p) => p.includes('-')) || !parts.some((p) => /[a-z]{2,}/i.test(p)) || parts.some((p) => /[^\w-]/.test(p))) continue;
-    out.push(new RegExp(`^${parts.map(escape).join('[\\w-]+?')}$`));
-  }
-  for (const m of source.matchAll(/['"]([a-z][\w-]*-)['"]\s*\+/g)) out.push(new RegExp(`^${escape(m[1] as string)}[\\w-]+$`));
-  return out;
-}
-
-it('names every message of web.ftl somewhere a window can show it', () => {
-  const ftl = readFileSync(`${ROOT}/locales/en/web.ftl`, 'utf8');
+it.each(['web', 'device', 'office', 'reach-proxy'])('names every message of %s.ftl somewhere a window can show it', (file) => {
+  const ftl = readFileSync(`${ROOT}/locales/en/${file}.ftl`, 'utf8');
   const ids = [...ftl.matchAll(/^(-?[a-zA-Z][\w-]*) *=/gm)].map((m) => m[1] as string);
-  expect(ids.length).toBeGreaterThan(1000);
+  expect(ids.length).toBeGreaterThan(file === 'web' ? 1000 : 10);
   const sources = [...files('src', code), ...files('plugins', code)].map((path) => readFileSync(path, 'utf8'));
   const labels = files(`${ROOT}/manifests`, (path) => path.endsWith('.toml'))
     .flatMap((path) => [...readFileSync(path, 'utf8').matchAll(/^label = "([\w-]+)"/gm)].map((m) => m[1] as string));
   const named = new Set<string>(labels);
-  for (const s of sources) for (const word of s.match(/[\w-]+/g) ?? []) named.add(word);
+  for (const s of sources) for (const word of namesIn(s)) named.add(word);
   // A message's value or attribute that names another message or term: `{ other-id }`, `{ -term }`.
   for (const m of ftl.matchAll(/\{\s*(-?[a-zA-Z][\w-]*)\s*[}.(]/g)) named.add(m[1] as string);
-  const built = sources.flatMap(templates);
+  const built = sources.flatMap(templatesIn);
   const dead = ids.filter((id) => !named.has(id) && !built.some((re) => re.test(id)));
   expect(dead).toEqual([]);
 }, 60_000); // Reading source files takes 0.2-0.3 s on WHITE normally, but reached 30 s under disk load.

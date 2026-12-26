@@ -2132,6 +2132,23 @@ before it draws. Neither the sign-in nor the window then carries them; `t()` is 
 that `web.ftl` also has is refused by `i18n.test.ts`. The first is the public-name card (`ReachProxy`, `reach-proxy.ftl`). Use this way,
 not a second one, for the next such card, and add its file to `check-web-size.mjs` (once in the built app) and `i18n.test.ts`.
 
+**The page of one machine and the 3D Office do the same** (t-15541, 2026-12-26): `device.ftl` (247 messages, `DevicePage`) and
+`office.ftl` (159, the Office). The entry had 150 bytes left under its line, and 99 kB of it were all the English words of the window,
+of which the sign-in screen uses about 109. The words are inside the part's own chunk, both languages together, so a part never waits for
+them and never shows English first; a window left open over an update that asks for a part of the old build gets what it got before for
+the code itself. Comments are left out of these files at build time.
+
+| gzip bytes | before | after | line |
+|---|---|---|---|
+| entry (the sign-in screen) | 206,850 | 200,770 | 207,000 |
+| the window | 771,228 | 771,208 | 776,000 |
+| a window opened with a session | 978,078 | 971,978 | 987,000 |
+| the Office's chunk | 205,067 | 209,919 | 221,000 |
+
+`partWords.test.ts` follows the imports from the window's start and from every part that loads later, and fails when code that can run
+without a part's words names one of them. It sees keys written out and keys built from a fixed beginning; a key that comes whole from
+data is not seen, except a manifest's label, which it refuses.
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the

@@ -6,7 +6,7 @@ import { localeModule, runtimeLocale } from '../localeBuild';
 const moduleURL = (code: string) => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
 const load = async (url: string): Promise<string> => (await import(/* @vite-ignore */ url)).default;
 
-it.each(['web', 'errors'])('preserves every parsed and formatted %s message in both languages', async (file) => {
+it.each(['web', 'errors', 'device', 'office'])('preserves every parsed and formatted %s message in both languages', async (file) => {
   const source = (lang: string) => readFileSync(`../../locales/${lang}/${file}.ftl`, 'utf8');
   const english = { source: source('en'), path: moduleURL(localeModule(source('en'))) };
   for (const lang of ['en', 'tr']) {

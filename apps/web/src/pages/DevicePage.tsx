@@ -1,3 +1,4 @@
+import './deviceWords';
 import { AttentionSettings } from '../components/AttentionSettings';
 import type { InstallActions } from '../components/AgentInstall';
 import type { SelfUpdates } from '../components/AgentSelfUpdate';

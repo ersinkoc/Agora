@@ -1,0 +1,271 @@
+# The words of the page of one machine in Settings. They load with that page, so neither the sign-in screen nor the window carries them
+# (docs/design/performance.md). A word another place shows too belongs in web.ftl; partWords.test.ts finds it.
+device-add-title = Add this browser: approve it on another device of yours
+device-add-other-title = Add a device
+device-add-other-desc = Scan this code on another device to open the sign-in page and ask to sign in.
+device-add-intro = If one of your machines already trusts another device of yours (a browser or the terminal client), that device can approve this one. It sees a card with this browser's fingerprint, { $fingerprint }: check it is the same.
+device-ask = Ask another device to approve
+device-asked = Asked. Open the window on a device your machines trust: it shows a card for this browser. Its fingerprint must read { $fingerprint }.
+device-removed-title = This browser was removed
+device-removed-hint = Your Agora will not approve its old key again. The owner can still trust that key by hand on an individual machine. Start again with a new key to ask the owner to confirm it. Reload any other open tabs so they use the new key.
+device-start-again = Start again with a new key
+device-start-again-failed = Could not make a new key here. Clear this site's data in the browser and sign in again.
+device-command-intro = Or run this on the machine (if `agora` is not found there, run it in the folder of the agora program: ./agora, or .\agora.exe on Windows):
+device-others = Your other devices
+device-removed = Removed
+device-waiting = Needs your OK
+device-trusted-on = Trusted on { $machines }
+device-trusted-nowhere = Not trusted on any machine
+device-last-used = used { $when }
+device-remove-failed = Could not remove it.
+device-remove-lost = No answer came, so it may have been removed. If the list does not say Removed once the connection is back, remove it again.
+device-passkey-add = Add a passkey
+device-passkey-added = Passkey added. Next time, choose "Sign in with a passkey".
+device-passkey-failed = Could not add the passkey.
+device-passkey-unanswered = Your Agora did not answer, so the passkey may have been added. Try signing in with it before you add another.
+shared-guide-title = Agora guide
+shared-guide-line = What every agent should know about working with the others here: the board, holding files, messages and handing work over. Agents get it at their next start, from about a minute after it is shared.
+shared-guide-other = The Agora guide shared here is not this release's text.
+keys-title = Keyboard
+keys-desc = Every action is a command in the command palette. Give it the keys you like; they are kept in this window.
+keys-changed-count = { $count ->
+    [one] { $count } changed
+   *[other] { $count } changed
+}
+keys-search = Find a command or a key
+keys-import = Import…
+keys-export = Export
+keys-reset-all = Reset all
+keys-unreadable = The keys kept in this window could not be read, so the default keys are in use.
+keys-unknown = { $count ->
+    [one] Your keys name a command this window does not have. It is kept, and does nothing here:
+   *[other] Your keys name { $count } commands this window does not have. They are kept, and do nothing here:
+}
+keys-list = Commands and their keys
+keys-none-match = No command matches.
+keys-terminal-note = While a terminal has the keyboard, its program gets your keys. Only keys it can never receive still reach the window: ⌘ keys, and Ctrl+Shift with a letter (Ctrl+Shift+K opens the command palette from a terminal).
+keys-context-anywhere = Anywhere
+keys-context-window = In the window
+keys-context-pane = The pane in focus
+keys-context-side = The side panel
+keys-changed = Changed
+keys-press = Press the keys…
+keys-press-second = { $key }, then a second key, or wait
+keys-fixed = Fixed
+keys-change = Change
+keys-change-named = Change the keys of { $name }
+keys-recording = Listening…
+keys-clear = Clear
+keys-clear-named = Clear the keys of { $name }
+keys-reset = Reset
+keys-reset-named = Give { $name } its default keys back
+keys-conflict-same = { $key } is also the key of “{ $name }”.
+keys-conflict-prefix = { $key } and “{ $name }” share their first key, so one of them cannot act.
+keys-refused-fixed = { $key } stays as it is ({ $reason }).
+keys-refused-plugin-key = A plugin's command cannot have { $key }: it needs Ctrl, Alt or ⌘, or two keys, and never the key of the command palette or Needs you.
+keys-plugin-not-loaded = Keys for commands of a plugin that is not loaded now. They do nothing until it is.
+keys-reset-title = Reset every key?
+keys-reset-body = Every command gets its default keys back, and the changes kept in this window are removed.
+keys-reset-keep = Keep my keys
+keys-reset-confirm = Reset all
+keys-import-title = Import keys
+keys-import-paste = Paste a keybindings file (JSON)
+keys-import-refused = This file was not imported:
+device-appearance = Appearance
+device-appearance-intro = This window shows the { $name } theme.
+keys-context-list = A project in the list
+attention-settings-title = Needs you
+attention-mode-modal = A card over the window
+attention-mode-banner = A small banner only
+attention-mode-off = Nothing extra
+attention-mode-hint = A card opens only while this window is focused and you are not typing; otherwise a banner shows it. It never answers for you.
+attention-notify-names = Include the agent and machine name
+device-desc = Machines accept answers only from a device they trust.
+device-fingerprint-hint = Compare it when a machine asks.
+device-trust-on = { $count ->
+    [one] Trusted on 1 machine
+   *[other] Trusted on { $count } machines
+}
+device-trust-none = Not trusted yet
+device-remove-named = Remove { $name }
+device-remove-title = Remove { $name }?
+device-remove-ended = { $count ->
+    [0] No sign-ins ended. Check Sign-in and lock for older sign-ins.
+    [one] 1 sign-in ended.
+   *[other] { $count } sign-ins ended.
+    }
+device-remove-keep = Keep it
+device-remove-confirm = Remove
+attention-settings-desc = How this window gets your attention when an agent waits. Kept in this window.
+attention-mode-label = When an agent needs you
+attention-mode-short-modal = Card
+attention-mode-short-banner = Banner
+attention-mode-short-off = Nothing extra
+shared-desc = This device signs servers, skills and system prompts for machines that trust it.
+shared-add = Add
+shared-count = { $count ->
+    [one] { $count } item
+   *[other] { $count } items
+}
+shared-loading = Loading what is shared…
+shared-empty = Nothing is shared yet. A server or skill you add here is given to agents at their next start.
+shared-empty-no-device = Nothing is shared yet. Sharing needs a browser with a device key; open Settings in your own browser.
+shared-kind-skill = Skill
+shared-scope-all = Every project
+shared-no-refusals = No machine refused it
+shared-remove-named = Remove { $name }
+shared-remove-title = Stop sharing { $name }?
+shared-remove-body = Agents that start from now on do not get it. Agents already running keep it until they stop.
+shared-remove-keep = Keep it
+shared-remove-confirm = Stop sharing
+shared-form = Share with agents
+shared-name = Name
+shared-runs = What it is
+shared-runs-address = An address
+shared-runs-skill = A skill
+shared-command = Program
+shared-args = Arguments
+shared-args-hint = One per line
+shared-env = Environment
+shared-env-hint = NAME=value
+shared-url = Address
+shared-headers = Headers
+shared-headers-hint = Name: value
+shared-scope = For
+shared-url-warning-title = Agents may send your code there
+shared-url-warning = An agent can send what it reads in your projects to this address. Share only a server you trust with that.
+shared-secret-title = Each machine decides about the secret
+shared-secret = A machine gives this server to its agents only when its own policy lets that secret go to shared servers (share.secrets) and it holds the secret. The secret is filled in on the machine when the server starts and never written to a file. For a server at an address, the machine's policy must also allow that address (share.secret_urls).
+shared-publish = Sign and share
+shared-publish-change = Sign and share the change
+shared-cancel = Cancel
+shared-check-name = A name uses lowercase letters, digits and dashes, up to 64.
+shared-check-command = Say which program runs the server.
+shared-check-env = Write each environment line as NAME=value, each name once.
+shared-check-args-secret = A secret cannot be an argument: anyone on the machine can read a program's arguments. Put it in the environment.
+shared-check-url = An address starts with https:// and has no spaces.
+shared-check-headers = Write each header line as Name: value, each name once.
+shared-description = When to use it
+shared-description-hint = For example: when reviewing a change in this team's code
+shared-instructions-hint = What an agent should do when it uses this skill
+shared-skill-files = Files beside it
+shared-skill-files-add = Add files
+shared-skill-file-size = { $count ->
+    [one] 1 byte
+   *[other] { $count } bytes
+}
+shared-skill-file-name = { $name } cannot be shared: a file name may use letters, digits, dots, dashes and underscores, and not a name a Windows machine keeps (such as con or nul).
+shared-skill-file-main = SKILL.md is written from the form above; give the file another name.
+shared-skill-file-text = { $name } is not plain text (UTF-8), so it cannot be shared.
+shared-skill-file-hidden = { $name } holds a character that does not show, so it cannot be shared.
+shared-kinds = Agents
+shared-kinds-all = Every kind of agent that can use it. Choose kinds to limit it to those.
+shared-only-kinds = Only { $kinds }
+shared-skill-title = Claude Code, Codex, opencode and WrongStack agents load skills
+shared-skill-note = An agent of another kind does not take shared skills yet. A skill steers every agent that loads it: share only what you would tell each of them.
+shared-check-description = Say in one line, up to 512 bytes, when an agent should use it.
+shared-check-instructions = Write what an agent should do when it uses this skill.
+shared-check-size = A skill holds up to 1 MiB of text in all.
+shared-check-skill-name = Windows keeps this name for a device, so a skill cannot use it.
+agents-desc = What each machine can start. Choices are made when you start an agent; open a card to see what it takes.
+agents-machine = Machine
+agents-runs-short-terminal = Terminal
+agents-runs-short-chat = Chat
+agents-runs-short-adapter = Chat
+agents-kind-named = { $name } · { $what }
+agents-kind = Id
+agents-runs = Runs
+agents-offers-skip = Offers "Don't ask": it can start so that it skips permission questions. Never chosen for you.
+agents-none-known = This machine is offline and has not told this browser which agents it has.
+agents-empty = This machine lists no agents.
+agents-stale = Offline · as of { $when }
+agents-stale-away = Not connected · as of { $when }
+agents-stale-unread = Not read just now · as of { $when }
+agents-none-away = Not connected to your Agora just now. This machine's agents show once the connection is back.
+agents-on-list = On this machine's list
+agents-install-from-list = Install
+agents-install-from-list-desc = From the signed list this machine installs from. You read and sign its plan first.
+agents-runs-terminal = Runs in a terminal
+agents-runs-chat = Chat
+agents-runs-adapter = Chat through an adapter
+agents-setting-any = any value the agent accepts
+agents-options = Options
+agents-option-skips = skips permission questions
+agents-group-here = On this machine
+agents-group-add = Add an agent
+agents-group-add-desc = Not installed on this machine. Install the program there and it can start; nothing here runs or downloads anything.
+agents-group-untested = Not tried in Agora yet
+agents-group-untested-desc = From the public list of agents. They can start on this machine, but nobody has tried them in Agora yet.
+agents-find = Find an agent
+agents-find-none = No agent on this machine matches your search.
+agents-untested-desc = From the public list of agents. Nobody has tried it in Agora yet: it may not start, or may lack features.
+agents-runs-fetch = Starting it runs { $program }, which downloads this exact version the first time.
+agents-version = Version
+agents-license = License
+agents-repository = Repository
+agents-source = Listed by
+agents-source-registry = The public agent list
+app-notify-title = App notifications
+app-notify-desc = A notification from this app when an agent finishes or needs you. Kept in this app only.
+app-notify-label = Show notifications
+app-notify-finished = When an agent finishes
+app-notify-needs-you = When an agent needs you
+agents-suggested-helper = Suggested for Helper
+install-list-title = Install on this machine
+install-list-desc = From the signed list kept on this machine. Nothing is downloaded until you approve the exact plan below.
+install-list-loading = Reading this machine's list…
+install-list-empty = This machine's list offers no agents.
+install-row-detail = { $publisher } · { $version }
+install-row-yours = you installed one yourself; it is left alone
+install-state-missing = Not installed
+install-state-installed = Installed
+install-state-outdated = { $version } installed
+install-state-newer = Newer than the list allows
+install-state-broken = Installed, but not safe to use
+install-state-not-offered = Not for this machine
+install-install = Install
+install-update = Update
+install-go-back = Go back to { $version }
+install-title-go-back = Go back to { $agent } { $version } on { $name }?
+install-not-now = Not now
+install-close = Close
+install-title = Install { $agent } on { $name }?
+install-title-update = Update { $agent } on { $name }?
+install-planning = Asking { $name } what it would install…
+install-fact-agent = Agent
+install-fact-publisher = Publisher
+install-fact-version = Version
+install-fact-version-change = { $from } → { $to }
+install-fact-from = From
+install-fact-to = Goes to
+install-fact-checks = Checked by
+install-fact-checks-signed = its checksum and the publisher's signature ({ $key })
+install-fact-checks-hash = its checksum from the signed list
+install-fact-from-kept = kept on this machine from an earlier install
+install-fact-checks-kept = its checksum as the machine reads it now, then a start check
+install-fact-files = Files
+install-files-show = { $count ->
+    [one] Show the file
+   *[other] Show all { $count } files
+} (from { $from })
+install-files-program = program
+install-explain-kept = The machine keeps this version from an earlier install. Your device signs exactly these details; the machine checks them again and switches back without downloading anything.
+install-running-agents = Agents already running keep the program they started with.
+install-running = Installing on { $name }. You can close this; the result shows here and in Settings.
+install-done = Installed { $agent } { $version }.
+about-window = This window
+about-hub-on = runs on { $machine }
+about-manual = Manual
+about-manual-open = Open the manual for this version
+about-desktop = Desktop app
+about-desktop-update = { $version } is out
+about-machines-desc = Each machine runs its own version. Open one to update it.
+about-version-unknown = Version not known
+install-personal-switch = New agents will use this copy. It may be older than yours. Your copy stays on this machine.
+install-personal-offer = { $publisher } · Offered version { $version }
+shared-prompt-size = Use at most 8,192 bytes for the system prompt.
+shared-prompt-note = Only agents started with this prompt use it. It does not change permissions.
+shared-prompt-hint = How should this agent work?
+install-read-version = Read version
+install-compare = Your version { $from } · Offered version { $to }
+install-older = The offered version is older than yours.

@@ -4,7 +4,8 @@ import { isSafeKey } from '../plugins/safe';
 import { COMMANDS, FIXED_KEYS, MESSAGE_ARGS, NEVER_COMMAND, fixedReason } from './commands';
 import { type Binding, type Stroke, parseBinding } from './strokes';
 
-const ids = (lang: string) => new Set([...readFileSync(new URL(`../../../../locales/${lang}/web.ftl`, import.meta.url), 'utf8').matchAll(/^([a-z][a-z0-9_-]*) =/gm)].map((m) => m[1] as string));
+// The list of keys is on the page of one machine, which brings its own words (device.ftl).
+const ids = (lang: string) => new Set(['web', 'device'].flatMap((file) => [...readFileSync(new URL(`../../../../locales/${lang}/${file}.ftl`, import.meta.url), 'utf8').matchAll(/^([a-z][a-z0-9_-]*) =/gm)]).map((m) => m[1] as string));
 
 describe('the command list', () => {
   it('has one stable, well-formed id per command', () => {

@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { localeModule } from './localeBuild';
+import { localeModule, runtimeLocale } from './localeBuild';
 import { pruneCodecs } from './pruneEncode';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
@@ -54,11 +54,13 @@ export default defineConfig({
     apply: 'build',
     enforce: 'pre',
     load(id) {
-      const match = /\/locales\/([^/]+)\/(web|errors)\.ftl\?raw$/.exec(id);
+      const match = /\/locales\/([^/]+)\/([\w-]+)\.ftl\?raw$/.exec(id);
       if (!match) return null;
       const path = id.slice(0, -4);
       this.addWatchFile(path);
       const source = readFileSync(path, 'utf8');
+      // A part's own words come in both languages with its chunk: only the comments go.
+      if (match[2] !== 'web' && match[2] !== 'errors') return `export default ${JSON.stringify(runtimeLocale(source))};`;
       if (match[1] === 'en') return localeModule(source);
       const en = path.replace(/\/locales\/[^/]+\//, '/locales/en/');
       this.addWatchFile(en);

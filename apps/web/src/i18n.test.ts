@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shortCount } from './components/sessionChoice';
 import { actionKey } from './net/audit';
 import { addWords, chooseLanguage, directionOf, getLanguage, getLanguagePreference, pickLanguage, setLanguage, subscribeLanguage, t } from './i18n';
-// The rarely opened cards' own words (t-15510): loaded here so the literal-key check below sees them as their chunks do.
-import './components/reachProxyWords';
 
 // Every key the UI asks for must exist in locales/en/web.ftl (a missing key would render as its id).
 function sources(dir: string): string[] {
@@ -88,7 +86,7 @@ describe('i18n', () => {
   it('keeps a card\'s own words apart: the same keys in both languages, none also in web.ftl (t-15510)', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1] as string);
     const web = new Set(ids(readFileSync('../../locales/en/web.ftl', 'utf8')));
-    for (const file of ['reach-proxy.ftl']) {
+    for (const file of ['reach-proxy.ftl', 'device.ftl', 'office.ftl']) {
       const en = ids(readFileSync(`../../locales/en/${file}`, 'utf8'));
       const tr = ids(readFileSync(`../../locales/tr/${file}`, 'utf8'));
       expect(en.length, file).toBeGreaterThan(5);
@@ -105,6 +103,12 @@ describe('i18n', () => {
     expect(t('reach-proxy-ack')).toBe('Anlıyorum');
     setLanguage('en');
     expect(t('reach-proxy-ack')).toBe('I understand');
+  });
+  it('has a later part\'s words in the person\'s language as soon as its code is there, never English first (t-15541)', () => {
+    setLanguage('tr');
+    expect([t('office-title'), t('keys-title')]).toEqual(['Harita', 'Klavye']);
+    setLanguage('en');
+    expect([t('office-title'), t('keys-title')]).toEqual(['Map', 'Keyboard']);
   });
   it('has a Turkish message for every English one', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1]);
