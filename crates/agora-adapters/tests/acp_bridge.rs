@@ -684,6 +684,30 @@ fn a_turn_that_fails_or_says_nothing_is_not_a_silent_success() {
     assert_eq!(l.len(), 3, "{l:#?}");
 }
 
+/// t-15581: what an agent still says after its turn's answer reaches the conversation, but the turn stays ended: a `working` with no
+/// `idle` after it would hold every queued prompt.
+#[test]
+fn what_comes_after_a_turns_answer_does_not_open_a_turn() {
+    let mut n = started();
+    assert_eq!(turn_end(&mut n, "late"), "");
+    n.wait(|m| m["params"]["text"]["text"] == "after the end");
+    // The agent reads its input in order: with this answered, everything it said late has been through the bridge.
+    assert_eq!(turn_end(&mut n, "next"), "");
+    let states: Vec<String> = n
+        .messages()
+        .iter()
+        .filter(|m| m["method"] == "state/update")
+        .map(|m| m["params"]["state"].as_str().unwrap().to_string())
+        .collect();
+    let turn = ["AGENT_STATE_WORKING", "AGENT_STATE_IDLE"];
+    assert_eq!(
+        states,
+        [&["AGENT_STATE_IDLE"][..], &turn, &turn].concat(),
+        "{:#?}",
+        n.messages()
+    );
+}
+
 #[test]
 fn an_agent_that_exits_mid_turn_is_reported_with_its_exit_code_and_stderr() {
     let mut n = started();

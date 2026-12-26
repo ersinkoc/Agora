@@ -650,6 +650,30 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                             json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "switched"}}),
                         )?;
                     }
+                    // t-15581: an agent that still has something to say just after its turn's answer: text, a tool call, what was used,
+                    // and a question nobody answers any more.
+                    "late" => {
+                        let say = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+                        update(out, &session, say("on time"))?;
+                        // Long enough for a prompt to queue behind it.
+                        std::thread::sleep(Duration::from_millis(1500));
+                        reply(out, json!({"stopReason": stop}))?;
+                        for late in [
+                            json!({"sessionUpdate": "tool_call", "toolCallId": "late-1", "title": "late call", "status": "in_progress"}),
+                            json!({"sessionUpdate": "usage_update", "used": 1200, "size": 1_000_000}),
+                            say("after the end"),
+                        ] {
+                            update(out, &session, late)?;
+                        }
+                        send(
+                            out,
+                            &json!({"jsonrpc": "2.0", "id": "late-perm", "method": "session/request_permission", "params": {
+                                "sessionId": session, "toolCall": {"toolCallId": "late-1", "title": "late call"},
+                                "options": [{"optionId": "y", "name": "Yes", "kind": "allow_once"},
+                                            {"optionId": "n", "name": "No", "kind": "reject_once"}]}}),
+                        )?;
+                        continue;
+                    }
                     "refuse" => stop = "refusal",
                     "mcp-servers" => update(
                         out,

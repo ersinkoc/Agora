@@ -1287,6 +1287,29 @@ mod adapter_option_tests {
         assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![7]);
         assert!(sup.adapters[&id].settling.is_none());
         assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
+        // t-15581: cancelling a settling prompt with drop_queue=false advances the next queued prompt instead of wedging on Idle.
+        let generation = hold(&mut sup, 10);
+        sup.adapters
+            .get_mut(&id)
+            .unwrap()
+            .rich
+            .queue
+            .push_back(Queued {
+                images: Vec::new(),
+                text: "after".into(),
+                tag: 11,
+            });
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![10]);
+        assert!(matches!(sup.adapters[&id].rich.turn, Turn::Busy { .. }));
+        assert_eq!(
+            sup.adapters[&id].settling.as_ref().map(|((q, _), _)| q.tag),
+            Some(11)
+        );
+        assert!(sup.adapters[&id].rich.queue.is_empty());
+        let next_gen = sup.adapters[&id].rich.generation;
+        assert_eq!(sup.adapter_turn_cancelled(&id, next_gen, false), vec![11]);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
         let generation = hold(&mut sup, 8);
         assert_eq!(sup.adapter_turn_cancelled(&id, generation, true), vec![8]);
         hold(&mut sup, 9);
@@ -1297,6 +1320,120 @@ mod adapter_option_tests {
             events.iter().any(|e| matches!(e, SupervisorEvent::PromptsDropped { agent, tags } if agent == &id && tags == &[9])),
             "{events:?}"
         );
+    }
+
+    /// t-15581: state transitions from an adapter while an unsent prompt sits in `TURN_SETTLE` must not mark that prompt's turn
+    /// `seen_working`, finish it before it is sent, or let a later prompt overtake it.
+    #[test]
+    fn state_events_during_turn_settle_preserve_prompt_order() {
+        let root = std::env::temp_dir().join(format!("agora-settle-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        let cmd = vec![
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".to_string(),
+        ];
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"fa\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+                serde_json::to_string(&cmd).unwrap()
+            ))
+            .unwrap(),
+        );
+        let t0 = Instant::now();
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let id = sup
+            .start_in_directory(
+                &StartRequest {
+                    kind: "fa".into(),
+                    checkout: root.clone(),
+                    worktree_root: root.clone(),
+                    name: "settle".into(),
+                    base: None,
+                },
+                project,
+                t0,
+            )
+            .unwrap();
+        let e = sup.adapters.get_mut(&id).unwrap();
+        if !e.capabilities.iter().any(|c| c == "turns") {
+            e.capabilities.push("turns".into());
+        }
+        let sid = e.session_id.clone();
+        e.rich.busy(t0, false);
+        let gen = e.rich.generation;
+        e.settling = Some((
+            (
+                Queued {
+                    images: Vec::new(),
+                    text: "P2".into(),
+                    tag: 2,
+                },
+                gen,
+            ),
+            t0 + TURN_SETTLE,
+        ));
+        // Autonomous Working+Idle burst while P2 is still settling must keep P2 settling and keep the turn busy.
+        e.replayed = vec![
+            AdapterEvent::State {
+                session_id: sid.clone(),
+                state: AgentState::Working,
+                message: String::new(),
+            },
+            AdapterEvent::State {
+                session_id: sid.clone(),
+                state: AgentState::Idle,
+                message: String::new(),
+            },
+        ];
+        let mut events = Vec::new();
+        sup.poll_adapters(t0 + Duration::from_millis(50), &mut events, false);
+        assert_eq!(
+            sup.adapters[&id].settling.as_ref().map(|((q, _), _)| q.tag),
+            Some(2),
+            "P2 must remain settling after autonomous Working+Idle"
+        );
+        assert!(matches!(sup.adapters[&id].rich.turn, Turn::Busy { .. }));
+        assert!(
+            matches!(
+                sup.adapter_submit(&id, "P3", |_| 3).unwrap(),
+                Submit::Queued { queue_len: 1 }
+            ),
+            "P3 must queue behind unsent settling P2"
+        );
+        // Autonomous Working without Idle must return P2 to the front of the queue (ahead of P3) so P2 is not sent into it.
+        sup.adapters.get_mut(&id).unwrap().replayed = vec![AdapterEvent::State {
+            session_id: sid,
+            state: AgentState::Working,
+            message: String::new(),
+        }];
+        sup.poll_adapters(t0 + Duration::from_millis(100), &mut events, false);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert_eq!(
+            sup.adapters[&id]
+                .rich
+                .queue
+                .iter()
+                .map(|q| q.tag)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert!(matches!(
+            sup.adapters[&id].rich.turn,
+            Turn::Busy {
+                seen_working: true,
+                ..
+            }
+        ));
+        let _ = sup.stop(&id);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// ADR-0101, Codex review of PR #1007: a result about the agent's process is applied only to the run the call was made to: a

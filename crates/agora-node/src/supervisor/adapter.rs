@@ -121,8 +121,11 @@ impl Supervisor {
                 }
             }
             // ADR-0090: a cancelled turn the adapter never ended is over after the grace.
-            if let Some(next) = e.rich.expire(now).filter(|_| !letting_go) {
-                sends.push((id.clone(), next));
+            // A prompt still waiting for TURN_SETTLE has not been sent yet and must not be expired.
+            if e.settling.is_none() {
+                if let Some(next) = e.rich.expire(now).filter(|_| !letting_go) {
+                    sends.push((id.clone(), next));
+                }
             }
             // #933: an adapter whose output ended keeps its launch's Git file until its process is collected (a look that never waits;
             // only an ended adapter that still has a file is asked).
@@ -215,21 +218,39 @@ impl Supervisor {
                 match ev {
                     AdapterEvent::State { state, message, .. } => {
                         // ADR-0090: an adapter that reports its turns (`turns`) tells when one is open; the next queued prompt goes
-                        // out when it ends, one per end.
+                        // out when it ends, one per end. While an unsent prompt is held for TURN_SETTLE, state transitions from the
+                        // adapter are not about that prompt: Working/Blocked returns it to the front of the queue so the adapter's
+                        // own turn runs first, and Idle/other states never finish it before it is sent.
                         if e.capabilities.iter().any(|c| c == "turns") {
-                            let files = e.rich.read_images(state, &message);
-                            if !files.is_empty() {
-                                events.push(SupervisorEvent::ImagesRead {
-                                    agent: id.clone(),
-                                    files,
-                                });
-                            }
-                            if let Some(next) = e.rich.observe(state, now).filter(|_| !letting_go) {
-                                // P2-16: held for TURN_SETTLE, so what the agent reports in the same burst is judged first.
-                                if let Some((earlier, _)) =
-                                    e.settling.replace((next, now + TURN_SETTLE))
+                            let observe_state = if e.settling.is_some() {
+                                if !letting_go
+                                    && matches!(state, AgentState::Working | AgentState::Blocked)
                                 {
-                                    sends.push((id.clone(), earlier));
+                                    if let Some(((queued, _), _)) = e.settling.take() {
+                                        e.rich.queue.push_front(queued);
+                                        e.rich.turn = Turn::Idle;
+                                        e.rich.images.clear();
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                true
+                            };
+                            if observe_state {
+                                let files = e.rich.read_images(state, &message);
+                                if !files.is_empty() {
+                                    events.push(SupervisorEvent::ImagesRead {
+                                        agent: id.clone(),
+                                        files,
+                                    });
+                                }
+                                if let Some(next) =
+                                    e.rich.observe(state, now).filter(|_| !letting_go)
+                                {
+                                    // P2-16: held for TURN_SETTLE, so what the agent reports in the same burst is judged first.
+                                    e.settling = Some((next, now + TURN_SETTLE));
                                 }
                             }
                         }
@@ -941,11 +962,13 @@ impl Supervisor {
                 let current = generation == e.rich.generation;
                 let mut dropped = e.rich.cancelled(generation, now, drop_queue);
                 // P2-16: a prompt held for its settle (TURN_SETTLE) is the turn this cancel stops, and nothing of it reached the adapter:
-                // it never goes, and the turn is free at once.
+                // it never goes, and the next waiting prompt (if any) becomes the turn instead of leaving the queue stranded on Idle.
                 if current {
                     if let Some((next, _)) = e.settling.take() {
                         dropped.insert(0, next.0.tag);
-                        e.rich.turn = Turn::Idle;
+                        if let Some(after) = e.rich.finish(now) {
+                            e.settling = Some((after, now + TURN_SETTLE));
+                        }
                     }
                 }
                 dropped

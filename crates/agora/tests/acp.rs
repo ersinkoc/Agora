@@ -1147,6 +1147,31 @@ fn prompts_queue_behind_a_turn_and_cancelling_the_turn_leaves_the_agent_alive() 
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// t-15581: an agent that still says something just after its turn's answer, in the moment the next queued prompt is held: the prompt goes
+/// out all the same, and so does the one after it.
+#[test]
+fn a_late_word_of_the_agent_does_not_hold_the_queue() {
+    let Some((home, node)) = node_with_acp("queue-late") else {
+        return;
+    };
+    let id = started_agent(&home);
+    let mut chat = Chat::open(&home, &id);
+    assert!(!prompt(&home, &id, "late").unwrap().queued);
+    for t in ["n1", "n2"] {
+        assert!(prompt(&home, &id, t).unwrap().queued);
+    }
+    chat.wait("the late word and both answers", |c| {
+        c.latest().iter().any(|e| e.text.contains("after the end"))
+            && says(c, "n1")
+            && says(c, "n2")
+            && c.latest().iter().all(|e| !e.queued)
+    });
+    wait_ready(&home, &id);
+    drop(chat);
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Cancelling the turn without `drop_queue` keeps what waits: it is sent, in order, as the turns end.
 #[test]
 fn cancelling_a_turn_keeps_the_queue_unless_told_to_drop_it() {
