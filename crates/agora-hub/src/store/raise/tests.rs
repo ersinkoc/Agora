@@ -465,6 +465,36 @@ fn nobody_writes_while_the_copy_is_made() {
     );
 }
 
+/// The power goes while the older database is aside, of a restore or of a raise itself: the next open puts it back and raises it in a copy,
+/// with the way back open.
+#[test]
+fn an_older_database_put_back_after_a_stopped_move_is_raised_in_a_copy() {
+    for label in [".before-restore", ".before-raise"] {
+        let (_d, db) = folder(&format!("unsettled{label}"));
+        version_28(&db);
+        if label == ".before-raise" {
+            // Stopped with the copy made and the note written, just before the move.
+            std::fs::write(db.with_file_name("stop-at"), "before-move").unwrap();
+            let path = db.clone();
+            assert!(
+                std::thread::spawn(move || SqliteStore::open(&path).map(drop))
+                    .join()
+                    .is_err()
+            );
+        }
+        std::fs::rename(&db, beside(&db, label)).unwrap();
+        std::fs::write(beside(&db, MOVING), label).unwrap();
+        drop(SqliteStore::open(&db).unwrap());
+        assert_eq!((version(&db), holds(&db)), (SCHEMA_VERSION, before()));
+        let raise = read(&db).unwrap();
+        assert_eq!((raise.from, raise.to, raise.up), (28, SCHEMA_VERSION, None));
+        assert_eq!((version(&raise.kept), holds(&raise.kept)), (28, before()));
+        assert!(!beside(&db, RAISING).exists(), "{label}");
+        assert!(undo(&db).unwrap());
+        assert_eq!((version(&db), holds(&db)), (28, before()), "{label}");
+    }
+}
+
 #[test]
 fn too_little_room_changes_nothing() {
     let (_d, db) = folder("room");

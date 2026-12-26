@@ -2131,16 +2131,15 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
                 // Left by a killed process: with the shared lock held nobody is making, and it would pass a later restore off as an
                 // update. Also where a hub runs on an older database, whose lock is the shared one: that is told apart here.
                 let _ = std::fs::remove_file(beside(path, MAKING));
-                // A stopped restore or import comes first, which the caller's open ends.
-                if unsettled(path)? {
-                    return Ok(());
-                }
-                match behind(path) {
-                    Behind::No => return Ok(()),
-                    Behind::New => most = NEW_WAIT,
-                    Behind::Older => {
-                        most = ALONE_WAIT;
-                        older = true;
+                // A move that was stopped is ended first, under the lock taken alone below: the database it puts back may be an older one.
+                if !unsettled(path)? {
+                    match behind(path) {
+                        Behind::No => return Ok(()),
+                        Behind::New => most = NEW_WAIT,
+                        Behind::Older => {
+                            most = ALONE_WAIT;
+                            older = true;
+                        }
                     }
                 }
             }
@@ -2156,8 +2155,12 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
         }
         match lock_now(path, true) {
             Ok(Some(lock)) => {
+                let alone = Alone {
+                    dest: path,
+                    _lock: lock,
+                };
                 if unsettled(path)? {
-                    return Ok(());
+                    alone.settle()?;
                 }
                 // Looked at again: another process may have made it between the two locks.
                 let behind = behind(path);
@@ -2168,10 +2171,6 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
                 let _ = std::fs::write(&marker, b"");
                 #[cfg(test)]
                 tests::slow_disk(path);
-                let alone = Alone {
-                    dest: path,
-                    _lock: lock,
-                };
                 let made = if behind == Behind::Older {
                     raise::in_a_copy(&alone)
                 } else {
@@ -2312,6 +2311,7 @@ fn open_shared(path: &Path) -> Result<Option<std::fs::File>, StoreError> {
         }
         drop(held);
         settle(path)?;
+        make_alone(path)?;
     }
     Err(StoreError(format!(
         "{} is being moved again and again",
