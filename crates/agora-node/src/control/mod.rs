@@ -146,6 +146,7 @@ pub struct ControlContext {
     agent_versions: Option<Arc<crate::agent_versions::AgentVersions>>,
     /// ADR-0067 Amendment A3: the node's side of a signed turn on or off of a way in.
     pub(crate) remote_access: Option<Arc<crate::remote_access::Service>>,
+    pub(crate) remote_proxy: Option<Arc<crate::remote_proxy::Service>>,
     /// ADR-0171: new folders and clones from the Start an agent dialog. `None`: the three commands are a missing capability.
     clones: Option<Arc<crate::clones::Clones>>,
     /// ADR-0210: the node's data folder, with the owner's policy and what the machine does after a pause. `None`: the four commands of a pause
@@ -306,6 +307,7 @@ impl ControlContext {
             self_updates: None,
             agent_versions: None,
             remote_access: None,
+            remote_proxy: None,
             clones: None,
             pauses_data: None,
             gh_connect: None,
@@ -527,6 +529,11 @@ impl ControlContext {
     #[must_use]
     pub fn with_self_updates(mut self, updates: Arc<crate::self_updates::SelfUpdates>) -> Self {
         self.self_updates = Some(updates);
+        self
+    }
+
+    pub(crate) fn with_remote_proxy(mut self, s: Arc<crate::remote_proxy::Service>) -> Self {
+        self.remote_proxy = Some(s);
         self
     }
 

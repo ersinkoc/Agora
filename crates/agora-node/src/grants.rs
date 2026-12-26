@@ -1560,6 +1560,81 @@ impl Grants {
         Ok(crate::remote_access::Ask { operation, port })
     }
 
+    /// ADR-0067 Amendment B (t-15510): checks a `RemoteProxy` the hub routed here, as [`Self::remote_access_action`] checks A3's request,
+    /// under its own `agora-remote-proxy-v1` (this node's own id, the signing device, the operation, the header, the host, the expiry, the
+    /// nonce as 32 lowercase hex), so a signature of one never stands for the other. The header and the host are checked here for their
+    /// shape only (ASCII lower case, 1 to 64 and 1 to 253 bytes); whether they are a header and a public name the hub accepts is the
+    /// runner's check, with the code `agora remote proxy` uses. A device the owner limited to some projects is refused (`auth.forbidden`,
+    /// `action: remote_proxy`), said only after the signature.
+    pub fn remote_proxy_action(
+        &self,
+        r: &v1::RemoteProxy,
+        now: u64,
+    ) -> Result<crate::remote_proxy::Ask, Error> {
+        const AHEAD_MS: u64 = 5 * 60 * 1000;
+        let bad = || {
+            Error::new(ErrorCode::DeviceSignatureInvalid)
+                .with("device_id", r.signer_device_id.as_str())
+        };
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        let Some(word) = agora_protocol::remote_proxy::operation_word(r.operation) else {
+            return Err(invalid("operation"));
+        };
+        let operation =
+            v1::RemoteProxyOp::try_from(r.operation).map_err(|_| invalid("operation"))?;
+        let plain = |x: &str, most: usize| {
+            !x.is_empty()
+                && x.len() <= most
+                && x.bytes()
+                    .all(|b| b.is_ascii_graphic() && !b.is_ascii_uppercase())
+        };
+        if !plain(&r.header, 64) {
+            return Err(invalid("header"));
+        }
+        if !plain(&r.host, 253) {
+            return Err(invalid("host"));
+        }
+        let nonce: String = r.nonce.iter().map(|b| format!("{b:02x}")).collect();
+        if r.signer_device_id.is_empty()
+            || r.signer_device_id.len() > 4096
+            || r.signer_device_id.contains('\0')
+            || r.nonce.len() != 16
+            || r.expires_at_ms <= now
+            || r.expires_at_ms > now.saturating_add(AHEAD_MS)
+        {
+            return Err(bad());
+        }
+        let msg = agora_protocol::remote_proxy::signed_message(
+            &agora_protocol::remote_proxy::ProxyRequest {
+                node_id: &self.node_id,
+                signer_device_id: &r.signer_device_id,
+                operation: word,
+                header: &r.header,
+                host: &r.host,
+                expires_at_ms: r.expires_at_ms,
+                nonce: &nonce,
+            },
+        );
+        if !self
+            .approvals
+            .check_device(&r.signer_device_id, &msg, &r.signature)
+        {
+            return Err(bad());
+        }
+        if self.limits.is_limited(&r.signer_device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "remote_proxy"));
+        }
+        self.spend_nonce(&r.signer_device_id, &nonce, r.expires_at_ms, now)
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&r.signer_device_id);
+        Ok(crate::remote_proxy::Ask {
+            operation,
+            header: r.header.clone(),
+            host: r.host.clone(),
+        })
+    }
+
     /// ADR-0156 slice 1 (t-2154): checks a quota group the hub routed here (`group` is `Some` for a `QuotaGroupSet`, `None` for a
     /// `QuotaGroupClear`): one of this node's owner devices (`trusted-devices.owners`, as for the default login) signed exactly it under
     /// `agora-quota-share-v1` (this node, the kind, the account, the group or the clear, the time, the nonce), signed at most 15 minutes

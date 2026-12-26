@@ -102,6 +102,7 @@ pub mod quota_routes;
 pub mod reach_feed;
 pub mod release;
 pub mod remote_access;
+pub mod remote_proxy;
 pub mod root_step;
 pub mod runner_folders;
 pub mod sandbox;

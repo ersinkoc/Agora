@@ -305,6 +305,17 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 )),
             })
         }
+        Cmd::RemoteProxy(r) => {
+            let service = ctx
+                .remote_proxy
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::REMOTE_PROXY_V1))?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::RemoteProxy(
+                    service.answer(r, crate::grants::now_ms())?,
+                )),
+            })
+        }
         Cmd::AgentSelfUpdatePlan(_) | Cmd::AgentSelfUpdate(_) => {
             let updates = ctx
                 .self_updates
@@ -1717,10 +1728,6 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         Cmd::AgentsResume(r) => super::pausing::resume(ctx, r)
             .map(Ok_::AgentsPause)
             .map(|r| v1::CommandOk { result: Some(r) }),
-        // ADR-0067 Amendment B: not offered until the node step.
-        Cmd::RemoteProxy(_) => Err(capability_missing(
-            agora_protocol::handshake::REMOTE_PROXY_V1,
-        )),
         other => Err(capability_missing(command_name(other))),
     }
 }

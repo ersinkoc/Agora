@@ -1580,6 +1580,12 @@ impl Node {
             cfg.data_dir.clone(),
             cfg.node_id.clone(),
         )))
+        // ADR-0067 Amendment B: the public name of a proxy, likewise only with an installed runner (`remote_proxy::install`).
+        .with_remote_proxy(Arc::new(crate::remote_proxy::Service::new(
+            Arc::clone(&grants),
+            cfg.data_dir.clone(),
+            cfg.node_id.clone(),
+        )))
         .with_clones(clones)
         .with_pauses(&cfg.data_dir)
         .with_gh_connect(&cfg.data_dir, cfg.data_dir.join(POLICY_FILE))

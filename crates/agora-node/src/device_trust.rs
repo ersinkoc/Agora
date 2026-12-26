@@ -858,6 +858,19 @@ fn prune_ahead(list: &mut Vec<Ahead>, entries: &[Entry], now_ms: u64) {
 /// One line of the machine's own record (best effort: a full disk must not stop a revocation). Every value is passed through
 /// [`logged`], so nothing a hub sends can add a line.
 pub(crate) fn audit(path: &Path, now_ms: u64, action: &str, device: &str, by: &str, outcome: &str) {
+    let _ = audit_checked(path, now_ms, action, device, by, outcome);
+}
+
+/// [`audit`], saying whether the line was written whole: for a change that may happen only together with its line (ADR-0067
+/// Amendment B, a way in turned on from the window).
+pub(crate) fn audit_checked(
+    path: &Path,
+    now_ms: u64,
+    action: &str,
+    device: &str,
+    by: &str,
+    outcome: &str,
+) -> std::io::Result<()> {
     use std::io::Write;
     let line = format!(
         "{now_ms} {action} {} by={} {}\n",
@@ -867,9 +880,9 @@ pub(crate) fn audit(path: &Path, now_ms: u64, action: &str, device: &str, by: &s
     );
     // How the file is made the user's only differs per OS and lives in agora-platform. The log only: never the terminal of whoever
     // ran the command (`agora node untrust` says what happened in words of its own).
-    if let Ok(mut f) = agora_platform::open_append_owner_created(path) {
-        let _ = f.write_all(line.as_bytes());
-    }
+    let mut f = agora_platform::open_append_owner_created(path)?;
+    f.write_all(line.as_bytes())?;
+    f.flush()
 }
 
 fn field(out: &mut Vec<u8>, x: &[u8]) {

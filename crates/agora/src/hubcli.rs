@@ -1501,6 +1501,11 @@ pub fn password(say: &Say, o: &Opts, op: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         "clear" => {
+            // The check and the clear under the proxy record's lock (ADR-0067 Amendment B): a window's `proxy-on` cannot come between them.
+            let _guard = match crate::remotecmd::hold_proxy_changes(say, &dir) {
+                Ok(g) => g,
+                Err(code) => return code,
+            };
             // A path from outside is on: the password stays until `agora remote off` (ADR-0067).
             if let Some(code) = crate::remotecmd::clear_refused(say, &dir) {
                 return code;
@@ -7224,6 +7229,28 @@ mod password_commit_tests {
         };
         assert_ne!(password(&say(), &opts, "clear"), ExitCode::SUCCESS);
         assert_eq!(state(&dir, &tokens), (true, false, [true, true], both()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0067 Amendment B (t-15510): the check "is a way in on" and the clear run under the proxy record's lock, so a window's
+    /// `proxy-on` cannot come between them; while another change holds it, the clear is refused and the password stays.
+    #[test]
+    fn a_clear_waits_for_a_proxy_change_and_changes_nothing_while_one_holds_the_lock() {
+        let dir = tmp("clear-locked");
+        let tokens = seed(&dir, false);
+        let opts = Opts {
+            hub_dir: Some(dir.clone()),
+            ..Opts::default()
+        };
+        let held = crate::remotecmd::proxy_lock(&dir).unwrap();
+        assert_ne!(password(&say(), &opts, "clear"), ExitCode::SUCCESS);
+        assert!(
+            state(&dir, &tokens).0,
+            "the password was cleared under a held lock"
+        );
+        drop(held);
+        assert_eq!(password(&say(), &opts, "clear"), ExitCode::SUCCESS);
+        assert!(!state(&dir, &tokens).0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

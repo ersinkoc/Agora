@@ -1874,7 +1874,20 @@ impl Hub {
             "fromWindow".into(),
             serde_json::Value::Bool(self.remote_access_offered()),
         );
+        // ADR-0067 Amendment B (t-15510): likewise for the public name of a proxy, by its own capability alone, never by `fromWindow`.
+        value.as_object_mut()?.insert(
+            "proxyFromWindow".into(),
+            serde_json::Value::Bool(self.remote_proxy_offered()),
+        );
         Some(value.to_string())
+    }
+
+    /// ADR-0067 Amendment B (t-15510): whether the node on this hub's own machine is connected and offers `remote.proxy.v1`.
+    pub fn remote_proxy_offered(&self) -> bool {
+        self.local_node().is_some_and(|node| {
+            self.router
+                .has_capability(&node, agora_protocol::handshake::REMOTE_PROXY_V1)
+        })
     }
 
     /// ADR-0067 Amendment A3 (t-6760 step 3): whether the node on this hub's own machine is connected and offers `remote.access.v1`

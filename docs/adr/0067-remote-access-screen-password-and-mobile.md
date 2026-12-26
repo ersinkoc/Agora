@@ -131,7 +131,7 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
 
 ## Amendment B — Authorising the proxy in A4 (Accepted 2026-12-25 as recommended; proposed 2026-12-22, t-6761)
 
-The messages and the signed bytes are in the schema since 2026-12-25; the node, the hub and the window are not built yet.
+The messages and the signed bytes are in the schema since 2026-12-25; the node and the hub are built (t-15510), the window is not built yet.
 
 A4 needs the owner to sign the public name and the client address header. The shipped
 [A3 request](../specs/protocol.md#turn-tailscale-access-on-or-off-from-the-window-adr-0067-amendment-a3-t-6760) signs only the machine, operation, port, expiry and nonce.

@@ -446,10 +446,18 @@ fn proxy_on(say: &Say, o: &Opts, dir: &Path) -> ExitCode {
             &[("host", shown(&o.hosts.join(" ")))],
         );
     };
-    let written = std::fs::create_dir_all(dir).and_then(|()| {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+        return ExitCode::from(1);
+    }
+    // One connector: the window's request (ADR-0067 Amendment B) takes the same lock, so the two never interleave.
+    let _guard = match hold_proxy_changes(say, dir) {
+        Ok(g) => g,
+        Err(code) => return code,
+    };
+    if let Err(e) = held_retry(|| {
         agora_platform::write_private(&dir.join(proxy::FILE), trust.render().as_bytes())
-    });
-    if let Err(e) = written {
+    }) {
         say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
         return ExitCode::from(1);
     }
@@ -662,6 +670,153 @@ impl agora_node::remote_access::Runner for WindowRunner {
             result.refusal_param = param;
         } else {
             result.refusal = FAILED.to_string();
+        }
+        result
+    }
+}
+
+/// `<hub dir>/remote-proxy.lock`: held while the proxy record is checked and changed, by `agora remote proxy`, the proxy part of
+/// `agora remote off` and the window's request (ADR-0067 Amendment B), so they are one connector and two at once never interleave.
+pub(crate) const PROXY_LOCK: &str = "remote-proxy.lock";
+/// How long a change waits for another one to end (each holds it for the moment of one check and write).
+const PROXY_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The refusal when another change held the lock for the whole wait: nothing was changed.
+const PROXY_BUSY: &str = "remote.proxy_busy";
+/// A `proxy-on` from the window refused because there is a record already (any, also one that cannot be read): the window adds a
+/// proxy only where there is none, and a changed one is the command line's.
+const PROXY_PRESENT: &str = "remote.proxy_present";
+/// A `proxy-off` from the window refused because the record is not exactly the signed header and name alone (another name, a proxy
+/// address, damaged, not a plain file): left as it is, for the command line.
+const PROXY_CHANGED: &str = "remote.proxy_changed";
+
+/// Why [`proxy_lock`] did not get the lock.
+#[derive(Debug)]
+pub(crate) enum LockMiss {
+    /// Another change held it for the whole wait: say so, change nothing.
+    Busy,
+    /// The lock file cannot be opened or locked here at all (a full or read-only disk, a folder or another user's file in its place).
+    /// Closing goes on without it, so a way in is never kept open by a lock file; opening refuses with the real reason.
+    Unavailable(std::io::Error),
+}
+
+/// Holds [`PROXY_LOCK`] (an OS file lock, released when the file is dropped or the process ends), waiting at most [`PROXY_LOCK_WAIT`]
+/// for another holder. A lock whose owner died is free at once: the operating system lets it go with the process.
+pub(crate) fn proxy_lock(dir: &Path) -> Result<std::fs::File, LockMiss> {
+    let end = std::time::Instant::now() + PROXY_LOCK_WAIT;
+    loop {
+        let late = std::time::Instant::now() >= end;
+        match agora_platform::open_lock_private(&dir.join(PROXY_LOCK)) {
+            // On Windows a file another program holds for a moment refuses the open: tried again within the wait.
+            Err(e) if agora_platform::file_held(&e) && !late => {}
+            Err(e) => return Err(LockMiss::Unavailable(e)),
+            Ok(f) => match f.try_lock() {
+                Ok(()) => return Ok(f),
+                Err(std::fs::TryLockError::WouldBlock) if !late => {}
+                Err(std::fs::TryLockError::WouldBlock) => return Err(LockMiss::Busy),
+                Err(std::fs::TryLockError::Error(e)) => return Err(LockMiss::Unavailable(e)),
+            },
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// `agora password clear` (and the like) checks "is a way in on" and changes the password under [`PROXY_LOCK`], so a window's
+/// `proxy-on` cannot slip in between and leave a public name with no password. Refused, changing nothing, when the lock is not had.
+pub(crate) fn hold_proxy_changes(say: &dyn Report, dir: &Path) -> Result<std::fs::File, ExitCode> {
+    match proxy_lock(dir) {
+        Ok(f) => Ok(f),
+        Err(LockMiss::Busy) => Err(refuse(say, PROXY_BUSY, key!("remote-proxy_busy"), &[])),
+        Err(LockMiss::Unavailable(e)) => {
+            say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
+/// Runs `op` again while it failed only because another program holds the file open for a moment (the running hub reads the record
+/// every 2 seconds; on Windows a virus scanner may hold it), within [`PROXY_LOCK_WAIT`].
+fn held_retry(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let end = std::time::Instant::now() + PROXY_LOCK_WAIT;
+    loop {
+        match op() {
+            Err(e) if agora_platform::file_held(&e) && std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            done => return done,
+        }
+    }
+}
+
+/// The window's signed request for the public name of a proxy, run on the hub's own machine (ADR-0067 Amendment B). Under
+/// [`PROXY_LOCK`]: `proxy-on` writes exactly that header and that one name where there is no record and a screen password is set;
+/// `proxy-off` removes the record only when it is exactly that header and that name alone, and is done when there is none. Neither
+/// touches Tailscale, tailnet names or anything but `remote-proxy`.
+pub(crate) struct ProxyRunner {
+    pub(crate) dir: std::path::PathBuf,
+}
+
+impl ProxyRunner {
+    fn decide(&self, ask: &agora_node::remote_proxy::Ask) -> Result<(), (&'static str, String)> {
+        use agora_protocol::v1::RemoteProxyOp;
+        let file = self.dir.join(proxy::FILE);
+        let failed = |_: std::io::Error| (FAILED, String::new());
+        let held = proxy_lock(&self.dir);
+        match ask.operation {
+            RemoteProxyOp::On => {
+                match &held {
+                    Err(LockMiss::Busy) => return Err((PROXY_BUSY, String::new())),
+                    Err(LockMiss::Unavailable(_)) => return Err((FAILED, String::new())),
+                    Ok(_) => {}
+                }
+                if !proxy::valid_header(&ask.header)
+                    || ask.header.to_ascii_lowercase() != ask.header
+                {
+                    return Err(("remote.proxy_header_invalid", ask.header.clone()));
+                }
+                if proxy::checked_host(&ask.host).as_deref() != Some(ask.host.as_str()) {
+                    return Err(("remote.proxy_host_invalid", ask.host.clone()));
+                }
+                if !password_set(&self.dir) {
+                    return Err(("remote.password_required", String::new()));
+                }
+                if std::fs::symlink_metadata(&file).is_ok() {
+                    return Err((PROXY_PRESENT, String::new()));
+                }
+                let trust = ProxyTrust::new(&ask.header, std::slice::from_ref(&ask.host), &[])
+                    .ok_or_else(|| ("remote.proxy_host_invalid", ask.host.clone()))?;
+                std::fs::create_dir_all(&self.dir).map_err(failed)?;
+                held_retry(|| agora_platform::write_private(&file, trust.render().as_bytes()))
+                    .map_err(failed)
+            }
+            _ => {
+                // Closing waits only for a change that really holds the lock, never on a lock file that cannot be made here.
+                if matches!(held, Err(LockMiss::Busy)) {
+                    return Err((PROXY_BUSY, String::new()));
+                }
+                if std::fs::symlink_metadata(&file).is_err() {
+                    return Ok(());
+                }
+                let signed = ProxyTrust::new(&ask.header, std::slice::from_ref(&ask.host), &[]);
+                match read_proxy(&self.dir) {
+                    Stored::On(t) if Some(&t) == signed.as_ref() => {
+                        match held_retry(|| std::fs::remove_file(&file)) {
+                            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(e)),
+                            _ => Ok(()),
+                        }
+                    }
+                    _ => Err((PROXY_CHANGED, String::new())),
+                }
+            }
+        }
+    }
+}
+
+impl agora_node::remote_proxy::Runner for ProxyRunner {
+    fn run(&self, ask: &agora_node::remote_proxy::Ask) -> agora_protocol::v1::RemoteProxyResult {
+        let mut result = agora_protocol::v1::RemoteProxyResult::default();
+        if let Err((code, param)) = self.decide(ask) {
+            result.refusal = code.to_string();
+            result.refusal_param = param;
         }
         result
     }
@@ -919,11 +1074,26 @@ fn off(say: &dyn Report, dir: &Path) -> ExitCode {
     }
     if std::fs::symlink_metadata(dir.join(proxy::FILE)).is_ok() {
         did = true;
-        match std::fs::remove_file(dir.join(proxy::FILE)) {
-            Ok(()) => say.out(key!("remote-off-proxy"), &[]),
-            Err(e) => {
-                say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+        match proxy_lock(dir) {
+            Err(LockMiss::Busy) => {
+                // What came before (tailnet names, the Serve rule) is closed already: only the proxy part is named as not done.
+                say.err(key!("remote-off-proxy-busy"), &[]);
                 code = ExitCode::from(1);
+            }
+            // Held, or a lock file that cannot be made here: closing goes on either way.
+            held => {
+                let _guard = held.ok();
+                match held_retry(|| std::fs::remove_file(dir.join(proxy::FILE))) {
+                    Ok(()) => say.out(key!("remote-off-proxy"), &[]),
+                    // The window's `proxy-off` removed it while this waited for the lock.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        say.out(key!("remote-off-proxy"), &[])
+                    }
+                    Err(e) => {
+                        say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+                        code = ExitCode::from(1);
+                    }
+                }
             }
         }
     }
@@ -1548,5 +1718,290 @@ mod tests {
             serde_json::json!({ "name": "box.tail1.ts.net", "port": 8443 })
         );
         assert_eq!(v["proxy"]["state"], "damaged");
+    }
+
+    /// ADR-0067 Amendment B (t-15510): the window's signed request for the proxy's public name, on the hub's machine.
+    mod proxy_window {
+        use super::super::*;
+        use agora_node::remote_proxy::{Ask, Runner};
+        use agora_protocol::v1::RemoteProxyOp;
+
+        const HEADER: &str = "cf-connecting-ip";
+
+        fn dir(name: &str, password: bool) -> std::path::PathBuf {
+            let d = std::env::temp_dir()
+                .join(format!("agora-proxy-window-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            if password {
+                let store = SqliteStore::open(&d.join("hub.db")).unwrap();
+                ScreenPassword::with_iterations(&store, 1_000)
+                    .set("long enough pw")
+                    .unwrap();
+            }
+            d
+        }
+
+        fn ask(op: RemoteProxyOp, host: &str) -> Ask {
+            Ask {
+                operation: op,
+                header: HEADER.into(),
+                host: host.into(),
+            }
+        }
+
+        fn record(d: &Path) -> Option<String> {
+            std::fs::read_to_string(d.join(proxy::FILE)).ok()
+        }
+
+        #[test]
+        fn on_writes_exactly_the_signed_header_and_name_where_there_is_none() {
+            let d = dir("on", true);
+            let r = ProxyRunner { dir: d.clone() }.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, "", "{r:?}");
+            assert_eq!(
+                record(&d).as_deref(),
+                Some("header=cf-connecting-ip\nhost=hub.example.com\n")
+            );
+            // Another on, even for the same name, finds a record: the window adds one only where there is none.
+            let again =
+                ProxyRunner { dir: d.clone() }.run(&ask(RemoteProxyOp::On, "other.example.com"));
+            assert_eq!(again.refusal, PROXY_PRESENT);
+            assert_eq!(
+                record(&d).as_deref(),
+                Some("header=cf-connecting-ip\nhost=hub.example.com\n")
+            );
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn on_needs_the_screen_password_and_a_name_and_header_as_the_command_line_takes_them() {
+            let d = dir("onrefused", false);
+            let runner = ProxyRunner { dir: d.clone() };
+            let r = runner.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, "remote.password_required");
+            for (host, header) in [
+                ("localhost.localdomain.localhost", HEADER),
+                ("10.0.0.1", HEADER),
+                ("hub.example.com.", HEADER),
+                ("hub.example.com", "host"),
+                ("hub.example.com", "cookie"),
+            ] {
+                let r = runner.run(&Ask {
+                    operation: RemoteProxyOp::On,
+                    header: header.into(),
+                    host: host.into(),
+                });
+                assert!(
+                    r.refusal == "remote.proxy_host_invalid"
+                        || r.refusal == "remote.proxy_header_invalid",
+                    "{host} {header}: {r:?}"
+                );
+            }
+            // A damaged record also counts as one, and stays as it is.
+            let d2 = dir("ondamaged", true);
+            std::fs::write(d2.join(proxy::FILE), "not a proxy file").unwrap();
+            let r = ProxyRunner { dir: d2.clone() }.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, PROXY_PRESENT);
+            assert_eq!(record(&d2).as_deref(), Some("not a proxy file"));
+            assert!(record(&d).is_none());
+            let _ = std::fs::remove_dir_all(&d);
+            let _ = std::fs::remove_dir_all(&d2);
+        }
+
+        #[test]
+        fn off_removes_only_the_exact_record_and_leaves_any_other() {
+            // No record: done.
+            let d = dir("offnone", false);
+            let runner = ProxyRunner { dir: d.clone() };
+            assert_eq!(
+                runner
+                    .run(&ask(RemoteProxyOp::Off, "hub.example.com"))
+                    .refusal,
+                ""
+            );
+            // The exact one, with no password asked: removed, and nothing else in the folder.
+            std::fs::write(
+                d.join(proxy::FILE),
+                "header=cf-connecting-ip\nhost=hub.example.com\n",
+            )
+            .unwrap();
+            std::fs::write(d.join(NAMES_FILE), "box.tail1.ts.net\n").unwrap();
+            assert_eq!(
+                runner
+                    .run(&ask(RemoteProxyOp::Off, "hub.example.com"))
+                    .refusal,
+                ""
+            );
+            assert!(record(&d).is_none());
+            assert!(
+                d.join(NAMES_FILE).exists(),
+                "off of the proxy touched the tailnet names"
+            );
+            // Another name, a second name, a proxy address, another header, damaged: left as they are.
+            for text in [
+                "header=cf-connecting-ip\nhost=other.example.com\n",
+                "header=cf-connecting-ip\nhost=hub.example.com\nhost=two.example.com\n",
+                "header=cf-connecting-ip\nhost=hub.example.com\nproxy=192.0.2.1\n",
+                "header=x-real-ip\nhost=hub.example.com\n",
+                "not a proxy file",
+            ] {
+                std::fs::write(d.join(proxy::FILE), text).unwrap();
+                let r = runner.run(&ask(RemoteProxyOp::Off, "hub.example.com"));
+                assert_eq!(r.refusal, PROXY_CHANGED, "{text}");
+                assert_eq!(record(&d).as_deref(), Some(text));
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn two_windows_at_once_one_wins_and_the_record_is_its_own() {
+            for round in 0..8 {
+                let d = dir(&format!("race{round}"), true);
+                let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+                let run = |host: &'static str| {
+                    let (d, gate) = (d.clone(), gate.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        (
+                            host,
+                            ProxyRunner { dir: d }.run(&ask(RemoteProxyOp::On, host)),
+                        )
+                    })
+                };
+                let (a, b) = (run("one.example.com"), run("two.example.com"));
+                let results = [a.join().unwrap(), b.join().unwrap()];
+                let won: Vec<_> = results
+                    .iter()
+                    .filter(|(_, r)| r.refusal.is_empty())
+                    .collect();
+                assert_eq!(won.len(), 1, "{results:?}");
+                let lost = results.iter().find(|(_, r)| !r.refusal.is_empty()).unwrap();
+                assert_eq!(lost.1.refusal, PROXY_PRESENT, "{results:?}");
+                assert_eq!(
+                    record(&d),
+                    Some(format!("header=cf-connecting-ip\nhost={}\n", won[0].0))
+                );
+                let _ = std::fs::remove_dir_all(&d);
+            }
+        }
+
+        #[test]
+        fn remote_off_closes_the_rest_while_the_proxy_lock_is_busy_and_names_only_the_proxy() {
+            let d = dir("offbusy", false);
+            std::fs::write(d.join(NAMES_FILE), "box.tail1.ts.net\n").unwrap();
+            std::fs::write(
+                d.join(proxy::FILE),
+                "header=cf-connecting-ip\nhost=hub.example.com\n",
+            )
+            .unwrap();
+            let held = proxy_lock(&d).unwrap();
+            let code = off(&Capture::default(), &d);
+            assert_eq!(code, ExitCode::from(1));
+            assert!(
+                !d.join(NAMES_FILE).exists(),
+                "the tailnet names waited on the proxy lock"
+            );
+            assert!(record(&d).is_some());
+            drop(held);
+            assert_eq!(off(&Capture::default(), &d), ExitCode::SUCCESS);
+            assert!(record(&d).is_none());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// The child half of the next test: holds the lock until it is killed.
+        #[test]
+        fn a_lock_whose_owner_died_frees_itself() {
+            if let Some(held_in) = std::env::var_os("AGORA_TEST_PROXY_LOCK_HOLD") {
+                let d = std::path::PathBuf::from(held_in);
+                let _guard = proxy_lock(&d).unwrap();
+                std::fs::write(d.join("held"), "").unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(120));
+                return;
+            }
+            let d = dir("dead", true);
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "remotecmd::tests::proxy_window::a_lock_whose_owner_died_frees_itself",
+                    "--exact",
+                    "--test-threads=1",
+                ])
+                .env("AGORA_TEST_PROXY_LOCK_HOLD", &d)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !d.join("held").exists() {
+                assert!(
+                    std::time::Instant::now() < end,
+                    "the child never held the lock"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let other = agora_platform::open_lock_private(&d.join(PROXY_LOCK)).unwrap();
+            assert!(matches!(
+                other.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
+            drop(other);
+            child.kill().unwrap();
+            child.wait().unwrap();
+            // The file is left behind with no lock on it: not busy.
+            assert!(d.join(PROXY_LOCK).exists());
+            let started = std::time::Instant::now();
+            let r = ProxyRunner { dir: d.clone() }.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, "", "{r:?}");
+            assert!(started.elapsed() < PROXY_LOCK_WAIT);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// A lock file that cannot be made here (a folder in its place) never keeps a way in open: `proxy-off` from the window and
+        /// `agora remote off` close all the same, and are not told "busy"; `proxy-on` changes nothing and says it failed.
+        #[test]
+        fn a_lock_file_that_cannot_be_made_never_keeps_the_proxy_open() {
+            let d = dir("nolockfile", true);
+            std::fs::create_dir(d.join(PROXY_LOCK)).unwrap();
+            assert!(matches!(proxy_lock(&d), Err(LockMiss::Unavailable(_))));
+            let exact = "header=cf-connecting-ip\nhost=hub.example.com\n";
+            std::fs::write(d.join(proxy::FILE), exact).unwrap();
+            let runner = ProxyRunner { dir: d.clone() };
+            let r = runner.run(&ask(RemoteProxyOp::Off, "hub.example.com"));
+            assert_eq!(r.refusal, "", "{r:?}");
+            assert!(record(&d).is_none());
+            // Even so, only the exact record: another one stays.
+            std::fs::write(
+                d.join(proxy::FILE),
+                "header=x-real-ip\nhost=hub.example.com\n",
+            )
+            .unwrap();
+            let r = runner.run(&ask(RemoteProxyOp::Off, "hub.example.com"));
+            assert_eq!(r.refusal, PROXY_CHANGED);
+            std::fs::remove_file(d.join(proxy::FILE)).unwrap();
+            // Opening refuses with its own word, never "busy", and writes nothing.
+            let r = runner.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, FAILED);
+            assert!(record(&d).is_none());
+            // The command line's off closes it too, with success.
+            std::fs::write(d.join(proxy::FILE), exact).unwrap();
+            assert_eq!(off(&Capture::default(), &d), ExitCode::SUCCESS);
+            assert!(record(&d).is_none());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_change_waits_for_the_lock_and_gives_up_after_its_wait() {
+            let d = dir("busy", true);
+            let held = proxy_lock(&d).unwrap();
+            let started = std::time::Instant::now();
+            let r = ProxyRunner { dir: d.clone() }.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, PROXY_BUSY);
+            assert!(started.elapsed() >= PROXY_LOCK_WAIT);
+            assert!(record(&d).is_none());
+            drop(held);
+            let r = ProxyRunner { dir: d.clone() }.run(&ask(RemoteProxyOp::On, "hub.example.com"));
+            assert_eq!(r.refusal, "");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }

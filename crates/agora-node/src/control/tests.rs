@@ -1871,7 +1871,8 @@ mod idempotency_tests {
     #[cfg(windows)]
     #[test]
     fn a_ledger_held_for_a_moment_still_pauses_the_agent() {
-        let (n, id) = ended_rig("pause-held", "sleep 600").expect("sh is on PATH");
+        // Its own folder: the test above uses "pause-held", and the two run at the same time.
+        let (n, id) = ended_rig("pause-held-moment", "sleep 600").expect("sh is on PATH");
         n.ledger.observe(&started(id.as_str()), 1);
         n.ledger.flush().unwrap();
         let held = hold_ledger(&n, Duration::from_millis(100));

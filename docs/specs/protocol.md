@@ -505,8 +505,8 @@ own sessions (200 `{}`); an id that names none of theirs, another person's inclu
 WebSocket closes at its next check (10 s) and its previews at once; audit action `session_end` with the ended session's short id.
 How this hub can be reached (ADR-0067 Amendment A, A2; additive JSON, no protocol message): `GET /api/reach` with an owner session's bearer →
 `{"passwordSet","listen":{"addr","beyondLoopback","lan","tailnet","public"}|null,"tailscale":{"state":"ok|not_installed|logged_out|no_name|error","name"},
-"serve":{"name","port"}|null,"foreignServe","funnel","proxy":{"state":"off|on|damaged","hosts","header"},"names","publicUrlHost","fromWindow"}`, fixed words and
-host names the machine checked (`fromWindow`, ADR-0067 Amendment A3: whether the node on the hub's own machine is connected and offers `remote.access.v1`, so the window may show the button; read at each answer, not taken from the reused text); 401 without a live session and 403 for a member or viewer, both with an empty body, decided before anything
+"serve":{"name","port"}|null,"foreignServe","funnel","proxy":{"state":"off|on|damaged","hosts","header"},"names","publicUrlHost","fromWindow","proxyFromWindow"}`, fixed words and
+host names the machine checked (`fromWindow`, ADR-0067 Amendment A3: whether the node on the hub's own machine is connected and offers `remote.access.v1`, so the window may show the button; read at each answer, not taken from the reused text; `proxyFromWindow`, ADR-0067 Amendment B, the same for `remote.proxy.v1` alone, never inferred from `fromWindow`); 401 without a live session and 403 for a member or viewer, both with an empty body, decided before anything
 is computed; 404 on a hub started without the binary's probes. The answer is computed off the async threads, one at a time, and reused for
 10 s. Read only; `Cache-Control: private, no-store`. Both answers, `GET /api/audit`'s,
 and every answer to a `POST` of these routes (`/api/session`'s token, `/api/password`, `/api/passkey/*`, `/api/preview/enter`'s ticket)
@@ -3378,6 +3378,18 @@ writes and reads each part and what an older version does: [the supplement](../r
   `remote.proxy.v1`, the unscoped owner's, for the node on the hub's machine. **Signed bytes** (ES256, 64 bytes): `agora-remote-proxy-v1`, NUL,
   `F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)`, `operation` as `proxy-on` or `proxy-off`, the nonce
   as 32 lowercase hex characters. Vectors: `schema/fixtures/signing/remote-proxy-v1.json`.
+  Built for the node and the hub (t-15510; the window follows; the hub says `proxyFromWindow` in `GET /api/reach`). The node offers it where `agora` on the hub's machine installed the runner and
+  `remote.from_window` is not `off`, and checks as for A3: a trusted, unlimited device, its own id, at most 5 minutes ahead, a nonce once
+  (also after a restart), the header and name lowercase ASCII of at most 64 and 253 bytes. It writes `remote.proxy <device> by=<op> accepted`
+  in `remote-access.log` before the change; a `proxy-on` whose line cannot be written is refused `remote.log_unsaved`, a `proxy-off` goes on.
+  Under `<hub dir>/remote-proxy.lock`, which `agora remote proxy`, `agora remote off` and `agora password clear` (its check and its
+  clear) also take; a change that holds it for 10 s makes the others `remote.proxy_busy`, while a lock file that cannot be made at all
+  stops only the opening ones (`proxy-on`, `agora remote proxy`, `agora password clear`): `proxy-off` and `agora remote off` close
+  without it. `proxy-on` needs a public name and a
+  header as the command line takes them, the screen password and no record at all, then writes exactly that header and that one name;
+  `proxy-off` is done when there is no record and removes only `remote-proxy` when it is exactly that header and name alone. Refusals in
+  `RemoteProxyResult.refusal`: `remote.proxy_header_invalid`, `remote.proxy_host_invalid`, `remote.password_required`,
+  `remote.proxy_present`, `remote.proxy_changed`, `remote.proxy_busy`, `remote.log_unsaved`, `remote.failed`.
 - **The members of a takeover group** (t-3558): `ReplicaMembers`, kind 18 on a replication connection only, where both agreed on
   `hub.replica.members.v1`. An address is a hint, never proof of a machine. Built: the hub remembers, while it runs, where each standby's
   replication connection last came from (not one over loopback or through the owner's proxy) and tells every other standby whose grant holds,

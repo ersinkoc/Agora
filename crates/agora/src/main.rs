@@ -1969,6 +1969,10 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         agora_node::remote_access::install(std::sync::Arc::new(remotecmd::WindowRunner {
             dir: hubcli::hub_dir(o),
         }));
+        // ADR-0067 Amendment B (t-15510): the public name of a proxy, with the code and the lock of `agora remote proxy`.
+        agora_node::remote_proxy::install(std::sync::Arc::new(remotecmd::ProxyRunner {
+            dir: hubcli::hub_dir(o),
+        }));
     }
     let cfg = NodeConfig {
         // `agora` passes `--resume auto` unless the owner said no (ADR-0062 item 4).

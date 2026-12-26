@@ -2941,6 +2941,22 @@ mod tests {
             // `home` offers it: true, though the rest of the answer is the reused one.
             let (_h2, _rx3) = hub.router().register_with_capabilities("home", offer());
             assert_eq!(from_window(api.reach(Some(&owner)).await.1), true);
+            // ADR-0067 Amendment B: A3's offer says nothing about the proxy; only `remote.proxy.v1` of `home` does.
+            let proxy = |body: String| {
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()["proxyFromWindow"].clone()
+            };
+            assert_eq!(proxy(api.reach(Some(&owner)).await.1), false);
+            let (_o2, _rx4) = hub.router().register_with_capabilities(
+                "desk",
+                vec![agora_protocol::handshake::REMOTE_PROXY_V1.to_string()],
+            );
+            assert_eq!(proxy(api.reach(Some(&owner)).await.1), false);
+            let (_h3, _rx5) = hub.router().register_with_capabilities(
+                "home",
+                vec![agora_protocol::handshake::REMOTE_PROXY_V1.to_string()],
+            );
+            assert_eq!(proxy(api.reach(Some(&owner)).await.1), true);
+            assert_eq!(from_window(api.reach(Some(&owner)).await.1), false);
         }
 
         #[tokio::test]

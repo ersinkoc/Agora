@@ -1735,6 +1735,8 @@ pub struct PolicyOffers {
     pub restart: bool,
     /// ADR-0067 Amendment A3: turning Tailscale access on or off from the window (`remote.from_window`), where a runner is installed.
     pub remote_access: bool,
+    /// ADR-0067 Amendment B: the public name of a proxy from the window (`remote.from_window`), where its runner is installed.
+    pub remote_proxy: bool,
     /// ADR-0160 Amendment A decision 7 (t-6584 step 8): this node keeps its confined agents through a restart (its holder does, under
     /// the `sandbox.hold` it started with). Not policy alone: it changes when the holder in use does.
     pub holder_confined: bool,
@@ -1761,6 +1763,7 @@ fn offers_for(
         gh_read: crate::github::connect::gh_read_offered_for(state_dir),
         restart: crate::updates::restart_offered_for(state_dir),
         remote_access: crate::remote_access::offered_for(state_dir),
+        remote_proxy: crate::remote_proxy::offered_for(state_dir),
         holder_confined: holder.is_some_and(crate::holder::HolderConfined::offered),
         holder_confined_terminals: holder
             .is_some_and(crate::holder::HolderConfined::terminals_offered),
@@ -2087,6 +2090,10 @@ where
     // ADR-0067 Amendment A3 (t-6760): offered only where the program installed the runner and the policy allows it.
     if offers.remote_access {
         capabilities.push(agora_protocol::handshake::REMOTE_ACCESS_V1);
+    }
+    // ADR-0067 Amendment B (t-15510): likewise, its own capability; a hub never takes A3's for it.
+    if offers.remote_proxy {
+        capabilities.push(agora_protocol::handshake::REMOTE_PROXY_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
