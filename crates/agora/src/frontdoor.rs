@@ -2636,6 +2636,20 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         .and_then(|pid| {
                             agora_platform::process_start_time(pid).map(|start| (pid, start))
                         });
+                    let kept = agora_hub::store::raise::kept(
+                        &m.hub_dir.join("hub.db"),
+                        agora_node::grants::now_ms(),
+                    );
+                    if let Some((path, days)) = kept {
+                        detail(
+                            say,
+                            key!("status-hub-database-kept"),
+                            &[
+                                ("path", path.display().to_string().into()),
+                                ("days", i64::try_from(days).unwrap_or(i64::MAX).into()),
+                            ],
+                        );
+                    }
                     match agora_hub::hub::AuditCounts::read(&m.hub_dir) {
                         Ok(counts)
                             if audit_status_matches_run(&counts, holder_run, child_run)

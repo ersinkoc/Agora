@@ -1437,6 +1437,10 @@ status-hub-stepped-down = This machine stepped down and no longer serves request
 status-hub = listens on { $addr }; data folder { $dir }
 status-hub-next = listens on { $addr } now. From the next start: { $next }. Data folder: { $dir }
 status-hub-configured = configured to listen on { $next } at the next start. Data folder: { $dir }
+status-hub-database-kept = The last update changed your Agora's database. The one from before is kept in { $path } for { $days ->
+    [one] 1 more day
+   *[other] { $days } more days
+} and may still hold what was removed since.
 status-hub-audit-counts = Command activity log since your Agora started { $since } min ago: retries { $delayed }; writes still missing { $lost }.
 status-hub-audit-unknown = Activity log write counts: unknown (your Agora has not reported them yet, or its status file cannot be read).
 # ADR-0086 Amendment E (t-3558 S1): automatic takeover is only watched, never acted on. "Would have" throughout: nothing paused.

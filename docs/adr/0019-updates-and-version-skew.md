@@ -455,6 +455,43 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   changes which program runs: that was the node's signed and verified swap.
 - The scheduled check is one outbound HTTPS request every 6 h. Residual: the host sees the hub's address.
 
+### A release that raises the database's version (2026-12-26, t-15539)
+
+The maintainer, 2026-12-25: what a person needs to change over to a new version is done on our side, without counting on the person
+knowing it. Until now the put-back of C3 could not keep that when a release raised the hub database's version (`user_version`): the new
+hub changed `hub.db` in its place, and the release put back refused the newer file.
+
+- **The steps are taken in a copy.** Only when the version really rises, the program takes the database's lock alone, copies the
+  database page by page (SQLite's online backup, so row numbers and the audit chain are the same), takes the steps in the copy, checks
+  it and puts it in place as `hub restore` does. Until then `hub.db` is not changed: a hub that is killed, hangs or fails before that
+  leaves the release before a database it can open. This also holds under a supervisor of an older release.
+- **The way back after the swap.** The database of before stays as `hub.db.before-raise`, and `hub.db.raised` says so, with the process
+  that raised it. A hub that ends with an error before it is up puts it back itself when it raised it; what a command raised is left to
+  the supervisor, since that hub may fail for a reason of its own. Once a hub is up it says so in the note, and the new database stays:
+  putting the old one back later would lose what was written since.
+- **What going back loses** is only what was written between the swap and the hub being up, or by a hub its supervisor never read as up.
+  A command such as `agora hub user add`, run by hand in between, is lost.
+- **The supervisor puts the database back before the program** when a new hub hangs or is killed before it is up. It does so, too, when
+  the hub had just said in the note that it is up but was ended before `run/hub.version` was written, and only for the very process it
+  started for that release: never for a raise that an earlier hub ran on. While something else holds the database, neither goes back,
+  and both are tried again. When the hub was still taking the steps after 60 s, `agora status` names that as the reason. The 60 s stay:
+  a standby asks for votes after 90 s without its hub.
+- **Nothing else is put back.** Only a database that is still at the version the raise made is taken away. A backup restored since then
+  by the older program stays.
+- **The files beside it.** A replay checkpoint (ADR-0135) of the new hub is refused by the old one: it carries the version of the program
+  that wrote it and the hashes of events the old log does not have.
+- **While an older hub still runs**, a command of the newer program no longer changes the database under it. It fails after 5 s and says
+  how to restart first. What a person needs before that restart works in the older database's own form: the sign-in code of the window,
+  the code for a machine's first join, a backup, and the look at the screen password that `agora doctor` takes.
+- **Two raises in a row, the first never served:** the next one goes on from the database the last hub ran on, and keeps that one.
+- **Room.** The copy needs the database's size, a quarter more and 64 MB. With less, nothing is changed, the new hub ends and says how
+  much is missing, and the release before is put back.
+- **A person's data.** The kept database still holds what was removed since. It is the owner's alone, `agora status` names it, and it
+  is removed 7 days after the raise.
+- **What stays open under an older supervisor.** When the new hub hangs or is killed after the swap and before it is up, an older
+  supervisor puts back only the program, which then refuses the newer database. Such a supervisor also ends a raise that takes longer
+  than its 60 s; the database is unchanged then, but that release counts as failed on that machine.
+
 ## Amendment D: restart a machine's Agora or the hub from the window, without an update (Accepted 2026-12-11, t-6172)
 
 Status: **Accepted** 2026-12-11, with its schema, by the maintainer ("D ve A ikisi de kabul", relayed by agent-224); both open

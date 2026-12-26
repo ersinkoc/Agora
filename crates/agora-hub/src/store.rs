@@ -11,6 +11,8 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+pub mod raise;
+
 /// Outcome of [`EventStore::append`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Append {
@@ -295,6 +297,31 @@ impl SqliteStore {
         let mut store = Self::init(conn)?;
         store._open = open.map(std::sync::Arc::new);
         Ok(store)
+    }
+
+    /// The database at `path`, not brought up to date while a hub of an older version runs on it: that hub's form is left as it is, and
+    /// nobody raises it as long as this is open. For what a person or a program needs beside such a hub (a sign-in code, a backup, whether
+    /// a password is set), and only where the tables have the same form in every version since 5; a step that changes one of them has to
+    /// look at the callers. In every other case this is [`Self::open`].
+    pub fn open_as_it_is(path: &Path) -> Result<Self, StoreError> {
+        if path.file_name() == Some(std::ffi::OsStr::new(HUB_DB))
+            && behind(path) == Behind::Older
+            && matches!(lock_now(path, true), Ok(None))
+        {
+            if let Some(lock) = lock_of(path, false).map_err(io_error)? {
+                // Whoever had it alone may just have brought it up to date.
+                if behind(path) == Behind::Older {
+                    let conn = Connection::open_with_flags(
+                        path,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+                    )?;
+                    let mut store = Self::holding(conn);
+                    store._open = Some(std::sync::Arc::new(lock));
+                    return Ok(store);
+                }
+            }
+        }
+        Self::open(path)
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
@@ -951,7 +978,11 @@ impl SqliteStore {
                  );",
             )?;
         }
-        Ok(Self {
+        Ok(Self::holding(conn))
+    }
+
+    fn holding(conn: Connection) -> Self {
+        Self {
             clock: Mutex::default(),
             #[cfg(test)]
             clock_confirmed: std::sync::atomic::AtomicBool::new(false),
@@ -962,7 +993,7 @@ impl SqliteStore {
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
             wal: std::sync::Arc::default(),
             _open: None,
-        })
+        }
     }
 
     /// ADR-0086 Amendment B: links, as late, the audit rows and outcome changes a program without the audit chain wrote to this file (an
@@ -2055,8 +2086,9 @@ const NEW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// F518963: makes the database at `path`, or brings an older one up to date, with nobody else having it open: the schema's steps are not
 /// one transaction, and `agora hub code` beside a hub's very first start is two processes taking them. The one that comes second finds
-/// it done. Where an older database cannot be had alone (its hub still runs), or no lock can be made in the folder, the caller's own open
-/// takes the steps, as it always did.
+/// it done. An older one gets its steps in a copy that then takes its place ([`raise::in_a_copy`]); while its older hub still runs on it,
+/// it is not touched and this fails, or that hub could not open it at its next start. Where no lock can be made in the folder, the
+/// caller's own open takes the steps in place, as it always did.
 fn make_alone(path: &Path) -> Result<(), StoreError> {
     if path.file_name() != Some(std::ffi::OsStr::new(HUB_DB)) {
         return Ok(());
@@ -2065,6 +2097,7 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
     // Not the same for every process, or those that began together would go on meeting each other's looks.
     let pause = std::time::Duration::from_millis(15 + u64::from(std::process::id() % 17));
     let mut most = ALONE_WAIT;
+    let mut older = false;
     while start.elapsed() < most {
         // Looked at under the shared lock: a restore in progress is not touched, not even by a look.
         match lock_now(path, false) {
@@ -2079,7 +2112,10 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
                 match behind(path) {
                     Behind::No => return Ok(()),
                     Behind::New => most = NEW_WAIT,
-                    Behind::Older => most = ALONE_WAIT,
+                    Behind::Older => {
+                        most = ALONE_WAIT;
+                        older = true;
+                    }
                 }
             }
             Ok(None) => {
@@ -2093,30 +2129,46 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
             Err(_) => return Ok(()),
         }
         match lock_now(path, true) {
-            Ok(Some(_alone)) => {
+            Ok(Some(lock)) => {
                 if unsettled(path)? {
                     return Ok(());
                 }
                 // Looked at again: another process may have made it between the two locks.
-                if matches!(behind(path), Behind::No) {
+                let behind = behind(path);
+                if behind == Behind::No {
                     return Ok(());
                 }
                 let marker = beside(path, MAKING);
                 let _ = std::fs::write(&marker, b"");
                 #[cfg(test)]
                 tests::slow_disk(path);
-                let made = Connection::open(path)
-                    .map_err(StoreError::from)
-                    .and_then(|conn| {
-                        conn.pragma_update(None, "journal_mode", "WAL")?;
-                        SqliteStore::init(conn).map(drop)
-                    });
+                let alone = Alone {
+                    dest: path,
+                    _lock: lock,
+                };
+                let made = if behind == Behind::Older {
+                    raise::in_a_copy(&alone)
+                } else {
+                    Connection::open(path)
+                        .map_err(StoreError::from)
+                        .and_then(|conn| {
+                            conn.pragma_update(None, "journal_mode", "WAL")?;
+                            SqliteStore::init(conn).map(drop)
+                        })
+                };
                 let _ = std::fs::remove_file(&marker);
                 return made;
             }
             Ok(None) => std::thread::sleep(pause),
             Err(_) => return Ok(()),
         }
+    }
+    // Looked at once more: whoever held it may just have brought it up to date.
+    if older && behind(path) == Behind::Older {
+        return Err(StoreError(format!(
+            "an older version still runs on {}; restart it with `agora down`, then `agora`, and try again",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -2306,6 +2358,10 @@ impl<'a> Alone<'a> {
     ) -> Result<Option<String>, StoreError> {
         let dest = self.dest;
         let journal = beside(dest, MOVING);
+        // Another database than the one a raise made: there is nothing left to undo then.
+        if label != raise::LABEL {
+            raise::forget(dest);
+        }
         let mut kept = None;
         if there(dest)? {
             let suffix = free_name(dest, &format!(".{label}"))?;
@@ -2645,7 +2701,7 @@ mod tests {
     }
 
     /// A marker left by a killed update beside a database an older hub runs on (it was started again by name): a newer program looks for
-    /// the database alone for the short time and goes on, as without the marker, and does not wait for a maker that is not there.
+    /// the database alone for the short time and then says who has it, and does not wait for a maker that is not there.
     #[test]
     fn a_marker_left_beside_a_running_older_hubs_database_holds_nobody_up() {
         let d = tmpdir("left-older");
@@ -2654,12 +2710,16 @@ mod tests {
         std::fs::write(beside(&path, MAKING), b"").unwrap();
         let hub = lock_of(&path, false).unwrap().unwrap();
         let start = std::time::Instant::now();
-        let opened = SqliteStore::open(&path);
+        let refused = SqliteStore::open(&path).map(drop).unwrap_err().to_string();
         let took = start.elapsed();
-        assert!(opened.is_ok(), "{:?}", opened.err().map(|e| e.to_string()));
         assert!(took >= ALONE_WAIT && took < MAKING_WAIT / 10, "{took:?}");
         assert!(!beside(&path, MAKING).exists());
+        // Not touched under the hub that runs on it: that one could not open it at its next start.
+        assert!(refused.contains("`agora down`, then `agora`"), "{refused}");
+        assert_eq!(version_of(&path), 4);
         drop(hub);
+        assert!(SqliteStore::open(&path).is_ok());
+        assert_eq!(version_of(&path), SCHEMA_VERSION);
     }
 
     /// ADR-0189: a project's setting is found under its own key first, else under a former id's (a repository that moved); a write
@@ -3012,6 +3072,22 @@ mod tests {
                  PRAGMA user_version = 4;",
             )
             .unwrap();
+    }
+
+    fn version_of(path: &Path) -> i64 {
+        Connection::open(path)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap()
+    }
+
+    /// Where [`raise`] is stopped as by a kill: the test's file `stop-at` beside the database names the step.
+    pub(super) fn at_step(dest: &Path, step: &str) {
+        let asked = dest.with_file_name("stop-at");
+        if std::fs::read_to_string(&asked).is_ok_and(|s| s == step) {
+            std::fs::remove_file(&asked).unwrap();
+            panic!("stopped at {step}");
+        }
     }
 
     /// F518963: a command beside the start of a newer hub: the older database is brought up to date once.
@@ -3538,13 +3614,11 @@ mod tests {
         };
         std::thread::sleep(std::time::Duration::from_millis(300));
         first.execute_batch("COMMIT;").unwrap();
+        drop(first);
         second.join().unwrap().unwrap();
-        let version: i64 = first
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
+        let version = version_of(&path);
         // Version 25 found done, and the later ones made after it.
         assert_eq!(version, SCHEMA_VERSION);
-        drop(first);
         let _ = std::fs::remove_dir_all(&d);
     }
 

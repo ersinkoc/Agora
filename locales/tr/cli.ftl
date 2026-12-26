@@ -1348,6 +1348,7 @@ status-hub-stepped-down = Bu makine görevi devretti ve artık isteklere yanıt 
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
 status-hub-next = şu anda { $addr } adresini dinliyor. Sonraki başlangıçta: { $next }. Veri klasörü: { $dir }
 status-hub-configured = sonraki başlangıçta { $next } adresini dinleyecek şekilde ayarlandı. Veri klasörü: { $dir }
+status-hub-database-kept = Son güncelleme Agora'nızın veritabanını değiştirdi. Önceki hâli { $path } yolunda { $days } gün daha saklanır ve o zamandan beri silinenleri hâlâ içerebilir.
 status-hub-audit-counts = Agora'nız { $since } dakika önce başladığından beri komut etkinlik günlüğü: yeniden deneme { $delayed }; hâlâ eksik yazı { $lost }.
 status-hub-audit-unknown = Etkinlik günlüğü yazma sayıları bilinmiyor (Agora'nız henüz bildirmedi veya durum dosyası okunamıyor).
 # ADR-0086 Amendment E (t-3558 S1): otomatik devir yalnızca izleniyor, hiçbir şey yapılmıyor. Hep "olurdu": hiçbir şey duraklamadı.

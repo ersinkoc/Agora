@@ -641,6 +641,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
     {
         return code;
     }
+    let leave = std::cell::RefCell::new(None);
     let run = || -> Result<bool, String> {
         // t-5219 F2560: a hub in its default place makes (or closes) Agora's folder around it as the person's only.
         if o.hub_dir.is_none() {
@@ -671,6 +672,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         load_or_create_token(&dir.join("token"))?;
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+        *leave.borrow_mut() = Some(agora_hub::store::raise::Leave::of(&store));
         // t-5140: a thread of its own copies the write-ahead log every 250 ms, off the hub's lock; a commit checkpoints only past
         // 8,192 frames, and then only what the thread has not copied. The last checkpoint runs when this ends, after the runtime's.
         let checkpoint = store
@@ -849,6 +851,10 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                     .map(|_| ())
                     .map_err(crate::releasescmd::KeepError::protocol)
                 }));
+            // ADR-0019 Amendment C: from here this hub is up, so a database it brought up to date stays; a hub that ends with an error
+            // before this puts the one of before back (below). Not said is not served: later writes could be lost otherwise.
+            agora_hub::store::raise::stands(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+            tokio::spawn(sweep_raised(dir.join("hub.db")));
             // ADR-0019 Amendment C, C3 step 3 (t-5509): under `agora supervise hub` of a release that restarts into an update (it
             // names the program it runs), the owner's `HubRestart` restarts the hub into the release its machine's node put in place,
             // once that program is a kept, verified release newer than this hub; the supervisor waits for `run/hub.version`.
@@ -1018,6 +1024,15 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         Ok(true) => ExitCode::from(agora_node::updates::EXIT_UPDATE as u8),
         Ok(false) => ExitCode::SUCCESS,
         Err(e) => {
+            // The release before can start on its own database again, whoever starts it. Some of this hub's tasks may still have it open.
+            let left = leave
+                .take()
+                .map_or(Ok(()), agora_hub::store::raise::Leave::now);
+            if let Err(e) =
+                left.and_then(|()| agora_hub::store::raise::undo(&dir.join("hub.db")).map(drop))
+            {
+                agora_hub::log_line!("hub: the database of before could not be put back ({e})");
+            }
             // A write that failed because this folder is full, read-only or closed says which folder and what to do.
             let code = crate::storagecheck::say_if_unwritable(say, &dir);
             if code.is_none() {
@@ -1025,6 +1040,23 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             }
             ExitCode::from(code.unwrap_or(1))
         }
+    }
+}
+
+/// Removes the database from before the last raise once its time is over: at the start, then once an hour.
+async fn sweep_raised(db: PathBuf) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(3600));
+    loop {
+        every.tick().await;
+        let db = db.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(e) = agora_hub::store::raise::sweep(&db, server::now_ms()) {
+                agora_hub::log_line!(
+                    "hub: the database of before the last update was not removed ({e})"
+                );
+            }
+        })
+        .await;
     }
 }
 
@@ -1315,7 +1347,8 @@ fn start_discovery(
 /// A fresh one-time sign-in code from the hub's own store (valid 10 minutes).
 pub fn new_login_code(dir: &Path) -> Result<String, String> {
     private_hub_dir(dir)?;
-    let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open_as_it_is(&db).map_err(|e| e.to_string())?;
     SignIn::new(&store, Arc::new(Lockout::new()))
         .create_code(server::now_ms())
         .map_err(|_| "could not create a sign-in code".to_string())
@@ -3735,7 +3768,7 @@ pub fn hub_code(say: &Say, o: &Opts) -> ExitCode {
 pub(crate) fn new_enrollment_code(dir: &Path) -> Result<String, String> {
     private_hub_dir(dir)?;
     let _ = load_or_create_ca(dir)?;
-    let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+    let store = SqliteStore::open_as_it_is(&dir.join("hub.db")).map_err(|e| e.to_string())?;
     Enrollment::new(&store)
         .create_code(server::now_ms())
         .map_err(|_| "could not create a code".to_string())
@@ -3763,7 +3796,7 @@ fn is_automatic_backup_name(name: &str) -> bool {
 pub fn hub_backup(say: &Say, o: &Opts) -> ExitCode {
     let dir = hub_dir(o);
     let result = (|| -> Result<PathBuf, String> {
-        let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+        let store = SqliteStore::open_as_it_is(&dir.join("hub.db")).map_err(|e| e.to_string())?;
         if let Some(file) = o.positional.first() {
             store
                 .backup_to(Path::new(file))

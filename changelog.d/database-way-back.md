@@ -1,0 +1,1 @@
+- An update that changes the form of your Agora's database now does so in a copy. If the new version does not start, the version before it finds its database unchanged or gets it back. The database from before stays on the machine for 7 days, and `agora status` says where.

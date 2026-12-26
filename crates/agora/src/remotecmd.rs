@@ -266,7 +266,7 @@ fn write_serve(dir: &Path, r: &ServeRecord) -> std::io::Result<()> {
 pub(crate) fn password_set(dir: &Path) -> bool {
     let db = dir.join("hub.db");
     db.is_file()
-        && SqliteStore::open(&db)
+        && SqliteStore::open_as_it_is(&db)
             .map(|s| ScreenPassword::new(&s).is_set())
             .unwrap_or(false)
 }

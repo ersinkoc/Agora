@@ -1078,6 +1078,108 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// ADR-0019 Amendment C: a newer program beside a hub of an older version that still runs. The window opens with a code that works, and
+/// the database keeps the form that hub knows; a command that needs the new form says what to do.
+#[test]
+fn the_window_of_a_running_older_hub_opens_and_its_database_is_not_touched() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("older-hub");
+    let listen = format!("127.0.0.1:{}", free_port());
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"hub\"]\nui = \"none\"\nhub_listen = \"{listen}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
+            toml_string(&home.join("hub").to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let _down = Down(home.clone());
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    // The hub that runs goes on with the form of version 28; this program knows one more.
+    let db = home.join("hub").join("hub.db");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE plugin_grants DROP COLUMN package_sha256; PRAGMA user_version = 28;",
+        )
+        .unwrap();
+
+    let web = agora(&home, &["web"])
+        .env("AGORA_NO_BROWSER", "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&web.stdout);
+    assert!(
+        web.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&web.stderr)
+    );
+    let code: String = said
+        .split("#code=")
+        .nth(1)
+        .unwrap_or_default()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let hub = agora_tui::client::Hub {
+        addr: listen.clone(),
+        ca_pem: std::fs::read_to_string(home.join("hub").join("ca.pem")).unwrap(),
+    };
+    assert!(
+        agora_tui::client::sign_in(&hub, &code).is_ok(),
+        "{code:?} did not open the window: {said}"
+    );
+    let (code, out, err) = run(
+        &home,
+        &[
+            "hub",
+            "user",
+            "list",
+            "--hub-dir",
+            &home.join("hub").to_string_lossy(),
+        ],
+    );
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("`agora down`, then `agora`"), "{out}{err}");
+    // What a person looks with does not trip over it, and a backup can be made before the restart.
+    let hub_dir = home.join("hub").to_string_lossy().into_owned();
+    for args in [&["status"][..], &["doctor", "--hub-dir", &hub_dir]] {
+        let begun = Instant::now();
+        let (_, out, err) = run(&home, args);
+        assert!(
+            !format!("{out}{err}").contains("older version"),
+            "{args:?}: {out}{err}"
+        );
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{args:?}: {:?}",
+            begun.elapsed()
+        );
+    }
+    let (code, out, err) = run(&home, &["hub", "backup", "--hub-dir", &hub_dir]);
+    assert_eq!(code, 0, "{out}{err}");
+    let version: i64 = rusqlite::Connection::open(&db)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 28);
+    assert!(!home.join("hub").join("hub.db.raised").exists());
+
+    // Restarted as it was told, it is brought up to date.
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert!(home.join("hub").join("hub.db.before-raise").exists());
+    let status = run(&home, &["status"]).1;
+    assert!(status.contains("hub.db.before-raise"), "{status}");
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+}
+
 /// `agora status` said "connected to <hub>" for the hub a machine was configured for while every dial failed (found on a Mac whose
 /// local network permission was gone). The node here is enrolled with a hub address that refuses connections: status must say it is
 /// not connected, with the reason, and never use the "connected to" wording.

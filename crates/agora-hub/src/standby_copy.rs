@@ -1514,6 +1514,61 @@ mod tests {
         serving.abort();
     }
 
+    /// ADR-0019 Amendment C: a hub whose database a release brought up to date in a copy is the same hub to its standby: the copy goes on
+    /// from its position, with the audit chain and the tables it has, and gets no snapshot.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_copy_goes_on_after_the_hubs_database_was_raised() {
+        let dir = Scratch::new("raised");
+        let (hub_dir, copy_dir) = (dir.0.join("hub"), dir.0.join("standby"));
+        std::fs::create_dir_all(&hub_dir).unwrap();
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let (hub, _) = hub_with_standby(&hub_dir);
+        let hub = Arc::new(hub);
+        audit_row(&hub, "before.snapshot", "ok");
+        let mut copy = Copy::open(
+            &copy_dir,
+            Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
+        )
+        .unwrap();
+        let (mut conn, serving) = attach(&hub, &copy).await;
+        until(&mut conn, "the snapshot", |f| {
+            assert_eq!(try_apply(&mut copy, f), None);
+            snapshot_last(f)
+        })
+        .await;
+        let seed = copy_chain_head(&copy_dir);
+        let (group, epoch) = (hub.group_id().unwrap(), hub.hub_epoch());
+        drop(conn);
+        serving.abort();
+        // Its database in a folder of its own: the first hub's tasks may hold theirs for a moment longer.
+        let raised_dir = dir.0.join("raised");
+        std::fs::create_dir_all(&raised_dir).unwrap();
+        let db = raised_dir.join("hub.db");
+        hub.store().backup_to(&db).unwrap();
+        drop(hub);
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE plugin_grants DROP COLUMN package_sha256; PRAGMA user_version = 28;",
+            )
+            .unwrap();
+
+        let store = crate::store::SqliteStore::open(&db).unwrap();
+        assert!(crate::store::raise::read(&db).is_some(), "not raised");
+        let hub = Arc::new(crate::hub::Hub::open(store).unwrap());
+        assert_eq!((hub.group_id().unwrap(), hub.hub_epoch()), (group, epoch));
+        audit_row(&hub, "after.the.raise", "ok");
+        let (mut conn, serving) = attach(&hub, &copy).await;
+        until(&mut conn, "the new link and its round", |f| {
+            assert_ne!(f.kind, kinds::REPLICA_SNAPSHOT_CHUNK, "copied anew");
+            assert_eq!(try_apply(&mut copy, f), None);
+            round_last(f) && copy_chain_head(&copy_dir) == seed + 1
+        })
+        .await;
+        drop(conn);
+        serving.abort();
+    }
+
     /// F2401 (i), agent-182's f2401 as far as the chain catches it: a hub restored from an older export keeps the group and the epoch,
     /// so it continues the copy (no snapshot). Once its own audit chain runs past the copy's, its first link sent hashes over a link
     /// the copy does not hold, and the copy refuses it (`chain`, a divergence: after repeats it is set aside and made again from this

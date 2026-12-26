@@ -268,7 +268,7 @@ pub fn set(say: &Say, o: &Opts) -> ExitCode {
 /// reads it), so a key that is not is refused before anything is sent.
 fn owner_device_here(o: &Opts, device: &agora_tui::device::Device) -> bool {
     let db = crate::hubcli::hub_dir(o).join("hub.db");
-    agora_hub::store::SqliteStore::open(&db)
+    agora_hub::store::SqliteStore::open_as_it_is(&db)
         .ok()
         .and_then(|store| {
             agora_hub::devices::Devices::new(&store)
