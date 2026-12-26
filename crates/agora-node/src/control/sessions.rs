@@ -144,6 +144,14 @@ pub(super) fn restart_plan(
     }
     let can_continue = (e.launch_options.is_empty() && e.launch_settings.is_empty())
         || sup.picked_session_keeps_options(&e.kind);
+    // As a resume: a conversation that moved in place goes on in the file it moved to, or what was said since would be missing.
+    let session_id = if can_continue {
+        e.moved_of_held()
+            .map(str::to_string)
+            .unwrap_or_else(|| e.session_id.clone())
+    } else {
+        String::new()
+    };
     Ok(v1::AgentRestartPlan {
         prompt_revision: e.prompt_revision,
         agent_id: e.agent_id,
@@ -162,10 +170,129 @@ pub(super) fn restart_plan(
             .collect(),
         launch_options: e.launch_options,
         skips_permissions: e.skips_permissions,
-        session_id: if can_continue {
-            e.session_id
-        } else {
-            String::new()
-        },
+        session_id,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use agora_adapters::Manifest;
+    use agora_core::NodeId;
+    use agora_protocol::v1::event::Body;
+    use std::sync::{Arc, Mutex};
+
+    /// t-15581: restarting an agent whose conversation moved in place continues the moved file, not the pre-move `session_id`.
+    #[test]
+    fn restart_plan_continues_moved_session() {
+        let root = std::env::temp_dir().join(format!("agora-restart-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let events = Arc::new(crate::daemon::EventSink::open(&root.join("events"), "n").unwrap());
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 38\n\
+                 [process]\nlaunch = [\"k\"]\n\
+                 [resume]\nargv = [\"k\", \"--resume\", \"{session_id}\"]\n\
+                 [sessions]\nlaunch_args = true\nglob = \"{home}/.k/*/*.jsonl\"\n\
+                 id = \"sessionId\"\nid_filename = true\ncwd = \"cwd\"\ntime = \"timestamp\"\n",
+            )
+            .unwrap(),
+        );
+        let now = crate::grants::now_ms();
+        let folder = root.to_string_lossy().into_owned();
+        let ws = format!("directory:{folder}");
+        let seed = |agent: &str, moved: Option<&str>| {
+            ledger.observe(
+                &Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                    workspace_id: ws.clone(),
+                    project_id: "p".into(),
+                    node_id: "n".into(),
+                    path: folder.clone(),
+                    ..Default::default()
+                }),
+                now,
+            );
+            ledger.observe(
+                &Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+                    agent_id: agent.into(),
+                    workspace_id: ws.clone(),
+                }),
+                now,
+            );
+            ledger.observe(
+                &Body::AgentStarted(v1::AgentStarted {
+                    run_id: vec![3; 16],
+                    agent_id: agent.into(),
+                    project_id: "p".into(),
+                    node_id: "n".into(),
+                    kind: "k".into(),
+                    level: 1,
+                    ..Default::default()
+                }),
+                now,
+            );
+            ledger.set_account_in(agent, Some([3; 16]), "", now);
+            ledger.observe(
+                &Body::AgentSessionReported(v1::AgentSessionReported {
+                    agent_id: agent.into(),
+                    session_id: "11111111-1111-4111-8111-111111111111".into(),
+                }),
+                now + 1,
+            );
+            if let Some(m) = moved {
+                ledger.set_moved(
+                    agent,
+                    Some((m, "11111111-1111-4111-8111-111111111111")),
+                    now + 2,
+                );
+            }
+            ledger.observe(
+                &Body::AgentExited(v1::AgentExited {
+                    agent_id: agent.into(),
+                    exit_code: 0,
+                    ..Default::default()
+                }),
+                now + 3,
+            );
+        };
+        seed("agent-unmoved", None);
+        seed("agent-moved", Some("22222222-2222-4222-8222-222222222222"));
+
+        let sup_arc = Arc::new(Mutex::new(sup));
+        let ctx = ControlContext::new(
+            Arc::clone(&sup_arc),
+            vec![],
+            root.join("wt"),
+            "n".into(),
+            Some(events),
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::default()),
+        )
+        .with_ledger(ledger);
+        let sup = ctx.sup();
+        assert_eq!(
+            restart_plan(&ctx, &sup, &AgentId::new("agent-unmoved"))
+                .unwrap()
+                .session_id,
+            "11111111-1111-4111-8111-111111111111"
+        );
+        assert_eq!(
+            restart_plan(&ctx, &sup, &AgentId::new("agent-moved"))
+                .unwrap()
+                .session_id,
+            "22222222-2222-4222-8222-222222222222"
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
