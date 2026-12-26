@@ -1879,8 +1879,11 @@ fn next_node_finds_of(tag: &str, change: impl FnOnce(&Rig, u32)) -> (Rig, Node, 
     let id = rig.launch(&node);
     wait_for("the agent", || screen(&node, &id).contains("up"));
     let pid = pid_of(&node, &id);
+    // Both, here and wherever this is asked: they are two writes, and a node that ends between them leaves an entry with one alone.
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     drop(node);
     std::thread::sleep(Duration::from_millis(300));
@@ -2320,7 +2323,9 @@ fn a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts()
     wait_for("the agent", || screen(&node, &id).contains("up"));
     let pid = pid_of(&node, &id);
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     let socket = rig.root.join("m").join(format!("{id}.sock"));
     let mut bridge = Bridge::start(&socket);
@@ -2561,7 +2566,9 @@ fn a_kept_agent_restarted_after_its_take_up_keeps_its_mesh_flag() {
         "the first launch has no mesh flag: {first:?}"
     );
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     // As in `a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts`: the end of the node's process closes it.
     node.mesh.unregister(&AgentId::new(id.clone()));
@@ -2652,7 +2659,9 @@ fn a_kept_agent_hears_the_mesh_after_its_node_restarts_through_the_cursor_it_car
         assert!(held(&node, id), "the test agents must start in the holder");
         wait_for("the agent", || screen(&node, id).contains("up"));
         wait_for("the holder in the ledger", || {
-            node.ledger.get(id).is_some_and(|e| e.holder_pid != 0)
+            node.ledger
+                .get(id)
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
         });
     }
     let mut bridge = Bridge::start(&socket(&kept));
@@ -2791,7 +2800,9 @@ fn next_node_finds_in_worktree(tag: &str, change: impl FnOnce(&Path)) -> (Rig, N
     wait_for("the agent", || screen(&node, &id).contains("up"));
     let pid = pid_of(&node, &id);
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     let worktree = PathBuf::from(node.ledger.get(&id).expect("entry").folder);
     drop(node);
@@ -2874,7 +2885,9 @@ fn kept_in(rig: Rig, change: impl FnOnce(&Path)) -> (Rig, Vec<(String, u32, Stri
         let id = rig.launch(&node);
         wait_for("the agent", || screen(&node, &id).contains("up"));
         wait_for("the holder in the ledger", || {
-            node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+            node.ledger
+                .get(&id)
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
         });
         let (pid, project) = (pid_of(&node, &id), project_of(&node, &id));
         assert!(project.starts_with('#'), "{project}");
@@ -2961,7 +2974,9 @@ fn a_held_agent_in_a_plain_folder_is_taken_up_in_that_folders_project() {
     let id = rig.launch(&node);
     wait_for("the agent", || screen(&node, &id).contains("up"));
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     let agents = [(id.clone(), pid_of(&node, &id), project_of(&node, &id))];
     assert!(agents[0].2.starts_with("folder:"), "{}", agents[0].2);
@@ -3119,7 +3134,9 @@ fn a_kept_agent_started_again_confined_after_its_take_up_reaches_its_mesh_endpoi
     std::fs::write(rig.folder.join("pipe.txt"), pipe).expect("pipe name");
     wait_for("the kept agent to reach its endpoint", reached);
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     // As in `a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts`: the end of the node's process closes it.
     node.mesh.unregister(&AgentId::new(id.clone()));
@@ -3590,7 +3607,9 @@ fn host_run_after_a_restart(tag: &str, kept: bool) {
     let took = asked.elapsed();
     let pid = pid_of(&node, &id);
     wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
     });
     wait_for("the mode in the ledger", || {
         node.ledger.get(&id).is_some_and(|e| e.host_protocol == 2)

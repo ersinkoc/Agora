@@ -45,7 +45,9 @@ try {
   }
   const result = await next.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open('agora-device', 2);
-    request.onblocked = () => resolve('blocked');
+    // A connection closed a moment ago may still end its last transaction: the browser says `blocked` and upgrades right after (seen in
+    // WebKit on a busy machine). One that was left open never lets the upgrade through.
+    request.onblocked = () => setTimeout(() => resolve('blocked'), 5000);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => { request.result.close(); resolve('upgraded'); };
   }));
