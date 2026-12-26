@@ -5937,6 +5937,10 @@ shell-board-project-line = { $count ->
    *[other] { $count } tasks
 } · { $doing } doing
 shell-board-show = Show
+phone-board-show-on = Show, { $count ->
+    [one] { $count } filter
+   *[other] { $count } filters
+ } on
 # t-5494: Board's group of the projects the person removed from their list; folded at first.
 shell-board-quiet = Quiet projects
 shell-board-removed = Removed

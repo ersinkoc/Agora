@@ -5601,6 +5601,7 @@ shell-all-machines = Tüm makineler
 shell-board-project = Proje
 shell-board-project-line = { $count } görev · { $doing } yapılıyor
 shell-board-show = Göster
+phone-board-show-on = Göster, { $count } süzgeç açık
 # t-5494: Projeler bölümünde kişinin listesinden çıkardığı projelerin grubu başlangıçta kapalıdır.
 shell-board-quiet = Sessiz projeler
 shell-board-removed = Çıkarılanlar

@@ -117,6 +117,9 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
        the same tab on the phone, and Back steps through the tabs chosen. `#/projects` is this place, as `#/board` is.
      - The columns are tabs with their counts, drawn as chips (the chosen one filled) so they read apart from the project's tab row
        above them (t-11858), and Add task is there where the board can be written.
+     - **Show**, beside the search, opens a sheet with what the window has above its columns: the order, the grouping, and the agent,
+       machine, role, label and priority filters, each named and where the board has it. The button says how many filters are on, and
+       **Clear the filter** in the sheet takes them off; the words in the search stay. Tap outside, swipe down or go Back to close it.
      - On a short screen, scroll the project controls and filter out of view to read the cards. Each column scrolls independently.
      - When a project has multiple boards, the machine name identifies each local board.
      - **Team** opens the window's Team page with the same permissions, and **Tasks** takes you back to the columns (t-9589).

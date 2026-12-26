@@ -41,13 +41,15 @@ export function BoardProjectPage({ board, page, machines, phone, onTasks }: { bo
 }
 
 /** One of the filters above the columns, drawn as a chip that is a menu: the choice shows in it, and it is bold while a filter is in force. */
-function FilterChip({ icon, label, value, every, items, onChange }: {
-  icon: IconName; label: string; value: string; every?: string; items: readonly { id: string; name: string }[]; onChange: (id: string) => void;
+function FilterChip({ icon, label, value, every, items, onChange, row }: {
+  /** A row of the phone's sheet, which says what it is: a finger has no tooltip. */
+  row?: boolean; icon: IconName; label: string; value: string; every?: string; items: readonly { id: string; name: string }[]; onChange: (id: string) => void;
 }) {
-  return <label className={`ide-chip inline-flex cursor-pointer items-center gap-1.5 pointer-coarse:min-h-11 ${value && every !== undefined ? 'font-semibold text-ink' : ''}`}>
+  return <label className={`${row ? 'flex min-h-11 px-3 text-body' : 'ide-chip inline-flex pointer-coarse:min-h-11'} cursor-pointer items-center gap-1.5 ${value && every !== undefined ? 'font-semibold text-ink' : ''}`}>
     <Icon name={icon} className="size-3.5 shrink-0 text-muted" />
+    {row && <span aria-hidden className="flex-1 font-normal text-muted">{label}</span>}
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
-      className="min-w-0 max-w-40 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 text-start text-inherit outline-offset-2">
+      className={`min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 text-inherit outline-offset-2 ${row ? 'max-w-56 text-end [text-align-last:end]' : 'max-w-40 text-start'}`}>
       {every !== undefined && <option value="">{every}</option>}
       {items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
     </select>
@@ -56,9 +58,10 @@ function FilterChip({ icon, label, value, every, items, onChange }: {
 }
 
 /** The shown board's filters above its columns (ADR-0024 Amendment C, S4; they were the second area's Show group): the order, the
- *  grouping, and the agent, machine, role, label and priority filters, as chips. The columns read the same query (`boardQuery.ts`). */
-export function BoardFilters({ board }: { board: BoardModel }) {
-  const shared = useSharedBoardQuery(boardKey(board));
+ *  grouping, and the agent, machine, role, label and priority filters, as chips. The columns read the same query (`boardQuery.ts`). The
+ *  phone has them in a sheet (`phone/PhoneBoardShow.tsx`). */
+export function BoardFilters({ board, queryKey = boardKey(board), rows }: { board: BoardModel; queryKey?: string; rows?: boolean }) {
+  const shared = useSharedBoardQuery(queryKey);
   const tasks = useBoardCards(board);
   if (!shared) return null;
   const q = shared.query;
@@ -70,20 +73,20 @@ export function BoardFilters({ board }: { board: BoardModel }) {
   const hasPriority = tasks.some((x) => x.fields?.priority) || q.priority !== undefined;
   const ranked = hasPriority || tasks.some((x) => x.fields?.rank);
   const groups = boardGroups(board);
-  return <div role="group" aria-label={t('shell-board-show')} className="mt-3 mb-2 flex flex-wrap items-center gap-1.5" data-board-show="">
-    <FilterChip icon="arrowUp" label={t('board-sort-label')} value={q.sort} items={BOARD_SORTS.map((v) => ({ id: v, name: t(v === 'added' && ranked ? 'board-sort-backlog' : `board-sort-${v}`) }))}
+  return <div role="group" aria-label={t('shell-board-show')} className={rows ? 'grid' : 'mt-3 mb-2 flex flex-wrap items-center gap-1.5'} data-board-show="">
+    <FilterChip row={rows} icon="arrowUp" label={t('board-sort-label')} value={q.sort} items={BOARD_SORTS.map((v) => ({ id: v, name: t(v === 'added' && ranked ? 'board-sort-backlog' : `board-sort-${v}`) }))}
       onChange={(v) => set({ sort: BOARD_SORTS.find((x) => x === v) ?? q.sort })} />
-    <FilterChip icon="grid" label={t('board-group-label')} value={groups.includes(q.group) ? q.group : 'column'} items={groups.map((v) => ({ id: v, name: t(`board-group-${v}`) }))}
+    <FilterChip row={rows} icon="grid" label={t('board-group-label')} value={groups.includes(q.group) ? q.group : 'column'} items={groups.map((v) => ({ id: v, name: t(`board-group-${v}`) }))}
       onChange={(v) => set({ group: groups.find((x) => x === v) ?? q.group })} />
-    {(agents.length > 0 || q.agent) && <FilterChip icon="agents" label={t('board-filter-agent')} value={q.agent ?? ''} every={t('shell-board-every-agent')} items={agents}
+    {(agents.length > 0 || q.agent) && <FilterChip row={rows} icon="agents" label={t('board-filter-agent')} value={q.agent ?? ''} every={t('shell-board-every-agent')} items={agents}
       onChange={(v) => set({ agent: v || undefined })} />}
-    {(machines.length > 0 || q.machine) && <FilterChip icon="machine" label={t('board-filter-machine')} value={q.machine ?? ''} every={t('shell-board-every-machine')} items={machines}
+    {(machines.length > 0 || q.machine) && <FilterChip row={rows} icon="machine" label={t('board-filter-machine')} value={q.machine ?? ''} every={t('shell-board-every-machine')} items={machines}
       onChange={(v) => set({ machine: v || undefined })} />}
-    {(roles.length > 0 || q.role) && <FilterChip icon="shared" label={t('board-filter-role')} value={q.role ?? ''} every={t('shell-board-every-role')} items={roles}
+    {(roles.length > 0 || q.role) && <FilterChip row={rows} icon="shared" label={t('board-filter-role')} value={q.role ?? ''} every={t('shell-board-every-role')} items={roles}
       onChange={(v) => set({ role: (roles.find((r) => r.id === v)?.id) })} />}
-    {(labels.length > 0 || q.label) && <FilterChip icon="stack" label={t('board-task-filter-label')} value={q.label ?? ''} every={t('board-task-filter-label')} items={labels}
+    {(labels.length > 0 || q.label) && <FilterChip row={rows} icon="stack" label={t('board-task-filter-label')} value={q.label ?? ''} every={t('board-task-filter-label')} items={labels}
       onChange={(v) => set({ label: v || undefined })} />}
-    {hasPriority && <FilterChip icon="bolt" label={t('board-task-filter-priority')} value={q.priority === undefined ? '' : String(q.priority)} every={t('board-task-filter-priority')}
+    {hasPriority && <FilterChip row={rows} icon="bolt" label={t('board-task-filter-priority')} value={q.priority === undefined ? '' : String(q.priority)} every={t('board-task-filter-priority')}
       items={PRIORITIES.map((p) => ({ id: String(p), name: t(priorityKey(p)) }))} onChange={(v) => set({ priority: v === '' ? undefined : Number(v) })} />}
   </div>;
 }

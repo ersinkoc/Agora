@@ -5,7 +5,7 @@
 // E2E_ENGINE=webkit runs it as an iPhone's engine.
 import net from 'node:net';
 import { join } from 'node:path';
-import { collectPageErrors, startStack } from './browser-harness.mjs';
+import { checkA11y, collectPageErrors, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 
 const webkit = process.env.E2E_ENGINE === 'webkit';
@@ -214,6 +214,14 @@ try {
   check((await named('Sweep the yard')) === 1, `sent again, the task is on the board once (${await named('Sweep the yard')})`);
   await back();
   check((await title.inputValue()) === '', 'and it is not offered again');
+  // The board's Show: its sheet is a dialog a person can read and use in both themes.
+  await form.getByRole('button', { name: 'Cancel', exact: true }).tap();
+  await form.waitFor({ state: 'detached' });
+  await wait(500);
+  await phone.locator('[data-phone-board-show]').tap();
+  await phone.locator('[data-phone-board-sheet]').waitFor();
+  await wait(400);
+  await checkA11y(phone, { include: '[data-phone-board-sheet]', label: "the phone board's Show", themes: ['light', 'dark'] });
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
 } catch (e) {
   console.error('FAIL', e);

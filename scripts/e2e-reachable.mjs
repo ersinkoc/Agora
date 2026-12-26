@@ -334,6 +334,12 @@ try {
       await new Promise(resolve => setTimeout(resolve, 2000));
       await peer.restart();
       await waitForPeer(stack.bin, peer, 'restart');
+      // A task an agent holds, so the phone's Show has an agent to filter by.
+      const holder = await meshRelay(stack.bin, stack.home, shellId, 'reachable-claim');
+      const taken = await holder.tool('task_create', { title: 'Sort the labels' });
+      const claimed = await holder.tool('task_claim', { task_id: taken.task_id });
+      holder.close();
+      if (claimed.error || claimed.rpcError) throw new Error('claimed task: ' + JSON.stringify([taken, claimed]));
       await walk(list.phoneRestart, 'phone');
       // t-14151: the same agent's full page in a wide window.
       await page.setViewportSize({ width: 1280, height: 800 });

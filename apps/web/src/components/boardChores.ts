@@ -22,6 +22,8 @@ export function withRoles(tasks: readonly BoardTaskModel[], roles: ReadonlyMap<s
 }
 /** Whether the query filters anything out, so the Board says how many tasks match. */
 export const filtering = (q: BoardQuery) => !!(q.text.trim() || q.agent || q.machine || q.label || q.role || q.priority !== undefined);
+/** How many filters beside the search text are in force. */
+export const chosenFilters = (q: BoardQuery) => [q.agent, q.machine, q.label, q.role, q.priority].filter((v) => v !== undefined && v !== '').length;
 /** The query with every filter cleared, its sort and grouping kept. */
 export const unfiltered = (q: BoardQuery): BoardQuery => ({ ...q, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined, role: undefined });
 export const BOARD_SORTS: readonly BoardSort[] = ['added', 'newest', 'title'];

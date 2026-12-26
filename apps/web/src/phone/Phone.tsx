@@ -92,6 +92,7 @@ import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
 import { BoardProjectPage } from '../shell/boardProject';
+import { PhoneBoardShow } from './PhoneBoardShow';
 import { projectTabWord, useProjectTabs } from '../shell/projectViews';
 import { ProjectOverview } from '../shell/projectOverview';
 import { changesForProject } from '../shell/places';
@@ -1106,7 +1107,8 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
     </div>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), ...(id === 'changes' ? { count: changed.length } : {}) }))}
       current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
-    {page === 'columns' ? <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} ownAdd onOpenFlow={() => open('flow')} />
+    {page === 'columns' ? <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} ownAdd
+      tools={<PhoneBoardShow board={board} queryKey={`phone:${board.projectId}`} />} onOpenFlow={() => open('flow')} />
       : <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
         data-phone-page={page}>
         {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}

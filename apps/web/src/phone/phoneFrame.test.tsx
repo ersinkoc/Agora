@@ -267,7 +267,7 @@ describe("the phone's Board", () => {
     expect(tabs.map((a) => a.getAttribute('data-project-view'))).toEqual(['overview', 'columns', 'workspaces', 'changes']);
     expect(tabs.map((a) => a.getAttribute('href'))).toEqual(['#/projects/demo-login', '#/projects/demo-login/tasks', '#/projects/demo-login/workspaces', '#/projects/demo-login/changes']);
     expect(host.querySelector('[data-project-view][aria-current="page"]')?.getAttribute('data-project-view')).toBe('columns');
-    expect(host.querySelector('[data-phone-board] [role="menu"], [data-phone-board] [aria-haspopup]')).toBeNull();
+    expect(host.querySelector('[data-phone-board] [role="menu"], [data-phone-board] [aria-haspopup]:not([data-phone-board-show])')).toBeNull();
   });
 
   it('opens the tab its address names: Overview with what waits, Changes with this project\'s folders only', () => {

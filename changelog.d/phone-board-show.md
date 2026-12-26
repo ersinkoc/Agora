@@ -1,0 +1,1 @@
+- On the phone, a project's tasks can be sorted, grouped and filtered by agent, machine, role, label and priority again: **Show**, beside the search, opens the choices and says how many filters are on.
