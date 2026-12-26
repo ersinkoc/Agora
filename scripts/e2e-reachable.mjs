@@ -86,6 +86,33 @@ try {
     } else if (s.place) await goPlace(page, s.place);
     else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible' });
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
+    // A small icon may have a larger target. Count only the part a finger can actually reach, after clipping.
+    else if (s.tapTarget) {
+      const button = page.locator(s.tapTarget).first();
+      await button.scrollIntoViewIfNeeded();
+      const [width, height] = await button.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = (x, y) => el.contains(document.elementFromPoint(r.x + r.width / 2 + x, r.y + r.height / 2 + y));
+        const reach = (dx, dy) => {
+          let n = 0;
+          while (n < 44 && hit((n + 1) * dx, (n + 1) * dy)) n++;
+          return n;
+        };
+        return hit(0, 0) ? [1 + reach(-1, 0) + reach(1, 0), 1 + reach(0, -1) + reach(0, 1)] : [0, 0];
+      });
+      if (width < 44 || height < 44) throw new Error(`${s.tapTarget} takes ${width}×${height} px, expected at least 44×44`);
+      // What the button lies on keeps two thirds of itself for its own tap.
+      if (s.spares) {
+        const taken = await page.locator(s.spares).first().evaluate((el, target) => {
+          const r = el.getBoundingClientRect();
+          let n = 0;
+          for (let x = 0.5; x < 20; x++) for (let y = 0.5; y < 20; y++) if (document.elementFromPoint(r.x + r.width * x / 20, r.y + r.height * y / 20)?.closest(target)) n++;
+          return n / 400;
+        }, s.tapTarget);
+        if (taken > 1 / 3) throw new Error(`${s.tapTarget} takes ${Math.round(taken * 100)} % of ${s.spares}`);
+      }
+      if (!s.measureOnly) await button.tap();
+    }
     // A tab or toggle that is already chosen is left alone, so a second click does not close it.
     else if (s.select) {
       const el = page.locator(s.select).locator('visible=true').first();
@@ -184,8 +211,10 @@ try {
       const before = pageErrors.length;
       let ok = true;
       let why = '';
+      const beforeSize = page.viewportSize();
       try {
         await closeOverlays();
+        if (e.landscape) await page.setViewportSize({ width: 844, height: 390 });
         for (const s of e.steps) await step(s);
         if (e.expect) {
           ok = await page.locator(e.expect).first().waitFor({ state: 'visible', timeout: e.wait ?? 6000 }).then(() => true, () => false);
@@ -211,6 +240,7 @@ try {
         ok = false;
         why = String(err?.message ?? err).split('\n')[0];
       }
+      if (e.landscape) await page.setViewportSize(beforeSize);
       const newErrors = pageErrors.slice(before);
       if (ok && newErrors.length) { ok = false; why = `page error: ${newErrors.join(' | ')}`; }
       // What the window shows instead, so a failure says where it ended.
