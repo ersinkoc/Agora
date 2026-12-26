@@ -712,6 +712,8 @@ The window's "Clean up workspaces", "Remove workspace" and "Clean build output" 
 with the capability `workspaces.v1` (the hub refuses them for any other node, `protocol.capability_missing {capability:
 workspaces.v1}`). They act only on the worktrees the node recorded making for agents (`agora workspaces` lists the same), never on
 a folder it did not make. The words in `state`, `reason` and `action` are the ones `agora workspaces` prints; clients word them.
+A folder of an agent that the system does not answer for within 2 s (a network drive that is gone) could really lie in any of them:
+every one is `in-use` until it answers, and none is removed.
 
 - **`WorkspacesList`** is signed over `directory-action-v1` with the operation `workspaces`, an empty path, kind and project, and
   both flags `0`: `directory-action-v1\0node\0workspaces\0\0\0\00\00\0nonce\0expires_at_ms`.

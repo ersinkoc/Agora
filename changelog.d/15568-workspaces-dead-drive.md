@@ -1,0 +1,1 @@
+- The list of workspaces opens also when an agent's folder lies on a network drive that no longer answers. Until the drive answers, every workspace counts as in use and none is removed.

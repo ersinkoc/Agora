@@ -107,9 +107,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the hub's time 123 to 120 ms; 24 agents 13.6 a second, 610 to 373, 317 to 254 ms, about 0.14 % of one core saved. No Git or file event came
   without a window open. Look again if a hub with hundreds of busy agents, or a slow disk, shows the commits. The changes of a board, the
   busiest stream measured, need a read of their own.
-- **The list of workspaces waits for a drive that never answers** (measured 2026-12-26 with system calls held back, `workspaces.rs`
-  `spellings`). One agent's folder on a network drive that is gone keeps that question open for the one who asked it. The agent list,
-  prompts, starts, stops and the watchers of the other agents go on.
 - **A drive that goes away while a watcher is inside it holds that watcher** (t-13863, by reading). `watch_git` and `watch_held` ask first
   whether a folder answers (`folder_place.rs`), then go into it; `git.rs` `pin` resolves the path on the watcher's own thread. A drive
   that goes away between the two holds the watcher, and with it the other agents' Git status, until the system gives up.

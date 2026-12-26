@@ -29,10 +29,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::folder_asked::Asked;
 use crate::git::{self, Alternates, Keeps, MadeLinks};
 
 /// The registry's folder in the node's data folder.
@@ -294,12 +296,41 @@ impl Record {
 }
 
 /// Who is in which folder: the agents that run or wait to be resumed (busy), and the ones that ended, with when.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub struct Users {
     busy: Vec<PathBuf>,
     ended: Vec<(PathBuf, u64)>,
     /// Who is where could not be told: every workspace counts as in use.
     unknown: bool,
+    real: Arc<Asked<PathBuf>>,
+}
+
+/// Where a folder really is, asked of the system by the whole process in one place: a folder that gives no answer is asked about once,
+/// not anew for each workspace of a clean-up.
+static REAL: LazyLock<Arc<Asked<PathBuf>>> =
+    LazyLock::new(|| Asked::new(agora_platform::canonicalize_plain));
+/// How long the system may take for it. A folder on a drive that is gone never gets an answer.
+const REAL_WAIT: Duration = Duration::from_secs(2);
+
+impl Default for Users {
+    fn default() -> Self {
+        Self {
+            busy: Vec::new(),
+            ended: Vec::new(),
+            unknown: false,
+            real: Arc::clone(&REAL),
+        }
+    }
+}
+
+impl std::fmt::Debug for Users {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Users")
+            .field("busy", &self.busy)
+            .field("ended", &self.ended)
+            .field("unknown", &self.unknown)
+            .finish()
+    }
 }
 
 /// `p` in lower case, compared by its parts.
@@ -307,15 +338,15 @@ fn folded(p: &Path) -> PathBuf {
     PathBuf::from(p.to_string_lossy().to_lowercase())
 }
 
-/// `folder` and, when it exists, its canonical spelling.
-fn spellings(folder: &Path) -> Vec<PathBuf> {
+/// `folder` and, when it exists, its canonical spelling. `None`: the system does not answer for it ([`REAL_WAIT`]).
+fn spellings(folder: &Path, real: &Arc<Asked<PathBuf>>) -> Option<Vec<PathBuf>> {
     let mut v = vec![folder.to_path_buf()];
-    if let Ok(c) = agora_platform::canonicalize_plain(folder) {
+    if let Ok(c) = real.of(folder, REAL_WAIT, false)? {
         if c != folder {
             v.push(c);
         }
     }
-    v
+    Some(v)
 }
 
 impl Users {
@@ -329,14 +360,27 @@ impl Users {
 
     /// An agent runs, or waits to be resumed or restarted, in `folder`.
     pub fn busy(&mut self, folder: &Path) {
-        self.busy.extend(spellings(folder));
+        let names = self.names(folder);
+        self.busy.extend(names);
     }
 
     /// An agent that worked in `folder` ended at `at_ms`.
     pub fn ended(&mut self, folder: &Path, at_ms: u64) {
-        for f in spellings(folder) {
+        for f in self.names(folder) {
             self.ended.push((f, at_ms));
         }
+    }
+
+    /// The spellings of `folder`. One the system does not answer for may really be in any workspace: who is where is unknown then, and no
+    /// other folder is asked about, as it can change nothing any more.
+    fn names(&mut self, folder: &Path) -> Vec<PathBuf> {
+        if self.unknown {
+            return Vec::new();
+        }
+        spellings(folder, &self.real).unwrap_or_else(|| {
+            self.unknown = true;
+            Vec::new()
+        })
     }
 
     /// From the session ledger: an agent that did not end runs or was interrupted (and may be resumed), and a paused one (ADR-0210)
@@ -768,7 +812,10 @@ impl Workspaces {
         if claims.is_empty() {
             return false;
         }
-        let names = spellings(folder);
+        // A folder the system does not answer for could be in any workspace too.
+        let Some(names) = spellings(folder, &REAL) else {
+            return true;
+        };
         claims.iter().any(|c| match Self::read(c) {
             Some(r) => names.iter().any(|f| f.starts_with(&r.links.work)),
             // A claim that cannot be read could be any workspace's: refuse.
@@ -1609,6 +1656,52 @@ mod tests {
                 last_end_ms: Some(7)
             }
         );
+    }
+
+    /// t-15568: a folder on a drive that is gone. Who is where is unknown, so nothing counts as free; it is waited for once, by one thread,
+    /// however many workspaces a clean-up asks for; and the healthy folders count as before once it answers.
+    #[test]
+    fn a_folder_that_never_answers_leaves_every_workspace_in_use() {
+        use std::sync::atomic::AtomicUsize;
+        static HANGS: AtomicBool = AtomicBool::new(true);
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let real = Asked::new(|folder| {
+            if folder.ends_with("gone") {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                while HANGS.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(folder.to_path_buf())
+        });
+        let users = |ended: bool| {
+            let mut u = Users {
+                real: Arc::clone(&real),
+                ..Users::default()
+            };
+            u.busy(Path::new("/wt/one"));
+            if ended {
+                u.ended(Path::new("/net/gone"), 7);
+            } else {
+                u.busy(Path::new("/net/gone"));
+            }
+            u.busy(Path::new("/wt/two"));
+            u
+        };
+        let began = std::time::Instant::now();
+        for n in 0..50 {
+            assert_eq!(users(n % 2 == 0).of(Path::new("/wt/free")), Use::Busy);
+        }
+        let took = began.elapsed();
+        assert!(took >= REAL_WAIT && took < REAL_WAIT * 3, "{took:?}");
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1, "one thread waits");
+        HANGS.store(false, Ordering::SeqCst);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while users(false).of(Path::new("/wt/free")) == Use::Busy {
+            assert!(std::time::Instant::now() < until, "it answers again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(users(false).of(Path::new("/wt/two")), Use::Busy);
     }
 
     #[test]

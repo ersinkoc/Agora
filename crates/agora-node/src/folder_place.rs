@@ -10,11 +10,11 @@
 //! What this cannot see: a folder made again within the first moments of a run; a file system that keeps no time of making and gives
 //! the old number again; and a plain folder made again as another plain folder or repository, whose project is its path (ADR-0052).
 
+use crate::folder_asked::Asked;
 use crate::git::GitError;
 use crate::ledger::Ledger;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,6 @@ const ASK_AGAIN: Duration = Duration::from_secs(3);
 const WATCH_AGAIN: Duration = Duration::from_secs(30);
 /// How long the numbers of a folder are waited for by who does not wait for Git: what takes longer does not answer now.
 const QUICK: Duration = Duration::from_millis(500);
-/// How many threads that read numbers are kept between the looks.
-const READERS: usize = 2;
 /// How often the ledger is told a folder's numbers again (it writes only what changed): an agent started since then has none there yet.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 
@@ -56,26 +54,13 @@ struct Seen {
 type Ask = fn(&str, &Path, &str) -> Place;
 type Read = fn(&Path) -> std::io::Result<String>;
 
-/// One reading of a folder's numbers. It brings the reader's own sender, by which the reader is kept for the next one.
-struct Reading {
-    of: Arc<Inner>,
-    folder: PathBuf,
-    say: Sender<std::io::Result<String>>,
-    again: Sender<Reading>,
-}
-
 struct Inner {
     node: String,
     ledger: Option<Arc<Ledger>>,
     ask: Ask,
-    read: Read,
+    numbers: Arc<Asked<String>>,
     seen: Mutex<HashMap<(PathBuf, String), Seen>>,
     answered: Condvar,
-    /// The folders whose numbers are being read now, each by one thread, and since when.
-    reading: Mutex<HashMap<PathBuf, Instant>>,
-    read_ended: Condvar,
-    /// The readers that wait for work; they end with this.
-    readers: Mutex<Vec<Sender<Reading>>>,
 }
 
 /// The folders of this node's agents. Cheap to clone.
@@ -99,12 +84,9 @@ impl Places {
             node: node.to_string(),
             ledger,
             ask,
-            read,
+            numbers: Asked::new(read),
             seen: Mutex::default(),
             answered: Condvar::new(),
-            reading: Mutex::default(),
-            read_ended: Condvar::new(),
-            readers: Mutex::default(),
         }))
     }
 
@@ -203,59 +185,10 @@ impl Inner {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The numbers of `folder` now, read by another thread. `None`: the system has not answered within `patience`, and at least
-    /// [`QUICK`]. That thread is left behind, and the folder is not read again until it ends.
-    fn numbers(
-        self: &Arc<Self>,
-        folder: &Path,
-        patience: Duration,
-    ) -> Option<std::io::Result<String>> {
-        let until = Instant::now() + patience.max(QUICK);
-        let mut reading = self.reading();
-        while let Some(since) = reading.get(folder) {
-            // Who does not wait has waited for that thread before, or another has.
-            let until = if patience.is_zero() {
-                *since + QUICK
-            } else {
-                until
-            };
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return None;
-            }
-            reading = self
-                .read_ended
-                .wait_timeout(reading, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
-        reading.insert(folder.to_path_buf(), Instant::now());
-        drop(reading);
-        let kept = self.readers().pop();
-        let Some(reader) = kept.or_else(new_reader) else {
-            // No thread to be had: read here.
-            self.reading().remove(folder);
-            self.read_ended.notify_all();
-            return Some((self.read)(folder));
-        };
-        let (say, said) = channel();
-        let _ = reader.send(Reading {
-            of: Arc::clone(self),
-            folder: folder.to_path_buf(),
-            say,
-            again: reader.clone(),
-        });
-        drop(reader);
-        said.recv_timeout(until.saturating_duration_since(Instant::now()))
-            .ok()
-    }
-
-    fn readers(&self) -> MutexGuard<'_, Vec<Sender<Reading>>> {
-        self.readers.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn reading(&self) -> MutexGuard<'_, HashMap<PathBuf, Instant>> {
-        self.reading.lock().unwrap_or_else(|e| e.into_inner())
+    /// The numbers of `folder` now. `None`: the system has not answered within `patience`, and at least [`QUICK`].
+    fn numbers(&self, folder: &Path, patience: Duration) -> Option<std::io::Result<String>> {
+        self.numbers
+            .of(folder, patience.max(QUICK), !patience.is_zero())
     }
 
     /// Asks Git on a thread of its own: a drive that does not answer keeps that one thread, and the folder is not asked about again
@@ -268,7 +201,7 @@ impl Inner {
                 let said = std::panic::catch_unwind(|| (me.ask)(&me.node, &key.0, &key.1))
                     .unwrap_or(Place::NoAnswer);
                 // An answer counts for the folder it was asked about: one changed meanwhile is asked about anew.
-                let same = (me.read)(&key.0).is_ok_and(|n| n == before);
+                let same = me.numbers.here(&key.0).is_ok_and(|n| n == before);
                 let mut seen = me.lock();
                 let entry = seen.entry(key).or_default();
                 entry.asking = false;
@@ -285,29 +218,6 @@ impl Inner {
             })
             .is_ok()
     }
-}
-
-/// A thread that reads the numbers it is asked for, until nobody can ask it any more. `None`: the system gives no thread.
-fn new_reader() -> Option<Sender<Reading>> {
-    let (ask, asked) = channel::<Reading>();
-    std::thread::Builder::new()
-        .name("agent-place-now".into())
-        .spawn(move || {
-            while let Ok(r) = asked.recv() {
-                let now = std::panic::catch_unwind(|| (r.of.read)(&r.folder))
-                    .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()));
-                r.of.reading().remove(&r.folder);
-                r.of.read_ended.notify_all();
-                let mut readers = r.of.readers();
-                if readers.len() < READERS {
-                    readers.push(r.again);
-                }
-                drop(readers);
-                let _ = r.say.send(now);
-            }
-        })
-        .ok()?;
-    Some(ask)
 }
 
 /// The folder's volume, file number and time of making (0 where the file system keeps none).
@@ -473,8 +383,6 @@ mod tests {
         );
         HANGS.store(0, SeqCst);
         assert_eq!(places.look(&dir, "p"), Place::Its);
-        // And the threads are kept, not made anew at each look.
-        assert!(!places.0.readers().is_empty() && places.0.readers().len() <= READERS);
         for d in [dir, other] {
             std::fs::remove_dir_all(d).unwrap();
         }
