@@ -4345,6 +4345,31 @@ fn a_folder_made_again_as_another_project_is_not_shown_under_the_agents_own() {
     a_folder_made_again("madeagainruns", false);
 }
 
+/// t-15598: whose a folder is, the node asks Git within 3 s; on a loaded Windows machine Git's process starts alone can take longer
+/// (6 or 7 of them a look, each 0.1 to 0.4 s on WHITE). Then the node says `node.timeout`, the right answer for a slow machine: it
+/// shows nothing of the folder and is asked again. Any other answer counts at once, a file of another project too.
+fn answered_in_a_while(
+    mut ask: impl FnMut() -> std::io::Result<Result<v1::CommandOk, v1::ErrorInfo>>,
+) -> Result<v1::CommandOk, String> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match ask().expect("io") {
+            Err(e) if e.code == "node.timeout" && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(e) => return Err(e.code),
+            Ok(r) => return Ok(r),
+        }
+    }
+}
+
+/// [`answered_in_a_while`] that must be a refusal: the code it gives.
+fn refused_in_a_while(
+    ask: impl FnMut() -> std::io::Result<Result<v1::CommandOk, v1::ErrorInfo>>,
+) -> String {
+    answered_in_a_while(ask).expect_err("expected a refusal, and nothing of the folder")
+}
+
 /// Windows lets go of an ended program's folder, and of files just looked at, a moment later.
 fn in_a_moment(what: impl Fn() -> std::io::Result<()>) {
     let end = Instant::now() + Duration::from_secs(20);
@@ -4417,16 +4442,16 @@ fn a_folder_made_again(tag: &str, ended: bool) {
     std::fs::write(e.repo.join("a.txt"), "another's").unwrap();
     git(&e.repo, &["add", "."]);
     git(&e.repo, &["commit", "-q", "-m", "another"]);
-    assert_eq!(err_code(read(&mut c)), "agent.folder_changed");
+    assert_eq!(refused_in_a_while(|| read(&mut c)), "agent.folder_changed");
     assert_eq!(
-        err_code(c.call(Cmd::GitDiff(v1::GitDiff {
+        refused_in_a_while(|| c.call(Cmd::GitDiff(v1::GitDiff {
             worktree_id: path.clone(),
             path: String::new(),
         }))),
         "agent.folder_changed"
     );
     assert_eq!(
-        err_code(c.call(Cmd::GitLog(v1::GitLog {
+        refused_in_a_while(|| c.call(Cmd::GitLog(v1::GitLog {
             worktree_id: path.clone(),
             limit: 5,
         }))),
@@ -4452,11 +4477,15 @@ fn a_folder_made_again(tag: &str, ended: bool) {
     let other = e.repo.with_extension("other");
     in_a_moment(|| std::fs::rename(&e.repo, &other));
     in_a_moment(|| std::fs::rename(&kept, &e.repo));
-    assert_eq!(shown(ok(read(&mut c))), b"x");
+    assert_eq!(shown(answered_in_a_while(|| read(&mut c)).unwrap()), b"x");
     // Its own folder never moved: only the same project cloned anew is asked about, and an empty folder is no answer for good.
     in_a_moment(|| std::fs::rename(&e.repo, &kept));
     std::fs::create_dir_all(&e.repo).unwrap();
-    assert_eq!(err_code(read(&mut c)), "agent.folder_changed", "empty");
+    assert_eq!(
+        refused_in_a_while(|| read(&mut c)),
+        "agent.folder_changed",
+        "empty"
+    );
     let anew = e.repo.with_extension("anew");
     git(
         kept.parent().unwrap(),
