@@ -313,6 +313,8 @@ agent must read it.
 A successful send still returns `message_id`. The optional `wake` is `pending` when a wake or read might follow,
 or `unread` when no wake is expected. Neither proves a turn began. The optional `wake_reason` can include
 `no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `screen_blank`, `busy` or `unknown`.
+`different_leader`: the sender is not the leader the receiver's project is bound to, and under `mesh.wake_terminal = leader` only that
+leader's items wake it. It says so between two agents of one leader too (ADR-0167 Amendment D).
 `host_restarted` (t-12464): a `[host]` kind's run that was started before its node last restarted, which no wake reaches until its next
 launch; `agents_list` and `workspace_status` say it as `reach_reason` beside `unread`. The window is not told this reason.
 `screen_blank` (t-13437): its terminal's screen has shown nothing for a minute, so nothing is typed into it until it draws again; an

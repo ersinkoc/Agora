@@ -233,6 +233,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the endpoint. A join after a stop therefore needs a start or resume, whatever asked for it. One such resume is by design: a dormant
   agent (`go_dormant`, ADR-0167 Amendment B) is resumed for mail when `mesh.wake_resume` is on, so rule that out first when a stopped
   agent comes back.
+- **After a laptop woke, the hub link took 40 s that the log could not explain** (t-15572, AERO, Windows 11, 0.3.102, 2026-12-26). It
+  slept 6 h 46 min and woke at 11:16:53. The first dial at 11:16:54 got "unreachable host" (10065), Windows had its Wi-Fi again at
+  11:16:57, and the link stood at 11:17:37, though by reading the node waits at most 1.5 s between two dials then. Seen once. Since
+  t-15573 `node.log` says `hub link: up again after N s, dials: M`: few dials mean one that hung, many mean a network that was not there.
+- **An agent is not told what it missed on a channel while its machine was offline** (t-15572). A `#channel` post is not kept for a
+  machine that is offline (`docs/specs/mesh-tools.md`), so after a sleep its inbox goes on as if nothing had been said. Direct messages
+  are refused to their sender with `node.offline`. Left as it is until it hurts somebody.
 - **The real-turn check of an image path is owed for Claude Code, Codex and WrongStack** (ADR-0199, t-11671, 2026-12-20; WrongStack
   t-12335, 2026-12-21): their manifests say `[paste] image = "path"` from the tools' documented behaviour (and `codex --image` at
   launch), and for WrongStack 1.8.18 from a reading of its source (white/agent-167), but nobody has pasted an image into a running

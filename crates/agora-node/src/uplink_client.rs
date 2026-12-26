@@ -257,6 +257,40 @@ impl Redial {
     }
 }
 
+/// Since when the node is without its hub, and how often it dialled since: what its log says once the link is back. An error is logged
+/// only when it changes, so without this the log cannot say how long the hub was away, or whether the node tried.
+#[derive(Default)]
+struct Away {
+    since: Option<std::time::Instant>,
+    dials: u32,
+}
+
+impl Away {
+    fn dialling(&mut self) {
+        self.dials = self.dials.saturating_add(1);
+    }
+
+    /// A dial or a connection ended at `now`. One of the kind before that never became a steady link changes nothing.
+    fn lost(&mut self, now: std::time::Instant) {
+        if self.since.is_none() {
+            *self = Self {
+                since: Some(now),
+                dials: 0,
+            };
+        }
+    }
+
+    /// The hub took the connection `at` and kept it for [`REDIAL_STEADY`]. The line for the log, once for each time the hub was away.
+    fn back(&mut self, at: std::time::Instant) -> Option<String> {
+        let gone = at.saturating_duration_since(self.since.take()?);
+        Some(format!(
+            "hub link: up again after {:.1} s, dials: {}",
+            gone.as_secs_f64(),
+            self.dials
+        ))
+    }
+}
+
 /// Where a running uplink gets the certificate for its NEXT connection and tells what it learned about the hub (ADR-0085). The files
 /// belong to the `agora` crate; the uplink only asks before each dial and reports.
 pub trait CertSource: Send + Sync {
@@ -4938,6 +4972,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                 };
                 rt.block_on(async {
                     let mut redial = Redial::default();
+                    let mut away = Away::default();
                     // t-6238: the hub's refusals of one of this node's events in a row (`EventRefused`); a link the hub took and ended
                     // otherwise starts it over, a dial that failed does not.
                     let mut refusals = 0u32;
@@ -5084,6 +5119,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 continue;
                             }
                         };
+                        away.dialling();
                         // `up` is written as soon as the hub has taken the connection, not when it ends.
                         let r = {
                             let connected_url = std::sync::Mutex::new(None);
@@ -5099,6 +5135,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 while !accepted.load(Ordering::Acquire) {
                                     tokio::time::sleep(Duration::from_millis(50)).await;
                                 }
+                                let at = std::time::Instant::now();
                                 sink.set_hub_link(crate::daemon::HubLinkState::Up);
                                 if let Some(source) = dialled.certs.clone() {
                                     let pem = dialled.cert_pem.clone();
@@ -5118,6 +5155,11 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                         }
                                         None => crate::link_state::LinkState::Up.write(&dir),
                                     });
+                                }
+                                // A hub that takes a connection and drops it is not back.
+                                tokio::time::sleep(REDIAL_STEADY).await;
+                                if let Some(line) = away.back(at) {
+                                    crate::log_line!("{line}");
                                 }
                                 std::future::pending::<()>().await;
                             };
@@ -5140,6 +5182,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         sink.set_hub_link(crate::daemon::HubLinkState::Down);
                         if stop.load(Ordering::Acquire) {
                             break;
+                        }
+                        // New offers are said on a new connection at once: the hub was not away.
+                        if !matches!(r, Err(LinkError::OffersChanged)) {
+                            away.lost(std::time::Instant::now());
                         }
                         let healthy =
                             accepted.load(Ordering::Acquire) && started.elapsed() >= REDIAL_STEADY;
@@ -7068,6 +7114,34 @@ mod tests {
         assert_eq!(r.next(false, at(32), 0), REDIAL_FAST_MAX);
         // Five minutes without the hub: the slow schedule.
         assert!(r.next(false, at(30 + 301), 0) > REDIAL_FAST_MAX);
+    }
+
+    /// t-15573: after a laptop woke, its log could not say why the link took 40 s, nor when it stood.
+    #[test]
+    fn the_log_says_once_how_long_the_hub_was_away() {
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut a = Away::default();
+        a.dialling();
+        assert_eq!(a.back(at(10)), None, "the first connection is no return");
+        a.lost(at(1000));
+        for ms in [1500, 2500, 4000] {
+            a.dialling();
+            a.lost(at(ms));
+        }
+        a.dialling();
+        assert_eq!(
+            a.back(at(44_300)).as_deref(),
+            Some("hub link: up again after 43.3 s, dials: 4")
+        );
+        assert_eq!(a.back(at(45_000)), None, "said once");
+        // The next time starts anew.
+        a.lost(at(60_000));
+        a.dialling();
+        assert_eq!(
+            a.back(at(60_500)).as_deref(),
+            Some("hub link: up again after 0.5 s, dials: 1")
+        );
     }
 
     #[test]
