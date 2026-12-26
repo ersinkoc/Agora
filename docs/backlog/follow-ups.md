@@ -293,8 +293,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   report of the work it was made for, so only the review of a first report takes the person's decision by itself. Storing it needs a new
   version of the board's file on a machine, as an older Agora refuses a field it does not know.
 
-- **A confined agent still ends at a node's restart or update on Windows, and a confined adapter on macOS** (t-6439 F2662,
-  2026-12-12). The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which
+- **A confined adapter still ends at a node's restart or update on macOS; on Windows a confined terminal agent is kept behind the off
+  switch** (t-6439 F2662, 2026-12-12). The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which
   agents stop (agent-216). On Linux every confined agent, and on macOS a confined terminal agent, now keeps running by default
   (`sandbox.hold`, [ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md), the default-on commit;
   `sandbox.hold = off` goes back). A Linux node offers `node.holder.confined.v1`, and the window's dialogs count its confined agents
@@ -309,6 +309,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **The macOS start-step tests:** six of `node_start_step`'s tests (the adapter ones, the mesh one and the replaced-program one)
     need `START_STEP_SUPPORTED`, which only Linux has. They used to return early and report `ok` on macOS; they are `ignored` there
     now, with the reason. A runtime skip in another test file (`skipped:` on stderr) still reads as `ok`.
+  - **Who it concerns on Windows today: nobody by default.** The default policy is `sandbox = off`, and Windows confinement is off
+    (`winconfine.rs` `ENABLED = false`): a node set to `worktree` is refused before start, so no confined agent exists there unless
+    `AGORA_WINDOWS_CONFINEMENT=1` is set for a check. On by default waits for ADR-0050's token change (the maintainer, 2026-12-19: a
+    confined Claude Code needs a shell tool), not for more kept-start work; the items below are what is left before then.
   - **Left:** Windows. [ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted (t-11636,
     2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
     job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
