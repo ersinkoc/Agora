@@ -14,6 +14,7 @@ import { Item, ToolSteps } from './ChatEntry';
 import { PromptBox, STOP_GRACE_MS } from './PromptBox';
 import { SessionBar } from './SessionBar';
 import { forgetSkipCapable, recordSkipAnswer } from '../net/skipApproval';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -885,7 +886,7 @@ describe('the chat look', () => {
     const html = draw([L(1, { role: 'user', text: 'go' }), L(2, { kind: 'permission', text: 'run_command', approvalId: 'ap', outcome: 'pending' })]);
     // The person's entry is a theme region (ADR-0113): its colour falls back to the accent tint.
     expect(html).toMatch(/class="[^"]*bg-personentry[^"]*"[^>]*data-role="user"/);
-    expect(readFileSync('src/design/app.css', 'utf8')).toContain('--color-personentry: var(--person-entries-surface, var(--tint-accent));');
+    expect(readStyles()).toContain('--color-personentry: var(--person-entries-surface, var(--tint-accent));');
     expect(html).toMatch(/class="[^"]*bg-tint-needs[^"]*"[^>]*data-permission="pending"/);
     expect(html).not.toMatch(/bg-accent\/15|bg-needs-you\/8/);
   });

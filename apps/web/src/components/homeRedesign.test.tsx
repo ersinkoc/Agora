@@ -17,6 +17,7 @@ import type { ApprovalModel } from '../net/view';
 import { AgentTile } from './AgentTile';
 import { AttentionQueue, FleetSummary } from './FleetConsole';
 import { GroupByControl } from './GroupByControl';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -103,7 +104,7 @@ describe('a tile without a stripe', () => {
 });
 
 describe('the CSS draws no stripe on Home', () => {
-  const css = readFileSync('src/design/app.css', 'utf8');
+  const css = readStyles();
   // Every rule that styles a tile or a Home request card or count.
   const rules = css.split('\n').filter((l) => /\.(tile|fleet-ask|fleet-attention|fleet-summary|fleet-stat|fleet-queue)\b/.test(l));
   it('has no side border, no inset side bar, no glow and no moving foot line', () => {

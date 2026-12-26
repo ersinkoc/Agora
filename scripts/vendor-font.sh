@@ -2,7 +2,7 @@
 # Makes the window's UI font files (ADR-0024 Amendment B): Inter Variable 4.1 from its release, the optical-size axis dropped (the
 # text default, 14), the weights 400 to 900 (the window draws none lighter), tabular forms for the digits only
 # (scripts/vendor-font-tnum.py), in two subsets: Latin with the symbols the locales write (arrows, check, cross, command, delete)
-# and Latin Extended. The ranges and weights here and in the @font-face rules of apps/web/src/design/app.css are the same, and
+# and Latin Extended. The ranges and weights here and in the @font-face rules of apps/web/src/design/parts/base.css are the same, and
 # apps/web/src/design/fonts.test.ts checks them against the files and the locales. Needs python3 with fonttools and brotli.
 #
 #   sh scripts/vendor-font.sh      # writes apps/web/src/design/fonts/inter-latin*.woff2 and OFL.txt

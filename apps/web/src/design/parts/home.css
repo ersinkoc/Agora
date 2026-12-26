@@ -1,0 +1,194 @@
+/* Home: the fleet's head, its cards (`tile`), Working, and the Map. */
+@layer components {
+  .strip { @apply flex items-center gap-3 overflow-x-auto rounded-m border border-line bg-surface-1 p-3; }
+  .strip__title { @apply font-semibold whitespace-nowrap; }
+
+  .fleet { @apply grid gap-4; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+  /* An agent as a tile (ADR-0102: colour is a surface, never a stripe). A card on the theme's soft shadow, its hairline drawn only where
+     the window has lines (ADR-0024 Amendment D, `--edge`): who it is is its avatar beside the name, its state a pill (tint, colour,
+     shape and word). Hover is a stronger hairline and a one-pixel lift; a "needs you" tile keeps its amber line. */
+  .tile { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink transition-[border-color,transform] duration-150; box-shadow: var(--card-shadow); }
+  .tile:hover { @apply -translate-y-px; }
+  .tile:hover:not(.tile--needs-you) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) .tile:hover:not(.tile--needs-you) { @apply bg-card-hover; }
+  /* t-10479: where the name and the state's pill do not fit one line (a Turkish "Sizi bekliyor" in a 270 px tile), the pill goes under
+     the name instead of the name breaking ("claude ·" / "amber"): the name's basis is its own width, the head wraps, and its padding
+     holds the avatar (pulled into it by as much), so a wrapped pill starts under the name. A name wider than the tile still wraps. */
+  .tile__head { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1; padding-inline-start: 2.375rem; }
+  .tile__name { @apply min-w-0 break-words font-semibold; flex: 1 1 auto; font-size: var(--text-strong); }
+  .tile__preview { @apply overflow-hidden rounded-s bg-surface-0 p-2 font-mono text-xs whitespace-pre text-muted; min-height: 3.2em; }
+  /* Needs you: the amber tint and its hairline; the pulse is the mark's in the pill, the card itself never moves or glows. */
+  .tile--needs-you { background: var(--tint-needs); border-color: var(--line-needs); }
+
+  /* The fleet console (Home): a header of live counts, what needs you, then the tiles grouped by machine or project. Tokens only; sizes in
+     rem so Large text grows everything, and rows wrap instead of clipping. */
+  .fleet-console { @apply mx-auto grid w-full min-w-0 max-w-6xl content-start gap-5 p-4; }
+  /* The counts scroll with the page: as stat tiles they wrap to two or three rows in a narrow pane, too much to pin over the tiles. */
+  .fleet-console__bar { @apply min-w-0; }
+  /* The five counts are stat tiles (the kit's StatTile): a big number and its name; only Needs you is tinted, and only above zero. */
+  .fleet-summary { @apply flex flex-wrap items-stretch gap-2.5; }
+  .fleet-summary > * { flex: 1 1 7.5rem; }
+  .fleet-summary > .fleet-stat--machines { flex-grow: 1.3; }
+  .fleet-dot { @apply inline-block size-2 flex-none rounded-full; }
+  .fleet-stale { @apply m-0 flex flex-wrap items-center justify-between gap-2 rounded-m border border-line bg-surface-1 px-3 py-2 text-muted; }
+
+  .fleet-section__head { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1; }
+  .fleet-hint { @apply hidden items-center gap-1.5 text-xs text-muted lg:inline-flex; }
+  .fleet-section__title { @apply m-0 inline-flex items-center gap-2 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-strong); }
+  /* What needs you: one request card each (the kit's Callout, amber): an icon chip by the kind of ask, the agent's avatar and name, where
+     and how long, the ask, and the answers at the end. A container, so a narrow column puts the answers under the ask. */
+  .fleet-attention { @apply grid gap-2.5; container-type: inline-size; }
+  .fleet-calm { @apply rounded-m border border-line bg-surface-1 px-3 py-2; }
+  .fleet-queue { @apply m-0 grid list-none gap-2 p-0; }
+  .fleet-ask { @apply m-0 min-w-0; }
+  .fleet-ask__name { @apply min-w-0 break-words; }
+  .fleet-ask__where, .fleet-ask__time { @apply min-w-0 font-normal text-muted; font-size: var(--text-caption); }
+  /* How long ago it asked changes with the clock: a box of its own width (tabular digits, no wrapping inside) so "15 seconds" becoming
+     "45 seconds" or "2 minutes" does not rewrap the title and move the buttons. It is left out of the dwell's identity for that reason. */
+  .fleet-ask__time { @apply inline-block whitespace-nowrap; min-width: 11em; font-variant-numeric: tabular-nums; }
+  /* pre-line: a command of several lines keeps its line breaks, so its lines never read as one (F2081). */
+  .fleet-ask__what { @apply m-0 min-w-0 break-words text-ink; white-space: pre-line; }
+  /* A request answered here is shown whole (never cut): the ask as a mono chip, no wider than its card, that wraps instead of clipping. */
+  .fleet-ask__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; }
+  .fleet-ask__what--clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .fleet-ask__why { @apply mt-1 block text-xs text-muted; }
+  .fleet-ask__each { @apply mt-2; }
+  /* A card opened in place (a machine's join card, "Review each") keeps its button at the top, by its title, not in the middle. */
+  .fleet-ask--open .kit-callout__actions { @apply self-start; }
+  /* Allow and Deny wait out the dwell (T44): the buttons look off and do nothing until it has passed. */
+
+  .fleet-more { @apply justify-self-start; }
+  .fleet-groups { @apply grid gap-5; }
+  .fleet-tools { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1; }
+  .fleet-tools__pick select { @apply py-1; font-size: var(--text-caption); }
+  /* ADR-0129: the Map reserves separate space for the controls, chart and legend. */
+  .fleet-map-frame { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-surface-0; }
+  .fleet-map__tools { @apply flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2; }
+  .fleet-map__labels { @apply flex items-center gap-2 text-sm text-muted; }
+  .fleet-map__labels select { @apply rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; }
+  .fleet-map { @apply relative min-h-48 flex-1 overflow-hidden bg-surface-0; }
+  .map-window { @apply fixed inset-0 z-30 flex min-h-0 flex-col bg-surface-0; }
+  .fleet-map--empty { @apply grid place-items-center; }
+  .fleet-map > svg { @apply absolute inset-0 h-full w-full text-sm; stroke-width: 1.5; }
+  .fleet-map text { fill: var(--color-ink); }
+  .fleet-map__edge { stroke: var(--color-line-strong); }
+  .fleet-map__edge--helper { stroke-dasharray: 0.4em 0.4em; }
+  .fleet-map__edge--dim { opacity: 0.4; }
+  .fleet-map__hub circle { fill: var(--color-surface-2); stroke: var(--color-accent); }
+  .fleet-map__machine rect, .fleet-map__project rect { fill: var(--color-surface-1); stroke: var(--color-line-strong); }
+  .fleet-map__project[role="button"], .fleet-map__agent { cursor: pointer; }
+  .fleet-map__machine:hover rect, .fleet-map__machine:focus-visible rect,
+  .fleet-map__project[role="button"]:hover rect, .fleet-map__project:focus-visible rect { stroke: var(--color-accent); }
+  .fleet-map__machine--off rect { opacity: 0.45; }
+  .fleet-map__agent--working { --map-state: var(--color-working); }
+  .fleet-map__agent--needs-you { --map-state: var(--color-needs-you); }
+  .fleet-map__agent--idle { --map-state: var(--color-idle); }
+  .fleet-map__agent--finished { --map-state: var(--color-finished); }
+  .fleet-map__agent--unknown { --map-state: var(--color-unknown); }
+  .fleet-map__agent .fleet-map__ring { fill: none; stroke: var(--map-state); stroke-width: 2; }
+  .fleet-map__agent:hover .fleet-map__ring, .fleet-map__agent:focus-visible .fleet-map__ring,
+  .fleet-map__agent--flash .fleet-map__ring { stroke: var(--color-accent); stroke-width: 3; }
+  .fleet-map__dot { fill: var(--color-accent); }
+  .fleet-map__card { fill: var(--color-surface-1); stroke: var(--color-accent); }
+  .fleet-map__tag { @apply flex h-full flex-col justify-center overflow-hidden rounded-m border border-line bg-surface-1 px-1.5 text-ink; font-size: var(--text-caption); }
+  .fleet-map__tag > div { @apply flex min-w-0 items-center justify-center gap-1; }
+  .fleet-map__tag span, .fleet-map__tag-machine { @apply truncate; }
+  .fleet-map__tag small { @apply shrink-0 text-muted; font-size: var(--text-caption); }
+  .fleet-map__tag-machine { @apply text-center; }
+  .fleet-map__group-key { @apply flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 border-t border-line px-3 py-2 text-ink; font-size: var(--text-caption); }
+  .fleet-map__legend { @apply flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-line px-3 py-2 text-muted; font-size: var(--text-caption); }
+  .fleet-map__legend span { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .fleet-map__legend-line { @apply h-px w-3 bg-[var(--color-line-strong)]; }
+  .fleet-map__legend-dot { @apply size-2 rounded-full bg-accent; }
+  .fleet-map__legend-ring { @apply size-2.5 shrink-0 rounded-full border-2; border-color: var(--map-state); }
+  .fleet-group { @apply grid min-w-0 gap-2.5; content-visibility: auto; contain-intrinsic-size: auto 10rem; }
+  .fleet-group__head { @apply flex flex-wrap items-center gap-x-2 gap-y-0.5; }
+  .fleet-group__name { @apply m-0 min-w-0 break-words font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
+  .fleet-group--offline .fleet-group__name { @apply text-muted; }
+  .fleet-grid { @apply grid gap-3; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+  .tile--compact { @apply content-start gap-2.5 p-3.5; }
+  /* t-4358: the window shell's Home (the frame): a head with its facts, then one grid of short cards at least 16rem wide, so an
+     agent's name and its state stay whole: 3 a row at 1440 px with the right sidebar folded, 2 beside it open and at 1280, 1 when
+     narrow. A short card: who and its state, one line of what it does, its machine and project. */
+  .fleet-home-head { @apply flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5; }
+  .fleet-grid--home { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+  /* Home's state groups (K6): a quiet sentence-case heading with its count, no box around the group. */
+  .fleet-home-group { @apply grid gap-2; }
+  .fleet-home-group + .fleet-home-group { @apply mt-3; }
+  .fleet-home-group__title { @apply m-0 flex items-baseline gap-2 font-semibold text-muted; font-size: var(--text-caption); }
+  .fleet-home-group__count { @apply font-medium tabular-nums; }
+  .fleet-home-group__away { @apply font-normal; }
+  .tile--short { @apply content-start gap-2 p-3.5; }
+  .tile__line { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
+  .tile--needs-you .tile__line { @apply text-ink; }
+  /* What the agent is doing, in an inset well: two lines of mono at most, the rest is read in the agent. */
+  .tile__activity { @apply min-w-0 rounded-s bg-surface-0 px-2.5 py-2 font-mono text-muted; font-size: var(--text-caption); line-height: 1.45; min-height: calc(2 * 1.45em + 1rem);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .tile--needs-you .tile__activity { @apply text-ink; background: color-mix(in oklab, var(--surface-0) 60%, transparent); }
+  .tile--failed .tile__activity { @apply text-ink; }
+  /* The foot: neutral facts as grey tags (folder, branch, changed files), signs that belong to the agent, and the time at the end. */
+  .tile__foot { @apply flex min-w-0 flex-wrap items-center gap-1.5; }
+  .tile__foot > .kit-tag { @apply min-w-0 max-w-full; }
+  .tile__where { @apply min-w-0 truncate; }
+  .tile__when { @apply ms-auto inline-flex items-center gap-1 whitespace-nowrap text-muted; font-size: var(--text-caption); }
+  .tile--closed .tile__name { @apply text-muted; }
+  /* ADR-0024 Amendment D, move 4 (t-12121): Home's Working card. The avatar beside the name over "machine · project", what it does now
+     on one mono line in the darker inset (decision 3), the signs that warn when it has any, then its model · effort and how long it
+     has worked. No state pill: every card in the group is working, and the name's label says so. */
+  .fleet-grid--work { min-width: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); }
+  .tile--work { @apply flex flex-col gap-3 p-4; }
+  .tile__head--work { padding-inline-start: 0; flex-wrap: nowrap; gap: 0.625rem; }
+  .tile__who { @apply grid min-w-0 flex-1 gap-0.5; }
+  .tile--short .tile__head { @apply flex-nowrap; }
+  .tile__identity { @apply grid min-w-0 flex-1 gap-0.5; }
+  .tile__identity .tile__name { @apply truncate; }
+  .tile__sub { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
+  .tile__activity--one { @apply truncate; display: block; min-height: 0; background: var(--inset); }
+  :root[data-layout='flat'] .tile__activity--one, :root[data-layout='flat'] [data-theme] .tile__activity--one { @apply bg-surface-0; }
+  /* t-12306: the plan the agent reports, a thin brand line with "2 of 5" beside it. */
+  .tile__plan { @apply flex min-w-0 items-center gap-2; }
+  .tile__plan-bar { @apply min-w-0 flex-1 overflow-hidden rounded-full; block-size: 0.25rem; background: color-mix(in oklab, var(--text) 12%, transparent); }
+  .tile__plan-done { @apply block h-full rounded-full; background: linear-gradient(to right, var(--brand-from), var(--brand-to)); }
+  :root[data-layout='flat'] .tile__plan-done { background: var(--accent); }
+  .tile__plan-count { @apply flex-none whitespace-nowrap tabular-nums text-muted; font-size: var(--text-caption); line-height: 1; }
+  @media (prefers-reduced-motion: no-preference) { .tile__plan-done { transition: width var(--duration-3) var(--ease-standard); } }
+  @media (forced-colors: active) {
+    .tile__plan-bar { box-shadow: inset 0 0 0 1px CanvasText; forced-color-adjust: none; background: Canvas; }
+    .tile__plan-done, :root[data-layout='flat'] .tile__plan-done { background: Highlight; }
+  }
+  /* Under a request, the Working head stands a step above its cards (its list rows sat 1px apart). */
+  .home-working > .fleet-grid--work { margin-block-start: var(--space-2); }
+  .tile__signs { @apply flex min-w-0 flex-wrap items-center gap-1.5; }
+  .tile__signs:empty { display: none; }
+  /* At the card's foot, so a row of cards (stretched to the tallest) lines its facts up. */
+  .tile__meta { @apply mt-auto flex min-w-0 items-center gap-2 text-muted; font-size: var(--text-caption); }
+  .tile__brain { @apply min-w-0 truncate; }
+  .tile--closed { @apply opacity-90; }
+
+  /* Home with nothing on it yet: a centred empty state (the kit's icon chip, a title, one line), its actions, then the command to copy. */
+  .fleet-empty { @apply mx-auto grid w-full max-w-lg justify-items-center gap-2 px-4 py-12 text-center; }
+  .fleet-empty > .kit-chip { @apply mb-2 rounded-m; width: 2.75rem; height: 2.75rem; background: var(--kit-tint); }
+  .fleet-empty__title { @apply m-0 normal-case tracking-normal text-ink; font-size: var(--text-title); font-weight: 600; }
+  .fleet-empty__text { @apply m-0 max-w-md text-muted; }
+  .fleet-empty__actions { @apply mt-3 flex flex-wrap justify-center gap-2; }
+  .fleet-empty__step { @apply mt-4 grid w-full gap-1.5 text-start; }
+  .fleet-empty__step-label { @apply text-muted; font-size: var(--text-caption); }
+  .fleet-empty__join { @apply grid w-full; }
+  .fleet-empty--wide { @apply max-w-none; }
+  .fleet-empty--wide .tile { @apply pointer-events-none; }
+}
+/* In a tile's and a card's head the mark itself is in the agent's colour; in a row or a tab it is in the text's, as it was without a ring. */
+:is(.tile__head, .pane-head__turn, [data-ring-samples]) > .state-ring:not(.state-ring--s) > .kit-avatar { color: var(--avatar); }
+/* A tile's head keeps the avatar's own footprint (1.75rem), so the name has the room it had before the ring (K4). */
+.tile__head > .state-ring { width: 1.75rem; height: 1.75rem; margin: 0; margin-inline-start: -2.375rem; }
+.tile__head > .state-ring > .kit-avatar { width: 1.375rem; height: 1.375rem; }
+/* Home's Working card (move 4): the head does not wrap, so its ring sits in the row at 40 px, and the tile keeps its tint inside it
+   (ADR-0024 Amendment D decision 6: from 32 px the ring stays; the kind's mark on its tinted tile, the mockup). */
+.tile__head--work > .state-ring { width: 2.5rem; height: 2.5rem; margin-inline-start: 0; }
+.tile__head--work > .state-ring > .kit-avatar { width: 1.875rem; height: 1.875rem; }
+@layer components {
+  /* An answer waiting out the dwell, held or already sent (T44): it looks off and does nothing. */
+  /* The attention dialog is the full density itself: an overlay (the one elevation), the ask scrolls when it is long, the buttons stay. */
+  .attention-card > .approval-req { @apply min-h-0 flex-1 rounded-m; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .attention-card .kit-callout__body { @apply flex min-h-0 flex-col gap-2; }
+}

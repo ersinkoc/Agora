@@ -181,7 +181,7 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 
 ## 5a. The images in a sent message's bubble (ADR-0199 Amendment A, built)
 
-- **Where:** in the person's bubble, above its words, a row of the composer's 56 px squares (`chat-images` in `design/app.css`), wrapping
+- **Where:** in the person's bubble, above its words, a row of the composer's 56 px squares (`chat-images` in `design/parts/chat.css`), wrapping
   and kept to the bubble's end; no remove button. The node names them (upload id, the type it decided, the stored size) only once the agent
   took the message, so a refused message never shows any, and a message's images appear when the agent takes it, never at the end of its
   turn. The window holds the entry to the node's own bounds: at most 6, each a 16-byte id and one of the four types, and only on a person's

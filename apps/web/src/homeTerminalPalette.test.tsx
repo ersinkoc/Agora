@@ -9,6 +9,7 @@ import { Console } from './components/Console';
 import { TerminalFloat } from './terminal/TerminalFloat';
 import { isMachinesHash, machineOfHash, machinePartHash, machinePartOfHash, machinesHash, paletteExtras, projectsOf, type PaletteExtras } from './net/paletteExtras';
 import { demoSource } from './terminal/source';
+import { readStyles } from './design/readStyles';
 
 beforeEach(() => setLanguage('en'));
 
@@ -66,7 +67,7 @@ describe('the terminal\'s bottom area', () => {
     expect(float({ atBottom: true, link: undefined })).toBe('<div class="terminal-float"></div>');
   });
   it('lays the address out in the flow of that column, never positioned over the buttons', () => {
-    const css = readFileSync(new URL('./design/app.css', import.meta.url), 'utf8');
+    const css = readStyles();
     const rule = css.split('\n').find((l) => l.trim().startsWith('.terminal-link {')) ?? '';
     expect(rule).not.toMatch(/\babsolute\b/);
     expect(rule).not.toMatch(/\bbottom-0\b/);
@@ -74,7 +75,7 @@ describe('the terminal\'s bottom area', () => {
     expect(view).not.toContain('className="terminal-link"'); // only TerminalFloat draws it
   });
   it('shows the address whole, wrapped and never cut at the side, so a long host shows the site it is (t-5244 F2570)', () => {
-    const css = readFileSync(new URL('./design/app.css', import.meta.url), 'utf8');
+    const css = readStyles();
     const rule = css.split('\n').find((l) => l.trim().startsWith('.terminal-link {')) ?? '';
     expect(rule).not.toMatch(/\b(?:truncate|whitespace-nowrap|text-ellipsis|overflow-x-hidden)\b/);
     expect(rule).toMatch(/\[overflow-wrap:anywhere\]/);

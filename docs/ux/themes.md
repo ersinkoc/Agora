@@ -133,7 +133,7 @@ Fields (no other is allowed, at any level):
   - `regions`: the colours of the window's parts, each `{ "surface", "text", "line" }`, each optional (below).
   - `terminal`: the terminal's colours, each optional (below).
   - `syntax`: code colours, each optional: `keyword`, `string`, `comment`, `number`, `function`, `type`, `attr`, `meta`. Left out,
-    they are mixed from the theme's colours as in format 1 (`app.css` `--syntax-*`).
+    they are mixed from the theme's colours as in format 1 (`parts/base.css` `--syntax-*`).
 - `shape`: `text-16` (**16**–24 px: the smallest text is three quarters of it, and no text is under 12 px), `space-1`, and the
   four corners, as in format 1.
 - `text`: `font-ui` and `font-mono` (font lists as in format 1: installed fonts only, the same safe alphabet), `weight` (300,
@@ -244,7 +244,7 @@ format-1 tokens and stay themeable, checked for readability as before. Beyond th
 - **No text under 12 px**: `text-16` is at least 16 px in format 2 (`theme-error-text-floor`); format 1 is lifted (above).
 - **The window keeps it out of the regions, the text values and the fonts.** A request card, the "Needs you" card and tile, and
   anything drawn in the "needs you" tone draw their buttons, cards, fields and code in the base tokens whatever the theme's regions
-  say, and keep the window's own fonts (never a theme's font list), text weight, line height and ligatures (`app.css`, the floor
+  say, and keep the window's own fonts (never a theme's font list), text weight, line height and ligatures (`parts/kit.css`, the floor
   rules). The "Plugin" marker beside a plugin panel's name (ADR-0114, `plugins.md`) is held by the same rules. A state display never replaces the "needs you" symbol; with the filled tab style a state's mark sits on a chip of the
   background, where every state is held to 3:1. Density never changes a "needs you" tile, and never applies under a finger (coarse
   pointer), so every hit target keeps the platform's minimum. What the floor does not hold: the base text size (it only grows,
@@ -292,7 +292,7 @@ never throws and reports **every** problem at once, each with a message from `lo
    - each **control indicator** at **3:1** (WCAG 1.4.11): a switch's track, thumb and outline, the chosen option's ring (red
      on a risky choice), a selected card or count's ring, a filled button, the focus ring on every coloured background, a role's icon on its chip
      (mixed 22 %). These pairs are one table (`themes/tints.ts` `INDICATORS`), which the kit test holds equal to the rules in
-     `app.css`. A failing pair names the control and says it must be seen, not read: "Icon: Idle on Idle icon background is
+     `parts/kit.css`. A failing pair names the control and says it must be seen, not read: "Icon: Idle on Idle icon background is
      2.7:1; it needs at least 3:1 to be seen" (`theme-error-control`, `theme-control-*`). A pair that item 4 or another
      warning already asks at least as much of is reported there only (an accent below 3:1 on a surface is already refused).
 

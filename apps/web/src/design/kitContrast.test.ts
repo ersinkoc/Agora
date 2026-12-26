@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveColours } from '../themes/derived';
 import classicText from '../themes/starter/classic.json?raw';
 import { MACHINE_COLOURS } from '../net/machineColour';
+import { readStyles } from './readStyles';
 import {
   AVATAR_STRENGTH, CHIP_STRENGTH, DANGER, INDICATORS as EDITOR_INDICATORS, KIND, ON_DANGER as EDITOR_ON_DANGER, RAISED_STRENGTH, ROLE_KIT_COLOUR, STEP_KINDS, TINT_ROLES, TINT_STRENGTH,
   type KitColour, kitPalette, mix, roleColours, roleMix,
@@ -18,7 +19,7 @@ import {
 // decoration around a tinted surface whose words carry the meaning: they only have to stay visible (a floor, not 3:1).
 const read = (f: string) => readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 const tokensCss = read('src/design/tokens.css');
-const appCss = read('src/design/app.css');
+const appCss = readStyles();
 const block = (css: string, selector: string) => { const i = css.indexOf(selector); expect(i, selector).toBeGreaterThanOrEqual(0); return css.slice(i, css.indexOf('}', i)); };
 const value = (src: string, name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(src)?.[1]?.trim() ?? '';
 const pct = (v: string) => { const m = /^(\d+(?:\.\d+)?)%$/.exec(v); expect(m, v).not.toBeNull(); return Number(m?.[1]) / 100; };

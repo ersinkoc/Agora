@@ -11,9 +11,10 @@ import { demoConversation, demoRichConversation } from '../demoChat';
 import type { ChatLine } from '../net/chat';
 import { transcript } from '../net/transcript';
 import { FilesChanged, Item } from './ChatEntry';
+import { readStyles, touchRules } from '../design/readStyles';
 
-const css = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
-const coarse = /@media \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+const css = readStyles();
+const { coarse, rest: outside } = touchRules(css);
 
 // What gives a control --tap on a touch screen, and how: a rule of the coarse block, or a `pointer-coarse:` utility of at least 44 px.
 const TOUCH = [
@@ -59,7 +60,6 @@ describe('#1073: a 44 px hit area for every control in a chat entry on a touch s
     expect(coarse).toMatch(/\.tap-inline \{ position: relative; padding-block: calc\(var\(--tap\) \/ 2 - 0\.5em\); \}/);
     // A link's words stay above a neighbouring link's reach.
     expect(coarse).toMatch(/\.tap-inline > span \{ position: relative; z-index: 1; \}/);
-    const outside = css.replace(coarse, '');
     expect(outside).not.toMatch(/\.tap-(target|inline)/);
     // The rules the other classes rely on.
     expect(coarse).toMatch(/\.button,[^{]*\{ min-height: var\(--tap\); \}/);

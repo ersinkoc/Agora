@@ -1,0 +1,291 @@
+/* The ground every part stands on: the shipped fonts, the Tailwind theme, plain elements, the colours derived from a theme, a theme's
+   chrome, and what asks for less motion. */
+/* The window's UI font, shipped with it (ADR-0024 Amendment B, K1): Inter Variable 4.1, SIL OFL 1.1 (fonts/OFL.txt, THIRD_PARTY.md),
+   its weight axis in two subsets made by scripts/vendor-font.sh: Latin with the symbols the locales write, and Latin Extended (Turkish
+   needs both). The browser loads a file only when the page has a letter in its range. No network: the files are part of the bundle.
+   `swap` shows the system font for the first frame rather than no text. fonts.test.ts holds the ranges, the files and the locales equal. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 900;
+  src: url('../fonts/inter-latin.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2190-2193, U+2212, U+2215, U+2318, U+232B, U+2713, U+2717, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 900;
+  src: url('../fonts/inter-latin-ext.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* The Tailwind theme is the design tokens (ADR-0036): utilities like `bg-surface-1` and `text-muted` resolve to the variables. */
+@theme inline {
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-working: var(--state-working);
+  --color-needs-you: var(--state-needs-you);
+  --color-finished: var(--state-finished);
+  --color-idle: var(--state-idle);
+  --color-unknown: var(--state-unknown);
+  --color-removed: var(--diff-removed);
+  /* An agent that acts without asking (NoAskBadge): the same fixed red, never amber, which means "needs you" and marks the quota chip. */
+  --color-risk: var(--diff-removed);
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
+  /* Use named sizes only. The default radius also makes rounded-s and rounded-l apply
+     start-side and left-side corners after our small and large radii (t-14125). */
+  --radius: initial;
+  --radius-xs: var(--radius-xs);
+  --radius-s: var(--radius-s);
+  --radius-m: var(--radius-m);
+  --radius-l: var(--radius-l);
+  --shadow-card: var(--shadow);
+  /* The widget kit's derived roles (below, and visual-language.md §3): utilities like `text-danger` and `bg-tint-needs`. */
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+  --color-surface-raised: var(--surface-raised);
+  --color-line-strong: var(--border-strong);
+  /* ADR-0024 Amendment D: the kit's hairlines (`border-edge`), none unless the window is drawn with lines (below). */
+  --color-edge: var(--edge);
+  --color-edge-strong: var(--edge-strong);
+  --color-tint-accent: var(--tint-accent);
+  --color-tint-working: var(--tint-working);
+  --color-tint-needs: var(--tint-needs);
+  --color-tint-finished: var(--tint-finished);
+  --color-tint-danger: var(--tint-danger);
+  --color-tint-idle: var(--tint-idle);
+  --radius-full: var(--radius-full);
+  --shadow-pop: var(--shadow-pop);
+  --text-caption: var(--text-caption);
+  --text-body: var(--text-body);
+  --text-strong: var(--text-strong);
+  --text-title: var(--text-title);
+  --text-page: var(--text-page);
+  --text-display: var(--text-display);
+  --spacing: var(--space-1);
+  /* A bare `transition` utility takes the motion tokens (ADR-0024 Amendment B). */
+  --default-transition-duration: var(--duration-1);
+  --default-transition-timing-function: var(--ease-standard);
+  /* The regions a theme may colour on their own (theme format 2, docs/ux/themes.md, ADR-0113): utilities like `bg-sidebar` and
+     `text-card-ink`. Each falls back to the token the region is drawn in without a theme, so nothing changes until a theme sets one. */
+  --color-sidebar: var(--sidebar-surface, var(--surface-1));
+  --color-sidebar-ink: var(--sidebar-text, var(--text));
+  --color-sidebar-line: var(--sidebar-line, var(--border));
+  --color-tabbar: var(--tab-bar-surface, var(--surface-0));
+  --color-tabbar-ink: var(--tab-bar-text, var(--text));
+  --color-tabbar-line: var(--tab-bar-line, var(--border));
+  --color-panebar: var(--pane-bar-surface, var(--surface-1));
+  --color-panebar-ink: var(--pane-bar-text, var(--text));
+  --color-panebar-line: var(--pane-bar-line, var(--border));
+  --color-statusline: var(--status-line-surface, var(--surface-1));
+  --color-statusline-ink: var(--status-line-text, var(--text-muted));
+  --color-statusline-line: var(--status-line-line, var(--border));
+  /* One card tone (ADR-0024 Amendment B): a theme's cards colour, else the place's card surface (`--card-base`: the main area sets it to
+     surface-0, so its cards and tiles sit back), else surface-1. `inline` writes this expression where a utility is used, so it resolves
+     on the card itself; shell.css repeats it on .shell-main for the rules that read var(--color-card) by name (cardTone.test.ts). */
+  --color-card: var(--cards-surface, var(--card-base, var(--surface-1)));
+  --color-card-ink: var(--cards-text, var(--text));
+  --color-card-line: var(--cards-line, var(--edge));
+  --color-card-line-hover: var(--cards-line, var(--edge-strong));
+  --color-card-hover: color-mix(in oklab, var(--cards-text, var(--text)) 4%, var(--cards-surface, var(--card-base, var(--surface-1))));
+  --color-input: var(--inputs-surface, var(--surface-1));
+  --color-input-ink: var(--inputs-text, var(--text));
+  --color-input-line: var(--inputs-line, var(--border));
+  --color-button: var(--buttons-surface, var(--surface-2));
+  --color-button-ink: var(--buttons-text, var(--text));
+  --color-button-line: var(--buttons-line, var(--border));
+  --color-personentry: var(--person-entries-surface, var(--tint-accent));
+  --color-personentry-ink: var(--person-entries-text, var(--text));
+  --color-personentry-line: var(--person-entries-line, var(--personentry-edge));
+  --color-codeblock: var(--code-blocks-surface, var(--surface-1));
+  --color-codeblock-ink: var(--code-blocks-text, var(--text));
+  --color-codeblock-line: var(--code-blocks-line, var(--border));
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; font-size: calc(var(--text-scale) * 100%); }
+  /* Counts and times line up from one row to the next: figures are tabular. */
+  body { @apply bg-surface-0 text-ink font-sans text-sm antialiased; font-variant-numeric: tabular-nums; }
+  :root[data-weight] body { font-weight: var(--ui-weight); }
+  /* A theme's line height (format 2 `text`): every text size without a line height of its own takes it. */
+  :root[data-line-height] body { line-height: var(--ui-line-height); }
+  :root[data-line-height] * { --tw-leading: var(--ui-line-height); }
+  :root[data-ligatures='off'] body { font-variant-ligatures: none; }
+  /* What needs the person keeps today's text whatever a theme's weight, line height or ligatures say (the floor, ADR-0113). */
+  :root:is([data-line-height], [data-ligatures]) :is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .plugin-mark, .phone-fold),
+  :root:is([data-line-height], [data-ligatures]) :is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .plugin-mark, .phone-fold) * { --tw-leading: initial; font-variant-ligatures: normal; }
+  :root[data-line-height] :is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .plugin-mark, .phone-fold) { line-height: var(--text-sm--line-height); }
+  :root[data-weight] :is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .plugin-mark, .phone-fold) { font-weight: 400; }
+  /* …and the window's own font (the floor rule in kit.css sets the font variables there). In the base layer, so a utility on
+     the same element (a mono code line) still wins. */
+  :is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .kit-tone-needs, .state--needs-you, .text-needs-you, .plugin-mark) { font-family: var(--font-ui); }
+  h1 { @apply text-2xl font-semibold tracking-tight; }
+  /* A section title: sentence case at the strong step (visual-language.md type roles), never a small uppercase label. */
+  h2 { @apply font-semibold text-ink; font-size: var(--text-strong); line-height: var(--tw-leading, var(--text-xs--line-height)); }
+  button { @apply cursor-pointer; }
+  input, select, .kit-textarea { @apply rounded-s border border-input-line bg-input px-3 py-2 text-input-ink; font: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+@layer components {
+  @keyframes menu-sheet-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (max-width: 699px) {
+    .fleet-map__tools .kit-seg__item, .fleet-map__labels select, .phone-office .kit-seg__item { @apply min-h-11; }
+    .fleet-map__tools .kit-seg, .phone-office .kit-seg { --seg-row: 2.75rem; }
+  }
+  /* Pressed: a controls sinks by a pixel (a state of its own beside hover and focus). */
+  .button:active:not(:disabled), .ide-iconbtn:active:not(:disabled), .ide-chip:is(button):active, .rail__btn:active { @apply translate-y-px; }
+}
+@media (pointer: coarse) {
+  /* An iPhone zooms the page into a field whose text is under 16px and leaves it zoomed. The size is set here, not a limit on zooming in
+     the viewport tag, which would take pinching from those who need it. */
+  input:not([type='checkbox'], [type='radio'], [type='color'], [type='range']), select, textarea, [contenteditable='true'] { font-size: max(16px, 1rem) !important; }
+  .button, .terminal-jump, .ide-iconbtn, .ide-tab, .ide-row, .rail__btn, .menu-tile, .tile, button.ide-chip, a.ide-chip, .ide-bar > a, .ide-bar > button, input:not([type='checkbox'], [type='radio']), select { min-height: var(--tap); }
+  /* A colour swatch beside its hex field (the theme editor) is as wide as it is tall. */
+  input[type='color'] { min-width: var(--tap); }
+  .phone [data-safe-mode='bar'] button { min-block-size: var(--tap); min-inline-size: var(--tap); }
+}
+
+@keyframes breathe { 50% { opacity: 0.45; } }
+:root[data-theme-switching], :root[data-theme-switching] *, :root[data-theme-switching] *::before, :root[data-theme-switching] *::after {
+  transition: none !important;
+}
+@keyframes soft-pulse { 50% { opacity: 0.55; } }
+@keyframes attend { 50% { transform: scale(1.25); } }
+
+/* Syntax colours (highlight.js classes) for the file browser and the review screen. Derived from the theme's own colours, each
+   mixed toward the text colour so it reads as calmer than a state colour, and so every theme (built-in or a user's, ADR-0068)
+   colours code to match with no tokens of its own. A format-2 theme may set any of them (`syntax`, ADR-0113): it sets the same
+   variable on the page, which wins over these. */
+:root {
+  --syntax-keyword: color-mix(in oklab, var(--accent) 80%, var(--text));
+  --syntax-string: color-mix(in oklab, var(--state-finished) 70%, var(--text));
+  --syntax-comment: var(--text-muted);
+  --syntax-number: color-mix(in oklab, var(--state-needs-you) 70%, var(--text));
+  --syntax-function: color-mix(in oklab, var(--state-working) 75%, var(--text));
+  --syntax-type: color-mix(in oklab, color-mix(in oklab, var(--state-working) 50%, var(--state-finished)) 70%, var(--text));
+  --syntax-attr: color-mix(in oklab, color-mix(in oklab, var(--accent) 50%, var(--state-needs-you)) 70%, var(--text));
+  --syntax-meta: var(--text-muted);
+}
+@keyframes state-ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+/* Derived roles for the widget kit (ADR-0102; visual-language.md §2 and §3). Like the syntax colours they are mixed from the theme's own
+   colours, so a user's theme (ADR-0068) gets them with no keys of its own; theme files cannot set them. They are declared on every
+   `[data-theme]` too, so a panel drawn in the other scheme (the gallery) mixes its own colours, not the page's.
+   - `--tint` is how strong a soft state background is; Light stays at 10 % or less so amber text on its tint keeps 4.5:1 (a test pins it).
+   - `--line` is the strength of a decorative hairline around a tinted surface. The tint, the icon and the words carry the meaning; a
+     hairline is never the only sign of a control or a state. Control indicators (toggle, selected ring, focus, button fills) are 3:1.
+   - `--danger` is the one red (ADR-0102): failed, errors, deletions, destructive actions, acting without asking. It is the fixed
+     `--diff-removed`, never a theme colour, and its label colour `--on-danger` is fixed beside it in tokens.css (never the theme's
+     on-accent, which a theme may set to anything that reads on its own accent). `--shadow-pop` is the elevation of overlays; cards carry the theme's soft `--shadow` (ADR-0024 Amendment D), which a theme's
+     `shadow: none` turns off, leaving tone steps only. */
+:root {
+  --text-caption: 0.75rem;
+  --text-body: 0.8125rem;
+  --text-strong: 0.875rem;
+  --text-title: 1rem;
+  --text-page: 1.25rem;
+  --text-display: 1.75rem;
+  --radius-full: 999px;
+}
+:root,
+[data-theme='dark'] { --tint: 14%; --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 32px rgb(0 0 0 / 0.45); }
+[data-theme='light'] { --tint: 10%; --shadow-pop: 0 1px 2px rgb(20 20 40 / 0.06), 0 12px 32px rgb(20 20 40 / 0.12); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --tint: 10%; --shadow-pop: 0 1px 2px rgb(20 20 40 / 0.06), 0 12px 32px rgb(20 20 40 / 0.12); }
+}
+/* ADR-0024 Amendment D decision 3 (Nightfall): regions are told apart by tone, not by lines.
+   - `--edge` is the colour of every hairline the kit keeps as a 1 px box (so nothing moves when it shows), and `--edge-strong` its hover:
+     none by default; the theme's border where the window is drawn flat (Classic and High contrast set `data-layout='flat'` on the root),
+     where the person asks for more contrast, and in forced colours. A theme's own `cards-line` still wins on cards.
+   - `--tint-chosen` is the chosen row's brand tint: the accent at 16 % over a card in Dark, 10 % in Light.
+   - `--card-shadow` is the theme's soft `--shadow` under cards (decision 3's one elevation), and `--pill` / `--pill-in` round a pill
+     and what sits in it (decision 5); `--pill-track` is the view switch's track and `--chip-fill` a filter chip's fill.
+   A flat window keeps today's look in all four: Classic is "today's values" (decision 1), so there cards are flat, the chosen row is
+   `--tint-accent`, pills keep `radius-s` / `radius-xs`, and a hovered card only strengthens its line. */
+:root, [data-theme='dark'] { --tint-chosen-at: 16%; }
+[data-theme='light'] { --tint-chosen-at: 10%; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --tint-chosen-at: 10%; }
+}
+:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-full); --pill-in: var(--radius-full); --pill-track: var(--surface-2); --chip-fill: var(--surface-2);
+  /* N5 (decision 8): the chat's one 760 px column, its boxes and the person's bubble without a line (`--chat-edge` follows `--edge`). */
+  --chat-column: 47.5rem; --chat-edge: var(--edge); --personentry-edge: transparent; --chat-stack-gap: var(--space-3); }
+:root[data-layout='flat'], :root[data-layout='flat'] [data-theme] {
+  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-0); --chip-fill: transparent;
+  --tint-chosen: var(--tint-accent);
+  --chat-column: 60rem; --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2);
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root, [data-theme] { --edge: var(--border); --edge-strong: var(--border-strong); --personentry-edge: var(--line-accent); }
+}
+:root,
+[data-theme] {
+  --line: 40%;
+  --danger: var(--diff-removed);
+  --surface-raised: color-mix(in oklab, var(--text) 4%, var(--surface-1));
+  --border-strong: color-mix(in oklab, var(--text) 18%, var(--border));
+  --tint-accent: color-mix(in oklab, var(--accent) var(--tint), var(--surface-1));
+  --tint-chosen: color-mix(in oklab, var(--accent) var(--tint-chosen-at), var(--surface-1));
+  --tint-working: color-mix(in oklab, var(--state-working) var(--tint), var(--surface-1));
+  --tint-needs: color-mix(in oklab, var(--state-needs-you) var(--tint), var(--surface-1));
+  --tint-finished: color-mix(in oklab, var(--state-finished) var(--tint), var(--surface-1));
+  --tint-danger: color-mix(in oklab, var(--danger) var(--tint), var(--surface-1));
+  --tint-idle: color-mix(in oklab, var(--state-idle) var(--tint), var(--surface-1));
+  --line-accent: color-mix(in oklab, var(--accent) var(--line), var(--surface-1));
+  --line-working: color-mix(in oklab, var(--state-working) var(--line), var(--surface-1));
+  --line-needs: color-mix(in oklab, var(--state-needs-you) var(--line), var(--surface-1));
+  --line-finished: color-mix(in oklab, var(--state-finished) var(--line), var(--surface-1));
+  --line-danger: color-mix(in oklab, var(--danger) var(--line), var(--surface-1));
+}
+
+/* People who asked for less motion get none: transitions and animations collapse to an instant change (state is still shown by shape and text). */
+@media (prefers-reduced-motion: reduce) {
+  /* No transition at all, not a very short one: even 0.01 ms begins at the old value, so a part that measures itself right after a style
+     or the window's font changed read the size it came from and kept it (an Agents-list head's counts, the chat box's hint). Nothing waits
+     for a transition's end. An animation keeps its end event, which closing dialogs and menus wait for. */
+  *, ::before, ::after { transition-duration: 0s !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+
+/* Theme format 2 (docs/ux/themes.md, ADR-0113): the chrome values and the regions without a utility of their own. A theme sets data
+   attributes on <html> (each one a word from a fixed list) and a few numeric variables (`--pane-gap`, `--line-width`, whole pixels in
+   a range); no attribute and no variable is set without a theme, and every rule below falls back to today's look. Unlayered on purpose,
+   so a utility on the same element (a `border-b`) cannot undo them. */
+
+/* Panes (layout/Workspace.tsx spaces them by `--pane-split` and draws the layout's background between them). Auto: a line between panes
+   that touch; with a gap, the gap alone. Always: a line around every pane. Off: no lines. */
+[data-layout-root][data-tiled] { --pane-split: calc(var(--pane-gap, 0px) + var(--line-width, 1px)); background: var(--border); }
+:root[data-tab-bar='bottom'] { --tabs-at-end: 1; }
+[data-region='status-line'] { border-top-width: var(--line-width, 1px); }
+/* t-395: safe mode's note sits in the main window's status line there; the floating one is for the other pages only. */
+body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
+@media (width >= 64rem) { [data-region='sidebar'] { border-inline-end-width: var(--line-width, 1px); } }
+@media (width < 64rem) { [data-region='sidebar'] { border-bottom-width: var(--line-width, 1px); } }
+
+/* Density: the height of a pane's bar and its tabs, rows and cards. The sidebar's rows keep their size (the list is measured by it). Only
+   with a fine pointer: under a finger every target keeps the platform's size (`--tap`, the floor), and a "needs you" tile keeps its own. */
+@media (pointer: fine) {
+  :root[data-density='compact'] { --pane-bar-height: 2rem; }
+  :root[data-density='roomy'] { --pane-bar-height: 2.5rem; }
+}
+
+/* Shadow strength (overlays and menus; cards and panels stay flat). */
+:root[data-shadow='none'] { --shadow: none; --shadow-pop: none; }
+:root[data-shadow='strong'] { --shadow: 0 2px 4px rgb(0 0 0 / 0.6), 0 14px 36px rgb(0 0 0 / 0.5); --shadow-pop: 0 2px 4px rgb(0 0 0 / 0.6), 0 18px 44px rgb(0 0 0 / 0.6); }
+:root[data-shadow='strong'][data-theme='light'] { --shadow: 0 2px 4px rgb(20 20 40 / 0.12), 0 14px 36px rgb(20 20 40 / 0.18); --shadow-pop: 0 2px 4px rgb(20 20 40 / 0.12), 0 18px 44px rgb(20 20 40 / 0.22); }
+
+/* Motion: follow the system (today's), reduced (as the system's reduced-motion setting, tokens.css: every duration token is 0, so the
+   shell's entrances and badges stand still too; t-3844), or off. */
+:root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; --duration-1: 0ms; --duration-2: 0ms; --duration-3: 0ms; --duration-enter: 0ms; }
+:root[data-motion='off'] :is(*, *::before, *::after) { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

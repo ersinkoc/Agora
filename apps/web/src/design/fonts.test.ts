@@ -5,8 +5,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { brotliDecompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from './readStyles';
 
-const appCss = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
+const appCss = readStyles();
 
 type Face = { file: string; ranges: [number, number][] };
 

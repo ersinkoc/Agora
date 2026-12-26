@@ -3,6 +3,7 @@
 // theme's own pane choices, never touch the terminal itself, and bring the lines back with more contrast and forced colours.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from '../design/readStyles';
 
 const css = readFileSync('src/shell/shell.css', 'utf8').replace(/\r\n/g, '\n');
 const at = css.indexOf("/* Nightfall's panes (ADR-0024 Amendment D, slice N2e-6");
@@ -43,7 +44,7 @@ describe("Nightfall's panes", () => {
   it('draws the bar and the body in one tone, so no seam reads as a line between them', () => {
     // The bar is `bg-panebar` (a theme's pane bar colour, else surface-1); the body is the card tone, which the canvas's main area bases
     // on surface-1 too. A theme that colours either one makes that choice for its own window.
-    const app = readFileSync('src/design/app.css', 'utf8');
+    const app = readStyles();
     expect(app).toContain('--color-panebar: var(--pane-bar-surface, var(--surface-1));');
     expect(app).toContain('--color-card: var(--cards-surface, var(--card-base, var(--surface-1)));');
     expect(css).toMatch(/:root:not\(\[data-layout='flat'\]\) \.shell-main \{\n  --card-base: var\(--surface-1\);/);

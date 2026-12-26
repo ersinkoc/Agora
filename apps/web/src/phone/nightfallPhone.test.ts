@@ -3,6 +3,7 @@
 // more` and in forced colours), never taken away; and the bar's current place is the brand's gradient.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from '../design/readStyles';
 
 const css = readFileSync('src/phone/phone.css', 'utf8').replace(/\r\n/g, '\n');
 const at = css.indexOf('/* Nightfall on the phone');
@@ -46,7 +47,7 @@ describe('Nightfall on the phone', () => {
   });
 
   it("gives the phone the window's chat: app.css holds none of it back (N7b)", () => {
-    const app = readFileSync('src/design/app.css', 'utf8');
+    const app = readStyles();
     expect(app).not.toMatch(/\.phone\s*\{[^}]*--(chat-edge|personentry-edge|chat-stack-gap)/);
     expect(app).not.toMatch(/:not\(\.phone \*\)\s*\{\s*border-radius: var\(--radius-full\)/);
     expect(app).not.toMatch(/\.phone \.chat-send/);

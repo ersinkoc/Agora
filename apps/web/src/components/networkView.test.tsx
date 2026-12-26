@@ -11,6 +11,7 @@ import { setHubRelease } from '../net/hubRelease';
 import type { MachineModel } from '../net/view';
 import { NetworkView } from './NetworkView';
 import type { PairingUi } from './Pairing';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -58,7 +59,7 @@ describe('My machines as cards (redesign PR 9)', () => {
     expect(html).not.toContain('stroke-dasharray');
     expect(html).not.toMatch(/<animate|<path d="M0 /);
     // And the stylesheet no longer has the loop that moved them.
-    const css = readFileSync('src/design/app.css', 'utf8');
+    const css = readStyles();
     expect(css).not.toContain('net-link');
     expect(css).not.toMatch(/@keyframes flow\b/);
   });

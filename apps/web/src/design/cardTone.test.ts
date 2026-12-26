@@ -5,9 +5,11 @@
 // plans and Settings at surface-1).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from './readStyles';
 
-const code = (f: string) => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const app = code('src/design/app.css');
+const bare = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const code = (f: string) => bare(readFileSync(f, 'utf8'));
+const app = bare(readStyles());
 const shell = code('src/shell/shell.css');
 // The declarations of the first rule whose selector list is exactly `selector`.
 const rule = (css: string, selector: string) => {

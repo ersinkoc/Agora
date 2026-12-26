@@ -10,6 +10,7 @@ import { commandById } from '../keys/commands';
 import { EMPTY_FILE, keymap } from '../keys/file';
 import { createDispatcher } from '../keys/registry';
 import { bindingLabel, parseBinding } from '../keys/strokes';
+import { readStyles } from '../design/readStyles';
 // The keys are shown as on Linux and Windows whatever system runs the test (a Mac shows its own symbols).
 vi.mock('../keys/strokes', async (original) => ({ ...(await original<typeof import('../keys/strokes')>()), IS_MAC: false }));
 
@@ -85,7 +86,7 @@ describe('Inspector', () => {
     expect(railItems(counts(1)).map((x) => x.icon as string)).not.toContain('coin');
   });
   it('does not draw the open subject\'s tip over its own panel (it hid the values at the end of a row)', () => {
-    const css = readFileSync('src/design/app.css', 'utf8');
+    const css = readStyles();
     expect(css).toMatch(/\.rail__btn\[aria-selected='true'\]::after \{ @apply hidden; \}/);
   });
 });

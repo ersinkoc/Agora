@@ -25,6 +25,7 @@ import type { AnswerGuard } from './useAnswerGuard';
 import { saveCards } from './cardLayouts';
 import { Explorer } from './Explorer';
 import { FileManager } from './FileManager';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -438,7 +439,7 @@ describe('file rows', () => {
 
 describe('no bar on one side (the stylesheet and the components)', () => {
   const src = join(__dirname, '..');
-  const css = readFileSync(join(src, 'design/app.css'), 'utf8');
+  const css = readStyles();
   const rule = (sel: string) => css.split('\n').filter((l) => l.trimStart().startsWith(sel)).join('\n');
 
   it('draws the row, tab, rail icon and file row in front as a tint or a ring, never an inset offset to one side', () => {

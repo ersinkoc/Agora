@@ -9,6 +9,7 @@ import { USER_KEY, createThemeStore, loadState } from './store';
 import { readSync } from './sync';
 import { densities, fills, frames, logos, rails, spacing } from '../components/cardLayouts';
 import { BUILT_IN, type Theme, type ThemeIssue, applyTheme, baseTokens, contrast, parseTheme, themeFile } from './tokens';
+import { readStyles } from '../design/readStyles';
 
 const v1 = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ 'agora-theme': 1, name: 'Mine', scheme: 'dark', tokens, ...extra });
 const v2 = (extra: Record<string, unknown> = {}) => ({ 'agora-theme': 2, name: 'Harbour', ...extra });
@@ -478,7 +479,7 @@ describe('format 2 in words and in the stylesheet', () => {
   }
 
   it('keeps what needs the person out of every region: the floor resets their variables to the base tokens', () => {
-    const css = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
+    const css = readStyles();
     const i = css.indexOf(':is(.kit-callout, .approval, .approval-req, .attention-card, .tile--needs-you, .kit-tone-needs, .state--needs-you, .text-needs-you, .plugin-mark) {\n');
     expect(i).toBeGreaterThan(0);
     const floor = css.slice(i, css.indexOf('}', i));
@@ -492,7 +493,7 @@ describe('format 2 in words and in the stylesheet', () => {
 });
 
 describe('the floor in the stylesheet (review of #1206)', () => {
-  const css = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
+  const css = readStyles();
   const tokensCss = readFileSync('src/design/tokens.css', 'utf8').replace(/\r\n/g, '\n');
   const block = (src: string, start: string) => { const i = src.indexOf(start); expect(i, start).toBeGreaterThanOrEqual(0); return src.slice(i, src.indexOf('\n}', i)); };
 
@@ -504,7 +505,7 @@ describe('the floor in the stylesheet (review of #1206)', () => {
   });
 
   it('applies density only with a fine pointer, and never to a "needs you" tile', () => {
-    const fine = block(css, '@media (pointer: fine) {\n  :root[data-density');
+    const fine = [...css.matchAll(/@media \(pointer: fine\) \{\n[\s\S]*?\n\}/g)].join('\n');
     const all = css.match(/\[data-density=/g)?.length ?? 0;
     expect(fine.match(/\[data-density=/g)?.length).toBe(all);
     for (const line of fine.split('\n').filter((l) => l.includes('.tile'))) expect(line).toContain('.tile--needs-you');

@@ -1,0 +1,342 @@
+/* The panes: their tabs and heads, the terminal, the right side's icons and the file list. */
+@layer components {
+  .tab-strip .ide-tab[data-cut] { visibility: hidden; }
+  /* The tab in front never shrinks for the others (they scroll away and the "more" menu lists them): its whole name shows, up to the tab's
+     largest width or the strip's own, whichever is less. */
+  .tab-strip .ide-tab[aria-selected='true'] { flex-shrink: 0; min-width: min(8.5rem, 100%); max-width: min(13.75rem, 100%); }
+  .tab-strip .ide-tab[aria-selected='true']:has(> :is(.kit-avatar, .state-ring)) { min-width: min(11rem, 100%); }
+  /* t-4664: a tab in a strip keeps its whole width, so its name is whole or the tab is out of view behind "+N" (TabStrip.tsx). Shrunk to
+     their floors when that made them all fit, the names lost their kind ("teal" beside "claude · teal", its room left empty), and as
+     that choice was made from a width the "+N" button itself changed, Chromium shrank where WebKit kept "+1". */
+  .tab-strip .ide-tab { flex-shrink: 0; }
+  /* A name of two parts (Workspace.tsx `PaneName`, t-3963): the last part, the colour word, is laid first and stays whole while it fits;
+     the front (the kind and its " · ") joins it only where a few of its letters fit, and otherwise wraps to a second line that is cut, so
+     it leaves whole instead of as "f..". The front still comes first on screen and in the text (row-reverse with the last part first). */
+  .pane-name { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-content: flex-start; line-height: 1.25rem; height: 1.25rem; }
+  .pane-name__last { order: -1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pane-name__front { display: flex; flex: 1 1 5.5ch; min-width: 0; max-width: max-content; }
+  /* t-5159 (the maintainer, 2026-12-09: the × and the marks lay outside a tab): a pane's tab is as wide as what it holds, so nothing in it
+     crosses its frame however many marks it carries (a 13rem tab cut its name and pushed the × 18 px past its edge with the number, the
+     bolt and the finished check). Its name is what has a largest width (10rem holds "claude-code · sky" and a renamed agent's first
+     words); the tab in front, the one tab the strip always shows, is never wider than its strip. A tab that crosses its frame there,
+     or whose words are cut, gives way in steps, measured (TabStrip.tsx `data-squeeze`, overflow.ts `squeezeLevel`; the number and the
+     finished check go before the name is cut, and the name then gives way down to its floor, Workspace.tsx `PaneName keep`): 1 the agent's number, 2 the finished check, 3 the name (the avatar and the tooltip say who), 4 the
+     bolt, 5 the tab's own padding and gaps, 6 the last of its padding; the avatar in its state's ring and the × always stay. What gives way keeps its words for a screen reader, and `relative` keeps those words inside the tab. The × keeps its room while hidden (opacity only), so nothing moves when the pointer comes. */
+  .tab-strip .pane-tab { position: relative; max-width: none; }
+  .tab-strip .pane-tab[aria-selected='true'] { max-width: 100%; }
+  .tab-strip .pane-tab > [data-pane-name] { max-width: 10rem; }
+  .pane-tab:is([data-squeeze='1'], [data-squeeze='2'], [data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-agent-number],
+  .pane-tab:is([data-squeeze='2'], [data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-finished-unseen],
+  .pane-tab:is([data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-pane-name],
+  .pane-tab:is([data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-no-ask] { @apply sr-only; }
+  /* The number's own `relative` and its inline min-width (AgentNumber.tsx) outranked sr-only, so it kept its room at every level and the
+     name was cut beside it (e2e-tab-frame 390 px in CI; swept locally, 15 widths from 374 to 393 px): it leaves the row here. */
+  .pane-tab:is([data-squeeze='1'], [data-squeeze='2'], [data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-agent-number] {
+    position: absolute !important; min-width: 0 !important;
+  }
+  .pane-tab:is([data-squeeze='5'], [data-squeeze='6']) { gap: var(--space-1); padding-inline: 0.375rem; }
+  .pane-tab[data-squeeze='6'] { padding-inline: 0.125rem; }
+  /* The steps are measured one after the other in one go. Reduced motion gives every property a transition of 0.01 ms, so a part that comes
+     back would still be measured with the margin it had while hidden. */
+  .pane-tab > :is([data-pane-name], [data-agent-number], [data-finished-unseen], [data-no-ask]) { transition-property: none; }
+  .pane-tab__close { opacity: 0; }
+  .pane-tab[aria-selected='true'] .pane-tab__close, .pane-tab:hover .pane-tab__close, .pane-tab:focus-within .pane-tab__close { opacity: 1; }
+  .tab-more { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; width: 2.75rem; gap: 0.125rem; }
+  .tab-more__count { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  /* The right panel: an icon rail that is always visible, and the subject beside it. Wide: the subject is part of the layout. Narrow: it is a
+     drawer over the content, opening from the rail, so the rail never clips. Tokens only; the rail's width is the console's RAIL_WIDTH.
+     t-1149: from 700 px up to the wide layout (a desktop window at 120 % or more is about 1000 CSS px) the subject takes its own room and
+     pushes the agent list and the panes aside, so it never covers a terminal or its input line; only below 700 px is it a drawer. */
+  .inspector { @apply relative flex min-h-0 border-line bg-surface-1; }
+  /* Match the shell's pixel breakpoint even when the browser's default font is large. */
+  .inspector__panel { @apply flex min-h-0 min-w-0 flex-col border-line bg-surface-1; }
+  @media (min-width: 1024px) {
+    .inspector { @apply border-s; }
+    .inspector__panel { flex: 1; }
+  }
+  @media (width < 700px) {
+    .inspector__panel { @apply absolute inset-y-0 end-full z-20 w-[min(22rem,calc(100vw-4.5rem))] border-s; box-shadow: var(--shadow); }
+  }
+  @media (min-width: 700px) and (max-width: 1023.98px) {
+    .inspector__panel { position: static; inset: auto; z-index: auto; flex: none; width: min(45vw, clamp(16rem, 32vw, 22rem)); box-shadow: none; }
+  }
+  .rail { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-line bg-surface-1 py-2; }
+  .rail__btn { @apply relative inline-grid size-9 place-items-center rounded-s text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; }
+  /* A row of the file manager (its folder tree and its list): the chosen one is an accent tint; the one with keyboard focus has a ring on
+     all four sides, inside the row so the list's edge never cuts it (no bar on one side, redesign PR 7). */
+  .fm-row[aria-selected='true'] { background: var(--tint-accent); }
+  .fm-row:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .rail__btn[aria-selected='true'] { @apply text-accent; background: var(--tint-accent); }
+  /* The selection slide (useSelectionSlide): the chosen tab's tint moves under the icons from the tab left; the tab takes it at once. */
+  :is(.rail, .inspector__tabs) { position: relative; }
+  .rail__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-s); background: var(--tint-accent); }
+  :is(.rail, .inspector__tabs) > .rail__btn[aria-selected='true'] { transition: none; }
+  :is(.rail, .inspector__tabs)[data-sliding] > .rail__btn[aria-selected='true'] { background: transparent; }
+  .rail__badge { @apply absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-surface-2 px-1 text-center text-xs leading-4 font-semibold text-ink; border: 1px solid var(--border); }
+  .rail__badge--alert { @apply border-transparent bg-needs-you text-on-accent; }
+  /* The name and shortcut of a rail icon: beside it, towards the panel, on hover and keyboard focus. */
+  .rail__btn::after { content: attr(data-tip); @apply pointer-events-none invisible absolute end-full top-1/2 z-30 me-2 -translate-y-1/2 whitespace-nowrap rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs text-ink opacity-0 transition-opacity duration-150; box-shadow: var(--shadow); }
+  .rail__btn:focus-visible::after { @apply visible opacity-100; }
+  @media (hover: hover) { .rail__btn:hover::after { @apply visible opacity-100; } }
+  /* The subject that is open already says its name in the panel's heading: its tip would only cover the panel's own values (a row's number
+     at the end of the line sits right where the tip lands). */
+  .rail__btn[aria-selected='true']::after { @apply hidden; }
+
+  /* A tab row wider than its space: the edge that has more fades out (a mask, so it follows any theme), mirrored in a right-to-left row. */
+  .tab-strip[data-fade-end] { mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+  .tab-strip[data-fade-start] { mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
+  .tab-strip[data-fade-start][data-fade-end] { mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent); }
+  [dir='rtl'] .tab-strip[data-fade-end] { mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
+  [dir='rtl'] .tab-strip[data-fade-start] { mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+
+  /* Loading panels: the skeleton pulses softly and is still for people who asked for less motion. An empty panel is the kit's EmptyState. */
+
+  /* Side panel titles (visual-language.md type roles): the panel's name is a 16 px title, a group inside it a 14 px one; sentence case,
+     never the tiny uppercase label. */
+  .panel-title { @apply m-0 truncate font-semibold tracking-normal text-ink normal-case; font-size: var(--text-title); }
+  .panel-section-title { @apply m-0 font-semibold tracking-normal text-ink normal-case; font-size: var(--text-strong); }
+
+  .pane .terminal-host { border: 0; }
+  /* The element the terminal is mounted in. Never `.terminal`: xterm.js gives its own element that class, and this rule then
+     padded both; the fit (xterm's FitAddon: this element's height less the padding of xterm's element) counted one padding only,
+     so the screen stuck out of xterm's box and a click on the lowest pixels of the bottom row hit this element and never reached
+     the program. The padding is on xterm's element, where the fit looks for it.
+     Its size never depends on the terminal inside: the terminal is shown at the node's size, which may be smaller (a smaller
+     window watches it too) or, set from elsewhere, bigger; what fits this element is what the window reports (sizing.ts). */
+  .terminal-host { @apply h-full min-h-0 overflow-hidden rounded-m; background: var(--terminal-background, var(--surface-0)); contain: strict; }
+  .terminal-host > .xterm { @apply p-2; }
+  /* Smaller than this window: it sits at the top left, and a hairline marks where it ends. */
+  .terminal-host[data-smaller] .xterm-screen { box-shadow: 1px 1px 0 0 var(--border); }
+  /* The terminal's frame carries what floats over it: find, a clipboard offer, "jump to latest". */
+  .terminal-frame { @apply relative h-full min-h-0; }
+  /* t-10820: an away machine's terminal that has drawn nothing yet says when it will, in the terminal's own colours. */
+  .terminal-away { @apply pointer-events-none absolute inset-0 m-0 grid place-items-center p-4 text-center text-sm; color: var(--terminal-foreground, var(--text-muted)); }
+  /* A finger dragging over the screen scrolls the history (renderer.ts); the browser must not take the drag for a page scroll. */
+  .terminal-host .xterm-screen { touch-action: none; }
+  .terminal-plugin-link-active { cursor: pointer; }
+  .terminal-plugin-underline { position: absolute; pointer-events: none; border-block-end: 2px dotted var(--accent); }
+  .terminal-host[data-bell] { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
+  .terminal-find { @apply absolute end-3 top-3 z-10 flex items-center gap-1 rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; box-shadow: var(--shadow); }
+  /* t-3728: the machine wants the owner's OK to take typing. Over the top of the terminal, never beside it, so the terminal keeps its
+     size (a resize could itself need an OK). */
+  .terminal-typing { @apply absolute inset-x-3 top-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-m border border-line bg-surface-1 px-3 py-2 text-sm text-ink; box-shadow: var(--shadow); }
+  .terminal-typing__text { @apply grid min-w-0 gap-0.5; }
+  .terminal-typing__actions { @apply flex shrink-0 gap-2; }
+  .terminal-typing__choices { @apply my-1 flex flex-wrap items-center gap-2; }
+  .terminal-typing__toggle { @apply inline-flex cursor-pointer select-none items-center gap-2 text-ink; font-size: var(--text-caption); }
+  /* t-3854: "Never ask on this machine…", the owner's way to the sheet that says what to run there (terminal/TypingNeverAsk.tsx). */
+  .terminal-typing__never { @apply justify-self-start; font-size: var(--text-caption); }
+  .typing-never { @apply col-start-2 mt-2 grid min-w-0 gap-2 text-ink; }
+  /* t-3728: the live typing grant (t-4403: at a pane's bottom or in the status bar), its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
+  .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; background: var(--tint-finished); color: var(--state-finished); }
+  .typing-grant__end { @apply rounded-full bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; }
+  .typing-grant__failed { @apply font-medium text-danger; }
+  /* t-3816: the last minutes, when Extend shows: no longer the "you can" green, so the end is seen while typing (not amber, which
+     means only "needs you", ADR-0102). */
+  .typing-grant--ending { @apply bg-surface-2 text-ink; }
+  /* t-4403: a grant for one agent is a slim line at the bottom of its pane, under the terminal; with no grant it takes no room. */
+  .pane-typing { @apply flex min-w-0 flex-none items-center border-t border-line bg-surface-1 px-2 py-0.5; }
+  .pane-typing:empty { display: none; }
+  .terminal-find__input { @apply w-48 rounded-xs border border-line bg-surface-0 px-2 py-1 text-sm text-ink; }
+  .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
+  .terminal-float > * { @apply pointer-events-auto; }
+  .terminal-float > .terminal-link { @apply pointer-events-none; }
+  .terminal-float > .terminal-typing { @apply static w-full; }
+  .terminal-offer { @apply grid w-full gap-2 rounded-m border border-line bg-surface-1 p-3 text-sm text-ink; box-shadow: var(--shadow); }
+  .terminal-offer__preview { @apply m-0 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-xs border border-line bg-surface-0 p-2 font-mono text-xs text-ink; }
+  /* #1263: several lines get a taller preview, still wrapped (pre-wrap, break-all) so nothing of a line is out of sight sideways; it
+     scrolls only down, and its height stays capped so Copy and Ignore stay on screen at any size. */
+  .terminal-offer__preview--lines { @apply max-h-48; }
+  /* ADR-0150: in the last reply's dialog the preview has the room of the dialog, not of a card over a terminal. */
+  .terminal-offer__preview--tall { @apply max-h-[min(28rem,55dvh)]; }
+  .terminal-offer__warn { @apply m-0 text-xs text-ink; }
+  .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; box-shadow: var(--shadow); }
+  /* t-5244 F2570: the address is wrapped, never cut at the side, so a long host's end (the site it really is) is always in sight; only
+     a very long path's end is clamped, below its host. */
+  .terminal-link { @apply pointer-events-none m-0 max-w-full self-start line-clamp-8 whitespace-normal [overflow-wrap:anywhere] rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }
+}
+@media (pointer: coarse) {
+  /* Keep the two-pixel gap between view buttons split evenly between them. The painted buttons stay put. */
+  :is(.pane-head, [data-terminal-chat-switch]) .pane-head__btn { position: relative; }
+  :is(.pane-head, [data-terminal-chat-switch]) .pane-head__btn::before {
+    content: ''; position: absolute;
+    inset-block: min(0px, calc((100% - var(--tap)) / 2));
+    inset-inline: -1px;
+  }
+}
+
+/* xterm 6 scrolls in .xterm-scrollable-element. Its separate viewport still requests a native
+   scrollbar even on an empty terminal. Keep that layer transparent and free of a second track. */
+.terminal-host .xterm .xterm-viewport { overflow: hidden; background-color: transparent !important; }
+
+/* Redesign PR 7: narrow panes. Outside the layers on purpose, so a utility on the same element (`flex`, `truncate`) cannot undo them. */
+/* A pane's bar is measured by its own width (a pane can be far narrower than the window): split and maximize fold into its ⋯ menu first,
+   then a tab or the pane's title keeps only the avatar and the state, with the name in its tooltip and still its accessible name. The
+   thresholds are where at least 48 px of the name (about six characters) still shows with the bolt beside it; below them a sliver of
+   letters would say less than the avatar does (scripts/e2e-explorer-no-bars.mjs sweeps the widths across them). */
+.pane-bar { container: pane-bar / inline-size; }
+/* ADR-0113 amendment: the machine's frame colour, a line along the bar's whole lower edge (the focus and "needs you" ring is on its
+   upper edge); tokens only, the agent palette's colours. */
+.pane-bar__machine { position: absolute; z-index: 1; inset-inline: 0; bottom: 0; height: 2px; pointer-events: auto; }
+/* The size container of a tab strip is its whole row, "more" button included (t-2276): measured on the strip alone, the button's coming
+   and going moved the strip across 11rem, the tabs' floors below flipped with it and the strip measured itself forever (a blank window). */
+.tab-row { container: tab-strip / inline-size; }
+/* t-4359 (R4-3): the head card of a pane that shows an agent, under the strip (docs/ux/shell-chrome.md): its views as one segmented
+   control of named buttons, then Restart and Stop as quiet buttons at its end. On the agent's own view the info line follows on the same
+   surface, so the two read as one card; on its files or changes the head closes with a line. A narrow pane keeps the icons: the words
+   are squeezed, not removed, so they stay the buttons' names (each also has its tooltip). */
+.pane-head { container: pane-head / inline-size; display: flex; flex: none; align-items: center; gap: var(--space-2); min-width: 0; min-height: 3rem;
+  margin: var(--space-2) var(--space-2) 0; padding: var(--space-1) var(--space-2); border: var(--line-width, 1px) solid var(--border);
+  border-radius: var(--radius-m); background: var(--surface-1); }
+/* t-4420 (R5-3): the card first names the agent: its avatar, its name over "machine · project", and its state pill. On the agent's own
+   view the info row (branch, chips, files changed) closes the same card, and the agent's screen is framed under it. */
+.pane-head[data-view='agent'] { border-bottom-width: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+.pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-2); border: var(--line-width, 1px) solid var(--border);
+  border-end-start-radius: var(--radius-m); border-end-end-radius: var(--radius-m); }
+.pane-head:not([data-view='agent']) + * { margin-top: var(--space-2); }
+.pane-head__who { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; }
+/* A whole pointer target around the 18 px mark, in no more room than the mark takes. */
+.pane-head__turn { display: inline-flex; flex: none; padding: 3px; margin: -3px; cursor: inherit; border-radius: var(--radius-s); }
+[data-head-view='project'] > .pane-head__turn { border-radius: var(--radius-full); }
+.pane-head__who:hover .pane-head__where { color: var(--text); }
+.pane-head__names { display: grid; min-width: 0; line-height: 1.25; }
+.pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); font-size: var(--text-body); font-weight: 600; color: var(--text); }
+.pane-head__where { display: flex; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; }
+.pane-head__machine { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-head__machine + .pane-head__folder::before { content: '·'; margin-inline: var(--space-1); }
+/* The folder gives way last (as the info row's did, t-4239): the machine shrinks first, and a narrow pane drops it. */
+.pane-head__folder { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.pane-head__state { flex: none; font-size: var(--text-caption); }
+/* A pane's body is a size container (its box is set by the layout, never by what is inside), so a short pane can give its height to the
+   agent's screen: below 30rem the card and the frame go back to the pane's edges, and the card says the name on one line. */
+.pane-body { container: pane-body / size; }
+@container pane-body (max-height: 30rem) {
+  .pane-head { min-height: 2.25rem; margin: 0; padding-block: 0; border-width: 0 0 var(--line-width, 1px); border-radius: 0; }
+  .pane-head[data-view='agent'] { border-bottom-width: 0; }
+  .pane-head__where { display: none; }
+  .pane-head:not([data-view='agent']) + * { margin-top: 0; }
+  .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-width: var(--line-width, 1px) 0; border-radius: 0; }
+}
+/* Keep the views’ frame as wide as its contents. The compact layouts below reduce the space the buttons need before the name is clipped. */
+.pane-views { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--pill); background: var(--pill-track); border: var(--line-width, 1px) solid var(--edge); }
+.pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--pill-in);
+  font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
+.pane-head__btn:hover { color: var(--text); background: var(--surface-2); }
+.pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
+/* ADR-0168: on the phone the Terminal | Conversation switch is as tall as the tools beside it, so each half is a whole touch target. */
+.phone-tools .pane-head__btn { height: auto; }
+.pane-head__btn--stop, .pane-head__btn--stop:hover { color: var(--danger); }
+.pane-head__btn--stop:hover { background: var(--tint-danger); }
+/* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
+   keep their room. */
+@container pane-head (max-width: 20rem) { .pane-head__state { display: none; } }
+/* t-5501: make room for the name early. The actions keep their icons below 44rem and the views below 40rem. The labels stay
+   available to assistive technology and in the buttons’ tooltips. */
+@container pane-head (max-width: 44rem) {
+  [data-pane-restart] .pane-head__word, [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
+  [data-pane-restart], [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
+}
+@container pane-head (max-width: 40rem) {
+  .pane-head__word { max-width: 0; overflow: hidden; }
+  .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
+}
+/* Turkish words for the views and actions are about 90 px longer (Değişiklikler, Yeniden başlat), so the same steps come about 6rem
+   earlier: at 46rem the name was cut to "sh…" while every word stayed (the 0.3.89 polish pass). */
+@container pane-head (max-width: 50rem) {
+  :lang(tr) [data-pane-restart] .pane-head__word, :lang(tr) [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
+  :lang(tr) [data-pane-restart], :lang(tr) [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
+}
+@container pane-head (max-width: 46rem) {
+  :lang(tr) .pane-head__word { max-width: 0; overflow: hidden; }
+  :lang(tr) .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
+}
+@container pane-head (max-width: 28rem) {
+  .pane-head__machine { display: none; }
+  .pane-head__machine + .pane-head__folder::before { content: none; }
+}
+@container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
+/* The same card with the project first, in large type, so the project a command goes to is read at a glance. It takes
+   the card's own room and no more: its two lines (28 px at 1.1 and 12 px at 1.2) are under the card's least height without the block
+   padding it gives up, so neither the card nor the terminal under it moves. The machine gives way first, then the agent's name; the
+   project's name is cut last, and smaller in a narrow card so more of it is read. */
+.pane-head:has(> [data-head-view='project']) { padding-block: 0; }
+/* In project-first view the whole card takes its project's colour as a soft tint with a hairline, as a state's tint does (ADR-0102): the project is
+   known before its name is read, also where a narrow card has no room for it. A project without a colour (ADR-0113: one project alone, or
+   a folder outside any) keeps the plain card. */
+.pane-head[data-project-tint] { background: color-mix(in oklab, var(--project) var(--project-strength), var(--surface-1)); border-color: color-mix(in oklab, var(--project) var(--line), var(--surface-1)); }
+.pane-head__project { display: flex; min-width: 0; align-items: center; gap: var(--space-2); font-size: var(--text-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; color: var(--text); }
+/* The name's box clips what is past its width; its own line is too tight for a g's tail, so it has that much more below. */
+.pane-head__project > bdi { padding-block-end: 0.2em; margin-block-end: -0.2em; }
+[data-head-view='project'] .pane-head__where { line-height: 1.2; }
+[data-head-view='project'] .pane-head__where > * + *::before { content: '·'; margin-inline: var(--space-1); }
+.pane-head__agent { display: flex; flex: 0 10000 auto; min-width: 0; align-items: baseline; gap: var(--space-1); font-weight: 600; color: var(--text); }
+.pane-head__word-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-head__turn > .state-ring:not(.state-ring--s) { width: 2rem; height: 2rem; margin: 0; }
+.pane-head__turn > .state-ring:not(.state-ring--s) > .kit-avatar { width: 1.5rem; height: 1.5rem; }
+@container pane-head (max-width: 28rem) { .pane-head__project { font-size: var(--text-20); gap: var(--space-1); } }
+/* In the narrowest card the project's name has the room alone: the folder icon and the agent's name go (its tooltip keeps them). */
+@container pane-head (max-width: 22rem) {
+  .pane-head__project { font-size: var(--text-title); line-height: 1.25; }
+  .pane-head__project > :not(bdi), .pane-head__agent { display: none; }
+  .pane-head__who[data-head-view='project'] { gap: var(--space-1); }
+  [data-head-view='project'] .pane-head__where > .pane-head__word-state::before { content: none; }
+}
+/* A card without a strip also holds the pane's tools: there the name is smaller, then the ring gives it its room (the state's word stays),
+   and where only a sliver of it would be left the ring stands alone, the names its accessible name and tooltip. The two ranges do not touch: above
+   15rem and up to 17rem the name has the room and the ring gives way, so the state's own mark (the one the bar's card keeps in the agent view, and
+   the one a short pane's single line has no word line for) takes its place; at 15rem and under the ring stands alone. */
+@container pane-head (max-width: 19rem) { .pane-head--bar .pane-head__project { font-size: var(--text-body); } }
+.pane-head--bar [data-head-view='project'] .pane-head__mark { display: none; }
+@container pane-head (width > 15rem) and (width <= 17rem) {
+  .pane-head--bar [data-head-view='project'] .pane-head__turn { @apply sr-only; }
+  .pane-head--bar [data-head-view='project'] .pane-head__mark { display: flex; }
+}
+@container pane-head (width <= 15rem) { .pane-head--bar [data-head-view='project'] .pane-head__names { @apply sr-only; } }
+/* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and
+   Restore) and Close pane sit at the card's end, and the machine's colour runs along its lower edge. Nothing beside a narrow card marks
+   the state, so below 28rem it keeps the state's mark (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯;
+   below 17rem the avatar alone is the grip, the name its tooltip and accessible name (as a bar's was, e2e-explorer-no-bars). */
+.pane-head--bar { position: relative; }
+.pane-head__tools { display: flex; flex: none; align-items: center; }
+.pane-head__mark { display: none; flex: none; }
+@container pane-head (max-width: 28rem) {
+  .pane-head--bar .pane-head__state { display: none; }
+  .pane-head--bar .pane-head__mark { display: flex; }
+  .pane-head--bar [data-pane-restart], .pane-head--bar [data-pane-stop] { display: none; }
+}
+/* 20rem, not 17: every terminal agent now has a Conversation view (ADR-0186), one more button in the card, so at 17 to 20rem the name was
+   left under the 48 px a name needs to be read. */
+@container pane-head (max-width: 20rem) { .pane-head--bar [data-head-view='agent'] .pane-head__names { @apply sr-only; } }
+/* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin) and the grip's gap halves, so the
+   avatar with the state's mark, the whole views and ⋯ with Close still fit a card of 13rem. The card itself is the query's container,
+   so its own gap cannot change here. */
+@container pane-head (max-width: 17rem) {
+  .pane-head--bar > .flex-1 { display: none; }
+  .pane-head--bar .pane-views { margin-inline-start: auto; }
+  .pane-head--bar .pane-head__who { gap: var(--space-1); }
+}
+/* The Conversation view is one more button in every terminal agent's card (ADR-0186), room the grip no longer had at 13rem: in the narrowest
+   card the state's mark goes (the ring and the tooltip keep the state), the view buttons and the tools close up to 20 and 24 px, and the grip holds the avatar's 3 px outer margin. */
+@container pane-head (max-width: 14rem) {
+  .pane-head--bar [data-head-view='agent'] .pane-head__mark { display: none; }
+  .pane-head--bar [data-head-view='agent'] { padding-inline-end: 3px; }
+  .pane-head--bar .pane-views .pane-head__btn { padding-inline: 3px; }
+  .pane-head--bar .pane-head__tools .ide-iconbtn { @apply size-6; }
+}
+/* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
+   give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"
+   goes below 21rem: kept there, it left a short name one letter in a pane of about 270 px (the Linux desktop review, 2026-12-05). */
+@container pane-bar (max-width: 21rem) { .pane-bar .plugin-mark__dev { display: none; } }
+@container pane-bar (max-width: 13rem) { .pane-bar:has(.plugin-mark) [data-pane-label] { padding-inline: 0.25rem; } .pane-bar:has(.plugin-mark) [data-pane-label] > svg { display: none; } }
+@container pane-bar (max-width: 7rem) { .pane-bar .plugin-mark > svg { display: none; } }
+@container tab-strip (max-width: 11rem) {
+  .tab-strip .ide-tab, .tab-strip .ide-tab:has(> :is(.kit-avatar, .state-ring)), .tab-strip .ide-tab[aria-selected='true'], .tab-strip .ide-tab[aria-selected='true']:has(> :is(.kit-avatar, .state-ring)) { min-width: auto; }
+  .ide-tab [data-pane-name] { @apply sr-only; }
+}
+:root:is([data-pane-gaps], [data-pane-borders='off'], [data-pane-borders='always']) [data-layout-root][data-tiled] { --pane-split: var(--pane-gap, 0px); background: var(--surface-0); }
+:root[data-pane-borders='always'] [data-layout-root] [data-pane] { border: var(--line-width, 1px) solid var(--border); border-block-start-width: 0; }
+:root[data-pane-borders='always'] [data-layout-root] .pane-bar { border: var(--line-width, 1px) solid var(--pane-bar-line, var(--border)); }
+:root[data-pane-borders='always'][data-tab-bar='bottom'] [data-layout-root] [data-pane] { border-block-start-width: var(--line-width, 1px); border-block-end-width: 0; }
+/* The window's lines: under a pane's bar (over it when the bar is at the bottom), the header, the status line and the sidebar's edge. */
+.pane-bar { border-bottom-width: var(--line-width, 1px); }
+:root[data-tab-bar='bottom'] .pane-bar { border-bottom-width: 0; border-top-width: var(--line-width, 1px); }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ownAddress, writeAddress } from './nav';
+import { readStyles } from '../design/readStyles';
 
 describe('the window shell', () => {
   it('holds absolute parts with no positioned parent inside its clip, so a long list never scrolls the page', () => {
@@ -37,7 +38,7 @@ describe('the window shell', () => {
     const css = readFileSync('src/shell/shell.css', 'utf8');
     expect(css).toMatch(/\n\.shell-side \[data-region='sidebar'\] \{ border-width: 0; \}/);
     // The rule it outranks (two class/attribute parts against one), so a change there is seen here.
-    expect(readFileSync('src/design/app.css', 'utf8')).toMatch(/\[data-region='sidebar'\] \{ border-inline-end-width:/);
+    expect(readStyles()).toMatch(/\[data-region='sidebar'\] \{ border-inline-end-width:/);
   });
 });
 

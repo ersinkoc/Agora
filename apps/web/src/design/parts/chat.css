@@ -1,0 +1,117 @@
+/* An agent's chat: the composer, the steps, images, the line of facts under it, code colours. */
+@layer components {
+  /* A failed call's output in a chat log (ADR-0138 decision 3): what the program printed, on the danger tint with the diff's 2 px bar on
+     its leading edge. Content, like the diff, which is why it may have a bar; nothing else in the chat does. */
+  .tool-output-failed { background: var(--tint-danger); box-shadow: inset 2px 0 0 var(--danger); }
+  /* F2540 (t-5210): a conversation's link hint is the terminal's, at the conversation's bottom edge, above its text. */
+  .chat-link-hint { @apply absolute bottom-3 start-3 z-10 max-w-[calc(100%-1.5rem)]; }
+  .messages { @apply m-0 grid list-none gap-2 p-0; }
+  .messages li { @apply break-words; }
+}
+@media (pointer: coarse) {
+  /* The prompt sits inside three horizontal clips. Leave the sides clipped for the chip strip
+     but let the transparent target reach the empty space on either side of the info line. */
+  .info-cells:has([data-chip-slot="prompt"] .tap-target),
+  .info-cells :is([data-chip-strip], :has(> [data-chip-strip])) {
+    overflow: clip visible;
+  }
+  .agent-body:has(> .info-cells .tap-target) {
+    --reach: calc((var(--tap) - 1.5rem) / 2);
+    padding-block-start: var(--reach); margin-block-start: calc(-1 * var(--reach));
+  }
+  .info-cells .tap-target { z-index: 1; }
+}
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-tag, .hljs-name { color: var(--syntax-keyword); }
+.hljs-string, .hljs-regexp, .hljs-char.escape_ { color: var(--syntax-string); }
+.hljs-comment, .hljs-quote { color: var(--syntax-comment); font-style: italic; }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: var(--syntax-number); }
+.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class { color: var(--syntax-function); }
+.hljs-type, .hljs-built_in, .hljs-title.class_ { color: var(--syntax-type); }
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-params { color: var(--syntax-attr); }
+.hljs-meta, .hljs-doctag, .hljs-subst { color: var(--syntax-meta); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+/* The agent pane's info row is one slim line, so its facts are cells of the row's own height with a hairline between them, not framed chips:
+   a frame's top and bottom lay on the row's own lines and drew them double. A cell closes with its line; those at the row's end open with it. */
+.info-cells .info-cell, .info-cells .ide-chip { height: 100%; min-height: 0; padding: 0 var(--space-2); border: 0 solid var(--border); border-inline-end-width: var(--line-width, 1px); border-radius: 0; }
+.info-cells .info-cell--end { border-inline-width: var(--line-width, 1px) 0; }
+.info-cells [data-chip-strip] { align-items: stretch; gap: 0; }
+.info-cells :is([data-chip-slot], [data-chip-more], [data-chip-more] > *) { height: 100%; }
+.info-cells :is(button, [tabindex]):focus-visible { outline-offset: -2px; }
+.agent-screen { margin: var(--space-2); border: var(--line-width, 1px) solid var(--border); border-radius: var(--radius-m);
+  background: var(--terminal-background, var(--surface-0)); }
+@container pane-body (max-height: 30rem) {
+  .agent-screen { margin: 0; border: 0; border-radius: 0; }
+}
+/* An agent's pane is measured as a whole (not its header row: a size container there would hold the header's own menus under the
+   terminal): below 24rem the header drops the machine and the branch, which stay in its tooltip. It is measured in both directions and
+   ends at its pane's lower edge, so a chat's message box never lies over the pane below; below 28rem of height the Agent address card
+   and the message box's Enter hint give their room to the chat (the full-size view still shows both; scripts/e2e-pane-composer.mjs).
+   It clips only in height so a menu from the header may still reach over the pane beside it. */
+.agent-body { container: agent-body / size; overflow-y: clip; }
+@container agent-body (max-width: 24rem) { .agent-body [data-crumb] { display: none; } }
+/* t-11669 step 3: what the agent uses leaves a pane under 352 px (agent-272: 640 px hid it in every split); the full page's bar drops it
+   under 640 px (Focus.tsx), and the machine's table still has it. */
+@container agent-body (max-width: 22rem) { .agent-body [data-agent-use-figure] { display: none; } }
+@container agent-body (max-height: 28rem) { .agent-body [data-agent-address], .agent-body [data-prompt-hint] { display: none; } }
+/* The composer's Send (PromptBox): the brand gradient, as the mark and the current place. It is a background image, so the disabled look
+   sets the whole background, not its colour. A flat window keeps today's accent Send (Classic's brand colours are the mark's, not its
+   accent). */
+.chat-send { background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
+.chat-send:disabled { background: var(--surface-2); color: var(--text-muted); }
+/* The composer's Mode, Model and Effort chips (SessionBar's `session-chip`) are round pills in Nightfall (decision 5), on the phone too
+   (N7b); a flat window keeps today's corners exactly (their `rounded-s`). Unlayered, so it outranks that utility. */
+:root:not([data-layout='flat']) .session-chip { border-radius: var(--radius-full); }
+:root[data-layout='flat'] .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+@layer components {
+  /* A tool step's kind in a chat log (ADR-0138): its round icon is the kind's colour on the kind's soft tint with a hairline, and its
+     group's strip has one segment per step in that colour. A failed step is the red whatever its kind; think and other calls are grey.
+     The colours name a kind, not a state, and appear nowhere else; the verb and the icon beside them carry the meaning. */
+  .step-kind-read { --step-fg: var(--kind-read); }
+  .step-kind-search { --step-fg: var(--kind-search); }
+  .step-kind-edit { --step-fg: var(--kind-edit); }
+  .step-kind-run { --step-fg: var(--kind-run); }
+  .step-kind-failed { --step-fg: var(--danger); }
+  .step-kind-plain { --step-fg: var(--text-muted); }
+  .step-icon { display: grid; flex: none; place-items: center; width: 1.375rem; height: 1.375rem; border-radius: var(--radius-full); color: var(--step-fg); background: color-mix(in oklab, var(--step-fg) var(--tint), var(--surface-1)); border: 1px solid color-mix(in oklab, var(--step-fg) var(--line), var(--surface-1)); }
+  .step-seg { height: 2px; border-radius: var(--radius-full); background: var(--step-fg); }
+  /* The acts-without-asking sign beside Mode in the chat composer: the bolt alone on the danger tint, as tall as the menus beside it. */
+  .no-ask--tag { @apply inline-grid flex-none place-items-center self-center rounded-s border; width: 1.75rem; height: 1.75rem; color: var(--danger); background: var(--tint-danger); border-color: var(--line-danger); }
+}
+
+/* The agent's entries in a conversation sit on the pane; a theme that colours them gives them a box. */
+.chat-agent { background: var(--agent-entries-surface, transparent); color: var(--agent-entries-text, inherit); }
+:root[data-agent-entries] .chat-agent { padding: 0.625rem 0.875rem; border: 1px solid var(--agent-entries-line, transparent); border-radius: var(--radius-l); }
+
+/* ADR-0199 step 2b (docs/ux/image-paste.md section 5): the images a chat composer will send, one row of 56 px squares above its text box,
+   each with a round remove button on its top corner. The row scrolls sideways when it is wider than the composer; its padding leaves room
+   for the buttons that stand out over the squares' edges. On a touch screen each remove button's hit area is a finger wide (--tap). */
+.composer-images { display: flex; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-2) 0 var(--space-1); list-style: none; overflow-x: auto; overscroll-behavior-x: contain; }
+.composer-images__item { position: relative; flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
+.composer-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); }
+.composer-images__name { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
+  padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12); text-align: center; }
+.composer-images__name > .truncate { max-inline-size: 100%; }
+/* ADR-0199 Amendment A (docs/ux/image-paste.md section 5a): the images a sent message carried, in its bubble above its words. The composer's
+   56 px squares, without remove; one this window did not send (or no longer holds) is a tile with its size, its type in its name. */
+.chat-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+/* ADR-0199 Amendment B: images with no words under them end the bubble, so no gap is left for words. */
+.chat-images:last-child { margin-bottom: 0; }
+.chat-images__item { flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
+.chat-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-2); }
+.chat-images__tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
+  border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12); }
+.composer-images__remove { position: absolute; inset-block-start: -0.375rem; inset-inline-end: -0.375rem; display: grid; place-items: center; inline-size: 1.25rem; block-size: 1.25rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text); box-shadow: var(--shadow); }
+.composer-images__remove:hover { background: var(--surface-2); }
+.composer-images__remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse), (max-width: 699px) {
+  /* The phone layout keeps finger-sized controls even in a narrow window with a mouse (docs/ux/phone.md). */
+  /* The target reaches 16 px out of the picture, into room the row keeps for it (the row clips what lies outside it), so three quarters
+     of the picture are not the button's: a tap to look at it never removes it. */
+  .composer-images { gap: var(--space-4); padding-block-start: var(--space-4); padding-inline-end: var(--space-4); }
+  .composer-images__remove::before {
+    content: ''; position: absolute; inset-block-start: -11px; inset-inline-end: -11px;
+    inline-size: var(--tap); block-size: var(--tap);
+  }
+}

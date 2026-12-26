@@ -16,6 +16,7 @@ import { MenuList } from '../layout/Menu';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
 import { useTopFit } from '../shell/topFit';
+import { readStyles } from './readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -132,7 +133,7 @@ describe('a font that arrives late', () => {
 // With reduced motion every style change was a 0.01 ms transition: a part that measured itself right after the font came read the size of
 // before (an Agents-list head's counts, the chat box's hint).
 it('reduced motion runs no transition at all', () => {
-  const css = readFileSync(`${process.cwd()}/src/design/app.css`, 'utf8');
+  const css = readStyles();
   const rule = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*(?:\/\*[\s\S]*?\*\/\s*)?\*, ::before, ::after \{([^}]*)\}/)?.[1];
   expect(rule).toContain('transition-duration: 0s !important');
 });

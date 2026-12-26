@@ -3,8 +3,9 @@
 // and more contrast keep today's chat exactly. These rules are what hold that; the gallery's baselines only show it.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from './readStyles';
 
-const css = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
+const css = readStyles();
 const rule = (selector: string) => {
   const at = css.indexOf(`\n${selector} {`);
   expect(at, selector).toBeGreaterThan(-1);

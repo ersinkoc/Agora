@@ -1,0 +1,205 @@
+/* Start an agent, and the folder browser it opens. */
+@layer components {
+  .start { @apply flex flex-col gap-3 rounded-m border border-line bg-surface-1 p-4; }
+  /* The start window's three parts (StartAgent.tsx): a title band each, as the Agents list's groups have, a hairline between two, and their
+     sections a hairline apart. The step that waits for the folder is muted; the others stand out by the number's tint. */
+  .start-col { container: start-col / inline-size; padding: 0 1.25rem 1rem; }
+  .start-col, .start-section { grid-template-columns: minmax(0, 1fr); }
+  @container start-col (max-width: 21rem) { .start-tabs { gap: var(--space-3); } .start-tabs .icon, .start-tabs svg { display: none; } }
+  .start-col + .start-col { border-block-start: var(--line-width, 1px) solid var(--border); }
+  .start-col__head { @apply sticky top-0 z-1 flex items-center gap-2 text-ink; margin: 0 -1.25rem; padding: 0.5rem 1.25rem; background: var(--surface-2); border-block-end: var(--line-width, 1px) solid var(--border); }
+  .start-col__step { @apply grid size-5 flex-none place-items-center rounded-full text-xs font-semibold tabular-nums; background: var(--tint-accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .start-col__head[data-start-step='waits'] { color: var(--text-muted); }
+  .start-col__head[data-start-step='waits'] .start-col__step { background: none; color: inherit; box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .start-col :is(.start-section, [data-start-account]) ~ :is(.start-section, [data-start-account]) { border-block-start: var(--line-width, 1px) solid var(--border); padding-block-start: 1rem; }
+  .start-col__chosen, .start-col__open { display: none; }
+  @container start-col (max-width: 21rem) { .start-cards:not([data-wide]) .start-card { @apply gap-1.5 px-2; } .start-cards:not([data-wide]) .start-card__icon { @apply pe-1.5; } }
+  /* Too narrow for three side by side: the steps are one under the other with one open, which takes the room that is left and scrolls by
+     itself, so every head, with what is chosen there, stays in view. Where even that room is missing, the whole window scrolls. */
+  @media (width < 56rem) {
+    .start-scroll { flex: 1 1 auto; }
+    .start-cols { @apply flex flex-1 flex-col; }
+    .start-col { flex: none; }
+    .start-col[data-open] { flex: 1 1 0; min-height: 15rem; overflow-y: auto; }
+    .start-col:not([data-open]) { padding-block-end: 0; }
+    .start-col:not([data-open]) > :not(.start-col__head) { display: none !important; }
+    .start-col__head { min-height: 3.25rem; }
+    .start-col:not([data-open]) > .start-col__head { border-block-end: 0; }
+    .start-col__head > h2 { flex: none; }
+    .start-col__chosen { @apply ms-auto block min-w-0 truncate ps-2 pe-6 text-caption font-medium text-muted; }
+    .start-col__chosen > strong { @apply font-semibold; color: var(--danger); }
+    .start-col__open { @apply absolute inset-0 flex items-center justify-end border-0 bg-transparent px-5 text-muted; }
+    .start-col__open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .start-col__open:disabled { visibility: hidden; }
+    .start-col__open[aria-expanded='true'] > svg { rotate: 180deg; }
+    /* The open step: its head stands on the accent's tint, with its number filled. */
+    .start-col[data-open] > .start-col__head { background: linear-gradient(var(--tint-accent), var(--tint-accent)), var(--surface-2); border-color: var(--line-accent); }
+    .start-col[data-open] > .start-col__head > h2, .start-col[data-open] .start-col__open { color: var(--accent); }
+    .start-col[data-open] .start-col__step { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+    .start-window > :is(.start-top, .start-foot) { touch-action: pan-x pinch-zoom; }
+    .start-col__open:hover:not(:disabled, [aria-expanded='true']) { background: color-mix(in srgb, var(--text) 5%, transparent); }
+    /* The heads say what starts, so the buttons get the whole row. */
+    /* What the window's bars, the three heads, the field and the tabs leave of the screen. */
+    .start-col .folder-browser { height: clamp(14rem, 100dvh - 26.25rem, 28rem); }
+    .start-path:not([data-new-folder] *) > input { border-radius: var(--radius-s); border-inline-end-width: var(--line-width, 1px); }
+    .start-foot > * { flex: 1 1 0; min-width: 0; }
+    .start-foot > [data-start-use-folder] { flex-grow: 2; }
+  }
+  /* A touch keyboard is open: the window is what it leaves of the screen, for the open step and its buttons alone. */
+  @media (width < 56rem) {
+    .start-window[data-keyboard] { top: var(--start-top) !important; height: var(--start-room) !important; padding-block: 0; border-radius: 0; }
+    .start-window[data-keyboard] :is(.start-top, .start-col:not([data-open])) { display: none !important; }
+    .start-window[data-keyboard] .start-col[data-open] { min-height: 0; }
+    .start-window[data-keyboard] .start-col__head { min-height: 2.25rem; padding-block: 0.25rem; }
+    .start-window[data-keyboard] .start-foot { padding-block: 0.375rem; }
+    .start-window[data-keyboard] .folder-browser { height: max(9rem, var(--start-room) - 7rem); }
+    /* While a new folder is named its own button is the one to press. */
+    .start-window[data-keyboard]:has([data-new-folder]) .start-foot { display: none !important; }
+    .start-window[data-keyboard]:has([data-new-folder]) .folder-browser { height: max(9rem, var(--start-room) - 3.25rem); }
+  }
+  /* A phone: the window is the screen. */
+  @media (width < 40rem) {
+    .start-window { padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+    .start-col { padding-inline: 1rem; }
+    .start-col__head { margin-inline: -1rem; padding-inline: 1rem; }
+    .start-col__open { padding-inline: 1rem; }
+  }
+  @media (min-width: 56rem) { .start-col + .start-col { border-block-start: 0; border-inline-start: var(--line-width, 1px) solid var(--border); } }
+  /* The folder's field and its button, one control. */
+  /* The fields' focus ring lies on their own edge: outside it, a neighbour or the column's edge would cover a part of it. */
+  .start-cols :is(input:not([type='checkbox'], [type='radio']), select, textarea):focus-visible { outline-offset: -2px; }
+  .start-path { @apply flex items-stretch; }
+  .start-path > input { @apply min-w-0 flex-1 font-mono text-body; border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end-width: 0; }
+  .start-path > .kit-btn { height: auto; border-start-start-radius: 0; border-end-start-radius: 0; }
+  .start-tabs { @apply flex min-w-0 gap-4 overflow-x-auto border-b border-line; scrollbar-width: none; }
+  .start-tabs [role='tab'] { @apply inline-flex flex-none items-center gap-1.5 text-xs font-medium text-muted; min-height: 2rem; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap; }
+  .start-tabs [role='tab']:hover:not(:disabled) { color: var(--text); }
+  .start-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+  .start-tabs [role='tab']:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
+  .start-tabs__count { @apply rounded-full bg-surface-2 px-1.5 text-caption tabular-nums; }
+  /* One choice of a few (StartCards.tsx): cards with their icon, the chosen one filled. */
+  .start-cards { @apply grid grid-cols-2 gap-2; }
+  .start-card { @apply flex min-w-0 items-center gap-2 rounded-m border border-card-line bg-card px-2.5 text-start text-body text-card-ink; min-height: 3.25rem; transition: border-color 120ms, background-color 120ms; }
+  .start-card:hover:not(:disabled, [aria-checked='true']) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) .start-card:hover:not(:disabled, [aria-checked='true']) { @apply bg-card-hover; }
+  .start-card[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); }
+  .start-card:disabled { @apply cursor-not-allowed opacity-50; }
+  .start-card:nth-child(3) { grid-column: 1 / -1; }
+  .start-card__icon { @apply grid flex-none place-content-center self-stretch text-muted; margin-block: 0.625rem; padding-inline-end: 0.625rem; border-inline-end: var(--line-width, 1px) solid var(--edge); }
+  .start-card[aria-checked='true'] .start-card__icon { color: var(--accent); border-color: var(--line-accent); }
+  /* The agents, installed or not (StartKinds.tsx): rows of one height in a list that scrolls inside itself when it is long. */
+  /* `wide`: one box, a row per choice; the chosen row's icon stands on the full colour. */
+  .start-cards[data-wide] { @apply grid-cols-1 gap-0 overflow-hidden rounded-m border border-card-line bg-card; }
+  .start-cards[data-wide] .start-card { @apply gap-2.5 rounded-none border-0 bg-transparent p-0 pe-2.5; min-height: 2.875rem; }
+  .start-cards[data-wide] .start-card + .start-card { border-block-start: var(--line-width, 1px) solid var(--edge); }
+  .start-cards[data-wide] .start-card > :not(.start-card__icon) { @apply py-1; }
+  .start-cards[data-wide] .start-card__icon { @apply m-0 p-0; width: 2.5rem; background: var(--surface-2); }
+  .start-cards[data-wide] .start-card[aria-checked='true'] { background: var(--tint-accent); }
+  .start-cards[data-wide] .start-card[aria-checked='true'] .start-card__icon { background: var(--accent); color: var(--on-accent); }
+  .start-cards[data-wide] .start-card[data-risk][aria-checked='true'] { background: var(--tint-danger); }
+  .start-cards[data-wide] .start-card[data-risk][aria-checked='true'] .start-card__icon { background: var(--danger); color: var(--surface-0); }
+  .start-cards[data-wide] .start-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .start-card[data-risk] .start-card__icon { color: var(--danger); }
+  .start-card[data-risk][aria-checked='true'] { border-color: var(--danger); background: var(--tint-danger); }
+  .start-card[data-risk][aria-checked='true'] .start-card__icon { color: var(--danger); border-color: var(--line-danger); }
+  .start-rows { @apply m-0 grid list-none content-start gap-0.5 overflow-y-auto p-0; max-height: 17rem; }
+  .start-row { @apply flex min-w-0 items-center rounded-s; height: 2.25rem; }
+  .start-row:hover { background: var(--surface-2); }
+  .start-row[data-chosen] { background: var(--tint-accent); }
+  .start-row__main { @apply flex min-w-0 flex-1 cursor-pointer list-none items-center gap-2 self-stretch rounded-s px-2 text-start text-body; }
+  .start-row__main:disabled { @apply cursor-not-allowed opacity-50; }
+  .start-row__name { @apply min-w-0 flex-1 truncate; }
+  .start-row[data-chosen] .start-row__name { @apply font-semibold; }
+  .start-row__how { @apply flex-none text-caption text-muted; }
+  .start-row__pin { @apply grid size-7 flex-none place-content-center rounded-xs text-muted; margin-inline-end: 0.25rem; opacity: 0.55; }
+  .start-row__pin:is(:hover, :focus-visible, [aria-pressed='true']) { opacity: 1; }
+  .start-row__pin[aria-pressed='true'] { color: var(--accent); }
+  .start-row__pin[aria-pressed='true'] svg { fill: currentColor; }
+  .start-missing > summary::-webkit-details-marker { display: none; }
+  .start-missing[open] .start-missing__turn { transform: rotate(90deg); }
+  /* Earlier conversations (SessionPick.tsx): an agent's own has its way there as the coloured end of the row. */
+  .start-session { @apply relative flex min-w-0 items-stretch overflow-hidden; height: 2.75rem; }
+  .start-session + .start-session::before { content: ''; position: absolute; inset-block-start: 0; inset-inline: 0.625rem; height: var(--line-width, 1px); background: var(--border); }
+  .start-session:hover { background: var(--surface-2); }
+  .start-session[data-chosen] { background: var(--tint-accent); }
+  .start-session[data-held] { background: var(--surface-2); }
+  .start-session__main { @apply flex min-w-0 flex-1 items-center gap-2 px-2.5 text-start text-body leading-tight; }
+  .start-session__main:disabled { @apply cursor-not-allowed; }
+  .start-session__title { @apply block truncate; }
+  .start-session[data-chosen] .start-session__title { @apply font-semibold; }
+  .start-session[data-held] .start-session__title { @apply text-muted; }
+  .start-session__go { @apply flex flex-none items-center gap-1 px-2.5 text-start text-caption leading-tight font-semibold; color: var(--accent); background: var(--tint-accent); border-inline-start: var(--line-width, 1px) solid var(--line-accent); transition: background-color 120ms; }
+  .start-session__go > span { max-width: 3.75rem; }
+  .start-session__go:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+  /* A list to choose from (StartPicker.tsx), and a few values in one bar (LaunchSettings.tsx). */
+  .start-picker { @apply flex w-full min-w-0 items-center gap-2 rounded-s border border-input-line bg-input px-3 text-start text-body text-input-ink; min-height: 2.25rem; }
+  .start-picker:hover:not(:disabled), .start-picker[aria-expanded='true'] { border-color: var(--border-strong); }
+  .start-picker:disabled { @apply cursor-not-allowed opacity-50; }
+  .start-picker__list { @apply absolute z-60 m-0 list-none overflow-y-auto rounded-m border border-line p-1 text-ink; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+  .start-picker__list > li { @apply flex min-w-0 cursor-pointer items-center gap-2 rounded-s px-2 text-body; min-height: 2.25rem; }
+  .start-picker__list > li[data-at] { background: var(--tint-accent); }
+  .start-picker__list > li[aria-selected='true'] { @apply font-semibold; }
+  .start-switch { @apply flex min-w-0 overflow-hidden rounded-s border border-input-line bg-input; height: 2.25rem; }
+  .start-switch > button { @apply inline-flex min-w-0 items-center justify-center gap-1.5 px-1.5 text-xs text-muted; flex: 1 1 auto; transition: background-color 120ms, color 120ms; }
+  .start-switch > button + button { border-inline-start: var(--line-width, 1px) solid var(--border); }
+  .start-switch > button:hover:not(:disabled, [aria-checked='true']) { background: var(--surface-2); color: var(--text); }
+  .start-switch > button[aria-checked='true'] { @apply font-semibold; background: var(--accent); color: var(--on-accent); }
+  .start-switch > button:disabled { @apply cursor-not-allowed opacity-50; }
+  .start-check { @apply relative flex min-w-0 items-center gap-1.5; }
+  .start-check .kit-tip-host { @apply static; }
+  .start-check .kit-tip { inset-inline: 0; top: auto; bottom: calc(100% + 0.25rem); max-width: none; width: auto; transform: none; white-space: normal; }
+  .start-info { @apply grid size-6 flex-none place-content-center rounded-full text-muted; }
+  .start-info:hover { color: var(--text); }
+  /* The chosen folder: its way back is the coloured start of the box, as an agent's way there is the end of its conversation's row. */
+  .start-folder { @apply flex min-w-0 overflow-hidden rounded-m border border-card-line bg-card; min-height: 3.25rem; }
+  .start-folder__back { @apply flex flex-none items-center gap-1.5 px-3 text-caption font-semibold; color: var(--accent); background: var(--tint-accent); border-inline-end: var(--line-width, 1px) solid var(--line-accent); transition: background-color 120ms; }
+  .start-folder__back:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+  .start-folder__back:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-start-start-radius: var(--radius-m); border-end-start-radius: var(--radius-m); }
+  .start-folder__back:disabled { @apply cursor-not-allowed opacity-50; }
+  @container start-col (max-width: 18rem) { .start-folder__back > span { @apply sr-only; } }
+  .start-note { @apply m-0 flex items-start gap-1.5 text-caption text-muted; }
+  .start-note > svg { @apply flex-none; margin-top: 0.125rem; }
+  .start-summary { @apply m-0 truncate ps-7 text-caption text-muted; }
+  .start-summary > strong { @apply font-semibold; color: var(--danger); }
+  /* Nothing in this window stretches past its end (a Mac's rubber band). A list that all fits leaves the wheel to its column. */
+  .start-scroll, .start-col, .start-picker__list, .start-cols [data-scrolls] { overscroll-behavior: none; }
+  .start-refresh { @apply flex-none; }
+  .start-refresh .kit-tip { inset-inline: auto 0; white-space: nowrap; }
+  .start-warning { @apply gap-2 rounded-s py-0.5 ps-2.5 pe-1 text-caption font-medium; color: var(--danger); background: var(--tint-danger); }
+  .start-warning .start-info { color: inherit; }
+  .start-search { @apply relative; }
+  .start-search > svg { @apply pointer-events-none absolute text-muted; inset-inline-start: 0.625rem; top: calc(50% - 0.5rem); }
+  .start-search > input { @apply w-full min-w-0 py-1.5 text-body; padding-inline-start: 2.125rem; }
+  /* In a narrow column the values go on rows of three, each whole. */
+  @container start-col (max-width: 18rem) {
+    .start-switch[data-many] { @apply h-auto flex-wrap; gap: var(--line-width, 1px); background: var(--border); }
+    .start-switch[data-many] > button { flex: 1 1 30%; height: 2.125rem; }
+    .start-switch[data-many] > button:not([aria-checked='true']) { @apply bg-input; }
+    .start-switch[data-many] > button + button { border-inline-start: 0; }
+  }
+  @container start-col (max-width: 18rem) { .start-cards { grid-template-columns: minmax(0, 1fr); } }
+  .start-cols :is(.start-row__main, .start-row__pin, .start-picker, .start-session button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* The folder explorer (FolderBrowser.tsx): a bar that says where one is, the folders in a frame of one height so a step moves nothing. */
+  .folder-browser { @apply flex min-w-0 flex-col overflow-hidden rounded-m border border-line bg-surface-1; height: 18rem; }
+  .folder-browser > :not(ul) { @apply flex-none; }
+  .folder-browser__bar { @apply flex min-w-0 items-center gap-0.5 border-b border-line bg-surface-2 p-1; }
+  .folder-browser__trail { @apply flex min-w-0 flex-1 items-center overflow-x-auto text-xs; scrollbar-width: none; }
+  .folder-browser__trail button { @apply rounded-xs px-1 py-1 font-mono text-muted; min-height: 24px; white-space: nowrap; }
+  .folder-browser__trail button:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+  .folder-browser__trail button[aria-current] { @apply font-semibold text-ink; }
+  .folder-browser__trail button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .folder-browser__list { @apply m-0 list-none min-h-0 flex-1 overflow-y-auto p-1; transition: opacity 120ms; }
+  .folder-browser :is(.ide-iconbtn, .kit-row):focus-visible { outline-offset: -2px; }
+  .folder-browser__empty { @apply grid justify-items-center gap-1.5 rounded-m px-3 py-2; }
+  /* An empty folder's list still takes the keys (go up); its words carry the ring, not the whole frame. */
+  .folder-browser__list:focus-visible { outline: none; }
+  .folder-browser__list:focus-visible .folder-browser__empty { outline: 2px solid var(--accent); }
+  .folder-browser[aria-busy='true'] .folder-browser__list { opacity: 0.6; }
+  .start > label { @apply grid min-w-0 gap-1; }
+  .start input:not([type='checkbox']), .start select { @apply min-w-0 w-full; }
+}
+@media (pointer: coarse) {
+  /* The start window's own controls. */
+  .start-row, .start-picker, .start-picker__list > li, .start-switch, .start-cols .start-switch > button, .start-row__main, .start-tabs [role='tab'], .folder-browser__trail button { min-height: var(--tap); }
+  .start-row__pin, .start-info { width: var(--tap); height: var(--tap); }
+}

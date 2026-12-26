@@ -4,8 +4,9 @@
 // `--edge`, so a flat window (Classic, High contrast), more contrast and forced colours keep today's lines; the phone is N7's.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { readStyles } from './readStyles';
 
-const css = readFileSync('src/design/app.css', 'utf8').replace(/\r\n/g, '\n');
+const css = readStyles();
 const NIGHTFALL = ":root:not([data-layout='flat'])";
 const rule = (selector: string) => {
   const at = css.indexOf(`${selector} {`);

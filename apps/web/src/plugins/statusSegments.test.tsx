@@ -14,6 +14,7 @@ import { PluginPresentation } from './PluginPresentation';
 import { pluginPresentation } from './presentation';
 import type { LoadedPlugin } from './store';
 import { ENTRY, baseManifest, bundle } from './testPackage';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -53,7 +54,7 @@ describe('plugin status segments', () => {
   });
 
   it('take their own width from the status line, not an equal share with the line\'s spacer (a 1 1 0 share left 137 px of 1000 for three)', () => {
-    const css = readFileSync(join(__dirname, '../design/app.css'), 'utf8');
+    const css = readStyles();
     const rule = /\.plugin-status-segments \{[^}]*\}/.exec(css)?.[0] ?? '';
     expect(rule).toContain('flex-[0_1_auto]');
     expect(rule).toContain('overflow-hidden');

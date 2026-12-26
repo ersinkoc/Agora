@@ -13,6 +13,7 @@ import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { removeProject, resetProjectList } from '../net/projectList';
 import { Explorer } from './Explorer';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -86,7 +87,7 @@ describe('the left list (t-5122)', () => {
   });
 
   it('the stylesheet draws the card on surface-1 with the theme\'s edge and the band on surface-2', () => {
-    const css = readFileSync(join(__dirname, '../design/app.css'), 'utf8');
+    const css = readStyles();
     const rule = (sel: string) => css.match(new RegExp(`\\n\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
     // ADR-0024 Amendment D (N3a): the frame is `--edge`, transparent in Nightfall (colour, not lines) and the line in Classic and High contrast.
     expect(rule('.ide-group')).toMatch(/border border-edge bg-surface-1/);

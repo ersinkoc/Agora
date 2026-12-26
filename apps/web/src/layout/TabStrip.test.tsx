@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { TabStrip, type StripTab } from './TabStrip';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -13,7 +14,7 @@ import { TabStrip, type StripTab } from './TabStrip';
 // container `tab-strip` lets the tabs give up their floors (app.css). Which element is that size container comes from the real app.css,
 // so the test follows the stylesheet: when the container was the strip itself, the button's coming and going moved it across 11rem, the
 // tabs' floors flipped with it, and the strip measured itself forever (React #185, a blank window on every load).
-const css = readFileSync('src/design/app.css', 'utf8');
+const css = readStyles();
 const containerSelector = /([^{}\n]+)\{\s*container:\s*tab-strip\s*\/\s*inline-size/.exec(css)?.[1]?.trim() ?? '';
 const ROW = 202;
 const MORE = 28;

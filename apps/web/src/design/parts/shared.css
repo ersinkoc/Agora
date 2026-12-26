@@ -1,0 +1,219 @@
+/* What every page uses and the kit does not own: buttons, rows, chips and tabs of the window (`ide-*`), menus, the palette, tips, the
+   update notice, plugins' marks, targets for a finger. */
+@layer components {
+  /* The IDE-style window: dense rows, quiet chrome, the terminal is the content. */
+  .ide { @apply grid h-screen min-h-0 overflow-hidden bg-surface-0 text-[0.8125rem]; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+  .ide-bar { @apply flex items-center gap-2 border-line bg-surface-1 px-2; }
+  .plugin-status-segments { @apply flex min-w-0 flex-[0_1_auto] items-center gap-2 overflow-hidden border-s border-statusline-line ps-2; }
+  @media (max-width: 799px) { .plugin-status-segments { display: none; } }
+  .plugin-status-segment { @apply flex min-w-0 shrink items-center gap-1 overflow-hidden rounded-xs px-1 text-start hover:bg-surface-2; }
+  .plugin-status-segment[data-plugin-tone="working"] { @apply text-ink; }
+  .plugin-status-segment[data-plugin-tone="done"] { @apply text-finished; }
+  .plugin-notice-strip { @apply fixed bottom-8 start-4 z-20 grid max-w-[min(27rem,calc(50vw-1.5rem))] gap-2 rounded-m border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; }
+  /* t-5444: the window's hub was updated under it. The toast says it once, under the top bar at the end; the part that could not load
+     says it in its own place (components/UpdatedNotice.tsx). */
+  /* t-6494: clear of the shell's right column (its rail or the open details panel, `--toast-end`, shell/toastRoom.ts), never over its
+     buttons; 1 rem from the edge where there is none. */
+  .updated-notice { @apply fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
+  .updated-notice--inline { @apply static; }
+  /* t-13191: two of them at once stand under each other, so none covers another's buttons; the gap between them lets clicks through. */
+  .window-notices { @apply pointer-events-none fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] flex-col items-end gap-2; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
+  .window-notices > .updated-notice { @apply pointer-events-auto static max-w-full; }
+  .updated-notice__icon { @apply size-4 text-accent; }
+  .updated-notice__text { @apply min-w-0 flex-1; }
+  /* t-13424 (agent-305): with a chat's images named, a phone puts Reload and Close on a row under the text, the text keeps the width. */
+  .updated-notice--stacked { @apply max-[40rem]:flex-wrap; }
+  .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
+  .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
+  .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
+  .ide-iconbtn { @apply inline-grid size-7 place-items-center rounded-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
+  .ide-iconbtn[aria-pressed='true'] { @apply bg-surface-2 text-ink; }
+  /* t-10930: something new behind the button (a preview suggestion behind More ⋯): a small accent dot at its top end corner. */
+  .ide-iconbtn__dot { @apply pointer-events-none absolute size-2 rounded-full bg-accent; top: 0.25rem; inset-inline-end: 0.25rem; box-shadow: 0 0 0 2px var(--surface-1); }
+  .ide-iconbtn[aria-current='page'] { @apply bg-surface-2 text-accent; box-shadow: inset 0 -2px 0 var(--accent); }
+  .ide-row { @apply flex w-full min-w-0 items-center gap-2 rounded-xs px-2 py-1 text-start transition-colors duration-150 hover:bg-surface-2; }
+  /* The row in front (the Agents list, the Files tree, a section list): an accent tint and a bolder label, never a bar on its edge (ADR-0102,
+     redesign PR 7). */
+  .ide-row[aria-current='true'] { @apply font-semibold text-ink; background: var(--tint-accent); }
+  /* A row of the one menu (t-3977, docs/ux/shell-chrome.md): hover surface-2 (ide-row), the keyboard's row the accent tint with a quiet
+     accent line inside, pressed a stronger tint; a check or icon in the accent colour on the keyboard's row; danger rows in the danger
+     colour; a disabled row muted, its reason under it. */
+  .menu-row:focus-visible { outline: none; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .menu-row:focus-visible [data-menu-icon], .menu-row[aria-checked='true'] [data-menu-icon] { color: var(--accent); }
+  .menu-row:active:not(:disabled) { background: color-mix(in oklab, var(--accent) 24%, var(--surface-1)); }
+  .menu-row [data-menu-icon] { color: var(--text-muted); }
+  .menu-row[data-danger], .menu-row[data-danger] [data-menu-icon] { color: var(--danger); }
+  .menu-row:disabled { @apply text-muted; cursor: default; }
+  .menu-row:disabled:hover { background: transparent; }
+  .menu-row:disabled [data-menu-icon] { opacity: 0.6; }
+  /* A phone's menu (t-3977): the same list as a sheet from the bottom over a dimmed screen, no shortcuts. */
+  .menu-scrim { position: fixed; inset: 0; z-index: 49; background: color-mix(in oklab, var(--surface-0) 55%, transparent); }
+  .menu-sheet { @apply grid gap-px overflow-y-auto overscroll-contain border-t border-line bg-surface-1 text-ink shadow-card; position: fixed; inset: auto 0 0 0;
+    z-index: 50; max-height: 70dvh; padding: var(--space-2) var(--space-2) calc(var(--space-4) + env(safe-area-inset-bottom)); border-radius: var(--radius-l) var(--radius-l) 0 0;
+    font-size: var(--text-14); }
+  .menu-sheet__grab { width: 36px; height: 4px; border-radius: 999px; background: var(--border-strong); justify-self: center; margin-bottom: var(--space-2); }
+  .menu-sheet__title { @apply m-0 truncate font-semibold; padding: 0 var(--space-3) var(--space-2); }
+  .menu-sheet .menu-row { padding-inline: var(--space-3); } /* 44 px on touch, from the coarse block below, as every row */
+  .menu-sheet .menu-row__key { display: none; }
+  @media (prefers-reduced-motion: no-preference) { .menu-sheet { animation: menu-sheet-in 150ms ease-out; } }
+  .menu-row__key { @apply rounded-xs border border-line px-1 text-xs font-medium text-muted; font-family: inherit; line-height: 1.25rem; }
+  /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
+  .ide-card { @apply my-0.5 items-start border border-edge bg-surface-1 px-2 py-1.5; border-radius: var(--radius-s); }
+  .ide-card:hover { @apply border-edge-strong; }
+  :root:not([data-layout='flat']) .ide-card:hover { @apply bg-surface-2; }
+  .ide-card[aria-current='true'] { border-color: var(--accent); }
+  .ide-card > .kit-avatar { margin-top: 0.125rem; }
+  .ide-card > .kit-mark, .ide-card > [data-no-ask] { margin-top: 0.1875rem; }
+  /* A group of the Agents list (a machine, a project, a kind, a state, and Needs you, Other agents, Closed) is one card (t-5122, the
+     maintainer 2026-12-09: the groups ran together): a quiet frame on surface-1, its name in a title band on surface-2 above its rows,
+     6 px between cards. Folded, the card is its band. The band's hover is a step darker than surface-2, so it still shows; the head's
+     hidden + and ⋯ take the band's colour (bg-inherit), whichever it is. A band that is only a title (Needs you,
+     Other agents) has no hover. No coloured side bar: a project's colour stays on its folder. */
+  .ide-group { @apply mb-1.5 border border-edge bg-surface-1; border-radius: var(--radius-s); }
+  .ide-group__head { @apply bg-surface-2; border-radius: calc(var(--radius-s) - 1px) calc(var(--radius-s) - 1px) 0 0; }
+  .ide-group__head:last-child { border-radius: calc(var(--radius-s) - 1px); }
+  .ide-group__head:not(:last-child) { @apply border-b border-edge; }
+  .ide-group__head:has(> button):hover { background: color-mix(in oklab, var(--text) 6%, var(--surface-2)); }
+  .ide-group__head > .ide-row { border-radius: inherit; }
+  .ide-group__head > .ide-row:hover { background: transparent; }
+  .ide-group__body { padding: 0.125rem 0.25rem 0.25rem; }
+  .ide-tab { @apply flex min-w-[7rem] max-w-[13.75rem] shrink items-center gap-2 border-e border-tabbar-line px-3 text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; height: var(--pane-bar-height, 2.25rem); }
+  /* A tab's floor, in rem so it holds at any zoom: an agent's tab keeps its avatar (who it is, always), about eight characters of its name
+     and an ellipsis, its state and the close button (more with the bolt); the tab in front a little more. The name gives way from the front,
+     so the colour word that tells two agents of one kind apart stays ("cl… · teal", Workspace.tsx `PaneName`). The avatar, the marks and the button never shrink; the
+     title is what gives way and it always ends in an ellipsis. The strip scrolls instead, and its "more" menu lists what is cut off. In a
+     pane's strip a tab never shrinks for the others (t-4664, below): a floor is its least width, and what the tab in front keeps when the
+     strip itself is narrower. */
+  .ide-tab:has(> :is(.kit-avatar, .state-ring)) { min-width: 10rem; }
+  .ide-tab:has(> :is(.kit-avatar, .state-ring)):has(> [data-no-ask]) { min-width: 11.5rem; }
+  .ide-tab[aria-selected='true'] { min-width: 8.5rem; }
+  .ide-tab[aria-selected='true']:has(> :is(.kit-avatar, .state-ring)) { min-width: 11rem; }
+  .ide-tab > :not(.truncate) { flex: none; }
+  .ide-tab > .truncate { min-width: 6ch; }
+  .ide-tab[aria-selected='true'] { @apply bg-tabbar text-tabbar-ink; box-shadow: inset 0 2px 0 var(--accent); }
+  .ide-chip { @apply inline-flex items-center gap-1.5 border border-edge bg-surface-2 px-2 py-0.5 text-xs text-muted; border-radius: var(--pill-in); }
+  button.ide-chip, a.ide-chip { min-height: 24px; }
+  .ide-kbd { @apply rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted; }
+  /* Tab strips scroll sideways without drawing scroll buttons or bars (WebView2 showed arrows). */
+  .quiet-scroll { scrollbar-width: none; }
+  .quiet-scroll::-webkit-scrollbar { display: none; }
+  /* A sign's whole meaning, shown on hover, keyboard focus and tap (NoAskBadge): drawn over the page, above dialogs and menus, so a clipping
+     row or the window's edge never cuts it. */
+  .tip-bubble { @apply fixed z-60 w-max max-w-64 rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs font-normal whitespace-normal text-ink; box-shadow: var(--shadow); }
+  .ide-section { @apply px-3 pb-1 pt-3 font-semibold text-ink; font-size: var(--text-strong); }
+  .page { @apply mx-auto grid max-w-3xl gap-6 px-4 py-8; }
+  .muted { @apply text-[0.8125rem] text-muted; }
+  .link { @apply bg-transparent p-0 text-left text-accent hover:underline; }
+  .mono { @apply font-mono break-all select-all; }
+  .stack { @apply grid justify-items-start gap-3; }
+  .page p, .page h1, .page h2 { margin: 0; }
+
+  .button {
+    @apply inline-flex items-center justify-center gap-2 rounded-s border border-button-line bg-button px-4 py-2 font-medium text-button-ink
+      transition-colors duration-150 hover:bg-surface-1 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .button--primary { @apply border-transparent bg-accent text-on-accent hover:brightness-110 hover:bg-accent; }
+
+  /* A changed line says so by shape as well as colour: a bar on its left edge (the +/- glyph sits in the line). Content colours, not states. */
+  .diff-bar-add { box-shadow: inset 2px 0 0 var(--state-finished); }
+  .diff-bar-del { box-shadow: inset 2px 0 0 var(--diff-removed); }
+  /* The changed words of a changed line: the role's soft tint (text keeps 4.5:1 on it, the muted syntax ink too) and an underline in the
+     role's colour, which says it by shape. A stronger fill took the code's ink under 4.5:1 (visual pass 2026-11, finding 17). The underline
+     runs on across the highlighter's spans and never changes the row's height. */
+  .diff-mark-add, .diff-mark-del { @apply rounded-[2px] text-inherit; text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+  .diff-mark-add { background: var(--tint-finished); text-decoration-color: var(--state-finished); }
+  .diff-mark-del { background: var(--tint-danger); text-decoration-color: var(--diff-removed); }
+
+  /* A picture in a menu (the layout presets): a tile with room for a finger; the chosen one is marked in the accent. */
+  .menu-tile { @apply grid min-h-11 place-items-center rounded-xs border border-transparent px-2 py-1.5 text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
+  .menu-tile[aria-checked='true'] { @apply border-accent bg-surface-2 text-ink; }
+  .skeleton { @apply block rounded-xs bg-surface-2; }
+
+  .gallery { @apply max-w-5xl; }
+  .gallery__row { @apply flex flex-wrap items-center gap-4; }
+  .page .terminal-host { height: clamp(320px, 65vh, 720px); @apply border border-line; }
+  .focus { @apply grid gap-4; }
+
+  /* The command palette: one overlay (raised surface, the overlay shadow), groups with a quiet heading, a leading icon or the agent's
+     avatar per row, its shortcut at the end; the selected row is an accent tint (no outline). Key hints in the footer. */
+  .palette { @apply fixed top-[12vh] left-1/2 z-50 grid w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-l border border-line; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+  .palette__search { @apply flex items-center gap-2 border-b border-line px-4 text-muted; }
+  .palette__input { @apply w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-3.5 text-base text-ink outline-none; min-height: 0; }
+  .palette__list { @apply m-0 max-h-[50vh] overflow-y-auto p-1.5; }
+  .palette__group + .palette__group { @apply mt-1.5; }
+  .palette__heading { @apply px-2.5 pt-1.5 pb-1 font-semibold text-muted; font-size: var(--text-caption); }
+  .palette__row { @apply flex min-w-0 cursor-pointer items-center gap-2.5 rounded-s px-2.5 py-1.5 text-ink; min-height: 2.25rem; }
+  .palette__row[aria-selected='true'] { background: var(--tint-accent); }
+  .palette__icon { @apply grid size-7 flex-none place-items-center rounded-s bg-surface-2 text-muted; }
+  .palette__row[aria-selected='true'] .palette__icon { @apply text-accent; background: color-mix(in oklab, var(--accent) 18%, var(--surface-raised)); }
+  .palette__label { @apply min-w-0 flex-1; overflow-wrap: anywhere; }
+  .palette__foot { @apply flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-muted; font-size: var(--text-caption); }
+  .palette__foot span { @apply inline-flex items-center gap-1.5; }
+}
+@media (pointer: coarse) {
+  footer.ide-bar { height: auto; }
+  /* A row whose label holds a radio or a checkbox, or a full-width row button: the whole row is the target (a box keeps its size). The
+     palette's rows too. */
+  .touch-row, .palette__row { min-height: var(--tap); }
+  .ide-iconbtn, .menu-tile { min-width: var(--tap); }
+  /* A small control among other content that keeps its drawn size (a chat's file chip, a link in a sentence, an underlined text button):
+     the same invisible target, centred on it, grown to --tap in each direction it falls short. It never moves the text around it. */
+  .tap-target { position: relative; }
+  .tap-target::before { content: ''; position: absolute; inset-block: min(0px, calc((100% - var(--tap)) / 2)); inset-inline: min(0px, calc((100% - var(--tap)) / 2)); }
+  /* A link in a sentence may wrap onto two lines, where one box around it would be wrong: each of its pieces grows by padding above and
+     below instead (padding on an inline never changes the height of a line), drawn above the text around it. */
+  .tap-inline { position: relative; padding-block: calc(var(--tap) / 2 - 0.5em); }
+  /* Links on lines next to each other: where one's reach meets the other's words, the words win (the entry is `isolate`, so this order
+     stays inside it and never rises over what floats above the chat). */
+  .tap-inline > span { position: relative; z-index: 1; }
+  /* No keyboard here: the palette's key hints would only take room. */
+  .palette__foot, .palette__row kbd { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) { .skeleton { animation: soft-pulse 1.6s ease-in-out infinite; } }
+@layer components {
+  /* The "plugin" marker beside a plugin panel's name (ADR-0114 decision 4): the window's words in the base tokens, never shrunk or cut. It
+     is in the floor (ADR-0113 decision 3) with what needs the person, so no theme's regions, fonts, weight or line height reach it. */
+  .plugin-mark { display: inline-flex; flex: none; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface-2); color: var(--text); font-size: 0.6875rem; line-height: 1.125rem; font-weight: 500; white-space: nowrap; }
+  .plugin-mark__dev { color: var(--text-muted); }
+  .plugin-mark--compact { padding: 0 0.25rem; }
+  /* A plugin's tab keeps room for its name's start and the whole marker; the strip scrolls rather than cut it. */
+  .ide-tab:has(> .plugin-mark) { min-width: 15rem; }
+  .plugin-mark__dev::before { content: '·'; margin-inline: 0.125rem 0.25rem; color: var(--text-muted); }
+  /* t-10761: forced colours drop backgrounds, so the context bar's fill (a background) was gone and every bar read as empty; it takes
+     the highlight's system colour there. */
+  @media (forced-colors: active) { .context-fill { forced-color-adjust: none; background-color: Highlight; } }
+  /* t-571: a project's colour menu leads each choice with its swatch (the menu's own check marks the chosen one). */
+  .project-colour__swatch { @apply inline-block size-3 flex-none rounded-full border border-line; }
+  /* Keep the whole decision visible when one translated action is wider than its row. */
+  .dialog-actions > .kit-btn { @apply h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere; }
+}
+.ide > header.ide-bar { border-bottom-width: var(--line-width, 1px); }
+
+/* Tab style. Underline: the tab in front has an accent line (today's). Filled: it is filled with the accent. Pill: rounded tabs with no
+   lines between them, the one in front raised. */
+:root[data-tab-style='filled'] .ide-tab[aria-selected='true'] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+/* On the accent a state's colour may not show (the floor: "needs you" must): its mark sits on a chip of the background, where every state
+   is held to 3:1. The tab's buttons take the label's colour. */
+:root[data-tab-style='filled'] .ide-tab[aria-selected='true'] :is(.state, .kit-mark) { background: var(--surface-0); border-radius: var(--radius-full); padding: 0.125rem; }
+:root[data-tab-style='filled'] .ide-tab[aria-selected='true'] .ide-iconbtn { color: inherit; }
+:root[data-tab-style='pill'] .ide-tab { border-inline-end-width: 0; border-radius: var(--radius-full); height: calc(var(--pane-bar-height, 2.25rem) - 0.5rem); margin: 0.25rem 0.125rem; }
+:root[data-tab-style='pill'] .ide-tab[aria-selected='true'] { box-shadow: inset 0 0 0 1px var(--tab-bar-line, var(--border)); }
+@media (pointer: fine) {
+  :root[data-density='compact'] .ide-tab { padding-inline: 0.5rem; }
+  :root[data-density='roomy'] .ide-tab { padding-inline: 1rem; }
+}
+/* A message's foot row (t-11614 F8; agent-272's M1): on a touch screen the row keeps its content's height, 4 px under the bubble, and
+   Copy keeps its drawn size; its finger-sized hit area (--tap) reaches into the gap below instead, so the time stays by its bubble (the
+   next entry is a turn, whose header has nothing to press). A reply's foot keeps the button's full height: the entry under a reply can be
+   a group of steps a few pixels below, which that reach would cover. The selectors outrank the touch and phone rules that grow every
+   icon button. */
+@media (pointer: coarse) {
+  [data-role='user'] ~ [data-user-foot] > .ide-iconbtn { min-width: 0; min-height: 0; position: relative; }
+  [data-role='user'] ~ [data-user-foot] > .ide-iconbtn::before {
+    content: ''; position: absolute; inset-inline: calc((var(--tap) - 1.5rem) / -2); inset-block-start: -0.25rem; inset-block-end: calc((var(--tap) - 1.75rem) * -1);
+  }
+}
+.phone [data-role='user'] ~ [data-user-foot] > .ide-iconbtn { min-width: 0; min-height: 0; position: relative; }
+.phone [data-role='user'] ~ [data-user-foot] > .ide-iconbtn::before {
+  content: ''; position: absolute; inset-inline: calc((var(--tap) - 1.5rem) / -2); inset-block-start: -0.25rem; inset-block-end: calc((var(--tap) - 1.75rem) * -1);
+}

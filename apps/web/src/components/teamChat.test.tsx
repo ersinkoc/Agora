@@ -7,6 +7,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
 import { TeamChat } from './TeamChat';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -99,7 +100,7 @@ describe('team chat rows', () => {
 
 describe('the two-line cut is in the style sheet', () => {
   // jsdom draws no layout, so this pins the rule itself; the drawn height (two lines) is checked in Chromium by the panel screenshot script.
-  const css = readFileSync('src/design/app.css', 'utf8'); // vitest runs in apps/web
+  const css = readStyles(); // vitest runs in apps/web
   const rule = (sel: string) => new RegExp(`\\${sel} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
   it('cuts a row body to two lines, and the reading view keeps line breaks and scrolls', () => {
     expect(rule('.team-msg__body')).toMatch(/\bline-clamp-2\b/);

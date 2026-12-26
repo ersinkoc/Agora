@@ -66,7 +66,7 @@ An agent's effort is **Efor** wherever it is shown.
 - **Calm surfaces, vivid state.** Neutral, low-contrast chrome; color is reserved for agent state and the
   single brand accent. When everything is calm, the one agent that needs you is impossible to miss.
   Code (the file browser and the review screen) is content, not chrome: it gets muted syntax colours, derived from the
-  theme's own colours mixed toward its text colour (`--syntax-*` in `app.css`), never as loud as a state colour. A format-2 theme
+  theme's own colours mixed toward its text colour (`--syntax-*` in `parts/base.css`), never as loud as a state colour. A format-2 theme
   may set its own syntax colours ([themes.md](themes.md), ADR-0113); they are checked for readability on the code blocks.
   The review screen's changed lines are content too, and they are the one content colour that is not derived from the theme:
   `--diff-removed` (red, `#f87171` on dark and `#a82117` on light, in `tokens.css`) is fixed and not a theme token, so a theme file
@@ -76,7 +76,7 @@ An agent's effort is **Efor** wherever it is shown.
   are the role's soft tint (`--tint-finished`, `--tint-danger`) with a 2 px underline in the role's colour, so the code's ink, the muted
   one too, keeps 4.5:1 on them. This documents a
   content-colour exception to "colour is reserved for state"; it does not change the state-colour rule.
-  The same fixed red also names a chrome role, **risk** (`--color-risk` in `app.css`, the same colour as `--danger` below), for the sign of an agent that acts without asking
+  The same fixed red also names a chrome role, **risk** (`--color-risk` in `parts/base.css`, the same colour as `--danger` below), for the sign of an agent that acts without asking
   (ADR-0059, ADR-0090 Amendment A), a lightning bolt with no words whose meaning is its tooltip and accessible name. It is never amber, so
   it cannot be read as "needs you" or as the quota chip (an amber warning sign that always shows its percentage); shape (bolt against
   triangle) and the words in the tooltip carry the difference too, never the colour alone.
@@ -282,7 +282,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
     primary action at the end); DetailTabs (the sections as a row of links, the current one `aria-current="page"` with the accent
     underline, Overview first and Settings at the row's end; a row that does not fit scrolls sideways with a fade and never folds a tab
     into a More, with a focused or selected tab scrolled clear of the fade); and AppliesTo (the line above settings that says which things they change, and where the same setting is for more).
-- **Derived colours** (`app.css`, not theme tokens, so every theme, a user's too, gets them): a soft tint (`--tint-*`) and a hairline
+- **Derived colours** (`parts/base.css`, not theme tokens, so every theme, a user's too, gets them): a soft tint (`--tint-*`) and a hairline
   (`--line-*`) per role (accent, working, needs you, finished, danger, idle), `--danger` and its label colour `--on-danger` (both fixed
   per scheme in `tokens.css`, never the theme's on-accent, so a theme cannot make a filled danger button unreadable), `--surface-raised`,
   `--border-strong`. The chosen segment of a segmented control is ringed in the accent. Text on any tint, the red on every surface and an agent's initial on its badge reach 4.5:1 in every built-in

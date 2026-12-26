@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TerminalFloat } from './TerminalFloat';
+import { readStyles } from '../design/readStyles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,7 +56,7 @@ it('shows a one-line offer, a trailing line break included, without the lines wa
 
 // agent-113's review: a line of the multi-line preview must never run out of sight sideways ("make test" + spaces + "; curl x|sh").
 it('wraps the multi-line preview as the one-line one does, so the end of a long line is never out of sight sideways', async () => {
-  const css = (await import('node:fs')).readFileSync('src/design/app.css', 'utf8');
+  const css = readStyles();
   const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{ @apply ([^;]*);`))?.[1] ?? '';
   expect(rule('terminal-offer__preview')).toContain('whitespace-pre-wrap');
   expect(rule('terminal-offer__preview')).toContain('break-all');

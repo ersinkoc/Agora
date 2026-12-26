@@ -16,6 +16,7 @@ import { demoStartApproval } from './fixtures';
 import { PRESETS, reduce, workspaceOf } from './layout/engine';
 import { PICTOGRAM_BOX, pictogram, presetOf } from './layout/preset';
 import { defaultLayout, panesOf } from './layout/tree';
+import { readStyles, touchRules } from './design/readStyles';
 
 const read = (p: string) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const closed = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'x', name: 'claude · olive', accent: '#fff', machine: 'm', workspace: 'w', state: 'finished', preview: '', closed: true, ...over });
@@ -157,16 +158,16 @@ describe('quick win: state colours are readable as text on every surface', () =>
 });
 
 describe('quick win: 44px hit areas on touch', () => {
-  const css = read('src/design/app.css');
-  const block = /@media \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  const css = readStyles();
+  const { coarse: block, rest } = touchRules(css);
   it('buttons, tabs, rows, icon buttons, chips and inputs get --tap as their least height under a coarse pointer', () => {
     for (const sel of ['.button', '.ide-iconbtn', '.ide-tab', '.ide-row', '.menu-tile', 'button.ide-chip', '.ide-bar > a', '.ide-bar > button', '.touch-row', '.kit-btn', '.kit-row', '.kit-seg__item', 'button.kit-stat', '.kit-toggle::before']) expect(block, sel).toContain(sel);
     expect(block).toMatch(/min-height: var\(--tap\)/);
     expect(block).toMatch(/\.ide-iconbtn, \.menu-tile \{ min-width: var\(--tap\)/);
     expect(read('src/design/tokens.css')).toMatch(/--tap: 44px;/);
   });
-  it('only on touch: nothing outside the coarse block sets that height', () => {
-    expect(css.replace(block, '')).not.toContain('min-height: var(--tap)');
+  it('only on touch: nothing outside a coarse block sets that height', () => {
+    expect(rest).not.toContain('min-height: var(--tap)');
   });
 });
 
@@ -224,7 +225,7 @@ describe('quick win: the safety badge is one sign and says all of it on demand',
     expect(renderToStaticMarkup(<NoAskBadge agent={{}} />)).toBe(''); // negative control: an agent that asks shows nothing
   });
   it('the risk colour is its own role: the fixed red, not the amber of "needs you"', () => {
-    const css = read('src/design/app.css');
+    const css = readStyles();
     expect(css).toContain('--color-risk: var(--diff-removed);');
   });
   it('can be focused (so tapped) to show the explanation, except inside another control', () => {
@@ -289,7 +290,7 @@ describe('quick win: a machine shows its id only when its name is shared', () =>
 });
 
 describe('quick win: text is never smaller than 12 px', () => {
-  it('counts and times use tabular figures', () => expect(read('src/design/app.css')).toMatch(/body \{[^}]*font-variant-numeric: tabular-nums/));
+  it('counts and times use tabular figures', () => expect(readStyles()).toMatch(/body \{[^}]*font-variant-numeric: tabular-nums/));
   it('no 10 or 11 px text size is left in the window', () => {
     // Read in Node, not with a shell's grep (Windows has neither grep nor `true` in its shell), so the check means the same everywhere.
     const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? files(p) : /\.(tsx|css)$/.test(f) ? [p] : []; });

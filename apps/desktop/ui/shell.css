@@ -1,7 +1,7 @@
 /* The connect screen wears the window's design tokens (apps/web/src/design/tokens.css): the same values, dark first, light when the
    system asks — the theme choice the window starts with. The person's explicit choice lives with the hub's page (its own storage,
    another origin), which this screen cannot read, so it follows the system here. The font is the window's, shipped with it
-   (ADR-0024 Amendment B, K1): the same two subsets and ranges as apps/web/src/design/app.css, with its OFL.txt. */
+   (ADR-0024 Amendment B, K1): the same two subsets and ranges as apps/web/src/design/parts/base.css, with its OFL.txt. */
 :root {
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;

@@ -5,10 +5,11 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { deriveColours } from '../themes/derived';
 import { BUILT_IN, contrast } from '../themes/tokens';
+import { readStyles } from './readStyles';
 
 const read = (p: string) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const shell = read('src/shell/shell.css');
-const app = read('src/design/app.css');
+const app = readStyles();
 const block = (() => {
   const at = shell.indexOf("Nightfall's request card");
   expect(at).toBeGreaterThan(-1);

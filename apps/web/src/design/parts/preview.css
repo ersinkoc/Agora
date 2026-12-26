@@ -1,0 +1,60 @@
+/* The Preview pane. */
+@layer components {
+  /* ADR-0088: the Preview pane: a bar (which preview, its address, reload, new tab, size, until, close), the frame on its own origin. */
+  .preview-pane { @apply flex min-h-0 flex-1 flex-col; }
+  .preview-chooser { @apply min-h-0 flex-1; grid-template-columns: minmax(0, 1fr); }
+  .preview-pane--empty { @apply grid content-start gap-4 overflow-y-auto p-4; }
+  .preview-bar { @apply flex flex-wrap items-center gap-2 border-b border-line px-3 py-2; }
+  .preview-bar__name { @apply font-medium; font-size: var(--text-caption); }
+  .preview-bar__until { font-size: var(--text-caption); }
+  .preview-address { @apply min-w-0 flex-1; flex-basis: 10rem; }
+  .preview-address input { @apply w-full py-1 font-mono; font-size: var(--text-caption); }
+  .preview-error { @apply px-3 py-1.5; font-size: var(--text-caption); }
+  .preview-stage { @apply relative grid min-h-0 flex-1 place-items-stretch justify-items-center overflow-auto bg-surface-0; }
+  .preview-stage > :not(.preview-frame) { @apply self-center; }
+  .preview-frame { @apply h-full w-full max-w-full border-0 bg-white; }
+  .preview-review, .preview-inspect-status {
+    @apply absolute z-10 m-0 rounded-s border border-line p-3 text-ink;
+    inset-inline-end: 0.75rem;
+    inset-block-end: 0.75rem;
+    max-width: calc(100% - 1.5rem);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-pop);
+  }
+  .preview-inspect-status { @apply pointer-events-none; font-size: var(--text-caption); }
+  .preview-inspect-setup {
+    @apply grid max-h-48 shrink-0 gap-1 overflow-auto break-words rounded-s border border-edge bg-surface-2 p-3 text-ink;
+    margin: 0.5rem 0.75rem; font-size: var(--text-caption);
+  }
+  .preview-inspect-setup summary { @apply w-fit cursor-pointer font-medium; }
+  .preview-inspect-setup p { @apply m-0; }
+  .preview-inspect-setup details > p { @apply mt-1; }
+  .preview-review {
+    @apply grid gap-2 overflow-auto;
+    width: 26rem;
+    max-height: calc(100% - 1.5rem);
+    font-size: var(--text-caption);
+  }
+  .preview-review--inline { @apply static max-h-none max-w-full; box-shadow: none; }
+  .preview-review[hidden] { display: none; }
+  .preview-review-selected { @apply break-words text-ink; }
+  .preview-delivery { @apply grid gap-2 border-t border-line pt-2; }
+  .preview-review h2 { @apply m-0 font-semibold; font-size: var(--text-strong); }
+  .preview-review p { @apply m-0; }
+  .preview-review textarea { @apply w-full resize-y; }
+  .preview-review-context { @apply font-mono; }
+  .preview-review-include, .preview-review-actions { @apply flex flex-wrap items-center gap-2; }
+  .preview-review-actions { @apply justify-end; }
+  .preview-section-title { @apply m-0 mb-2 font-semibold; font-size: var(--text-strong); }
+  .preview-manual { @apply border-t border-line pt-3; }
+  .preview-manual > summary, .preview-duration > summary { @apply w-fit cursor-pointer rounded-s border border-line bg-surface-1 px-3 py-2 hover:bg-surface-2; }
+  .preview-manual > form, .preview-duration > select { @apply mt-2; }
+  .preview-open { @apply grid items-center gap-x-3 gap-y-2; grid-template-columns: auto minmax(0, 14rem); }
+  .preview-duration { grid-column: 2; }
+  .preview-open > button { grid-column: 2; justify-self: start; }
+  .preview-suggestions, .preview-others { @apply m-0 grid list-none gap-2 p-0; }
+  .preview-suggestion, .preview-other { @apply flex flex-wrap items-center justify-between gap-2 rounded-s border border-line bg-surface-1 px-3 py-2; font-size: var(--text-caption); }
+  /* A machine's "N more": a list control, not a card of its own. */
+  .preview-suggestion--more { @apply border-0 bg-transparent p-0; }
+  .preview-suggestion__text { @apply min-w-0 flex-1 break-words; }
+}

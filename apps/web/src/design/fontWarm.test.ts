@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { warmFontFor } from './fontWarm';
+import { readStyles } from './readStyles';
 
 describe('the Latin Extended face is fetched as a language that needs it is chosen', () => {
   it('asks for the face with Turkish letters when Turkish is chosen, and never for English', () => {
@@ -21,7 +22,7 @@ describe('the Latin Extended face is fetched as a language that needs it is chos
   });
 
   it('names the family the @font-face rules declare, and the letters fall in the Latin Extended range', () => {
-    const css = readFileSync('src/design/app.css', 'utf8');
+    const css = readStyles();
     expect(css).toContain("font-family: 'Inter Variable';");
     const ext = /url\('\.\/fonts\/inter-latin-ext\.woff2'\)[^}]*unicode-range:([^;]+);/.exec(css)?.[1] ?? '';
     const ranges = ext.split(',').map((r) => r.trim().replace(/^U\+/i, '').split('-').map((x) => parseInt(x, 16)));
