@@ -10,7 +10,7 @@ import type { HelperGrant } from '../components/HelperGrants';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
-const { PhoneAgent } = await import('./Phone');
+const { PhoneAgent, PhoneHome } = await import('./Phone');
 
 const base: AgentTileModel = { id: 'n1/a', name: 'claude · teal', accent: '', machine: 'laptop', machineId: 'n1', workspace: 'w', project: 'p', state: 'idle', preview: '' };
 const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 }];
@@ -55,4 +55,40 @@ it('lists what the agent may start without asking, with Revoke, below its reques
   // A viewer (no revoke) and a window without a hub (no list) show no line.
   act(() => root.render(<PhoneAgent agent={base} agents={[base]} machines={machines} approvals={[]} onBack={() => undefined} onOpen={() => undefined} helperGrants={list} />));
   expect(host.querySelector(`[aria-label="${t('helper-grants')}"]`)).toBeNull();
+});
+
+it('says how many messages wait unread, why, and leads to them (t-14604)', () => {
+  const draw = (over: Partial<AgentTileModel>) => { const agent = { ...base, ...over };
+    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} onBack={() => undefined} onOpen={() => undefined} />)); };
+  // Over a terminal it takes no room: the terminal keeps its size when mail comes (the count is in the agent's menu).
+  draw({ unreadMessages: 3, unreadWakeReason: 4 });
+  expect(mail()).toBeNull();
+  const more = host.querySelector<HTMLButtonElement>('button[aria-haspopup=menu][aria-label$=", 3 unread"]')!;
+  expect(more.parentElement?.querySelector('.ide-iconbtn__dot')).not.toBeNull();
+  act(() => more.click());
+  const row = document.querySelector<HTMLButtonElement>('[role=menuitem][data-label="3 unread"]')!;
+  expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toBe(t('agent-unread-why', { reason: 4 }));
+  act(() => row.click());
+  expect(window.location.hash).toBe('#/messages/n1%2Fa');
+  draw({});
+  expect(host.querySelector('.ide-iconbtn__dot')).toBeNull();
+  draw({ terminal: false, unreadMessages: 3, unreadWakeReason: 4 });
+  expect(mail()?.dataset.phoneMail).toBe('unread');
+  expect(mail()?.textContent).toContain('3 unread');
+  expect(mail()?.textContent).toContain(t('agent-unread-why', { reason: 4 }));
+  expect(mail()?.getAttribute('href')).toBe('#/messages/n1%2Fa');
+  draw({ terminal: false, unreadMessages: 1 });
+  expect(mail()?.textContent).toContain(t('agent-unread-explain', { count: 1 }));
+  draw({ terminal: false, unreadMessages: 2, meshReach: { reach: 'none', reason: 'no-hook' } });
+  expect([...host.querySelectorAll<HTMLElement>('[data-phone-mail]')].map((e) => e.dataset.phoneMail)).toEqual(['unread', 'none']);
+  for (const over of [{ terminal: false, unreadMessages: 0 }, { terminal: false, unreadMessages: 2, closed: true, state: 'finished' as const }]) { draw(over); expect(mail()).toBeNull(); }
+});
+
+it("says the count on the agent's row, on Home and in Agents, and on no other", () => {
+  const agents: AgentTileModel[] = [{ ...base, unreadMessages: 3 }, { ...base, id: 'n1/b', name: 'codex · rose' }];
+  const draw = (view: 'home' | 'agents') => act(() => root.render(<PhoneHome view={view} agents={agents} machines={machines} approvals={[]} link="live" onOpen={() => undefined} onCommand={() => undefined} />));
+  draw('home');
+  expect([...host.querySelectorAll('[data-phone-unread]')].map((e) => e.textContent)).toEqual(['3 unread']);
+  draw('agents');
+  expect([...host.querySelectorAll('[data-agent-mail]')].map((e) => e.textContent)).toEqual(['3 unread']);
 });

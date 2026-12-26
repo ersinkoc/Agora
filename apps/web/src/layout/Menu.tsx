@@ -26,6 +26,7 @@ export interface MenuItem {
   icon?: IconName; // in a first column, which every row of the list keeps (empty when a row has none) once one row has an icon or a check
   command?: string; // a key-registry id: the key the person has for it now is shown at the right (none when it has none)
   why?: string; // on a disabled row: one short line under the label saying why, also its description
+  under?: string; // a quiet second line, also its description
   danger?: boolean; // Delete, Reset, Close: the danger colour, last in its group
   heading?: string; // a muted heading above this row, naming the group it starts
   headingLead?: ReactNode; // a mark before the heading (an agent's state dot, t-5511)
@@ -42,6 +43,8 @@ export function nextByLetter(labels: readonly string[], from: number, letter: st
   }
   return -1;
 }
+
+const underOf = (item: MenuItem) => (item.disabled && item.why) || item.under;
 
 const TILE_COLUMNS = 3;
 
@@ -215,7 +218,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
           {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate"><bdi>{visible(item.heading)}</bdi></span></div>}
           <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
-            aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={item.disabled && item.why ? `${ids}-${i}-why` : undefined}
+            aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={underOf(item) ? `${ids}-${i}-why` : undefined}
             data-index={i} data-label={visible(item.label)} data-danger={item.danger || undefined} disabled={item.disabled}
             title={item.title ? visible(item.title) : undefined} aria-label={item.title ? visible(item.title) : undefined}
             className="ide-row menu-row justify-between" onClick={() => choose(item)}>
@@ -224,7 +227,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
               {item.lead}
               <span className="min-w-0">
                 <span className={item.wrapLabel ? 'block wrap-anywhere' : 'block truncate'}><bdi>{visible(item.label)}</bdi></span>
-                {item.disabled && item.why && <span id={`${ids}-${i}-why`} className="block text-xs text-muted"><bdi>{visible(item.why)}</bdi></span>}
+                {underOf(item) && <span id={`${ids}-${i}-why`} className="block text-xs text-muted"><bdi>{visible(underOf(item) ?? '')}</bdi></span>}
               </span>
             </span>
             {(item.hint || item.command || item.items) && <span className={`flex items-center gap-1.5${item.hintFirst ? ' min-w-0' : ' flex-none'}`}>

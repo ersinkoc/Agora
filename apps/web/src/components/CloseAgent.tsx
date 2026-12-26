@@ -53,6 +53,8 @@ type ActionProps = {
   history?: boolean;
   /** The phone's image picker for a terminal that accepts images. */
   images?: () => void;
+  /** The phone's unread messages, first in the list and with a dot on the button (t-14604). */
+  mail?: MenuItem;
 };
 
 export function CloseAgentMenu({ agent, ...actions }: ActionProps & { agent: AgentTileModel }) {
@@ -64,13 +66,14 @@ export function CloseAgentMenu({ agent, ...actions }: ActionProps & { agent: Age
   return <AgentActions {...actions} id={agent.id} name={agent.name} closed={agent.closed} can={can} reply={reply} leader={leader} />;
 }
 
-const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, leader, where = 'pane', session, onDesign, history, images }: ActionProps & {
+const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, leader, where = 'pane', session, onDesign, history, images, mail }: ActionProps & {
   id: string; name: string; closed?: boolean; can: boolean; reply: boolean; leader?: MenuItem & { roles?: MenuItem };
 }) {
   useLanguage();
   const sounds = useSoundPrefs().on && canPlaySounds() && !closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(id), () => false);
   const items: MenuItem[] = [
+    ...(mail ? [mail] : []),
     ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(id) }] : []),
     ...(history ? [{ label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(id) }] : []),
     ...(images ? [{ label: t('image-send-one'), icon: 'image' as const, run: images }] : []),
@@ -82,7 +85,7 @@ const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, 
     ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history || !!images, run: () => closeAsk.ask(id, where) }] : []),
   ];
   if (items.length === 0) return null;
-  return <Menu label={t('agent-actions', { name: visible(name) })} items={items}><Icon name="more" /></Menu>;
+  return <Menu label={[t('agent-actions', { name: visible(name) }), mail?.label].filter(Boolean).join(', ')} items={items}><Icon name="more" />{mail && <span className="ide-iconbtn__dot" aria-hidden />}</Menu>;
 });
 
 // One dialog for one ask, even where the agent is drawn twice at once (two panes on the same agent): of the confirms drawn for the ask,

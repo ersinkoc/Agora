@@ -836,7 +836,10 @@ words in the head's tooltip; under the Fleet console's group a line). Folders th
   it for mail (ADR-0167 Amendment B, up to a week), so a message from another agent starts it again. Its tooltip says so; Home's short
   card names it in its label. It goes when the agent starts again, when its machine no longer keeps it (the time passed, or it was
   forgotten, closed or stopped), and when its machine restarts until that machine says it again. On the phone's agent screen it shows
-  as "Can't receive mail" does there, with its reason in words (t-6496). Screens:
+  as "Can't receive mail" does there, with its reason in words (t-6496). How many
+  Team chat messages the agent has not read, and why they wait, stands above it in the chat; over a terminal, whose size a line would
+  change, it is the first row of the agent's ⋯, with the dot on its button. Either opens them in Team chat. Its row on the phone's Home and in
+  Agents says the count (t-14604). Screens:
   `screens/wakes-on-mail-pane-{dark,light}.png` (`scripts/screenshots-no-mail.mjs`).
 - **Shell on Windows** (t-6250): the built-in Shell opens PowerShell 7 when available, then Windows PowerShell 5.1, then Command
   Prompt. With confinement on it opens Command Prompt. A custom `shell.toml` keeps its own launch program.

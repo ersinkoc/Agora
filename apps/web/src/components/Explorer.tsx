@@ -21,6 +21,7 @@ import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
 import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
 import { FinishedMark } from './FinishedMark';
+import { showsUnread } from './UnreadChip';
 import { AgentAvatar, Button, FilterField, RoleBadge, StatusMark } from './kit';
 import { useAgentRoles } from './useAgentRole';
 import { leaderFirst, type AgentRoleV } from '../net/team';
@@ -67,10 +68,12 @@ interface FaceProps {
   figure?: string;
   title?: string;
   old?: boolean;
+  /** "3 unread", on the phone's list only: a wide window has the chip on the agent's tile and pane. */
+  mail?: string;
   language: string;
 }
 
-const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, age, figure, title, old }: FaceProps) {
+const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, age, figure, title, old, mail }: FaceProps) {
   return <>
       <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
@@ -88,6 +91,7 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
         {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
         <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
           <span className="sr-only" data-agent-state-words>{shownState(a).word ?? t(`state-${a.state}`)}{age ? ` · ${age}` : ''}</span>
+          {mail && <span className="flex-none text-ink" data-agent-mail>{mail}</span>}
           {doing && a.state === 'needs-you' ? (
             <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
           ) : (
@@ -118,7 +122,7 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
 }, (prev, next) => {
   const a = prev.agent, b = next.agent;
   return prev.language === next.language && prev.age === next.age && prev.doing === next.doing
-    && prev.figure === next.figure && prev.title === next.title && prev.old === next.old
+    && prev.figure === next.figure && prev.title === next.title && prev.old === next.old && prev.mail === next.mail
     && prev.number?.text === next.number?.text && prev.number?.full === next.number?.full
     && prev.role?.role === next.role?.role && prev.role?.away === next.role?.away
     && a.id === b.id && a.name === b.name && a.kind === b.kind && a.accent === b.accent
@@ -434,7 +438,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </div>
     : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
-        <DefaultFace agent={a} number={numbers.get(a.id)} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+        <DefaultFace mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={numbers.get(a.id)} role={roles.get(a.id)} doing={doing} language={getLanguage()}
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}

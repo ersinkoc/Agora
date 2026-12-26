@@ -1,0 +1,1 @@
+- On a phone, Home and **Agents** show how many Team chat messages an agent has not read. The agent's page (over a terminal, its **⋯** menu) also says why they wait and opens them.

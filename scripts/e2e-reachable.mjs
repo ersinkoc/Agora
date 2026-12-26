@@ -289,6 +289,24 @@ try {
   collectPageErrors(page, errors);
   await page.goto(`${origin}/#/`);
   await page.locator('.phone').first().waitFor({ timeout: 30000 });
+  // A message agent-3 has not read, for its count on the phone. Sent here, so the wide walks above keep the panes they had. It comes
+  // while the phone shows that agent's terminal, whose size it must not change (t-14604).
+  if (shellId) {
+    const size = () => page.locator('.xterm-screen').first().evaluate((e) => `${e.clientWidth}x${e.clientHeight}`);
+    await page.goto(`${origin}/#/agent/laptop%2Fagent-3`);
+    await page.locator('.xterm-screen').first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(1500);
+    const before = await size();
+    const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-mail');
+    const sent = await client.tool('send_message', { to: 'agent-3', body: 'The notes are ready.' });
+    client.close();
+    if (sent.error || sent.rpcError) throw new Error('seed message: ' + JSON.stringify(sent));
+    await page.locator('.phone__top button[aria-label$="unread"]').waitFor({ timeout: 15000 });
+    await page.waitForTimeout(500);
+    const after = await size();
+    check(before === after, `phone: a message leaves the open terminal's size (${before}, then ${after})`);
+    await page.goto(`${origin}/#/`);
+  }
   await walk(list.phone, 'phone');
 
   // The phone has registered its own device on the same test sign-in. Only open

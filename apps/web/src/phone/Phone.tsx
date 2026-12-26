@@ -38,6 +38,7 @@ import { PreviewNotice } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import { FinishedMark } from '../components/FinishedMark';
+import { showsUnread, wakeDetails } from '../components/UnreadChip';
 import { AlwaysNote, AlwaysOnly, AsksLessChip, alwaysNoteId } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
 import { ThemePicker } from '../components/ThemePicker';
@@ -67,7 +68,7 @@ import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
 import { markOffersListed, moreOfferKey, useMoreNews } from './moreNews';
 import { MORE_ROWS } from '../net/openUrl';
-import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, phoneProjectHash, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
+import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, chatHash, phoneProjectHash, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
 import type { OfficeState } from '../office/Office';
 import type { PanelSources } from '../layout/panels';
 import { AgentQuotaButton } from '../components/Quota';
@@ -453,6 +454,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
           {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
               size. */}
           <span className="flex min-w-0 text-caption text-muted">
+            {showsUnread(a) && <span className="me-1.5 flex-none text-ink" data-phone-unread>{t('agent-unread', { count: a.unreadMessages ?? 0 })}</span>}
             {doing && <span className="min-w-[5rem] max-w-[70%] shrink truncate text-ink" dir="auto" data-phone-doing>{visible(doing)}</span>}
             <span className={`${doing ? 'phone-doing ms-1.5 ' : ''}min-w-0 flex-1 truncate`}>{a.runsInside && !a.closed ? `${t('agent-runs-inside', { name: visible(a.runsInside.name) })} · ` : ''}{visible(a.project || a.workspace)}{a.branch ? ` · ${visible(a.branch)}` : ''}{modelWords(a) ? ` · ${modelWords(a)?.short}` : ''}</span>
           </span>
@@ -793,6 +795,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const [chatFor, setChatFor] = useState<string>();
   const switchable = !!agent && agent.terminal !== false && !agent.closed && !!(chatSource || source);
   const asChat = switchable && chatFor === agent?.id;
+  const chatShown = agent?.terminal === false || asChat;
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
   // ADR-0199 step 2 (t-11708): Send an image in the agent's ⋯, while the terminal of an agent whose machine and kind take images is shown
@@ -872,7 +875,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <AsksLessChip agent={agent} />}
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
-          {...(takesImages ? { images: () => imagePick.current?.click() } : {})} />}
+          {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
+          {...(!chatShown && showsUnread(agent) ? { mail: { label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { window.location.hash = chatHash(agent.id); } } } : {})} />}
         {/* t-12184: under 360 px Next is its arrow and count, so the agent's name keeps its room (at 320 it was cut to 24–62 px); its
             words stay its name and tooltip, and it stays a finger wide. */}
         {next && <Button className="phone-next" onClick={() => onOpen(next)} aria-label={t('phone-next', { count: elsewhere.length })} title={t('phone-next', { count: elsewhere.length })}>
@@ -905,7 +909,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}
         {/* t-6496: how mail reaches it and what it may start without asking, as the full-size view shows them. Below the request cards, so a
             line that comes in later never moves an answer under a finger. */}
-        <PhoneMail agent={agent} />
+        <PhoneMail agent={agent} unread={chatShown} />
         {/* t-10944: a server the agent started, below the requests as the mail line is. */}
         {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} className="border-t phone-note" />}
@@ -937,16 +941,24 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
 }
 
 // t-6496: "Can't receive mail" or "Wakes on mail" on a phone: the chip with its reason in words beside it, since a touch screen shows no
-// tooltip. Nothing for any other reach.
-function PhoneMail({ agent }: { agent: AgentTileModel }) {
+// tooltip. Nothing for any other reach. Above it the messages it has not read (t-14604), as a link to them, and why they wait: in the
+// chat only. Over a terminal a line that comes and goes with mail would change its size, so there it is a row of the agent's ⋯.
+const unreadWhy = (agent: AgentTileModel) => wakeDetails(agent) || t('agent-unread-explain', { count: agent.unreadMessages ?? 0 });
+function PhoneMail({ agent, unread }: { agent: AgentTileModel; unread: boolean }) {
   const none = showsNoMail(agent);
-  if (!none && !showsWakesOnMail(agent)) return null;
-  return (
-    <p className="phone-mail" data-phone-mail={none ? 'none' : 'resume'}>
+  const count = agent.unreadMessages ?? 0;
+  return <>
+    {unread && showsUnread(agent) && <a className="phone-mail phone-mail--open" href={chatHash(agent.id)} data-phone-mail="unread" aria-describedby="phone-unread-open">
+      <span className="ide-chip flex-none">{t('agent-unread', { count })}</span>
+      <span className="min-w-0 flex-1 text-caption text-muted">{unreadWhy(agent)}</span>
+      <span id="phone-unread-open" hidden>{t('agent-unread-open')}</span>
+      <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
+    </a>}
+    {(none || showsWakesOnMail(agent)) && <p className="phone-mail" data-phone-mail={none ? 'none' : 'resume'}>
       <span className="ide-chip flex-none">{t(none ? 'agent-no-mail' : 'agent-wakes-on-mail')}</span>
       <span className="min-w-0 text-caption text-muted">{none ? noMailWhy(agent) : t('agent-wakes-on-mail-explain')}</span>
-    </p>
-  );
+    </p>}
+  </>;
 }
 
 // The side panel's deep subjects as screens: Projects and Team chat from the bottom bar; Changes and Usage from More; the Clipboard from an
