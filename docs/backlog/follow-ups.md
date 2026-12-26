@@ -64,10 +64,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   old reading is gone, and nothing in the data tells one account from two that reset at the same instant. So keeping the fold through
   that needs memory (lost on a reload), and keeping it only in the first case would show one card, then two, then one again. The clean
   way is a mark of the account from the machine (an opaque per-account value next to the reading): schema, for the maintainer.
-- **A spawn-record row whose process cannot be read stays over many starts** (t-14062). A row whose number now belongs to a process the
-  node may not read (seen as possible on Windows: a process of another user) is kept for the next start, and again there. A row written
-  in another boot is surely gone, but nothing tells the node the present boot cheaply on Windows and macOS (`ProcessIdentity.boot` is
-  empty there). It costs one refused look at each start; nothing is ended by mistake.
+- **A spawn-record row whose process cannot be read stays over many starts** (t-14062, read again in t-15640). A row whose number now
+  belongs to a process the node may not read (seen as possible on Windows: a process of another user) is kept for the next start, and
+  again there. It costs one refused look at each start; nothing is ended by mistake, so the code is left as it is. What would mend it
+  is there since ADR-0210: `agora_platform::boot_id` noted with the row, and `reconcile` letting go a row it cannot read when
+  `restarted_since` is sure. Windows' number does not count a shutdown with Fast Startup, so such a row would stay until a Restart. On
+  one Windows 11 machine the number was written in the second of the boot, 9 s before the first sign-in.
 - **A future cold hub replay may outgrow startup waits** (t-13904). The [synthetic year review](../reviews/2026-12-23-a-year-of-data.md#the-first-restart-after-an-update) measured 8,000,012 events in a release build: 5.59–5.65 s with cached pages and 6.764 s after verified cache eviction, below the 20 s front-door and 60 s supervisor waits. Again on 2026-12-23 with the published 0.3.98 on blackview (t-14062, 8,000,000 events, 759 MB): 5.2–5.4 s, of which 4.9 s are one thread's user time; dropping the file from the cache added 0.2 s, builds at nice 19 next to nothing. It is slow when no processor is free: 17.1 s sharing one core with two busy programs of normal priority, and 16.8 s in one [update rehearsal](../fordevs/update-rehearsal.md) whose hub ran at nice 10. Look again when a release cold start exceeds 15 s. A local progress marker cannot prove that a standby will not take over.
   - Profiled on 2026-12-24 (t-14091, [figures](../design/performance.md#where-a-whole-replay-spends-its-time-t-14091-2026-12-24)): the
     copies the read made are gone, 19% less processor time. Tried or read and left out, so not again without something new: read,
