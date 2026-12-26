@@ -552,9 +552,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **After a killed node, a job's double fork can run on** (t-12903, t-15627, ADR-0197; macOS, and on Linux a job with no scope). A child that
   made a session of its own is kept by a look every 2 s and ended by the next node; one whose parent was gone before a look is not. No
   scope holds it there; nothing known would find it surely.
-- **Two gaps stay in a running job's figures** (ADR-0197 §3, t-12005). A job on Linux with neither a scope nor a cap says nothing, nor
-  does a benchmark on macOS, which has no limit to watch; and the jobs' share of the machine's load is not shown, so "the rest of the
-  machine" still counts them (the breakdown's jobs line says so).
+- **One gap stays in a running job's figures** (ADR-0197 §3, t-12005). The jobs' share of the machine's load is not shown, so "the rest
+  of the machine" still counts them (the breakdown's jobs line says so).
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
   `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,

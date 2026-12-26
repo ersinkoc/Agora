@@ -134,6 +134,25 @@ pub(crate) fn stats(pid: u32) -> io::Result<crate::ProcessStats> {
     })
 }
 
+/// The CPU time in microseconds of process `pid` and of every process below it that ended and was collected (`cutime`, `cstime`: a parent
+/// takes over what its child used and had taken over itself). One that ended and is not collected yet still answers.
+pub(crate) fn cpu_with_ended_usec(pid: u32) -> io::Result<u64> {
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "malformed /proc stat");
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    // After the last ')', as in `stats`: utime stime cutime cstime are 11 to 14.
+    let rest = &stat[stat.rfind(')').ok_or_else(bad)? + 1..];
+    let ticks: u64 = rest
+        .split_whitespace()
+        .skip(11)
+        .take(4)
+        .map(|v| v.parse::<u64>().ok())
+        .sum::<Option<u64>>()
+        .ok_or_else(bad)?;
+    // SAFETY: sysconf has no preconditions.
+    let per_s = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).unwrap_or(100);
+    Ok(ticks.saturating_mul(1_000_000) / per_s.max(1))
+}
+
 pub(crate) fn name(pid: u32) -> io::Result<String> {
     let comm = fs::read_to_string(format!("/proc/{pid}/comm"))?;
     Ok(comm.trim_end_matches('\n').to_string())

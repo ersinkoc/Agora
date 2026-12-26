@@ -78,8 +78,8 @@ pub struct Place<'a> {
     /// Told now and then ([`super::left::SEEN_EVERY`]), on the job's own thread, a moment ([`agora_platform::process_clock`]) at which its
     /// first process had not ended, with the job's processes that made a session of their own ([`super::left::Apart`]).
     pub on_alive: Option<&'a OnAlive<'a>>,
-    /// Told what the job uses each time its thread read it (its scope, its capped tree, or the tree it watches), at most every
-    /// [`FIGURES_EVERY`]; never for a job none of these holds for.
+    /// Told what the job uses each time its thread read it (its scope, its capped tree, the tree it watches, or, with none
+    /// of these, the tree it looks at for [`Place::on_alive`]), at most every [`FIGURES_EVERY`].
     pub on_used: Option<&'a dyn Fn(Used)>,
 }
 
@@ -282,17 +282,20 @@ impl Watched {
         if self.read_at.is_some_and(|t| t.elapsed() < WATCH_EVERY) {
             return false;
         }
-        self.tree = super::left::Tree::read(pid);
-        let used = self
-            .tree
-            .as_ref()
-            .and_then(|t| agora_platform::used_by(&t.processes).ok());
-        let now = used.map(|u| u.memory_bytes);
         self.read_at = Some(Instant::now());
-        self.now = now;
-        self.peak = self.peak.max(now);
+        self.tree = super::left::Tree::read(pid);
+        let tree = self.tree.take();
+        self.reads(tree.as_ref());
+        self.tree = tree;
+        self.now.is_some_and(|n| n > max)
+    }
+
+    /// What `tree`, just read, uses.
+    fn reads(&mut self, tree: Option<&super::left::Tree>) {
+        let used = tree.and_then(|t| agora_platform::used_by(&t.processes).ok());
+        self.now = used.map(|u| u.memory_bytes);
+        self.peak = self.peak.max(self.now);
         self.cpu_usec = self.cpu_usec.max(used.map_or(0, |u| u.cpu_usec));
-        now.is_some_and(|n| n > max)
     }
 
     /// The job's own process with all that ended below it, read before each look whether it ended: then it is asked for the last time,
@@ -683,18 +686,20 @@ fn run_timed(
         } else {
             None
         };
-        if place.memory_watch.is_some() {
+        // Wherever its thread reads the tree itself.
+        if place.memory_watch.is_some() || apart.is_some() {
             watched.own_cpu(pid);
         }
         let looked = agora_platform::try_wait_tree(&mut child, &tree);
         if let (Ok(None), Some(moment), Some(told)) = (&looked, moment, place.on_alive) {
             told_alive = Some(Instant::now());
             if let Some(apart) = &mut apart {
-                let tree = watched.tree.take().or_else(|| {
-                    (place.memory_watch.is_none())
-                        .then(|| super::left::Tree::read(pid))
-                        .flatten()
-                });
+                let mut tree = watched.tree.take();
+                // No limit to watch (a benchmark): this look reads the tree, so it tells what the job uses too.
+                if place.memory_watch.is_none() {
+                    tree = super::left::Tree::read(pid);
+                    watched.reads(tree.as_ref());
+                }
                 apart.look(tree);
             }
             told(moment, apart.as_ref().map_or(&[], |a| a.kept()));
@@ -783,7 +788,8 @@ fn run_timed(
         cpu_ms: found
             .then_some(scope.cpu_usec / 1000)
             .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000))
-            .or(place.memory_watch.map(|_| watched.cpu_usec / 1000)),
+            .or((place.memory_watch.is_some() || apart.is_some())
+                .then_some(watched.cpu_usec / 1000)),
         // A scope this process made was proved before the job ran, also for a job over before the first look.
         memory_cap_bytes: place
             .memory_cap
@@ -1631,22 +1637,52 @@ mod tests {
         assert!(out.cpu_ms >= Some(last.cpu_ms), "{out:?} {last:?}");
     }
 
-    /// t-12005: a watched job (macOS) says at its end the CPU time of all it ran, also of a child that did the work and ended, and of a
+    /// t-15649: a job with neither a scope nor a limit (a benchmark on macOS) tells what it uses too, from the look that keeps its
+    /// processes, and at its end.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_with_no_limit_says_what_it_uses() {
+        if agora_platform::TREE_CAPS_MEMORY {
+            return;
+        }
+        let (_d, root) = checkout();
+        let told = std::cell::RefCell::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        let tell = |u: Used| {
+            told.borrow_mut().push(u);
+            if u.memory_bytes > 0 && u.cpu_ms > 0 {
+                stop.store(true, Ordering::SeqCst);
+            }
+        };
+        let alive = |_: u64, _: &[super::super::left::LastSeen]| {};
+        let mut p = place(&root, "no-limit");
+        p.on_used = Some(&tell);
+        p.on_alive = Some(&alive);
+        let (_l, file) = log_in(&root);
+        let out = run(&job("while :; do :; done"), &p, file, &no_secrets, &stop);
+        assert_eq!(out.ended, Ended::Cancelled, "{:?}", told.borrow());
+        let last = *told.borrow().last().unwrap();
+        assert!(last.memory_peak_bytes >= last.memory_bytes, "{last:?}");
+        assert!(out.cpu_ms >= Some(last.cpu_ms), "{out:?} {last:?}");
+        assert!(out.memory_peak_bytes >= Some(last.memory_bytes), "{out:?}");
+        assert_eq!(out.memory_cap_bytes, None, "no cap is claimed");
+    }
+
+    /// t-12005: a job its runner reads itself, with a limit to watch or none, says at its end the CPU time of all it ran, also of a child that did the work and ended, and of a
     /// job over before its tree was read a second time.
     #[cfg(unix)]
     #[test]
     fn an_ended_watched_job_says_the_cpu_time_of_all_it_ran() {
-        if !agora_platform::TREE_MEMORY_WATCHED {
-            return;
+        for limit in [Some(1 << 30), None] {
+            let (_d, root) = checkout();
+            let mut p = place(&root, "cpu");
+            p.memory_watch = limit;
+            let (_l, file) = log_in(&root);
+            let work = "/bin/sh -c 'i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done'; true";
+            let out = run(&job(work), &p, file, &no_secrets, &AtomicBool::new(false));
+            assert_eq!(out.ended, Ended::Exit(0));
+            assert!(out.cpu_ms >= Some(50), "limit {limit:?}: {out:?}");
         }
-        let (_d, root) = checkout();
-        let mut p = place(&root, "cpu");
-        p.memory_watch = Some(1 << 30);
-        let (_l, file) = log_in(&root);
-        let work = "/bin/sh -c 'i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done'; true";
-        let out = run(&job(work), &p, file, &no_secrets, &AtomicBool::new(false));
-        assert_eq!(out.ended, Ended::Exit(0));
-        assert!(out.cpu_ms >= Some(50), "{out:?}");
     }
 
     /// t-12690: where the system holds a job to no memory cap (macOS), one whose tree passes its limit is ended, a child that grows

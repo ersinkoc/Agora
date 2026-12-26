@@ -555,6 +555,9 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   them with its end. On macOS (t-15555) the CPU time comes with the same reading of the tree, by `proc_pid_rusage`: each member's own and
   that of the processes below it that ended and were collected, so a build's compilers count after they are gone. The job's own process
   is asked once more before each look whether it ended, which gives an ended job its whole. What ended after its parent did is not in it.
+  A job with no scope and no limit to watch (a benchmark on macOS, any job on Linux without a user manager) says its figures too since
+  2026-12-26: the look every 2 s that keeps its processes (t-15627) reads the tree anyway. On Linux the CPU time counts what ended
+  and was collected below each member too (`cutime`, `cstime` of `/proc/<pid>/stat`), as on macOS.
 - **Section 5 step 3, the runner: a structured agent's jobs** (t-11275, after b3d). An adapter agent's jobs start from the same clean base
   as its adapter (`agora_adapters::host::inheritable`, the one rule both use, Windows names by the platform's rule), with its kind's
   `[adapter] env` and a confined run's temp, never a login: the launch's credential variables, the kind's declared ones and the names the

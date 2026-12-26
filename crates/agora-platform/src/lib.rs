@@ -5394,18 +5394,22 @@ pub fn tree_memory_bytes(root: u32) -> io::Result<u64> {
 pub struct TreeUsed {
     /// As [`tree_memory_bytes`] says it.
     pub memory_bytes: u64,
-    /// The CPU time of its members, and on macOS of those that ended below one of them and were collected (a build's compilers). One whose
+    /// The CPU time of its members, and on macOS and Linux of those that ended below one of them and were collected (a build's compilers). One whose
     /// parent ended first is counted no more, so a later reading can say less.
     pub cpu_usec: u64,
 }
 
-/// The CPU time in microseconds of process `pid`, on macOS with that of the processes below it that ended.
+/// The CPU time in microseconds of process `pid`, on macOS and Linux with that of the processes below it that ended.
 pub fn process_cpu_usec(pid: u32) -> io::Result<u64> {
     #[cfg(target_os = "macos")]
     {
         macos::cpu_with_ended_usec(pid)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::cpu_with_ended_usec(pid)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         process_stats(pid).map(|s| (s.cpu_seconds * 1e6) as u64)
     }
@@ -10317,7 +10321,7 @@ mod tree_memory_tests {
 }
 
 /// t-12005: a tree's CPU time counts what ended in it, as a build's compilers do one after another.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 #[allow(clippy::unwrap_used)]
 mod tree_cpu_tests {
     use super::*;
