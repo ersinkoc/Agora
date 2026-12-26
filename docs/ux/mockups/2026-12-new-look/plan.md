@@ -40,7 +40,7 @@ each of its decided points, and are read by agent-305 before they land.
 | 8 | **Start an agent** as one page | `components/StartAgent.tsx`, `StartPicker.tsx`, `StartKinds.tsx`, `StartCards.tsx`, `StartInfo.tsx`, `ProjectStart.tsx` | opened from other pages | 2 | M; says what an agent may do, so it is read before it lands | agent-169 |
 | 9 | **Team chat** | `shell/ChatPlace.tsx`, `components/TeamChat.tsx`, `TeamChatComposer.tsx`, `TeamChatMailbox.tsx`, `phone/PhoneChat.tsx` | 12 | 2 | M | agent-38 |
 | 10 | **Usage** | `shell/places/usage/*`, `components/quotaRings.css` | 2 | 2 | S | agent-38, after 9 |
-| 11 | **Office** inside the new shell | `office/*` | 5 | 2 | t-15606 | agent-205 |
+| 11 | **Office** inside the new shell; walks [office-checklist.md](office-checklist.md) | `office/*` | 5 | 2 | t-15606 | agent-205 |
 | 12 | **An agent's own page** | `pages/Focus.tsx`, `pages/PageFrame.tsx` | in 3 | 3 | S | agent-69 |
 | 13 | **The desktop app's first window** | `apps/desktop/ui/*` | none (its own checks) | 1 | S; decides whom the app trusts, so it is read before it lands | agent-36 |
 | 14 | **Turkish** read as a person reads it, every page | the Turkish `web.ftl` | none | after each page | S, a page at a time | agent-320 |
@@ -186,8 +186,9 @@ filled with it and says why; the Agora that `agora desktop` asked for is named e
 certificate for the same address is offered, never taken; Cancel goes back; the busy local address waits for Connect; no second connection
 while the first runs; the English words when the app does not answer.
 
-**One question for the reader.** A certificate that was pasted needs no box today, only the sentence that asks to compare. The drawing's box
-is for both. Asking for it there too is stricter, and a change of behaviour: agent-305 decides.
+**A pasted certificate** needs no box today, only the sentence that asks to compare, and it stays so (agent-305): the rule at the head of
+this plan holds in both directions, and asking for more than today is a change of its own too. The box is for a certificate read from the
+address.
 
 **In two landings:** the styles and the head first, one form as today; then the steps. **Checks:** the two test files,
 `e2e-desktop-certificate-discovery.mjs`, `e2e-desktop-long-names.mjs`, `e2e-desktop-tunnel.mjs`, the strip that moves the window on a Mac,

@@ -122,7 +122,7 @@ Read in the code of 0.3.104. "Same" means the same menu, with an icon and its na
 | A message (`TeamChat.tsx`) | Copy text, Show its agent, Show all | Same |
 | Clipboard (`ClipboardPanel.tsx`) | Paste into…, Copy to this device, Send to my other devices | Same, in "Beside" |
 | A path, a text (`pathMenu.ts`, `editMenus.ts`) | Reveal in the tree, Copy path; Cut, Copy, Paste, Select all, Open link, Copy link | Same |
-| Office (`Office.tsx`) | Its own menus | With t-15606 |
+| Office (`Office.tsx`) | Its own menus | With t-15606, by [office-checklist.md](office-checklist.md) |
 
 Keys are drawn as on a Mac; elsewhere ⌘ reads Ctrl and ⌥ reads Alt, as today.
 
