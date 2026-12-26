@@ -26,7 +26,7 @@ const type = (input: HTMLInputElement, value: string) => act(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
-const button = () => [...host.querySelectorAll<HTMLButtonElement>('[data-reach-proxy] button')].at(-1) as HTMLButtonElement;
+const button = () => [...host.querySelectorAll<HTMLButtonElement>('[data-reach-proxy] button:not(.kit-copy__btn)')].at(-1) as HTMLButtonElement;
 /** A sender that records what each press signed, with a real key, and answers `answer`. */
 function sender(answer: ProxyResult | (() => Promise<ProxyResult>) = {}) {
   const signed: agora.v1.IRemoteProxy[] = [];
@@ -46,6 +46,8 @@ describe('the public-name card', () => {
     await wait(() => card() !== null);
     expect(card()?.getAttribute('data-reach-proxy')).toBe('none');
     expect(host.textContent).toContain('agora remote proxy --trust-header');
+    // One child: `.set-item__meta` sets a dot between its children, which stood beside each command.
+    expect(card()?.querySelector('.set-item__meta')?.childElementCount).toBe(1);
     expect(host.querySelector('[data-reach-proxy] button, [data-reach-proxy] input')).toBeNull();
     expect(send).not.toHaveBeenCalled();
     // Nor without a signing device.
@@ -70,7 +72,7 @@ describe('the public-name card', () => {
     act(() => { host.querySelector<HTMLInputElement>('[data-reach-proxy] input[type=checkbox]')?.click(); });
     expect(button().disabled).toBe(false);
     await act(async () => { button().click(); });
-    await wait(() => signed.length === 1 && host.querySelector('[data-reach-proxy] [role="status"]') !== null);
+    await wait(() => signed.length === 1 && host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]') !== null);
     expect(send).toHaveBeenCalledTimes(1);
     expect(signed[0]).toMatchObject({ header: 'cf-connecting-ip', host: 'hub.example.com', signerDeviceId: 'browser' });
     expect(host.textContent).toContain('now answers to hub.example.com');
@@ -82,8 +84,8 @@ describe('the public-name card', () => {
     await type(name, 'hub.example.com'); await type(header, 'cf-connecting-ip');
     act(() => { host.querySelector<HTMLInputElement>('[data-reach-proxy] input[type=checkbox]')?.click(); });
     await act(async () => { button().click(); });
-    await wait(() => host.querySelector('[data-reach-proxy] [role="status"]') !== null);
-    expect(host.querySelector('[data-reach-proxy] [role="status"]')?.textContent).toContain('already set');
+    await wait(() => host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]') !== null);
+    expect(host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]')?.textContent).toContain('already set');
     expect(host.querySelector('[data-reach-proxy] [role="alert"]')).toBeNull();
   });
   it('says a refusal in words and signs again at the next press', async () => {
@@ -107,6 +109,25 @@ describe('the public-name card', () => {
       expect(card()?.getAttribute('data-reach-proxy')).toBe('cli');
       expect(host.querySelector('[data-reach-proxy] button')).toBeNull();
     }
+  });
+  it('gives the lines for cloudflared, folded, for the name typed or set, and none where it would not reach the hub', async () => {
+    const { send } = sender();
+    const lines = () => host.querySelector('[data-reach-tunnel] code.kit-copy__text')?.textContent;
+    await show(base, send);
+    expect(lines()).toBeUndefined();
+    const name = host.querySelector<HTMLInputElement>('[data-reach-proxy] input:not([type=checkbox])') as HTMLInputElement;
+    await type(name, 'Hub.Example.com.');
+    expect(lines()).toContain('- hostname: hub.example.com\n    service: https://127.0.0.1:7443\n');
+    expect(host.querySelector<HTMLDetailsElement>('[data-reach-tunnel]')?.open).toBe(false);
+    await type(name, 'not a name');
+    expect(lines()).toBeUndefined();
+    const proxy = { state: 'on' as const, hosts: ['a.example.com'], header: 'cf-connecting-ip' };
+    act(() => root.unmount()); root = createRoot(host);
+    await show({ ...base, proxy }, send);
+    expect(lines()).toContain('- hostname: a.example.com\n');
+    act(() => root.unmount()); root = createRoot(host);
+    await show({ ...base, proxy, listen: { addr: '192.0.2.7:7443', beyondLoopback: true, public: false } }, send);
+    expect(lines()).toBeUndefined();
   });
   it('speaks Turkish with its own words', async () => {
     setLanguage('tr');

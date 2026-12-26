@@ -237,7 +237,8 @@ Steps, on the server (the hub must already run on loopback with a screen passwor
          noTLSVerify: true
      - service: http_status:404
    ```
-   Use the port on the first line of `agora remote status`. Start the Cloudflare Access application for the same host
+   Use the port on the first line of `agora remote status`. The window gives the `ingress` lines filled in, to copy: Settings,
+   Sign-in and lock, "Lines for cloudflared". Start the Cloudflare Access application for the same host
    name now (above).
 3. **Tell the hub to trust it:**
    ```

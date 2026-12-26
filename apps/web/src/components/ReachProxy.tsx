@@ -9,8 +9,10 @@ import type { Device } from '../net/approval';
 import type { Reach } from '../net/hubReach';
 import { checkedHeader, checkedHost, remoteProxyErrorKey, signRemoteProxy } from '../net/remoteProxy';
 import { answerLost } from '../net/requestKey';
+import { tunnelLines } from '../net/tunnelLines';
 import { visible } from '../net/view';
-import { Button } from './kit';
+import { Icon } from './Icon';
+import { Button, CopyChip } from './kit';
 
 /** What a signed change came back with (`RemoteProxyResult`): the machine's own refusal and its one parameter, or none. */
 export interface ProxyResult { refusal?: string | null; refusalParam?: string | null }
@@ -19,12 +21,30 @@ export type SendProxy = (build: (device: Device, nodeId: string) => Promise<agor
 
 // A sentence whose commands are in backticks (the locale's): each command as code, the rest as text (as ProjectGitHub's CommandLine).
 function Commands({ text }: { text: string }) {
-  return <>{text.split(/(`[^`\n]+`)/).map((part, i) => part.length > 2 && part.startsWith('`') && part.endsWith('`')
+  // One element: `.set-item__meta` puts a dot between its children.
+  return <span>{text.split(/(`[^`\n]+`)/).map((part, i) => part.length > 2 && part.startsWith('`') && part.endsWith('`')
     ? <code key={i} className="rounded-xs bg-surface-2 px-1 py-px font-mono text-[0.92em]">{part.slice(1, -1)}</code>
-    : part)}</>;
+    : part)}</span>;
 }
 
-export default function ReachProxy({ proxy, send, reload, linkLive }: { proxy: Reach['proxy']; send?: SendProxy; reload: () => void; linkLive: boolean }) {
+// What `cloudflared` on that machine needs for this name, folded: most people never use it.
+function Tunnel({ host, listen }: { host: string; listen: Reach['listen'] }) {
+  const lines = tunnelLines(host, listen);
+  if (!lines) return null;
+  return (
+    <details className="group min-w-0 basis-full" data-reach-tunnel>
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-xs text-caption text-muted hover:text-ink pointer-coarse:min-h-11 max-[699px]:min-h-11 [&::-webkit-details-marker]:hidden">
+        <Icon name="chevron" className="size-3.5 transition-transform group-open:rotate-90 rtl:rotate-180 motion-reduce:transition-none" />{t('reach-proxy-tunnel')}
+      </summary>
+      <div className="mt-2 grid min-w-0 gap-2">
+        <span className="set-item__meta"><Commands text={t('reach-proxy-tunnel-hint')} /></span>
+        <CopyChip oneLine text={lines} label={t('reach-proxy-tunnel')} />
+      </div>
+    </details>
+  );
+}
+
+export default function ReachProxy({ proxy, listen, send, reload, linkLive }: { proxy: Reach['proxy']; listen?: Reach['listen']; send?: SendProxy; reload: () => void; linkLive: boolean }) {
   const id = useId();
   const [host, setHost] = useState('');
   const [header, setHeader] = useState('');
@@ -74,6 +94,7 @@ export default function ReachProxy({ proxy, send, reload, linkLive }: { proxy: R
         {linkLive && !waiting && <span className="set-item__end">
           <Button variant="danger-ghost" size="sm" disabled={busy} onClick={() => void change(false, own.host, own.header)}>{t('reach-proxy-turn-off', { host: visible(own.host) })}</Button>
         </span>}
+        <Tunnel host={own.host} listen={listen} />
       </div>
     );
   }
@@ -87,6 +108,7 @@ export default function ReachProxy({ proxy, send, reload, linkLive }: { proxy: R
       <label className="grid gap-1" htmlFor={`${id}-header`}><span className="set-item__name">{t('reach-proxy-header')}</span>
         <input id={`${id}-header`} className="min-h-11 font-mono text-body" dir="ltr" autoComplete="off" spellCheck={false} value={header} disabled={busy} onChange={(e) => setHeader(e.target.value)} placeholder="cf-connecting-ip" /></label>
       {bad && <span role="alert" className="set-item__meta text-danger">{bad}</span>}
+      {name && <Tunnel host={name} listen={listen} />}
       <p className="set-item__meta m-0" data-reach-proxy-warning>{t('reach-proxy-warning')}</p>
       <label className="flex items-center gap-2"><input type="checkbox" checked={ack} disabled={busy} onChange={(e) => setAck(e.target.checked)} /><span>{t('reach-proxy-ack')}</span></label>
       {words}

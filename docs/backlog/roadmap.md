@@ -713,5 +713,6 @@ Items already in M2 and M3 are not repeated here.
   the address (ffac1ec2b), A5.1 a new browser asks in and the owner approves with one press (01db8f3f5, b76ad0ca8), A5.2 allow and
   trust in one press (t-6758, a9c834801), A3 Tailscale on and off from the window (t-6760, e55a418f5).
   A3 includes the schema, node checks and signed hub relay (t-6760, `2ec5f5d20`, `7cd213980`, `ceae2855c`).
-  The A3 live check needs a real tailnet on the Mac. A4 covers the Cloudflare form (t-6679, **human**).
+  A4: a proxy's public name on and off from the window, signed (t-15510, t-6761, `189d4870e`, `3cc6a8f2b`), with the lines for `cloudflared`
+  to copy (t-15536). Left for a person: the A3 live check on a real tailnet on the Mac, and A4 with a real tunnel (t-6679, **human**).
   Each step gets a review before push, as recorded in the [decision log](decisions.md#decided-waiting-on-the-build).

@@ -153,7 +153,7 @@ export function ReachSettings({ load, address, toggle, sendProxy, linkLive = tru
         </div>
       )}
       {/* Without the machine's yes (`proxyFromWindow`) or a signing device the card only says the commands, and sends nothing. */}
-      {reach && <Suspense fallback={null}><ReachProxy proxy={reach.proxy} send={reach.proxyFromWindow ? sendProxy : undefined} reload={() => setFreshFrom(Date.now() + REACH_REUSE_MS)} linkLive={linkLive} /></Suspense>}
+      {reach && <Suspense fallback={null}><ReachProxy proxy={reach.proxy} listen={reach.listen} send={reach.proxyFromWindow ? sendProxy : undefined} reload={() => setFreshFrom(Date.now() + REACH_REUSE_MS)} linkLive={linkLive} /></Suspense>}
       <SettingsBlock><p className="set-item__meta m-0">{t('reach-https-note')}</p></SettingsBlock>
     </SettingsCard>
   );

@@ -1,0 +1,2 @@
+- The card for a public name gives the lines a Cloudflare Tunnel needs for that name and your Agora's port, ready to copy.
+- The commands in that card's sentences stand in the line again, without a stray dot beside them.
