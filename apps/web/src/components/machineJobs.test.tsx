@@ -96,6 +96,26 @@ describe("a machine's Jobs", () => {
     expect(rows()[3]?.textContent).toContain('Runs alone');
   });
 
+  it('says why a job did not finish, and only words of its own (t-13310)', () => {
+    const words = (reason?: string) => jobStateWords(job({ state: 'ended', reason }), NOW);
+    expect(['time_limit', 'memory_cap', 'node_restart', 'agent_gone', 'not_started_checkout', 'not_started_confinement', 'not_started_start', 'memory_cap_not_set'].map((r) => words(r))).toEqual([
+      'Stopped at its time limit', 'Stopped at its memory cap', 'Stopped when Agora restarted', 'Stopped with its agent', 'Not started: its folder could not be used',
+      'Not started: it could not be confined', 'Not started: its command could not run', 'Stopped: its memory cap could not be set'].map((w) => ({ words: w })));
+    for (const r of [undefined, '', '<b>new</b>', 'other']) expect(words(r)).toMatchObject({ words: 'Did not finish', title: expect.stringMatching(/^Ended before it finished/) });
+  });
+
+  it('says what a running job uses now, and its memory cap (t-12005)', () => {
+    const use = { cpuPermille: 254, memoryBytes: 1.2 * 2 ** 30, memoryPeakBytes: 2 ** 31, processes: 0, outliving: 0, children: [], atMs: NOW - 5000 };
+    const running = (over: Partial<JobV>) => { show(machine([job({ state: 'running', startedMs: NOW - 3 * MIN, ...over })])); return rowText(0); };
+    expect(running({ use })).toBe('Running · 3 min · 25% CPU · 1.2 GB');
+    expect(running({ use, memoryCapBytes: 8 * 2 ** 30 })).toBe('Running · 3 min · 25% CPU · 1.2 GB of 8.0 GB');
+    expect(running({ use: { ...use, cpuPermille: 0 } })).toBe('Running · 3 min · 1.2 GB'); // macOS measures no CPU: not "0%"
+    expect(running({ use: { ...use, atMs: NOW - 5 * MIN } })).toBe('Running · 3 min');
+    show(machine([job({ state: 'ended', reason: 'memory_cap', startedMs: NOW - 9 * MIN, endedMs: NOW - 2 * MIN, memoryPeakBytes: 8 * 2 ** 30, memoryCapBytes: 8 * 2 ** 30 })]));
+    openEnded();
+    expect(rowText(0)).toBe('Stopped at its memory cap · 7 min · 8.0 GB of 8.0 GB · 2 min ago');
+  });
+
   it('says why an exclusive job waits, from its side and from the others\'', () => {
     show(machine([job({ position: 1, waitsFor: 'exclusive', exclusive: true }), job({ position: 2, waitsFor: 'exclusive' })]));
     expect(rowText(0)).toBe('Next · Waiting to run alone');

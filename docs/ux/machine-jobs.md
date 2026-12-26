@@ -26,6 +26,8 @@ goes (AGENTS.md, the 2026-12-19 rule), so the before → now table is empty.
 
 ## 2. Two things ADR-0197 section 3 names that the data cannot give (accepted for this slice by agent-224, 2026-12-20)
 
+*Closed since (t-12005, t-13310, section 13), but for the last one.*
+
 - **A running job's CPU and memory.** The node reads a running job's scope for its figures (`jobs/run.rs`). But its `JobView` takes
   `memory_peak_bytes` and `cpu_ms` only from the run's outcome (`jobs/runner.rs`, where the job ends), and `JobChanged` is sent only
   when the state changes. So a running job can show only how long it has run, and its figures appear once it has ended.
@@ -94,7 +96,7 @@ now". That tells the owner the runner is on. In the Machines place row, an empty
   | done, exit 0 | `Finished` (success tone on the mark only) |
   | done, exit *n* > 0 | `Failed (exit n)` (danger tone on the mark only) |
   | done, exit −*s* | `Stopped by signal s` |
-  | ended | `Did not finish`, never a pass. Its title gives the reasons the state covers (`jobs/mod.rs` `Ended`): "Ended before it finished: its time limit, its memory cap, its agent stopped, the machine's Agora restarted, or it could not start". The one state covers all five, and `JobChanged` does not say which. |
+  | ended | Why, in words of its own (section 13); without a reason `Did not finish`, never a pass. Its title gives the reasons the state covers (`jobs/mod.rs` `Ended`): "Ended before it finished: its time limit, its memory cap, its agent stopped, the machine's Agora restarted, or it could not start". The one state covers all five, and `JobChanged` does not say which. |
   | cancelled | `Cancelled` |
 
   An ended job adds its run time (`ended_ms − started_ms`), its peak memory (memory words as in agent-resources.md), and when it
@@ -239,3 +241,26 @@ scrollable. This gets its own reachable row.
 - **Breakdown link:** it names the machine, "On laptop →" (the name in a `bdi`), and the popover closes before the window moves.
 - **Gallery (N6):** the gallery's blackview has five jobs (running, two waiting, a pass and a failure), with its own Output text and a
   Cancel that sends nothing. The reachable row is `gallery.machine-jobs`.
+
+## 13. What a running job uses, and why one did not finish (t-12005, t-13310)
+
+- **Running:** "Running · 4 min · 25% CPU · 2.4 GB of 8.0 GB". The figures come with `JobResources` and, after a reload, with the
+  snapshot (`JobChanged.resources`). The CPU is the share of the whole machine, as an agent's is. A zero was not measured and is left out
+  (macOS says no CPU), and so is a reading older than two minutes. "of 8.0 GB" is the job's memory cap, drawn only when it has one; an
+  ended job's peak memory says it too.
+- **Ended:** `JobChanged.reason` chooses the words, and is never drawn itself:
+
+  | Reason | Words |
+  |---|---|
+  | `time_limit` | `Stopped at its time limit` |
+  | `memory_cap` | `Stopped at its memory cap` |
+  | `memory_cap_not_set` | `Stopped: its memory cap could not be set` |
+  | `node_restart` | `Stopped when Agora restarted` |
+  | `agent_gone` | `Stopped with its agent` |
+  | `not_started_checkout` | `Not started: its folder could not be used` |
+  | `not_started_confinement` | `Not started: it could not be confined` |
+  | `not_started_start` | `Not started: its command could not run` |
+  | none (an older node), or one this window does not know | `Did not finish`, with the title that names all it can be |
+
+  The mark stays the neutral dashed ring.
+- **The jobs' share of the machine's load** is still said by no figure (section 2).

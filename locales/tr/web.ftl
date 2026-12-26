@@ -2831,7 +2831,17 @@ machine-jobs-failed = Başarısız (çıkış { $code })
 machine-jobs-signal = { $n } sinyaliyle durdu
 machine-jobs-signal-killed = Zorla sonlandırıldı.
 machine-jobs-signal-asked = Durması istendi.
-machine-jobs-not-finished = Bitmedi
+machine-jobs-not-finished = { $reason ->
+    [time_limit] Süre sınırında durduruldu
+    [memory_cap] Bellek sınırında durduruldu
+    [memory_cap_not_set] Durduruldu: bellek sınırı konulamadı
+    [node_restart] Agora yeniden başlayınca durdu
+    [agent_gone] Ajanıyla birlikte durdu
+    [not_started_checkout] Başlamadı: klasörü kullanılamadı
+    [not_started_confinement] Başlamadı: sınırlandırılamadı
+    [not_started_start] Başlamadı: komutu çalıştırılamadı
+   *[other] Bitmedi
+  }
 machine-jobs-not-finished-title = Bitmeden sona erdi: süre sınırı, bellek sınırı, ajanı durdu, bu makinedeki Agora yeniden başladı ya da başlayamadı
 machine-jobs-cancelled = İptal edildi
 machine-jobs-alone = Tek başına çalışır

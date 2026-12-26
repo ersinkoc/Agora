@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { sharedRefusal } from '../net/errorText';
 import { visible } from '../net/hidden';
 import { JOB_CAPABILITY, jobsInOrder, type JobV } from '../net/jobs';
-import { memoryWords } from '../net/agentResources';
+import { cpuWords, memoryWords, staleResources } from '../net/agentResources';
 import { agoWords, duration } from '../net/time';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
@@ -44,7 +44,11 @@ export function jobStateWords(j: JobV, now: number): { words: string; title?: st
       const said = SIGNAL_WORDS[-exit];
       return { words: t('machine-jobs-signal', { n: -exit }), ...(said ? { title: t(said) } : {}) };
     }
-    case 'ended': return { words: t('machine-jobs-not-finished'), title: t('machine-jobs-not-finished-title') };
+    // Its reason chooses the words; none, or one this window does not know, says all it can be.
+    case 'ended': {
+      const [words, any] = [t('machine-jobs-not-finished', { reason: j.reason ?? '' }), t('machine-jobs-not-finished', { reason: '' })];
+      return { words, ...(words === any ? { title: t('machine-jobs-not-finished-title') } : {}) };
+    }
     case 'cancelled': return { words: t('machine-jobs-cancelled') };
   }
 }
@@ -54,11 +58,19 @@ export function jobStateWords(j: JobV, now: number): { words: string; title?: st
 const markOf = (j: JobV) => (j.state === 'running' ? 'working' : j.state === 'waiting' ? 'idle' : j.state === 'done' && j.exit === 0 ? 'finished' : 'unknown');
 const failedOf = (j: JobV) => j.state === 'done' && (j.exit ?? 0) > 0;
 
+/** Its memory, of its cap when it has one: "1.2 GB of 8.0 GB". */
+const memoryFact = (j: JobV, bytes: number) => (bytes <= 0 ? '' : j.memoryCapBytes ? t('machine-of', { used: memoryWords(bytes), total: memoryWords(j.memoryCapBytes) }) : memoryWords(bytes));
+
+/** A running job's facts after its state: its share of the machine's processor and its memory now. A zero was not measured (macOS says no
+ *  CPU), and an old reading is not drawn. */
+const runningFacts = ({ use, ...j }: JobV, now: number) => (!use || staleResources(use, now) ? []
+  : [use.cpuPermille > 0 ? t('agent-use-cpu', { value: cpuWords(use.cpuPermille) }) : '', memoryFact(j, use.memoryBytes)].filter(Boolean));
+
 /** An ended job's facts after its state: how long it ran, its peak memory, when it ended. */
 function endedFacts(j: JobV, now: number): string[] {
   return [
     j.startedMs > 0 && j.endedMs >= j.startedMs ? ELAPSED(j.endedMs - j.startedMs) : '',
-    j.memoryPeakBytes > 0 ? memoryWords(j.memoryPeakBytes) : '',
+    memoryFact(j, j.memoryPeakBytes),
     j.endedMs > 0 ? agoWords(j.endedMs, now) : '',
   ].filter(Boolean);
 }
@@ -113,7 +125,7 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
   const name = who?.name ?? visible(j.agentId);
   const kind = t(`machine-jobs-class-${j.jobClass}`);
   const state = jobStateWords(j, now);
-  const facts = j.state === 'running' || j.state === 'waiting' ? [] : endedFacts(j, now);
+  const facts = j.state === 'running' ? runningFacts(j, now) : j.state === 'waiting' ? [] : endedFacts(j, now);
   const active = j.state === 'running' || j.state === 'waiting';
   const cancel = async () => {
     if (!actions.cancel) return;

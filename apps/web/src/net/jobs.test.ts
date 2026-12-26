@@ -1,6 +1,6 @@
 // ADR-0197 (t-12005): a machine's jobs from the hub's snapshot and events, kept by the hub's own rules (agora-hub projection/jobs.rs).
 import { describe, expect, it } from 'vitest';
-import { ENDED_KEPT, jobOf, jobsInOrder, withJob, type JobV } from './jobs';
+import { ENDED_KEPT, jobOf, jobsInOrder, withFigures, withJob, type JobV } from './jobs';
 import { applyEvent, emptyView, fromSnapshot, machines } from './view';
 
 const id = (n: number) => new Uint8Array(16).fill(n);
@@ -22,6 +22,16 @@ describe('a job from the wire', () => {
     expect(jobOf(wire(1, { state: 3, exit: 0 }))!.exit).toBe(0);
     expect(jobOf(wire(1, { state: 3, exit: -9 }))!.exit).toBe(-9);
     expect(jobOf(wire(1, { state: 4 }))!.exit).toBeUndefined();
+  });
+
+  it('reads why it ended, its memory cap, and what it uses while it runs (t-13310, t-12005)', () => {
+    const figures = { cpuPermille: 120, memoryBytes: 500, memoryPeakBytes: 700, atMs: 30 };
+    const over = { reason: 'time_limit', memoryCapBytes: 900, resources: figures };
+    expect(jobOf(wire(1, { state: 4, ...over }))).toMatchObject({ reason: 'time_limit', memoryCapBytes: 900 });
+    expect(jobOf(wire(1, { state: 4, ...over }))!.use).toBeUndefined();
+    expect(jobOf(wire(1, { state: 2, ...over }))).toMatchObject({ memoryCapBytes: 900, use: figures });
+    expect(jobOf(wire(1, { state: 2, ...over }))!.reason).toBeUndefined();
+    expect(Object.keys(jobOf(wire(1, { state: 4, reason: '', resources: null }))!)).toEqual(Object.keys(jobOf(wire(1, { state: 4 }))!));
   });
 
   it('refuses what the hub would not keep', () => {
@@ -107,6 +117,31 @@ describe('in the view', () => {
     expect(jobs(v)![0]!.state).toBe('waiting');
     change(v, { state: 2, startedMs: 20 });
     expect(jobs(v)![0]!.state).toBe('running');
+  });
+
+  it('keeps a running job\'s last figures, from its own machine and agent, until it ends', () => {
+    const v = emptyView();
+    online(v);
+    start(v);
+    const said = (over: object = {}, producerId = 'n1') => applyEvent(v, ++seq, { producerId, body: 'jobResources',
+      jobResources: { jobId: id(1), agentId: 'agent-1', cpuPermille: 120, memoryBytes: 500, atMs: 30, ...over } } as never);
+    said();
+    change(v, {});
+    said();
+    expect(jobs(v)![0]!.use).toBeUndefined();
+    change(v, { state: 2, startedMs: 20 });
+    said({ agentId: 'agent-2' }); said({ jobId: id(2) }); said({}, 'n2');
+    expect(jobs(v)![0]!.use).toBeUndefined();
+    said();
+    expect(jobs(v)![0]!.use).toMatchObject({ cpuPermille: 120, memoryBytes: 500, atMs: 30 });
+    change(v, { state: 2, startedMs: 20 });
+    said({ memoryBytes: 0 }); // nothing measured: the last stays
+    expect(jobs(v)![0]!.use).toMatchObject({ memoryBytes: 500 });
+    change(v, { state: 4, startedMs: 20, endedMs: 40, reason: 'agent_gone' });
+    said();
+    expect(jobs(v)![0]).toMatchObject({ state: 'ended', reason: 'agent_gone' });
+    expect(jobs(v)![0]!.use).toBeUndefined();
+    expect(withFigures(undefined, {})).toBeUndefined();
   });
 
   it('forgets the jobs at the machine\'s start, when it is forgotten, and when the agent is forgotten or starts in another project', () => {

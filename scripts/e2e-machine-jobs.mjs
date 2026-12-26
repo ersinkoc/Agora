@@ -1,7 +1,9 @@
 // t-12005 (ADR-0197 section 3, docs/ux/machine-jobs.md) in a real browser: a machine's Jobs. A node whose owner turned jobs on runs a shell
-// agent (agora-fake-agent over its own mesh socket) that hands it three jobs: one that fails, one that runs long, and one that must run alone.
-//   1. The Machines place's row lists the running job ("Running · …") and the waiting one ("Waiting to run alone"), with the jobs' count.
-//   2. Ended is folded; opened, the failed job says "Failed (exit 3)", and its Output shows the program's own text.
+// agent (agora-fake-agent over its own mesh socket) that hands it four jobs: one that fails, one over its time limit, one that runs long, and
+// one that must run alone.
+//   1. The Machines place's row lists the running job ("Running · …") and the waiting one ("Waiting to run alone"), with the jobs' count;
+//      the running one also says what it uses, where this machine gives a job a scope.
+//   2. Ended is folded; opened, the failed job says "Failed (exit 3)", and its Output shows the program's own text; the one over its time says so.
 //   3. A running job offers no Output yet (the node keeps a job's tail once it ended).
 //   4. The agent's breakdown says its jobs, not counted in its figures, with a link to its machine.
 //   5. The owner's Cancel asks once more, and the job then ends as Cancelled; the one that waited runs and finishes.
@@ -50,9 +52,11 @@ try {
   };
   const boom = await submit({ argv: ['sh', '-c', 'echo boom; exit 3'], class: 'test', note: 'fails on purpose', timeout_s: 60 });
   await mesh.tool('job_wait', { job_id: boom, timeout_s: 30 });
+  const over = await submit({ argv: ['sleep', '60'], class: 'bench', note: 'takes too long', timeout_s: 2 });
+  await mesh.tool('job_wait', { job_id: over, timeout_s: 30 });
   // Benchmarks, which take no memory cap (a test or build job is ended at once where this machine's job scopes cannot hold one), and
   // which run alone: the second waits for the first.
-  await submit({ argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'runs long', timeout_s: 900 });
+  const long = await submit({ argv: ['sh', '-c', 'echo started; while :; do i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; sleep 0.2; done'], class: 'bench', note: 'runs long', timeout_s: 900 });
   await submit({ argv: ['sh', '-c', 'sleep 1'], class: 'bench', note: 'runs alone', timeout_s: 60 });
 
   // 1. The Machines place's row.
@@ -63,6 +67,10 @@ try {
   check(await running.first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false), 'the machine lists its running job');
   const runText = await running.first().locator('.machine-jobs__state').innerText().catch(() => '');
   check(/^Running · /.test(runText), `it says how long it has run ("${runText}")`);
+  // Its figures need a scope of its own (docs/backlog/follow-ups.md): a machine without a user manager measures none.
+  const uses = await running.locator('.machine-jobs__state', { hasText: / [KMG]B/ }).first().innerText({ timeout: 40_000 }).catch(() => '');
+  if (uses || process.env.E2E_JOB_FIGURES) check(/^Running · .* · [\d.]+ [KMG]B$/.test(uses), `and what it uses now ("${uses}")`);
+  else console.log(`note a running job says no figures here (${long})`);
   const waitText = await list.locator('[data-job-state="waiting"] .machine-jobs__state').first().innerText().catch(() => '');
   check(/^Next · Waiting to run alone$/.test(waitText), `the exclusive job waits and says why ("${waitText}")`);
   check((await list.locator('.machine-jobs__head').innerText()).replace(/\s+/g, ' ').trim() === 'Jobs 1 running · 1 waiting', 'the head counts them');
@@ -75,6 +83,8 @@ try {
   const failedRow = list.locator('[data-job-state="done"]', { hasText: 'fails on purpose' }).first();
   const failText = await failedRow.locator('.machine-jobs__state').innerText().catch(() => '');
   check(/^Failed \(exit 3\)/.test(failText), `the failed job says its exit ("${failText}")`);
+  const overText = await list.locator('[data-job-state="ended"]', { hasText: 'takes too long' }).locator('.machine-jobs__state').innerText().catch(() => '');
+  check(/^Stopped at its time limit · /.test(overText), `the one over its time says so ("${overText}")`);
   await failedRow.locator('[data-job-output]').click();
   const panel = page.locator('[data-job-output-panel]');
   check(await panel.locator('pre', { hasText: 'boom' }).waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false), "its Output shows the program's own text");

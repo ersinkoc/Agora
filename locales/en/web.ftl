@@ -2960,7 +2960,17 @@ machine-jobs-failed = Failed (exit { $code })
 machine-jobs-signal = Stopped by signal { $n }
 machine-jobs-signal-killed = It was killed.
 machine-jobs-signal-asked = It was asked to stop.
-machine-jobs-not-finished = Did not finish
+machine-jobs-not-finished = { $reason ->
+    [time_limit] Stopped at its time limit
+    [memory_cap] Stopped at its memory cap
+    [memory_cap_not_set] Stopped: its memory cap could not be set
+    [node_restart] Stopped when Agora restarted
+    [agent_gone] Stopped with its agent
+    [not_started_checkout] Not started: its folder could not be used
+    [not_started_confinement] Not started: it could not be confined
+    [not_started_start] Not started: its command could not run
+   *[other] Did not finish
+  }
 machine-jobs-not-finished-title = Ended before it finished: its time limit, its memory cap, its agent stopped, this machine's Agora restarted, or it could not start
 machine-jobs-cancelled = Cancelled
 machine-jobs-alone = Runs alone

@@ -186,8 +186,9 @@ jobs.uncapped = on
 - On Windows, jobs and their child processes run below normal CPU priority. The runner also requests very low disk priority.
   Cancelling a job or reaching its time limit ends the whole group, including detached children. Windows refuses memory
   requests above the cap. A program that handles the refusal can keep running.
-- If a job under **Ended** says **Did not finish**, ask the agent that submitted it to call `job_status` with its
-  `job_id`. Look for `reason`, such as `time_limit` or `memory_cap`. For a job that started, `memory_cap_bytes` gives
+- A machine's **Jobs** say what a running job uses, and under **Ended** why one was stopped or never started. **Did not finish** alone
+  means that the machine's Agora is too old to say why. Its agent can read the same with `job_status`: `reason`, such as `time_limit`
+  or `memory_cap`, and, for a job that started, `memory_cap_bytes`,
   the limit enforced by the operating system. A value of `null` means no system cap. On macOS, Agora can still stop
   the job at its configured limit.
 - A job's whole log stays in `<data>/jobs/<agent>/` for a day (1 GiB for all), its path given by `job_status`. Nothing is written into

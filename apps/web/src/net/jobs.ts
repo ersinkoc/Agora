@@ -1,4 +1,5 @@
 import { visible } from './hidden';
+import { resourcesOf, type AgentResourcesV } from './agentResources';
 import { num, type Num } from './view';
 
 // ADR-0197 section 3 (t-12005, docs/ux/machine-jobs.md): the heavy jobs a machine runs for its agents, as its node reports them
@@ -30,6 +31,13 @@ export interface JobV {
   /** Once ended: its peak memory and CPU time (0: not read). */
   memoryPeakBytes: number;
   cpuMs: number;
+  /** Why it did not finish by itself, a word of the node's (`agora-protocol` `JOB_REASONS`; the hub lets no other through). Only ever
+   *  chooses between words of the window's own, never shown. */
+  reason?: string;
+  /** The most memory it may use; none when it has no cap or its node does not say. */
+  memoryCapBytes?: number;
+  /** What it uses while it runs (`job.resources.v1`). */
+  use?: AgentResourcesV;
   /** The agent's few words on what it is; untrusted text, through `visible()`; empty when none. */
   note: string;
 }
@@ -49,10 +57,11 @@ const CLASSES: Record<number, JobClass> = { 1: 'build', 2: 'test', 3: 'browser',
 const STATES: Record<number, JobState> = { 1: 'waiting', 2: 'running', 3: 'done', 4: 'ended', 5: 'cancelled' };
 const WAITS: Record<number, JobWaitsFor> = { 1: 'slot', 2: 'cpu', 3: 'memory', 4: 'exclusive' };
 
+type Figures = Parameters<typeof resourcesOf>[0];
 type Wire = {
   jobId?: Uint8Array | null; agentId?: string | null; jobClass?: number | null; exclusive?: boolean | null; state?: number | null;
   position?: number | null; waitsFor?: number | null; submittedMs?: Num; startedMs?: Num; endedMs?: Num; exit?: number | null;
-  memoryPeakBytes?: Num; cpuMs?: Num; note?: string | null;
+  memoryPeakBytes?: Num; cpuMs?: Num; note?: string | null; reason?: string | null; memoryCapBytes?: Num; resources?: Figures;
 };
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -71,6 +80,8 @@ export function jobOf(w: Wire | null | undefined): JobV | undefined {
   const note = w.note ?? '';
   if (!jobClass || !state || new TextEncoder().encode(note).length > NOTE_MAX) return undefined;
   const waiting = state === 'waiting';
+  const cap = num(w.memoryCapBytes);
+  const use = state === 'running' ? resourcesOf(w.resources) : undefined;
   const waitsFor = waiting ? WAITS[w.waitsFor ?? 0] : undefined;
   return {
     id: hex(w.jobId), agentId: w.agentId, jobClass, exclusive: !!w.exclusive, state,
@@ -79,6 +90,9 @@ export function jobOf(w: Wire | null | undefined): JobV | undefined {
     submittedMs: num(w.submittedMs), startedMs: num(w.startedMs), endedMs: num(w.endedMs),
     ...(state === 'done' ? { exit: w.exit ?? 0 } : {}),
     memoryPeakBytes: num(w.memoryPeakBytes), cpuMs: num(w.cpuMs),
+    ...(state === 'ended' && w.reason ? { reason: w.reason } : {}),
+    ...(cap > 0 ? { memoryCapBytes: cap } : {}),
+    ...(use ? { use } : {}),
     note: visible(note),
   };
 }
@@ -97,6 +111,8 @@ export function withJob(list: readonly JobV[] | undefined, job: JobV): JobV[] | 
   if (old) {
     if (old.agentId !== job.agentId || !activeJob(old) || (old.state === 'running' && job.state === 'waiting')) return list as JobV[] | undefined;
     jobs.splice(i, 1);
+    // Only the figures' own event brings them: the job said again keeps the last, its end drops them.
+    if (job.state === 'running' && old.use) job = { use: old.use, ...job };
   } else if (activeJob(job) && jobs.filter(activeJob).length >= ACTIVE_KEPT) return list as JobV[] | undefined;
   jobs.push(job);
   const ended = jobs.filter((j) => !activeJob(j));
@@ -105,6 +121,13 @@ export function withJob(list: readonly JobV[] | undefined, job: JobV): JobV[] | 
     jobs.splice(jobs.indexOf(oldest), 1);
   }
   return jobs;
+}
+
+/** A machine's jobs after a reading of one (`JobResources`): a running job of that agent only. */
+export function withFigures(list: readonly JobV[] | undefined, w: Figures & { jobId?: Uint8Array | null; agentId?: string | null }): JobV[] | undefined {
+  const use = resourcesOf(w);
+  const id = hex(w.jobId ?? new Uint8Array());
+  return use && list?.map((j) => (j.id === id && j.agentId === w.agentId && j.state === 'running' ? { ...j, use } : j)) || list as JobV[] | undefined;
 }
 
 /** A machine's jobs as the window shows them: running first (longest running first), then waiting by place in line, then ended,

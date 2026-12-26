@@ -504,8 +504,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and worktree); `clear` needs a new proof or a node-chosen id.
 - **After a killed node, one kind of a job's leftovers runs on** (t-12903, ADR-0197). The next node ends the job's session, not a child that
   made a session of its own and whose parent is gone (macOS, and on Linux a job with no scope). It needs the member kept while the job runs.
-- **A running job's figures are not shown yet, and three gaps stay** (ADR-0197 §3, t-12005). The node says them (`JobResources`) and the hub
-  puts the last ones into `JobChanged.resources`; the window's Jobs do not read them. Also: a job on macOS says its memory and no CPU (the
+- **Three gaps stay in a running job's figures** (ADR-0197 §3, t-12005). A job on macOS says its memory and no CPU (the
   runner reads only its tree's memory); a job on Linux with neither a scope nor a cap says nothing; and the jobs' share of the machine's
   load is not shown, so "the rest of the machine" still counts them (the breakdown's jobs line says so).
 - **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
@@ -699,9 +698,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   do. A window that is open, or opens, while the clock is wrong still forgets its own sign-in when the hub refuses it (`onRejected`,
   `apps/web/src/App.tsx`), so that browser asks for a sign-in although the hub kept the old one. A device's endorsement that looks ended
   is deleted at once. The node's webhook receipts read one clock too, but only one slot is reused, and only when all are full.
-- **Show why a job did not finish and whether it has a memory cap** (t-13310). The submitting agent can check
-  [`job_status`](../manual/mesh.md). The window shows **Did not finish** under **Ended**. The node
-  says both in `JobChanged` (`reason`, `memory_cap_bytes`) and the hub keeps them; the window's part is left.
 - **A phone does not say how many messages wait unread for an agent, or why** (t-14604, 2026-12-25, seen in the demo at 390 px). The
   count's chip is in the pane's head and on the tile of the wide window only; the phone's Home, Agents and agent page show neither.
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,

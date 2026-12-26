@@ -320,15 +320,19 @@ export const demoQuota: QuotaObs[] = [
 // to join waiting for the owner.
 export { GALLERY_NOW };
 const MB = 1024 * 1024;
-/** ADR-0197 (t-12005): blackview's jobs in the gallery: one running, two waiting, two ended (a pass and a failure). */
+/** ADR-0197 (t-12005): blackview's jobs in the gallery: one running with what it uses, two waiting, four ended (a pass, a failure, one at its
+ *  memory cap and one that did not start). */
 const galleryJob = (n: number, over: Partial<JobV>): JobV => ({ id: n.toString(16).padStart(32, '0'), agentId: 'g1', jobClass: 'test', exclusive: false, state: 'waiting',
   submittedMs: GALLERY_NOW - 9 * 60_000, startedMs: 0, endedMs: 0, memoryPeakBytes: 0, cpuMs: 0, note: '', ...over });
 export const galleryJobs: JobV[] = [
-  galleryJob(1, { agentId: 'g3', jobClass: 'build', state: 'running', startedMs: GALLERY_NOW - 4 * 60_000, note: 'cargo build --release -p agora' }),
+  galleryJob(1, { agentId: 'g3', jobClass: 'build', state: 'running', startedMs: GALLERY_NOW - 4 * 60_000, note: 'cargo build --release -p agora', memoryCapBytes: 8 * 1024 ** 3,
+    use: { cpuPermille: 254, memoryBytes: 2.4 * 1024 ** 3, memoryPeakBytes: 2.6 * 1024 ** 3, processes: 0, outliving: 0, children: [], atMs: GALLERY_NOW - 6_000 } }),
   galleryJob(2, { agentId: 'g1', position: 1, waitsFor: 'memory', note: 'cargo test -p agora-node' }),
   galleryJob(3, { agentId: 'g2', jobClass: 'browser', position: 2, waitsFor: 'slot', note: 'node scripts/e2e-flow.mjs' }),
   galleryJob(4, { agentId: 'g4', state: 'done', exit: 0, startedMs: GALLERY_NOW - 31 * 60_000, endedMs: GALLERY_NOW - 24 * 60_000, memoryPeakBytes: 1.9 * 1024 ** 3, cpuMs: 1_260_000, note: 'npm run test' }),
   galleryJob(5, { agentId: 'g2', jobClass: 'build', state: 'done', exit: 101, startedMs: GALLERY_NOW - 50 * 60_000, endedMs: GALLERY_NOW - 47 * 60_000, memoryPeakBytes: 3.1 * 1024 ** 3, cpuMs: 410_000, note: 'cargo clippy -- -D warnings' }),
+  galleryJob(6, { agentId: 'g1', state: 'ended', reason: 'memory_cap', startedMs: GALLERY_NOW - 75 * 60_000, endedMs: GALLERY_NOW - 63 * 60_000, memoryPeakBytes: 8 * 1024 ** 3, memoryCapBytes: 8 * 1024 ** 3, note: 'cargo test --workspace' }),
+  galleryJob(7, { agentId: 'g3', jobClass: 'browser', state: 'ended', reason: 'not_started_checkout', endedMs: GALLERY_NOW - 95 * 60_000, note: 'node scripts/e2e-office.mjs' }),
 ];
 /** The tail the gallery's Output shows (nothing is read from a machine). */
 export const galleryJobTail = 'Compiling agora-node v0.3.35\nCompiling agora v0.3.35\nwarning: unused import: `std::fmt`\n  --> crates/agora/src/main.rs:4:5\nFinished `release` profile [optimized] target(s) in 3m 52s';

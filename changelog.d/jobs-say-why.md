@@ -1,0 +1,1 @@
+- A machine's **Jobs** say what a running job uses (processor, memory, and its memory cap), and why an ended one did not finish: its time limit, its memory cap, a restart, or why it never started.

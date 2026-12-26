@@ -41,7 +41,7 @@ import { resumeReasonKey } from './directory';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
-import { JOB_CAPABILITY, jobOf, withJob, type JobV } from './jobs';
+import { JOB_CAPABILITY, jobOf, withFigures, withJob, type JobV } from './jobs';
 import { projectNames } from './projectNames';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { heardCpu, signed, type LifeV } from './agentLife';
@@ -1336,6 +1336,11 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const a = job && v.agents.get(q(job.agentId));
       const n = v.nodes.get(producer);
       if (job && a && a.nodeId === producer && n && !n.forgotten) n.jobs = withJob(n.jobs, job);
+      break;
+    }
+    case 'jobResources': {
+      const n = v.nodes.get(producer);
+      if (n) n.jobs = withFigures(n.jobs, e.jobResources);
       break;
     }
     case 'agentUnreadChanged': {
