@@ -425,11 +425,17 @@ fn a_subscriber_joining_mid_stream_gets_the_programs_style_and_input_modes() {
     h.kill().unwrap();
 }
 
+#[cfg(windows)]
+#[path = "terminal/busy_output.rs"]
+mod busy_output;
+#[cfg(windows)]
+use busy_output::with_busy_descendant;
+
 /// Removes a test's folder when the test ends, also when it panics: the descendant stops once its `STARTED` file is gone.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct RemoveOnDrop(std::path::PathBuf);
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
         let _ = std::fs::write(self.0.join("STOP"), b"");
@@ -440,7 +446,7 @@ impl Drop for RemoveOnDrop {
 /// F1480: a program that left a descendant outside the terminal's process group (its own session) writing to the terminal every
 /// 0.1 s, in `dir`; the descendant ends when `STOP` appears there or `dir` is removed (at most 30 s). `None` without `sh` and `setsid`.
 #[cfg(unix)]
-fn with_busy_descendant(dir: &std::path::Path, tail: &str) -> Option<TerminalHandle> {
+fn with_busy_descendant(dir: &std::path::Path, exits: bool) -> Option<TerminalHandle> {
     let setsid = std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("setsid").is_file()));
     if !sh_on_path() || !setsid {
@@ -450,6 +456,7 @@ fn with_busy_descendant(dir: &std::path::Path, tail: &str) -> Option<TerminalHan
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).unwrap();
     // The program goes on only once the descendant runs on its own.
+    let tail = if exits { "exit 3" } else { "sleep 30" };
     let script = format!(
         "setsid sh -c ': > STARTED; i=0; while [ -e STARTED ] && [ ! -e STOP ] && [ $i -lt 300 ]; do echo tick; i=$((i+1)); sleep 0.1; done' & \
          while [ ! -e STARTED ]; do sleep 0.05; done; echo LEADER-DONE; {tail}"
@@ -469,12 +476,12 @@ fn with_busy_descendant(dir: &std::path::Path, tail: &str) -> Option<TerminalHan
 
 /// F1480: the end of a program is seen while such a descendant keeps writing (the actor never goes idle), so the supervisor reports
 /// it and restarts a crash.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn the_end_is_seen_while_a_descendant_keeps_writing() {
     let dir = std::env::temp_dir().join(format!("agora-f1480-end-{}", std::process::id()));
     let _cleanup = RemoveOnDrop(dir.clone());
-    let Some(h) = with_busy_descendant(&dir, "exit 3") else {
+    let Some(h) = with_busy_descendant(&dir, true) else {
         return;
     };
     let end = Instant::now() + Duration::from_secs(5);
@@ -489,12 +496,12 @@ fn the_end_is_seen_while_a_descendant_keeps_writing() {
 }
 
 /// F1480: dropping the handle (a stop, which the supervisor does under its lock) returns while such a descendant keeps writing.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_stop_returns_while_a_descendant_keeps_writing() {
     let dir = std::env::temp_dir().join(format!("agora-f1480-stop-{}", std::process::id()));
     let _cleanup = RemoveOnDrop(dir.clone());
-    let Some(h) = with_busy_descendant(&dir, "sleep 30") else {
+    let Some(h) = with_busy_descendant(&dir, false) else {
         return;
     };
     let (tx, rx) = std::sync::mpsc::channel();
