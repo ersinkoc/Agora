@@ -830,6 +830,11 @@ impl HolderSession {
         self.asked().insert(agent.to_owned());
     }
 
+    /// The holder may still run `agent`, which this node does not track: a start of that id ends it first.
+    fn note_unsettled(&self, agent: &str) {
+        self.mine().entry(agent.to_owned()).or_insert(0);
+    }
+
     /// The holder has nothing of `agent` any more.
     fn forget(&self, agent: &str) {
         self.mine().remove(agent);
@@ -1512,21 +1517,19 @@ impl HolderHub {
         self.start_speaking.store(newest, Ordering::Release);
     }
 
-    /// `session` is not to be used any more (an agent it handed over could not be settled): the next start tries its holder again after
-    /// [`BACKOFF`], ending whatever that still holds that this node does not track.
+    /// An agent `session` handed over could not be settled. One whose link failed is not to be used any more: the next start tries its
+    /// holder again after [`BACKOFF`], ending whatever that still holds that this node does not track. One whose link is whole goes on:
+    /// this node's other agents run through it, and a second link would be refused while it is open. What was not ended there is ended
+    /// when a late holder answers, or before an agent of that id starts ([`Self::make_free`]).
     pub fn retire_session(&self, session: &HolderSession) {
+        if !session.gone() {
+            return;
+        }
         let mut st = self.st();
+        self.drop_gone(&mut st);
         let seat = &mut st.seats[session.place as usize];
-        if seat
-            .session
-            .as_ref()
-            .is_some_and(|s| s.start == session.start && s.pid == session.pid)
-        {
-            seat.session = None;
+        if seat.session.is_none() {
             seat.unavailable_until = Some(Instant::now() + BACKOFF);
-            let mut current = self.current();
-            current.drop_gone();
-            current.sessions[session.place as usize] = None;
         }
     }
 
@@ -1605,7 +1608,10 @@ impl HolderHub {
                 AgentState::Running => session.end_agent(&id),
                 AgentState::Exited { .. } => session.release(&id).map_err(to_io),
             };
-            all &= settled.is_ok();
+            if settled.is_err() {
+                session.note_unsettled(&id);
+                all = false;
+            }
         }
         for h in held {
             let id = h.info.info.agent.clone();
@@ -1613,7 +1619,10 @@ impl HolderHub {
                 AgentState::Running => session.end_agent(&id),
                 AgentState::Exited { .. } => session.release(&id).map_err(to_io),
             };
-            all &= settled.is_ok();
+            if settled.is_err() {
+                session.note_unsettled(&id);
+                all = false;
+            }
         }
         all
     }

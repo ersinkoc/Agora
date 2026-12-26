@@ -740,6 +740,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **An agent whose list names no keeper is taken up only by its start's own row** (ADR-0079, read in the code on 2026-12-26, not seen).
+  A run in a keeper whose entry in the agents' list has no keeper's name is taken up at the next start when the spawn record still has
+  its row. Without that row it is ended as an unknown one. One way to lose the name was mended (a keeper late at the node's start); a
+  test that removes the row, and a look at who else can clear the name of a run that lives in a keeper, are open.
 - **A one-machine board's card can still be lost when the node does not stop by itself** (t-15228). The answer to the agent comes before
   the write: the file is written every half second and at each stop. A crash, a kill or a power cut loses the changes since the last
   pass. Closing it means a write before each answer.

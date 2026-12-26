@@ -1487,6 +1487,87 @@ fn stop_agent(node: &Node, id: &str) -> Result<(), v1::ErrorInfo> {
         .map(|_| ())
 }
 
+/// The node's start ends an agent of the keeper that it does not know. A keeper that is late just then keeps the others: the node goes on
+/// with them through it, and so does the next node.
+#[cfg(unix)]
+#[test]
+fn an_agent_that_could_not_be_ended_at_the_start_costs_the_others_nothing() {
+    use agora_node::holder::HolderHub;
+    use agora_node::holder_link::{AgentInfo, AgentState, Held, StartRequest, TerminalInfo};
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("notended", &answering());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    all_answer(&node, &[&id], "one");
+    wait_for("the keeper in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    let first = pid_of(&node, &id);
+    drop(node);
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), first, "taken up");
+    let hub = node.holder_hub().expect("a hub");
+    let session = hub.holding(&id).expect("its session");
+    // One that the node does not know.
+    let (stray, _terminal) = session
+        .start(&StartRequest {
+            agent: "stray".into(),
+            argv: vec!["sleep".into(), "600".into()],
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            cols: 80,
+            rows: 24,
+            ..StartRequest::default()
+        })
+        .expect("the stray agent");
+    let handed = Held {
+        snapshot: None,
+        info: TerminalInfo {
+            info: AgentInfo {
+                agent: "stray".into(),
+                pid: stray,
+                state: AgentState::Running,
+            },
+            buffer_dropped: false,
+            buffer: Vec::new(),
+        },
+        terminal: None,
+        token: None,
+    };
+    let keeper = Stopped::new(session.pid);
+    // What the start does with it.
+    assert!(!HolderHub::end_unadopted(&session, vec![handed]));
+    hub.retire_session(&session);
+    drop(keeper);
+    wait_for("the keeper's answer", || session.late().is_none());
+    wait_for("the stray agent's end", || !alive(stray));
+    // Several passes of the loop.
+    std::thread::sleep(Duration::from_secs(2));
+    let found = hub.holding(&id).is_some();
+    let noted = node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0);
+    let second = rig.launch(&node);
+    let second_held = held(&node, &second);
+    drop((session, hub));
+    drop(node);
+    let node = rig.node();
+    let taken_up = alive(first)
+        && node
+            .supervisor
+            .lock()
+            .unwrap()
+            .agent_pids()
+            .iter()
+            .any(|(a, p)| a.as_str() == id && *p == first);
+    assert_eq!(
+        (found, noted, second_held, taken_up),
+        (true, true, true, true),
+        "(its keeper is known, the ledger names it, a new agent goes there, the next node takes it up)"
+    );
+    all_answer(&node, &[&id, &second], "two");
+}
+
 /// The processes that ever began as an agent of `rig` ([`noting`]).
 #[cfg(unix)]
 fn noted(rig: &Rig) -> Vec<u32> {
