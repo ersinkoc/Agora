@@ -1904,8 +1904,12 @@ taken: it trades the hot paths' speed). Code by crate (unstripped, `nm`): agora-
 6.2, agora-hub 3.5, prost 2.3, agora 1.7, agora-protocol 1.4, agora-tui 1.2, C and unnamed symbols 6.2; no single cheap cut.
 Since t-4458 the web app is stored raw deflate where that is smaller (1.4 MB for 5.5) and each file is inflated once, on its
 first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`); since
-t-6524 a browser that accepts gzip gets the stored stream in a gzip frame instead, with nothing compressed at request time. The
-estimated sizes after this change were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
+t-6524 a browser that accepts gzip gets the stored stream in a gzip frame instead, with nothing compressed at request time. Release
+builds pack with zopfli since t-15599 (the same format, searched for longer; other builds keep flate2, which is quick): 1,814,345 bytes
+instead of 1,888,176 for the same files, so the binary and every first load are about 4 % smaller. It costs about 40 s of processor
+time per release build, 10 s with four jobs. `scripts/check-web-size.mjs` still measures by level 9, so the budget below has no new
+room from it. The
+estimated sizes after t-4458 were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
 In the earlier 48.13 MB Windows x64 build, WHITE measured 4.6 MB in `.xdata` and 1.2 MB in `.pdata`. These PE tables carry the
 unwind metadata that ELF stores more compactly in `.eh_frame`.
 

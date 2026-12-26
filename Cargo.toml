@@ -43,6 +43,10 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Build scripts and what they use are not optimized by default; the packer of the embedded web app (crates/agora/build.rs) needs it.
+[profile.release.package.zopfli]
+opt-level = 3
+
 # The published CLI pays more at link time to keep the download smaller.
 [profile.release-lto]
 inherits = "release"

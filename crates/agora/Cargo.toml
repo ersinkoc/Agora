@@ -38,6 +38,8 @@ ring = { version = "0.17", default-features = false }
 # build.rs stores the embedded web app deflated (t-4458, ADR-0022's 40 MB binary budget); already in the tree through agora-adapters,
 # with the same pure-Rust backend.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Packs the same files about 4 % smaller in release builds, in the same format (t-15599): every download of the window and the binary.
+zopfli = { version = "0.8", default-features = false, features = ["std"] }
 
 [features]
 # t-6793 (ADR-0086 Amendment E, S8): the takeover drills' two seams, in a program built for them only (`--features test-seams`): the
