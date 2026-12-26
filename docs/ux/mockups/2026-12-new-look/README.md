@@ -1,0 +1,159 @@
+# 2026-12 New look: the window drawn anew (t-15602)
+
+Asked for by the maintainer on 2026-12-26: pages are hard to use, menus hard to find, the board's columns, tasks and buttons hard to
+see, and Settings must become far more visual. The direction, **everything has a name**, was chosen by the project leader on 2026-12-26
+from the first two pages. **It waits for the maintainer's word; no code of the window is written before it.**
+
+Drawn with today's tokens and made-up data (5 machines, 30 agents, 70 tasks), English and Turkish, dark and light, 1440 and 390.
+
+## Seeing it
+
+Copy the two `inter-latin*.woff2` files of a web build beside `index.html` (without them the system font draws), then open
+`index.html?page=<page>&theme=dark|light&lang=en|tr`. Pages: `kit`, `settings`, `board`, `agents`, `agentsfold`, `machines`, `home`,
+`homecalm`, `homenew`, `focus`, `connect`, `start`, `menus`, `chat`, `usage`. Below 700 px each shows its phone form.
+
+## The hand
+
+1. One bar at the left with names, counts and the projects. It folds to icons with tooltips and remembers it.
+2. A page, not a dialog over a dimmed window. A dialog stays for one short decision (Start an agent).
+3. A choice about looks is a picture of its result.
+4. A card has one clear action, the one its state asks for. Everything else is in its named menu.
+5. A menu button says its name, then its value ("Order Priority").
+6. The page's head says the answer, not the page's name, where there is one ("Three agents need you").
+
+## Before → now
+
+Nothing goes. "Moves" names the new place.
+
+| Today | Now |
+| --- | --- |
+| Icon bar without names; "Show names" in Settings | The named bar; folding it replaces the setting (a stored choice "no names" opens it folded) |
+| The project list beside Projects | In the bar: pinned first, scrolls by itself, the rest behind All projects, "+" adds one; the project's menu (Pin, Colour, Plan limits, Remove) on its row |
+| Right panel with six tabs | Closed by default; "Beside" in the page's ⋯ opens the same six by name, same keys |
+| Bottom bar: machines online | The bar's foot |
+| Bottom bar: working, needs you, unread | Counts on Agents, Needs you and Team chat in the bar |
+| Bottom bar: plan warning | Home's "Worth knowing", a warning mark on Usage in the bar, and the Start dialog's agent card |
+| Top bar: Search | The bar's second line, ⌘K as today |
+| Top bar: ⋯ (Tools, theme, Preview, Layout), Lock | The page's ⋯; Lock at the bar's foot |
+| Top bar: where you are | The chosen row in the bar and the page's head |
+| Settings: "Applies to" lines | One chip at the section's title. A section with two scopes says the second one on the row it belongs to |
+| Settings: rows and "More" | Pictures first; the remaining rows of a section stay under "More" on the same page |
+| Settings: theme gallery, theme editor, 40 card designs | "All 27", "Change colours", "40 designs" |
+| Board: Details, Give, Offer on every card | Press the card; Give is the button in To do; Offer in the card's ⋯ |
+| Board: five columns, the fifth cut off | Four open, Done folded to a strip with its count; any column folds |
+| Board: order and grouping, two unnamed switches | "Order" and "Columns by" |
+| Board: filters (roles, machines, priority) | "Anyone", "All labels", and the rest in ⋯ |
+| Agents: Machine, Project, Agent, State tabs | "Group" |
+| Agents: card design icon, lock icon | "View": Line, Card, Detailed, Tiles, Table (t-15603), "Working agents in detail", Card designs, Keep this order. A saved design draws as it is |
+| Agents: list width by dragging, group titles and colours | The same |
+| Agents: answering from the list | Only what today allows it for; everything else says Review |
+| Pane: Stop, Restart, chips | Stop stays visible while the agent works; Restart moves to the ⋯; chips are one named line |
+| Machines: Health, Plans, Map | All, Plans, Jobs, Updates, Map; the machine that needs a look comes first and says why |
+| Home: one request large, the rest in a list | Up to three requests side by side, "Needs you" in the bar shows all |
+| Home: Review, Unread, Overview, Changes, Finished | Ready for review, New messages, Working now; Changes and Finished follow below them |
+| Machines: a machine's page | An opened row holds what uses the most, its version and its actions; the whole page (permissions, settings, services) is one press further, as today |
+| Machines: Hub, Standby | Badges beside the name; a version is named in the row only where it differs |
+| Start: folder first, in three steps | One page. Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
+| Team chat: three columns | Two: rooms and people, then one conversation. Needs a reply, Mark all read, Archive in the ⋯ |
+| Usage: plans, tokens, context | The same facts; the fullest limit of a plan is a ring, the others bars |
+| Phone bar: Home, Agents, Projects, Team chat, Machines | The same; More stays behind the ⋯ at the top |
+
+Before a page is built, its rows of `scripts/reachable.json` are walked one by one against the drawing; this table is by subject, not
+by row.
+
+### Every line of today's menus
+
+Read in the code of 0.3.104. "Same" means the same menu, with an icon and its name.
+
+| Menu today | Lines | Now |
+| --- | --- | --- |
+| An agent's row (`agentMenu.tsx`, `CloseAgent.tsx`, the card's back) | Open, Open in new pane | Press the card; "Open beside" |
+| | Stop it, Resume, Start again | A button in the pane's head while it applies, and the same menu |
+| | Rename, Copy last reply, Mute this agent's sounds, Close agent | Same |
+| | History, Send an image | Same, under "Send a message" |
+| | Choose card design, the agent's colour | "Card and colour" |
+| | Show in Projects, Show machine | Same, last group "Go to" |
+| A pane (`Workspace.tsx`) | Terminal, Conversation, Files, Changes | The four named views in the pane's head |
+| | Split right, Split down, Move to…, Swap with…, Maximize, Restore, Take out of the tabs, Show… | "Split" beside the tabs, one named menu |
+| | Copy last reply, Copy agent name, Copy agent address, mute, Restart…, Close agent, Close pane, Reopen closed tab, Open in safe mode | The pane's ⋯ |
+| | Text size, Row height, Lines of history kept, Readable colours, Copy what I select, Sharper drawing | The pane's ⋯, group "Terminal"; also Settings, Terminal |
+| | Close other tabs, Close tabs to the right, Close all tabs here | A tab's own menu, same |
+| | What needs you next, The agent selected in the list | The empty pane's choices, same |
+| Layout (`LayoutMenu.tsx`) | Save layout as…, Saved layouts…, Export, Import…, Reset layout | "Split", last group "Layouts" |
+| A task (`BoardView.tsx`) | Details, Open its agent, Give to an agent, Move to, Move up, Move down, Copy task id | Same; "Offer to an idle agent" joins them |
+| A project (`SidebarProjects.tsx`) | Pin or Unpin, Colour, Plan limits…, Remove from list, its start and pause lines | Same, on its row in the bar |
+| A machine (`NetworkView.tsx`) | Start an agent here, New terminal, Agent settings, Clean up workspaces, Update to…, Pause all agents…, Restart Agora…, Rename…, Copy machine ID | The common ones as buttons in the opened row, all of them in its ⋯ |
+| A message (`TeamChat.tsx`) | Copy text, Show its agent, Show all | Same |
+| Clipboard (`ClipboardPanel.tsx`) | Paste into…, Copy to this device, Send to my other devices | Same, in "Beside" |
+| A path, a text (`pathMenu.ts`, `editMenus.ts`) | Reveal in the tree, Copy path; Cut, Copy, Paste, Select all, Open link, Copy link | Same |
+| Office (`Office.tsx`) | Its own menus | With t-15606 |
+
+Keys are drawn as on a Mac; elsewhere ⌘ reads Ctrl and ⌥ reads Alt, as today.
+
+### An agent on its own page, and the desktop app's first window (`focus`, `connect`)
+
+`focus`: the same head, facts and views as the agent's pane, with "Agents" as the way back. Every line that may stand above the terminal
+today (a request, an ended agent's actions, a preview, an address to open, a browser, a permission for helpers, the grant to type) keeps
+its place as one row with an icon and its button. On a phone it opens as the chat.
+
+`connect`: one form becomes three named steps, in the same window and with the same rules. The whole fingerprint is shown, all 32 pairs
+as `agora hub fingerprint` prints them; the box starts empty and Connect waits for it. Pasting a certificate is "I have a certificate
+file". The warnings stay: a certificate that changed, an address `agora desktop` filled in, another Agora asked for, the busy local
+address, and the ways back. This page decides whom the app trusts, so its slice is reviewed before it lands.
+
+## Three jobs on each page
+
+Presses counted on the drawings, from the page itself; typing not counted.
+
+| Page | Jobs |
+| --- | --- |
+| Settings | Change the theme 1 · change the language 1 · change the card design 1 |
+| Board | Accept a report 1 · give a task to an agent 2 · see only one label 2 |
+| Agents | See only who needs you 1 · open an agent 1 · stop an agent 1 (when open) |
+| Machines | See which one needs a look 0 · start an agent there 2 · free up disk space 2 |
+| Home | Allow a request 1 · answer a question 1 · open a report 1 |
+| Start | Start with the first choices 1 · another agent 2 · another machine 2 |
+| Team chat | Answer in the open room 1 · open another room 1 · open the task named in a message 1 |
+| Usage | See which plan is nearly used 0 · one project's tokens 2 · open the agent with the fullest context 1 |
+
+The Start page's first values are today's: the last choice for the project, else the machine's defaults; "Work in its own copy" is off
+unless it was on. A machine without the project's folder says so on its row. "Start here" opens the page with that machine, or project,
+chosen.
+
+## Departures from the rules, open
+
+- `visual-language.md`: hairlines round cards (it tells cards apart by tone); small tinted tiles for sections; a 224 px bar.
+- `visual-language.md`: in light, an amber **fill** is the bright amber with dark ink; amber text stays the dark one.
+- ADR-0024 Amendment C, "at most six places": Usage and Office are places today and stay so here, and Needs you is a row again. It is
+  a way into Home's queue with its count, not a second list. This needs the maintainer's yes with the pictures.
+
+## What the data does not hold
+
+Read in `schema/`: a task has no count of changed lines and no day it was added; a machine has no history of its load. None of them is
+drawn. The answers of a question reach the
+window as words, and Allow takes one of them (`AskChoices`), so they are drawn as a list, not as buttons. Contrast is measured (`contrast.md`), and
+the order of building is in `plan.md`. Not checked yet: keyboard order and the Turkish words, which are the drawer's and not yet the locale file's.
+
+## The audit of 2026-12-19, finding by finding
+
+Marked from the commit history and today's pictures; "this" means the drawing answers it and it is open until built.
+
+| Finding | State |
+| --- | --- |
+| Manage leaves the window | Mended, e10be59ae |
+| Health is half a place | Mended, e10be59ae |
+| Board's views are a faint strip | Mended (a project's tabs, Amendment C); the drawing adds icons and counts |
+| The right sidebar crowds the main area | Open: beside a project it still takes a quarter of the width. This: closed by default |
+| A request in up to nine places | Partly, b2eb572a3 (Home is the queue). This: the bar's count and Home |
+| An agent's link opens a page without the bar | Open: the full page still exists (`pages/Focus.tsx`). Not drawn |
+| Panes and places for the same subject | Kept on purpose, 3507b1a8b |
+| The phone's More is a second menu | Partly, 4b663b3e9 |
+| Two frames on the phone | Partly, a5f4d777e; Settings not checked |
+| Counts disagree | Partly, 703509e34 and 59857f818 (away agents). This needs one rule per number when it is built |
+| Desktop app's Connect and Flow permission windows | Open. Not drawn |
+| Starting takes five presses | Open. This: one, with the first choices |
+| Three kinds of row look the same in Team chat | Open. This: rooms and people apart, filters above |
+| Usage's list changes kind with the data | Open. This: no list, plans as cards |
+| "Limit 97 %" reads as a cap | Open. This: "97% of five hours used" |
+| Settings' search does not find "account" or "update" | Not checked today |
+| Office: seven controls, its own words | With t-15606 |
