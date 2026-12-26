@@ -724,6 +724,7 @@ impl Runner<'_> {
         // (`max`, `exhausted`) applies to it too and its note travels on. When the budget is used up the run blocks here, before
         // the branch, and the branch's own way is not taken.
         let at = run.step;
+        let sent_back = run.sent_back;
         self.follow(run, used, at, EdgeKey::Next, &check.next);
         // The check's edge must have arrived at the branch: when that edge is a back edge past its budget, its `exhausted` edge
         // goes on to another step instead, and that step is the run's next (the branch is no longer where the run stands).
@@ -737,6 +738,11 @@ impl Runner<'_> {
             (EdgeKey::IfFalse, if_false)
         };
         self.follow(run, used, branch, key, edge);
+        // t-15587: a branch may stand before its check in the file. Whether the task goes back is told by where the two edges led
+        // together, seen from the later of the two, not by the way over the branch: a passed check goes on to the review.
+        if matches!(run.phase, Phase::At) {
+            run.sent_back = sent_back || run.step <= at.max(branch);
+        }
         true
     }
 
@@ -1043,6 +1049,65 @@ next = "take"
         );
         assert_eq!(run.carried, None);
         assert!(!run.sent_back);
+    }
+
+    /// t-15587: wherever the branch stands, passed goes on to the review and failed goes back: above its check, and below it with the
+    /// step for a failed task between the two.
+    #[test]
+    fn a_check_sends_only_a_failed_task_back_wherever_its_branch_stands() {
+        let step = |id: &str, rest: &str| format!("[[steps]]\nid = \"{id}\"\n{rest}\n");
+        let decide = |failed: &str| {
+            step(
+                "decide",
+                &format!("kind = \"branch\"\nif_true = \"rev\"\nif_false = \"{failed}\""),
+            )
+        };
+        let give = |id: &str, next: &str| {
+            step(
+                id,
+                &format!("kind = \"give\"\nslot = \"{id}\"\nnext = \"{next}\""),
+            )
+        };
+        let head = "format = 1\nname = \"f\"\nslots = [\"dev\", \"fix\", \"rev\"]\n".to_string()
+            + &step("take", "kind = \"take\"\nnext = \"dev\"");
+        let work = give("dev", "wait")
+            + &step(
+                "wait",
+                "kind = \"wait\"\nfor = \"reported\"\nnext = \"check\"",
+            )
+            + &step(
+                "check",
+                "kind = \"check\"\nargv = [\"true\"]\nnext = \"decide\"",
+            );
+        let end = give("rev", "done")
+            + &step("done", "kind = \"ask\"\nfor = \"review\"\nnext = \"take\"");
+        let above = format!("{head}{}{work}{end}", decide("dev"));
+        let below = format!("{head}{work}{}{}{end}", give("fix", "wait"), decide("fix"));
+        for (text, back) in [(above, "dev"), (below, "fix")] {
+            let flow = parse(text.as_bytes()).unwrap();
+            let r = runner(&flow);
+            for (passed, slot, target) in [
+                (true, "rev", GiveTarget::Review),
+                (false, back, GiveTarget::Task { reopen: true }),
+            ] {
+                let mut used = FlowUse::default();
+                let mut run = r.start(&mut used);
+                r.advance(&mut run, task(TaskFact::Open), &mut used, NOW);
+                let given = Done::Given {
+                    claim_revision: 1,
+                    to: Holder::Task,
+                };
+                r.complete(&mut run, given, &mut used, NOW);
+                r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+                r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+                assert!(r.check_result(&mut run, ID, passed, None, &mut used));
+                assert_eq!(
+                    r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+                    self::give(slot, target, None),
+                    "{back}, passed: {passed}"
+                );
+            }
+        }
     }
 
     #[test]
