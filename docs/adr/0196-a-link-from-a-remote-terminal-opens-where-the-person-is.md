@@ -377,6 +377,10 @@ From the launcher step (step 3b, t-11342):
   without printing the address or trying a local browser.
 - Windows uses a native `agora-browser.exe` copy of the binary. This corrects the `.cmd` detail in option B so an address stays
   one argument and never passes through a batch interpreter. The copy enters `open-url` before CLI options or commands are read.
+  Each node start checks that the copy still holds the program's bytes. Since 2026-12-26 a note beside it (`agora-browser.exe.same`:
+  volume, file id, size, written and change time of both files) spares the reading while neither file changed. A missing, unreadable
+  or different note means the whole comparison. The start gives the copy its access again, which moves its change time,
+  so the copy is looked at before that and noted anew after it.
 - The node reads `links.open_in` at startup to install the helpers. Restart the node and launch a fresh terminal to change the
   environment. Each offer also checks the current policy. An unreadable policy or an unknown value keeps opens local.
 - With `auto`, Linux checks for a nonempty `DISPLAY` or `WAYLAND_DISPLAY`, macOS checks the Aqua bootstrap session and Windows checks

@@ -7486,13 +7486,15 @@ impl BrowserLauncher {
 
     pub fn install(home: &std::path::Path, program: &std::path::Path) -> io::Result<Self> {
         let bin = home.join("bin");
+        #[cfg(windows)]
+        let was = windows::FileFacts::of(&bin.join("agora-browser.exe"));
         ensure_private_dir(&bin)?;
         let mut files = vec![program.to_path_buf()];
         #[cfg(windows)]
         let browser = {
             // An untrusted URL must never go through a command interpreter.
             let path = bin.join("agora-browser.exe");
-            windows::place_browser_launcher(program, &path)?;
+            windows::place_browser_launcher(program, &path, was)?;
             files.push(path.clone());
             path
         };

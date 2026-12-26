@@ -5743,15 +5743,130 @@ const ASIDE: &str = ".aside-";
 
 static ASIDE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// ADR-0196 (t-11514): puts the node's own program at `path` as the browser launcher, at each node start. A launcher holding the same
-/// bytes as `program` is kept as it is (compared byte for byte, never by size and time alone), so one a program runs now is left
-/// alone. A different one is replaced; where Windows refuses that because it runs (an image in use may be renamed, not replaced), it
-/// is set aside under another name first. A set-aside copy that no program runs any more is removed at a later start.
-pub(crate) fn place_browser_launcher(program: &Path, path: &Path) -> io::Result<()> {
-    sweep_aside(path);
-    if same_bytes(program, path)? {
-        return Ok(());
+/// The end of the note's name beside the launcher ([`FileFacts`]): `<launcher>.same`.
+const SAME: &str = ".same";
+
+/// What tells whether a file is still the one that was compared, read without opening its content: which file it is, its size, when
+/// it was written and when anything of it last changed. Windows sets that last time itself at every write, and a program that puts the
+/// written time back does not put this one back with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct FileFacts {
+    volume: u64,
+    id: u128,
+    len: u64,
+    written: i64,
+    changed: i64,
+}
+
+impl FileFacts {
+    /// An error for a link, a folder, and a volume that gives no file id (FAT, some network shares).
+    pub(crate) fn of(path: &Path) -> io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FileBasicInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let (volume, id) = volume_file_id(&file)?;
+        // SAFETY: an all-zero structure is a valid out-buffer.
+        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: a live file handle with a correctly sized out-buffer.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle() as HANDLE,
+                FileBasicInfo,
+                (&mut basic as *mut FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if basic.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(Self {
+            volume,
+            id,
+            len: file.metadata()?.len(),
+            written: basic.LastWriteTime,
+            changed: basic.ChangeTime,
+        })
     }
+
+    /// The same file with the same content, whatever was done to its access meanwhile.
+    fn same_but_for_access(&self, other: &Self) -> bool {
+        Self {
+            changed: other.changed,
+            ..*self
+        } == *other
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "{:x} {:x} {} {} {}\n",
+            self.volume, self.id, self.len, self.written, self.changed
+        )
+    }
+}
+
+/// The note that `program` and `launcher`, as they are now, hold the same bytes.
+fn same_note(program: &FileFacts, launcher: &FileFacts) -> String {
+    format!("1\n{}{}", program.line(), launcher.line())
+}
+
+/// ADR-0196 (t-11514): puts the node's own program at `path` as the browser launcher, at each node start. A launcher holding the same
+/// bytes as `program` is kept as it is, so one a program runs now is left alone. The bytes are compared, never the size and the
+/// written time alone, unless the note beside the launcher says that these two files, unchanged since, were found the same: comparing
+/// 55 MB twice took part of every start, and about 500 ms of the first one after a copy. No note, one that cannot be read, or
+/// anything that differs from it means the whole comparison. The note stands in the launcher's own folder: who could write a false
+/// one could as well put another file in the launcher's place. `was`: the launcher's facts from before the caller made that folder
+/// private, which gives the launcher its access again and so moves its change time at every start.
+pub(crate) fn place_browser_launcher(
+    program: &Path,
+    path: &Path,
+    was: io::Result<FileFacts>,
+) -> io::Result<()> {
+    sweep_aside(path);
+    let mut note = path.as_os_str().to_owned();
+    note.push(SAME);
+    let note = PathBuf::from(note);
+    let before = FileFacts::of(program);
+    let noted = matches!((&before, &was, FileFacts::of(path)), (Ok(p), Ok(l), Ok(now))
+        if l.same_but_for_access(&now)
+            && std::fs::read_to_string(&note).is_ok_and(|n| n == same_note(p, l)));
+    if !noted && !same_bytes(program, path)? {
+        copy_browser_launcher(program, path)?;
+        // On the disk before the note is: after a power cut the note must not vouch for a copy that never got there.
+        if let Err(e) = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.sync_all())
+        {
+            // Operational log, not UI text. The launcher is in place; the next start compares it.
+            crate::log_line(format_args!(
+                "open-url: the launcher's copy is not noted: {e}"
+            ));
+            return Ok(());
+        }
+    }
+    // Only for the program as it was before the bytes were read, and still is. A note that cannot be written costs the next start the
+    // comparison, nothing else.
+    if let (Ok(p), Ok(now), Ok(l)) = (before, FileFacts::of(program), FileFacts::of(path)) {
+        if p == now {
+            let _ = crate::write_private(&note, same_note(&p, &l).as_bytes());
+        }
+    }
+    Ok(())
+}
+
+fn copy_browser_launcher(program: &Path, path: &Path) -> io::Result<()> {
     match crate::install_launcher(program, program, path) {
         // Only Windows' refusal to replace an image in use (access denied, or a sharing violation) sets the old one aside; any other
         // failure leaves the start without a launcher, as before. Between the rename and the new copy the name is missing for a
@@ -5827,7 +5942,7 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod browser_launcher_tests {
-    use super::{place_browser_launcher, same_bytes};
+    use super::{place_browser_launcher, same_bytes, FileFacts};
     use std::os::windows::fs::MetadataExt;
     use std::path::Path;
 
@@ -5860,11 +5975,11 @@ mod browser_launcher_tests {
         std::fs::copy(system.join("whoami.exe"), &new).unwrap();
         let launcher = root.join("agora-browser.exe");
 
-        place_browser_launcher(&old, &launcher).unwrap();
+        place_browser_launcher(&old, &launcher, FileFacts::of(&launcher)).unwrap();
         assert!(same_bytes(&old, &launcher).unwrap());
         let first = created(&launcher);
         std::thread::sleep(std::time::Duration::from_millis(50));
-        place_browser_launcher(&old, &launcher).unwrap();
+        place_browser_launcher(&old, &launcher, FileFacts::of(&launcher)).unwrap();
         assert_eq!(
             created(&launcher),
             first,
@@ -5883,7 +5998,7 @@ mod browser_launcher_tests {
             crate::install_launcher(&new, &new, &launcher).is_err(),
             "a running launcher cannot be replaced in place"
         );
-        place_browser_launcher(&new, &launcher).unwrap();
+        place_browser_launcher(&new, &launcher, FileFacts::of(&launcher)).unwrap();
         assert!(
             same_bytes(&new, &launcher).unwrap(),
             "the newer node's launcher is in place"
@@ -5892,17 +6007,95 @@ mod browser_launcher_tests {
         assert!(running.try_wait().unwrap().is_none(), "and keeps running");
 
         // A later start while it still runs keeps it aside; once it has ended, the next start removes it.
-        place_browser_launcher(&new, &launcher).unwrap();
+        place_browser_launcher(&new, &launcher, FileFacts::of(&launcher)).unwrap();
         assert_eq!(set_aside(&root), 1);
         running.kill().unwrap();
         running.wait().unwrap();
-        place_browser_launcher(&new, &launcher).unwrap();
+        place_browser_launcher(&new, &launcher, FileFacts::of(&launcher)).unwrap();
         assert_eq!(
             set_aside(&root),
             0,
             "a set-aside copy no program runs is removed"
         );
         assert!(same_bytes(&new, &launcher).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The check at a node's start reads neither file while both are the ones it compared: a launcher nobody may read just then is no
+    /// obstacle. Whatever changed in one of them, or in the note, brings the comparison back.
+    #[test]
+    fn a_launcher_found_the_same_is_not_read_again_until_something_changed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("agora-browser-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (program, bin) = (root.join("agora.exe"), root.join("bin"));
+        let launcher = bin.join("agora-browser.exe");
+        let note = bin.join("agora-browser.exe.same");
+        std::fs::write(&program, vec![7u8; 200_000]).unwrap();
+        // As a node's start does it: the folder is made private each time, which gives the launcher its access again.
+        let place = || crate::BrowserLauncher::install(&root, &program);
+        // Whether a start reads the launcher: with it held by a program that shares it with nobody, a reader is refused.
+        let reads = || {
+            let _held = std::fs::File::options()
+                .read(true)
+                .share_mode(0)
+                .open(&launcher)
+                .unwrap();
+            place().is_err()
+        };
+        // One byte changed, with the size and the written time as they were.
+        let change = |p: &Path, byte: u8| {
+            use std::os::windows::fs::FileExt;
+            let f = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(p)
+                .unwrap();
+            let t = f.metadata().unwrap().modified().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            f.seek_write(&[byte], 150_000).unwrap();
+            f.set_modified(t).unwrap();
+            assert_eq!(f.metadata().unwrap().modified().unwrap(), t);
+        };
+
+        place().unwrap();
+        assert!(!reads(), "not even at the first start after the copy");
+        assert!(!reads());
+
+        change(&launcher, 8);
+        assert!(reads(), "a changed launcher is compared");
+        place().unwrap();
+        assert!(same_bytes(&program, &launcher).unwrap(), "and replaced");
+        assert!(!reads());
+
+        change(&program, 9);
+        assert!(reads(), "a changed program is compared");
+        place().unwrap();
+        assert!(same_bytes(&program, &launcher).unwrap());
+
+        // Another file with the same bytes in the launcher's place, no note, a note cut short: compared, kept, and noted again.
+        let copy = root.join("copy");
+        std::fs::copy(&launcher, &copy).unwrap();
+        std::fs::rename(&copy, &launcher).unwrap();
+        assert!(reads());
+        place().unwrap();
+        assert!(!reads());
+        std::fs::remove_file(&note).unwrap();
+        assert!(reads());
+        place().unwrap();
+        let whole = std::fs::read(&note).unwrap();
+        std::fs::write(&note, &whole[..whole.len() - 3]).unwrap();
+        assert!(reads());
+        place().unwrap();
+        assert!(!reads());
+
+        std::fs::remove_file(&launcher).unwrap();
+        place().unwrap();
+        assert!(
+            same_bytes(&program, &launcher).unwrap(),
+            "a missing launcher comes back"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

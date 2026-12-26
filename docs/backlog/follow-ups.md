@@ -615,12 +615,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Measured on 0.3.102 (2026-12-26, i9-11980HK, Defender on, the node alone in a scratch home, 10 starts each, from the launch to
   "The local service is running"): warm, median 209 ms with a project and 159 ms without. The first start of a newly copied program
   took 706 and 617 ms: about 480 ms pass before its first log line. The same program in another new home is fast (123 to 142 ms).
-  - **The second start of a home took about 500 ms more** (every home tried). The cause is the check of
-    `<home>/bin/agora-browser.exe` (`place_browser_launcher`), which the first start copied.
-    With `links.open_in = here` the second start took 137 and 158 ms. A new release copies the helper again,
-    so by reading the start after an update's first one is slow too.
-  - The same check reads both 55 MB files at every start, about 45 ms of a warm one (six and ten starts compared).
-  - Possible mend: check the helper beside the start, not in it. Decide what an agent started before the check ends gets as `BROWSER`.
+  The second start of a home took about 500 ms more, because the check of `<home>/bin/agora-browser.exe` read the new copy whole.
+  Mended the same day: with the note beside it (ADR-0196) the second start's median went from 610 to 146 ms (eight homes each).
+  Left: the first start of a new program file, and the first start after a boot.
 
 ## Previews (ADR-0088)
 
