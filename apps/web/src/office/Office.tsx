@@ -1,6 +1,7 @@
 import { assignMachineColours, knownMachineIds, useMachineColours, machineColourVar } from '../net/machineColour';
 import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import './officeWords';
+import { MachineDirectory } from './MachineDirectory';
 import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
 import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
@@ -139,7 +140,7 @@ function Legend() {
 // with the phone's guard; the Office draws no request card and answers nothing. A close-up's Answer is then in a bar at the bottom of the
 // screen (t-3326, gap 19), as the agent screen's own Allow and Deny are.
 // `onMessages`: Team chat at the messages written to an agent, as its tile's unread chip opens it (t-3326, gap 18).
-export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+export default function Office({ planOnly = false, onShowScene, state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { planOnly?: boolean; onShowScene?: () => void; state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   // t-4478: the shell's right sidebar draws the requests while it is open; the campus column then points to it.
   const inSidebar = useContext(SidebarNeeds);
@@ -174,6 +175,19 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   // t-3145: the stage is narrow (under 28rem): the busiest labels are fewer (NARROW_LABEL_LIMIT). Set where the insets are measured.
   const [narrowStage, setNarrowStage] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const directoryOnly = planOnly || unavailable;
+  const [expanded, setExpanded] = useState(false);
+  const [filtering, setFiltering] = useState(false);
+  const [searchKey, resetSearch] = useState(0);
+  const inspector = useRef<HTMLElement>(null);
+  const phone = !!onHandOff;
+  const phoneScene = phone && !directoryOnly;
+  const collapsed = phoneScene && !expanded;
+  const resetDirectory = useCallback(() => {
+    resetSearch((key) => key + 1);
+    setFiltering(false);
+    setExpanded(true);
+  }, []);
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // t-3145: a touch screen gets the controls in its own words (tap, pinch), not a mouse's.
@@ -209,13 +223,14 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
 
   const visit = useCallback((location?: OfficeSelection) => {
     window.clearTimeout(focusTimer.current);
+    resetDirectory();
     setPicked(location);
     setWalkKey((key) => location?.floor && key === officeKey(location.machine, location.floor) ? key : undefined);
     setRouteKey(undefined);
     setPane('places');
     setRepository(undefined);
     setInvestigation(undefined);
-  }, []);
+  }, [resetDirectory]);
   /** Fly to a machine's (or a floor's) first agent that needs you: its floor first, then its desk a beat later. */
   const focusNeedsYou = useCallback((entry: OfficeBuilding, floorId?: string) => {
     const target = needsYouTarget(entry, floorId);
@@ -225,6 +240,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     focusTimer.current = window.setTimeout(() => visit(target), 700);
   }, [picked?.machine, picked?.floor, visit]);
   const showCampus = () => {
+    resetDirectory();
     setPicked(undefined);
     setWalkKey(undefined);
     setRouteKey(undefined);
@@ -233,11 +249,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     setInvestigation(undefined);
   };
   const showRepository = useCallback(() => {
+    resetDirectory();
     setPicked(undefined);
     setRouteKey(undefined);
     setWalkKey(undefined);
     setPane('github');
-  }, []);
+  }, [resetDirectory]);
   // The way into the GitHub pane: on top of that pane, at the end of Campus (audit round 3 Gap 11: Campus leads with what is live).
   const githubRow = <div className="office-section office-provider">
     <button type="button" className="office-row" aria-pressed={pane === 'github'} onClick={showRepository}>
@@ -249,12 +266,16 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (node && deliveries?.length) engine.current?.deliverRepository(node, deliveries.length);
   }, []);
   const showRoute = (next?: OfficeActivity) => {
-    if (next) setWalkKey(undefined);
+    if (next) {
+      setWalkKey(undefined);
+      if (planOnly) onShowScene?.();
+    }
     setRouteKey(next?.key);
   };
   const route = routeKey ? routes.get(routeKey) : undefined;
   const scopedCampus = (pane === 'campus' || pane === 'github') && !!project && !route;
   const sceneBuildings = scopedCampus ? project.buildings : buildings;
+  const campusPlaces = useMemo(() => project ? officePlaces(project.buildings) : places, [project, places]);
   const repositoryBoard = pane === 'github' && project ? boards.find((entry) => !entry.writer && sameProject(entry.projectId, project.id)) : undefined;
   const investigationTarget = pane === 'github' && project && investigation && sameProject(investigation.projectId, project.id) ? investigation : undefined;
   const investigationPoint = investigationTarget?.point;
@@ -325,7 +346,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const labelLimit = narrowStage ? NARROW_LABEL_LIMIT : LABEL_LIMIT;
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode, labelLimit, (floor?.agents.length ?? 0) - deskAgents.length) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
-  const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
+  const walking = !directoryOnly && !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   // The camera's own controls: buttons on a wide stage, one View menu on a narrow one (t-3145), the same words and actions.
   const stopTour = useCallback(() => setTour(undefined), []);
   const startTour = useCallback(() => {
@@ -414,13 +435,17 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const agentUnread = agent && building ? officeUnread(tile, building.online) : 0;
   // The request open under its Campus row (t-2950).
   const [answering, setAnswering] = useState<string>();
+  const onFiltering = (active: boolean) => {
+    setFiltering(active);
+    if (active) setAnswering(undefined);
+  };
   const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
   // T44 (`useAnswerGuard`, as the side panel's): one guard for every card the Office draws. Their answers do nothing for a short dwell
   // after anything that moves them changed: the Campus rows above them (the recall cues too) and the one open, the agent in its close-up, the rail's tab,
   // the Office covering the window or not, the notice above them, a card's request or status, a card gone (answered, or an unknown switch
   // dismissed); and nothing answers while the link is down.
   const guard = useAnswerGuard(approvals.map((approval) => approval.id), (status) => officeAskLayout({
-    whole: whole ?? false, pane, closeUp: agentAsks?.map((approval) => approval.id).join(' '), answering, rows: campus.needsYou.map((entry) => entry.location.agent ?? ''),
+    whole: whole ?? false, pane: JSON.stringify([pane, directoryOnly, collapsed, filtering, projectId]), closeUp: agentAsks?.map((approval) => approval.id).join(' '), answering, rows: campus.needsYou.map((entry) => entry.location.agent ?? ''),
     notice, recalls: recalling.map((cue) => [cue.id, cue.phase, cue.task ?? '']), route: !!route, unavailable,
     requests: [...asking.values()].flat().map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
   }), link !== 'live');
@@ -535,7 +560,17 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   }, []);
 
   useEffect(() => {
-    if (!host.current || !labels.current || unavailable) return;
+    if (directoryOnly) {
+      window.clearTimeout(focusTimer.current);
+      setTour(undefined);
+      setWalkKey(undefined);
+      setRouteKey(undefined);
+      setRecallCues([]);
+      timeInitialized.current = false;
+      booted.current = false;
+      return;
+    }
+    if (!host.current || !labels.current) return;
     let scene: OfficeScene;
     try {
       scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu, stopTour);
@@ -548,13 +583,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
+  }, [hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
 
   // t-3145: on a narrow stage (the compact one of office.css, 28rem) the title card and the controls cover much of the canvas; the
   // scene frames the campus between them. Measured when any of the three changes size, never per frame.
   useEffect(() => {
     const stage = host.current;
-    if (!stage || unavailable || typeof ResizeObserver === 'undefined') return;
+    if (!stage || directoryOnly || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
       const box = stage.getBoundingClientRect();
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -568,16 +603,16 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     for (const element of [stage, topBar.current, hud.current]) if (element) observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
+  }, [hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository]);
 
   useEffect(() => {
-    if (!hasBuildings || unavailable) return;
+    if (!hasBuildings || directoryOnly) return;
     const scene = engine.current;
     if (!scene) return;
     const preset = resolveTimeOfDay(timeMode, new Date());
     scene.setTimeOfDay(preset, !timeInitialized.current);
     timeInitialized.current = true;
-  }, [hasBuildings, unavailable, timeMode, timeTick]);
+  }, [hasBuildings, directoryOnly, timeMode, timeTick]);
 
   useEffect(() => {
     const scene = engine.current;
@@ -595,6 +630,17 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     booted.current = link === 'live';
   });
 
+  useEffect(() => {
+    const rail = inspector.current;
+    if (!rail || collapsed) return;
+    rail.scrollTop = 0;
+    if (phone && rail.parentElement) {
+      const parent = rail.parentElement;
+      const top = rail.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop;
+      parent.scrollTo?.({ top: phoneScene ? top : 0 });
+    }
+  }, [phone, collapsed, phoneScene, pane, picked]);
+
   if (!hasBuildings) return <div className="fleet-map fleet-map--empty"><p className="muted">{t('machines-empty')}</p></div>;
 
   const total = sceneBuildings.reduce((sum, item) => sum + item.floors.reduce((n, level) => n + level.agents.length, 0), 0);
@@ -607,6 +653,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const hint = leftOut <= 0 ? undefined : !building ? (campusTags ? 'office-more-tags' : 'office-more-buildings')
     : !floor ? 'office-more-floors' : 'office-more-agents';
   const showPlaces = () => {
+    resetDirectory();
     setPane('places');
     if (panel !== 'open') setPanel('open');
   };
@@ -619,10 +666,32 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const selectFloor = (id: string) => building && visit({ machine: building.id, floor: id || undefined });
   const selectAgent = (id: string) => building && floor && visit({ machine: building.id, floor: floor.id, agent: id });
 
+  const messagesToggle = <button type="button" className="kit-btn kit-btn--sm office-messages" role="switch"
+    aria-checked={pane === 'traffic'} onClick={() => {
+      resetDirectory();
+      setPane(pane === 'traffic' ? (building ? 'places' : 'campus') : 'traffic');
+      setRepository(undefined);
+      setInvestigation(undefined);
+      setRouteKey(undefined);
+      if (!directoryOnly) setPanel('open');
+    }}><Icon name="chat" />{t('office-activity')}{trafficNew > 0 && <span className="office-numeric">{trafficNew}</span>}</button>;
+  const projectFilter = <label className="office-project-filter">
+    <select aria-label={t('office-campus-project')} title={project ? visible(project.name) : t('office-campus-project')}
+      value={project?.id ?? ''} onChange={(event) => {
+        setProjectId(event.target.value);
+        setRouteKey(undefined);
+      }}>
+      <option value="">{t('office-campus-all-projects')}</option>
+      {projects.map(({ id, name }) => <option key={id} value={id}>{visible(name)}</option>)}
+    </select>
+    <Icon name="chevronDown" />
+  </label>;
+  const waiting = campus.needsYou[0];
+  const waitingId = waiting?.location.agent;
   return (
     <div className="office-shell" ref={shell}>
-      <div className="office" data-panel={panel}>
-        <div className="office-stage">
+      <div className="office" data-panel={panel} data-plan={directoryOnly || undefined} data-phone-scene={phoneScene || undefined}>
+        {!directoryOnly && <div className="office-stage">
           <div className="office-viewport" ref={host} data-scene-label={t(walking ? 'office-walk-scene' : 'office-scene')}>
             <div className="office-labels" ref={labels} data-map-labels={mapLabels}>
               {!unavailable && investigationPoint && repositoryBoard && <button className="office-tag office-route-tag" data-point={investigationPoint}
@@ -719,7 +788,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
                 <button type="button" className="office-tag office-label-more" data-more="" data-point={officeKey(building.id, floor.id)}
                   data-sig={`labels:${labelPlan.more}`} hidden aria-label={t('office-labels-more', { count: labelPlan.more })}
-                  title={t('office-labels-more', { count: labelPlan.more })} onClick={() => setPane('places')}>{`+${labelPlan.more}`}</button>}
+                  title={t('office-labels-more', { count: labelPlan.more })} onClick={showPlaces}>{`+${labelPlan.more}`}</button>}
               {!unavailable && !walking && !route && building && floor && !agent && floor.hasBoard && floor.tasks.length > 0
                 && <BoardTag point={boardKey(building.id, floor.id)} tasks={floor.tasks}
                   onOpen={taskBoard ? (trigger) => void openBoard(projectBoardKey(taskBoard), trigger) : undefined} />}
@@ -727,7 +796,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
             </div>
-            {unavailable && <p className="office-fallback" role="status">{t('office-unavailable')}</p>}
+
           </div>
 
           {/* t-3145: the title card and the breadcrumb share the stage's top (office.css), measured together for the scene's inset. */}
@@ -807,6 +876,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               </div>
               {!walking && !route && <button type="button" className="kit-btn kit-btn--sm office-button office-narrow-only" aria-expanded={fieldsOpen}
                 aria-controls={fieldsId} onClick={() => setFieldsOpen((open) => !open)}>{t('office-fields')}</button>}
+              {!walking && messagesToggle}
               {viewActions.map((action) => <button key={action.key} type="button" className={`kit-btn kit-btn--sm office-button office-wide-only${action.key === 'motion' ? ' office-motion' : ''}`}
                 aria-pressed={action.pressed} onClick={action.run}>{action.label}</button>)}
               {/* t-3145: a narrow stage folds the camera's buttons into one menu, so they leave the campus room. */}
@@ -814,25 +884,27 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 items={() => viewActions.map((action): MenuItem => ({ label: action.label, run: action.run }))}>{t('office-view-menu')}</Menu>
             </div>
           </div>}
-        </div>
-
-        <aside className="office-inspector" aria-label={t('office-directory')}>
-          <div className="office-mode" role="group" aria-label={t('office-navigation')}>
-            <button type="button" className="kit-btn kit-btn--sm office-panel-hide" aria-label={t('office-panel-hide')} title={t('office-panel-hide')}
-              onClick={() => choosePanel('folded')}><Icon name="panelRight" /></button>
-            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'campus'} onClick={showCampus}>
+        </div>}
+        {phoneScene && <div className="office-summary">
+          <button className="office-summary-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Icon name="machine" />{t('office-machine-count', { count: sceneBuildings.length })}
+            {waiting && <span><bdi>{visible(waiting.name)}</bdi> · {t('office-waiting', { count: campus.needsYou.length })}</span>}
+            <Icon name="chevronDown" />
+          </button>
+          {collapsed && waiting && waitingId && asking.get(waitingId)?.length ? <button type="button"
+            className="kit-btn kit-btn--sm office-summary-answer" aria-label={t('office-answer-for', { name: visible(waiting.name) })}
+            onClick={() => onHandOff(waitingId)}>{t('office-answer')}</button> : null}
+        </div>}
+        <aside ref={inspector} hidden={collapsed} className="office-inspector" aria-label={t(pane === 'places' ? 'office-places' : 'office-directory')}>
+          {!planOnly && unavailable && <p className="office-section office-muted" role="status">{t('office-unavailable')}</p>}
+          {(!directoryOnly || pane !== 'campus') && <div className="office-tools" role="group" aria-label={t('office-navigation')}>
+            {!directoryOnly && <button type="button" className="kit-btn kit-btn--sm office-panel-hide" aria-label={t('office-panel-hide')} title={t('office-panel-hide')}
+              onClick={() => choosePanel('folded')}><Icon name="panelRight" /></button>}
+            {pane !== 'campus' && <button type="button" className="kit-btn kit-btn--sm" onClick={showCampus}>
               <Icon name="grid" />{t('office-campus')}
-            </button>
-            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'places'} onClick={() => {
-              setPane('places');
-              setRepository(undefined);
-              setInvestigation(undefined);
-              setRouteKey(undefined);
-            }}><Icon name="folder" />{t('office-places')}</button>
-            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => { setPane('traffic'); setRepository(undefined); setInvestigation(undefined); }}>
-              <Icon name="chat" />{t('office-activity')}{trafficNew > 0 && <span className="office-numeric">{trafficNew}</span>}
-            </button>
-          </div>
+            </button>}
+            {directoryOnly && messagesToggle}
+          </div>}
           {pane === 'github' && githubRow}
           {!unavailable && pane !== 'traffic' && pane !== 'github' && !route && <div aria-live="polite">
             {recalling.length > 0 && <section className="office-section office-recalls">
@@ -858,7 +930,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             live={link === 'live'} loadHistory={loadHistory} board={repositoryBoard} onReport={reportRepository}
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
-          : pane === 'campus' ? <CampusOverview overview={campus} projects={projects} removedProjects={removedProjects} fleet={fleet} project={project}
+          : pane === 'campus' ? <PlaceSearch key={searchKey} places={campusPlaces} onVisit={visit} onFiltering={onFiltering} projectFilter={projectFilter}>
+            <CampusOverview overview={campus} projects={projects}
+            messagesToggle={directoryOnly ? messagesToggle : undefined}
+            directory={<MachineDirectory buildings={project?.buildings ?? buildings} colours={colours} plan={directoryOnly}
+              onEnter={(item) => enterMachine(item, !!project)} onVisit={visit} />} removedProjects={removedProjects} fleet={fleet} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             endedOf={(id) => { const who = tiles.get(id); return who?.endedMs || who?.since; }}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
@@ -872,10 +948,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} {...(inSidebar ? { inSidebar } : {})} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
-            }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
+            }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} /></PlaceSearch>
           : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
             selection={selection} route={route} changes={changes} names={names} now={now} doing={feedDoing} onVisit={visit} onRoute={showRoute} /> :
-          <PlaceSearch places={places} onVisit={visit}>
+          <PlaceSearch key={searchKey} places={places} onVisit={visit} onFiltering={onFiltering}>
             <div className="office-nav">
               <label>
                 <span>{t('office-machine')}</span>
@@ -1047,7 +1123,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
           {board && <BoardView key={projectBoardKey(board)} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}
           {/* t-3326 (gap 19): on a phone, a close-up's Answer stays at the bottom of the screen while the agent asks, as the agent
               screen's own Allow and Deny bar is; it opens that screen. Sticky in whatever scrolls the rail (office.css). */}
-          {onHandOff && agent && agentAsks && pane === 'places' && <div className="office-answer-bar">
+          {onHandOff && !filtering && agent && agentAsks && pane === 'places' && <div className="office-answer-bar">
             {waited && <span className="office-agent-waiting">{waited}</span>}
             <button type="button" className="kit-btn kit-btn--primary office-button" data-office-answer=""
               aria-label={t('office-answer-for', { name: visible(agent.name) })} onClick={() => onHandOff(agent.id)}>{t('office-answer')}</button>

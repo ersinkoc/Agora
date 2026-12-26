@@ -98,6 +98,7 @@ for (const s of only.split(',')) {
     const query = `?office-fleet=${fleet}${state === 'mixed' ? '' : `&office-state=${state}`}`;
     await page.goto(`${base}${query}${phone ? '#/office' : '#/'}`);
     if (!phone) await openOffice(page);
+    else await page.locator('[data-office-views] [role=radio]').first().click();
     await page.locator('.office-viewport canvas').waitFor({ timeout: 30000 });
     // `entered` says which tags were clicked on the way in: a building of one floor opens on its floor.
     const entered = [];

@@ -57,7 +57,7 @@ try {
   await page.reload();
   if (needsYou) await page.getByRole('button', { name: 'Later', exact: true }).click({ timeout: 15000 });
   await openOffice(page);
-  await page.getByRole('button', { name: '3D Office', pressed: true }).first().waitFor({ timeout: 15000 });
+  await page.locator('[data-office-views] [role=radio][aria-checked=true]').filter({ hasText: '3D' }).first().waitFor({ timeout: 15000 });
   // AGORA_PERF_FLOOR=1: visit the agents' floor so the close-up figure animation is measured.
   if (process.env.AGORA_PERF_FLOOR) {
     const building = page.locator('[data-point]').filter({ visible: true });

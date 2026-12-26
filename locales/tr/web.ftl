@@ -6347,3 +6347,4 @@ terminal-last-alternate = Tam ekran çalışan programın son ekranı
 terminal-last-note = Bu ajan sona erdi. Son ekranı makinesinde en fazla bir gün tutulur.
 terminal-last-exit = Bu ajan sona erdi (çıkış kodu { $code }). Son ekranı makinesinde en fazla bir gün tutulur.
 terminal-last-stale = Yenilenemedi. Önceki çıktı gösteriliyor.
+office-plan-view = Plan

@@ -6803,3 +6803,4 @@ terminal-last-alternate = Last screen of a full-screen program
 terminal-last-note = This agent has ended. Its last screen is kept on its machine for up to a day.
 terminal-last-exit = This agent has ended (exit code { $code }). Its last screen is kept on its machine for up to a day.
 terminal-last-stale = Couldn’t refresh. The previous output is still shown.
+office-plan-view = Plan

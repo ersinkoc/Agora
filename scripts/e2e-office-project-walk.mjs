@@ -128,7 +128,7 @@ try {
     say(studio.run, studioDone, 'done');
     say(render.run, renderWork, 'hold:Building release artifacts');
     await page.waitForFunction(() => document.querySelector('.office-campus-summary')?.textContent.includes('2 working')
-      && document.querySelector('.office-dot[data-state="needs-you"]'), null, { timeout: 30000 });
+      && document.querySelector('.office-overview [data-state="needs-you"]'), null, { timeout: 30000 });
   }
   // The change of state itself is drawn once (a building's light, an agent's way to its desk) and does not count: what follows does.
   const settling = [];

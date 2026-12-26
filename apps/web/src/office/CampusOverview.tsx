@@ -1,3 +1,4 @@
+import { StateAvatar } from '../components/StateAvatar';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
@@ -39,7 +40,9 @@ const NAMES_MARK = '\ue000';
 
 const SIDEBAR_NAMES = 3;
 
-export function CampusOverview({ overview, projects, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ directory, messagesToggle, overview, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
+  directory?: ReactNode;
+  messagesToggle?: ReactNode;
   overview: Overview;
   projects: Projects;
   removedProjects?: Projects;
@@ -121,16 +124,7 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
     (needsList.current?.querySelector<HTMLElement>('[data-office-answer]') ?? top.current)?.focus();
   }, [answering, openCard, onAnswering]);
   return <div className="office-overview" ref={top} tabIndex={-1}>
-    <section className="office-section">
-      <div className="office-nav office-project-filter">
-        <label>
-          <span>{t('office-campus-project')}</span>
-          <select value={project?.id ?? ''} onChange={(event) => onProject(event.target.value)}>
-            <option value="">{t('office-campus-all-projects')}</option>
-            {projects.map(({ id, name }) => <option key={id} value={id}>{visible(name)}</option>)}
-          </select>
-        </label>
-      </div>
+    <section className="office-section office-status-line">
       {/* Audit round 3 Gap 11: the counts in one line (the scene draws the buildings, the list below counts who needs you). */}
       <p className="office-campus-summary">
         <span><Icon name="machine" />{online < machines ? t('office-campus-buildings-some', { online, count: machines }) : t('office-campus-buildings', { count: machines })}</span>
@@ -153,10 +147,11 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
         const card = id ? ask?.(id) : undefined;
         const open = !!card && answering === id;
         const what = id ? asks?.(id) : undefined;
+        const tile = fleet.find((item) => item.id === id);
         return <li key={location.agent} className="office-needs-row">
           <div className="office-needs-head">
             <button type="button" className="office-row" onClick={() => onVisit(location)}>
-              <span className="office-dot" aria-hidden="true" data-state="needs-you" />
+              {tile ? <span data-state="needs-you" className="office-avatar"><StateAvatar agent={tile} needsYou /></span> : <span className="office-dot" aria-hidden="true" data-state="needs-you" />}
               <span>{visible(name)}{what?.words && <small className="office-needs-ask">{what.words}</small>}<small className="office-needs-place"><span
                 title={`${visible(machine)} · ${visible(floor)}`}>{visible(machine)} · {visible(floor)}</span>{what?.waited
                 && <span className="office-needs-waited">· {what.waited}</span>}</small></span><Icon name="chevron" />
@@ -195,7 +190,7 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
       }} />
     </section>}
 
-    {/* What changed comes right after who needs you (Gap 11); the work and the routes after it. */}
+    {directory}
     <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} doing={doing} limit={4} />
 
     <section className="office-section">
@@ -277,7 +272,7 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
     </section>}
 
     <section className="office-section">
-      <h3>{t('office-campus-routes')}</h3>
+      <div className="office-section-heading"><h3>{t('office-campus-routes')}</h3>{messagesToggle}</div>
       {connections.length ? <OverviewRows rows={connections} item={({ key, from, to, count, latest }) => {
         const selected = route?.fromMachine === latest.fromMachine && route?.toMachine === latest.toMachine;
         const caption = <><Icon name="branch" /><span>{t('office-message-route', { from: visible(from), to: visible(to) })}

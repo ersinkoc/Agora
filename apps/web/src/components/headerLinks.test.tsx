@@ -77,22 +77,27 @@ describe('the map button in the title bar', () => {
     await act(async () => { root.render(<><HeaderLinks /><Console {...props} /></>); });
     const place = host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Map"]');
     await act(async () => { place?.click(); });
-    expect(host.querySelector('main[data-place="office"] button[aria-pressed="true"]')?.textContent).toBe('3D');
+    expect(host.querySelector('main[data-place="office"] [data-office-views] button[aria-checked="true"]')?.textContent).toBe('3D');
     await act(async () => { host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Agents"]')?.click(); });
     const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
     expect(map?.getAttribute('title')).toBe('Map');
     expect(map?.querySelector('svg')).not.toBeNull();
     // Negative control: no map before the click.
-    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).not.toBe('3D');
+    expect(host.querySelector('[data-office-views] button[aria-checked="true"]')?.textContent).not.toBe('3D');
     await act(async () => { map?.click(); });
-    const office = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((x) => x.textContent === '3D');
-    expect(office?.getAttribute('aria-pressed')).toBe('true');
+    const office = [...host.querySelectorAll<HTMLButtonElement>('[data-office-views] button[aria-checked]')].find((x) => x.textContent === '3D');
+    expect(office?.getAttribute('aria-checked')).toBe('true');
     // Over the whole window (t-634 F2), until "Back to the window" or Esc; the map stays in its pane.
     expect(host.querySelector('.map-window')).not.toBeNull();
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     expect(host.querySelector('.map-window')).toBeNull();
-    expect([...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].some((x) => x.textContent === '3D')).toBe(true);
+    expect([...host.querySelectorAll<HTMLButtonElement>('[data-office-views] button[aria-checked]')].some((x) => x.textContent === '3D')).toBe(true);
+    const flat = host.querySelectorAll<HTMLButtonElement>('[data-office-views] [role=radio]')[2];
+    await act(async () => { flat?.click(); });
+    expect(localStorage.getItem('agora.office.view.desktop')).toBe('map');
     await act(async () => { map?.click(); });
+    expect(host.querySelector('[data-office-views] [aria-checked="true"]')?.textContent).toBe('3D');
+    expect(localStorage.getItem('agora.office.view.desktop')).toBe('map');
     const back = [...host.querySelectorAll<HTMLButtonElement>('button')].find((x) => x.textContent?.includes('Back to the window'));
     await act(async () => { back?.click(); });
     expect(host.querySelector('.map-window')).toBeNull();

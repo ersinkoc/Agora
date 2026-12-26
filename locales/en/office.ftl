@@ -2,7 +2,7 @@
 # (docs/design/performance.md). A word another place shows too belongs in web.ftl; partWords.test.ts finds it.
 office-title = Map
 office-campus = Campus
-office-campus-project = Project across machines
+office-campus-project = Filter by project
 office-campus-all-projects = All projects
 office-campus-work = Project work
 office-campus-no-work = No active tasks
@@ -20,12 +20,12 @@ office-campus-task-count = { $count ->
 office-machine = Building
 office-floor = Floor
 office-all-floors = All floors
-office-reset = Reset camera
-office-view-menu = Camera views
+office-reset = Reset view
+office-view-menu = Camera
 office-fields = Time and labels
 office-fullscreen = Full screen
 office-exit-fullscreen = Exit full screen
-office-unavailable = 3D is unavailable on this device. You can still use the list beside it.
+office-unavailable = 3D is unavailable. Use the directory to open a machine, project or agent.
 office-scene = 3D map. Drag to orbit, scroll or pinch to zoom, use arrow keys to move, and + and − to zoom.
 office-controls = Click to inspect · Drag to orbit · Scroll or pinch to zoom
 office-controls-touch = Tap to inspect · Drag to orbit · Pinch to zoom
@@ -80,7 +80,7 @@ office-more-tags = { $count ->
     [one] One more machine
    *[other] { $count } more machines
 }
-office-more-show = Show in Places
+office-more-show = Show all
 office-agents = { $count ->
     [one] One agent
    *[other] { $count } agents
@@ -89,9 +89,9 @@ office-back-floor = Back to { $name }
 office-message-route = { $from } → { $to }
 office-workspace = Workspace
 office-places = Places
-office-activity = Traffic
+office-activity = Messages
 office-navigation = Map navigation
-office-search = Find a building, floor, or agent
+office-search = Find a machine, project or agent
 office-search-empty = No matching places
 office-waiting = Needs you ({ $count })
 office-breaks = On a break
@@ -192,19 +192,19 @@ office-campus-idle = { $count } idle
 office-asked-now = Asked just now
 office-labels-busiest = Busiest { $count }
 office-time-label = Time
-office-time-auto = Follow my local time
+office-time-auto = Local time
 office-time-day = Day
 office-time-evening = Evening
 office-time-night = Night
 office-tour = Tour
 office-tour-stop-label = { $step }/{ $total } · { $title }
-office-tour-more = { $count } more in Places
+office-tour-more = { $count } more in the directory
 office-labels-compact = Compact
 office-labels-full = Full
 office-labels-needs-only = Needs you only
 office-labels-more = { $count ->
-    [one] One more agent: show it in Places
-   *[other] { $count } more agents: show them in Places
+    [one] One more agent: show it in the directory
+   *[other] { $count } more agents: show them in the directory
 }
 office-legend = How to read the map
 office-legend-building = A building
@@ -233,3 +233,10 @@ office-walk-back = Move back
 office-walk-left = Move left
 office-walk-turn-left = Turn left
 office-walk-turn-right = Turn right
+office-search-short = Search
+office-filter-state = State
+office-clear-filter = Clear filter
+office-machine-count = { $count ->
+    [one] One machine
+   *[other] { $count } machines
+}

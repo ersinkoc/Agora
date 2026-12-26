@@ -1,3 +1,4 @@
+import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 // The built-in panels (ADR-0068 rung 3): the registry's facts (panels.ts) with each panel's drawing. A drawing sees only the context
@@ -204,20 +205,15 @@ function tool(panel: ToolPanel): PanelRender {
 }
 
 // The map can open an optional, separately loaded view of the same fleet.
-const MAP_VIEW_KEY = 'agora.map.view';
-const readMapView = () => { try { return localStorage.getItem(MAP_VIEW_KEY) === 'office'; } catch { return false; } };
-
 function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHistory }: { state: PanelState; onOpen: PanelActions['openAgent']; onResolve?: PanelActions['resolve']; onChanges?: (agentId: string) => void; showMessages?: PanelActions['showMessages']; loadHistory?: PanelSources['loadHistory'] }) {
   // The title bar's map button asks for the office over the whole window (t-634 F2: a maximized pane still left the side panels and
   // a third of the window to it); else the view last chosen in this browser, in the pane.
   const [asked] = useState(takeOfficeRequest);
-  const [office, setOfficeState] = useState(() => asked || readMapView());
+  const [view, chooseView, showView] = useOfficeView('desktop', asked);
   const [whole, setWhole] = useState(asked);
-  const setOffice = (on: boolean) => {
-    setOfficeState(on);
-    try { localStorage.setItem(MAP_VIEW_KEY, on ? 'office' : 'map'); } catch { /* a private window keeps it for this view only */ }
-  };
-  useEffect(() => subscribeOfficeRequests(() => { if (takeOfficeRequest()) { setOfficeState(true); setWhole(true); } }), []);
+  useEffect(() => subscribeOfficeRequests(() => {
+    if (takeOfficeRequest()) { showView('office'); setWhole(true); }
+  }), [showView]);
   // Esc goes back to the window, unless something inside took it (walking, a dialog).
   useEffect(() => {
     if (!whole) return;
@@ -228,13 +224,12 @@ function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHisto
   return (
     <div className={whole ? 'map-window' : 'flex min-h-0 min-w-0 flex-1 flex-col'} {...(whole ? { role: 'region', 'aria-label': t('map-link') } : {})}>
       <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
-        <button type="button" className={`kit-btn kit-btn--sm ${office ? '' : 'kit-btn--primary'}`} aria-pressed={!office} onClick={() => setOffice(false)}>{t('map-panel')}</button>
-        <button type="button" className={`kit-btn kit-btn--sm ${office ? 'kit-btn--primary' : ''}`} aria-pressed={office} onClick={() => setOffice(true)}>{t('office-view')}</button>
+        <OfficeViews view={view} onChange={chooseView} />
         {whole && <button type="button" className="kit-btn kit-btn--sm ms-auto" onClick={() => setWhole(false)} title="Esc">
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
-      {office ? <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-        <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
+      {view !== 'map' ? <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+        <Office planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
           onOpenChanges={onChanges && ((id) => { setWhole(false); onChanges(id); })}
           onMessages={showMessages ? (id) => { setWhole(false); showMessages(id); } : undefined} />
       </Suspense></PartBoundary> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} locations={state.locations} onNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} />}

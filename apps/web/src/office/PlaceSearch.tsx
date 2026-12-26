@@ -1,3 +1,4 @@
+import { Menu } from '../layout/Menu';
 import { useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { StateBadge } from '../components/StateBadge';
@@ -8,9 +9,11 @@ import type { OfficeSelection } from './model';
 
 const PAGE = 16;
 
-export function PlaceSearch({ places, onVisit, children }: {
+export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, children }: {
   places: readonly OfficePlace[];
   onVisit: (location: OfficeSelection) => void;
+  onFiltering: (active: boolean) => void;
+  projectFilter?: ReactNode;
   children: ReactNode;
 }) {
   const [query, setQuery] = useState('');
@@ -21,6 +24,7 @@ export function PlaceSearch({ places, onVisit, children }: {
   const filtering = !!filter || !!query.trim();
   const matches = filtering ? findPlaces(places, query, filter) : [];
   const toggle = (choice: OfficeFilter) => {
+    onFiltering(filter !== choice || !!query.trim());
     setFilter(filter === choice ? undefined : choice);
     setLimit(PAGE);
   };
@@ -32,27 +36,29 @@ export function PlaceSearch({ places, onVisit, children }: {
   };
 
   return <>
-    <div className="office-nav">
+    <div className="office-find">
       <form className="office-search" onSubmit={(event) => {
         event.preventDefault();
         const first = matches[0];
         if (first) visit(first.location);
       }}>
         <Icon name="search" />
-        <input type="search" maxLength={128} aria-label={t('office-search')} placeholder={t('office-search')} value={query} onChange={(event) => {
+        <input type="search" maxLength={128} aria-label={t('office-search')} placeholder={t('office-search-short')} value={query} onChange={(event) => {
+          onFiltering(!!filter || !!event.target.value.trim());
           setQuery(event.target.value);
           setLimit(PAGE);
         }} />
       </form>
-      <div className="office-filters">
-        <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={filter === 'waiting'} onClick={() => toggle('waiting')}>
-          {t('office-waiting', { count })}
-        </button>
-        <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={filter === 'garden'} onClick={() => toggle('garden')}>
-          {t('office-breaks')} <span className="office-numeric">{breaks}</span>
-        </button>
-      </div>
+      {projectFilter}
+      <Menu label={t('office-filter-state')} align="end" className="kit-btn kit-btn--sm office-filter" items={() => [
+        { label: t('office-waiting', { count }), checked: filter === 'waiting', run: () => toggle('waiting') },
+        { label: t('office-breaks'), hint: String(breaks), checked: filter === 'garden', run: () => toggle('garden') },
+      ]}>{t('office-filter-state')}<Icon name="chevronDown" /></Menu>
     </div>
+    {filter && <button type="button" className="kit-btn kit-btn--sm office-clear" onClick={() => toggle(filter)}>
+      {filter === 'waiting' ? t('office-waiting', { count }) : t('office-breaks')}<Icon name="close" />
+      <span className="sr-only">{t('office-clear-filter')}</span>
+    </button>}
     {!filtering ? children : <section className="office-section">
       {!matches.length && <p className="office-muted" role="status">{t('office-search-empty')}</p>}
       <ul className="office-list">

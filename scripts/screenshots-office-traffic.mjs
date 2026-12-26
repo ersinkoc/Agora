@@ -68,19 +68,19 @@ try {
     await page.locator('[data-point="[\\"laptop\\"]"]').first().click({ force: true });
     await page.waitForTimeout(2500);
     const rail = page.locator('.office-inspector');
-    await page.getByRole('button', { name: 'Places', exact: true }).click();
+    await rail.locator('.office-search').waitFor();
     await page.waitForTimeout(800);
     // What was listed when the Office opened counts as seen: no number on the tab yet. One message now: the tab says 1.
-    const tab = page.locator('.office-mode button').last();
+    const tab = page.locator('.office-messages').last();
     const before = (await tab.innerText()).trim();
     send(ids[1], `A new note for the ${scheme} screens.`);
-    await page.waitForFunction(() => /\d/.test(document.querySelector('.office-mode button:last-child')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+    await page.waitForFunction(() => /\d/.test(document.querySelector('.office-messages')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
     const after = (await tab.innerText()).trim();
-    console.log(`${scheme}: Traffic tab before "${before}", after a message "${after}"`);
+    console.log(`${scheme}: Messages switch before "${before}", after a message "${after}"`);
     await rail.screenshot({ path: join(out, `${prefix}-places-${scheme}.png`) });
     await tab.click();
     await page.waitForTimeout(1000);
-    console.log(`${scheme}: Traffic tab while open "${(await tab.innerText()).trim()}"`);
+    console.log(`${scheme}: Messages switch while open "${(await tab.innerText()).trim()}"`);
     console.log(`${scheme}: headings ${JSON.stringify(await page.locator('.office-message-meta span').allInnerTexts())}`);
     await rail.screenshot({ path: join(out, `${prefix}-traffic-${scheme}.png`) });
   }

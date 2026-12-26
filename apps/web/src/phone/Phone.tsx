@@ -1,3 +1,4 @@
+import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { InitialConnection } from '../net/agentLife';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { canResume } from '../components/EndedActions';
@@ -1127,7 +1128,7 @@ const Office = lazyPart(() => import('../office/Office'));
 // `flat`: it opens on the flat map (the address `#/machines/map`, t-12473), for this visit only.
 export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { state: OfficeState; onBack: () => void; flat?: boolean; loadHistory?: PanelSources['loadHistory'] }) {
   const title = t('shell-place-office');
-  const [view, setView] = useState<'office' | 'map'>(flat ? 'map' : 'office');
+  const [view, chooseView, showView] = useOfficeView('phone', flat);
   const toAgent = (id: string) => { window.location.hash = agentHash(id); };
   return (
     <PhoneShell label={title} waitForView
@@ -1137,12 +1138,11 @@ export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { stat
       </>}>
       <div className="phone-office">
         <div className="shrink-0 border-b border-line bg-surface-1 px-2 py-1">
-          <SegmentedControl label={title} value={view} onChange={setView}
-            items={[{ value: 'office', label: t('office-view') }, { value: 'map', label: t('map-panel') }]} />
+          <OfficeViews view={view} onChange={chooseView} />
         </div>
         {view === 'map' ? <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages}
           boards={state.boards} locations={state.locations} onOpen={toAgent} /> : <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-          <Office state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
+          <Office planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
         </Suspense></PartBoundary>}
       </div>
     </PhoneShell>

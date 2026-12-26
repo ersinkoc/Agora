@@ -117,3 +117,30 @@ it('activeRepositoryNode matches repository projectId against selected projectId
   expect(activeRepositoryNode('github', repo, 'github.com/acme/other#abc123')).toBeUndefined();
   expect(activeRepositoryNode('board', repo, 'github.com/acme/repo#abc123')).toBeUndefined();
 });
+
+it('keeps the complete directory usable without a renderer and returns to a live scene', () => {
+  const state = makeState('github.com/org/repo#1');
+  const draw = (planOnly: boolean) => act(() => root.render(<Office state={state} planOnly={planOnly} onOpen={() => {}} />));
+  updateScene.mockClear();
+  draw(true);
+  expect(updateScene).not.toHaveBeenCalled();
+  expect(host.querySelector('.office-stage')).toBeNull();
+  expect(host.querySelector('.office-machine')?.textContent).toContain('Laptop');
+  expect(host.querySelector('.office-find select')).not.toBeNull();
+  expect(host.querySelector('.office-find [type=search]')).not.toBeNull();
+  expect(host.querySelector('.office-find .office-filter')).not.toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('.office-machine')!.click());
+  expect(host.querySelector('.office-open-machine')?.getAttribute('href')).toBe('#/machines/node-1');
+  draw(false);
+  expect(updateScene.mock.lastCall?.[1].machine).toBe('node-1');
+  expect(host.querySelector('.office-stage')).not.toBeNull();
+});
+
+it('shows a folded phone summary in the scene and opens the directory on a visit', () => {
+  act(() => root.render(<Office state={makeState('github.com/org/repo#1')} onOpen={() => {}} onHandOff={() => {}} />));
+  const summary = host.querySelector<HTMLButtonElement>('.office-summary-toggle')!;
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  act(() => host.querySelector<HTMLButtonElement>('.office-building-tag')!.click());
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector<HTMLElement>('.office-inspector')!.hidden).toBe(false);
+});

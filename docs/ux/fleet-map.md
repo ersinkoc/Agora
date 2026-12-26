@@ -1,5 +1,15 @@
 # Fleet map
 
+Open the Office and choose **3D**, **Plan** or **Map**. Desktop starts in 3D and a phone starts in Plan. Each remembers its last choice separately. The direct link `#/machines/map` opens Map for that visit.
+
+## Plan and search
+
+Plan works without a 3D scene. Choose a machine to see its floors or open a project on its card. The search field, project selector and **State** menu share a row. Search by machine, project or agent. Press Enter to visit the first match. Choose **Needs you** or **On a break** in State. Select the active filter to clear it. With an empty search and no state filter, the machine list returns.
+
+**Messages** opens the activity feed from the scene controls or under **Between buildings** in Plan. The sender and recipient links remain available without graphics. **Show route** opens 3D. On a phone the summary below the scene names the first agent waiting for you. Tap it to open the directory. Visiting a place opens it too. Answer still takes you to the agent on a phone.
+
+## Map
+
 Open **Office → Map**. Use **Machines** to see agents beside their machines, with helpers one step further out from the agent that started
 them. Use **Projects** to see the agents on each project, with their machine shown below their name. Agents without a project sit under
 **Other**. A project opens its board when it has one, or its agent list. A machine or agent opens its own view.
@@ -47,5 +57,5 @@ Both layouts show the same three machines, four projects, and 20 agents.
 
 - In the campus view, a working agent has a wide, steady bar above its head. The shape distinguishes work from idle even with motion paused or reduced. Inside a floor, the small light leaves the monitor visible. See the [campus check](../reviews/2026-12-25-campus-working.md).
 
-- **Time** (`Follow my local time` default, **Day**, **Evening**, **Night**, remembered per device) smoothly shifts the sky, directional sun/moon lighting, and active building window glow without rebuilding the scene.
-- **Tour** steps the camera across up to eight visible stops (`Needs you` first, then `Working`, or online buildings when idle) with a caption and `N more in Places` when capped; `Esc`, any camera input, or **Stop tour** ends it, and `prefers-reduced-motion` cuts instead of flying.
+- **Time** (`Local time` default, **Day**, **Evening**, **Night**, remembered per device) smoothly shifts the sky, directional sun/moon lighting, and active building window glow without rebuilding the scene.
+- **Tour** steps the camera across up to eight visible stops (`Needs you` first, then `Working`, or online buildings when idle) with a caption and `N more in the directory` when capped; `Esc`, any camera input, or **Stop tour** ends it, and `prefers-reduced-motion` cuts instead of flying.

@@ -2,7 +2,7 @@
 # (docs/design/performance.md). A word another place shows too belongs in web.ftl; partWords.test.ts finds it.
 office-title = Harita
 office-campus = Kampüs
-office-campus-project = Makineler arası proje görünümü
+office-campus-project = Projeye göre filtrele
 office-campus-all-projects = Tüm projeler
 office-campus-work = Proje işleri
 office-campus-no-work = Etkin görev yok
@@ -14,12 +14,12 @@ office-campus-task-count = { $count } etkin görev
 office-machine = Bina
 office-floor = Kat
 office-all-floors = Tüm katlar
-office-reset = Kamerayı sıfırla
-office-view-menu = Kamera görünümleri
-office-fields = Zaman ve etiketler
+office-reset = Görünümü sıfırla
+office-view-menu = Kamera
+office-fields = Saat ve etiketler
 office-fullscreen = Tam ekran
 office-exit-fullscreen = Tam ekrandan çık
-office-unavailable = Bu cihazda 3B görüntü kullanılamıyor. Yanındaki listeyi kullanabilirsiniz.
+office-unavailable = 3B kullanılamıyor. Listeden makine, proje veya ajan açabilirsiniz.
 office-scene = 3B harita. Döndürmek için sürükleyin, yakınlaşmak için kaydırın veya iki parmak kullanın, hareket etmek için ok tuşlarına, yakınlaşıp uzaklaşmak için + ve − tuşlarına basın.
 office-controls = İncelemek için tıklayın · Döndürmek için sürükleyin · Yakınlaşmak için kaydırın veya iki parmak kullanın
 office-controls-touch = İncelemek için dokunun · Döndürmek için sürükleyin · Yakınlaşmak için iki parmak kullanın
@@ -65,15 +65,15 @@ office-more-tags = { $count ->
     [one] Bir makine daha
    *[other] { $count } makine daha
 }
-office-more-show = Rehber'de göster
+office-more-show = Tümünü göster
 office-agents = { $count } ajan
 office-back-floor = { $name } katına dön
 office-message-route = { $from } → { $to }
 office-workspace = Çalışma alanı
 office-places = Rehber
-office-activity = Trafik
+office-activity = Mesajlar
 office-navigation = Haritada gezinme
-office-search = Bina, kat veya ajan bulun
+office-search = Makine, proje veya ajan ara
 office-search-empty = Eşleşen konum yok
 office-waiting = Sizi bekliyor ({ $count })
 office-breaks = Molada
@@ -170,19 +170,19 @@ office-campus-idle = { $count } boşta
 office-asked-now = Az önce sordu
 office-labels-busiest = En meşgul { $count }
 office-time-label = Zaman
-office-time-auto = Yerel saatime uy
+office-time-auto = Yerel saat
 office-time-day = Gündüz
 office-time-evening = Akşam
 office-time-night = Gece
 office-tour = Tur
 office-tour-stop-label = { $step }/{ $total } · { $title }
-office-tour-more = Yerler'de { $count } tane daha
+office-tour-more = Listede { $count } tane daha
 office-labels-compact = Kısa
 office-labels-full = Tam
 office-labels-needs-only = Yalnızca sizi bekleyenler
 office-labels-more = { $count ->
-    [one] Bir ajan daha: Rehber'de göster
-   *[other] { $count } ajan daha: Rehber'de göster
+    [one] Bir ajan daha: listede göster
+   *[other] { $count } ajan daha: listede göster
 }
 office-legend = Haritayı okuma
 office-legend-building = Bina
@@ -211,3 +211,7 @@ office-walk-back = Geri git
 office-walk-left = Sola git
 office-walk-turn-left = Sola dön
 office-walk-turn-right = Sağa dön
+office-search-short = Ara
+office-filter-state = Durum
+office-clear-filter = Filtreyi kaldır
+office-machine-count = { $count } makine
