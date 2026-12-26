@@ -52,7 +52,7 @@ ring, the dialogs, the callouts and the lists stay as they are. Counted on the t
 | Today | Uses | What changes |
 | --- | --- | --- |
 | `Button` | 448 in 109 | Three more variants beside today's five: `soft` (filled, no line), `tint` (a quiet yes: Accept) and `need` (amber, only to answer "Needs you"). `danger-ghost` gets its red tint. Heights 32 and 28 stay |
-| `Tag` | 63 in 25 | An optional `hue`: violet, teal, sky, mint or slate, from the label's own name; never amber, never red |
+| `Tag` | 63 in 25 | An optional `hue`: violet, teal, sky or slate, from the label's own name; never amber, red or the green of Finished |
 | `kit-count--needs` | with the lists | The amber of the fill becomes one fixed colour with dark ink and an edge, the same in every theme (contrast.md) |
 | `DetailTabs` | 6 in 4 | An optional `icon` per tab |
 | `SegmentedControl` | 30 in 22 | A card-coloured thumb with a hairline in place of the accent line; the risk look stays |

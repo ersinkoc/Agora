@@ -9,7 +9,8 @@ Drawn with today's tokens and made-up data (5 machines, 30 agents, 70 tasks), En
 ## Seeing it
 
 Copy `apps/web/src/design/tokens.css` and the two `inter-latin*.woff2` files of a web build beside `index.html`, then open
-`index.html?page=<page>&theme=dark|light&lang=en|tr`. Pages: `kit`, `settings`, `board`, `agents`, `agentsfold`, `machines`, `home`,
+`index.html?page=<page>&theme=dark|light&lang=en|tr`. Cards and rows are told apart by tone and space, without lines (Amendment D);
+`&lines=on` draws the same page with hairlines, to compare. Pages: `kit`, `settings`, `board`, `agents`, `agentsfold`, `machines`, `home`,
 `homecalm`, `homenew`, `focus`, `connect`, `start`, `menus`, `chat`, `usage`. Below 700 px each shows its phone form.
 
 The second round (2026-12-26, after the pages had been read against today's code row by row) adds: the other twelve sections of Settings
@@ -141,7 +142,7 @@ chosen.
 
 ## Departures from the rules, open
 
-- `visual-language.md`: hairlines round cards (it tells cards apart by tone); small tinted tiles for sections; a 224 px bar.
+- `visual-language.md`: small tinted tiles for sections; a 224 px bar; each other one in ADR-0024 Amendment E.
 - `visual-language.md`: in light, an amber **fill** is the bright amber with dark ink; amber text stays the dark one.
 - ADR-0024 Amendment C, "at most six places": Usage and Office are places today and stay so here, and Needs you is a row again. It is
   a way into Home's queue with its count, not a second list. This needs the maintainer's yes with the pictures.

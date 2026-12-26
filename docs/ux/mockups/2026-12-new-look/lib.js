@@ -1,4 +1,5 @@
 const q=new URLSearchParams(location.search),TR=q.get('lang')==='tr',TH=q.get('theme')||'dark';
+if(q.get("lines")!=="on")document.documentElement.dataset.lines="off";
 document.documentElement.dataset.theme=TH;document.documentElement.lang=TR?'tr':'en';
 const w=(en,tr)=>TR?tr:en;
 const I=(n,c='')=>{const k=LUCIDE[n];if(!k)console.error('icon '+n);return `<svg class="i ${c}" viewBox="0 0 24 24">${(k||[]).map(([t,a])=>`<${t} ${Object.entries(a).map(([x,y])=>`${x}="${y}"`).join(' ')}/>`).join('')}</svg>`};

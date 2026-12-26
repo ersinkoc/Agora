@@ -483,3 +483,7 @@ client's `ground`, and the page's `theme-color`, follow with N2, which first dra
 derives it and held by a test to `derived.vectors.json`, read with `include_str!`), and `surface-0` in the flat window (`layout:
 flat`, and the built-in High contrast always, `theme::draws_flat`); so it now draws `layout` and lists only `glow` as not used. The
 hub's install manifest names the dark `ground` for both its colours, as the page's `theme-color` does.
+
+*Pointer (2026-12-26).* [ADR-0024 Amendment E](0024-simplicity-and-visual-quality.md#amendment-e-2026-12-26-t-15602-everything-has-a-name),
+Proposed, adds two colours no theme sets, the needs-you fill and its ink. If it is accepted, a file that names one is refused as a derived
+colour is, and no theme file changes.

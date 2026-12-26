@@ -401,3 +401,56 @@ t-12050; each slice states its figure).
   - N6: Projects (the board's lanes and cards);
   - N7: the phone;
   - N8: the desktop shells checked in WebView2 and WebKit.
+
+## Amendment E (2026-12-26, t-15602): everything has a name
+
+Status: Proposed. It waits for the maintainer's word on the pictures; no code is written before it. Drafted by agent-36. The drawing, the
+before-and-after of every place and menu, the contrast and the build order are in
+[mockups/2026-12-new-look](../ux/mockups/2026-12-new-look/README.md).
+
+**Why.** The maintainer, 2026-12-26: pages are hard to use, menus hard to find, the board's columns, tasks and buttons hard to see, and
+Settings must become far more visual. The window has many good parts that say nothing: icons without names, switches without a title,
+choices without their result.
+
+**Decisions.**
+
+1. **One bar with names replaces three strips.** At the left, 224 px wide: search, the places with their counts, and under them the
+   projects, pinned first. It folds to icons and remembers it. The icon bar, the list of projects beside Projects and the bottom status bar
+   go into it, and the top bar's search, ⋯ and Lock too; the page's head says where one is. Every line of them has a named new place in the
+   drawing's table.
+2. **The bar may show more than six places.** Needs you, Home, Agents, Team chat, Machines, Usage and Office stand in it, then the
+   projects and Settings at the foot. Amendment C's rule 1 stays for what it is about: each subject has one place. Needs you is a way into
+   Home's queue with its count, not a second list. Usage and Office are places already.
+3. **The phone keeps its five places:** Home, Agents, Projects, Team chat, Machines. The others stay behind ⋯, as today.
+4. **The amber fill is two fixed colours that no theme sets,** as the danger red is: `needs-fill` `#fbbf24` and its ink `on-needs`
+   `#1c1300`, the same in dark and light. It always has an edge in the theme's own needs-you colour, which also stays the colour of amber
+   text, lines and meters. The ink reads at 11:1. ADR-0113 gets a pointer; no theme file changes.
+5. **An amber button answers "Needs you" and does nothing else.** A page's one main action keeps the brand gradient.
+6. **A choice about looks is a picture of its result,** with a ring and a tick. The theme, light or dark, the card design and a notice are
+   chosen this way.
+7. **A menu button says its name, then its value** ("Order Priority"). An icon stands alone only where its row names it, with a tooltip.
+
+8. **No hairlines.** Amendment D decision 3 holds: cards and rows are told apart by tone and space. A line is drawn round a field that
+   takes typing, round a card that needs the person (its colour says so) and in High contrast. Where a tone step is too small, in light
+   for a card on the canvas, the card gets the theme's one soft shadow, not a line.
+
+**Where it departs from `visual-language.md`.** Each can be refused alone.
+
+- *Section tiles.* Settings' sections and empty states carry a small icon on a soft tint of one of the agents' colours. It names a
+  subject, never a state, and never uses a state's colour or the danger red.
+- *Labels.* A task's label takes one of four hues from its name (violet, teal, sky, slate), where facts are grey tags today. Amber, the
+  danger red and the green of "finished" are left out, since a label is no state.
+- *Heads.* A page's head is 22 px at 700 instead of 34 at 750, and says the answer where there is one ("Three agents need you").
+- *Segments.* The chosen one is a raised thumb without the accent ring.
+- *Empty states* have the section tile in place of the line drawing.
+- *The right panel* is closed until opened, and then stays open from place to place. On Home it starts open today (Amendment C, Q5); here
+  it starts closed there too, because Home itself shows the queue.
+
+**What it keeps.** ADR-0102 whole but for the points above, Nightfall's colours and gradient, its rule that colour and not lines tells
+things apart, the state ring and its motion, the fonts, the themes and all 40 card designs, the keys, every address, and Amendment C's
+lasting guard: `scripts/reachable.json` stays green, and a row leaves it only with the maintainer's OK.
+
+**Alternative, not proposed.** The same drawing with a faint line round cards and between rows (`&lines=on` in the drawing).
+
+**Consequences once accepted.** `visual-language.md`, `main-window.md`, `shell-chrome.md`, `settings.md`, `task-board.md` and `phone.md`
+change with the slices that build them. The kit comes first, then the bar, then a page at a time (the drawing's `plan.md`).

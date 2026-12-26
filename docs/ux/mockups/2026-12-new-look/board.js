@@ -24,7 +24,7 @@ let N=1062;CARDS.forEach(c=>c.id='#'+(N-=3));
 const ST={backlog:[w('Backlog','Bekleyenler'),'stack','--state-idle',23],todo:[w('To do','Yapılacak'),'board','--agent-slate',14],doing:[w('Doing','Yapılıyor'),'play','--state-working',9],review:[w('Review','İnceleme'),'diff','--accent',6],blocked:[w('Blocked','Engelli'),'lock','--state-unknown',2],done:[w('Done','Bitti'),'check','--state-finished',16]};
 const PR=[w('None','Yok'),w('Low','Düşük'),w('Normal','Normal'),w('High','Yüksek'),w('Urgent','Acil')];
 const prio=n=>`<span class="pr p${n}" title="${PR[n]}">${n===4?'!':[1,2,3].map(i=>`<i class="${i<=n?'f':''}"></i>`).join('')}</span>`;
-const lab=l=>['violet','teal','sky','slate','mint'][[...l].reduce((a,c)=>a+c.charCodeAt(0),0)%5];
+const lab=l=>['violet','teal','sky','slate'][[...l].reduce((a,c)=>a+c.charCodeAt(0),0)%4];
 const age=a=>TR?a.replace(' d',' g').replace(' min',' dk').replace(' h',' sa'):a;
 const segs=s=>{if(!s)return'';const [a,b]=s.split('/').map(Number);return `<div class="row prog"><span class="sg">${Array.from({length:b},(_,i)=>`<i class="${i<a?'f':''}"></i>`).join('')}</span><span>${s}</span></div>`};
 function card(c,o={}){const [st,en,tr,p,a,l,s,h,x]=c;const who=h&&!h.startsWith('wait')?h.split(','):null;
