@@ -646,6 +646,7 @@ impl Node {
             mut waiting,
             left,
             late,
+            session,
         } = super::workers::bring_back(
             &interrupted,
             &resume,
@@ -668,6 +669,12 @@ impl Node {
             crate::log_line!(
                 "resume: not brought back, the list of agents could not be written when they ran last: {}",
                 late.join(", ")
+            );
+        }
+        if !session.is_empty() {
+            crate::log_line!(
+                "resume: not brought back, they ended in the moments before the session's end: {}",
+                session.join(", ")
             );
         }
         for (id, why) in left {

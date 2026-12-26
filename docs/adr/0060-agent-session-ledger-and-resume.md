@@ -229,6 +229,29 @@ every machine, and another program can take the room it gives up first.
 - The open question: on a full 24 MB image the rename works on APFS and HFS+ (macOS, measured 2026-12-25). ext4 and btrfs are still not
   measured: mounting an image of theirs needs root.
 
+## Note (2026-12-26, t-15523): an end just before Windows' session end is offered, never brought back by itself
+
+A build note beside Amendment D; it changes no message and no crate border, and it only widens an offer the person already gets
+(agent-305, 2026-12-26).
+
+- **What happened.** An agent whose program ended by itself (code 0) in the moments before the node heard of a log off, a shutdown or a
+  restart was recorded as ended (`end = "self"`): not offered at the next login (F518467, t-13371). Windows may end a program before
+  the node hears, though the node asks to be told first (shutdown level 0x3FF).
+- **What the node does.** When the session's end is certain (Windows: `WM_ENDSESSION` saying it ends, or a log off or shutdown at the
+  console handler; never a query that may still be called off, a console's closing or `agora down`), the node takes back every end
+  by itself it recorded in the 10 s before, on the clock its end event carried (kept in memory, as the take-back runs in the same
+  node; `updated_at_ms` is moved by other writes too). An end the clock puts after the session's end, or longer before, takes nothing
+  back. Such an entry is not ended, and its `end` is `session`: the next start offers it as interrupted, and it
+  is never brought back by itself, not by `resume = auto` and not for mail, as with Amendment D's mark (nobody knows whether the person
+  closed it). A stop someone asked for, a pause and an end asked for are never taken back. A new run clears the word.
+- **The one case it gets wrong.** An agent the person closed in its own screen (`/exit`) less than 10 s before signing out is offered once
+  more. It is only an offer.
+- **Windows only.** macOS and Linux tell their programs of a shutdown in another order, and the loss was not seen there.
+- **An older node** keeps only the `end` words it knows, so it reads such an entry as a plain interrupted agent; after a downgrade, and
+  under `resume = auto` only, it would bring it back by itself.
+- Not seen at a real log off: what Claude Code and Codex exit with when Windows closes their console, and Windows' real order. Both wait
+  for one real sign-out with the person's yes.
+
 ## Amendment E (Accepted, 2026-12-25, t-14062): Stop ends an agent's process also when its program's name changed
 
 Accepted by the maintainer on 2026-12-25 (in agent-305's window). Built (t-15508).

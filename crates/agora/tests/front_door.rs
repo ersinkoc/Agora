@@ -2706,6 +2706,7 @@ fn windows_session_end(
     lead_ms: Option<u32>,
     clean: bool,
     cut: bool,
+    then: Then,
 ) -> Vec<(String, bool, bool)> {
     let (home, repo) = node_home_with_an_adapter_kind(tag);
     let probe = |file: &str| {
@@ -2767,13 +2768,13 @@ public static class SE {
   [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-  public static int PostEnd(uint want) {
+  public static int PostEnd(uint want, int ends) {
     int n = 0;
     EnumWindows((h, l) => {
       uint p; GetWindowThreadProcessId(h, out p);
       if (p == want) {
         var sb = new StringBuilder(64); GetClassName(h, sb, 64);
-        if (sb.ToString() == "AgoraSessionEnd") { PostMessage(h, 0x16, (IntPtr)1, IntPtr.Zero); n++; }
+        if (sb.ToString() == "AgoraSessionEnd") { PostMessage(h, 0x16, (IntPtr)ends, IntPtr.Zero); n++; }
       }
       return true;
     }, IntPtr.Zero);
@@ -2785,9 +2786,10 @@ $node = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$Sup" | Where-Ob
 $ids = $Agents.Split(',') | ForEach-Object { [int]$_ }
 function Kill-Agents { if ($Trigger) { New-Item -ItemType File -Path $Trigger -Force | Out-Null; "trigger $Trigger" }; foreach ($a in $ids) { $pr = Get-Process -Id $a -ErrorAction SilentlyContinue; "kill $a $($pr.ProcessName) alive=$([bool]$pr)"; Stop-Process -Id $a -Force -ErrorAction Continue; "after $a alive=$([bool](Get-Process -Id $a -ErrorAction SilentlyContinue))" } }
 if ($Order -eq 'cut') { Stop-Process -Id $Sup -Force; Stop-Process -Id $node -Force; Kill-Agents; "supervisor-windows 0 node-windows 0 node $node cut"; exit }
+if ($Order -eq 'off') { if ($Trigger) { New-Item -ItemType File -Path $Trigger -Force | Out-Null; "trigger $Trigger" }; Start-Sleep -Milliseconds $LeadMs; $nNode = [SE]::PostEnd([uint32]$node, 0); "supervisor-windows 0 node-windows $nNode node $node called off"; exit }
 if ($Order -eq 'agents') { Kill-Agents; Start-Sleep -Milliseconds $LeadMs }
-$nSup = [SE]::PostEnd([uint32]$Sup)
-$nNode = [SE]::PostEnd([uint32]$node)
+$nSup = [SE]::PostEnd([uint32]$Sup, 1)
+$nNode = [SE]::PostEnd([uint32]$node, 1)
 if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
 "supervisor-windows $nSup node-windows $nNode node $node"
 "#,
@@ -2834,6 +2836,12 @@ if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
     });
     let quick = [pid_of(&structured), pid_of(&terminal)];
     let late = pid_of(&slow);
+    if then == Then::StoppedFirst {
+        // t-15523: a person stops the terminal agent a second before the session's end.
+        let (code, out, err) = run(&home, &["agent", "stop", &terminal]);
+        assert_eq!(code, 0, "{out}{err}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
     let supervisor = pid_in(&home, "node.lock");
     let holder = pid_in(&home, "hold.pid");
     let out = Command::new("powershell.exe")
@@ -2843,6 +2851,8 @@ if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
             "-Order",
             if cut {
                 "cut"
+            } else if then == Then::CalledOff {
+                "off"
             } else if lead_ms.is_some() {
                 "agents"
             } else {
@@ -2883,6 +2893,17 @@ if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
         }),
         "{said}"
     );
+    if then == Then::CalledOff {
+        // The session goes on: the node does too, and is then stopped as a person stops it, with its agents.
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(
+            agora_platform::process_start_time(supervisor).is_some(),
+            "the node ended at a session end that was called off:{}",
+            logs(&home)
+        );
+        let (code, out, err) = run(&home, &["down", "--agents"]);
+        assert_eq!(code, 0, "{out}{err}");
+    }
     wait_for("the node's end", Duration::from_secs(20), || {
         agora_platform::process_start_time(supervisor).is_none()
     });
@@ -2937,7 +2958,8 @@ if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
 #[cfg(windows)]
 #[test]
 fn a_windows_session_end_heard_first_leaves_every_agent_to_resume() {
-    for (id, ended, offered) in windows_session_end("se-node-first", None, false, false) {
+    for (id, ended, offered) in windows_session_end("se-node-first", None, false, false, Then::Ends)
+    {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }
@@ -2946,7 +2968,9 @@ fn a_windows_session_end_heard_first_leaves_every_agent_to_resume() {
 #[cfg(windows)]
 #[test]
 fn a_windows_session_end_that_reaches_agents_first_leaves_them_to_resume() {
-    for (id, ended, offered) in windows_session_end("se-agents-first", Some(20), false, false) {
+    for (id, ended, offered) in
+        windows_session_end("se-agents-first", Some(20), false, false, Then::Ends)
+    {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }
@@ -2957,7 +2981,9 @@ fn a_windows_session_end_that_reaches_agents_first_leaves_them_to_resume() {
 #[cfg(windows)]
 #[test]
 fn a_windows_session_end_inside_a_killed_agents_restart_wait_leaves_it_to_resume() {
-    for (id, ended, offered) in windows_session_end("se-agents-400", Some(400), false, false) {
+    for (id, ended, offered) in
+        windows_session_end("se-agents-400", Some(400), false, false, Then::Ends)
+    {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }
@@ -2967,21 +2993,86 @@ fn a_windows_session_end_inside_a_killed_agents_restart_wait_leaves_it_to_resume
 #[cfg(windows)]
 #[test]
 fn a_windows_session_end_heard_3_s_after_the_agents_ended() {
-    for (id, ended, offered) in windows_session_end("se-agents-3s", Some(3000), false, false) {
+    for (id, ended, offered) in
+        windows_session_end("se-agents-3s", Some(3000), false, false, Then::Ends)
+    {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }
 
-/// t-13371: an agent that ends cleanly (code 0) by itself 3 s before the node hears the session end, as one that exits when Windows
-/// closes its console and the node hears late. Red today: a clean end is a finished agent, recorded ended and not offered to Resume
-/// (follow-ups). The node now asks to be told first, so this order should not come at a real log off; the test sets it by hand.
+/// t-13371, t-15523: an agent that ends cleanly (code 0) by itself 3 s before the node hears the session end, as one that exits when
+/// Windows closes its console and the node hears late. The node asks to be told first, so this order should not come at a real log
+/// off; the test sets it by hand. Its clean end is taken back at the session's end: offered to Resume like the others.
 #[cfg(windows)]
 #[test]
-#[ignore = "known: an agent that exits 0 by itself before the node hears the session end is recorded as finished (follow-ups, t-13371)"]
 fn a_windows_session_end_heard_after_an_agent_ended_cleanly() {
-    for (id, ended, offered) in windows_session_end("se-clean-3s", Some(3000), true, false) {
+    for (id, ended, offered) in
+        windows_session_end("se-clean-3s", Some(3000), true, false, Then::Ends)
+    {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
+}
+
+/// t-15523: a clean end 30 s before the session's end is the agent's own: it stays finished and is not offered. The others are.
+#[cfg(windows)]
+#[test]
+fn a_clean_end_long_before_the_session_end_stays_finished() {
+    let ends = windows_session_end("se-clean-30s", Some(30_000), true, false, Then::Ends);
+    let terminal = ends[1].0.clone();
+    for (id, ended, offered) in ends {
+        let own = id == terminal;
+        assert_eq!(
+            (ended, offered),
+            (own, !own),
+            "{id}: ended {ended}, offered {offered}"
+        );
+    }
+}
+
+/// t-15523: an agent a person stopped a second before the session's end is never offered again.
+#[cfg(windows)]
+#[test]
+fn an_agent_stopped_just_before_the_session_end_is_not_offered() {
+    let ends = windows_session_end("se-stopped", None, false, false, Then::StoppedFirst);
+    let terminal = ends[1].0.clone();
+    for (id, ended, offered) in ends {
+        let own = id == terminal;
+        assert_eq!(
+            (ended, offered),
+            (own, !own),
+            "{id}: ended {ended}, offered {offered}"
+        );
+    }
+}
+
+/// t-15523: a session end that is called off (`WM_ENDSESSION` saying it does not end) changes nothing: the node goes on, and an agent
+/// that ended cleanly 3 s before stays finished and is not offered. `agora down --agents` then ends the others with the node, which
+/// leaves them interrupted and offered, as always.
+#[cfg(windows)]
+#[test]
+fn a_session_end_called_off_takes_no_clean_end_back() {
+    let ends = windows_session_end("se-off", Some(3000), true, false, Then::CalledOff);
+    let terminal = ends[1].0.clone();
+    for (id, ended, offered) in ends {
+        let own = id == terminal;
+        assert_eq!(
+            (ended, offered),
+            (own, !own),
+            "{id}: ended {ended}, offered {offered}"
+        );
+    }
+}
+
+/// t-15523: what [`windows_session_end`] does right before the session's end, or instead of it.
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Then {
+    /// The session ends.
+    Ends,
+    /// A person stops the terminal agent a second before it ends.
+    StoppedFirst,
+    /// The end is called off: the node goes on and is stopped with its agents afterwards.
+    CalledOff,
 }
 
 /// t-13371: a power cut. The supervisor, the node and two agents end at once with no notice, then the slow one and the holder: the
@@ -2989,7 +3080,7 @@ fn a_windows_session_end_heard_after_an_agent_ended_cleanly() {
 #[cfg(windows)]
 #[test]
 fn after_a_power_cut_every_agent_is_offered_to_resume() {
-    for (id, ended, offered) in windows_session_end("se-cut", None, false, true) {
+    for (id, ended, offered) in windows_session_end("se-cut", None, false, true, Then::Ends) {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }

@@ -15,7 +15,7 @@ shut down or restarted: what Windows itself does at a real one was not seen.
 |---|---|---|
 | F518465 | Windows tells a session's processes of its end in the order of their shutdown level, highest first, console control events included. Agora set none, so the node and the agents it runs (all at the default 0x280) had no order. | The node asks for 0x3FF (told first, `hear_session_end_first`); its supervisor for 0x100 (ended last, `end_with_session_last`). A child starts at the default again (test). |
 | F518466 | The supervisor hears no session end (no window of its own) and holds the node in a job that ends with it: ended before the node, it would end the node before the node had heard. | Ended last (above). It ends because the node's exit code is 0; it started no second node in any run (asserted). |
-| F518467 | An agent that exits 0 by itself before the node hears of the session's end is recorded as finished (`end "self"`): not offered to Resume, not brought back by `resume = "auto"`. Red twice. | A follow-ups row; the test stays, ignored. With F518465 the node should hear first; not seen at a real log off, and what Claude Code and Codex exit with when Windows closes their console was not measured. |
+| F518467 | An agent that exits 0 by itself before the node hears of the session's end is recorded as finished (`end "self"`): not offered to Resume, not brought back by `resume = "auto"`. Red twice. | Mended in t-15523 (ADR-0060's note of 2026-12-26): at a certain session end such an end in the 10 s before is taken back, offered and never brought back by itself; the test runs. With F518465 the node should hear first; not seen at a real log off, and what Claude Code and Codex exit with when Windows closes their console was not measured. |
 
 ## Read, and shown, with nothing to fix
 
@@ -33,5 +33,7 @@ shut down or restarted: what Windows itself does at a real one was not seen.
 
 Tests (`crates/agora/tests/front_door.rs`, Windows): `a_windows_session_end_heard_first_leaves_every_agent_to_resume`,
 `a_windows_session_end_that_reaches_agents_first_leaves_them_to_resume`, `a_windows_session_end_heard_3_s_after_the_agents_ended`,
-`after_a_power_cut_every_agent_is_offered_to_resume`, `a_windows_session_end_heard_after_an_agent_ended_cleanly` (ignored, red);
+`after_a_power_cut_every_agent_is_offered_to_resume`, `a_windows_session_end_heard_after_an_agent_ended_cleanly` (green since t-15523,
+with `a_clean_end_long_before_the_session_end_stays_finished`, `an_agent_stopped_just_before_the_session_end_is_not_offered` and
+`a_session_end_called_off_takes_no_clean_end_back`);
 `a_process_that_hears_the_session_end_first_does_not_pass_it_to_its_children` (`agora-platform`).

@@ -1,0 +1,1 @@
+- On Windows, an agent whose program ended in the seconds before you signed out, shut down or restarted is now offered to Resume after the next sign-in, like the others. It is never brought back by itself.

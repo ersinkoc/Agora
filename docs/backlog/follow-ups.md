@@ -592,8 +592,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On a laptop where `powercfg /a` lists S0 low-power idle as available (WHITE lacks it), start a long job with a one-hour
   limit and close the lid for two hours. Does it time out on wake? Ordinary sleep and hibernation do not count.
 
-- **An agent that exits 0 before Windows tells the node of sign-out is not offered to Resume** ([F518467](../reviews/2026-12-22-windows-machine-restart.md), t-13371).
-  The ignored test forces that order. With permission, check the order and exit codes at a real sign-out on AERO (see #1231).
+- **What agents exit with at a real Windows sign-out** ([F518467](../reviews/2026-12-22-windows-machine-restart.md), t-13371, t-15523).
+  An end by itself in the 10 s before the session's end is offered since t-15523 (ADR-0060's note of 2026-12-26), shown with a posted
+  `WM_ENDSESSION`. Not seen: Windows' real order, and what Claude Code and Codex exit with when their console closes. With the person's
+  permission, one real sign-out on AERO (see #1231).
 
 - **Node.js and Bun agents cannot spawn when confined** (ADR-0105). libuv makes the child's pipes with NULL security attributes
   (`src/win/pipe.c`); its issue 5464 and fix 5467 are still open (looked 2026-12-24, newest release 1.53.0). Done when a Node.js and a Bun

@@ -6390,6 +6390,20 @@ fn poll_stop_request(limit: std::time::Duration) -> bool {
     true
 }
 
+/// t-15523: whether the operating system's session end was heard and is certain, since [`catch_stop_requests_once`]: on Windows a
+/// `WM_ENDSESSION` that says the session ends, or a log off or shutdown reaching the console handler; never a query still to be called
+/// off, a console's closing or another process's stop request. Elsewhere `false`: their order at a shutdown is another one.
+pub fn os_session_ended() -> bool {
+    #[cfg(windows)]
+    {
+        windows::session_ended()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Whether a stop request was caught since [`catch_stop_requests`] or [`catch_stop_requests_once`] (Windows: the session's end).
 pub fn stop_requested() -> bool {
     #[cfg(unix)]

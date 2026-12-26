@@ -34,6 +34,14 @@ pub const STOPPED_ON_REQUEST: i32 = i32::MIN;
 pub const END_SELF: &str = "self";
 /// t-6322: [`Entry::end`] of a run stopped on request.
 pub const END_REQUEST: &str = "request";
+/// t-15523 (ADR-0060, build note of 2026-12-26): [`Entry::end`] of a run that is NOT ended: its own end came in the moments before the
+/// operating system's session end was heard ([`Ledger::take_back_session_ends`]), so it is offered as an interrupted one, never brought
+/// back by itself (nobody knows whether the person closed it). A new run clears it. An older node drops the word and sees a plain
+/// interrupted agent.
+pub const END_SESSION: &str = "session";
+/// t-15523: how long before the session end was heard an end by itself is taken back: the moments in which Windows' own end of a
+/// program (its console closing, about 5 s for one that does not answer) can come before the node hears it.
+pub const SESSION_END_TAKE_BACK_MS: u64 = 10_000;
 /// t-6413 (F2651): a resume for mail of this ended run was tried and failed (its folder gone, its kind not resumable): it is off the mesh
 /// for good, as after a stop, but no one asked for that. Never resumed for mail, never restored dormant.
 pub const END_RESUME_FAILED: &str = "resume_failed";
@@ -383,6 +391,9 @@ struct State {
     sweep: crate::steady_clock::AgedSweep,
     next_id: u64,
     entries: BTreeMap<String, Entry>,
+    /// t-15523: when this node recorded each run's end by itself, on the clock the event carried. Memory only: the take-back at a
+    /// session end runs in the same process, and `updated_at_ms` is moved by other writes too, so it cannot say when a run ended.
+    ended_by_itself_at: BTreeMap<String, u64>,
     workspaces: BTreeMap<String, Workspace>,
     bound: BTreeMap<String, String>,
     /// Session ids reported before their agent's `AgentStarted` was recorded (an adapter reports its session while it starts, and the
@@ -1179,9 +1190,11 @@ impl Entry {
             updated_at_ms: number(v, "updated_at_ms"),
             last_state: field(v, "last_state"),
             ended: flag(v, "ended"),
-            // Only the two words this node writes; anything else (or a file from before) is not known.
+            // Only the words this node writes; anything else (or a file from before) is not known.
             end: Some(field(v, "end"))
-                .filter(|w| w == END_SELF || w == END_REQUEST || w == END_RESUME_FAILED)
+                .filter(|w| {
+                    w == END_SELF || w == END_REQUEST || w == END_RESUME_FAILED || w == END_SESSION
+                })
                 .unwrap_or_default(),
             interrupted_at_ms: number(v, "interrupted_at_ms"),
             pid: u32::try_from(number(v, "pid")).unwrap_or(0),
@@ -1320,6 +1333,12 @@ impl Entry {
 
     pub fn interrupted(&self) -> bool {
         !self.ended && self.interrupted_at_ms != 0
+    }
+
+    /// Only a person may bring it back, never the node by itself (its own resume at a start, a resume for mail): its last state may
+    /// not have been written (ADR-0060 Amendment D), or its end came just before the session's end (t-15523, [`END_SESSION`]).
+    pub fn never_by_itself(&self) -> bool {
+        self.state_late || self.end == END_SESSION
     }
 
     /// ADR-0210: the pause that stopped this agent, while it waits to go on: its process has ended as the pause asked.
@@ -1968,6 +1987,35 @@ impl Ledger {
         drop(st);
         // Written at once, as an exit is: a node killed or cut off inside the wait reads the file as it lies.
         let _ = self.flush();
+    }
+
+    /// t-15523: the operating system's session end was heard at `now_ms` and is certain. A run that ended by itself in the
+    /// [`SESSION_END_TAKE_BACK_MS`] before was most likely ended by it (Windows may end a program before the node hears, though the node
+    /// asks to be told first): it is taken back, not ended, its end [`END_SESSION`], so the next start offers it as interrupted and
+    /// never brings it back by itself. Nothing a person or the node asked for is taken back (a stop, a pause, an end asked for), and an
+    /// end the clock puts after `now_ms` or longer before takes nothing back (a clock that jumped). Returns the agents taken back.
+    pub fn take_back_session_ends(&self, now_ms: u64) -> Vec<String> {
+        let mut st = self.st();
+        let st = &mut *st;
+        let mut back = Vec::new();
+        for e in st.entries.values_mut() {
+            // When this node recorded the end by itself, not `updated_at_ms`, which other writes move too.
+            let recent = st
+                .ended_by_itself_at
+                .get(&e.agent_id)
+                .and_then(|at| now_ms.checked_sub(*at))
+                .is_some_and(|ago| ago <= SESSION_END_TAKE_BACK_MS);
+            if e.ended && e.end == END_SELF && !e.stop_asked && e.pause.is_none() && recent {
+                e.ended = false;
+                e.end = END_SESSION.to_string();
+                back.push(e.agent_id.clone());
+            }
+        }
+        if !back.is_empty() {
+            st.dirty = true;
+        }
+        back.sort();
+        back
     }
 
     /// t-13524: `id`, whose exit [`Self::crash_wait`] did not count as an end, ends while it waits for its restart: the node gave up on
@@ -3478,7 +3526,11 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 e.interrupted_at_ms = 0;
                 e.clear_process();
                 e.updated_at_ms = now;
+                let by_itself = e.end == END_SELF;
                 st.dirty = true;
+                if by_itself {
+                    st.ended_by_itself_at.insert(x.agent_id.clone(), now);
+                }
                 true
             }
             // Before the agent's start is recorded: held for it (F1620), as a state is.
@@ -3665,6 +3717,81 @@ mod tests {
             state: state as i32,
             reported: false,
         })
+    }
+
+    /// t-15523: at a certain session end, an end by itself in the 10 s before is taken back (interrupted at the next start, `end`
+    /// "session", never brought back by itself); an older end, an end asked for, and an end the clock puts after the session end are
+    /// not. A new run clears the mark. An older node, which knows no such word, reads a plain interrupted agent.
+    #[test]
+    fn an_end_by_itself_just_before_the_session_end_is_taken_back() {
+        let dir = temp("session-end");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let ids = ["agent-1", "agent-2", "agent-3", "agent-4", "agent-5"];
+        for id in ids {
+            l.observe(&started(id, "/wt/a", ""), 1_000);
+        }
+        let exited = |id: &str, code: i32, at: u64| {
+            l.observe(
+                &Body::AgentExited(v1::AgentExited {
+                    agent_id: id.into(),
+                    exit_code: code,
+                    ..Default::default()
+                }),
+                at,
+            );
+        };
+        // The session's end is heard at 20_000.
+        exited("agent-1", 0, 17_000); // 3 s before: taken back
+        exited("agent-2", 0, 9_000); // 11 s before: stays ended
+        exited("agent-3", STOPPED_ON_REQUEST, 19_000); // a stop someone asked for: stays
+        exited("agent-4", 0, 25_000); // after it on this clock (a clock that jumped): stays
+                                      // agent-5 runs on: not ended, nothing to take back.
+        assert_eq!(l.take_back_session_ends(20_000), ["agent-1"]);
+        let one = l.get("agent-1").unwrap();
+        assert_eq!((one.ended, one.end.as_str()), (false, END_SESSION));
+        assert!(one.never_by_itself());
+        assert_eq!(l.get("agent-2").unwrap().end, END_SELF);
+        assert_eq!(l.get("agent-3").unwrap().end, END_REQUEST);
+        assert_eq!(l.get("agent-4").unwrap().end, END_SELF);
+        // Taken back once: a second look takes nothing more.
+        assert!(l.take_back_session_ends(20_100).is_empty());
+        l.flush().unwrap();
+        drop(l);
+
+        // An older node keeps only the words it knows: to it "session" is such an unknown word, and the entry reads as a plain
+        // interrupted one (brought back by itself under `resume = "auto"`: the downgrade case the build note names).
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let older = text
+            .replacen("\"end\":\"session\"", "\"end\":\"a-later-word\"", 1)
+            .replacen("\"end\": \"session\"", "\"end\": \"a-later-word\"", 1);
+        assert_ne!(older, text, "the word is on disk");
+        let older_dir = temp("session-end-older");
+        std::fs::create_dir_all(older_dir.join(LEDGER_DIR)).unwrap();
+        std::fs::write(older_dir.join(LEDGER_DIR).join(LEDGER_FILE), older).unwrap();
+        let o = Ledger::open(&older_dir, 60_000).unwrap();
+        let one = o.get("agent-1").unwrap();
+        assert!(one.interrupted());
+        assert_eq!(one.end, "");
+        assert!(!one.never_by_itself());
+        drop(o);
+
+        // The next start: interrupted, its word kept, never by itself; the ended ones stay ended.
+        let l = Ledger::open(&dir, 60_000).unwrap();
+        let one = l.get("agent-1").unwrap();
+        assert!(one.interrupted());
+        assert_eq!(one.end, END_SESSION);
+        assert!(one.never_by_itself());
+        for id in ["agent-2", "agent-3", "agent-4"] {
+            assert!(l.get(id).unwrap().ended, "{id}");
+        }
+        assert!(l.get("agent-5").unwrap().interrupted());
+        assert!(!l.get("agent-5").unwrap().never_by_itself());
+        // A new run clears the mark.
+        l.observe(&started("agent-1", "/wt/a", ""), 61_000);
+        let one = l.get("agent-1").unwrap();
+        assert_eq!((one.ended, one.end.as_str()), (false, ""));
+        assert!(!one.never_by_itself());
     }
 
     /// t-14149: a stop that was asked for is on disk before the agent's process ended. The next node finds it, records the end that was

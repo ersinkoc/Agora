@@ -638,6 +638,9 @@ pub(super) struct BringBack {
     pub(super) left: Vec<(String, NotBroughtBack)>,
     /// ADR-0060 Amendment D: whose last state may not be the last one; offered, and only the log says why.
     pub(super) late: Vec<String>,
+    /// t-15523: whose end came just before the session's end ([`crate::ledger::END_SELF`] taken back); offered, and only the log says
+    /// why.
+    pub(super) session: Vec<String>,
 }
 
 /// ADR-0060, ADR-0062 item 4: which of `interrupted` (in id order) this start brings back by itself. ADR-0205: and why not the others.
@@ -651,6 +654,7 @@ pub(super) fn bring_back(
     let mut waiting = std::collections::VecDeque::new();
     let mut left = Vec::new();
     let mut late = Vec::new();
+    let mut session = Vec::new();
     for e in interrupted {
         let why = if !auto_wanted(resume, resume_all, e, structured) {
             NotBroughtBack::NotCovered
@@ -658,6 +662,9 @@ pub(super) fn bring_back(
             NotBroughtBack::NoSession
         } else if e.state_late {
             late.push(e.agent_id.clone());
+            continue;
+        } else if e.never_by_itself() {
+            session.push(e.agent_id.clone());
             continue;
         } else if now_ms.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
             NotBroughtBack::Cooldown
@@ -673,6 +680,7 @@ pub(super) fn bring_back(
         waiting,
         left,
         late,
+        session,
     }
 }
 
@@ -794,7 +802,7 @@ pub(super) fn still_wanted(
             ledger.get(id).is_some_and(|e| {
                 e.interrupted()
                     && !e.stop_asked
-                    && !e.state_late
+                    && !e.never_by_itself()
                     && !e.session_id.is_empty()
                     && auto_wanted(resume, resume_all, &e, structured)
                     && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
@@ -985,6 +993,19 @@ impl Drop for Node {
         self.wake_resting();
         // Shutdown safety: an agent's end seen from here on is the stop's doing, never an end in the ledger.
         self.ledger.stopping();
+        // t-15523: the session's end is certain (Windows): an end by itself in the moments before was most likely its doing, though the
+        // node asks to hear first. Written with the ledger below.
+        if agora_platform::os_session_ended() {
+            let back = self.ledger.take_back_session_ends(crate::daemon::now_ms());
+            if !back.is_empty() {
+                crate::log_line!(
+                    "session end: taken back as interrupted, ended in the moments before: {}",
+                    back.join(", ")
+                );
+                // A session's end leaves seconds: on disk now, not only with the writes below.
+                let _ = self.ledger.flush();
+            }
+        }
         drop(self.server.take());
         if self.crashed {
             self.join_threads();

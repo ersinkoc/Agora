@@ -1542,6 +1542,78 @@ mod idempotency_tests {
         assert!(running.is_empty(), "nothing was brought back: {running:?}");
     }
 
+    /// t-15523: an agent taken back at the session's end is never brought back by the node itself, neither by its own resume nor for
+    /// mail; a person's Resume is not refused for the mark.
+    #[test]
+    fn an_agent_taken_back_at_the_session_end_is_resumed_only_by_a_person() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("session-end");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let project = git::discover_checkout(&repo).unwrap().project.to_string();
+        let data = dir.join("data");
+        let first = crate::ledger::Ledger::open(&data, 1).unwrap();
+        first.observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-8".into(),
+                project_id: project,
+                node_id: "n".into(),
+                worktree_id: repo.to_string_lossy().into_owned(),
+                kind: "sh-agent".into(),
+                level: 1,
+                run_id: vec![8; 16],
+                ..Default::default()
+            }),
+            1,
+        );
+        first.observe(
+            &v1::event::Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-8".into(),
+                ..Default::default()
+            }),
+            5_000,
+        );
+        assert_eq!(first.take_back_session_ends(8_000), ["agent-8"]);
+        first.flush().unwrap();
+        drop(first);
+        // The next start: interrupted, its end taken back.
+        let ledger = crate::ledger::Ledger::open(&data, 60_000).unwrap();
+        assert!(ledger.get("agent-8").unwrap().interrupted());
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"sh-agent\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let n = Forgetting::new("session-end", sup, Vec::new(), ledger, dir.clone());
+        let code = |r: Result<v1::AgentLaunchResult, Error>| r.err().map(|e| e.code);
+        assert_eq!(
+            code(resume_agent(&n.ctx, "agent-8", false, false, false)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "the node's own resume"
+        );
+        assert_eq!(
+            code(resume_agent(&n.ctx, "agent-8", false, false, true)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "a resume for mail"
+        );
+        // A person's Resume gets past the mark: this kind keeps no session to continue, so what stops it is only that, as for any
+        // interrupted agent without one (the person's Start again in the same folder is left).
+        assert_eq!(
+            code(resume_agent_by_person(&n.ctx, "agent-8", false)),
+            Some(ErrorCode::AgentSessionMissing),
+            "a person's Resume"
+        );
+        assert!(n.ctx.sup().list().is_empty());
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a resume for mail brings back an agent whose run ended by itself, in its folder, afresh when its
     /// kind has no session to continue; never one stopped on request, and a person's Resume still takes only an interrupted agent.
     #[test]

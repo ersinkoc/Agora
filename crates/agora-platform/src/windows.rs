@@ -2862,6 +2862,16 @@ fn hold_for_stop() {
     }
 }
 
+/// t-15523: the session's end is certain: `WM_ENDSESSION` said it ends, or a log off or a shutdown reached the console handler. Never
+/// set by a query that may still be called off, by `WM_ENDSESSION` saying it is not ending, by a console's closing or by another
+/// process's stop request.
+static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// See [`crate::os_session_ended`].
+pub(crate) fn session_ended() -> bool {
+    SESSION_ENDED.load(Ordering::SeqCst)
+}
+
 /// See [`crate::stop_requested`] on Windows: the session ends, or another process asked this one to stop ([`request_stop`]).
 pub(crate) fn session_ending() -> bool {
     SESSION_ENDING.load(Ordering::SeqCst) || STOP_ASKED.load(Ordering::SeqCst)
@@ -3015,6 +3025,7 @@ unsafe extern "system" fn session_window(
         WM_QUERYENDSESSION => 1,
         WM_ENDSESSION => {
             if wparam != 0 {
+                SESSION_ENDED.store(true, Ordering::SeqCst);
                 hold_for_stop();
             }
             0
@@ -3029,7 +3040,12 @@ unsafe extern "system" fn console_stop(kind: u32) -> windows_sys::core::BOOL {
         CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
     };
     match kind {
-        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
+        CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
+            SESSION_ENDED.store(true, Ordering::SeqCst);
+            hold_for_stop();
+            1
+        }
+        CTRL_CLOSE_EVENT => {
             hold_for_stop();
             1
         }

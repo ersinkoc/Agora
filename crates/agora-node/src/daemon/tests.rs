@@ -1709,6 +1709,51 @@ pub(super) mod announce_tests {
         );
     }
 
+    /// t-15523: an agent taken back at the session's end is offered at the next start and never brought back by itself, neither by
+    /// the start's own resume nor as a put-back's readied helper; the other agent is, as before.
+    #[test]
+    fn an_agent_taken_back_at_the_session_end_is_not_brought_back_by_itself() {
+        use crate::daemon::workers::{bring_back, still_wanted};
+        let dir = std::env::temp_dir().join(format!("agora-session-end-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        for id in ["agent-1", "agent-2"] {
+            first.observe(&started_body(id), 2);
+            first.observe(
+                &Body::AgentSessionReported(v1::AgentSessionReported {
+                    agent_id: id.into(),
+                    session_id: "s-1".into(),
+                }),
+                3,
+            );
+        }
+        first.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-1".into(),
+                ..Default::default()
+            }),
+            7_000,
+        );
+        assert_eq!(first.take_back_session_ends(10_000), ["agent-1"]);
+        first.flush().unwrap();
+        drop(first);
+        let ledger = Arc::new(crate::ledger::Ledger::open(&dir, 60_000).unwrap());
+        let agents = ledger.interrupted();
+        assert_eq!(agents.len(), 2);
+        let none = Default::default();
+        let chosen = bring_back(&agents, &none, true, &[], now_ms());
+        assert_eq!(Vec::from(chosen.waiting), ["agent-2"]);
+        assert_eq!(chosen.session, ["agent-1"]);
+        assert!(chosen.late.is_empty() && chosen.left.is_empty());
+        let ids = vec!["agent-1".to_string(), "agent-2".to_string()];
+        assert_eq!(
+            still_wanted(&ledger, ids, &none, true, &[], now_ms()),
+            ["agent-2"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0210: a node that stops says nothing more of its pauses: the stop it broke off reads as over, with agents "not stopped".
     #[test]
     fn a_node_on_its_way_down_says_no_state_of_a_pause() {
