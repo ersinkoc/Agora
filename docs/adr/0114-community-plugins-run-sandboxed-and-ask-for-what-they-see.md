@@ -904,3 +904,69 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 - Amendment B, B7: the threat-model row landed as T82 (`docs/security/threat-model.md`), not as one of T65 to T69, which other rows took.
 - Amendment C: "built after the current M8 work" is done (`95e3d5d3d`).
+
+## Amendment F (Proposed, 2026-12-26, t-6685): P5, read-only event hints in the window
+
+Status: Proposed. Nothing is built before maintainer acceptance. E already names hub link grants; F is P5.
+
+### Purpose and boundary
+
+Existing `read`/`watch`/`update` already deliver snapshots and keep their meaning. P5 adds coalesced
+change hints, not history. It uses window state only: no hub/node requests or execution dependency.
+
+### Proposed decision
+
+**F1. Three topics, with no free text.**
+
+| Topic | What causes a hint | Required existing grant |
+| --- | --- | --- |
+| `agents` | An agent is added, removed, or changes state in the pane's project | `agents.read` |
+| `theme` | The window's drawn theme changes | `theme.read` |
+| `panel` | This frame's own pane becomes visible or changes its binding | `pane.context` |
+
+Hints carry no agent records. A plugin reads its already granted view for data. A tool pane follows
+its agent's project; a global pane follows the selected project. The host chooses scope, never a
+plugin-supplied project. With no allowed project, agent hints are unavailable. Other projects cause
+no observable hint, count, or sequence gap. Existing reads keep their contract; P5 adds no authority.
+
+**F2. Never through P5.** No terminal text, scrollback, conversation or mesh message bodies, prompts,
+task titles, file paths or contents, approval details, secrets, or names/IDs of other projects. No
+raw store event, window state object, built-in panel context, DOM event, input, or another plugin's
+activity crosses this interface, even with other read grants. No hint invokes an action or counts
+as a gesture. Existing sandbox, network/signing restrictions and gesture checks remain binding.
+
+**F3. Subscribe explicitly, reuse the grants.** Add separate `subscribe` and `unsubscribe` bridge
+messages and a host `event` reply; existing message shapes stay. Subscribe names a checked request
+ID and at most three topics. An event holds only that ID, dirty topic names and boolean `resync`.
+Existing exact-shape/size/rate checks apply. Refuse the whole request if any topic lacks its grant;
+no duplicate `events.read` grant. A subscription consumes an existing per-frame watch slot (limit 16).
+The SDK exposes it only with a supporting loader; older hosts use watches, with no new messages.
+
+**F4. Lifecycle and losses.** Subscribe and resume start with `resync: true`. Delivery requires a
+visible pane/window. Hidden: suspend listeners, keep bounded configuration only, no queue or missed
+count. Return: one resync hint. Ordering/intermediate states are lost; this cannot count completions.
+A binding/project change discards pending hints before resync. Grant removal, unload, disconnect,
+plugin removal or safe mode cancels it. Recheck scope/grants before posting, including after async
+work; an old binding's delayed hint never reaches its replacement.
+
+**F5. Bound the host's cost.** Proposed limits, not measurements: one subscription per frame,
+eight active event subscriptions across a window, one shared flush at most every 200 ms, and one
+event of at most 512 UTF-8 bytes per subscription per flush (at most 20 KiB/s for all eight).
+Pending storage is three dirty bits and resync, no per-agent queue. Excess subscriptions answer
+`too-many`; changes coalesce. No visible subscribers: no P5 listeners/timers/projection/serialization.
+Input/rendering take priority. Proposed host flush budget: 2 ms p95 on the declared rig; defer dirty
+bits when a slice runs out. Arbitrary plugin JavaScript is not bounded: WebKit's freeze risk remains.
+
+### Verification and what stays out
+
+After acceptance: fake-clock tests for grants, isolation, revocation/stale bindings, hide/resume,
+caps/storage, old hosts, safe mode and gestures. Benchmark zero/eight subscribers, 500 agents/50
+projects, terminal output/input: publish rig, before/after CPU, allocations, flush p95 and input
+latency against ADR-0022. Prove delivery/cancellation in Chromium/WebKit and three desktop webviews;
+update SDK/sample/manual/threat model/changelog. No hub wire change is proposed; any discovered
+schema need requires its own ADR and explicit approval first.
+
+Excluded: usage/task/chat/file event feeds, replay, reliable delivery, background subscriptions,
+cross-project subscriptions, notifications, flow timers and node automations (t-6686).
+Recommendation: keep the watches until a real plugin needs more; nobody has asked yet. Alternative:
+the three bounded hints above, only after maintainer acceptance. Bring this with the next open questions.
