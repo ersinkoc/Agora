@@ -12,6 +12,8 @@ const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/login_stand_in.rs"]
+mod login_stand_in;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -59,7 +61,7 @@ struct Rig {
 impl Drop for Rig {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            for name in ["node.log", "home/data/jobs/queue.json"] {
+            for name in ["node.log", "home/data/jobs/queue.json", "up.log"] {
                 let text = std::fs::read_to_string(self.dir.join(name));
                 eprintln!("--- {name}\n{}", text.unwrap_or_else(|e| e.to_string()));
             }
@@ -165,7 +167,8 @@ impl Rig {
         let seen = self.dir.join("home/data/jobs/seen");
         wait("the job seen after its last process was born", || {
             let text = std::fs::read_to_string(&seen).ok()?;
-            let at: u64 = text.trim().rsplit(' ').next()?.parse().ok()?;
+            // The job's own line comes first: its first process's pid, its start, the moment.
+            let at: u64 = text.lines().next()?.split(' ').nth(2)?.parse().ok()?;
             (at > last).then_some(())
         });
         let mut node = self.node.take().unwrap();
@@ -391,4 +394,122 @@ fn a_killed_nodes_jobs_leave_nothing_running_without_a_scope() {
 #[test]
 fn a_killed_nodes_jobs_end_although_jobs_are_off_by_then() {
     a_killed_nodes_job_ends(["q", "r", "s"], false, true);
+}
+
+/// t-15627: a job's child that made a session of its own is below the job only while its parent lives. Where no scope holds the job, the
+/// killed node had kept it, so the next one ends it; the supervisor of another Agora, which the job started the same way, goes on, and nothing is
+/// touched while the job's own node lives, whatever else starts beside it.
+#[test]
+fn a_killed_nodes_job_leaves_no_session_of_its_own() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::HOLDER_BUILT {
+        return;
+    }
+    let mut rig = Rig::new("a", true);
+    let (agent, agent_process) = rig.agent();
+    // Two other homes: one Agora started by its name, one by its second name.
+    let second_name = rig.dir.join(agora_platform::SECOND_NAME);
+    // A file of that name where it can be: macOS names a process started through a symlink by the file it leads to, Linux by the link.
+    if std::fs::hard_link(AGORA, &second_name).is_err() {
+        std::os::unix::fs::symlink(AGORA, &second_name).unwrap();
+    }
+    let others = [
+        (rig.dir.join("other"), PathBuf::from(AGORA)),
+        (rig.dir.join("other2"), second_name),
+    ];
+    for (home, _) in &others {
+        std::fs::create_dir_all(home.join("manifests")).unwrap();
+        fake_agent_bin::hide_installed_host(home, &home.join("manifests"));
+        std::fs::write(
+            home.join("machine.toml"),
+            "roles = [\"node\"]\nui = \"none\"\nnode_projects = []\n",
+        )
+        .unwrap();
+    }
+    let env: String = login_stand_in::env()
+        .iter()
+        .map(|(k, v)| format!("{k}='{}' ", v.display()))
+        .collect();
+    let start: String = others
+        .iter()
+        .map(|(home, program)| {
+            format!(
+                "own env {env} AGORA_HOME='{}' '{}' supervise node >> up.log 2>&1 & ",
+                home.display(),
+                program.display()
+            )
+        })
+        .collect();
+    // `gone` ends a while after `apart` made its session, so a look finds it below the job and later ones do not.
+    std::fs::write(
+        rig.dir.join("job.sh"),
+        format!(
+            "cd '{dir}'; echo $$ > job\n\
+             own() {{ if command -v setsid >/dev/null; then exec setsid \"$@\"; \
+             else exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \"$@\"; fi; }}\n\
+             ( own sleep 300 & echo $! > apart; \
+             {start} sleep 6; echo > gone ) &\n\
+             wait; sleep 300\n",
+            dir = rig.dir.display(),
+        ),
+    )
+    .unwrap();
+    rig.submit(
+        &agent,
+        &format!("exec /bin/sh '{}'", rig.dir.join("job.sh").display()),
+    );
+    let apart = wait("apart", || named(&rig.dir.join("apart"), "sleep"));
+    rig.left.push(apart.clone());
+    wait("its parent's end", || {
+        rig.dir.join("gone").exists().then_some(())
+    });
+    let supervisors = others.each_ref().map(|(home, _)| {
+        wait("the other homes' supervisors", || {
+            let text = std::fs::read_to_string(home.join("run/node.lock")).ok()?;
+            agora_platform::process_identity(text.split(' ').next()?.parse().ok()?).ok()
+        })
+    });
+    rig.left.extend(supervisors.iter().cloned());
+    let runs = agora_platform::process_still_running;
+
+    // A second node on this home is refused, and ends nothing of the first one's job.
+    let second = Command::new(AGORA)
+        .args(["node", "run", "--project"])
+        .arg(rig.dir.join("demo"))
+        .env("AGORA_HOME", rig.dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(!second.status.success());
+    assert!(
+        runs(&apart) && supervisors.iter().all(runs),
+        "touched beside its node"
+    );
+
+    let job = wait("job", || named(&rig.dir.join("job"), ""));
+    rig.kill_node(agora_platform::process_clock().unwrap());
+    wait("the job's end", || (!runs(&job)).then_some(()));
+    assert!(runs(&apart), "the kill reaches it by itself now");
+    rig.start_node();
+    let until = Instant::now() + GONE_WITHIN;
+    while runs(&apart) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = runs(&apart);
+    // Longer than the next node takes over what it finds.
+    std::thread::sleep(Duration::from_secs(1));
+    let went_on = (runs(&agent_process), supervisors.each_ref().map(runs));
+    let down = others.each_ref().map(|(home, _)| {
+        Command::new(AGORA)
+            .args(["down", "--agents"])
+            .env("AGORA_HOME", home)
+            .envs(login_stand_in::env())
+            .output()
+            .unwrap()
+    });
+    assert_eq!(
+        went_on,
+        (true, [true, true]),
+        "the kept agent and the other Agoras"
+    );
+    assert!(down.iter().all(|d| d.status.success()), "{down:?}");
+    assert!(!left, "its session ran on after the next node started");
 }

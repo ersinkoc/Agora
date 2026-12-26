@@ -5204,6 +5204,34 @@ pub fn session_members(session: u32) -> io::Result<Vec<ProcessIdentity>> {
     }
 }
 
+/// Whether process `pid` made the session it is in, which then has its number. `false` when it is gone and where there are no sessions.
+pub fn leads_session(pid: u32) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // SAFETY: a plain system call with an integer argument; a process that is gone is an error (-1, never a pid).
+        i32::try_from(pid).is_ok_and(|p| p > 0 && unsafe { libc::getsid(p) } == p)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// The numbers of all sessions that have a process now, by one reading of the process table. `Unsupported` where there are none.
+pub fn sessions() -> io::Result<std::collections::HashSet<u32>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // SAFETY: a plain system call with an integer argument; a process that is gone is an error (-1).
+        let of = |pid: u32| u32::try_from(unsafe { libc::getsid(pid as libc::pid_t) }).ok();
+        Ok(procinfo::table()?.pids().filter_map(of).collect())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        Err(unsupported())
+    }
+}
+
 /// The processes now in process group `group`, but those that cannot be read (ended, or another user's). `Unsupported` where there are
 /// no process groups (Windows).
 pub fn group_members(group: u32) -> io::Result<Vec<ProcessIdentity>> {
@@ -5385,10 +5413,14 @@ pub fn process_cpu_usec(pid: u32) -> io::Result<u64> {
 
 /// The memory ([`tree_memory_bytes`]) and CPU time of `root` and all below it.
 pub fn tree_used(root: u32) -> io::Result<TreeUsed> {
-    let tree = process_tree(root)?;
+    used_by(&process_tree(root)?)
+}
+
+/// [`tree_used`] of a tree already read ([`process_tree`]), for a caller that needs its processes too.
+pub fn used_by(tree: &[ProcessInfo]) -> io::Result<TreeUsed> {
     let mut used = TreeUsed::default();
     let mut read_any = false;
-    for p in &tree {
+    for p in tree {
         #[cfg(target_os = "macos")]
         let one = macos::footprint(p.pid).or_else(|_| process_stats(p.pid).map(|s| s.rss_bytes));
         #[cfg(not(target_os = "macos"))]

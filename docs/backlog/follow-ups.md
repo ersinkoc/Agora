@@ -549,8 +549,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
 - **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
-- **After a killed node, one kind of a job's leftovers runs on** (t-12903, ADR-0197). The next node ends the job's session, not a child that
-  made a session of its own and whose parent is gone (macOS, and on Linux a job with no scope). It needs the member kept while the job runs.
+- **After a killed node, a job's double fork can run on** (t-12903, t-15627, ADR-0197; macOS, and on Linux a job with no scope). A child that
+  made a session of its own is kept by a look every 2 s and ended by the next node; one whose parent was gone before a look is not. No
+  scope holds it there; nothing known would find it surely.
 - **Two gaps stay in a running job's figures** (ADR-0197 §3, t-12005). A job on Linux with neither a scope nor a cap says nothing, nor
   does a benchmark on macOS, which has no limit to watch; and the jobs' share of the machine's load is not shown, so "the rest of the
   machine" still counts them (the breakdown's jobs line says so).

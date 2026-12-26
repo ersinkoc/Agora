@@ -458,8 +458,11 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   or by making it. So a process of that session is the job's when it is that first one, or was born after it and before the last moment
   seen: a stranger's session with that number can only be made once the job's is empty. One such process proves the whole session, and all
   in it are ended by pid and start time, with what they had below them in other sessions. When the pid is another process's by now, the
-  boot or the clock does not fit, or no process proves the session, nothing is touched and the log says so. Not reached: a child in a
-  session of its own whose parent is gone (where there is no scope). A next node that runs no jobs itself does the same (t-13894); its
+  boot or the clock does not fit, or no process proves the session, nothing is touched and the log says so. A child in a session of its
+  own whose parent is gone is below nothing; where there is no scope (2026-12-26, t-15627) the job's thread therefore keeps, with the same
+  2 s step, each process of the job's tree that leads such a session (at most 32 a job) in the same file, and the next node asks the
+  same proof of it. Agora's own there (`agora` or an update started by a job, a holder with its agents) is neither kept nor ended,
+  nor is the next node itself with what is above and below it. Not reached: one whose parent was gone before a look found it. A next node that runs no jobs itself does the same (t-13894); its
   kept file stays, so the ends are told once jobs are on again.
 - **A job with no scope on Linux** (t-12743; where there is no user manager; until Amendment A every confined agent's). Confinement has no pid namespace,
   so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on

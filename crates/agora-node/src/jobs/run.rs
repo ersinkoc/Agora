@@ -76,12 +76,15 @@ pub struct Place<'a> {
     /// Told the job's first process once, right after its start (t-12903: kept, so the next node can end what a killed one left).
     pub on_first: Option<&'a dyn Fn(&agora_platform::ProcessIdentity)>,
     /// Told now and then ([`super::left::SEEN_EVERY`]), on the job's own thread, a moment ([`agora_platform::process_clock`]) at which its
-    /// first process had not ended.
-    pub on_alive: Option<&'a dyn Fn(u64)>,
+    /// first process had not ended, with the job's processes that made a session of their own ([`super::left::Apart`]).
+    pub on_alive: Option<&'a OnAlive<'a>>,
     /// Told what the job uses each time its thread read it (its scope, its capped tree, or the tree it watches), at most every
     /// [`FIGURES_EVERY`]; never for a job none of these holds for.
     pub on_used: Option<&'a dyn Fn(Used)>,
 }
+
+/// What [`Place::on_alive`] is told.
+pub type OnAlive<'a> = dyn Fn(u64, &[super::left::LastSeen]) + 'a;
 
 /// What a running job uses, as its own thread last read it. Zero: not measured.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -268,6 +271,8 @@ struct Watched {
     /// The most CPU time read so far: what ended apart from the tree leaves a later reading.
     cpu_usec: u64,
     read_at: Option<Instant>,
+    /// The tree of the last read, for [`super::left::Apart`]: one reading of the process table serves both.
+    tree: Option<super::left::Tree>,
 }
 
 impl Watched {
@@ -277,7 +282,11 @@ impl Watched {
         if self.read_at.is_some_and(|t| t.elapsed() < WATCH_EVERY) {
             return false;
         }
-        let used = agora_platform::tree_used(pid).ok();
+        self.tree = super::left::Tree::read(pid);
+        let used = self
+            .tree
+            .as_ref()
+            .and_then(|t| agora_platform::used_by(&t.processes).ok());
         let now = used.map(|u| u.memory_bytes);
         self.read_at = Some(Instant::now());
         self.now = now;
@@ -297,8 +306,21 @@ impl Watched {
 
 /// The processes at or below `root` that are not in process group `job`, which the job's first process leads (a shell's job control, a
 /// `setsid`).
-fn in_groups_of_their_own(root: u32, job: u32) -> Vec<agora_platform::ProcessIdentity> {
-    let tree = |root| agora_platform::process_tree(root).unwrap_or_default();
+///
+/// `spare_agora`: what [`super::left::without_agora`] leaves out is passed over.
+fn in_groups_of_their_own(
+    root: u32,
+    job: u32,
+    spare_agora: bool,
+) -> Vec<agora_platform::ProcessIdentity> {
+    let tree = |root| {
+        let all = agora_platform::process_tree(root).unwrap_or_default();
+        if spare_agora {
+            super::left::without_agora(all)
+        } else {
+            all
+        }
+    };
     let mut members: Vec<agora_platform::ProcessIdentity> = tree(root)
         .iter()
         .filter_map(|p| agora_platform::process_identity(p.pid).ok())
@@ -320,12 +342,13 @@ fn in_groups_of_their_own(root: u32, job: u32) -> Vec<agora_platform::ProcessIde
 pub(super) fn end_with_apart(
     roots: &[u32],
     job: u32,
+    spare_agora: bool,
     still: impl Fn(u32) -> bool,
     end: impl FnOnce(),
 ) -> usize {
     let mut apart = Vec::new();
     for root in roots {
-        let below = in_groups_of_their_own(*root, job);
+        let below = in_groups_of_their_own(*root, job, spare_agora);
         if !still(*root) {
             continue;
         }
@@ -336,7 +359,7 @@ pub(super) fn end_with_apart(
     end();
     // And what those started in between.
     for i in 0..apart.len() {
-        let since = in_groups_of_their_own(apart[i].pid, job);
+        let since = in_groups_of_their_own(apart[i].pid, job, spare_agora);
         // Asked after the look: a pid given to another process since names a stranger, and so does all below it.
         if !still_runs(&apart[i]) {
             continue;
@@ -564,7 +587,11 @@ fn run_timed(
         peak: None,
         cpu_usec: 0,
         read_at: None,
+        tree: None,
     };
+    // Only where neither a scope nor a job object holds what the job starts.
+    let mut apart = (unit.is_none() && !agora_platform::TREE_CAPS_MEMORY)
+        .then(|| super::left::Apart::new(pid, place.scope_name.clone()));
     // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
     let mut left_ended = 0usize;
     let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
@@ -580,6 +607,7 @@ fn run_timed(
         left_ended += end_with_apart(
             roots,
             pid,
+            false,
             |_| true,
             || agora_platform::kill_tree(child, &tree),
         );
@@ -657,7 +685,15 @@ fn run_timed(
         let looked = agora_platform::try_wait_tree(&mut child, &tree);
         if let (Ok(None), Some(moment), Some(told)) = (&looked, moment, place.on_alive) {
             told_alive = Some(Instant::now());
-            told(moment);
+            if let Some(apart) = &mut apart {
+                let tree = watched.tree.take().or_else(|| {
+                    (place.memory_watch.is_none())
+                        .then(|| super::left::Tree::read(pid))
+                        .flatten()
+                });
+                apart.look(tree);
+            }
+            told(moment, apart.as_ref().map_or(&[], |a| a.kept()));
         }
         match looked {
             Ok(Some(status)) => {
@@ -904,6 +940,7 @@ mod tests {
         let ended = end_with_apart(
             &[pid],
             1,
+            false,
             |_| true,
             || {
                 go.write_all(b"\n").unwrap();

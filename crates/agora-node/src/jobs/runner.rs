@@ -201,7 +201,7 @@ pub struct Inner {
     threads: Mutex<usize>,
     thread_back: Condvar,
     /// The running jobs' first processes, each with the moment it was last seen alive.
-    seen: Mutex<BTreeMap<JobId, (left::First, u64)>>,
+    seen: Mutex<BTreeMap<JobId, left::Seen>>,
 }
 
 /// What the dispatching thread does next.
@@ -610,7 +610,7 @@ impl Inner {
 
     /// t-12903: job `id`'s first process was seen alive at `moment` (`None`: the job is over). Called on the job's own thread, never on
     /// the node's tick: it writes a file.
-    fn seen(&self, id: &JobId, alive: Option<(left::First, u64)>) {
+    fn seen(&self, id: &JobId, alive: Option<left::Seen>) {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let Some(alive) = alive else {
             seen.remove(id);
@@ -792,9 +792,17 @@ impl Inner {
             self.persist();
             let _ = kept.set(first);
         };
-        let alive = |moment: u64| {
+        let alive = |moment: u64, apart: &[left::LastSeen]| {
             if let Some(first) = kept.get() {
-                self.seen(&id, Some((first.clone(), moment)));
+                let (first, apart) = (first.clone(), apart.to_vec());
+                self.seen(
+                    &id,
+                    Some(left::Seen {
+                        first,
+                        moment,
+                        apart,
+                    }),
+                );
             }
         };
         let uses = |used: run::Used| {
