@@ -1,0 +1,1 @@
+- An agent's last state is now written to disk within a few seconds. When Agora or the machine ended without warning, an agent could come back with an older state: shown as working though it had finished, or not told to carry on though it was working.

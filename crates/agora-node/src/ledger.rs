@@ -337,6 +337,9 @@ struct Workspace {
 
 /// t-13332: how long after a write that failed the ledger tries again by itself.
 const RETRY_WRITE_MS: u64 = 1_000;
+/// F518981: how long an agent's last state may stand unwritten when nothing else writes the ledger. States change often, so changes within
+/// this time share one write.
+const STATE_WRITE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// ADR-0079 Amendment A: what the second copy holds, beside what the ledger does.
 #[derive(Default)]
@@ -420,6 +423,10 @@ struct State {
     dirty: bool,
     /// t-13332: when the last write failed, if it did; [`Ledger::tick`] tries again.
     unsaved_ms: Option<u64>,
+    /// F518981: the oldest change of an agent's last state not on disk yet; [`Ledger::tick`] writes it after [`STATE_WRITE_AFTER`].
+    state_waits: Option<std::time::Instant>,
+    /// The thread that writes it runs (one at a time, however long the disk takes).
+    state_writer: bool,
     /// Shutdown safety: the node's stop began ([`Ledger::stopping`]), or [`Ledger::stops_when`]'s check says it did.
     stopping: bool,
     stops_when: Option<fn() -> bool>,
@@ -2871,7 +2878,7 @@ impl Ledger {
     /// The node's supervision tick: entries older than [`KEEP_MS`] go once an hour, and never before the clock may be trusted
     /// ([`crate::steady_clock`]). The file is written only when one went, or when its last write failed (t-13332: an agent a person
     /// stopped while the disk was full must be known as stopped as soon as there is room, or a node that starts would bring it back), or
-    /// when the second copy is due.
+    /// when the second copy is due. An agent's last state that waited for [`STATE_WRITE_AFTER`] is written on a thread of its own.
     pub fn tick(&self, now_ms: u64) {
         let write = {
             let mut st = self.st();
@@ -2886,6 +2893,36 @@ impl Ledger {
         };
         if write {
             let _ = self.flush();
+        }
+        self.write_waiting_state();
+    }
+
+    /// F518981: states change often, and the supervision thread, which also reads the agents' screens, must not wait for a disk for them.
+    fn write_waiting_state(&self) {
+        {
+            let mut st = self.st();
+            let due = st
+                .state_waits
+                .is_some_and(|at| at.elapsed() >= STATE_WRITE_AFTER);
+            if !due || std::mem::replace(&mut st.state_writer, true) {
+                return;
+            }
+        }
+        let ledger = Ledger {
+            path: self.path.clone(),
+            whole: self.whole,
+            state: Arc::clone(&self.state),
+            write: Arc::clone(&self.write),
+        };
+        let spawned = std::thread::Builder::new()
+            .name("agora-ledger-state".into())
+            .spawn(move || {
+                let _ = ledger.flush();
+                ledger.st().state_writer = false;
+            });
+        if spawned.is_err() {
+            // Tried again at the next tick: the change still waits.
+            self.st().state_writer = false;
         }
     }
 
@@ -3032,7 +3069,8 @@ impl Ledger {
     fn write_out(&self, copy_now: bool) -> io::Result<()> {
         let _writing = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = &self.path else {
-            self.st().dirty = false;
+            let mut st = self.st();
+            (st.dirty, st.state_waits) = (false, None);
             return Ok(());
         };
         let (bytes, who, changed) = {
@@ -3042,6 +3080,8 @@ impl Ledger {
                 return Ok(());
             }
             let bytes = ledger_bytes(&st)?;
+            // Taken with the bytes: a write that fails is tried again as `unsaved_ms` says.
+            st.state_waits = None;
             (bytes, who, std::mem::take(&mut st.dirty))
         };
         if changed {
@@ -3405,6 +3445,8 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                     if e.last_state != word {
                         e.last_state = word.to_string();
                         st.dirty = true;
+                        // F518981: a node that is killed, or a power loss, would otherwise leave the state of whatever wrote last.
+                        st.state_waits.get_or_insert_with(std::time::Instant::now);
                     }
                 }
                 // Before the agent's start is recorded: held for it, never creating an entry (an entry is a running agent).
@@ -6753,6 +6795,81 @@ mod tests {
         l.forget("agent-1");
         l.flush().unwrap();
         assert!(!copy().contains_key("agent-1"));
+    }
+
+    /// Lets the waiting state's time pass, ticks, and waits for its writer.
+    fn state_write_due(l: &Ledger, now_ms: u64) {
+        l.st().state_waits = std::time::Instant::now().checked_sub(STATE_WRITE_AFTER);
+        assert!(l.st().state_waits.is_some());
+        l.tick(now_ms);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while l.st().state_writer {
+            assert!(std::time::Instant::now() < end, "the writer did not end");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// F518981: a disk that refuses the state is asked again as after any write it refused: once a [`RETRY_WRITE_MS`], not at every tick.
+    #[test]
+    fn a_last_state_the_disk_refused_is_tried_again_and_not_at_every_tick() {
+        let dir = temp("last-state-refused");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 2);
+        let path = sessions(&dir, LEDGER_FILE);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        l.observe(&state_event("agent-1", v1::AgentState::Working), 3);
+        // Not a time that would make the first tick a retry of its own.
+        state_write_due(&l, crate::grants::now_ms());
+        let failed = l.st().unsaved_ms.expect("the write failed");
+        assert!(l.st().dirty);
+        std::fs::remove_dir(&path).unwrap();
+        for _ in 0..20 {
+            l.tick(failed + RETRY_WRITE_MS - 1);
+            assert!(!l.st().state_writer, "no writer of its own either");
+        }
+        assert!(!path.exists(), "nothing was written before the time");
+        l.tick(failed + RETRY_WRITE_MS);
+        assert_eq!(read_entries(&dir).unwrap()[0].last_state, "working");
+        assert!(l.st().unsaved_ms.is_none());
+    }
+
+    /// F518981: a state change alone never reached the disk, so a node that was killed left the state of whatever wrote the ledger last:
+    /// an agent that had finished was taken up as working (and told to carry on), one that had begun was not told to.
+    #[test]
+    fn the_last_state_reaches_the_disk_by_itself_and_changes_share_a_write() {
+        let dir = temp("last-state");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let on_disk = || read_entries(&dir).unwrap()[0].last_state.clone();
+        l.observe(&started("agent-1", "/wt/a", ""), 2);
+        l.observe(&state_event("agent-1", v1::AgentState::Working), 3);
+        l.tick(4);
+        assert_eq!(
+            on_disk(),
+            "",
+            "a change waits for others to share its write"
+        );
+        let first = l.st().state_waits.expect("the change waits");
+        l.observe(&state_event("agent-1", v1::AgentState::Idle), 5);
+        assert_eq!(
+            l.st().state_waits,
+            Some(first),
+            "a later change does not put the write off"
+        );
+        state_write_due(&l, 6);
+        assert_eq!(on_disk(), "idle");
+        assert!(l.st().state_waits.is_none(), "written: nothing waits");
+        // The same state said again changes nothing, so an idle machine writes nothing.
+        l.observe(&state_event("agent-1", v1::AgentState::Idle), 7);
+        assert!(l.st().state_waits.is_none());
+        // Any other write takes a waiting state along.
+        l.observe(&state_event("agent-1", v1::AgentState::Blocked), 8);
+        l.observe(&started("agent-2", "/wt/b", ""), 9);
+        assert!(l.st().state_waits.is_none());
+        assert!(read_entries(&dir)
+            .unwrap()
+            .iter()
+            .any(|e| e.last_state == "blocked"));
     }
 
     #[test]

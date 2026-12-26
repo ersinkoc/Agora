@@ -17,6 +17,7 @@ agent tools themselves keep and can resume.
 1. **A session ledger on disk**, in the node's data folder, owner-only: per agent id, kind, folder/worktree, project, parent agent id, native session id
    (when reported), launch options (ADR-0059), start time, last state, and whether it ended cleanly. Written when an agent starts, when its native session id is reported,
    and when it ends; never terminal contents, prompts, or secrets. Size-limited, old ended entries pruned.
+   (2026-12-25, F518981: a change of the last state is also written by itself, at most 5 seconds after it; changes within that time share one write.)
 2. **After a node restart the ledger entries that did not end cleanly are reported as "interrupted"** (new agent state/flag in the snapshot and an event),
    shown in the window under the machine with **Resume** (same agent id, same folder, same project; the node runs the manifest's `[resume]` argv or ACP `session/load`
    with the native session id). An entry without a native session id offers **Start again** (new session in the same folder) instead.
