@@ -292,7 +292,7 @@ impl SqliteStore {
         let open = open_shared(path)?;
         let conn = Connection::open(path)?;
         // WAL: readers do not block the single writer, and a crash never leaves a half-written page.
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        to_wal(&conn)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let mut store = Self::init(conn)?;
         store._open = open.map(std::sync::Arc::new);
@@ -2084,6 +2084,32 @@ const ALONE_WAIT: std::time::Duration =
 /// The same for a new one, which nobody runs on yet: others hold it only for a look, so this is reached only when one of them hangs.
 const NEW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Puts the database in WAL mode, which it keeps. One that was moved into its place (an update's copy, a restore, an import) is not in it
+/// yet, and of several that open it at once SQLite refuses all but one, at once and whatever the busy timeout: those try again, as long
+/// as that timeout is. In WAL mode already, this is the one look it always was.
+fn to_wal(conn: &Connection) -> rusqlite::Result<()> {
+    to_wal_within(conn, WAL_WAIT)
+}
+
+fn to_wal_within(conn: &Connection, wait: std::time::Duration) -> rusqlite::Result<()> {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+    let start = std::time::Instant::now();
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(e)
+                if matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked))
+                    && start.elapsed() < wait =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// How long [`to_wal`] tries again: SQLite's busy timeout here, too.
+const WAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// F518963: makes the database at `path`, or brings an older one up to date, with nobody else having it open: the schema's steps are not
 /// one transaction, and `agora hub code` beside a hub's very first start is two processes taking them. The one that comes second finds
 /// it done. An older one gets its steps in a copy that then takes its place ([`raise::in_a_copy`]); while its older hub still runs on it,
@@ -2152,7 +2178,7 @@ fn make_alone(path: &Path) -> Result<(), StoreError> {
                     Connection::open(path)
                         .map_err(StoreError::from)
                         .and_then(|conn| {
-                            conn.pragma_update(None, "journal_mode", "WAL")?;
+                            to_wal(&conn)?;
                             SqliteStore::init(conn).map(drop)
                         })
                 };
@@ -3117,6 +3143,68 @@ mod tests {
             assert_eq!(failed, Vec::<String>::new(), "round {round}");
             assert!(!beside(&path, MAKING).exists());
         }
+    }
+
+    /// A database that was moved into its place (a restore, an update's copy) is not in WAL mode yet, and all who open it at once want to
+    /// change that. SQLite does not wait for the others there.
+    #[test]
+    fn a_database_not_in_wal_mode_is_opened_by_many_at_once() {
+        let d = tmpdir("wal-many");
+        for round in 0..100 {
+            let path = d.join(format!("{round}.db"));
+            drop(SqliteStore::open(&path).unwrap());
+            Connection::open(&path)
+                .unwrap()
+                .pragma_update(None, "journal_mode", "DELETE")
+                .unwrap();
+            let start = std::sync::Barrier::new(6);
+            let failed: Vec<String> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            SqliteStore::open(&path).err()
+                        })
+                    })
+                    .collect();
+                all.into_iter()
+                    .filter_map(|t| t.join().unwrap())
+                    .map(|e| e.to_string())
+                    .collect()
+            });
+            assert_eq!(failed, Vec::<String>::new(), "round {round}");
+        }
+    }
+
+    /// A database held by a reader for longer than that is an error, as before, and any other error comes at once.
+    #[test]
+    fn a_switch_to_wal_mode_ends_with_the_error() {
+        let d = tmpdir("wal-held");
+        let path = d.join("x.db");
+        let holder = Connection::open(&path).unwrap();
+        holder
+            .execute_batch("CREATE TABLE t (a); INSERT INTO t VALUES (1); BEGIN; SELECT * FROM t;")
+            .unwrap();
+        let conn = Connection::open(&path).unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let wait = std::time::Duration::from_millis(200);
+        let start = std::time::Instant::now();
+        let e = to_wal_within(&conn, wait).unwrap_err();
+        assert_eq!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        assert!(start.elapsed() >= wait);
+        drop(holder);
+        let start = std::time::Instant::now();
+        to_wal(&conn).unwrap();
+        std::fs::write(d.join("no.db"), [7u8; 4096]).unwrap();
+        let e = to_wal(&Connection::open(d.join("no.db")).unwrap()).unwrap_err();
+        assert_eq!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::NotADatabase)
+        );
+        assert!(start.elapsed() < WAL_WAIT);
     }
 
     /// F518963: whoever meets a long update of the database waits for it, and does not call it a restore.
