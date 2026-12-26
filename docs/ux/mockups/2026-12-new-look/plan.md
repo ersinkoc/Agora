@@ -36,7 +36,7 @@ each of its decided points, and are read by agent-305 before they land.
 | 4 | **Settings.** Short pages, picture choices, search | `pages/SettingsScreens.tsx`, `shell/places/settings/*`, `settings/*`, `pages/DevicePage.tsx`, `AuditPage.tsx` | 22 | 2 | L, page by page | agent-36 |
 | 5 | **Board and project.** Columns, cards, quick add, the filter line | `components/BoardView.tsx`, `BoardRecover.tsx`, `shell/boardProject.tsx`, `projectOverview.tsx`, `projectViews.tsx` | 52 | 2 | L | agent-5; agent-305 reads it before it lands |
 | 6 | **Home** with its calm and first day | `shell/HomeQueue.tsx`, `NeedsRequest.tsx`, `components/ApprovalCard.tsx`, `ApprovalRequest.tsx` | 21 | 2 | M; answers approvals, so it is read before it lands | agent-169 |
-| 7 | **Machines** with the opened row | `shell/MachinesPlace.tsx`, `MachineHealth.tsx`, `components/NetworkView.tsx`, `RestartMachine.tsx` | 30 | 2 | M | agent-12 |
+| 7 | **Machines** with the opened row; walks [machines-checklist.md](machines-checklist.md) | `shell/MachinesPlace.tsx`, `MachineHealth.tsx`, `components/NetworkView.tsx`, `RestartMachine.tsx` | 30 | 2 | M | agent-12 |
 | 8 | **Start an agent** as one page | `components/StartAgent.tsx`, `StartPicker.tsx`, `StartKinds.tsx`, `StartCards.tsx`, `StartInfo.tsx`, `ProjectStart.tsx` | opened from other pages | 2 | M; says what an agent may do, so it is read before it lands | agent-169 |
 | 9 | **Team chat**, by [chat-usage-checklist.md](chat-usage-checklist.md) | `shell/ChatPlace.tsx`, `components/TeamChat.tsx`, `TeamChatComposer.tsx`, `TeamChatMailbox.tsx`, `phone/PhoneChat.tsx` | 12 | 2 | M | agent-38 |
 | 10 | **Usage**, by the same list | `shell/places/usage/*`, `components/quotaRings.css` | 2 | 2 | S | agent-38, after 9 |
@@ -44,6 +44,9 @@ each of its decided points, and are read by agent-305 before they land.
 | 12 | **An agent's own page** | `pages/Focus.tsx`, `pages/PageFrame.tsx` | in 3 | 3 | S | agent-69 |
 | 13 | **The desktop app's first window** | `apps/desktop/ui/*` | none (its own checks) | 1 | S; decides whom the app trusts, so it is read before it lands | agent-36 |
 | 14 | **Turkish** read as a person reads it, every page | the Turkish `web.ftl` | none | after each page | S, a page at a time | agent-320 |
+
+Every slice also changes its own rows of the manual and the command help, both languages, in the same landing:
+[manual-checklist.md](manual-checklist.md).
 
 The phone's version of a page is part of that page's slice, in the module slice 2 made for it. 3 to 10 may run side by side, as they
 share no file. If the hands are few, the order that answers the maintainer's words soonest is 4, 5, 3, 7, 6, 8, 9, 10.

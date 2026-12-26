@@ -20,6 +20,9 @@ The second round (2026-12-26, after the pages had been read against today's code
 (what Start says before it may start), `bars` (the bar's passing lines, and the bar in the Mac and Windows windows), and for a phone `slist` (Settings' list),
 `more` and `usage2` (Usage to its end).
 
+The machines' second set, after [machines-checklist.md](machines-checklist.md): `machjobs`, `machupdates`, `machine` (a machine's own page; what a tap
+opens on a phone) and `machineoff` (an offline one, which can be forgotten).
+
 The agents list's five views (Line, Card, Detailed, Tiles, Table; t-15603) are agent-69's sheet beside it, with the same tokens and fonts:
 `agents-views.html?s=220|288|420|menu|phone&t=dark|light&l=en|tr`, on a phone also `&v=card|detail|tiles`. Where it and `agents` differ (the fifth
 tile, the names of the views), the sheet is the newer one.
@@ -84,7 +87,10 @@ Nothing goes. "Moves" names the new place.
 | Machines: Health, Plans, Map | All, Plans, Jobs, Updates, Map; the machine that needs a look comes first and says why |
 | Home: one request large, the rest in a list | Up to three request cards side by side, what runs out first at the left; "Needs you" in the bar opens all of them (`requests`); Review and "Full request" open one, whole (`request`) |
 | Home: Review, Unread, Overview, Changes, Finished | Ready for review, New messages, Working now; Finished, Changes and Stopped or idle follow below them, with their counts |
-| Machines: a machine's page | An opened row holds what uses the most, its version and its actions; the whole page (permissions, settings, services) is one press further, as today |
+| Machines: a machine's page | On the desktop a click opens the row in place, with what uses the most, its version and its actions (**a move**: today the click opens the page); the whole page is one press further (`machine`). On the phone a tap opens the page, as today |
+| Machines: a machine's jobs | The tab Jobs, over all machines, and the machine's own page; Cancel, its question and Output as today (`machjobs`) |
+| Machines: updates of Agora, updates of the agents | One tab, two lists, each with its own check, scope and warnings (`machupdates`) |
+| Machines: old machines | The folded line at the end of the list, with Clean up; Forget on each and on an offline machine's page |
 | Machines: Hub, Standby | Badges beside the name; a version is named in the row only where it differs |
 | Start: folder first, in three steps | One page. Start stays off until the machine has read the folder, and says what it waits for. "Asks for permission" or "Skips permissions" are today's words, never remembered, and skipping is confirmed each time (`starts`). Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
 | Team chat: three columns | Two: rooms and people, then one conversation; a message opened stands beside it with its replies, files and task |
@@ -118,7 +124,7 @@ Read in the code of 0.3.104. "Same" means the same menu, with an icon and its na
 | Layout (`LayoutMenu.tsx`) | The six shapes, Maximize, Save layout as…, Saved layouts…, Export, Import…, Reset layout | One place on every page: the bar's ⋯, Layout. "Split" only splits |
 | A task (`BoardView.tsx`) | Details, Open its agent, Give to an agent, Move to, Move up, Move down, Copy task id | Same; "Offer to an idle agent" joins them |
 | A project (`SidebarProjects.tsx`) | Pin or Unpin, Colour, Plan limits…, Remove from list, its start and pause lines | Same, on its row in the bar |
-| A machine (`NetworkView.tsx`) | Start an agent here, New terminal, Agent settings, Clean up workspaces, Update to…, Pause all agents…, Restart Agora…, Rename…, Copy machine ID | The common ones as buttons in the opened row, all of them in its ⋯ |
+| A machine (`NetworkView.tsx`) | Start an agent here, New terminal, Agent settings, Clean up workspaces, Update to…, Pause all agents…, Restart Agora…, Rename…, Copy machine ID | The common ones as buttons in the opened row, all of them in its ⋯, with "Forget this machine…" when it is offline |
 | A message (`TeamChat.tsx`) | Copy text, Show its agent, Show all | Same |
 | Clipboard (`ClipboardPanel.tsx`) | Paste into…, Copy to this device, Send to my other devices | Same, in "Beside" |
 | A path, a text (`pathMenu.ts`, `editMenus.ts`) | Reveal in the tree, Copy path; Cut, Copy, Paste, Select all, Open link, Copy link | Same |
