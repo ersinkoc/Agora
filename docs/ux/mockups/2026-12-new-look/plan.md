@@ -42,10 +42,58 @@ S is one file or two, M a page, L a page with its own state.
 The phone's version of a page is part of that page's slice, in the module slice 2 made for it. 3 to 10 may run side by side, as they
 share no file. If the hands are few, the order that answers the maintainer's words soonest is 4, 5, 3, 7, 6, 8, 9, 10.
 
+## Slice 1 in detail: the kit
+
+Today's kit is nearer to the drawing than it looks: the menu already has icons, named groups, keys, a danger row and a phone sheet; the
+ring, the dialogs, the callouts and the lists stay as they are. Counted on the tree of round 30, without tests and gallery ("uses in files").
+
+**Changed in place, name and props kept, so no page has to move with it**
+
+| Today | Uses | What changes |
+| --- | --- | --- |
+| `Button` | 448 in 109 | Three more variants beside today's five: `soft` (filled, no line), `tint` (a quiet yes: Accept) and `need` (amber, only to answer "Needs you"). `danger-ghost` gets its red tint. Heights 32 and 28 stay |
+| `Tag` | 63 in 25 | An optional `hue`: violet, teal, sky, mint or slate, from the label's own name; never amber, never red |
+| `kit-count--needs` | with the lists | The amber of the fill becomes one fixed colour with dark ink and an edge, the same in every theme (contrast.md) |
+| `DetailTabs` | 6 in 4 | An optional `icon` per tab |
+| `SegmentedControl` | 30 in 22 | A card-coloured thumb with a hairline in place of the accent line; the risk look stays |
+| `Toggle` | 24 in 15 | 38 × 22 and a filled track |
+| `EmptyState` | 21 in 14 | An icon tile in place of the line drawing; `EmptyArt` goes (0.7 KB) |
+| `Card`, `StatTile` | 5 in 2, 3 in 2 | Radius 12, a hairline, no shadow |
+| `Menu`, `ContextMenu` | 21 in 17 | Spacing, the group's name and the key's look only |
+
+**New**
+
+| New | Takes the place of |
+| --- | --- |
+| `DropMenu`: says its name, then its value, opens today's menu | the native `<select>`s of a page's tools (57 in 32 files in all; a form keeps its own, a phone's picker is better there) |
+| `Meter` and `Segments`: always with the number; amber from 80 %, red only when something stops | five hand-made bars (Usage, plan limits, the session's line, a chat's plan, the clone's progress) |
+| `SectionHead`: title, one short line, at most two buttons | hand-made heads (130 `h2`/`h3` in 62 files), page by page |
+| `PictureChoice`: a radio group with pictures, ring and tick, arrow keys | the theme, light or dark and card pickers |
+| `Tile`: an icon on its colour | the section list in Settings, empty states |
+| `Priority`: three small bars with their word | the priority's text on the board |
+
+493 plain `<button>`s in 135 files are not this slice's: each page's owner moves the ones that are drawn as a button.
+
+**Bytes, measured** with a sketch of all of the above in a copy of the window (the sketch itself lands nowhere): styles +0.7 KB as embedded;
+the new components at most 1.1 KB gzip, about 0.4 KB once `EmptyArt` is gone. The window has 2.7 KB left under its limit, so the kit fits,
+and the pages that follow have to pay for themselves by the hand-made parts they drop.
+
+**In three landings**, each with the gallery in both themes and both languages and `scripts/reachable.json` green:
+
+1. New components and variants, used by the gallery only. Nothing in the window changes.
+2. The shared looks: count, segments, switch, tabs, cards, empty states. Every page changes a little at once, so this is the one that needs
+   all the pictures and the maintainer's eye.
+3. `EmptyArt` and the styles nobody uses any more go out.
+
+**What holds it:** `kitContrast.test.ts` gets the new pairs in every built-in theme; `amberOnlyNeedsYou.test.ts` learns the one new amber
+button and that nothing but an answer uses it; a test that `Meter` always has its number; `PictureChoice` by arrow keys and with a screen
+reader's names; the flat window layout and forced colours looked at once each. The amber's two fixed colours are tokens of their own that a
+theme cannot set, as the danger red is; that is a line in `docs/ux/themes.md` and in the visual language.
+
 ## Not settled
 
 - The places: ADR-0024 Amendment C says at most six; the bar shows more. Slice 2 waits for that word.
-- The bundles: the drawing's cost is not measured. Slice 1 measures the kit first, before any page uses it.
+- The bundles: the kit's cost is measured (above), the pages' is not. Each slice says its bytes before it lands.
 - `components/StartAgent.tsx` and `SettingsScreens.tsx` are also used by the gallery and by `DevicePage.tsx`; their owners keep the
   exported names.
 

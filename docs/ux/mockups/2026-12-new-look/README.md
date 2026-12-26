@@ -149,8 +149,7 @@ chosen.
 ## New in the drawing, not in today's window
 
 Each may be left out without losing anything: "Start with one colour" in the colour editor; the keyboard picture (a key pressed shows what
-it does); "Show me one" for a notice; a small picture made from a device's fingerprint. That picture only helps to tell devices apart: trust
-is still given by comparing the whole fingerprint, and the drawing says so.
+it does); "Show me one" for a notice.
 
 ## What the data does not hold
 
