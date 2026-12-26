@@ -1097,6 +1097,7 @@ impl MeshServer {
         // to it or to a run it carries, and an interrupted run is carried by none).
         if let Some(n) = restored.mark {
             mesh.restore_read_mark(agent, n);
+            mesh.restore_read_also(agent, &restored.also);
         }
         drop(mesh);
         drop(store);
@@ -1546,6 +1547,7 @@ impl MeshServer {
             }
             if let Some(n) = mark {
                 mesh.restore_read_mark(agent, n);
+                mesh.restore_read_also(agent, &restored.also);
             }
         }
         let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
@@ -4748,6 +4750,7 @@ impl MeshServer {
                 mesh.restore_inbox(&agent, restored.messages);
                 if let Some(n) = mark {
                     mesh.restore_read_mark(&agent, n);
+                    mesh.restore_read_also(&agent, &restored.also);
                 }
             }
         }
@@ -5188,9 +5191,14 @@ fn flush_locked(
     if wants.is_empty() {
         return s.take_adopted_done();
     }
-    let (got, marks): (Vec<_>, Vec<_>) = {
+    let (got, marks, also) = {
         let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
-        wants
+        // t-15593: with the mark, what was read above it.
+        let also: Vec<_> = wants
+            .iter()
+            .map(|w| (w.agent.clone(), m.read_also(&w.agent)))
+            .collect();
+        let (got, marks): (Vec<_>, Vec<_>) = wants
             .into_iter()
             .map(|w| {
                 let items = m.ordinary_after(&w.agent, if w.whole { 0 } else { w.after });
@@ -5198,17 +5206,19 @@ fn flush_locked(
                 let mark = m.read_mark(&w.agent).map(|n| (w.agent.clone(), n));
                 ((w, items), mark)
             })
-            .unzip()
+            .unzip();
+        (got, marks, also)
     };
     // ADR-0147 (verification 4): the marks first, so a crash between the two never leaves a run's inbox written without its mark (read
     // after a restart as one from before read marks: every item taken as read). A mark without the newest items is harmless.
     let marks_back = s.write_marks(marks.into_iter().flatten().collect());
+    let also_back = s.write_also(also);
     #[cfg(test)]
     if CRASH_BETWEEN_MARK_AND_INBOX.with(std::cell::Cell::get) {
         panic!("a crash between the mark and the inbox");
     }
     let back = s.write(got);
-    if !marks_back.is_empty() || !back.is_empty() {
+    if !marks_back.is_empty() || !also_back.is_empty() || !back.is_empty() {
         // Files that could not be read when their runs were bound, as `bind_handoff_run` puts them back.
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         for (agent, messages) in back {
@@ -5216,6 +5226,9 @@ fn flush_locked(
         }
         for (agent, n) in marks_back {
             m.restore_read_mark(&agent, n);
+        }
+        for (agent, also) in also_back {
+            m.restore_read_also(&agent, &also);
         }
     }
     s.take_adopted_done()

@@ -1,0 +1,1 @@
+- An agent is no longer told again, after a restart of Agora on its machine, of messages it had already read.

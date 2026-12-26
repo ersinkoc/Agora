@@ -13,7 +13,7 @@
 //! `inbox_capacity` new items, not on every one. Restoring keeps the ring's newest count. It is removed when its run ends, and at
 //! start-up when no run taken up is its own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -194,6 +194,8 @@ struct Bound {
     /// The inbox file, or the mark file, could not be read: neither is written over until it was read.
     unread: bool,
     unread_mark: bool,
+    /// t-15593: what its file of numbers read above the mark holds (`None`: it could not be read, and is not written over until it was).
+    also: Option<BTreeSet<u64>>,
     /// ADR-0211: the kept runs this run took its inbox from ([`InboxStore::adopt`]); their files go once this run's whole file is written.
     adopted: Vec<[u8; 16]>,
 }
@@ -222,6 +224,8 @@ pub(crate) struct Restored {
     pub messages: Vec<Message>,
     /// ADR-0147: the read mark kept with the run, `None` when it has no mark file.
     pub mark: Option<u64>,
+    /// t-15593: the numbers above the mark that the run was handed one at a time.
+    pub also: BTreeSet<u64>,
     /// F518769: the run had a file here (or one that cannot be read), so an earlier start of the node had it in the mesh. A run's file
     /// is written within a pass of its start, also for an empty inbox.
     pub known: bool,
@@ -229,6 +233,32 @@ pub(crate) struct Restored {
 
 /// ADR-0147: the suffix of a run's read-mark file beside its inbox file (`<run id in hex>.read`, the number in decimal).
 const MARK_SUFFIX: &str = ".read";
+
+/// t-15593: the suffix of the file beside it with the numbers read above the mark. Only there while an item below them was skipped. A
+/// file of its own, as a node from before it reads the mark file as one number.
+const ALSO_SUFFIX: &str = ".read-also";
+
+/// The text of a run's [`ALSO_SUFFIX`] file: the run and how many numbers follow, then one a line.
+fn also_text(run: &str, also: &BTreeSet<u64>) -> String {
+    let mut text = format!("{run} {}\n", also.len());
+    for n in also {
+        text.push_str(&format!("{n}\n"));
+    }
+    text
+}
+
+/// The numbers in such a text. None at all from one that is torn, of another run or not ours: too few show an item once more, a wrong
+/// one would hide it.
+fn also_of(run: &str, text: &str) -> BTreeSet<u64> {
+    let mut lines = text.lines();
+    let count = lines
+        .next()
+        .and_then(|l| l.strip_prefix(run)?.strip_prefix(' ')?.parse().ok());
+    let numbers: Option<BTreeSet<u64>> = lines.map(|l| l.parse().ok()).collect();
+    numbers
+        .filter(|n| text.ends_with('\n') && Some(n.len()) == count)
+        .unwrap_or_default()
+}
 
 /// What the writer thread asks the broker for an agent: the items above `after`, or the whole ring when `whole`.
 pub(crate) struct Want {
@@ -282,6 +312,16 @@ impl InboxStore {
         self.dir.join(format!("{}{MARK_SUFFIX}", hex(run)))
     }
 
+    fn also_path(&self, run: &str) -> PathBuf {
+        self.dir.join(format!("{run}{ALSO_SUFFIX}"))
+    }
+
+    /// t-15593: the numbers read above the mark of the run named `run` (none without a file), or the error of a file that cannot be read.
+    fn also_in(&self, run: &str) -> io::Result<BTreeSet<u64>> {
+        let text = crate::if_there::text(&self.also_path(run))?;
+        Ok(text.map(|t| also_of(run, &t)).unwrap_or_default())
+    }
+
     /// `agent` runs as `run` now: what its file holds, to put back in its inbox (`None` when it already ran as `run`: nothing changes).
     /// A run with no file starts one from the whole ring at the next pass (a restart of a process that died keeps its inbox).
     pub(crate) fn bind(&mut self, agent: &AgentId, run: [u8; 16]) -> Option<Restored> {
@@ -295,6 +335,7 @@ impl InboxStore {
             .ok()
             .flatten()
             .and_then(|t| t.trim().parse::<u64>().ok());
+        let also = self.also_in(&hex(&run)).ok();
         let read = crate::if_there::bytes(&self.path(&run));
         if let Err(e) = &read {
             crate::log_line!(
@@ -311,6 +352,7 @@ impl InboxStore {
             mark,
             unread: true,
             unread_mark,
+            also: also.clone(),
             adopted: Vec::new(),
         };
         let known = !matches!(read, Ok(None));
@@ -323,6 +365,7 @@ impl InboxStore {
             messages: records,
             // A mark that cannot be read says nothing was read: a notice too many, never a message taken as read.
             mark: if unread_mark { Some(0) } else { mark },
+            also: also.unwrap_or_default(),
             known,
         })
     }
@@ -352,6 +395,7 @@ impl InboxStore {
         let mut by_number: std::collections::BTreeMap<u64, Message> =
             std::collections::BTreeMap::new();
         let mut lowest: Option<u64> = None;
+        let mut read = Vec::new();
         for from in kept {
             let bytes = match crate::if_there::bytes(&self.path(from)) {
                 Ok(bytes) => bytes.unwrap_or_default(),
@@ -378,18 +422,30 @@ impl InboxStore {
                     }),
             };
             lowest = Some(lowest.map_or(mark, |l| l.min(mark)));
+            read.push((mark, self.also_in(&hex(from)).unwrap_or_default()));
             for m in messages {
                 if let Some(n) = number(&m.id) {
                     by_number.insert(n, m);
                 }
             }
         }
+        // t-15593: above the lowest mark, what each of them had read.
+        let also = by_number
+            .keys()
+            .copied()
+            .filter(|n| lowest.is_some_and(|l| *n > l))
+            .filter(|n| {
+                read.iter()
+                    .all(|(mark, also)| n <= mark || also.contains(n))
+            })
+            .collect();
         let b = self.bound.get_mut(agent)?;
         b.adopted = kept.to_vec();
         b.rewrite = true;
         Some(Restored {
             messages: by_number.into_values().collect(),
             mark: lowest,
+            also,
             known: true,
         })
     }
@@ -418,6 +474,7 @@ impl InboxStore {
     pub(crate) fn remove_run(&self, run: &[u8; 16]) {
         let _ = std::fs::remove_file(self.path(run));
         let _ = std::fs::remove_file(self.mark_path(run));
+        let _ = std::fs::remove_file(self.also_path(&hex(run)));
     }
 
     /// `agent`'s run ended: its files go.
@@ -425,6 +482,7 @@ impl InboxStore {
         if let Some(b) = self.bound.remove(agent) {
             let _ = std::fs::remove_file(self.path(&b.run));
             let _ = std::fs::remove_file(self.mark_path(&b.run));
+            let _ = std::fs::remove_file(self.also_path(&hex(&b.run)));
         }
     }
 
@@ -460,6 +518,49 @@ impl InboxStore {
             }
             if agora_platform::write_private(&path, n.to_string().as_bytes()).is_ok() {
                 b.mark = Some(n);
+            }
+        }
+        back
+    }
+
+    /// t-15593: writes what each bound run read above its mark, when that changed; the file goes once nothing is left of it, and an
+    /// agent that skips nothing never has one. A failed write is tried again at the next pass. Returns, as [`Self::write_marks`] does,
+    /// what files hold that can be read again; they are written at the pass after, with the broker's.
+    pub(crate) fn write_also(
+        &mut self,
+        also: Vec<(AgentId, BTreeSet<u64>)>,
+    ) -> Vec<(AgentId, BTreeSet<u64>)> {
+        let mut back = Vec::new();
+        for (agent, now) in also {
+            let Some(b) = self.bound.get(&agent) else {
+                continue;
+            };
+            let run = hex(&b.run);
+            let written = match &b.also {
+                Some(written) if *written == now => continue,
+                Some(_) if now.is_empty() => match std::fs::remove_file(self.also_path(&run)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => continue,
+                    _ => now,
+                },
+                Some(_) => {
+                    let text = also_text(&run, &now);
+                    if agora_platform::write_private(&self.also_path(&run), text.as_bytes())
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    now
+                }
+                None => {
+                    let Ok(held) = self.also_in(&run) else {
+                        continue;
+                    };
+                    back.push((agent.clone(), held.clone()));
+                    held
+                }
+            };
+            if let Some(b) = self.bound.get_mut(&agent) {
+                b.also = Some(written);
             }
         }
         back
@@ -581,7 +682,9 @@ impl InboxStore {
             // ADR-0211: this run's whole file holds what it adopted now: the kept run's files go.
             for from in std::mem::take(&mut b.adopted) {
                 let _ = std::fs::remove_file(self.dir.join(hex(&from)));
-                let _ = std::fs::remove_file(self.dir.join(format!("{}{MARK_SUFFIX}", hex(&from))));
+                for suffix in [MARK_SUFFIX, ALSO_SUFFIX] {
+                    let _ = std::fs::remove_file(self.dir.join(format!("{}{suffix}", hex(&from))));
+                }
                 self.adopted_done.push((agent.clone(), from));
             }
         }
@@ -597,8 +700,11 @@ impl InboxStore {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            // ADR-0147: a run's mark file goes with its inbox file.
-            let run = name.strip_suffix(MARK_SUFFIX).unwrap_or(&name);
+            // ADR-0147: a run's mark files go with its inbox file.
+            let run = name
+                .strip_suffix(MARK_SUFFIX)
+                .or_else(|| name.strip_suffix(ALSO_SUFFIX))
+                .unwrap_or(&name);
             let ours = run_of(Path::new(run)).is_some() || name.contains(".tmp-");
             if ours && !keep.iter().any(|k| k == run) {
                 let _ = std::fs::remove_file(&path);
@@ -647,10 +753,11 @@ impl InboxStore {
             Ok(None) => return Vec::new(),
             Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
         };
+        let also = self.also_in(name).unwrap_or_default();
         let (records, _) = read_records(&bytes);
         records
             .into_iter()
-            .filter(|m| number(&m.id).is_some_and(|n| n > mark))
+            .filter(|m| number(&m.id).is_some_and(|n| n > mark && !also.contains(&n)))
             .collect()
     }
 }
@@ -1240,6 +1347,108 @@ mod tests {
             [(a.clone(), [1; 16]), (a.clone(), [2; 16])]
         );
         assert!(store.adopting(&a).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15593: what a run read above its mark is kept in a file of its own, which the mark's file knows nothing of, and which is
+    /// there only while there is something in it.
+    #[test]
+    fn what_a_run_read_above_its_mark_is_kept_beside_it() {
+        let d = dir("also");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let a = AgentId::new("a");
+        let run = [5u8; 16];
+        let set = |n: &[u64]| -> BTreeSet<u64> { n.iter().copied().collect() };
+        let file = d.join(format!("{}.read-also", hex(&run)));
+        assert!(store.bind(&a, run).unwrap().also.is_empty());
+        store.write_also(vec![(a.clone(), set(&[]))]);
+        assert!(!file.exists(), "an agent that skips nothing has no file");
+        store.write(got(&store, &[1, 2, 3, 4].map(|n| message(n, "x"))));
+        store.write_marks(vec![(a.clone(), 1)]);
+        store.write_also(vec![(a.clone(), set(&[3, 4]))]);
+        assert_eq!(std::fs::read_to_string(store.mark_path(&run)).unwrap(), "1");
+        // A restart gives both back, and the count of what a run never read knows them.
+        let (mut again, highest) = InboxStore::open(&d, 10).unwrap();
+        assert_eq!(highest, 4, "not taken for an inbox file");
+        let r = again.bind(&a, run).unwrap();
+        assert_eq!((r.mark, r.also), (Some(1), set(&[3, 4])));
+        assert_eq!(again.unread_of_run(&run).len(), 1);
+        // Unchanged, it is not written again; with nothing in it, it goes.
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        again.write_also(vec![(a.clone(), set(&[3, 4]))]);
+        assert!(!file.exists());
+        std::fs::write(&file, &text).unwrap();
+        again.write_also(vec![(a.clone(), set(&[]))]);
+        assert!(!file.exists());
+        // One that is torn, of another run or not ours gives no number at all.
+        let name = hex(&run);
+        assert_eq!(also_of(&name, &text), set(&[3, 4]));
+        for bad in [
+            &text[..text.len() - 1],
+            &text[..text.len() - 2],
+            text.strip_prefix(&name).unwrap(),
+            &text.replace("5", "6"),
+            &format!("{text}9\n"),
+            &text.replace("\n4", "\n-4"),
+            "",
+            "3",
+        ] {
+            assert_eq!(also_of(&name, bad), set(&[]), "{bad:?}");
+        }
+        // It goes with the run, and the sweep takes another run's.
+        again.write_also(vec![(a.clone(), set(&[4]))]);
+        let stale = d.join(format!("{}.read-also", hex(&[9u8; 16])));
+        std::fs::write(&stale, "").unwrap();
+        again.sweep(&[]);
+        assert!(file.exists() && !stale.exists());
+        again.unbind(&a);
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15593: a file that cannot be read now is not written over: what it holds goes to the broker first.
+    #[test]
+    fn numbers_that_could_not_be_read_are_given_back_before_they_are_written() {
+        let d = dir("also-unread");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let a = AgentId::new("a");
+        let run = [5u8; 16];
+        let set = |n: &[u64]| -> BTreeSet<u64> { n.iter().copied().collect() };
+        let file = d.join(format!("{}.read-also", hex(&run)));
+        // A folder in its place cannot be read as a file on any system.
+        std::fs::create_dir(&file).unwrap();
+        assert!(store.bind(&a, run).unwrap().also.is_empty());
+        assert!(store.write_also(vec![(a.clone(), set(&[8]))]).is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, also_text(&hex(&run), &set(&[6]))).unwrap();
+        let back = store.write_also(vec![(a.clone(), set(&[8]))]);
+        assert_eq!(back, [(a.clone(), set(&[6]))]);
+        store.write_also(vec![(a.clone(), set(&[6, 8]))]);
+        let (mut again, _) = InboxStore::open(&d, 10).unwrap();
+        assert_eq!(again.bind(&a, run).unwrap().also, set(&[6, 8]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15593 with ADR-0211: of two kept runs, what both had read is read.
+    #[test]
+    fn a_run_that_takes_kept_inboxes_takes_what_each_of_them_had_read() {
+        let d = dir("also-adopt");
+        let (mut store, _) = InboxStore::open(&d, 8).unwrap();
+        let a = AgentId::new("a");
+        let items = [1, 2, 3, 4].map(|n| message(n, "x"));
+        for (run, mark, also) in [([1; 16], 1, vec![3, 4]), ([2; 16], 3, vec![])] {
+            store.bind(&a, run);
+            store.write(got(&store, &items));
+            store.write_marks(vec![(a.clone(), mark)]);
+            store.write_also(vec![(a.clone(), also.into_iter().collect())]);
+            store.bound.remove(&a);
+        }
+        store.bind(&a, [9; 16]);
+        let r = store.adopt(&a, [9; 16], &[[1; 16], [2; 16]]).unwrap();
+        assert_eq!((r.mark, r.also), (Some(1), [3].into()));
+        store.write(got(&store, &r.messages));
+        assert!(!store.also_path(&hex(&[1; 16])).exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

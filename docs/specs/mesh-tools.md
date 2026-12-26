@@ -114,7 +114,9 @@ an `inbox_wait` that waits from now on, leaves that message unread), and an `ask
 never an older message the agent was not handed). The mark is kept beside the run's durable inbox (`<data>/inboxes/<run id>.read`):
 it comes back when the holder's agent is taken up again after a node restart, a new run of the same agent (its process restarted)
 keeps it, and an agent that starts fresh begins at what its inbox holds then. A run's inbox kept by a node from before this has no
-mark: what it holds is taken as read.
+mark: what it holds is taken as read. The items handed above the mark are kept too, while there are any, in a file of their own
+(`<run id>.read-also`: the run and a count, then one number a line; t-15593). One that is missing, torn or of another run counts as
+none, so an item is shown once more, never hidden. A node from before it does not read that file and goes by the mark alone.
 
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
 `task_accepted`. A `presence`, `workspace_held`, `delivery_failed`, `delivery_waiting` or `delivery_outcome` notice does not count, nor does anything

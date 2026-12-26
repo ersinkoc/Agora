@@ -10040,6 +10040,68 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-15593: an agent that read past an item it skipped (its `since` lay above it) and was then restarted under is told of the skipped
+    /// item alone, not of everything it had read since; so also with the file gone (a node from before it wrote none).
+    #[test]
+    fn what_was_read_above_a_skipped_item_is_still_read_after_a_node_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-mark-also-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [7u8; 16];
+        let started = || {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            // As the node takes a held agent up: its run is bound before it joins the mesh again.
+            server.bind_handoff_run(&a, "p", Some(run));
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server
+        };
+        {
+            let server = started();
+            {
+                let mut m = server.mesh.lock().unwrap();
+                for body in ["one", "skipped", "three", "four"] {
+                    m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
+                }
+                let numbers: Vec<u64> = m
+                    .inbox(&a, None, 50)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|x| ["one", "skipped", "three", "four"].contains(&x.body.as_str()))
+                    .map(|x| x.id[2..].parse().unwrap())
+                    .collect();
+                m.mark_page_read(&a, &numbers[..1]);
+                m.mark_page_read(&a, &numbers[2..]);
+            }
+            assert_eq!(unread_count(&server, &a), 1);
+            server.flush_inboxes();
+        }
+        let server = started();
+        assert_eq!(unread_count(&server, &a), 1, "the skipped one alone");
+        let first = server
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox_from_first_unread(&a, 1)
+            .unwrap();
+        assert_eq!(first[0].body, "skipped");
+        server.flush_inboxes();
+        drop(server);
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        std::fs::remove_file(data.join("inboxes").join(format!("{hex}.read-also"))).unwrap();
+        let server = started();
+        assert_eq!(unread_count(&server, &a), 3, "the mark alone");
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Verification read, item 4: a flush writes a run's mark before its inbox, so a crash between the two leaves the mark (a mark
     /// without the newest items is harmless; an inbox without its mark would read as one from before read marks).
     #[test]

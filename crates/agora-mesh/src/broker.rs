@@ -2881,6 +2881,12 @@ impl Mesh {
         self.read_marks.get(agent).map(|m| m.upto)
     }
 
+    /// t-15593: the numbers above [`Self::read_mark`] that `agent` was handed one at a time (what the node keeps beside the mark).
+    pub fn read_also(&self, agent: &AgentId) -> BTreeSet<u64> {
+        let mark = self.read_marks.get(agent);
+        mark.map(|m| m.also.clone()).unwrap_or_default()
+    }
+
     /// ADR-0175 decision 6 (t-6332): the node gave `agent`'s model the fixed mail line ("You have N unread Agora mesh messages ...")
     /// for its items up to inbox number `newest`, through the agent's own hook (a context line in a turn, or a blocked Stop). A high
     /// mark, as the line is "read your inbox": every item up to `newest` is `delivered` until the read mark passes it (`read`), an
@@ -3279,6 +3285,16 @@ impl Mesh {
     /// ADR-0147: the mark kept with `agent`'s run, put back (a node restart that took the run up again); never lowers it.
     pub fn restore_read_mark(&mut self, agent: &AgentId, n: u64) {
         self.mark_read_upto(agent, n);
+    }
+
+    /// t-15593: the numbers kept beside that mark ([`Self::read_also`]), put back after it. Nothing for an agent without a mark: these
+    /// alone would make one of 0, and what its run held is then taken as read.
+    pub fn restore_read_also(&mut self, agent: &AgentId, also: &BTreeSet<u64>) {
+        if self.read_marks.contains_key(agent) {
+            for n in also {
+                self.mark_read_one(agent, *n);
+            }
+        }
     }
 
     /// ADR-0147: an `inbox_wait` of `agent` began (`true`) or ended (`false`) on one of its connections.
@@ -7087,6 +7103,19 @@ mod tests {
         m.mark_read_one(&id("a"), 7);
         m.mark_read_upto(&id("a"), u64::MAX);
         assert_eq!(m.read_mark(&id("a")), Some(u64::MAX));
+    }
+
+    /// t-15593: numbers kept beside an older mark (a node from before them ran in between and moved it) add nothing below it, and
+    /// numbers without any mark make none.
+    #[test]
+    fn numbers_kept_beside_an_older_mark_change_nothing_below_the_newer_one() {
+        let mut m = mesh();
+        m.restore_read_also(&id("a"), &[3, 7].into());
+        assert_eq!(m.read_mark(&id("a")), None);
+        m.restore_read_mark(&id("a"), 5);
+        m.restore_read_also(&id("a"), &[3, 7].into());
+        assert_eq!(m.read_mark(&id("a")), Some(5));
+        assert_eq!(m.read_also(&id("a")), [7].into());
     }
 
     #[test]
