@@ -95,6 +95,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   own items can tip the count past one page (20), or stand right after the mark: then fewer senders are told of mail that run never
   read. Once per such run, after the update; nothing is shown wrongly. Mend: the same filter on both sides (`unread_of_run` is then told
   the run's agent), with a test of an ended run whose 21st item is the agent's own.
+- **A task's place that a slow Git left empty stays empty until the task's next claim** (t-15605, **decision about the hub**). The
+  node captures a task's branch and commit only on a board call with a candidate (`task_claim`, a `take_next` with its number,
+  `handoff` with a task), and the hub keeps that `owner_context` with the task (`boards.rs` `board_owner_context`). When both Git
+  looks run out of time (`GIT_LOOK_DEADLINE`, 4 s on Windows) the place is empty: the card shows no branch and no History button
+  until the next claim, give or `take_next` of it. Asking again on that agent's next board call of any kind would need the hub to
+  take an `owner_context` there too: a rule of the hub, perhaps of the protocol. The node's log names the look and the agent.
 - **A person's message to an agent whose mail a restart deletes is lost without a word** (t-13886, read, not built). A start that
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
   wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.

@@ -1178,8 +1178,7 @@ impl Spawner {
             .list()
             .into_iter()
             .find(|a| a.id == id && a.running && a.project == project)?;
-        let context =
-            self.observed_task_context(&view, crate::git::task_position(&view.worktree))?;
+        let context = self.observed_task_context(&view, task_place(&id, &view.worktree))?;
         (self
             .sup
             .lock()
@@ -1219,7 +1218,7 @@ impl Spawner {
             view.id == *agent && view.running && agora_core::same_project(&view.project, project)
         })?;
         let position = if let Ok(_capture) = self.local_anchor_git.try_lock() {
-            crate::git::task_position(&view.worktree)
+            task_place(agent, &view.worktree)
         } else {
             crate::log_line!(
                 "local board: Git context omitted while another assignment captures it"
@@ -2870,6 +2869,19 @@ fn sandbox_denied(node: &str) -> Error {
     Error::new(ErrorCode::NodePolicyDenied)
         .with("node_id", node)
         .with("rule", "sandbox")
+}
+
+/// t-15605: the branch and commit of `agent`'s folder for a task's place. A Git look that ran out of time leaves both empty, and the
+/// log names that look and the agent (never the folder's path).
+fn task_place(agent: &AgentId, worktree: &std::path::Path) -> (String, String) {
+    let place = crate::git::task_position(worktree);
+    if let Some(look) = place.timed_out {
+        crate::log_line!(
+            "task anchor: Git {look} did not answer in time for {}; its place stays empty",
+            agent.as_str()
+        );
+    }
+    (place.branch, place.head)
 }
 
 #[cfg(test)]

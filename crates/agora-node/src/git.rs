@@ -1713,28 +1713,67 @@ fn current_branch(worktree: &Path) -> Result<Option<String>, GitError> {
     Ok(b.map(|s| s.trim().to_string()))
 }
 
-pub(crate) fn task_position(worktree: &Path) -> (String, String) {
-    use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_secs(3);
+/// t-15605: where a task's agent stands: its branch (empty when HEAD is detached) and the commit, or which look ran out of time. A
+/// first look that timed out leaves both empty, never a branch taken for a detached HEAD; a late second one leaves only the commit
+/// empty.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct TaskPosition {
+    pub branch: String,
+    pub head: String,
+    /// The Git look that did not answer within [`agora_platform::GIT_LOOK_DEADLINE`]: `symbolic-ref` or `rev-parse`.
+    pub timed_out: Option<&'static str>,
+}
+
+/// [`TaskPosition`] of `worktree`, both looks within one [`agora_platform::GIT_LOOK_DEADLINE`] (3 s, 4 s on Windows, where a Git start
+/// can take a good part of a second under load).
+pub(crate) fn task_position(worktree: &Path) -> TaskPosition {
+    task_position_until(
+        worktree,
+        std::time::Instant::now() + agora_platform::GIT_LOOK_DEADLINE,
+    )
+}
+
+fn task_position_until(worktree: &Path, deadline: std::time::Instant) -> TaskPosition {
     with_links(worktree, || {
-        let branch = task_ref(
+        let timed_out = |look| TaskPosition {
+            timed_out: Some(look),
+            ..TaskPosition::default()
+        };
+        let branch = match task_ref(
             worktree,
             &["symbolic-ref", "--quiet", "--short", "HEAD"],
             deadline,
-        )
-        .unwrap_or_default();
+        ) {
+            Ok(branch) => branch,
+            Err(GitError::TimedOut) => return Ok(timed_out("symbolic-ref")),
+            // Not a branch: a detached HEAD (or no checkout, which the next look says).
+            Err(_) => String::new(),
+        };
         let reference = if branch.is_empty() {
             "HEAD".into()
         } else {
             format!("refs/heads/{branch}")
         };
-        let head = task_ref(
+        let head = match task_ref(
             worktree,
             &["rev-parse", "--verify", "--end-of-options", &reference],
             deadline,
-        )
-        .unwrap_or_default();
-        Ok((branch, head))
+        ) {
+            Ok(head) => head,
+            // The branch is known and true; only its commit is not (a card then shows the branch and no History).
+            Err(GitError::TimedOut) => {
+                return Ok(TaskPosition {
+                    branch,
+                    ..timed_out("rev-parse")
+                })
+            }
+            Err(_) => String::new(),
+        };
+        Ok(TaskPosition {
+            branch,
+            head,
+            timed_out: None,
+        })
     })
     .unwrap_or_default()
 }
@@ -1945,6 +1984,21 @@ thread_local! {
     static GIT_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// t-15605: the Git command in `args`, past its `-c name=value` settings (`fetch` of `-c gc.auto=0 fetch …`): what a log line names.
+fn git_call<'a>(args: &[&'a str]) -> &'a str {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match *arg {
+            "-c" => {
+                rest.next();
+            }
+            a if a.starts_with('-') => {}
+            a => return a,
+        }
+    }
+    ""
+}
+
 /// [`bounded_output`], with `input` written to Git's standard input and closed (none: no input at all). `input` must fit in a pipe's
 /// buffer ([`BATCH_INPUT_MAX`]): it is written before Git reads, in this thread.
 fn bounded_io(
@@ -1992,7 +2046,9 @@ fn bounded_io(
                 agora_platform::kill_process_tree(&mut child);
                 tree.end();
                 if result.is_ok() {
-                    crate::log_line!("task anchor: Git lookup timed out");
+                    // t-15605: which call; no path or branch name.
+                    let call = git_call(args);
+                    crate::log_line!("git: {call} did not answer in time");
                 }
                 return Err(result.err().map_or_else(expired, io));
             }
@@ -3606,6 +3662,48 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
+
+    /// t-15605: a log line names the Git call, past the `-c` settings before it.
+    #[test]
+    fn a_log_line_names_the_git_call_past_its_settings() {
+        assert_eq!(
+            git_call(&["-c", "gc.auto=0", "-c", "x=y", "fetch", "--quiet"]),
+            "fetch"
+        );
+        assert_eq!(
+            git_call(&["symbolic-ref", "--quiet", "HEAD"]),
+            "symbolic-ref"
+        );
+        assert_eq!(git_call(&["-c"]), "");
+    }
+
+    /// t-15605: a task's place is the branch and its commit, a detached HEAD answers with no branch, and a first look that runs out of
+    /// time leaves both empty and says which look it was. A deadline of "now" is past before any Git starts: `bounded_io` looks at it
+    /// before it starts one, so this cannot come out either way by chance.
+    #[test]
+    fn a_tasks_place_is_empty_after_a_look_that_ran_out_of_time() {
+        let repo = Repo::new(None);
+        repo.git(&["commit", "--allow-empty", "-q", "-m", "one"]);
+        let commit = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+        let place = TaskPosition {
+            branch: "main".into(),
+            head: commit.clone(),
+            timed_out: None,
+        };
+        assert_eq!(task_position(&repo.dir), place);
+        let late = task_position_until(&repo.dir, std::time::Instant::now());
+        let empty = TaskPosition {
+            timed_out: Some("symbolic-ref"),
+            ..TaskPosition::default()
+        };
+        assert_eq!(late, empty);
+        repo.git(&["checkout", "-q", "--detach"]);
+        let detached = TaskPosition {
+            head: commit,
+            ..TaskPosition::default()
+        };
+        assert_eq!(task_position(&repo.dir), detached);
+    }
 
     #[test]
     fn owner_reference_clone_reports_its_own_changes() {
