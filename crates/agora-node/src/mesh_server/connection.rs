@@ -153,6 +153,7 @@ pub(super) struct Links<'a> {
     /// ADR-0131.
     pub(super) take_next: &'a TakeNext,
     pub(super) local_boards: &'a Mutex<Option<local_board::LocalBoards>>,
+    pub(super) board_gate: &'a kept_tasks::BoardGate,
     /// t-6599: the projects whose durable board did not open at startup; their board tools are refused.
     pub(super) board_refused: &'a Mutex<std::collections::BTreeSet<String>>,
     pub(super) helpers: Option<Arc<dyn Helpers>>,
@@ -1046,7 +1047,10 @@ fn route_inner(
     }
     // ADR-0147 Amendment C point 2: a task the agent completes, releases or hands on, on either board, ends a dispatched run of it
     // (forgotten when asked: a call that then fails only makes the node tell it less).
-    if let Some(task) = task_end_call(text) {
+    // Not while a one-machine board takes no change: the call is refused below, and after a shutdown that is called off the run goes on.
+    let refused_below =
+        !local_durable && !project.as_deref().is_some_and(shared) && links.board_gate.closed();
+    if let Some(task) = task_end_call(text).filter(|_| !refused_below) {
         links.dispatches.task_over(s.conn.agent(), &task);
     }
     // t-6599: a project whose durable board did not open at startup has no board this run, not an empty one in memory.
@@ -1126,6 +1130,7 @@ fn route_inner(
         _ => None,
     };
     let agent = s.conn.agent().clone();
+    let initialized = s.conn.initialized();
     let mut run = |m: &mut Mesh| s.conn.handle(text, m, now_ms());
     let outcome = if let Some(id) = lease_id {
         let boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
@@ -1183,7 +1188,20 @@ fn route_inner(
             run(&mut mesh.lock().unwrap_or_else(|e| e.into_inner()))
         }
     } else {
-        run(&mut mesh.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        // Asked under the lock: the board's last write takes it after the gate was closed. Nothing is changed, so the agent simply asks
+        // again when the node is back.
+        if links.board_gate.closed() && initialized {
+            if let Some(id) = kept_tasks::board_change(text) {
+                return Step::Reply(tool_reply(
+                    &id,
+                    agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(
+                        agora_protocol::ErrorCode::MeshUnavailable,
+                    )),
+                ));
+            }
+        }
+        run(&mut mesh)
     };
     dispatch_outbound(mesh, remote, allowed);
     if let Outcome::Reply(msg) = &outcome {

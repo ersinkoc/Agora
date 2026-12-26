@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agora_mesh::broker::{Mesh, TaskEntry, MAX_HANDOVER_LEASES, MAX_HANDOVER_TASKS};
@@ -98,6 +99,45 @@ pub(super) struct KeptTasks {
     retry_delay: Duration,
     pub(super) last_error: Option<String>,
     pub(super) quarantined: bool,
+}
+
+/// Whether the one-machine board still takes changes. A change asks under the broker's lock, which the write takes too: one that was
+/// let in is in that write, and one after it is refused.
+#[derive(Default)]
+pub(super) struct BoardGate {
+    closed: AtomicBool,
+    coming: OnceLock<fn() -> bool>,
+}
+
+impl BoardGate {
+    pub(super) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Closed too while `coming` is true (an OS shutdown that may still be called off). Set once.
+    pub(super) fn closed_while(&self, coming: fn() -> bool) {
+        let _ = self.coming.set(coming);
+    }
+
+    pub(super) fn closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst) || self.coming.get().is_some_and(|coming| coming())
+    }
+}
+
+/// The request id of `text` when it is a tool call that changes the board's cards. Reads, leases and messages are none.
+pub(super) fn board_change(text: &str) -> Option<serde_json::Value> {
+    use agora_mesh::mcp::{SUBTASK_TOOL, TASK_RELEASE_TOOL};
+    let agora_protocol::jsonrpc::Message::Request { id, method, params } =
+        agora_protocol::jsonrpc::parse_line(text).ok()?
+    else {
+        return None;
+    };
+    let changes = match params["name"].as_str()? {
+        "task_create" | "task_claim" | "task_complete" => true,
+        "handoff" => params["arguments"]["task_id"].is_string(),
+        name => name == SUBTASK_TOOL || name == TASK_RELEASE_TOOL,
+    };
+    (method == "tools/call" && changes).then_some(id)
 }
 
 fn invalid() -> io::Error {
@@ -849,6 +889,56 @@ mod tests {
         store.flush(&mesh, &Shares::default(), false);
         assert_eq!(store.next_retry, retry);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An announced shutdown that is called off opens the board again; the node's own end does not.
+    #[test]
+    fn the_board_takes_changes_again_when_a_shutdown_is_called_off() {
+        static COMING: AtomicBool = AtomicBool::new(false);
+        let gate = BoardGate::default();
+        assert!(!gate.closed());
+        gate.closed_while(|| COMING.load(Ordering::SeqCst));
+        assert!(!gate.closed());
+        COMING.store(true, Ordering::SeqCst);
+        assert!(gate.closed());
+        COMING.store(false, Ordering::SeqCst);
+        assert!(!gate.closed());
+        gate.close();
+        assert!(gate.closed());
+    }
+
+    /// Only a call that changes a card is a change of the board: a handoff without a task is a message.
+    #[test]
+    fn reads_messages_and_leases_are_no_change_of_the_board() {
+        let call = |tool: &str, args: serde_json::Value| {
+            board_change(
+                &serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                    "params": {"name": tool, "arguments": args}})
+                .to_string(),
+            )
+        };
+        for tool in [
+            "task_create",
+            "task_create_subtask",
+            "task_claim",
+            "task_complete",
+            "task_release",
+        ] {
+            assert_eq!(call(tool, serde_json::json!({})), Some(7.into()), "{tool}");
+        }
+        assert!(call("handoff", serde_json::json!({"task_id": "t-1"})).is_some());
+        assert!(call("handoff", serde_json::json!({})).is_none());
+        for tool in [
+            "task_list",
+            "inbox",
+            "send_message",
+            "ask",
+            "lease_acquire",
+            "lease_release",
+        ] {
+            assert!(call(tool, serde_json::json!({})).is_none(), "{tool}");
+        }
+        assert!(board_change("{").is_none());
     }
 
     #[test]

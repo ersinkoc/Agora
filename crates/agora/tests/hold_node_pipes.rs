@@ -478,6 +478,86 @@ fn a_card_made_right_before_the_node_stops_is_in_the_kept_board() {
     );
 }
 
+/// The agents' mesh still answers between the board's last write and the end of the process. A change asked for then is refused with
+/// `mesh.unavailable` ("ask again"), never answered as made and lost; reads and messages go on, and every card answered as made while the
+/// node stops is in the file.
+#[test]
+fn no_card_is_answered_as_made_after_the_boards_last_write() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("board-gate");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    let call = |tool: &str, args: serde_json::Value| -> serde_json::Value {
+        let answer = mesh_call(&socket, tool, args).expect("the mesh answers");
+        let text = answer["result"]["content"][0]["text"].as_str();
+        serde_json::from_str(text.unwrap_or("null")).expect("json")
+    };
+    let first = call("task_create", serde_json::json!({ "title": "before" }));
+    let first = first["task_id"].as_str().expect("a task id").to_string();
+    // Cards one after another from before the stop until the first refusal.
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (made, refused) = std::thread::scope(|s| {
+        let cards = s.spawn(|| {
+            let mut made = Vec::new();
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end {
+                let title = format!("card {}", made.len());
+                let answer = call("task_create", serde_json::json!({ "title": title }));
+                match (answer["task_id"].as_str(), &answer["error"]["code"]) {
+                    (Some(task), _) => made.push(task.to_string()),
+                    // An agent makes at most so many cards a minute.
+                    (None, code) if code == "mesh.rate_limited" => {}
+                    (None, _) => return (made, answer),
+                }
+                let _ = started_tx.send(());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            (made, serde_json::Value::Null)
+        });
+        started_rx.recv().expect("a card");
+        node.stop_keeping_agents();
+        cards.join().expect("the cards")
+    });
+    assert_eq!(refused["error"]["code"], "mesh.unavailable", "{refused}");
+    for (tool, args) in [
+        ("task_claim", serde_json::json!({ "task_id": first })),
+        (
+            "task_complete",
+            serde_json::json!({ "task_id": first, "summary": "done" }),
+        ),
+        (
+            "task_release",
+            serde_json::json!({ "task_id": first, "reason": "no" }),
+        ),
+    ] {
+        let answer = call(tool, args);
+        assert_eq!(
+            answer["error"]["code"], "mesh.unavailable",
+            "{tool}: {answer}"
+        );
+    }
+    // Reads and messages go on.
+    let list = call("task_list", serde_json::json!({}));
+    assert!(list.to_string().contains(&first), "{list}");
+    let said = call(
+        "send_message",
+        serde_json::json!({ "to": "#project", "body": "still here" }),
+    );
+    assert!(said["error"].is_null(), "{said}");
+    let file = std::fs::read_to_string(rig.root.join("data").join("kept-tasks.json")).unwrap();
+    let gone: Vec<_> = made.iter().filter(|t| !file.contains(t.as_str())).collect();
+    assert!(
+        gone.is_empty(),
+        "{} of {} answered are not in the file",
+        gone.len(),
+        made.len()
+    );
+}
+
 /// F519067, agent-305's question 2: a dispatched task's prompt waits behind a kept chat agent's turn when its node restarts (the
 /// project's own board kept over it). Once the turn ends, the task is open again and its prompt was never sent; the notice that
 /// drops it keeps no words.

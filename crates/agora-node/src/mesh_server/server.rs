@@ -101,6 +101,7 @@ impl MeshServer {
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
             kept_tasks,
+            board_gate: Arc::default(),
             join_overflow: Mutex::new(HashMap::new()),
             local_review_available: AtomicBool::new(false),
             local_board_records: AtomicBool::new(false),
@@ -1457,6 +1458,18 @@ impl MeshServer {
         {
             store.flush(&self.mesh, &self.shares, true);
         }
+    }
+
+    /// The last write of the one-machine board before the process ends: from here on a call that would change it is refused, so no
+    /// change is answered as made and then missing from the file. One that runs now ends first and is written.
+    pub(crate) fn close_board(&self) {
+        self.board_gate.close();
+        self.flush_kept_tasks();
+    }
+
+    /// The check that says an OS shutdown is announced and not called off: the one-machine board takes no change while it is true.
+    pub(crate) fn board_closed_while(&self, coming: fn() -> bool) {
+        self.board_gate.closed_while(coming);
     }
 
     pub(crate) fn has_handoffs(&self) -> bool {
@@ -4037,6 +4050,7 @@ impl MeshServer {
             let team_hub = Arc::clone(&self.team_hub);
             let take_next = Arc::clone(&self.take_next);
             let local_boards = Arc::clone(&self.local_boards);
+            let board_gate = Arc::clone(&self.board_gate);
             let board_refused = Arc::clone(&self.local_board_refused);
             let launch_slot = Arc::clone(&self.shared_launch);
             let report_slot = Arc::clone(&self.state_reports);
@@ -4109,6 +4123,7 @@ impl MeshServer {
                                 let team_hub = Arc::clone(&team_hub);
                                 let take_next = Arc::clone(&take_next);
                                 let local_boards = Arc::clone(&local_boards);
+                                let board_gate = Arc::clone(&board_gate);
                                 let board_refused = Arc::clone(&board_refused);
                                 let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
                                     Arc::clone(&mesh),
@@ -4167,6 +4182,7 @@ impl MeshServer {
                                                 team_hub: &team_hub,
                                                 take_next: &take_next,
                                                 local_boards: &local_boards,
+                                                board_gate: &board_gate,
                                                 board_refused: &board_refused,
                                                 helpers,
                                                 launch,
@@ -5027,7 +5043,7 @@ impl Drop for MeshServer {
         }
         // The last ordinary board snapshot precedes `unregister`: a kept agent's claim survives
         // this node process even though its old broker entry is about to leave.
-        self.flush_kept_tasks();
+        self.close_board();
         // ADR-0079: what entered the inboxes since the writer's last pass is written before the agents leave the broker below.
         let writer = self
             .inbox_writer

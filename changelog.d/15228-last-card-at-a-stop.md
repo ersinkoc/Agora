@@ -1,0 +1,1 @@
+- A task card that an agent makes or changes in the very last moment before Agora stops on a machine is never confirmed and then lost: the agent is told to ask again instead.

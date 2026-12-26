@@ -539,6 +539,13 @@ for this node's agents are not made. Calls that go through the hub instead (a `#
 project, below) are not numbered here and work as usual, except that a copy for an agent of this node is refused like any message
 from another node. The node tries again every half second. Numbers are per node: the same number on two nodes names two messages.
 
+**The one-machine board at a stop** (ADR-0125 Amendment D). The board of a project on one machine is written every half second, and for
+the last time right before the node ends (`agora down`, a restart, an update, `SIGTERM`) or while an announced OS shutdown waits. From
+that write on, a call that would change a card (`task_create`, `task_create_subtask`, `task_claim`, `task_complete`, `task_release`, a
+`handoff` with a task) fails with `mesh.unavailable` and changes nothing; the agent asks again when the node is back. A change that began
+before is finished and written, so a card answered as made is there after a normal stop. Reads, messages and leases go on. When an
+announced shutdown is called off the board takes changes again.
+
 **An agent kept across a node restart keeps its inbox** (ADR-0079). The node writes each agent run's ordinary inbox ring to
 `<data>/inboxes/<run id>` (off the broker's lock, every 50 ms and when the node stops) and gives it back, with its numbers, when the
 holder's agent is taken up again; an unread message delivered before the restart is still there, and one that arrives after it is

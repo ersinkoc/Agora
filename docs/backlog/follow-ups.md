@@ -740,11 +740,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
-- **A one-machine board's card can still be lost in its last moments** (t-15228, found in the 0.3.102 rehearsal). The answer to the
-  agent comes before the write: the file is written every half second and twice during a stop. A crash, a kill or a power cut loses the
-  changes since the last pass. At a normal stop the agents' mesh still answers between the last write and the process's end: with a card
-  every 20 ms, the last one answered was missing after each of 12 stops (Linux, debug build). Closing it means no answer after the last
-  write, or a write before each answer.
+- **A one-machine board's card can still be lost when the node does not stop by itself** (t-15228). The answer to the agent comes before
+  the write: the file is written every half second and at each stop. A crash, a kill or a power cut loses the changes since the last
+  pass. Closing it means a write before each answer.
 - **A full disk can leave the second copy of the agents' list without a new agent's process** (ADR-0079 Amendments A and C). The spawn
   record's row goes once the ledger has the process in memory, also when that write, or the copy's, failed. If the node then stops before a
   write succeeds and the list itself is damaged, the agent is ended at the next start. Letting the row go only after the copy was written

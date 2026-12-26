@@ -1074,8 +1074,8 @@ impl Drop for Node {
             }
             // Nearly always over by now: they ended beside all the above.
             self.wait_jobs(began + JOBS_WAIT);
-            // The agents' mesh answered during all of the above: the cards made or changed meanwhile, last.
-            self.mesh.flush_kept_tasks();
+            // The agents' mesh answered during all of the above: the cards made or changed meanwhile, last. No change is taken after it.
+            self.mesh.close_board();
             // The process ends right after: the other threads (a Git or device watcher may wait on a slow command) are not waited for,
             // and as with `crash` the supervisor, which owns the agents' processes, is never dropped, so none is ended.
             std::mem::forget(supervisor);
@@ -1187,7 +1187,10 @@ impl Node {
             Arc::clone(&self.events),
             Arc::clone(&self.mesh),
         );
-        // The ledger's check is true while the shutdown is coming, and no longer once it is called off.
+        // The ledger's check is true while the shutdown is coming, and no longer once it is called off. The one-machine board likewise
+        // takes no change in that time, so what is written below is all that was answered as made.
+        self.mesh
+            .board_closed_while(agora_platform::os_shutdown_coming);
         agora_platform::watch_os_shutdown(
             who,
             why,

@@ -2512,6 +2512,8 @@ pub struct MeshServer {
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     kept_tasks: Arc<Mutex<Option<kept_tasks::KeptTasks>>>,
+    /// Closed right before the one-machine board is written for the last time.
+    board_gate: Arc<kept_tasks::BoardGate>,
     join_overflow: Mutex<HashMap<String, usize>>,
     /// Whether this node offers local Review boards: a board opened at startup with at least one project whose Review is on. A
     /// project adopted for its team (ADR-0155) is written on the board with its Review off, so adoption alone never sets it.
