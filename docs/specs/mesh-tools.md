@@ -245,14 +245,14 @@ the run's first turn is over, it is between turns (idle or done; a pending appro
 dispatch prompt, not in `inbox_wait`, one try in flight, at most one try a minute; a person's prompt that is reserved or queued
 refuses the try (`in_turn`). A terminal agent (Amendment A) gets the notice by the terminal route of `mesh.tell_idle`: typed only
 into the kind's empty input box and entered only when the box shows exactly the notice, and only once no input reached its terminal
-for 2 minutes (`QUIET`, counted from the node's first look at the run when none came since the node took it up; the node's own typing
+for 2 minutes (`QUIET`, or the policy's `mesh.wake_quiet`; counted from the node's first look at the run when none came since the node took it up; the node's own typing
 counts): checked when the try is chosen and again right before typing (`skipped reason=input`). Items that arrive together wait one 20 s grace and are one notice. Once a notice reached the run, the same items start
 another only twice: once after 30 minutes and a last time 2 hours after that, while they are still unread, the agent idle and its
 kind's plan window not spent (ADR-0167 Amendment E; the audit line says `again=1` or `again=2`). One that a guard holds more than
 24 hours past its time is dropped with the one after it. A newer direct item starts anew, after its own grace. Right before it is sent, under the supervisor lock, the node checks
 again that the agent's live run is the bound one and still enrolled (`skipped reason=consent` otherwise; nothing sent). The read
 mark is never moved by the node: the agent reads its inbox itself, so a failed try leaves everything unread. A run gets at most
-20 wakes an hour (`STANDBY_BUDGET` in `STANDBY_WINDOW`): past that, `skipped reason=budget` is audited once, nothing is tried until a
+20 wakes an hour (`STANDBY_BUDGET` in `STANDBY_WINDOW`, or the policy's `mesh.wakes_per_hour`): past that, `skipped reason=budget` is audited once, nothing is tried until a
 wake leaves the window, and `agora doctor` names the run (`mesh-standby-budget`, read from the audit file). Not covered: the node
 has no signal that a person is composing in a structured agent's prompt box in a window (only a sent prompt), nor which pane has a
 window's focus; either would be a schema step. In a terminal agent's box a person's text is on the screen, and the empty-box rule
@@ -279,6 +279,13 @@ too. The node reads its policy when it starts, so a changed line takes effect at
 hold; the consent checked right before typing is the run's enrollment or the line as the node holds it, and the run not declined.
 `agents_list`, `workspace_status` and the reach file say `wake` for a covered agent (under `leader`, for its leader's items);
 `agora doctor` names the line's value.
+
+**The numbers (t-15546).** Two node policy lines, read at the node's start: `mesh.wake_quiet` (whole `s`, `m` or `h`, `30s` to `1h`; not
+written: 2 minutes) and `mesh.wakes_per_hour` (1 to 60; not written: 20). Any other value is a line not understood and leaves the number of
+a file without the line. They hold wherever this page says the quiet time or 20 wakes an hour, the hooks' blocks and stands included. While
+the agent's kind has a plan window at `critical` or `exhausted` that is not reset yet, or its kind is not known yet, a number above 20
+counts as 20, so a raised number never wakes such an agent. `agora doctor` names the numbers (`mesh-wake-numbers`) and a line that was not
+taken (`mesh-wake-number-ignored`).
 
 **An equal's message in a running turn (Amendment D).** The node policy line `mesh.peer_mail = on | off` (default `on`) counts only while
 `mesh.wake_terminal` is `leader`. With `on`, the line a hook adds to a turn that runs (`mail = "context"`, below) counts every item

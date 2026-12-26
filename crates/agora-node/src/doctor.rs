@@ -869,7 +869,9 @@ fn now_ms() -> u64 {
 /// - `mesh-standby-off`, `mesh-standby-none` or `mesh-standby` (detail: the enrolled agents; ADR-0167), and `mesh-standby-budget` (a
 ///   warning; detail: the agents whose standby wakes stopped at the hour's budget, arg `limit`). With standby allowed,
 ///   `mesh-wake-terminal-off`, `-leader` or `-any` (ADR-0167 Amendment A): which terminal agents are woken without a per-run
-///   enrollment.
+///   enrollment. `mesh-wake-numbers` (args `seconds`, `wakes`; t-15546): the quiet time before a wake is typed and the wakes an hour.
+/// - `mesh-wake-number-ignored` (a warning; detail: the line): a `mesh.wake_quiet` or `mesh.wakes_per_hour` out of its bounds or not
+///   understood, so the usual number holds.
 /// - `mesh-wake-resume-off`, `-leader` or `-any` (t-6322, ADR-0167 Amendment B): whether an agent whose session ended by itself is
 ///   resumed for mail; `mesh-resume-last` (detail: the agent; arg `minutes`): the latest such resume within a day; `mesh-resume-held`
 ///   (a warning; detail: the agents): those a bound held back within the hour.
@@ -1071,6 +1073,13 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             Status::Ok,
             String::new(),
         ));
+        // t-15546: the numbers in force.
+        let mut c = check("mesh-wake-numbers", Status::Ok, String::new());
+        c.args = vec![
+            ("seconds", policy.wake_quiet.as_secs().to_string()),
+            ("wakes", policy.wakes_per_hour.to_string()),
+        ];
+        out.push(c);
         // ADR-0167 Amendment D: under `leader` alone, whether an agent at work is told of the others' messages.
         if policy.wake_terminal == crate::mesh_notice::WakeTerminal::Leader {
             out.push(check(
@@ -1092,7 +1101,7 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         let held = crate::mesh_notice::over_budget(data_dir, now_ms);
         if !held.is_empty() {
             let mut c = check("mesh-standby-budget", Status::Warn, held.join(", "));
-            c.args = vec![("limit", crate::mesh_notice::STANDBY_BUDGET.to_string())];
+            c.args = vec![("limit", policy.wakes_per_hour.to_string())];
             out.push(c);
         }
         // ADR-0190 (the maintainer's answer 4): host-mode runs whose last wake reached no host: their mail waits, never typed.
@@ -1131,6 +1140,17 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         Status::Ok,
         String::new(),
     ));
+    // t-15546: a number for the wakes that was not taken, by its line.
+    for line in policy.problems.iter().filter(|l| {
+        l.split_once('=')
+            .is_some_and(|(key, _)| matches!(key.trim(), "mesh.wake_quiet" | "mesh.wakes_per_hour"))
+    }) {
+        out.push(check(
+            "mesh-wake-number-ignored",
+            Status::Warn,
+            line.clone(),
+        ));
+    }
     // t-6322 (ADR-0167 Amendment B): whether an agent whose session ended by itself is resumed for mail here, the latest one, and the
     // ones a bound holds back.
     out.push(check(
@@ -3554,6 +3574,50 @@ mod tests {
             (Status::Warn, "agent-7")
         );
         assert_eq!(w[0].args, [("limit", "20".to_string())]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15546: the numbers in force are named, and a value that was not taken is a warning with its line.
+    #[test]
+    fn the_wake_numbers_in_force_and_a_value_not_taken_are_named() {
+        let d = tmp("wake-numbers");
+        let file = d.join(crate::daemon::POLICY_FILE);
+        for (text, seconds, wakes, ignored) in [
+            ("", "120", "20", &[][..]),
+            (
+                "mesh.wake_quiet = 5m\nmesh.wakes_per_hour = 40\n",
+                "300",
+                "40",
+                &[],
+            ),
+            (
+                "mesh.wake_quiet = 5s\nmesh.wakes_per_hour = 40\n",
+                "120",
+                "40",
+                &["mesh.wake_quiet = 5s"],
+            ),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let c = authority(&d, &crate::daemon::read_policy(&file), 1_000);
+            let n = find(&c, "mesh-wake-numbers");
+            assert_eq!(n.len(), 1, "{c:?}");
+            assert_eq!(
+                n[0].args,
+                [
+                    ("seconds", seconds.to_string()),
+                    ("wakes", wakes.to_string())
+                ]
+            );
+            let warned: Vec<_> = find(&c, "mesh-wake-number-ignored")
+                .iter()
+                .map(|c| (c.status, c.detail.as_str().to_string()))
+                .collect();
+            let want: Vec<_> = ignored
+                .iter()
+                .map(|l| (Status::Warn, l.to_string()))
+                .collect();
+            assert_eq!(warned, want);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

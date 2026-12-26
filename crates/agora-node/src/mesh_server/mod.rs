@@ -906,6 +906,11 @@ pub trait StateReports: Send + Sync {
     /// followed by one `false`, also when the stand's thread unwinds.
     fn stand_reach(&self, _agent: &AgentId, _began: bool) {}
 
+    /// t-15546: how long a person must have been away for a stand to park ([`crate::mesh_notice::Notices::quiet`]).
+    fn quiet(&self) -> Duration {
+        crate::mesh_notice::QUIET
+    }
+
     /// t-6331: a stand that its first look found the run's own was refused before it parked, and why (a word of
     /// [`crate::hook_mail::stand_refusal`], or `person`), for the audit.
     fn stand_refused(&self, _agent: &AgentId, _word: &'static str) {}
@@ -1275,7 +1280,9 @@ pub fn stand_wait(
                 }
                 // A person typed into the agent or prompted it within the quiet time: it does not stand by now (ADR-0147
                 // Amendment C). Judged once the stand was checked, so nobody else learns when a person typed.
-                Ok(StandLook::Park(..)) if first && typed_lately(signals, clock) => {
+                Ok(StandLook::Park(..))
+                    if first && typed_lately(signals, clock, reports.quiet()) =>
+                {
                     reports.stand_refused(agent, "person");
                     break StandEnd::Refused("person");
                 }
@@ -1415,10 +1422,10 @@ impl Drop for StandReach<'_> {
     }
 }
 
-/// Whether a person typed into the agent or prompted it within [`crate::mesh_notice::QUIET`].
-fn typed_lately(signals: &StandSignals<'_>, clock: &dyn StandClock) -> bool {
+/// Whether a person typed into the agent or prompted it within `quiet`.
+fn typed_lately(signals: &StandSignals<'_>, clock: &dyn StandClock, quiet: Duration) -> bool {
     let at = signals.typed_at.load(Ordering::Acquire);
-    let quiet = u64::try_from(crate::mesh_notice::QUIET.as_millis()).unwrap_or(u64::MAX);
+    let quiet = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
     at != 0 && clock.now_ms().saturating_sub(at) < quiet
 }
 

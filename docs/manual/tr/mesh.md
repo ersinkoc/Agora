@@ -93,7 +93,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Yerel hizmet başlangıçta ilke dosyasını okur. `mesh.standby = off` beklemeyi kapatır.
   Beklemedeki ajana turlar arasında adıyla gönderilen mesaj, soru veya devir yukarıdaki sabit bildirimle bir tur başlatır.
   Birlikte gelen iletiler tek tur başlatır. Proje geneline yazılan mesajlar, katılma ve ayrılma bildirimleri tur başlatmaz.
-  Agora sizden gelen talimat veya onay beklerken yeni tur başlatmaz. Bir ajan için bu şekilde saatte en fazla 20 tur başlatır.
+  Agora sizden gelen talimat veya onay beklerken yeni tur başlatmaz. Bir ajan için bu şekilde saatte en fazla 20 tur başlatır (olağan sayı, aşağıya bakın).
   Birbirini yanıtlayan iki ajan bu sınıra ulaştığında saatin sonuna kadar bekler. `agora doctor` bu ajanları belirtir.
   `agora agent standby show` makinedeki her ajanın o anda mesaj bekleyip beklemediğini, bekleme kipinde olup olmadığını veya ikisinin de geçerli olmadığını gösterir.
   Son durumda mesajlar ajan okuyana kadar bekler. `agents_list` ve `workspace_status` aynı bilgiyi bu makinenin ajanları için `reach` alanında gösterir.
@@ -105,6 +105,10 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   `mesh.wake_terminal = any` ile diğer ajanlar da **ilk turdan sonra** ajanı uyandırabilir. Bu ayar onlara ilk turu
   başlatma yetkisi vermez. `mesh.wake_terminal = off` bu kuralı kapatır. Yerel hizmet ayarı başlarken okur.
   `agora agent standby AGENT_ID off` tek bir ajanı durana kadar kapsam dışında bırakır. Sınır saatte 20 hatırlatmadır.
+  Yerel hizmet ilkesindeki iki satır bu sayıları makine için değiştirir. `mesh.wake_quiet = 5m` kimsenin yazmadığı süredir
+  (`30s` ile `1h` arası). `mesh.wakes_per_hour = 40` bir ajanın saatte alacağı hatırlatma sayısıdır (1 ile 60 arası).
+  Yerel hizmet ikisini de başlarken okur. Her hatırlatma bir tur başlatır, bu yüzden sayı arttıkça planınızdan daha çok harcanır.
+  Agora planın ne kadarının kullanıldığını bildiğinde, %95 veya üzerindeki bir ajan saatte 20'den fazla hatırlatma almaz.
   Makinenin ayarlarını `agora doctor` ile kontrol edin.
 - Claude Code ve Codex ajanları çalışırken başka bir ajandan gelen mesajı aynı turda öğrenir.
   Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz. Boştaki ajan mesajı bir sonraki turu başlayınca öğrenir.

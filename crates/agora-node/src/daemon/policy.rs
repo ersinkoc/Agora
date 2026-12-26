@@ -66,6 +66,11 @@ pub struct Policy {
     /// (`mesh.wake_terminal = off | leader | any`, default `leader`: items addressed to the agent by its project's bound leader). Any
     /// other value, and an unreadable file, are off: a typo never widens. Off too while `mesh.standby` is off.
     pub wake_terminal: crate::mesh_notice::WakeTerminal,
+    /// t-15546 (ADR-0167): how long nobody may have typed in a terminal before a wake is typed there (`mesh.wake_quiet = 2m`; `s`, `m`
+    /// or `h`, from `30s` to `1h`), and how many wakes one run gets in an hour (`mesh.wakes_per_hour = 20`, 1 to 60). Any other value is
+    /// a line not understood and leaves the number of a file without the line.
+    pub wake_quiet: std::time::Duration,
+    pub wakes_per_hour: usize,
     /// ADR-0167 Amendment D: whether, while `mesh.wake_terminal` is `leader`, an agent at work here is told in its running turn that
     /// another agent than the leader wrote to it (`mesh.peer_mail = on | off`, default on). Any other value, and an unreadable file,
     /// are off.
@@ -335,6 +340,8 @@ impl Default for Policy {
             mesh_standby: true,
             stop_progress: Default::default(),
             wake_terminal: crate::mesh_notice::WakeTerminal::Leader,
+            wake_quiet: crate::mesh_notice::QUIET,
+            wakes_per_hour: crate::mesh_notice::STANDBY_BUDGET,
             peer_mail: true,
             wake_resume: crate::mesh_notice::WakeTerminal::Leader,
             signed_commands: crate::grants::SignedCommands::default(),
@@ -686,6 +693,20 @@ pub fn policy_of(text: &str) -> Policy {
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
+                "mesh.wake_quiet" => {
+                    let set = crate::mesh_notice::parse_wake_quiet(unquote(v));
+                    p.wake_quiet = set.unwrap_or(crate::mesh_notice::QUIET);
+                    if set.is_none() {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
+                "mesh.wakes_per_hour" => {
+                    let set = crate::mesh_notice::parse_wakes_per_hour(unquote(v));
+                    p.wakes_per_hour = set.unwrap_or(crate::mesh_notice::STANDBY_BUDGET);
+                    if set.is_none() {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
                 "mesh.unasked_tools" => {
                     p.unasked_tools = unquote(v) == "messages";
                     if !matches!(unquote(v), "messages" | "off") {

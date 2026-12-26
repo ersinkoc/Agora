@@ -152,6 +152,8 @@ impl Node {
         // ADR-0147: whether idle agents here are told of waiting messages, and the record of each notice.
         mesh.notices().set_policy(policy.tell_idle.clone());
         mesh.notices().set_wake_terminal(policy.wake_terminal);
+        mesh.notices().set_wake_quiet(policy.wake_quiet);
+        mesh.notices().set_wakes_per_hour(policy.wakes_per_hour);
         mesh.notices().set_peer_mail(policy.peer_mail);
         mesh.dispatches().progress.configure(&policy.stop_progress);
         mesh.notices().set_wake_resume(policy.wake_resume);

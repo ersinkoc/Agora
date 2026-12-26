@@ -27,11 +27,41 @@ pub const REPEAT: Duration = Duration::from_secs(5 * 60);
 pub const RETRY: Duration = Duration::from_secs(60);
 /// ADR-0167: the most standby wakes one run gets in [`STANDBY_WINDOW`] (two enrolled agents answering each other would otherwise
 /// wake each other once a minute forever, with no person in the loop).
+/// The number while `mesh.wakes_per_hour` is not written; also the most while the agent's plan is nearly or fully used, whatever is
+/// written ([`hour_budget`]).
 pub const STANDBY_BUDGET: usize = 20;
+/// t-15546: what node policy `mesh.wakes_per_hour` may say.
+pub const WAKES_PER_HOUR: std::ops::RangeInclusive<usize> = 1..=60;
 pub const STANDBY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// ADR-0167 Amendment A: a terminal agent is woken only when no input reached its terminal for this long (the node's own typing
 /// included), so a person who just typed or just pressed Enter there is never interrupted.
+/// The time while `mesh.wake_quiet` is not written.
 pub const QUIET: Duration = Duration::from_secs(120);
+/// t-15546: what node policy `mesh.wake_quiet` may say.
+pub const WAKE_QUIET: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(30)..=Duration::from_secs(60 * 60);
+
+/// Node policy `mesh.wake_quiet`: whole seconds, minutes or hours (`90s`, `5m`, `1h`) within [`WAKE_QUIET`]; `None` for anything else.
+pub fn parse_wake_quiet(value: &str) -> Option<Duration> {
+    let (n, unit) = [("s", 1), ("m", 60), ("h", 3600)]
+        .into_iter()
+        .find_map(|(suffix, unit)| Some((value.strip_suffix(suffix)?, unit)))?;
+    let quiet = Duration::from_secs(whole(n)?.checked_mul(unit)?);
+    WAKE_QUIET.contains(&quiet).then_some(quiet)
+}
+
+/// Node policy `mesh.wakes_per_hour`: a whole number within [`WAKES_PER_HOUR`]; `None` for anything else.
+pub fn parse_wakes_per_hour(value: &str) -> Option<usize> {
+    let wakes = usize::try_from(whole(value)?).ok()?;
+    WAKES_PER_HOUR.contains(&wakes).then_some(wakes)
+}
+
+/// Digits only (`parse` alone would take `+5`).
+fn whole(n: &str) -> Option<u64> {
+    n.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| n.parse().ok())?
+}
 /// t-15534 (ADR-0167 Amendment E): after a standby wake (or the `leader` hook's line) reached a run, the same newest item still unread
 /// is told again once after the first of these, a last time the second after that, and then never: a newer item starts anew.
 pub const STANDBY_AGAIN: [Duration; 2] = [
@@ -480,6 +510,8 @@ struct PerRun {
     turned: bool,
     /// ADR-0167: when this run's standby wakes in the current window were sent, oldest first.
     wakes: std::collections::VecDeque<Instant>,
+    /// t-15546: the run's agent kind, for its plan in [`hour_budget`] (`None` until the first look).
+    kind: Option<String>,
     /// The budget's `skipped reason=budget` was recorded for this window.
     budget_noted: bool,
     /// ADR-0167 Amendment A: when the rule first saw this run (a terminal with no input since the node took it up counts as quiet
@@ -535,7 +567,8 @@ struct State {
     resuming: Option<(AgentId, Instant)>,
     timing: Timing,
     runs: HashMap<AgentId, PerRun>,
-    /// ADR-0167: standby wakes per run and window (`None`: [`STANDBY_BUDGET`] in [`STANDBY_WINDOW`]); tests shorten it.
+    /// ADR-0167: standby wakes per run and window (`None`: [`STANDBY_BUDGET`] in [`STANDBY_WINDOW`]): node policy
+    /// `mesh.wakes_per_hour`; tests shorten it. Read through [`hour_budget`].
     budget: Option<(usize, Duration)>,
 }
 
@@ -626,9 +659,20 @@ impl Notices {
         true
     }
 
-    /// ADR-0167 Amendment A: how long a terminal must have had no input before a wake is typed ([`QUIET`]; tests shorten it).
+    /// ADR-0167 Amendment A: how long a terminal must have had no input before a wake is typed ([`QUIET`], or node policy
+    /// `mesh.wake_quiet`; tests shorten it).
     pub fn quiet(&self) -> Duration {
         self.s().timing.quiet
+    }
+
+    /// t-15546: node policy `mesh.wake_quiet`.
+    pub fn set_wake_quiet(&self, quiet: Duration) {
+        self.s().timing.quiet = quiet;
+    }
+
+    /// t-15546: node policy `mesh.wakes_per_hour`.
+    pub fn set_wakes_per_hour(&self, wakes: usize) {
+        self.s().budget = Some((wakes, STANDBY_WINDOW));
     }
 
     /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
@@ -940,8 +984,12 @@ impl Notices {
         commit: bool,
     ) -> Option<crate::hook_mail::Verdict> {
         let mut s = self.s();
-        let State { runs, budget, .. } = &mut *s;
-        let budget = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
+        let State {
+            runs,
+            budget,
+            plan_windows,
+            ..
+        } = &mut *s;
         let r = runs.entry(agent.clone()).or_default();
         if r.run != run {
             *r = PerRun {
@@ -949,6 +997,7 @@ impl Notices {
                 ..PerRun::default()
             };
         }
+        let budget = hour_budget(*budget, plan_windows, r.kind.as_deref(), now_ms);
         let mut input = *seen;
         if r.leader_claim.is_some_and(|newest| input.newest <= newest) {
             input.direct = 0;
@@ -1025,8 +1074,12 @@ impl Notices {
         commit: bool,
     ) -> Option<crate::hook_mail::Verdict> {
         let mut s = self.s();
-        let State { runs, budget, .. } = &mut *s;
-        let budget = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
+        let State {
+            runs,
+            budget,
+            plan_windows,
+            ..
+        } = &mut *s;
         let r = runs.entry(agent.clone()).or_default();
         if r.run != run {
             *r = PerRun {
@@ -1034,6 +1087,7 @@ impl Notices {
                 ..PerRun::default()
             };
         }
+        let budget = hour_budget(*budget, plan_windows, r.kind.as_deref(), now_ms);
         let mut input = *seen;
         if r.leader_claim.is_some_and(|newest| input.newest <= newest) {
             input.direct = 0;
@@ -1103,7 +1157,6 @@ impl Notices {
             budget,
             peer_mail: _,
         } = &mut *s;
-        let (budget, window) = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
         runs.retain(|id, _| seen.iter().any(|v| &v.id == id));
         let mut out = Vec::new();
         let mut over_budget = Vec::new();
@@ -1119,6 +1172,9 @@ impl Notices {
                 if v.run.is_some() && for_mail.remove(&v.id) {
                     r.worked = true;
                 }
+            }
+            if r.kind.as_deref() != Some(v.kind.as_str()) {
+                r.kind = Some(v.kind.clone());
             }
             if r.turned && !v.turned {
                 r.worked = false;
@@ -1297,6 +1353,7 @@ impl Notices {
                 continue;
             }
             if standby {
+                let (budget, window) = hour_budget(*budget, plan_windows, Some(&v.kind), now_ms);
                 while r
                     .wakes
                     .front()
@@ -1812,6 +1869,22 @@ fn plan_level(windows: &[(String, u32, u64)], kind: &str, now_ms: u64) -> Option
 /// t-15534: whether `kind`'s plan window is spent now ([`plan_level`]): a telling again waits for its reset.
 fn plan_spent(windows: &[(String, u32, u64)], kind: &str, now_ms: u64) -> bool {
     plan_level(windows, kind, now_ms).is_some()
+}
+
+/// t-15546: how many wakes a run of `kind` may get in which time: the machine's number, but never more than [`STANDBY_BUDGET`] while
+/// its plan is nearly or fully used, or its kind is not known yet. So a number the owner raised never wakes such an agent.
+fn hour_budget(
+    set: Option<(usize, Duration)>,
+    windows: &[(String, u32, u64)],
+    kind: Option<&str>,
+    now_ms: u64,
+) -> (usize, Duration) {
+    let (wakes, window) = set.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
+    // Only a raised number asks for the plan.
+    if wakes > STANDBY_BUDGET && kind.is_none_or(|k| plan_spent(windows, k, now_ms)) {
+        return (STANDBY_BUDGET, window);
+    }
+    (wakes, window)
 }
 
 /// The outcome words of a `host_notice` audit line (`<ms> host_notice <agent> count=<n> <outcome...>`, t-11064).
@@ -4291,6 +4364,130 @@ mod tests {
             .count();
         assert!((1..=3).contains(&budget), "noted once per window: {log}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15546: the owner's number holds, but a raised one never wakes an agent whose plan is nearly used: neither by a notice nor by
+    /// its own hooks, which share the count.
+    #[test]
+    fn a_raised_number_of_wakes_never_wakes_an_agent_whose_plan_is_nearly_used() {
+        let wakes = |per_hour: Option<usize>, used: u32| {
+            let n = Notices::default();
+            if let Some(w) = per_hour {
+                n.set_wakes_per_hour(w);
+            }
+            n.set_plan_windows(vec![("codex".into(), used, 0)]);
+            let t0 = Instant::now();
+            let mut woken = 0;
+            // A new item every 61 s for 50 minutes, each looked at once its grace is over.
+            for i in 1..=49u64 {
+                for at in [i * 61, i * 61 + 25] {
+                    let now = t0 + Duration::from_secs(at);
+                    let u = mixed(i as usize, i, i as usize, i);
+                    for w in n.tick(&[enrolled(u)], now, at * 1000) {
+                        woken += 1;
+                        n.finished(&w, Outcome::Sent, now);
+                    }
+                }
+            }
+            // The run's own stop hook, asked at the end of that hour.
+            let hook = crate::hook_mail::Seen {
+                role: crate::hook_mail::Role::Stop,
+                covered: true,
+                direct: 60,
+                newest: 60,
+                stop_hook_active: false,
+                person_started: false,
+                quiet: true,
+            };
+            let at = 50 * 61;
+            let v = n.hook_mail(
+                &AgentId::new("agent-1"),
+                Some([1; 16]),
+                &hook,
+                t0 + Duration::from_secs(at),
+                at * 1000,
+                false,
+            );
+            (woken, v.is_some())
+        };
+        assert_eq!(wakes(None, 10), (20, false), "nothing written: as before");
+        assert_eq!(wakes(None, 100), (20, false));
+        assert_eq!(wakes(Some(5), 10), (5, false));
+        assert_eq!(wakes(Some(60), 10), (49, true));
+        for used in [95, 100] {
+            assert_eq!(wakes(Some(60), used), (20, false), "{used}% used");
+        }
+        assert_eq!(wakes(Some(5), 100), (5, false), "a lower number stays");
+    }
+
+    /// t-15546: a hook that asks before the node looked at the run: its plan is not known, so a raised number does not count yet.
+    #[test]
+    fn a_kind_not_known_yet_gets_no_raised_number() {
+        let set = Some((60, STANDBY_WINDOW));
+        assert_eq!(hour_budget(set, &[], None, 0).0, STANDBY_BUDGET);
+        assert_eq!(hour_budget(set, &[], Some("codex"), 0).0, 60);
+    }
+
+    #[test]
+    fn the_quiet_time_and_the_wakes_an_hour_take_their_bounds_only() {
+        let s = Duration::from_secs;
+        for (v, want) in [
+            ("30s", Some(s(30))),
+            ("90s", Some(s(90))),
+            ("5m", Some(s(300))),
+            ("1h", Some(s(3600))),
+            ("60m", Some(s(3600))),
+            ("29s", None),
+            ("61m", None),
+            ("2h", None),
+            ("0m", None),
+            ("120", None),
+            ("m", None),
+            ("+5m", None),
+            ("5 m", None),
+            ("1.5m", None),
+            ("99999999999999999999h", None),
+            ("9999999999999999999h", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_wake_quiet(v), want, "{v:?}");
+        }
+        for (v, want) in [
+            ("1", Some(1)),
+            ("60", Some(60)),
+            ("0", None),
+            ("61", None),
+            ("+5", None),
+            ("-1", None),
+            ("many", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_wakes_per_hour(v), want, "{v:?}");
+        }
+    }
+
+    /// t-15546: `mesh.wake_quiet` is the time a terminal must have been left alone before a wake is typed there.
+    #[test]
+    fn a_terminal_is_woken_after_the_quiet_time_the_owner_wrote() {
+        for (quiet, woken_at_60) in [(30, true), (300, false)] {
+            let n = Notices::default();
+            n.set_wake_quiet(Duration::from_secs(quiet));
+            let t0 = Instant::now();
+            let look = |at: u64| {
+                let v = Seen {
+                    route: Some(Route::Terminal),
+                    input_at: Some(t0),
+                    ..enrolled(mixed(1, 1, 1, 1))
+                };
+                n.tick(&[v], t0 + Duration::from_secs(at), at * 1000).len()
+            };
+            assert_eq!(look(1), 0);
+            assert_eq!(look(60) == 1, woken_at_60, "{quiet} s");
+            if !woken_at_60 {
+                assert_eq!(look(299), 0);
+                assert_eq!(look(301), 1);
+            }
+        }
     }
 
     #[test]

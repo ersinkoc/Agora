@@ -2633,6 +2633,14 @@ pub(super) mod announce_tests {
         );
         let wake_typo = reg("mesh.wake_terminal = on\n");
         assert!(wake_typo.wake_terminal == WakeTerminal::Off && !wake_typo.problems.is_empty());
+        // t-15546: the quiet time and the wakes an hour: today's numbers unless a value within the bounds is written.
+        let numbers = |p: &Policy| (p.wake_quiet.as_secs(), p.wakes_per_hour);
+        assert_eq!(numbers(&read_policy(&dir.join("absent"))), (120, 20));
+        let set = reg("mesh.wake_quiet = \"5m\"\nmesh.wakes_per_hour = 40\n");
+        assert_eq!(numbers(&set), (300, 40));
+        assert!(set.problems.is_empty());
+        let out = reg("mesh.wake_quiet = 5s\nmesh.wakes_per_hour = 61\n");
+        assert_eq!((numbers(&out), out.problems.len()), ((120, 20), 2));
         // ADR-0167 Amendment D: `mesh.peer_mail` is on unless it says off; a word it does not know turns it off.
         assert!(read_policy(&dir.join("absent")).peer_mail);
         assert!(reg("mesh.peer_mail = on\n").peer_mail);

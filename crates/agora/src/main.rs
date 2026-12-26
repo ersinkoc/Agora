@@ -1623,6 +1623,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-wake-terminal-any", _) => key!("doctor-mesh-wake-terminal-any"),
         ("message-tools-allowed", _) => key!("doctor-message-tools-allowed"),
         ("message-tools-ask", _) => key!("doctor-message-tools-ask"),
+        ("mesh-wake-numbers", _) => key!("doctor-mesh-wake-numbers"),
+        ("mesh-wake-number-ignored", _) => key!("doctor-mesh-wake-number-ignored"),
         ("mesh-peer-mail-on", _) => key!("doctor-mesh-peer-mail-on"),
         ("mesh-peer-mail-off", _) => key!("doctor-mesh-peer-mail-off"),
         ("mesh-wake-resume-off", _) => key!("doctor-mesh-wake-resume-off"),

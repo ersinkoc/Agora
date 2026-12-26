@@ -303,3 +303,14 @@ their next line more than ten minutes later.
 **What it costs.** Each telling again is one more turn of the agent, most likely without the provider's cache by then (not
 measured). By the count above, at most a few first tellings again a day on the busiest machine.
 
+## Note (2026-12-26): the machine's owner may set the quiet time and the wakes an hour
+
+Two node policy lines (t-15546). `mesh.wake_quiet` (`30s` to `1h`) replaces Amendment A's 2 minutes, and `mesh.wakes_per_hour` (1 to 60) decision
+4's 20. Not written, everything is as before. Only the owner of the machine writes them, in the node's own file; neither the hub nor a
+window can (ADR-0020). A value out of the bounds is not taken, and `agora doctor` names its line.
+
+Each wake is a turn and costs the agent's plan, so the plan stays above the number: while the kind's plan window is `critical` or
+`exhausted`, or the kind is not known yet, no more than the 20 of before count. A raised number therefore never brings such an agent a
+wake that it would not have had without the line. This holds where the node has a plan reading of the kind; a kind it has no numbers for
+gets the raised number. The first wakes keep having no plan check of their own (Amendment E, decision 3), and
+Amendment E's two tellings again keep their times and count in the hour as before.

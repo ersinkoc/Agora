@@ -1799,6 +1799,12 @@ impl crate::mesh_server::StateReports for HookReports {
         }
     }
 
+    fn quiet(&self) -> Duration {
+        self.mesh
+            .upgrade()
+            .map_or(crate::mesh_notice::QUIET, |mesh| mesh.notices().quiet())
+    }
+
     fn stand_noted(&self, agent: &AgentId, end: Option<(crate::hook_mail::StandEnd, u64)>) {
         if let Some(mesh) = self.mesh.upgrade() {
             mesh.notices().stand_audit(now_ms(), agent, 0, end);

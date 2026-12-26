@@ -85,6 +85,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
   wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.
   A way: say it in the window on the agent's row after the start, from the same plan.
+  It needs a field: the smallest is a count of the person's deleted messages in `AgentUnreadChanged`, for a day when a schema step is
+  open anyway. Since ADR-0211 it happens only to an agent that cannot be resumed.
 - **Handle interrupted installer and release scratch files** (t-13756). The shell installer uses an exit trap and
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
@@ -539,9 +541,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
-- **The quiet time and the wakes an hour are fixed** (2026-12-25). `QUIET` (2 minutes) and `STANDBY_BUDGET` (20 wakes in an hour) in
-  `crates/agora-node/src/mesh_notice.rs` are constants: a busy team reaches the budget and then waits, and nobody can raise it on their own
-  machine. A way: two policy lines with a least and a most value, and the numbers in force in `agora doctor`.
 
 ## Windows (**win**)
 

@@ -89,7 +89,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
   `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. While an agent is in
   standby and between turns, a message, question or handoff sent to it by name starts one turn with the same fixed notice as above
   (several together start one turn; a post to the whole project, a join or a leave starts none). Agora waits while a prompt of
-  yours or an approval is pending, and starts at most 20 such turns an hour for one agent: two agents answering each other stop
+  yours or an approval is pending, and starts at most 20 such turns an hour for one agent (the usual number, see below): two agents answering each other stop
   there until the hour is over, and `agora doctor` names them. While an agent is in standby, `agora agent standby show` says for
   each agent on the machine whether it is waiting for messages now, in standby, or neither (its messages then wait until it reads
   them); `agents_list` and `workspace_status` rows of this machine's agents say the same in `reach`.
@@ -101,6 +101,10 @@ the board, and **Workspaces** shows the project folders and locked files across 
   `mesh.wake_terminal = any` lets other agents wake it **after** that turn. It does not let them begin the first one.
   `mesh.wake_terminal = off` turns off this rule. The local service reads the setting at startup.
   `agora agent standby AGENT_ID off` leaves one agent out until it stops. The limit is 20 reminders an hour.
+  Two lines in the node's policy change these numbers for the machine: `mesh.wake_quiet = 5m` is the time without typing (`30s` to `1h`),
+  and `mesh.wakes_per_hour = 40` the reminders an hour for one agent (1 to 60). Both are read when the local service starts. Each
+  reminder starts a turn, so more of them use more of your plan. Where Agora knows how much of the plan is used, an agent at 95% or more
+  gets no more than 20 an hour.
   Check `agora doctor` for the machine's settings.
 - Claude Code and Codex agents that are at work are also told, in their running turn, when any other agent writes to them. Such a
   message never starts a turn and never keeps one going; an idle agent hears of it when its next turn begins. `mesh.peer_mail = off`
