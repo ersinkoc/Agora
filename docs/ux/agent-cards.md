@@ -189,3 +189,8 @@ It opens from Agent card designs, **Group titles**; a choice shows at once. It i
 drops fields it does not know. The Needs you, Other agents and Closed sections are no groups of a grouping and keep their heads.
 `scripts/e2e-agents-list-fit.mjs` measures every look in every grouping at 220 and 288 px in both themes: nothing leaves the head, and its
 words have a contrast of 4.5:1 at least.
+
+Under the pointer a head keeps its own colour, a step towards the text's; the solid one moves away from the words written on it and takes a
+thin line, so it never reads worse there (t-15591). A colour that needs other words than the surface's
+brings them as `--group-ink`, and its ground under the pointer as `--group-lift`. The same script points at every head and its button, presses it and reaches
+it by the keyboard, in eight themes of both layouts, and measures what is painted.

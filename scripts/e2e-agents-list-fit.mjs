@@ -20,7 +20,7 @@
 // Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './e2e-engine.mjs';
 
@@ -99,6 +99,30 @@ const ALL = process.env.ALL_TR === '1';
 const LANGS = ['en', 'tr'];
 const RUNS = ALL ? [['en', 'dark'], ['en', 'light'], ['tr', 'dark'], ['tr', 'light']] : [['en', 'dark'], ['en', 'light'], ['tr', 'dark']];
 const said = (lang) => (lang === 'en' ? '' : 'Turkish, ');
+// One dark and one light theme of the usual layout, more of each kind of colour, and the flat layout (Classic).
+// ALL_THEMES=1 takes every starter theme, in each scheme it has.
+const starter = (name) => JSON.parse(readFileSync(join(web, `src/themes/starter/${name}.json`), 'utf8'));
+const names = process.env.ALL_THEMES === '1' ? readdirSync(join(web, 'src/themes/starter')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : ['classic', 'gruvbox', 'parchment'];
+const HOVER_THEMES = [['dark'], ['light'], ...names.flatMap((name) => ['dark', 'light'].filter((s) => starter(name)[s] || starter(name).scheme === s).map((s) => [s, name]))];
+// What a head paints, measured in the page: every ground from the window down laid over the one before, then the contrast of each word
+// and icon with it. A script of its own in the page, so it uses nothing from here.
+const readHead = (head) => {
+  const cx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const paint = (colours) => { cx.clearRect(0, 0, 1, 1); for (const c of ['#fff', ...colours]) { cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); } return [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const grounds = (el) => { const all = []; for (let e = el; e; e = e.parentElement) all.unshift(getComputedStyle(e).backgroundColor); return all; };
+  const light = (rgb) => { const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  const on = (el, colour) => { const under = grounds(el); return ratio(paint([...under, colour ?? getComputedStyle(el).color]), paint(under)); };
+  const seen = (el) => { for (let e = el; e && e !== head.parentElement; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === 'none' || c.visibility === 'hidden' || c.opacity === '0' || e.classList.contains('sr-only')) return false; } return el.getClientRects().length > 0; };
+  const holds = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  const all = [...head.querySelectorAll('*')].filter(seen);
+  const actions = head.querySelector('[data-group-actions]');
+  const focused = document.activeElement;
+  const ring = actions?.contains(focused) && focused.matches(':focus-visible') ? getComputedStyle(focused).outlineColor : undefined;
+  return { name: head.querySelector('[data-group-name]').textContent, ground: paint(grounds(head)), line: getComputedStyle(head).boxShadow,
+    words: all.filter((el) => !el.closest('svg') && holds(el)).map((el) => on(el)), icons: all.filter((el) => el.matches('[data-group-actions] svg')).map((el) => on(el)),
+    ring: ring && on(focused.parentElement, ring) };
+};
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
 try {
@@ -245,6 +269,94 @@ try {
         `${said(lang)}${scheme}, ${width} px, ${look} heads by ${by}: ${heads.length}, inside and whole, least contrast ${least.toFixed(2)}${heads.every((h) => h.contrast >= 4.5 && h.spare >= 4 && h.over >= 0 && h.floor) ? '' : ` ${JSON.stringify(heads)}`}`);
       if (shots) await page.locator('#list').screenshot({ path: join(shots, `group-titles-${look}-${by}-${width}-${scheme}${lang === 'en' ? '' : `-${lang}`}.png`) });
       await page.close();
+    }
+    await ctx.close();
+  }
+  // t-15591: a head under a real pointer, its button under the pointer and pressed, and its button reached by the keyboard without the
+  // pointer: what is written on it reads (4.5:1; an icon and a focus ring 3:1) on what is really painted under it, and the head shows
+  // that it is pointed at, still in its own colour. Every look, in themes of the two layouts.
+  for (const [scheme, id] of HOVER_THEMES) {
+    const theme = id ? `${id} ${scheme}` : scheme;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' });
+    for (const look of ['classic', 'tint', 'card', 'solid', 'line']) for (const by of ['machine', 'project', 'kind', 'state']) {
+      const page = await ctx.newPage();
+      await page.addInitScript(([s, i, l]) => {
+        localStorage.setItem('agora.theme', s);
+        if (i) localStorage.setItem('agora.theme.choice.v1', JSON.stringify({ dark: 'dark', light: 'light', [s]: `starter-${i}` }));
+        localStorage.setItem('fleet.groupTitles.v1', JSON.stringify({ v: 1, all: l }));
+      }, [scheme, id, look]);
+      await page.goto(`${base}?w=288&by=${by}`);
+      await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('.ide-group__head [data-group-name]').length > 0);
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 100))));
+      // The theme asked for is the one that is on: a choice the window does not know would leave the default one here.
+      const on = await page.evaluate(() => { const root = document.documentElement; return { layout: root.dataset.layout ?? 'canvas', accent: getComputedStyle(root).getPropertyValue('--accent').trim().toLowerCase() }; });
+      const want = id ? { layout: starter(id).chrome?.layout ?? 'canvas', accent: (starter(id)[scheme] ?? starter(id)).tokens.accent.toLowerCase() } : on;
+      if (on.layout !== want.layout || on.accent !== want.accent) { check(false, `${theme}: the theme is on (${JSON.stringify(on)}, asked for ${JSON.stringify(want)})`); await page.close(); continue; }
+      const heads = page.locator('.ide-group__head:has([data-group-name])');
+      const worst = {}, dull = [];
+      let shown = 0;
+      for (let i = 0; i < await heads.count(); i++) {
+        const head = heads.nth(i);
+        const button = head.locator('[data-group-actions] button').last();
+        const acts = await button.count() > 0;
+        const see = async (state) => {
+          await page.waitForTimeout(180);
+          const m = await head.evaluate(readHead);
+          shown++;
+          worst[state] = Math.min(worst[state] ?? 99, ...m.words, ...m.icons.map((c) => c * 1.5));
+          return m;
+        };
+        await page.mouse.move(700, 700);
+        const rest = await see('rest');
+        await head.hover({ position: { x: 60, y: 12 } });
+        const over = await see('hover');
+        // Pointed at, a head changes a little (its ground, or a line where its colour is the text's own), and stays nearer to its own colour than to any other ground.
+        const moved = Math.hypot(...over.ground.map((v, n) => v - rest.ground[n]));
+        if (look !== 'classic' && ((moved < 3 && over.line === rest.line) || moved > 60)) dull.push(`${rest.name} ${rest.ground} -> ${over.ground}`);
+        if (shots && look !== 'classic' && by === 'project' && i === 0) await page.locator('#list').screenshot({ path: join(shots, `group-title-hover-${look}-${theme.replace(' ', '-')}.png`) });
+        if (!acts) continue;
+        await button.hover();
+        await see('its button');
+        await page.mouse.down();
+        await see('pressed');
+        await page.mouse.move(700, 700); await page.mouse.up();
+        await page.keyboard.press('Escape');
+        await page.mouse.move(700, 700);
+        // Focus after a key is the keyboard's (WebKit on a Mac does not stop at buttons with Tab).
+        await page.keyboard.press('Tab');
+        await button.focus();
+        const keys = await see('by keyboard');
+        if (keys.ring === undefined) dull.push(`${rest.name}: no focus ring`);
+        else worst.ring = Math.min(worst.ring ?? 99, keys.ring * 1.5);
+        await page.evaluate(() => document.activeElement?.blur());
+      }
+      const least = Math.min(...Object.values(worst));
+      check(shown > 0 && !dull.length && (look === 'classic' || least >= 4.5), `${theme}, ${look} heads by ${by}: readable under the pointer (${Object.entries(worst).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')})${dull.length ? `; not in its own colour or no change: ${dull.join('; ')}` : ''}`);
+      await page.close();
+    }
+    await ctx.close();
+  }
+  // The solid look holds for any colour, with the words on it black or white, whichever reads better.
+  for (const scheme of ['dark', 'light']) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await page.addInitScript((s) => {
+      localStorage.setItem('agora.theme', s);
+      localStorage.setItem('fleet.groupTitles.v1', JSON.stringify({ v: 1, all: 'solid' }));
+    }, scheme);
+    await page.goto(`${base}?w=288&by=project`);
+    const head = page.locator('[data-title-look=solid] > .ide-group__head').first();
+    await head.waitFor();
+    for (const [colour, ink, away] of [['#ffffff', '#000', '#fff'], ['#000000', '#fff', '#000'], ['#ffe600', '#000', '#fff'], ['#757575', '#fff', '#000'], ['#777777', '#000', '#fff'], ['#e00000', '#fff', '#000'], ['#0000ff', '#fff', '#000']]) {
+      await page.mouse.move(700, 700);
+      await head.evaluate((h, [c, i, a]) => { for (const [k, v] of [['--group-colour', c], ['--group-ink', i], ['--group-lift', `color-mix(in oklab, ${a} 14%, ${c})`]]) h.parentElement.style.setProperty(k, v); }, [colour, ink, away]);
+      const read = async () => { await page.waitForTimeout(180); const m = await head.evaluate(readHead); return { least: Math.min(...m.words, ...m.icons.map((c) => c * 1.5)), line: await head.evaluate((h) => getComputedStyle(h).boxShadow) }; };
+      const rest = await read();
+      await head.hover({ position: { x: 60, y: 12 } });
+      const over = await read();
+      await head.locator('[data-group-actions] button').last().hover();
+      const button = await read();
+      check(Math.min(rest.least, over.least, button.least) >= 4.5 && rest.line === 'none' && over.line !== 'none', `${scheme}, solid in ${colour}: readable at rest ${rest.least.toFixed(2)}, under the pointer ${over.least.toFixed(2)}, on its button ${button.least.toFixed(2)}, and seen to be pointed at`);
     }
     await ctx.close();
   }
