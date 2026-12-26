@@ -1,0 +1,1 @@
+- The window loads about 2 % fewer bytes the first time, and about 9 % fewer after a small update.

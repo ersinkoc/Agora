@@ -40,8 +40,37 @@ const themeFirst = () => {
   };
 };
 
+// The window in two chunks (t-15604). A place loaded on its own shares modules with the window, and the bundler by itself puts every such
+// share in a chunk of its own: they compress worse apart, so the window grew with each place taken out of it. What `windowMain.tsx`
+// imports directly or through its imports, without what the entry (`main.tsx`) has already, stays together here, in two: the protocol's
+// code, which imports nothing of ours and seldom changes, and the rest. In one file it is as small but slower to a first drawing, as a
+// browser prepares the files of a page side by side and each of them on one thread (docs/design/performance.md).
+const windowModules = new Set<string>();
+const isProtocol = /[\\/]src[\\/]gen[\\/]|[\\/]node_modules[\\/](?:protobufjs|@protobufjs|long)[\\/]/;
+const windowChunks = [
+  { name: 'protocol', priority: 1, test: (id: string) => windowModules.has(id) && isProtocol.test(id), includeDependenciesRecursively: false },
+  { name: 'windowMain', test: (id: string) => windowModules.has(id), includeDependenciesRecursively: false },
+];
+const windowInTwo = {
+  name: 'window-in-two-chunks',
+  apply: 'build' as const,
+  buildEnd(this: { getModuleIds: () => Iterable<string>; getModuleInfo: (id: string) => { importedIds: readonly string[] } | null }) {
+    const reach = (file: string) => {
+      const from = [...this.getModuleIds()].filter((id) => id.endsWith(file));
+      if (from.length !== 1) throw new Error(`window-in-two-chunks: expected one ${file}, found ${from.length}`);
+      const seen = new Set(from);
+      for (const id of seen) for (const next of this.getModuleInfo(id)?.importedIds ?? []) seen.add(next);
+      return seen;
+    };
+    const entry = reach('/src/main.tsx');
+    windowModules.clear();
+    for (const id of reach('/src/windowMain.tsx')) if (!entry.has(id)) windowModules.add(id);
+  },
+};
+
 export default defineConfig({
-  plugins: [longWithoutWasm, themeFirst(), react(), tailwindcss(), {
+  build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
+  plugins: [longWithoutWasm, themeFirst(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',

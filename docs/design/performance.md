@@ -1948,6 +1948,16 @@ same commit.
 776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
 Loading a feature on demand can save startup work. Its files still count toward the embedded limit.
 
+**The window comes in two pieces of its own (t-15604, 2026-12-26).** The bundler by itself puts each group of modules that two chunks
+share in a chunk of its own, and small chunks compress worse: the window came in 40 pieces. A place taken out of it to load on its own
+added more of them; the first one tried made the window larger, 784,496 bytes in 65 pieces. `windowInTwo` in `apps/web/vite.config.ts`
+keeps everything `windowMain.tsx` imports directly or through its imports, without what the entry has already, in two chunks: the
+protocol's code, and the rest. The window went from 773,249 to 752,151 gzip bytes and the embedded build from 1,888,358 to 1,864,369.
+After an update that changes one line a browser fetches about 845,000 bytes again, not 932,000. **Not in one piece:** that is as small,
+but `perf-first-load` drew the window later on a first visit at CPU x4 in 5 of 5 rounds taken in turn (886 to 962 ms, before 731 to 860):
+a browser prepares the files of a page side by side. In two it is as quick as before (six rounds in turn on gmktec, beside other work,
+median of the rounds' p50: cold x4 798 ms, before 811; cached x4 258 ms, before 292).
+
 **What the build leaves out of the generated protocol code (2026-12-25).** `apps/web/pruneEncode.ts` drops, besides the encoders and
 decoders nobody calls, the unused `create` functions, the blocks that keep unknown fields (protobufjs drops those fields by default)
 and the types whose name the app never writes. On the tree with the pause dialog that took the window from 775,801 to 772,015 gzip bytes and
