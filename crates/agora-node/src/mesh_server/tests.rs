@@ -10217,6 +10217,66 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-15601: what an agent read right before its node stops is kept, as the stop writes before its agents leave; and a run whose
+    /// items have no mark at all (a node from before ADR-0147) comes back as read, with nothing in doubt and nothing handed again.
+    #[test]
+    fn a_stop_keeps_what_was_just_read_and_a_run_without_a_mark_is_read() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [8u8; 16];
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("agora-mark-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inboxes = dir.join("inboxes");
+        let limits = Limits {
+            messages_per_window: 100,
+            ..Limits::default()
+        };
+        // The store without its writer thread: only a flush or the stop writes.
+        let started = || {
+            let server = MeshServer::new(&dir.join("m"), limits).unwrap();
+            let (store, _) = crate::inbox_store::InboxStore::open(&inboxes, 200).unwrap();
+            *server.inbox_store.lock().unwrap() = Some(store);
+            server.bind_handoff_run(&a, "p", Some(run));
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server
+        };
+        let mark = || std::fs::read_to_string(inboxes.join(format!("{hex}.read"))).ok();
+        let server = started();
+        for i in 0..30 {
+            let mut m = server.mesh.lock().unwrap();
+            m.send_message(&b, "a1", &format!("say {i}"), &[], None, now_ms())
+                .unwrap();
+        }
+        server.flush_inboxes();
+        let page = {
+            let mut m = server.mesh.lock().unwrap();
+            m.inbox_page(&a, None, 50).unwrap().0
+        };
+        let last = page.last().unwrap().id.clone();
+        drop(server);
+        let server = started();
+        assert_eq!(mark().map(|n| format!("m-{n}")), Some(last.clone()));
+        assert_eq!(unread_count(&server, &a), 0);
+        drop(server);
+        for suffix in ["read", "read-also"] {
+            std::fs::remove_file(inboxes.join(format!("{hex}.{suffix}"))).unwrap();
+        }
+        let server = started();
+        assert_eq!(unread_count(&server, &a), 0, "no mark: all read");
+        {
+            let mut m = server.mesh.lock().unwrap();
+            let (page, note) = m.inbox_page(&a, Some(&last), 50).unwrap();
+            assert!(page.iter().all(|x| x.kind != "message"), "{page:?}");
+            assert_eq!(note, agora_mesh::broker::PageNote::default());
+        }
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_agent_in_inbox_wait_is_counted_as_waiting() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
