@@ -15,6 +15,13 @@ aktarınca bozuluyorsa aynı PowerShell oturumunda `[Console]::OutputEncoding = 
 yeniden deneyin. Agora UTF-8 yazar. PowerShell, 857 ve 1254 kod sayfalarında bu çıktıyı farklı bir kodlamayla okuyabilir.
 Windows PowerShell 5.1’de `agora status` çıktısını `> out.txt` ile dosyaya yazmak da bundan etkilenir.
 
+## Git Bash’te kaybolan tuş
+
+Windows’ta Git for Windows’un etkileşimli kabuğu (Git Bash, `sh`), penceresinin boyutu değiştikten sonra yazdığınız ilk tuşu kaybedebilir.
+Tuşu Agora değil, Git Bash’in kendisi düşürür: arada Agora’ya ait hiçbir şey olmadan doğrudan bir terminale yazıldığında yaklaşık her dört
+boyut değişikliğinden birinde ilk tuşu kaybetti; `cmd.exe` ve Agora’nın kendi yolu hiçbir tuş kaybetmedi. Bir komut ilk harfi eksik
+olduğu için başarısız olursa yeniden yazın.
+
 Önceden eklenen bir makinede hizmet, oturum açtığınızda kendiliğinden başlamayabilir. Kendiliğinden başlamasını istiyorsanız `agora status` veya `agora doctor` ile kontrol edin; kurulum eksikse o makinede `agora service install` çalıştırın.
 
 ## Mevcut hizmetler ve ajanlar

@@ -15,6 +15,12 @@ run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in that Power
 Agora writes UTF-8. On code pages 857 and 1254 PowerShell can read it as another encoding.
 This also affects `agora status` redirected with `> out.txt` in Windows PowerShell 5.1.
 
+## A lost key in Git Bash
+
+On Windows, the interactive shell of Git for Windows (Git Bash, `sh`) can lose the first key you type after its window changes size.
+Git Bash itself drops the key, not Agora: typed straight into a terminal with nothing of Agora's in between, it lost the first key after
+about one resize in four, while `cmd.exe` and Agora's own path lost none. If a command then fails with a missing first letter, type it again.
+
 A machine added earlier may not start its service when you log in. If you want it to start by itself, check `agora status` or `agora doctor` and run `agora service install` on that machine when they say setup is needed.
 
 ## What is there

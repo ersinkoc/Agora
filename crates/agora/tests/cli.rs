@@ -363,7 +363,11 @@ fn start_attach_stop_from_the_command_line() {
     }
     // Resizing the window resizes the agent's terminal: the shell inside reports the new size.
     attach.resize(101, 33).unwrap();
-    attach.write_input(b"stty size\r").unwrap();
+    // One Space first: Git for Windows' interactive sh drops the first key typed after its window changes size, with nothing of
+    // Agora's in between (t-15545: no attach, no node, about one resize in four). Not a retry: whether the Space is eaten or not, the line
+    // runs the same, and a key that Agora loses in the line itself still makes this red. `keys_through_attach_while_it_is_resized`
+    // looks at our own path, key by key.
+    attach.write_input(b" stty size\r").unwrap();
     let end = Instant::now() + Duration::from_secs(15);
     while !seen.contains("33 101") {
         assert!(
@@ -437,9 +441,90 @@ fn shown(b: &[u8], n: usize) -> String {
         .collect()
 }
 
+/// t-15545: no key typed through `agora terminal attach` is lost or doubled while its window is resized, on Windows, where the attach
+/// has a pseudo-console of its own around it, so two are resized. The agent's shell runs a raw reader (`read -n1`, no line editing) that
+/// writes each key it gets to a file: an interactive shell's own loss after a resize (Git for Windows' sh) is not ours to count.
+#[cfg(windows)]
+#[test]
+fn keys_through_attach_while_it_is_resized() {
+    if !shell_agents_supported() {
+        return;
+    }
+    const KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let s = setup("keys-resize");
+    let _node = start_node(&s);
+    let (code, _out, err) = cli(&s, &["agent", "start", "shell", "--project", "demo"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let reader = s.home.join("reader.sh");
+    std::fs::write(
+        &reader,
+        "out=\"$1\"\necho ready > \"$out\"\nwhile IFS= read -r -s -n1 c; do [ \"$c\" = \"!\" ] && break; done\nwhile IFS= read -r -s -n1 c; do\n  [ \"$c\" = \"~\" ] && break\n  printf '%d\\n' \"'$c\" >> \"$out\"\ndone\necho end >> \"$out\"\n",
+    )
+    .unwrap();
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "terminal".into(),
+        "attach".into(),
+        "agent-1".into(),
+    ]);
+    cfg.env
+        .push(("AGORA_HOME".into(), s.home.display().to_string()));
+    cfg.env.push(("AGORA_LANG".into(), "en".into()));
+    let attach = spawn(&cfg).expect("spawn attach");
+    let ctl = attach.control().unwrap();
+    // Its output is read and let go, so the pseudo-console never waits on a full pipe.
+    std::thread::spawn(move || while attach.output().recv().is_ok() {});
+    let keys = s.home.join("keys.txt");
+    let unix = |p: &Path| p.display().to_string().replace('\\', "/");
+    let ready = || std::fs::read_to_string(&keys).is_ok_and(|t| t.starts_with("ready"));
+    // The shell may not take a line before its first prompt: typed again until the reader runs.
+    let line = format!("bash '{}' '{}'\r", unix(&reader), unix(&keys));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !ready() {
+        assert!(Instant::now() < end, "the reader never started");
+        ctl.write_input(line.as_bytes()).unwrap();
+        let wait = Instant::now() + Duration::from_secs(3);
+        while !ready() && Instant::now() < wait {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    // What the reader records begins at this mark, so a start line typed twice never counts as keys.
+    ctl.write_input(b"!").unwrap();
+    let sizes = [(101u16, 33u16), (80, 24)];
+    let n = 200;
+    for i in 0..n {
+        if i % 4 == 0 {
+            let (cols, rows) = sizes[(i / 4) % 2];
+            ctl.resize(cols, rows).unwrap();
+        }
+        ctl.write_input(&[KEYS[i % KEYS.len()]]).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ctl.write_input(b"~").unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_to_string(&keys).is_ok_and(|t| t.ends_with("end\n")) {
+        assert!(Instant::now() < end, "the reader never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let got: Vec<u8> = std::fs::read_to_string(&keys)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.parse::<u8>().ok())
+        .collect();
+    let sent: Vec<u8> = (0..n).map(|i| KEYS[i % KEYS.len()]).collect();
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        String::from_utf8_lossy(&sent),
+        "every key once, in order"
+    );
+    let _ = cli(&s, &["agent", "stop", "agent-1"]);
+}
+
 /// ADR-0100 and the review of #953: the node's repaint switches the program's modes on in the user's own terminal when attaching
 /// late, and detaching switches them off again and gives the terminal back its own keyboard flags (the repaint's kitty pop is not
 /// passed on, and only the entry attach pushed is popped).
+
 #[test]
 fn detaching_gives_the_users_terminal_back_its_own_modes() {
     use agora_vt::{AlacrittyTerminal, CursorShape, MouseEncoding, MouseTracking, Size, Terminal};

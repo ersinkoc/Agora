@@ -544,6 +544,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
+  10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
+  got `tty size`). Agora loses none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
+  `agora terminal attach` 6,600 keys over 900 resizes, each read raw and written to a file, every key once and in order. Interactive
+  `sh -i` with nothing of Agora's in between: the first key after a resize lost in 17 to 33 lines of 100, at 0 to 200 ms after the
+  resize; none without resizes; `cmd.exe` none. Not run: the window's own input path on its own (it ends in the same pseudo-console as
+  the attach), and 0.3.102's program (nothing of ours is in the loss). Nothing to mend here; the manual says it (`scripting.md`), and
+  `keys_through_attach_while_it_is_resized` watches our own path. Look again with a newer Git for Windows.
+
 - **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
   (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a
   revoked server must not stay), and it runs inside the supervisor's lock (the restart hook, `supervisor/lifecycle.rs` and the kept launch
