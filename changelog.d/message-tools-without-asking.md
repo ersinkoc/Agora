@@ -1,1 +1,0 @@
-- **Claude Code agents can read and send messages without asking you, if you choose so.** Run `agora wing message-tools allow` on a machine, in a terminal of your own; it says what the risk is and asks for your yes. It is off until you do, covers messages only, and an agent gets it at its next start.

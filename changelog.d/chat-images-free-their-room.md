@@ -1,1 +1,0 @@
-- An image you send to a chat agent is removed from the agent's machine once the agent has read it and answered, so a long conversation no longer runs out of room for images. When the turn fails or you stop it, the image stays. Agents that open images by their path, as terminal agents do, keep them until they end, as before.

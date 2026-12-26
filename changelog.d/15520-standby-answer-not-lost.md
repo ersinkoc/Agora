@@ -1,1 +1,0 @@
-- On Windows, `agora agent standby on` and `off` no longer say there was no answer when another program, such as a virus scanner, held the answer's file for a moment.

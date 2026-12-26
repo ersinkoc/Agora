@@ -1,1 +1,0 @@
-- The words of an unfinished task, an edit of one or a note on one are still there after a phone has dropped the page or the window was reloaded.

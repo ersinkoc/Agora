@@ -1,1 +1,0 @@
-- On Windows, Agora's service starts faster: it no longer reads its whole program twice at every start. The first such reading of a new copy took about half a second.

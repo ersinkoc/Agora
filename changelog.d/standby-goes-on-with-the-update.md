@@ -1,1 +1,0 @@
-- A machine that keeps a standby copy of your Agora now runs that copy with the new release too when it updates, by itself, a minute or two after the update. Before, the copy went on with the old release until the machine or its login service started again, and could stop following your Agora until then. The copy is kept and goes on where it was.

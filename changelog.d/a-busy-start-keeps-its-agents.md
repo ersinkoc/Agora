@@ -1,1 +1,0 @@
-- When Agora starts on a machine that is very busy and cannot end a leftover agent at once, the other agents that kept running stay fully connected: they are kept again at the next restart, and new agents are kept as well.

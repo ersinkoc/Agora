@@ -1,1 +1,0 @@
-- Turkish: about thirty texts in the window read more naturally and use one word for one thing (çevrimdışı, mesaj, token, "Devam et").

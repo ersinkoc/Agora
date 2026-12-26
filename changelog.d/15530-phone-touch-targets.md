@@ -1,1 +1,0 @@
-- On a phone, five small controls are as large as a finger: the switches on Clipboard, the edges of a folded board column, the message box before a second line, **Drop the queue**, and the button that removes a picture from a message.

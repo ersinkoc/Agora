@@ -1,1 +1,0 @@
-- On Linux, Alt+V in the Agora app pastes an image every time, also when an input method (IBus, Fcitx) passes the keys on without their time. It worked once only.

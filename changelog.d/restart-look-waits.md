@@ -1,1 +1,0 @@
-- An agent that starts again after a failure goes on in its conversation also on a machine that is very busy just then. Before, one that had not been spoken to since it was resumed could come back empty.

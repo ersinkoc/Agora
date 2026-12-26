@@ -6,6 +6,85 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.103
+
+### In short
+- An agent comes back from a restart with its true last state: what it did in the last seconds is no longer lost when Agora or the machine ends without warning.
+- If a new version ever has to change your Agora's database and does not start, the version before finds its database again.
+- Agora starts even when a project's folder does not answer, such as one on a network drive that is gone.
+- You can let Claude Code agents read and send messages between your agents without asking you each time. It is off until you turn it on.
+- The phone has a project's tasks whole again: add, sort, group and filter them.
+- The titles of the groups in the Agents list can be cards in the group's colour.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Your agents through a restart or an update
+- An agent's last state is now written to disk within a few seconds. When Agora or the machine ended without warning, an agent could come back with an older state: shown as working though it had finished, or not told to carry on though it was working.
+- An update that changes the form of your Agora's database now does so in a copy. If the new version does not start, the version before it finds its database unchanged or gets it back. The database from before stays on the machine for 7 days, and `agora status` says where. This update does not change the form.
+- A machine that keeps a standby copy of your Agora now runs that copy with the new version too, by itself, a minute or two after its update. Before, the copy went on with the old version until the machine or its login service started again, and could stop following your Agora until then.
+- When Agora starts on a machine that is very busy and cannot end a leftover agent at once, the other agents that kept running stay fully connected: they are kept again at the next restart, and new agents are kept as well.
+- An agent that starts again after a failure goes on in its conversation also on a machine that is very busy just then. Before, one that had not been spoken to since it was resumed could come back empty.
+- A chat agent keeps running over a restart also when Agora stops in the moment its connection to the agent's keeper was lost.
+- Continuing an earlier Claude Code conversation from the start window now brings all of it. When Claude Code had moved the conversation into a new file while it ran, only the part before the move came back.
+- The windows for restarting and updating a machine now say truly how many of its agents keep running and how many stop. An agent left from before a restart that still runs is shown as such, and that Agora takes it up at its next start.
+- When an agent's folder is deleted and made again as another project, Agora no longer shows that project's files and changes under the agent, and does not start the agent again in it. The window says that the folder is gone or belongs to another project. When the same project is there again, for example cloned anew, everything is shown as before.
+- An agent whose process outlived its machine's Agora says "Still running" in the lists and on its page, no longer "Stopped with its machine".
+- An Antigravity agent whose command or helper agents still run in the background is now shown as Working. Before, it was shown as Idle until it went on by itself.
+- After Agora restarts, an agent whose screen was kept no longer now and then prints its conversation a second time on a busy machine.
+- On Windows, an agent whose program ended in the seconds before you signed out, shut down or restarted is now offered to Resume after the next sign-in, like the others. It is never brought back by itself.
+- `agora down` right after the window that ran Agora was closed, followed at once by `agora`, no longer says that Agora's address is in use: `agora down` now waits up to 5 seconds for the service that is still ending.
+
+### Messages and tasks
+- **Claude Code agents can read and send messages without asking you, if you choose so.** Run `agora wing message-tools allow` on a machine, in a terminal of your own; it says what the risk is and asks for your yes. It is off until you do, covers messages only, and an agent gets it at its next start. `agora wing message-tools ask` takes it back.
+- An idle agent in standby that was told of a message and did not read it is told once more after 30 minutes and a last time two hours later, not while its plan's limit is near or reached.
+- A first message to a WrongStack agent is no longer typed into its open panel list (`/panels`); it waits.
+- An image you send to a chat agent is removed from the agent's machine once the agent has read it and answered, so a long conversation no longer runs out of room for images. When the turn fails or you stop it, the image stays. Agents that open images by their path, as terminal agents do, keep them until they end, as before.
+- A task card that an agent makes or changes in the very last moment before Agora stops on a machine is never confirmed and then lost: the agent is told to ask again instead.
+- A permission request for a shell command that begins with `{` shows the whole command. Its card could show only a part of it.
+- A card's flow shows its note and the check's output apart, also when the note has more than one paragraph.
+- On Windows, `agora agent standby on` and `off` no longer say there was no answer when another program, such as a virus scanner, held the answer's file for a moment.
+
+### Machines and your Agora
+- Agora now starts even when Git gives no answer for a folder, for example on a network drive that is gone. It waits less than a minute, starts without that project and says so. An agent that is to go on there comes back by itself once the folder answers. Before, Agora waited without end and no window could reach the machine.
+- When the folder of one agent lies on a network drive that no longer answers, the changes and shared folder notes of the other agents on that machine go on being kept up to date.
+- A machine reached over SSH is no longer shown as not connected while your SSH settings share one open connection to it. Before, Agora said the tunnel had ended and dialed again and again, although it worked. When your Agora stops, only its own tunnel is closed on that connection. We have not tried it where your Agora itself runs on Windows.
+- The way-in card in Settings can turn a proxy's public name on or off (a tunnel in front of your Agora, such as Cloudflare's), signed by your device and done on the machine that runs your Agora. It shows the name and the header first and asks you to acknowledge that anyone who knows the name reaches the sign-in page. A proxy set on the machine with more than one name stays the command line's. The machine can turn this off with `remote.from_window = off`.
+- The card for a public name gives the lines a Cloudflare Tunnel needs for that name and your Agora's port, ready to copy. We have not tried it with a real Cloudflare Tunnel yet.
+- A machine's **Jobs** say what a running job uses (processor, memory, and its memory cap), and why an ended one did not finish: its time limit, its memory cap, a restart, or why it never started.
+- On Windows, Agora's service starts faster: it no longer reads its whole program twice at every start. The first such reading of a new copy took about half a second.
+
+### On the phone
+- Add task is back on a project's tasks. It had been missing there since 0.3.61.
+- A project's tasks can be sorted, grouped and filtered by agent, machine, role, label and priority again: **Show**, beside the search, opens the choices and says how many filters are on.
+- Home and **Agents** show how many Team chat messages an agent has not read. The agent's page (over a terminal, its **⋯** menu) also says why they wait and opens them.
+- The words of an unfinished task, an edit of one or a note on one are still there after the phone has dropped the page or the window was reloaded.
+- Five small controls are as large as a finger: the switches on Clipboard, the edges of a folded board column, the message box before a second line, **Drop the queue**, and the button that removes a picture from a message.
+- A job's state stands right under its command, not at the foot of its row beside Cancel.
+
+### The window
+- The titles of the groups in the Agents list (machines, projects, agents, states) can be cards in the group's colour. Choose Tint, Card, Solid or Line under Agent card designs, Group titles, for all of them or for each grouping, and pick a colour for each kind of agent.
+- On Linux, Alt+V in the Agora app pastes an image every time, also when an input method (IBus, Fcitx) passes the keys on without their time. It worked once only.
+- The 3D Office opens without holding the window on a computer that draws without a graphics card, such as over a remote desktop: its first opening held everything for about a second.
+- Drop-downs are as high as the other fields in the macOS desktop app and in Safari, where they were half as high and hard to hit with a finger.
+- A machine that is offline and has a long name no longer pushes the count of agents that need you out of a narrow Agents list. The offline time steps aside there; it stays in the title's tooltip.
+- Selecting elements in a preview very quickly, one after another, now says to try again instead of saying that the page cannot do it.
+- Running times read in the window's language ("1 sa. 29 dk." in Turkish); English is as before. The activity log says the owner and how someone signed in in words.
+- Turkish: about thirty texts in the window read more naturally and use one word for one thing (çevrimdışı, mesaj, token, "Devam et").
+
 ## 0.3.102
 
 ### In short

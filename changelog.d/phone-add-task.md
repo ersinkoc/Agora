@@ -1,1 +1,0 @@
-- Add task is back on a project's tasks on the phone. It had been missing there since 0.3.61.

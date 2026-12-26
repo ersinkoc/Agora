@@ -1,1 +1,0 @@
-- A first message to a WrongStack agent is no longer typed into its open panel list (`/panels`); it waits.

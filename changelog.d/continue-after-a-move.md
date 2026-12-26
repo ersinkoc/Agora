@@ -1,1 +1,0 @@
-- Continuing an earlier Claude Code conversation from the start window now brings all of it. When Claude Code had moved the conversation into a new file while it ran, only the part before the move came back.

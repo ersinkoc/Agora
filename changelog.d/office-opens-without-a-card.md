@@ -1,1 +1,0 @@
-- The 3D Office opens without holding the window on a computer that draws without a graphics card, such as over a remote desktop: its first opening held everything for about a second.

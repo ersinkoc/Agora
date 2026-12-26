@@ -1,1 +1,0 @@
-- `agora down` right after the window that ran Agora was closed, followed at once by `agora`, no longer says that Agora's address is in use: `agora down` now waits up to 5 seconds for the service that is still ending.
