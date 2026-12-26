@@ -101,9 +101,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
   risk. Left are the two links, the largest (80 to 90), the keeper and the inbox writer; the links and the writer need the benchmark that is
   described under that table first.
-- **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
-  agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
-  store and show; so could the changes of a board, which are the busiest stream measured.
+- **State, Git and file events still cost a commit each: measured, not worth code today** (t-13731, t-15557). `crates/agora-hub/src/event_run.rs`
+  `quiet` lets seven kinds share one. With an agent's state, Git status and changed files let in too (2026-12-26, Linux, debug build, one real
+  link, every agent changing its state and a file every few seconds, 45 s, one run each): 8 agents sent 4.6 events a second, commits 206 to 188,
+  the hub's time 123 to 120 ms; 24 agents 13.6 a second, 610 to 373, 317 to 254 ms, about 0.14 % of one core saved. No Git or file event came
+  without a window open. Look again if a hub with hundreds of busy agents, or a slow disk, shows the commits. The changes of a board, the
+  busiest stream measured, need a read of their own.
 - **The list of workspaces waits for a drive that never answers** (measured 2026-12-26 with system calls held back, `workspaces.rs`
   `spellings`). One agent's folder on a network drive that is gone keeps that question open for the one who asked it. The agent list,
   prompts, starts, stops and the watchers of the other agents go on.
