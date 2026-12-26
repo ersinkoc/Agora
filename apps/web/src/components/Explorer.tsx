@@ -167,7 +167,8 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
       let room = head.clientWidth - (parseFloat(style.paddingInlineStart) || 0) - (parseFloat(style.paddingInlineEnd) || 0) - gap;
       for (const child of head.children) {
         if (child === counts || child === name || getComputedStyle(child).position === 'absolute') continue; // a screen reader's words take no room
-        room -= child.getBoundingClientRect().width + gap;
+        // The offline time gives way last, after the counts: it counts with the width its words need, not with what is left for it.
+        room -= ((child as HTMLElement).dataset.lastSeen === undefined ? child : child.lastElementChild ?? child).getBoundingClientRect().width + gap;
       }
       setFold(wide.scrollWidth + (parseFloat(getComputedStyle(name).minWidth) || 0) > room + 0.5);
     };
@@ -609,7 +610,10 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
               <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
               <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name>{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
-              {m && !m.online && <span className="min-w-0 max-w-[45%] flex-none truncate text-xs font-normal text-muted" data-last-seen>{t('explorer-offline-for', { when: agoShort(m.lastSeenMs, now) })}</span>}
+              {/* Whole or not at all: where the name's floor and the folded counts leave no room for it, its words wrap out of the
+                  one line shown. The dot and the row's tooltip still say it. */}
+              {m && !m.online && <span className="flex h-4 min-w-0 flex-initial flex-wrap justify-end overflow-hidden text-xs font-normal text-muted" data-last-seen>
+                <span className="h-4 w-px" /><span className="flex-none whitespace-nowrap">{t('explorer-offline-for', { when: agoShort(m.lastSeenMs, now) })}</span></span>}
               {(m?.online !== false || count > 0) && groupCounts([...folders.values()].flat())}
             </button>
             {onStart && m?.online && <span className={groupActions} data-group-actions><button type="button" className="ide-iconbtn size-6" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button></span>}

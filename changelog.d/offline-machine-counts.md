@@ -1,0 +1,1 @@
+- A machine that is offline and has a long name no longer pushes the count of agents that need you out of a narrow Agents list. The offline time steps aside there; it stays in the title's tooltip.

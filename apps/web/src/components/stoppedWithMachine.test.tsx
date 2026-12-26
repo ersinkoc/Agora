@@ -52,7 +52,9 @@ describe('an agent stopped with its machine', () => {
     for (const row of rows) expect(row.className, row.textContent ?? '').toContain('min-w-0');
     const resume = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Resume') as HTMLElement;
     expect(resume.className).toContain('max-w-[50%]');
-    expect((host.querySelector('[data-last-seen]') as HTMLElement).className).toContain('max-w-[45%]');
+    // The offline time gives way to the name and the counts (scripts/e2e-agents-list-fit.mjs measures it).
+    const seen = host.querySelector('[data-last-seen]') as HTMLElement;
+    for (const c of ['min-w-0', 'flex-initial', 'overflow-hidden']) expect(seen.className).toContain(c);
   });
 
   it('is not called Finished in its pane, while one that ended is', () => {

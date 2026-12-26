@@ -61,13 +61,15 @@ const machines = [
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: now },
   { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: now },
 ];
+// By machine: two long names, one of them offline, so its head holds the name's floor, the offline time and the counts.
+if (new URLSearchParams(location.search).get('by') === 'machine') { Object.assign(machines[0], { name: 'development-laptop-01', online: false, lastSeenMs: now - 7300000 }); machines[1].name = 'continuous-build-server'; }
 const spread = new Map([['id:webshop', { machines: ['Laptop', 'Build server'], agents: 4, changing: 2 }], ['id:portal', { machines: ['Laptop', 'Build server'], agents: 2, changing: 0 }]]);
 const noop = () => {};
 const params = new URLSearchParams(location.search);
 const width = Number(params.get('w') ?? 288);
 createRoot(document.getElementById('root')).render(
   h('div', { id: 'list', className: 'shell-side bg-surface-1 text-ink', style: { width: width + 'px', height: '560px', display: 'flex', flexDirection: 'column' } },
-    h(Explorer, { embedded: true, by: 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects: [], project: '', onProject: noop,
+    h(Explorer, { embedded: true, by: params.get('by') ?? 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects: [], project: '', onProject: noop,
       onToggle: noop, onStart: noop, onCollapse: noop, onDismiss: noop, doingOf: (a) => doing[a.id] })));
 window.__ready = true;
 `;
@@ -92,6 +94,29 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
 try {
+  // The heads by machine: the counts stay inside the head, and the offline time is whole or not there (it pushed the count of what needs
+  // you out of the list at 220 px).
+  for (const width of [220, 240, 260, 288, 390]) {
+    const page = await browser.newPage();
+    await page.goto(`${base}?w=${width}&by=machine`);
+    await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    for (const h of await page.$$eval('[data-machine-id] > .ide-group__head', (all) => all.map((head) => {
+      const right = head.getBoundingClientRect().right;
+      const counts = head.querySelector('[data-group-counts-one]') ?? head.querySelector('[data-group-counts-wide]');
+      const name = head.querySelector('[data-group-name]');
+      const seen = head.querySelector('[data-last-seen]');
+      const words = (seen?.lastElementChild ?? seen)?.getBoundingClientRect();
+      const box = seen?.getBoundingClientRect();
+      const inside = !seen || (words.top < box.bottom - 1);
+      return { name: name.textContent, spare: Math.round(right - counts.getBoundingClientRect().right), floor: parseFloat(getComputedStyle(name).minWidth), shown: name.clientWidth,
+        seen: !seen ? 'online' : !inside ? 'left out' : words.left >= box.left - 1 && words.right <= box.right + 1 ? 'whole' : 'cut' };
+    }))) check(h.spare >= 0 && h.shown >= Math.floor(h.floor) && h.seen !== 'cut' && (width < 288 || h.seen !== 'left out'),
+      `${width} px, by machine, ${h.name}: the counts are inside the head (${h.spare} px to its end), the name keeps its floor, the offline time is ${h.seen}`);
+    if (process.env.ZZP) await page.locator('#list').screenshot({ path: `${process.env.ZZP}-${width}.png` });
+    await page.close();
+  }
   for (const scheme of ['dark', 'light']) {
     // The last case draws the list first in a wider fallback font and lets Inter arrive late, as a cold CI runner does (CI run
     // 50102717141 on 833d5cd33): the counts must unfold once the font that fits them has come, though the head's box never changed.
