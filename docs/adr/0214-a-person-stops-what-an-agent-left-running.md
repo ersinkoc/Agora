@@ -34,7 +34,8 @@ apart; the person can.
 ### What the person sees and presses
 
 1. **Left running: 2** becomes a button in the agent's figures. It opens a list, read at that moment: each program's name, how long it
-   has run, its memory, the port it listens on where the node knows it, and "and 3 more below it".
+   has run, its memory, the port that very process listens on where the node knows it (never a port of somebody else's), and "and 3 more
+   below it".
 2. Nothing is ticked. The person ticks what should end and presses **Stop selected**. The list says once: "Something here may still be in
    use, by the agent or by you." There is no "Stop all" and no timer that ends anything.
 3. The answer is said per program: ended, had already ended, or could not be ended. The list is read again.

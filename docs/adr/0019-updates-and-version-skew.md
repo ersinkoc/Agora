@@ -674,8 +674,8 @@ version, offline, last seen) is the same for a Mac that was shut down.
   NodeUpdateProgress update_progress = 42;
 ```
 
-42 is the next free number on `main` today; it is taken when the schema step starts. The other step that waits for the schema (t-15526, the
-window names a changed agent description) needs a list of its own from the node and takes a later number if it also lands in `NodeSnapshot`.
+42 is the next free number on `main` today; it is taken when the schema step starts. The other step that waits for the schema (t-15526,
+[ADR-0215](0215-the-window-names-an-older-agent-description.md)) takes no field here.
 
 - **Who gets it:** the owner's full window, as the live event does.
 - **Kept and cleared:** the hub keeps the latest word of each machine in its saved view (its format goes up by one and it is built again from the

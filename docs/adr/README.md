@@ -230,3 +230,4 @@ Date: YYYY-MM-DD
 | 0212 | A machine that joins another Agora starts a clean record | Accepted |
 | 0213 | Claude Code may read and send agent messages without asking, when the machine's person says so | Accepted |
 | 0214 | A person stops the programs an agent left running | Proposed |
+| 0215 | The window names an older agent description and sets it aside | Proposed |
