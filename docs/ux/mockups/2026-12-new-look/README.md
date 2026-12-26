@@ -18,6 +18,10 @@ The second round (2026-12-26, after the pages had been read against today's code
 `message` (a message with its replies; on a phone a room), `everyone`, `beside`, `menus2`, and for a phone `slist` (Settings' list),
 `more` and `usage2` (Usage to its end).
 
+The agents list's five views (Line, Card, Detailed, Tiles, Table; t-15603) are agent-69's sheet beside it, with the same tokens and fonts:
+`agents-views.html?s=220|288|420|menu|phone&t=dark|light&l=en|tr`, on a phone also `&v=card|detail|tiles`. Where it and `agents` differ (the fifth
+tile, the names of the views), the sheet is the newer one.
+
 ## The hand
 
 1. One bar at the left with names, counts and the projects. It folds to icons with tooltips and remembers it.
