@@ -65,6 +65,15 @@ const machines = [
 ];
 // By machine: two long names, one of them offline, so its head holds the name's floor, the offline time and the counts.
 if (new URLSearchParams(location.search).get('by') === 'machine') { Object.assign(machines[0], { name: 'development-laptop-01', online: false, lastSeenMs: now - 7300000 }); machines[1].name = 'continuous-build-server'; }
+// t-15613: two agents with one number on two machines, one of them with a long name (agent-304's dense demo): each row says its machine
+// before "#7" only where no group names it, and that machine gives way before the agent's name does.
+if (new URLSearchParams(location.search).get('numbers') === '1') {
+  machines[1].name = 'Berlin-Render-Farm-Node-With-A-Very-Long-Host-Name-07';
+  for (const a of fleet) if (a.machineId === 'build') a.machine = machines[1].name;
+  fleet.push({ ...base, id: 'build/agent-7', name: 'claude-code · sky 2', kind: 'claude', accent: 'var(--agent-sky)', state: 'needs-you', machine: machines[1].name, machineId: 'build' },
+    { ...base, id: 'laptop/agent-7', name: 'codex · mint', kind: 'codex', accent: 'var(--agent-mint)', state: 'working' });
+  doing['build/agent-7'] = 'wants to run a command';
+}
 const spread = new Map([['id:webshop', { machines: ['Laptop', 'Build server'], agents: 4, changing: 2 }], ['id:portal', { machines: ['Laptop', 'Build server'], agents: 2, changing: 0 }]]);
 const noop = () => {};
 const params = new URLSearchParams(location.search);
@@ -147,6 +156,35 @@ try {
     }))) check(h.spare >= 0 && h.shown >= Math.floor(h.floor) && h.seen !== 'cut' && (width < (lang === 'en' ? 288 : 390) || h.seen !== 'left out'),
       `${said(lang)}${width} px, by machine, ${h.name}: the counts are inside the head (${h.spare} px to its end), the name keeps its floor, the offline time is ${h.seen}`);
     if (process.env.ZZP) await page.locator('#list').screenshot({ path: `${process.env.ZZP}-${width}.png` });
+    await page.close();
+  }
+  // t-15613: a long machine name never pushes the agent's own name out of its row. Under its machine the row says "#7" alone; elsewhere
+  // (Needs you, a project) the machine before "#7" is cut first, whole in the tooltip.
+  for (const lang of LANGS) for (const by of ['machine', 'project']) for (const width of [220, 288]) {
+    const page = await browser.newPage();
+    await page.goto(`${base}?w=${width}&by=${by}&lang=${lang}&numbers=1`);
+    await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const rows = await page.$$eval('[data-agent-row]', (all) => all.flatMap((row) => {
+      const number = row.querySelector('[data-agent-number]');
+      const name = row.querySelector('[data-agent-name]');
+      if (!number || !name) return [];
+      const shownNumber = number.querySelector('[aria-hidden]');
+      // Its machine is the part that is cut (`fit`): the span inside, before " #N".
+      const machinePart = shownNumber.firstElementChild ?? shownNumber;
+      return [{ id: row.dataset.agentRow, underMachine: !!row.closest('[data-machine-id]'), text: shownNumber.textContent, full: number.title,
+        nameShown: name.clientWidth, nameFull: name.scrollWidth, floor: parseFloat(getComputedStyle(row).fontSize) * 6,
+        numberShown: machinePart.clientWidth, numberFull: machinePart.scrollWidth, inside: number.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5 }];
+    }));
+    check(rows.length >= 2, `${said(lang)}${width} px, by ${by}, numbers: ${rows.length} rows with a number`);
+    for (const r of rows) {
+      check(r.nameShown + 1 >= Math.min(r.nameFull, r.floor), `${said(lang)}${width} px, by ${by}, ${r.id}: its name shows ${r.nameShown}/${r.nameFull} px (at least ${Math.round(r.floor)} or whole)`);
+      check(r.inside && r.full === r.id, `${said(lang)}${width} px, by ${by}, ${r.id}: the number "${r.text}" lies inside the row, its tooltip ${r.full}`);
+      if (r.underMachine) check(/^#\d+$/.test(r.text.trim()), `${said(lang)}${width} px, by machine, ${r.id}: under its machine the row says "${r.text.trim()}", not the machine again`);
+      else check(r.text.includes('#7') && (r.nameShown + 1 >= r.nameFull || r.numberShown < r.numberFull), `${said(lang)}${width} px, by ${by}, ${r.id}: "${r.text}" names its machine, and that is cut before the name`);
+    }
+    if (process.env.ZZP) await page.locator('#list').screenshot({ path: `${process.env.ZZP}-numbers-${by}-${lang}-${width}.png` });
     await page.close();
   }
   // Turkish words are longer: a second pass in dark over the narrow widths and one look, not everything twice.

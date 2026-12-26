@@ -55,11 +55,14 @@ describe('the left list', () => {
     const mark = host.querySelector('[data-agent-number="mac/agent-40"]');
     expect(mark?.getAttribute('title')).toBe('mac/agent-40');
     expect(mark?.querySelector('.sr-only')?.textContent).toBe('Agent mac/agent-40');
-    // The number comes right after the name, and the name is the one that gives way.
+    // The number comes right after the name. On a clash its machine gives way before the name does, "#40" stays whole (t-15613);
+    // a number alone never shrinks.
     const cell = mark?.closest('[data-agent-name-cell]');
     expect(cell?.firstElementChild?.hasAttribute('data-agent-name')).toBe(true);
     expect(cell?.firstElementChild?.className).toContain('shrink');
-    expect(mark?.className).toContain('flex-none');
+    expect(mark?.className).toContain('shrink-[999]');
+    expect(mark?.querySelector('[aria-hidden] > .flex-none')?.textContent).toBe(' #40');
+    expect(host.querySelector('[data-agent-number="blackview/agent-113"]')?.className).toContain('flex-none');
   });
 
   it('finds an agent by "#113", "113" and "agent-113" in every grouping', () => {

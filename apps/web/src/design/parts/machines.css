@@ -20,6 +20,8 @@
   .machines__head { @apply flex flex-wrap items-center justify-between gap-3; }
   /* S3: the Machines place's lines about every machine: a head with no button left is not drawn. */
   .machines--lines .machines__head:empty { display: none; }
+  /* t-15613: on All machines the tabs follow; whatever this shows above them (no release kept, a newer Agora) keeps the page's gap. */
+  .machines--lines:has(> :not(.machines__head:empty)) { margin-block-end: var(--space-4); }
   .machines-add { @apply gap-3 outline-none; }
   .machines-add__title { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machines-add__steps { @apply m-0 grid gap-3 ps-5; list-style: decimal; }

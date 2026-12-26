@@ -1,6 +1,6 @@
 // t-2346: an agent's number after its name, its machine too where two shown agents share one, and the search by number.
 import { describe, expect, it } from 'vitest';
-import { agentNumber, agentNumberLabels, matchesAgentNumber } from './agentNumber';
+import { agentNumber, agentNumberLabels, matchesAgentNumber, numberAlone } from './agentNumber';
 
 describe('an agent\'s number', () => {
   it('is the number of an `agent-<n>` id on its machine, and nothing else is one', () => {
@@ -23,6 +23,12 @@ describe('an agent\'s number', () => {
     ]);
     // One agent listed twice (its card in Needs you and in its group) is no clash.
     expect(agentNumberLabels([{ id: 'mac/agent-40', machine: 'mac' }, { id: 'mac/agent-40', machine: 'mac' }]).get('mac/agent-40')?.text).toBe('#40');
+  });
+
+  it('drops its machine under a head that names it, a machine with " #" in its name too (t-15613)', () => {
+    expect(numberAlone({ text: 'Berlin #2 farm #40', full: 'berlin/agent-40' })).toEqual({ text: '#40', full: 'berlin/agent-40' });
+    expect(numberAlone({ text: '#40', full: 'mac/agent-40' })).toEqual({ text: '#40', full: 'mac/agent-40' });
+    expect(numberAlone(undefined)).toBeUndefined();
   });
 
   it('is found by "#123", "123" and "agent-123", and not by a part of it', () => {

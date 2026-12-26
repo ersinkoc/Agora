@@ -41,7 +41,7 @@ import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, projectRowActions, useProjectAdding, useProjectRemoval } from './SidebarProjects';
 import { useCommands } from '../keys/registry';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
-import { agentNumberLabels, matchesAgentNumber, type AgentNumberLabel } from '../net/agentNumber';
+import { agentNumberLabels, matchesAgentNumber, numberAlone, type AgentNumberLabel } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardDesigns';
@@ -81,9 +81,10 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
       <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
-          {/* The name gives way before its number does (t-2346). */}
+          {/* The name gives way before its number does (t-2346), but a machine before "#N" gives way before the name (t-15613): it shrinks
+              first, down to " #N", and is whole in the tooltip. */}
           <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
-          <AgentNumber label={number} className="ms-1.5" />
+          <AgentNumber label={number} fit className="ms-1.5 shrink-[999]" />
           {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
           <RoleBadge {...role} fit="row" className="ms-1.5 self-center" />
           {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
@@ -406,7 +407,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
                   <button type="button" className="ide-row min-w-0 flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
                     <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
                     <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
-                    <AgentNumber label={numbers.get(a.id)} />
+                    <AgentNumber label={numbers.get(a.id)} fit className="shrink-[999]" />
                     {/* It did not finish: it stopped with its machine (real-machine run 2026-12-03, RM-20). Neutral, as a stop is. */}
                     <StatusMark {...(a.interrupted?.stillRunning ? { state: 'unknown', label: t('interrupted-running') } : { state: 'idle', label: t('interrupted-state') })} />
                   </button>
@@ -425,7 +426,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // has every fact in words. Each line stays one line and is cut at its end. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => {
+  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list', underMachine = false) => {
+    // t-15613: under its machine's head the row does not name the machine again.
+    const number = underMachine ? numberAlone(numbers.get(a.id)) : numbers.get(a.id);
     const doing = doingOf?.(a);
     const machine = machineOf.get(machineKey(a));
     const { layout, titles } = viewOf(a);
@@ -454,8 +457,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
     : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
-      {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
-        <DefaultFace mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={numbers.get(a.id)} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+      {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number, role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
+        <DefaultFace mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
@@ -639,7 +642,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
           {[...folders.entries()].map(([folder, list]) => <div key={folder}>
             <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(foldProjectId(list[0].projectId)) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
             <ExplorerRows {...rowWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
-              renderRow={({ agent: a, depth }) => agentRow(a, depth)} />
+              renderRow={({ agent: a, depth }) => agentRow(a, depth, 'list', true)} />
           </div>)}
           {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
             <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
@@ -667,7 +670,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
               {layout ? <CardFace layout={layout} facts={{ agent: a, machine: machineOf.get(machineKey(a)), number: numbers.get(a.id), role: roles.get(a.id), now, stale }} /> : <>
               <span className="opacity-60"><StateAvatar agent={a} say /></span>
               <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
-              <AgentNumber label={numbers.get(a.id)} />
+              <AgentNumber label={numbers.get(a.id)} fit className="shrink-[999]" />
               <span className="flex-none text-xs font-normal text-muted">{a.endedMs ? agoShort(a.endedMs, now) : ''}</span>
               </>}
             </button>

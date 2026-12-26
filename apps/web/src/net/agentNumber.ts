@@ -47,3 +47,9 @@ export function matchesAgentNumber(id: string, query: string): boolean {
   const m = /^(?:#|agent-)?(\d{1,9})$/.exec(query);
   return !!m && agentNumber(id) === m[1];
 }
+
+/** t-15613: the label without its machine ("#40"), for a row whose group already names the machine. */
+export function numberAlone(label: AgentNumberLabel | undefined): AgentNumberLabel | undefined {
+  const cut = label?.text.lastIndexOf(' #') ?? -1;
+  return label && cut >= 0 ? { ...label, text: label.text.slice(cut + 1) } : label;
+}
