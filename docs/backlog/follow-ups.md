@@ -50,10 +50,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
   Safari panning to the field. Check visibility and scroll position on a device before changing the layout.
 
-- **`agora doctor` reads only the mode bits of the worktrees folder on macOS** (agent-36, 2026-12-24). An access list
-  (`chmod +a "everyone allow list,search"`, shown by `ls -le`) can let others into a folder whose mode stays 0700, and
-  `folder_access` does not read it. Nothing of Agora's makes such a list; reading it needs the ACL calls of macOS.
-
 - **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
   [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
 - **A queued task prompt over a node's restart on a hub's shared board: not run** (F519067). On a board the node keeps

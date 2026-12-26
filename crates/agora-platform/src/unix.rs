@@ -2583,6 +2583,14 @@ pub(crate) fn check_own_file(path: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+use crate::macos::acl_allows_others;
+
+#[cfg(not(target_os = "macos"))]
+fn acl_allows_others(_: &std::path::Path, _: bool) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// See [`crate::folder_access`].
 pub(crate) fn folder_access(dir: &std::path::Path) -> io::Result<crate::FolderAccess> {
     use std::os::unix::fs::MetadataExt;
@@ -2595,13 +2603,13 @@ pub(crate) fn folder_access(dir: &std::path::Path) -> io::Result<crate::FolderAc
     if meta.uid() != unsafe { libc::geteuid() } {
         return Ok(crate::FolderAccess::OpenToOthers);
     }
-    if meta.mode() & 0o077 == 0 {
+    if meta.mode() & 0o077 == 0 && !acl_allows_others(dir, false)? {
         return Ok(crate::FolderAccess::OwnerOnly);
     }
     // Open bits do not reach anyone past a folder above that neither its group nor others may pass through (a closed home).
     let full = std::fs::canonicalize(dir)?;
     for above in full.ancestors().skip(1) {
-        if std::fs::metadata(above)?.mode() & 0o011 == 0 {
+        if std::fs::metadata(above)?.mode() & 0o011 == 0 && !acl_allows_others(above, true)? {
             return Ok(crate::FolderAccess::OwnerOnly);
         }
     }

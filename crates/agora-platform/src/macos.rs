@@ -4718,3 +4718,180 @@ mod member_tests {
         );
     }
 }
+
+/// A mode-closed directory may still grant access through a macOS extended ACL. Check for
+/// grants, not group membership: like the mode check, this is a warning about possible access.
+pub(crate) fn acl_allows_others(dir: &Path, traversal: bool) -> io::Result<bool> {
+    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::ptr::null_mut;
+
+    // Darwin <sys/acl.h> and <membership.h>. All handles are opaque to us.
+    type Handle = *mut c_void;
+    const EXTENDED: c_int = 0x100;
+    const FIRST: c_int = 0;
+    const NEXT: c_int = -1;
+    const ALLOW: c_int = 1;
+    const ONLY_INHERIT: c_int = 1 << 8;
+    const LIST: u64 = 1 << 1;
+    const SEARCH: u64 = 1 << 3;
+    unsafe extern "C" {
+        fn acl_get_file(path: *const c_char, kind: c_int) -> Handle;
+        fn acl_get_entry(acl: Handle, id: c_int, entry: *mut Handle) -> c_int;
+        fn acl_get_tag_type(entry: Handle, tag: *mut c_int) -> c_int;
+        fn acl_get_permset_mask_np(entry: Handle, mask: *mut u64) -> c_int;
+        fn acl_get_flagset_np(entry: Handle, flags: *mut Handle) -> c_int;
+        fn acl_get_flag_np(flags: Handle, flag: c_int) -> c_int;
+        fn acl_get_qualifier(entry: Handle) -> Handle;
+        fn acl_free(obj: Handle) -> c_int;
+        fn mbr_uid_to_uuid(uid: libc::uid_t, uuid: *mut u8) -> c_int;
+    }
+
+    struct Owned(Handle);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: only non-null ACLs and qualifiers returned to us are owned, each once.
+            unsafe { acl_free(self.0) };
+        }
+    }
+
+    use crate::unix::cvt;
+
+    let path = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the path is NUL terminated. This follows links just like metadata.
+    let acl = unsafe { acl_get_file(path.as_ptr(), EXTENDED) };
+    if acl.is_null() {
+        let error = io::Error::last_os_error();
+        // Volumes without ACL support have only the mode bits checked by the caller.
+        if error
+            .raw_os_error()
+            .is_some_and(|code| [libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code))
+        {
+            return Ok(false);
+        }
+        // Darwin also returns ENOENT for an existing directory with no ACL.
+        if error.raw_os_error() == Some(libc::ENOENT) {
+            std::fs::metadata(dir)?;
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    let acl = Owned(acl);
+    let mut id = FIRST;
+    let wanted = if traversal { SEARCH } else { LIST | SEARCH };
+    loop {
+        let mut entry = null_mut();
+        // SAFETY: a live ACL, a valid cursor and writable storage for its borrowed entry.
+        if unsafe { acl_get_entry(acl.0, id, &mut entry) } != 0 {
+            let error = io::Error::last_os_error();
+            // Darwin uses -1/EINVAL for the end, including an empty ACL.
+            return if error.raw_os_error() == Some(libc::EINVAL) {
+                Ok(false)
+            } else {
+                Err(error)
+            };
+        }
+        id = NEXT;
+        let mut tag = 0;
+        let mut mask = 0;
+        let mut flags = null_mut();
+        // SAFETY: entry and its flags are borrowed from the live ACL. All out-pointers are writable.
+        unsafe {
+            cvt(acl_get_tag_type(entry, &mut tag))?;
+            if tag != ALLOW {
+                continue;
+            }
+            cvt(acl_get_permset_mask_np(entry, &mut mask))?;
+            if mask & wanted == 0 {
+                continue;
+            }
+            cvt(acl_get_flagset_np(entry, &mut flags))?;
+            if cvt(acl_get_flag_np(flags, ONLY_INHERIT))? != 0 {
+                continue;
+            }
+        }
+        let mut me = [0u8; 16];
+        // SAFETY: me has room for a uuid_t. Membership calls return the error number directly.
+        let error = unsafe { mbr_uid_to_uuid(libc::geteuid(), me.as_mut_ptr()) };
+        if error != 0 {
+            return Err(io::Error::from_raw_os_error(error));
+        }
+        // SAFETY: an allow entry has a UUID qualifier copied for the caller.
+        let who = unsafe { acl_get_qualifier(entry) };
+        if who.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let who = Owned(who);
+        // SAFETY: the copied UUID is 16 bytes, still owned and byte-aligned.
+        if unsafe { *who.0.cast::<[u8; 16]>() } != me {
+            return Ok(true);
+        }
+    }
+}
+
+#[test]
+fn folder_access_reads_mac_acls_without_changing_them() -> io::Result<()> {
+    use crate::{folder_access, FolderAccess::*};
+    use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // The test denies deletion even to its owner. Clear only its own scratch ACLs.
+            for path in [self.0.join("child"), self.0.clone()] {
+                let _ = std::process::Command::new("/bin/chmod")
+                    .arg("-N")
+                    .arg(&path)
+                    .status();
+                let _ = fs::remove_dir(path);
+            }
+        }
+    }
+
+    // macOS's per-user temporary folder is itself closed to other users.
+    let path = Path::new("/tmp").join(format!("agora-acl-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let scratch = Scratch(path);
+    let dir = &scratch.0;
+    let child = dir.join("child");
+    fs::DirBuilder::new().mode(0o700).create(&child)?;
+    let grant = |folder: &Path, entry: &str| -> io::Result<()> {
+        assert!(std::process::Command::new("/bin/chmod")
+            .args(["+a", entry])
+            .arg(folder)
+            .status()?
+            .success());
+        Ok(())
+    };
+
+    assert_eq!(folder_access(dir)?, OwnerOnly);
+    grant(
+        dir,
+        "everyone allow list,search,directory_inherit,only_inherit",
+    )?;
+    grant(dir, "everyone deny delete")?;
+    grant(dir, "everyone allow readattr")?;
+    let owner = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()?;
+    assert!(owner.status.success());
+    let owner = String::from_utf8_lossy(&owner.stdout);
+    grant(dir, &format!("user:{} allow list,search", owner.trim()))?;
+    assert_eq!(folder_access(dir)?, OwnerOnly);
+    grant(&child, "everyone allow list,search")?;
+    assert_eq!(folder_access(&child)?, OwnerOnly);
+    grant(dir, "everyone allow list")?;
+    assert_eq!(folder_access(dir)?, OpenToOthers);
+    assert_eq!(folder_access(&child)?, OwnerOnly);
+    grant(dir, "everyone allow search")?;
+    assert_eq!(folder_access(&child)?, OpenToOthers);
+    assert_eq!(folder_access(dir)?, OpenToOthers);
+    assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(child.metadata()?.mode() & 0o777, 0o700);
+    let path = dir.clone();
+    drop(scratch);
+    assert!(!path.try_exists()?);
+    Ok(())
+}

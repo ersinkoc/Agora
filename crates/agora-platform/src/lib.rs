@@ -6784,7 +6784,9 @@ pub enum FolderAccess {
 
 /// Whether users other than this one can enter `dir`, read only: nothing is created or changed (`agora doctor`, for the folder agents'
 /// copies of the person's projects go in, which [`ensure_private_dir`] closes at each start where it can). Unix: another owner, or any
-/// group or other permission bit, unless a folder above it lets neither its group nor others pass through (a closed home). Windows: an access list (no list at all included) that lets anyone but this user, the system,
+/// group or other permission bit, unless a folder above it prevents traversal (a closed home). On macOS an ACL may also grant
+/// listing or traversal to another user or a group, including traversal through a mode-closed parent.
+/// Windows: an access list (no list at all included) that lets anyone but this user, the system,
 /// Administrators or the owner's own entry read or list it; entries only passed on to what the folder will hold are not its own access.
 /// An error when the folder's access cannot be read: that is no answer either way.
 pub fn folder_access(dir: &std::path::Path) -> io::Result<FolderAccess> {

@@ -1,0 +1,1 @@
+- On macOS, `agora doctor` now warns when an access list lets other people list or enter the folder where agents keep project copies, even if its standard permissions are private.
