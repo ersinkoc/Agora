@@ -2753,7 +2753,6 @@ mod split_start_tests {
 
     /// t-13884: a node's start puts a chat agent back without reading its folder, which may be on a drive that is not there yet or does
     /// not answer: its checkout is looked for when it is launched, so an agent in a subfolder is still told its checkout, not the subfolder.
-    #[cfg(unix)]
     #[test]
     fn a_chat_agent_put_back_while_its_folder_is_away_is_later_told_its_checkout() {
         let (root, repo, mut sup) = rig("t13884-root");
@@ -2816,7 +2815,6 @@ mod split_start_tests {
 
     /// t-13884: a terminal agent taken up while its folder is away: its entry as `adopt_held` leaves it, its process ended since. The
     /// kind's program is `sh`, which notes that it ran.
-    #[cfg(unix)]
     fn taken_up_without_its_folder(
         name: &str,
     ) -> (PathBuf, PathBuf, Supervisor, AgentId, PathBuf, PathBuf) {
@@ -2897,7 +2895,6 @@ mod split_start_tests {
     }
 
     /// t-13884: the file a take-up owes is written before the restart that names it starts, once; a Resume writes its own, and owes none.
-    #[cfg(unix)]
     #[test]
     fn a_restart_writes_the_file_its_take_up_owes_before_it_starts() {
         if !agora_platform::PTY_SUPPORTED {
@@ -2970,7 +2967,6 @@ mod split_start_tests {
 
     /// t-13884 (agent-305's must 1): while the owed file is being written to a drive that does not answer, the restart is planned at once
     /// under the lock, another agent starts meanwhile, and the start itself is refused after a short wait, for the next attempt.
-    #[cfg(unix)]
     #[test]
     fn a_write_that_hangs_holds_up_no_other_agent() {
         if !agora_platform::PTY_SUPPORTED {
@@ -5980,7 +5976,6 @@ mail = "stop"
     /// t-13901: two terminal agents of a kind that notes where it ran, both due to restart, in the folders `a` and `b`, with the node's
     /// loop left to start their restarts. A folder that has not answered yet costs an attempt, and a busy machine may take many: none is
     /// given up here.
-    #[cfg(unix)]
     fn two_due_in_folders(name: &str) -> (PathBuf, Supervisor, [(AgentId, PathBuf); 2]) {
         let (root, _repo, mut sup) = rig(name);
         sup.cfg.limits.max_agents = None;
@@ -6030,7 +6025,6 @@ mail = "stop"
 
     /// The restarts the ticks plan until `done` (or 20 s have passed: the caller then asserts what is missing), started and put back as
     /// the node's loop does it. Waits for the outcome, not for a time a busy machine may need for one start alone.
-    #[cfg(unix)]
     fn loop_until(
         sup: &mut Supervisor,
         done: impl Fn(&Supervisor, &[SupervisorEvent]) -> bool,
@@ -6055,7 +6049,6 @@ mail = "stop"
 
     /// t-13901: an agent due to restart whose folder does not answer holds up neither the lock nor another agent's restart; the attempt
     /// counts as failed, and the agent starts again once the folder answers.
-    #[cfg(unix)]
     #[test]
     fn a_folder_that_does_not_answer_holds_up_no_other_agents_restart() {
         static HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -6164,7 +6157,6 @@ mail = "stop"
 
     /// t-13901: a restart that is just starting when the node's loop ends is waited for (shortly) and its process is ended before the loop
     /// is gone, as the program may end right after; one whose start panics is a failed attempt, not an agent that starts for ever.
-    #[cfg(unix)]
     #[test]
     fn a_restart_begun_as_the_loop_ends_is_ended_and_a_panic_is_a_failed_start() {
         if !agora_platform::PTY_SUPPORTED {

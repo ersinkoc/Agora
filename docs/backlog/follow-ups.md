@@ -570,8 +570,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel, the two
   Close refusals and the quota command's limits have Windows tests of their own since). Left: the window's diff and the counts
   stopping git at their time bound (`git.rs`, a 2 GiB sparse file: on Windows a real 2 GiB each run, too much for what it shows);
-  the supervisor's "a hung write or folder holds up no other agent" (`supervisor/tests.rs`); the terminal's busy-descendant end
-  and stop (`tests/terminal.rs`, `sh` and `setsid`). Not to be twinned: a process that ends its output before it exits (`git.rs`),
+  the terminal's busy-descendant end and stop (`tests/terminal.rs`: `setsid`, which Windows and Git's `usr\bin` lack; a twin needs a
+  descendant outside the terminal's job that keeps writing). The supervisor's "a hung write or folder holds up no other agent" and
+  three tests beside it run on Windows since t-15522; two there stay Unix (`std::os::unix::fs::symlink`). Not to be twinned: a process that ends its output before it exits (`git.rs`),
   since no stand-in shipped with Windows does that (a PowerShell script and a C# program both keep the pipe open until they exit;
   only Python's `os.close(1)` ends it early); the busy-program limit (`doctor.rs`), a Unix `ETXTBSY`. The whole `#![cfg(unix)]`
   files, read 2026-12-24: `stop_request_wait.rs` (a signal pipe, and a child asked to stop between fork and exec; on Windows the
