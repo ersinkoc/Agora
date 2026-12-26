@@ -1606,6 +1606,13 @@ mod tests {
     fn no_job_runs_in_another_projects_folder() {
         let r = rig(slots(1, 1), false);
         let first = r.runner.submit(&a(1), req("block")).unwrap();
+        // Admission sets started_ms before the worker checks the folder. The fake's usage report
+        // proves it entered the run after that check; only then may the project change.
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !r.runner.used().iter().any(|(id, _, _)| *id == first.job_id) {
+            assert!(std::time::Instant::now() < until, "the first job never ran");
+            std::thread::yield_now();
+        }
         let second = r.runner.submit(&a(2), req("ok")).unwrap();
         r.elsewhere.store(true, Ordering::SeqCst);
         assert_eq!(
