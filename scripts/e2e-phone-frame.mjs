@@ -360,7 +360,7 @@ try {
           const pageEl = document.querySelector('[data-phone-board] .phone-board__page');
           return { tabs, left: box?.left ?? 0, right: box?.right ?? 0, fade: !!row?.hasAttribute('data-fade-end') || !!row?.hasAttribute('data-fade-start'),
             scrolls: row ? row.scrollWidth > row.clientWidth + 1 : false, pageWide: document.documentElement.scrollWidth > innerWidth + 0.5,
-            bodyWide: pageEl ? pageEl.scrollWidth > pageEl.clientWidth + 1 : false, menu: !!document.querySelector('[data-phone-board] [aria-haspopup]') };
+            bodyWide: pageEl ? pageEl.scrollWidth > pageEl.clientWidth + 1 : false, menu: !!document.querySelector('[data-phone-board] [aria-haspopup]:not([data-phone-board-show])') };
         });
         const on = m.tabs.find((x) => x.on);
         const small = m.tabs.filter((x) => x.w < 43.5 || x.h < 43.5).map((x) => `${x.id} ${Math.round(x.w)}×${Math.round(x.h)}`);
