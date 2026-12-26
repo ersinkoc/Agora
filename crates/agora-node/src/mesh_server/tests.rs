@@ -10041,7 +10041,7 @@ mod server_tests {
     }
 
     /// t-15593: an agent that read past an item it skipped (its `since` lay above it) and was then restarted under is told of the skipped
-    /// item alone, not of everything it had read since; so also with the file gone (a node from before it wrote none).
+    /// item alone, not of everything it had read since.
     #[test]
     fn what_was_read_above_a_skipped_item_is_still_read_after_a_node_restart() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -10052,8 +10052,14 @@ mod server_tests {
         let data = dir.join("data");
         let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
         let run = [7u8; 16];
+        let limits = Limits {
+            messages_per_window: 100,
+            ..Limits::default()
+        };
+        let mut bodies = vec!["one".to_string(), "skipped".to_string()];
+        bodies.extend((3..=24).map(|n| format!("say {n}")));
         let started = || {
-            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            let server = MeshServer::new(&dir.join("m"), limits).unwrap();
             server.open_inboxes(&data).unwrap();
             // As the node takes a held agent up: its run is bound before it joins the mesh again.
             server.bind_handoff_run(&a, "p", Some(run));
@@ -10065,14 +10071,14 @@ mod server_tests {
             let server = started();
             {
                 let mut m = server.mesh.lock().unwrap();
-                for body in ["one", "skipped", "three", "four"] {
+                for body in &bodies {
                     m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
                 }
                 let numbers: Vec<u64> = m
                     .inbox(&a, None, 50)
                     .unwrap()
                     .into_iter()
-                    .filter(|x| ["one", "skipped", "three", "four"].contains(&x.body.as_str()))
+                    .filter(|x| bodies.contains(&x.body))
                     .map(|x| x.id[2..].parse().unwrap())
                     .collect();
                 m.mark_page_read(&a, &numbers[..1]);
@@ -10093,9 +10099,29 @@ mod server_tests {
         server.flush_inboxes();
         drop(server);
         let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
-        std::fs::remove_file(data.join("inboxes").join(format!("{hex}.read-also"))).unwrap();
+        // t-15601: a node from before that file kept the mark alone. What it held is in doubt and counts no more, also after a second
+        // start before the agent asked, and is told to the agent once.
+        let asks = |server: &MeshServer| {
+            let mut m = server.mesh.lock().unwrap();
+            let last = format!("m-{}", m.inbox_newest(&a).unwrap());
+            m.inbox_page(&a, Some(&last), 50).unwrap().1
+        };
+        let file = data.join("inboxes").join(format!("{hex}.read-also"));
+        std::fs::remove_file(&file).unwrap();
+        for _ in 0..2 {
+            let server = started();
+            assert_eq!(unread_count(&server, &a), 0);
+            server.flush_inboxes();
+            assert!(file.exists());
+        }
         let server = started();
-        assert_eq!(unread_count(&server, &a), 3, "the mark alone");
+        let note = asks(&server);
+        assert_eq!(note.passed_over.map(|(n, _)| n), Some(23));
+        server.flush_inboxes();
+        drop(server);
+        let server = started();
+        let note = asks(&server);
+        assert_eq!(note.passed_over, None, "once");
         server.unregister(&a);
         server.unregister(&b);
         drop(server);

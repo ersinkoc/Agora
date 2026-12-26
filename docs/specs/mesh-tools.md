@@ -12,7 +12,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `send_message` | `{ to: agent_id \| "#channel", body: string, refs?: [path\|commit\|task_id], wake_feedback?: boolean, reply_to?: message_id }` | `{ message_id, wake?, wake_reason? }` |
 | `ask` | `{ to, question, timeout_s?: number (default 600) }` | `{ reply, from }` or error `mesh.timeout` (`wake?`, `wake_reason?`, see "Reach"); an agent on another machine is `mesh.recipient_remote` |
 | `preview_suggest` | `{ port: 1..65535, note?: string (at most 200 bytes) }` | `{ suggested: true, port }`, or `mesh.rate_limited` (ADR-0088: the node raises `PreviewSuggested`, a card with Open for the person; it never opens anything; the same port is said once a minute per agent, at most 10 different an hour; listed only where the node takes it) |
-| `inbox` | `{ since?: message_id, limit?: number (default 50, at most 500) }` | `[{ message_id, from, body, refs, at, provenance, kind, reply_to }]` (`kind` is `"message"` or a notice kind; `reply_to` is null when none, see "Safety rules") |
+| `inbox` | `{ since?: message_id, limit?: number (default 50, at most 500) }` | `[{ message_id, from, body, refs, at, provenance, kind, reply_to }]`, and a second part `{ unread_left?, next_since?, passed_over?, passed_over_after? }` when there is one to say ("Message ids", "Items in doubt") (`kind` is `"message"` or a notice kind; `reply_to` is null when none, see "Safety rules") |
 | `inbox_wait` | `{ since?: message_id, limit?: number (default 50, at least 1, at most 500), timeout_s?: number (default 600, at most 3600) }` | as `inbox`, once at least one message is there; `[]` when the time runs out (see "Waiting for messages") |
 | `task_list` | `{ status?: "open"\|"claimed"\|"review"\|"done", task_id?, before? }` | `[{ task_id, title, status, owner, depends_on }]`; with `task_id` that task alone, or `[]` (ADR-0095); a big board in part, see "A big board" |
 | `task_create` | `{ title, detail?, depends_on?, priority?, labels?, reviews? }` | `{ task_id }`; `reviews` names the task this one reviews (ADR-0155; offered only where the board's writer has `team.v1`, refused with `protocol.capability_missing` elsewhere; see "Teams") |
@@ -66,10 +66,10 @@ agent calls again a second later and gets the answer; a fresh recovery never goe
 
 An agent that is idle does not see a message until it reads its inbox. No message is ever typed into its terminal (ADR-0031); the
 node only tells it, in fixed words of its own, that messages wait (ADR-0147, "Telling an idle agent" below). To stay reachable, an agent calls `inbox_wait` (the maintainer's choice of 2026-11-27, instead of a typed nudge). It answers at once
-with the messages numbered above `since` when there are any; otherwise the node holds the call and answers as soon as one arrives, or
+with the messages numbered above `since`, and the unread ones that `since` would skip ("Message ids" below), when there are any; otherwise the node holds the call and answers as soon as one arrives, or
 with `[]` once `timeout_s` passes (default 600 s, at least 5 s: a shorter value, 0 included, is raised; at most 3600 s), so the agent
 simply calls again. Without `since` it waits for what arrives from the moment of the call (messages already in the inbox are not
-handed back). The node wakes the call when something reaches the inbox (and looks once a second in any case); it compares the inbox's newest
+handed back; those of them still unread come with the first one that arrives). The node wakes the call when something reaches the inbox (and looks once a second in any case); it compares the inbox's newest
 message number with `since` first, so nothing is built while nothing new arrived. A connection may have 8 calls waiting (`mesh.too_many_asks`); inside a JSON-RPC batch it is refused
 (`-32602`, `data.field = "batch"`), so the batch's other answers are never held; a call the client cancels, or one whose connection
 ends, is dropped and nothing is kept for it.
@@ -109,14 +109,24 @@ is away: after 15 minutes without a connection the bridge ends, and the agent ha
 ## Telling an idle agent (ADR-0147)
 
 The node keeps a **read mark** for each agent: the highest message number up to which `inbox` or `inbox_wait` handed it every unread
-item, and, apart from it, the items above that number it was handed (a page that starts after an unread message, by its `since` or by
-an `inbox_wait` that waits from now on, leaves that message unread), and an `ask`'s answer, which the asker got with the `ask` (that reply alone counts as read,
+item, and, apart from it, the items above that number it was handed while one below was still left (a page brings back 20 skipped ones
+at most), and an `ask`'s answer, which the asker got with the `ask` (that reply alone counts as read,
 never an older message the agent was not handed). The mark is kept beside the run's durable inbox (`<data>/inboxes/<run id>.read`):
 it comes back when the holder's agent is taken up again after a node restart, a new run of the same agent (its process restarted)
 keeps it, and an agent that starts fresh begins at what its inbox holds then. A run's inbox kept by a node from before this has no
-mark: what it holds is taken as read. The items handed above the mark are kept too, while there are any, in a file of their own
-(`<run id>.read-also`: the run and a count, then one number a line; t-15593). One that is missing, torn or of another run counts as
-none, so an item is shown once more, never hidden. A node from before it does not read that file and goes by the mark alone.
+mark: what it holds is taken as read. The items handed above the mark are kept too, in a file of
+their own that every run has (`<run id>.read-also`: the run, a count and a number up to which items are in doubt, 0 when none is; then
+one number a line; t-15593). A node from before it does not read that file and goes by the mark alone.
+
+**Items in doubt** (t-15601). A run without that file was last kept by a node that forgot at each restart what was read above a
+skipped item. When the item right after its mark is an unread one, which is where such a node let the mark stop, nobody knows which of
+the items it holds were read. Up to 20 of them simply stay unread, so a few may be handed once more. More than 20 all count as read: in
+no unread number, for no notice or wake, and no sender is told that they wait. The agent's next answer of `inbox` or `inbox_wait` with
+a message in it (or of `inbox` in any case) says so once in its second part, `{"passed_over": n, "passed_over_after": "m-…"}`: `inbox`
+with `since` set to that id shows them again. `n` leaves out what
+that answer hands over. Items above the last one of an answer that its `limit` cut off are unread again, and come with the next call; an
+answer that ends at or below the mark settles nothing. `node.log` has a line. Until then the doubt is kept over restarts.
+A `.read-also` file that is there but torn puts nothing in doubt: its items are handed once more.
 
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
 `task_accepted`. A `presence`, `workspace_held`, `delivery_failed`, `delivery_waiting` or `delivery_outcome` notice does not count, nor does anything
@@ -542,7 +552,10 @@ may hold one). A
 message from a machine on an older version carries none of this and answers nothing.
 
 **Message ids.** `message_id` is `m-<number>`, numbered by the node's broker, and `inbox(since)` returns the messages numbered above
-`since`, read or not. **`inbox` without a `since`** (t-15497) starts at the first message the agent was not handed yet, whatever was
+`since`, read or not. **Before them come the ones it would have skipped** (t-15601): unread items at or below `since` that the agent was
+never handed, since its `since` was the id of a message it sent itself, or an `inbox_wait` from now on passed over them. At most 20 a
+page, inside `limit`, an `ask` among the first, each once. When more are left, the second part says `unread_left`; when the page ends
+below `since`, it says `next_since`, the `since` for the next call. `inbox_wait` with a `since` answers at once for such an item. **`inbox` without a `since`** (t-15497) starts at the first message the agent was not handed yet, whatever was
 kept from before it, and gives the ones not handed yet, oldest first, up to `limit`; with nothing new it gives the newest `limit`
 messages again, oldest first, so an answer that was lost can be read once more. When unread messages are left after the page, the
 result has a second content part `{"unread_left": n}`; the first part stays the array. Ids never go back across a node restart: before it hands out any id (messages, and the task, lease and handoff ids that

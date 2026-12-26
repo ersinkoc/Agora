@@ -101,9 +101,7 @@ impl Mesh {
             .flatten()
             .filter(|m| m.kind == KIND)
         {
-            if inbox_message_number(&m.id)
-                .is_some_and(|n| mark.is_none_or(|k| n > k.upto && !k.also.contains(&n)))
-            {
+            if inbox_message_number(&m.id).is_some_and(|n| !mark.is_some_and(|k| k.handed(n))) {
                 self.job_mail.keep(owner.clone(), m.clone());
             }
         }

@@ -450,13 +450,40 @@ struct Ask {
 struct ReadMark {
     upto: u64,
     also: BTreeSet<u64>,
+    /// t-15601: the items above `upto` up to this number are in doubt ([`Above::doubt`]); 0 when none is.
+    doubt: u64,
 }
 
 impl ReadMark {
+    /// Whether `n` counts as handed. One in doubt does, until the agent's next `inbox` answer tells it of them ([`PageNote`]).
     fn handed(&self, n: u64) -> bool {
-        n <= self.upto || self.also.contains(&n)
+        n <= self.upto || n <= self.doubt || self.also.contains(&n)
     }
 }
+
+/// What a node keeps of a run's reading beside its read mark (t-15593, t-15601).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Above {
+    /// The numbers above the mark handed one at a time.
+    pub also: BTreeSet<u64>,
+    /// An older node kept the mark alone, so what was read above a skipped item was forgotten at its restart: which of the items up to
+    /// this number were read is not known. 0 when that is not so.
+    pub doubt: u64,
+}
+
+/// t-15601: what an answer of `inbox` or `inbox_wait` says beside its messages. Each part only when there is something to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageNote {
+    /// How many unread items are left (a page without `since`, or one that could not hold every skipped item).
+    pub unread_left: Option<usize>,
+    /// The `since` to go on with, where the page ends below the one it was asked with (it held skipped items only).
+    pub next_since: Option<u64>,
+    /// Items that were in doubt and count as read from now on, how many, and the number after which `inbox` shows them again.
+    pub passed_over: Option<(usize, u64)>,
+}
+
+/// t-15601: how many skipped items one page brings back at most, so an agent never gets its whole past at once.
+const SKIPPED_A_PAGE: usize = 20;
 
 /// t-14036: how many items a machine holds in a full inbox before one of them makes room for a machine that holds none there.
 const GIVES_A_PLACE: usize = 8;
@@ -466,7 +493,25 @@ const READ_ALSO_MAX: usize = 2048;
 
 /// ADR-0147: whether `m`, not read yet, counts as unread for `agent`: the kinds [`UNREAD_KINDS`] and a finished job, never its own.
 fn counts_as_unread(m: &Message, agent: &AgentId) -> bool {
-    (m.kind == job_notices::KIND || UNREAD_KINDS.contains(&m.kind)) && m.provenance.from != *agent
+    is_unread_kind(m) && m.provenance.from != *agent
+}
+
+/// Whether `m` is of a kind that counts as unread.
+pub fn is_unread_kind(m: &Message) -> bool {
+    m.kind == job_notices::KIND || UNREAD_KINDS.contains(&m.kind)
+}
+
+/// t-15601: up to which number the items of a run are in doubt whose mark was kept alone, by a node from before [`Above`]; 0 when none
+/// is. `waiting` are the numbers of its items above the mark that count as unread. Such a node let the mark stop right before an item
+/// the agent skipped and forgot what it read after it, so without one right after the mark the mark is the whole truth. No more of them
+/// than fit in one page simply stay unread: the agent reads a few once more at worst, and none is hidden.
+pub fn doubt_of_mark_alone(mark: u64, waiting: impl IntoIterator<Item = u64>) -> u64 {
+    let waiting: BTreeSet<u64> = waiting.into_iter().filter(|n| *n > mark).collect();
+    let skipped = waiting.first().and_then(|n| n.checked_sub(1)) == Some(mark);
+    let doubt = waiting
+        .last()
+        .filter(|_| skipped && waiting.len() > SKIPPED_A_PAGE);
+    doubt.copied().unwrap_or(0)
 }
 
 /// ADR-0173 Amendment B (t-15496): the hub's or the node's own report of work a shared folder holds too long.
@@ -933,6 +978,8 @@ pub struct Mesh {
     sent_remote: VecDeque<(String, String)>,
     /// ADR-0147: what each registered agent was handed of its inbox.
     read_marks: BTreeMap<AgentId, ReadMark>,
+    /// t-15601: whose items in doubt were settled, and how many, for the node's log ([`Mesh::take_passed_over`]).
+    passed_over: Vec<(AgentId, usize)>,
     /// t-6322 (ADR-0167 Amendment B): agents whose run ended by itself and that may be resumed for mail: who they were, and until when
     /// their inbox is kept. Their inbox and read mark stay in `inboxes` and `read_marks`; they are in no list and in no `#channel`.
     dormant: BTreeMap<AgentId, (AgentInfo, u64)>,
@@ -1000,6 +1047,7 @@ impl Mesh {
             id_ceiling: None,
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
+            passed_over: Vec::new(),
             dormant: BTreeMap::new(),
             paused: BTreeMap::new(),
             dormant_arrivals: BTreeMap::new(),
@@ -2795,6 +2843,125 @@ impl Mesh {
         Ok(page.into_iter().map(|(_, m)| (*m).clone()).collect())
     }
 
+    /// t-15601: whether `agent` has a message after `since`, or, with `skipped`, one that [`Self::inbox_page`] brings back from before
+    /// it. The first is one comparison: a waiting call asks it at every poll.
+    pub fn anything_after(
+        &self,
+        agent: &AgentId,
+        since: Option<&str>,
+        skipped: bool,
+    ) -> Result<bool, MeshError> {
+        self.caller(agent)?;
+        let after = since.and_then(inbox_message_number).unwrap_or(0);
+        if self.inboxes.newest(agent) > after && !self.inbox(agent, since, 1)?.is_empty() {
+            return Ok(true);
+        }
+        let mark = self.read_marks.get(agent);
+        Ok(skipped
+            && self
+                .readable(agent)
+                .iter()
+                .take_while(|(n, _)| *n <= after)
+                .any(|(n, m)| !mark.is_some_and(|k| k.handed(*n)) && counts_as_unread(m, agent)))
+    }
+
+    /// t-15601: the page of `inbox` and `inbox_wait`, marked as handed. Without `since`, [`Self::inbox_from_first_unread`]. With one, the
+    /// messages after it, read or not, and before them the unread ones at or below it that the agent was never handed: its `since` was
+    /// the id of a message it sent itself, or a wait from now on passed over them, and nothing else would ever show them. An `ask`
+    /// among them goes first, as somebody waits for it.
+    pub fn inbox_page(
+        &mut self,
+        agent: &AgentId,
+        since: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<Message>, PageNote), MeshError> {
+        let number = |m: &Message| inbox_message_number(&m.id).unwrap_or(0);
+        let mut note = PageNote::default();
+        let mut skipped_left = false;
+        let page = match since.and_then(inbox_message_number) {
+            None => self.inbox_from_first_unread(agent, limit)?,
+            Some(after) => {
+                self.caller(agent)?;
+                let mark = self.read_marks.get(agent);
+                let mut skipped: Vec<_> = self
+                    .readable(agent)
+                    .into_iter()
+                    .take_while(|(n, _)| *n <= after)
+                    .filter(|(n, m)| {
+                        !mark.is_some_and(|k| k.handed(*n)) && counts_as_unread(m, agent)
+                    })
+                    .collect();
+                let room = limit.min(SKIPPED_A_PAGE);
+                skipped_left = skipped.len() > room;
+                skipped.sort_by_key(|(n, m)| (m.kind != "ask", *n));
+                skipped.truncate(room);
+                skipped.sort_unstable_by_key(|(n, _)| *n);
+                let mut page: Vec<Message> = skipped.into_iter().map(|(_, m)| m.clone()).collect();
+                if page.len() < limit {
+                    page.extend(self.inbox(agent, since, limit - page.len())?);
+                }
+                note.next_since = page.last().filter(|m| number(m) < after).map(|_| after);
+                page
+            }
+        };
+        if limit > 0 {
+            // A page that is not full reached the end of the inbox; a full one its last message.
+            let reached = page
+                .last()
+                .filter(|_| page.len() >= limit)
+                .map_or(u64::MAX, |m| {
+                    number(m).max(since.and_then(inbox_message_number).unwrap_or(0))
+                });
+            note.passed_over = self.settle_doubt(agent, &page, reached);
+        }
+        let numbers: Vec<u64> = page.iter().map(number).collect();
+        self.mark_page_read(agent, &numbers);
+        if since.is_none() || skipped_left {
+            note.unread_left = self.unread(agent).map(|u| u.count);
+        }
+        Ok((page, note))
+    }
+
+    /// t-15601: `agent` is handed `page`, which reached up to `reached`: its items in doubt up to there count as read from now on, those
+    /// above are unread. How many of the first are not on `page`, and the number before the first of them, for the agent to be told once.
+    /// A page that ends at or below the mark says nothing about them, and leaves the doubt.
+    fn settle_doubt(
+        &mut self,
+        agent: &AgentId,
+        page: &[Message],
+        reached: u64,
+    ) -> Option<(usize, u64)> {
+        let mark = self.read_marks.get(agent)?;
+        if mark.doubt == 0 || reached <= mark.upto {
+            return None;
+        }
+        let doubt = mark.doubt.min(reached);
+        let over: Vec<u64> = self
+            .readable(agent)
+            .into_iter()
+            .filter(|(n, m)| {
+                *n > mark.upto
+                    && *n <= doubt
+                    && !mark.also.contains(n)
+                    && counts_as_unread(m, agent)
+                    && !page.iter().any(|p| p.id == m.id)
+            })
+            .map(|(n, _)| n)
+            .collect();
+        self.mark_read_upto(agent, doubt);
+        if let Some(mark) = self.read_marks.get_mut(agent) {
+            mark.doubt = 0;
+        }
+        let first = over.first()?;
+        self.passed_over.push((agent.clone(), over.len()));
+        Some((over.len(), first.saturating_sub(1)))
+    }
+
+    /// t-15601: the agents that were told of items in doubt since the last call, and of how many, for the node's log.
+    pub fn take_passed_over(&mut self) -> Vec<(AgentId, usize)> {
+        std::mem::take(&mut self.passed_over)
+    }
+
     /// Every item `agent` may be handed now, both halves of its inbox in the order of their numbers.
     fn readable(&self, agent: &AgentId) -> Vec<(u64, &Message)> {
         let ceiling = self.handed_ceiling(agent);
@@ -2818,6 +2985,12 @@ impl Mesh {
             return;
         };
         let mark = self.read_marks.get(agent);
+        // t-15601: with what was handed one at a time before, so the mark passes those too once nothing below them is missed.
+        // Not those above the ceiling: an item still being written lies below them and is not seen here.
+        let ceiling = self.handed_ceiling(agent);
+        let last = mark
+            .and_then(|k| k.also.range(..=ceiling).next_back().copied())
+            .map_or(last, |n| n.max(last));
         let missed = self.readable(agent).into_iter().find(|(n, m)| {
             *n < last
                 && !mark.is_some_and(|k| k.handed(*n))
@@ -2863,7 +3036,7 @@ impl Mesh {
             .flatten()
             .filter(|m| m.id == id)
             .filter_map(|m| inbox_message_number(&m.id))
-            .any(|n| mark.is_none_or(|k| n > k.upto && !k.also.contains(&n)))
+            .any(|n| !mark.is_some_and(|k| k.handed(n)))
     }
 
     /// ADR-0210: takes the message `id` out of `agent`'s ordinary inbox again. `false`, and nothing happens, when the agent was handed
@@ -2881,10 +3054,14 @@ impl Mesh {
         self.read_marks.get(agent).map(|m| m.upto)
     }
 
-    /// t-15593: the numbers above [`Self::read_mark`] that `agent` was handed one at a time (what the node keeps beside the mark).
-    pub fn read_also(&self, agent: &AgentId) -> BTreeSet<u64> {
+    /// t-15593: what the node keeps of `agent`'s reading beside [`Self::read_mark`].
+    pub fn read_above(&self, agent: &AgentId) -> Above {
         let mark = self.read_marks.get(agent);
-        mark.map(|m| m.also.clone()).unwrap_or_default()
+        mark.map(|m| Above {
+            also: m.also.clone(),
+            doubt: m.doubt,
+        })
+        .unwrap_or_default()
     }
 
     /// ADR-0175 decision 6 (t-6332): the node gave `agent`'s model the fixed mail line ("You have N unread Agora mesh messages ...")
@@ -2976,7 +3153,6 @@ impl Mesh {
         let mut senders = BTreeSet::new();
         {
             let mark = self.read_marks.get(recipient);
-            let upto = mark.map_or(0, |m| m.upto);
             let ceiling = self.handed_ceiling(recipient);
             let noticed = self.noticed.get(recipient);
             let floor = noticed.map_or(0, |n| n.floor);
@@ -2998,10 +3174,9 @@ impl Mesh {
             type Seen = (usize, u64, String, Option<RemoteId>, bool, u64, bool);
             let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
             for (n, m, from_record) in ordinary.map(|(n, m)| (n, m, false)).chain(durable) {
-                if n <= upto
-                    || n > ceiling
+                if n > ceiling
                     || wake_ceiling.is_some_and(|last| n > last)
-                    || mark.is_some_and(|k| k.also.contains(&n))
+                    || mark.is_some_and(|k| k.handed(n))
                     || !UNREAD_KINDS.contains(&m.kind)
                     || m.provenance.from == *recipient
                     || !is_direct(m)
@@ -3287,14 +3462,40 @@ impl Mesh {
         self.mark_read_upto(agent, n);
     }
 
-    /// t-15593: the numbers kept beside that mark ([`Self::read_also`]), put back after it. Nothing for an agent without a mark: these
-    /// alone would make one of 0, and what its run held is then taken as read.
-    pub fn restore_read_also(&mut self, agent: &AgentId, also: &BTreeSet<u64>) {
-        if self.read_marks.contains_key(agent) {
-            for n in also {
+    /// t-15593: what was kept beside that mark ([`Self::read_above`]), put back after it. Nothing for an agent without a mark: this alone
+    /// would make one of 0, and what its run held is then taken as read.
+    pub fn restore_read_above(&mut self, agent: &AgentId, above: &Above) {
+        for n in &above.also {
+            if self.read_marks.contains_key(agent) {
                 self.mark_read_one(agent, *n);
             }
         }
+        if let Some(mark) = self.read_marks.get_mut(agent) {
+            if above.doubt > mark.upto {
+                mark.doubt = mark.doubt.max(above.doubt);
+            }
+        }
+    }
+
+    /// t-15601: `agent`'s run comes back with a mark alone, and `newest` is the last item it held: what [`doubt_of_mark_alone`] says of
+    /// it is in doubt.
+    pub fn restore_mark_alone(&mut self, agent: &AgentId, newest: u64) {
+        let Some(upto) = self.read_mark(agent) else {
+            return;
+        };
+        let waiting = self
+            .readable(agent)
+            .into_iter()
+            .filter(|(n, m)| *n <= newest && counts_as_unread(m, agent))
+            .map(|(n, _)| n);
+        let doubt = doubt_of_mark_alone(upto, waiting);
+        self.restore_read_above(
+            agent,
+            &Above {
+                doubt,
+                ..Above::default()
+            },
+        );
     }
 
     /// ADR-0147: an `inbox_wait` of `agent` began (`true`) or ended (`false`) on one of its connections.
@@ -3502,11 +3703,9 @@ impl Mesh {
     /// ADR-0155 decision 6: the id of a team notice in `agent`'s inbox above its read mark and not handed to it one at a time, if any.
     pub(crate) fn unread_team_notice(&self, agent: &AgentId) -> Option<String> {
         let mark = self.read_marks.get(agent);
-        let upto = mark.map_or(0, |m| m.upto);
         self.inboxes.ordinary(agent)?.iter().rev().find_map(|m| {
             let n = inbox_message_number(&m.id)?;
-            (m.kind == "team" && n > upto && !mark.is_some_and(|k| k.also.contains(&n)))
-                .then(|| m.id.clone())
+            (m.kind == "team" && !mark.is_some_and(|k| k.handed(n))).then(|| m.id.clone())
         })
     }
 
@@ -3523,7 +3722,6 @@ impl Mesh {
             return (0, 0, 0);
         }
         let mark = self.read_marks.get(agent);
-        let upto = mark.map_or(0, |m| m.upto);
         let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
@@ -3540,9 +3738,8 @@ impl Mesh {
         let mut items: Vec<(u64, u64)> = ordinary
             .chain(durable)
             .filter(|(n, m)| {
-                *n > upto
-                    && *n <= ceiling
-                    && !mark.is_some_and(|k| k.also.contains(n))
+                *n <= ceiling
+                    && !mark.is_some_and(|k| k.handed(*n))
                     && counts_as_unread(m, agent)
                     && ((is_direct(m) && from(&m.provenance))
                         || m.broadcast.as_ref().is_some_and(|b| b.wake))
@@ -3562,7 +3759,6 @@ impl Mesh {
     pub fn unread(&self, agent: &AgentId) -> Option<Unread> {
         self.caller(agent).ok()?;
         let mark = self.read_marks.get(agent);
-        let upto = mark.map_or(0, |m| m.upto);
         let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
@@ -3579,10 +3775,7 @@ impl Mesh {
         let mut items: Vec<(u64, &Message)> = ordinary
             .chain(durable)
             .filter(|(n, m)| {
-                *n > upto
-                    && *n <= ceiling
-                    && !mark.is_some_and(|k| k.also.contains(n))
-                    && counts_as_unread(m, agent)
+                *n <= ceiling && !mark.is_some_and(|k| k.handed(*n)) && counts_as_unread(m, agent)
             })
             .collect();
         if items.is_empty() {
@@ -7105,17 +7298,242 @@ mod tests {
         assert_eq!(m.read_mark(&id("a")), Some(u64::MAX));
     }
 
+    fn above(also: &[u64], doubt: u64) -> Above {
+        Above {
+            also: also.iter().copied().collect(),
+            doubt,
+        }
+    }
+
+    /// `n` messages from "b" to "a"; their numbers.
+    fn letters(m: &mut Mesh, n: usize) -> Vec<u64> {
+        (0..n)
+            .map(|i| {
+                // Far enough apart for the limit of messages a minute.
+                let at = i as u64 * 60_000;
+                let sent = m.send_message(&id("b"), "a", &format!("say {i}"), &[], None, at);
+                inbox_message_number(&sent.unwrap()).unwrap()
+            })
+            .collect()
+    }
+
+    /// The numbers of the page after `since`, and its note.
+    fn turn(m: &mut Mesh, since: Option<u64>, limit: usize) -> (Vec<u64>, PageNote) {
+        let since = since.map(|n| format!("m-{n}"));
+        let (page, note) = m.inbox_page(&id("a"), since.as_deref(), limit).unwrap();
+        let numbers = page.iter().map(|m| inbox_message_number(&m.id).unwrap());
+        (numbers.collect(), note)
+    }
+
+    /// t-15601: an agent that asks after the id of its own message still gets what arrived before that one, once.
+    #[test]
+    fn a_message_before_the_agents_own_is_not_skipped() {
+        let mut m = mesh();
+        let first = letters(&mut m, 2);
+        assert_eq!(turn(&mut m, None, 50).0, first);
+        let crossed = letters(&mut m, 1);
+        let own = m.send_message(&id("a"), "b", "mine", &[], None, 1).unwrap();
+        let own = inbox_message_number(&own).unwrap();
+        m.join(agent("x", "p", "laptop"), 2);
+        let (page, note) = turn(&mut m, Some(own), 50);
+        assert_eq!(page[0], crossed[0]);
+        assert_eq!(page.len(), 2, "and the notice after it: {page:?}");
+        assert_eq!(note, PageNote::default());
+        assert_eq!(m.unread(&id("a")), None);
+        assert!(!turn(&mut m, Some(own), 50).0.contains(&crossed[0]), "once");
+        // A notice below `since` that does not count as unread is never brought back.
+        let later = letters(&mut m, 1);
+        m.join(agent("y", "p", "laptop"), 2);
+        let newest = m.inbox_newest(&id("a")).unwrap();
+        assert_eq!(turn(&mut m, Some(newest), 50).0, later);
+    }
+
+    /// t-15601: skipped items fill a page: its answer names the `since` to go on with, so nothing comes twice and nothing is lost.
+    #[test]
+    fn a_page_full_of_skipped_items_repeats_nothing() {
+        let mut m = mesh();
+        let all = letters(&mut m, 6);
+        m.mark_page_read(&id("a"), &[all[1]]);
+        m.mark_page_read(&id("a"), &[all[3]]);
+        let mut since = all[3];
+        let mut got = Vec::new();
+        loop {
+            let (page, note) = turn(&mut m, Some(since), 1);
+            let Some(last) = page.last() else { break };
+            since = note.next_since.unwrap_or(*last);
+            assert_eq!(note.next_since.is_some(), *last < all[3]);
+            got.extend(page);
+        }
+        assert_eq!(got, [all[0], all[2], all[4], all[5]]);
+        assert_eq!(m.unread(&id("a")), None);
+    }
+
+    /// t-15601: at most [`SKIPPED_A_PAGE`] of them on a page, an `ask` among the first, and the rest told.
+    #[test]
+    fn skipped_items_come_back_a_few_at_a_time_and_a_question_first() {
+        let mut m = mesh();
+        let letters = letters(&mut m, 30);
+        let ask = m
+            .ask(&id("b"), "a", "well?", Some(60_000), 60 * 60_000)
+            .unwrap();
+        let asked = m.inbox_newest(&id("a")).unwrap();
+        let own = m.send_message(&id("a"), "b", "mine", &[], None, 1).unwrap();
+        let own = inbox_message_number(&own).unwrap();
+        let (page, note) = turn(&mut m, Some(own), 50);
+        assert_eq!(page.len(), SKIPPED_A_PAGE, "{ask:?}");
+        assert_eq!(page[..19], letters[..19]);
+        assert_eq!(page[19], asked);
+        assert_eq!((note.unread_left, note.next_since), (Some(11), Some(own)));
+        let (page, note) = turn(&mut m, Some(own), 50);
+        assert_eq!(page, letters[19..]);
+        assert_eq!((note.unread_left, note.next_since), (None, Some(own)));
+        assert!(turn(&mut m, Some(own), 50).0.is_empty());
+    }
+
+    /// t-15601: a mark kept alone by an older node, right before a skipped item: what lay above it is in doubt. It counts nowhere, the
+    /// agent is told once and where to look, and a message that came since is unread as ever.
+    #[test]
+    fn what_an_older_node_forgot_was_read_is_told_once_and_counts_no_more() {
+        let mut m = mesh();
+        let old = letters(&mut m, 200);
+        let kept = m.inbox(&id("a"), None, 500).unwrap();
+        let again = |mark: u64, above: Option<Above>| {
+            let mut m = mesh();
+            m.restore_inbox(&id("a"), kept.clone());
+            m.restore_read_mark(&id("a"), mark);
+            match above {
+                Some(above) => m.restore_read_above(&id("a"), &above),
+                None => m.restore_mark_alone(&id("a"), old[199]),
+            }
+            m
+        };
+        let mut m = again(old[0] - 1, None);
+        assert_eq!(m.unread(&id("a")), None);
+        assert_eq!(m.unread_direct_from(&id("a"), |_| true).0, 0, "no wake");
+        assert!(m.overdue(u64::MAX, true).is_empty(), "no sender is told");
+        // A second start before the agent asked, with a message that came in between.
+        let beside = m.read_above(&id("a"));
+        assert_eq!(beside, above(&[], old[199]));
+        let mut m = again(old[0] - 1, Some(beside));
+        assert_eq!(m.unread(&id("a")), None);
+        let mut new = kept[0].clone();
+        new.id = format!("m-{}", old[199] + 5);
+        m.restore_inbox(&id("a"), kept.iter().cloned().chain([new]));
+        assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(1));
+        let (page, note) = turn(&mut m, Some(old[199]), 50);
+        assert_eq!(page, [old[199] + 5]);
+        assert_eq!(note.passed_over, Some((200, old[0] - 1)));
+        assert_eq!(m.take_passed_over(), [(id("a"), 200)]);
+        assert_eq!(m.read_above(&id("a")), Above::default());
+        assert_eq!(turn(&mut m, Some(old[199]), 50).1, PageNote::default());
+        assert_eq!(turn(&mut m, Some(old[0] - 1), 5).0, old[..5], "to look");
+        // Without `since` too, and what is on the page is not said to be passed over.
+        let mut m = again(old[0] - 1, None);
+        let (page, note) = turn(&mut m, Some(old[197]), 50);
+        assert_eq!((page.len(), note.passed_over), (2, Some((198, old[0] - 1))));
+        let mut m = again(old[0] - 1, None);
+        assert!(turn(&mut m, None, 50).1.passed_over.is_some());
+        // A page cut off by its limit settles what it reached: the three after its `since` are unread, and all handed.
+        let mut m = again(old[0] - 1, None);
+        let mut since = old[196];
+        for (i, left) in [(197, Some(2)), (198, Some(1)), (199, None)] {
+            let (page, note) = turn(&mut m, Some(since), 1);
+            assert_eq!(page, [old[i]]);
+            assert_eq!(note.passed_over, (i == 197).then_some((197, old[0] - 1)));
+            assert_eq!(m.unread(&id("a")).map(|u| u.count), left);
+            since = page[0];
+        }
+        // One that ends below the mark leaves the doubt as it is.
+        let mut m = again(old[9], Some(above(&[], old[199])));
+        assert_eq!(turn(&mut m, Some(old[0]), 5).1, PageNote::default());
+        assert_eq!(m.read_above(&id("a")).doubt, old[199]);
+        // No more than a page holds: they stay unread and are handed.
+        for (n, counted) in [(20, Some(20)), (21, None)] {
+            let mut m = mesh();
+            m.restore_inbox(&id("a"), kept[..n].iter().cloned());
+            m.restore_read_mark(&id("a"), old[0] - 1);
+            m.restore_mark_alone(&id("a"), old[n - 1]);
+            assert_eq!(m.unread(&id("a")).map(|u| u.count), counted);
+        }
+        // The mark ends at an item and the next one is not right behind it: nothing was skipped, the rest is unread.
+        let mut m = mesh();
+        let few = letters(&mut m, 30);
+        let mut far = m.inbox(&id("a"), None, 50).unwrap();
+        for item in &mut far[1..] {
+            item.id = format!("m-{}", inbox_message_number(&item.id).unwrap() + 7);
+        }
+        let mut m = mesh();
+        m.restore_inbox(&id("a"), far);
+        m.restore_read_mark(&id("a"), few[0]);
+        m.restore_mark_alone(&id("a"), few[29] + 7);
+        assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(29));
+    }
+
+    /// t-15601: an item whose write is still held lies below one handed alone: the mark does not pass it, so it is unread once written.
+    #[test]
+    fn a_held_item_is_not_passed_by_a_number_handed_alone_above_it() {
+        let mut m = mesh();
+        let first = letters(&mut m, 1)[0];
+        let n = m.next_handoff_number(&id("remote/x"), 1).unwrap();
+        m.hold_durable(&id("a"), n, 1_000);
+        let answer = m
+            .send_message(&id("b"), "a", "the answer", &[], None, 120_000)
+            .unwrap();
+        let answer = inbox_message_number(&answer).unwrap();
+        assert!(answer > n);
+        m.mark_read_one(&id("a"), answer);
+        let (page, _) = m.inbox_page(&id("a"), None, 50).unwrap();
+        let numbers: Vec<_> = page
+            .iter()
+            .filter_map(|i| inbox_message_number(&i.id))
+            .collect();
+        assert_eq!(numbers, [first]);
+        let mut durable = page[0].clone();
+        durable.id = format!("m-{n}");
+        durable.body = "handed on".into();
+        m.publish_handoff(&id("a"), n, durable);
+        assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(1));
+        assert_eq!(turn(&mut m, None, 50).0, [n]);
+    }
+
+    /// t-15601: past [`READ_ALSO_MAX`] numbers the oldest is forgotten: that item is handed once more, never lost.
+    #[test]
+    fn a_number_forgotten_for_room_is_handed_once_more() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: READ_ALSO_MAX + 10,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "n"));
+        m.register(agent("b", "p", "n"));
+        letters(&mut m, 1);
+        let one = m.inbox(&id("a"), None, 1).unwrap().remove(0);
+        let item = |n: u64| {
+            let mut item = one.clone();
+            item.id = format!("m-{n}");
+            item
+        };
+        let last = READ_ALSO_MAX as u64 + 2;
+        m.restore_inbox(&id("a"), (1..=last).map(item));
+        for n in 2..=last {
+            m.mark_read_one(&id("a"), n);
+        }
+        let (page, _) = turn(&mut m, Some(last), 50);
+        assert_eq!(page, [1, 2]);
+        assert_eq!(m.read_mark(&id("a")), Some(last));
+        assert!(turn(&mut m, Some(last), 50).0.is_empty());
+    }
+
     /// t-15593: numbers kept beside an older mark (a node from before them ran in between and moved it) add nothing below it, and
     /// numbers without any mark make none.
     #[test]
     fn numbers_kept_beside_an_older_mark_change_nothing_below_the_newer_one() {
         let mut m = mesh();
-        m.restore_read_also(&id("a"), &[3, 7].into());
+        m.restore_read_above(&id("a"), &above(&[3, 7], 0));
         assert_eq!(m.read_mark(&id("a")), None);
         m.restore_read_mark(&id("a"), 5);
-        m.restore_read_also(&id("a"), &[3, 7].into());
+        m.restore_read_above(&id("a"), &above(&[3, 7], 0));
         assert_eq!(m.read_mark(&id("a")), Some(5));
-        assert_eq!(m.read_also(&id("a")), [7].into());
+        assert_eq!(m.read_above(&id("a")), above(&[7], 0));
     }
 
     #[test]

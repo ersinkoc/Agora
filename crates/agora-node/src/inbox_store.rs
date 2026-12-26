@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 use agora_core::AgentId;
 use agora_mesh::broker::{
-    BroadcastMark, Message, Provenance, RemoteId, TaskAcceptance, INBOX_KINDS,
+    doubt_of_mark_alone, is_unread_kind, Above, BroadcastMark, Message, Provenance, RemoteId,
+    TaskAcceptance, INBOX_KINDS,
 };
 use serde_json::{json, Value};
 
@@ -194,8 +195,9 @@ struct Bound {
     /// The inbox file, or the mark file, could not be read: neither is written over until it was read.
     unread: bool,
     unread_mark: bool,
-    /// t-15593: what its file of numbers read above the mark holds (`None`: it could not be read, and is not written over until it was).
-    also: Option<BTreeSet<u64>>,
+    /// t-15593: what its [`ABOVE_SUFFIX`] file holds, `Some(None)` without one. `None`: it could not be read, and is not written over
+    /// until it was.
+    above: Option<Option<Above>>,
     /// ADR-0211: the kept runs this run took its inbox from ([`InboxStore::adopt`]); their files go once this run's whole file is written.
     adopted: Vec<[u8; 16]>,
 }
@@ -224,8 +226,8 @@ pub(crate) struct Restored {
     pub messages: Vec<Message>,
     /// ADR-0147: the read mark kept with the run, `None` when it has no mark file.
     pub mark: Option<u64>,
-    /// t-15593: the numbers above the mark that the run was handed one at a time.
-    pub also: BTreeSet<u64>,
+    /// t-15593: what was kept beside the mark. `None`: nothing was, so a node from before it kept the mark alone (t-15601).
+    pub above: Option<Above>,
     /// F518769: the run had a file here (or one that cannot be read), so an earlier start of the node had it in the mesh. A run's file
     /// is written within a pass of its start, also for an empty inbox.
     pub known: bool,
@@ -234,30 +236,32 @@ pub(crate) struct Restored {
 /// ADR-0147: the suffix of a run's read-mark file beside its inbox file (`<run id in hex>.read`, the number in decimal).
 const MARK_SUFFIX: &str = ".read";
 
-/// t-15593: the suffix of the file beside it with the numbers read above the mark. Only there while an item below them was skipped. A
-/// file of its own, as a node from before it reads the mark file as one number.
-const ALSO_SUFFIX: &str = ".read-also";
+/// t-15593: the suffix of the file beside it with what the run read above the mark. A file of its own, as a node from before it reads the
+/// mark file as one number. Every run has one, also with nothing in it: a run without one was last kept by such a node (t-15601).
+const ABOVE_SUFFIX: &str = ".read-also";
 
-/// The text of a run's [`ALSO_SUFFIX`] file: the run and how many numbers follow, then one a line.
-fn also_text(run: &str, also: &BTreeSet<u64>) -> String {
-    let mut text = format!("{run} {}\n", also.len());
-    for n in also {
+/// The text of a run's [`ABOVE_SUFFIX`] file: the run, how many numbers follow and up to where its items are in doubt, then one number a
+/// line.
+fn above_text(run: &str, above: &Above) -> String {
+    let mut text = format!("{run} {} {}\n", above.also.len(), above.doubt);
+    for n in &above.also {
         text.push_str(&format!("{n}\n"));
     }
     text
 }
 
-/// The numbers in such a text. None at all from one that is torn, of another run or not ours: too few show an item once more, a wrong
-/// one would hide it.
-fn also_of(run: &str, text: &str) -> BTreeSet<u64> {
-    let mut lines = text.lines();
-    let count = lines
-        .next()
-        .and_then(|l| l.strip_prefix(run)?.strip_prefix(' ')?.parse().ok());
-    let numbers: Option<BTreeSet<u64>> = lines.map(|l| l.parse().ok()).collect();
-    numbers
-        .filter(|n| text.ends_with('\n') && Some(n.len()) == count)
-        .unwrap_or_default()
+/// What such a text says. `None` for one that is torn, of another run or not ours: too few numbers show an item once more, a wrong one
+/// would hide it.
+fn above_of(run: &str, text: &str) -> Option<Above> {
+    let mut lines = text.strip_suffix('\n')?.split('\n');
+    let (count, doubt) = lines
+        .next()?
+        .strip_prefix(run)?
+        .strip_prefix(' ')?
+        .split_once(' ')?;
+    let also: BTreeSet<u64> = lines.map(|l| l.parse().ok()).collect::<Option<_>>()?;
+    let doubt = doubt.parse().ok()?;
+    (count.parse() == Ok(also.len())).then_some(Above { also, doubt })
 }
 
 /// What the writer thread asks the broker for an agent: the items above `after`, or the whole ring when `whole`.
@@ -312,14 +316,16 @@ impl InboxStore {
         self.dir.join(format!("{}{MARK_SUFFIX}", hex(run)))
     }
 
-    fn also_path(&self, run: &str) -> PathBuf {
-        self.dir.join(format!("{run}{ALSO_SUFFIX}"))
+    fn above_path(&self, run: &str) -> PathBuf {
+        self.dir.join(format!("{run}{ABOVE_SUFFIX}"))
     }
 
-    /// t-15593: the numbers read above the mark of the run named `run` (none without a file), or the error of a file that cannot be read.
-    fn also_in(&self, run: &str) -> io::Result<BTreeSet<u64>> {
-        let text = crate::if_there::text(&self.also_path(run))?;
-        Ok(text.map(|t| also_of(run, &t)).unwrap_or_default())
+    /// t-15593: what the run named `run` read above its mark, or the error of a file that cannot be read. `None` without a file, which
+    /// says that an older node kept the run (t-15601). One that is there and torn, or not this run's, says nothing: an item is shown
+    /// once more, never hidden.
+    fn above_in(&self, run: &str) -> io::Result<Option<Above>> {
+        let text = crate::if_there::text(&self.above_path(run))?;
+        Ok(text.map(|t| above_of(run, &t).unwrap_or_default()))
     }
 
     /// `agent` runs as `run` now: what its file holds, to put back in its inbox (`None` when it already ran as `run`: nothing changes).
@@ -335,7 +341,7 @@ impl InboxStore {
             .ok()
             .flatten()
             .and_then(|t| t.trim().parse::<u64>().ok());
-        let also = self.also_in(&hex(&run)).ok();
+        let above = self.above_in(&hex(&run)).ok();
         let read = crate::if_there::bytes(&self.path(&run));
         if let Err(e) = &read {
             crate::log_line!(
@@ -352,7 +358,7 @@ impl InboxStore {
             mark,
             unread: true,
             unread_mark,
-            also: also.clone(),
+            above: above.clone(),
             adopted: Vec::new(),
         };
         let known = !matches!(read, Ok(None));
@@ -365,7 +371,8 @@ impl InboxStore {
             messages: records,
             // A mark that cannot be read says nothing was read: a notice too many, never a message taken as read.
             mark: if unread_mark { Some(0) } else { mark },
-            also: also.unwrap_or_default(),
+            // One that cannot be read now is given back later ([`Self::write_above`]): it is no older node's run.
+            above: above.unwrap_or_else(|| Some(Above::default())),
             known,
         })
     }
@@ -422,30 +429,38 @@ impl InboxStore {
                     }),
             };
             lowest = Some(lowest.map_or(mark, |l| l.min(mark)));
-            read.push((mark, self.also_in(&hex(from)).unwrap_or_default()));
+            read.push((
+                mark,
+                self.above_in(&hex(from))
+                    .unwrap_or_else(|_| Some(Above::default())),
+            ));
             for m in messages {
                 if let Some(n) = number(&m.id) {
                     by_number.insert(n, m);
                 }
             }
         }
-        // t-15593: above the lowest mark, what each of them had read.
-        let also = by_number
-            .keys()
-            .copied()
-            .filter(|n| lowest.is_some_and(|l| *n > l))
-            .filter(|n| {
-                read.iter()
-                    .all(|(mark, also)| n <= mark || also.contains(n))
-            })
-            .collect();
+        // t-15593: above the lowest mark, what each of them had read. When one was kept by an older node, that is not known.
+        let above = read
+            .into_iter()
+            .map(|(mark, above)| Some((mark, above?)))
+            .collect::<Option<Vec<_>>>()
+            .map(|read| Above {
+                also: by_number
+                    .keys()
+                    .copied()
+                    .filter(|n| lowest.is_some_and(|l| *n > l))
+                    .filter(|n| read.iter().all(|(mark, a)| n <= mark || a.also.contains(n)))
+                    .collect(),
+                doubt: read.iter().map(|(_, a)| a.doubt).max().unwrap_or(0),
+            });
         let b = self.bound.get_mut(agent)?;
         b.adopted = kept.to_vec();
         b.rewrite = true;
         Some(Restored {
             messages: by_number.into_values().collect(),
             mark: lowest,
-            also,
+            above,
             known: true,
         })
     }
@@ -474,7 +489,7 @@ impl InboxStore {
     pub(crate) fn remove_run(&self, run: &[u8; 16]) {
         let _ = std::fs::remove_file(self.path(run));
         let _ = std::fs::remove_file(self.mark_path(run));
-        let _ = std::fs::remove_file(self.also_path(&hex(run)));
+        let _ = std::fs::remove_file(self.above_path(&hex(run)));
     }
 
     /// `agent`'s run ended: its files go.
@@ -482,7 +497,7 @@ impl InboxStore {
         if let Some(b) = self.bound.remove(agent) {
             let _ = std::fs::remove_file(self.path(&b.run));
             let _ = std::fs::remove_file(self.mark_path(&b.run));
-            let _ = std::fs::remove_file(self.also_path(&hex(&b.run)));
+            let _ = std::fs::remove_file(self.above_path(&hex(&b.run)));
         }
     }
 
@@ -523,44 +538,38 @@ impl InboxStore {
         back
     }
 
-    /// t-15593: writes what each bound run read above its mark, when that changed; the file goes once nothing is left of it, and an
-    /// agent that skips nothing never has one. A failed write is tried again at the next pass. Returns, as [`Self::write_marks`] does,
-    /// what files hold that can be read again; they are written at the pass after, with the broker's.
-    pub(crate) fn write_also(
-        &mut self,
-        also: Vec<(AgentId, BTreeSet<u64>)>,
-    ) -> Vec<(AgentId, BTreeSet<u64>)> {
+    /// t-15593: writes what each bound run read above its mark, when that changed or it has no file yet. A failed write is tried again at
+    /// the next pass. A crash at a run's first pass, after its mark and before this file, leaves it as an older node's: told, not lost
+    /// (t-15601). Returns, as [`Self::write_marks`] does, what files hold that can be read again; they are written at the pass after,
+    /// with the broker's.
+    pub(crate) fn write_above(&mut self, above: Vec<(AgentId, Above)>) -> Vec<(AgentId, Above)> {
         let mut back = Vec::new();
-        for (agent, now) in also {
+        for (agent, now) in above {
             let Some(b) = self.bound.get(&agent) else {
                 continue;
             };
             let run = hex(&b.run);
-            let written = match &b.also {
-                Some(written) if *written == now => continue,
-                Some(_) if now.is_empty() => match std::fs::remove_file(self.also_path(&run)) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => continue,
-                    _ => now,
-                },
+            let written = match &b.above {
+                Some(written) if written.as_ref() == Some(&now) => continue,
                 Some(_) => {
-                    let text = also_text(&run, &now);
-                    if agora_platform::write_private(&self.also_path(&run), text.as_bytes())
+                    let text = above_text(&run, &now);
+                    if agora_platform::write_private(&self.above_path(&run), text.as_bytes())
                         .is_err()
                     {
                         continue;
                     }
-                    now
+                    Some(now)
                 }
                 None => {
-                    let Ok(held) = self.also_in(&run) else {
+                    let Ok(held) = self.above_in(&run) else {
                         continue;
                     };
-                    back.push((agent.clone(), held.clone()));
+                    back.extend(held.clone().map(|h| (agent.clone(), h)));
                     held
                 }
             };
             if let Some(b) = self.bound.get_mut(&agent) {
-                b.also = Some(written);
+                b.above = Some(written);
             }
         }
         back
@@ -682,7 +691,7 @@ impl InboxStore {
             // ADR-0211: this run's whole file holds what it adopted now: the kept run's files go.
             for from in std::mem::take(&mut b.adopted) {
                 let _ = std::fs::remove_file(self.dir.join(hex(&from)));
-                for suffix in [MARK_SUFFIX, ALSO_SUFFIX] {
+                for suffix in [MARK_SUFFIX, ABOVE_SUFFIX] {
                     let _ = std::fs::remove_file(self.dir.join(format!("{}{suffix}", hex(&from))));
                 }
                 self.adopted_done.push((agent.clone(), from));
@@ -703,7 +712,7 @@ impl InboxStore {
             // ADR-0147: a run's mark files go with its inbox file.
             let run = name
                 .strip_suffix(MARK_SUFFIX)
-                .or_else(|| name.strip_suffix(ALSO_SUFFIX))
+                .or_else(|| name.strip_suffix(ABOVE_SUFFIX))
                 .unwrap_or(&name);
             let ours = run_of(Path::new(run)).is_some() || name.contains(".tmp-");
             if ours && !keep.iter().any(|k| k == run) {
@@ -753,11 +762,22 @@ impl InboxStore {
             Ok(None) => return Vec::new(),
             Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
         };
-        let also = self.also_in(name).unwrap_or_default();
         let (records, _) = read_records(&bytes);
+        let waiting = records.iter().filter(|m| is_unread_kind(m));
+        // An older node's run: as the broker takes it (t-15601).
+        let above = match self.above_in(name) {
+            Ok(Some(above)) => above,
+            Ok(None) => Above {
+                doubt: doubt_of_mark_alone(mark, waiting.filter_map(|m| number(&m.id))),
+                ..Above::default()
+            },
+            Err(_) => Above::default(),
+        };
         records
             .into_iter()
-            .filter(|m| number(&m.id).is_some_and(|n| n > mark && !also.contains(&n)))
+            .filter(|m| {
+                number(&m.id).is_some_and(|n| n > mark.max(above.doubt) && !above.also.contains(&n))
+            })
             .collect()
     }
 }
@@ -1350,54 +1370,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// t-15593: what a run read above its mark is kept in a file of its own, which the mark's file knows nothing of, and which is
-    /// there only while there is something in it.
+    fn above(also: &[u64], doubt: u64) -> Above {
+        Above {
+            also: also.iter().copied().collect(),
+            doubt,
+        }
+    }
+
+    /// t-15593: what a run read above its mark is kept in a file of its own, which the mark's file knows nothing of. Every run has it: a
+    /// run without one was kept by an older node (t-15601).
     #[test]
     fn what_a_run_read_above_its_mark_is_kept_beside_it() {
-        let d = dir("also");
+        let d = dir("above");
         let (mut store, _) = InboxStore::open(&d, 10).unwrap();
         let a = AgentId::new("a");
         let run = [5u8; 16];
-        let set = |n: &[u64]| -> BTreeSet<u64> { n.iter().copied().collect() };
-        let file = d.join(format!("{}.read-also", hex(&run)));
-        assert!(store.bind(&a, run).unwrap().also.is_empty());
-        store.write_also(vec![(a.clone(), set(&[]))]);
-        assert!(!file.exists(), "an agent that skips nothing has no file");
+        let name = hex(&run);
+        let file = d.join(format!("{name}.read-also"));
+        assert_eq!(store.bind(&a, run).unwrap().above, None);
+        store.write_above(vec![(a.clone(), above(&[], 0))]);
+        assert_eq!(
+            above_of(&name, &std::fs::read_to_string(&file).unwrap()),
+            Some(above(&[], 0))
+        );
         store.write(got(&store, &[1, 2, 3, 4].map(|n| message(n, "x"))));
         store.write_marks(vec![(a.clone(), 1)]);
-        store.write_also(vec![(a.clone(), set(&[3, 4]))]);
+        store.write_above(vec![(a.clone(), above(&[3, 4], 7))]);
         assert_eq!(std::fs::read_to_string(store.mark_path(&run)).unwrap(), "1");
         // A restart gives both back, and the count of what a run never read knows them.
         let (mut again, highest) = InboxStore::open(&d, 10).unwrap();
         assert_eq!(highest, 4, "not taken for an inbox file");
         let r = again.bind(&a, run).unwrap();
-        assert_eq!((r.mark, r.also), (Some(1), set(&[3, 4])));
-        assert_eq!(again.unread_of_run(&run).len(), 1);
-        // Unchanged, it is not written again; with nothing in it, it goes.
+        assert_eq!((r.mark, r.above), (Some(1), Some(above(&[3, 4], 7))));
+        assert!(again.unread_of_run(&run).is_empty(), "2 is in doubt");
+        // Unchanged, it is not written again.
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
-        again.write_also(vec![(a.clone(), set(&[3, 4]))]);
+        again.write_above(vec![(a.clone(), above(&[3, 4], 7))]);
         assert!(!file.exists());
-        std::fs::write(&file, &text).unwrap();
-        again.write_also(vec![(a.clone(), set(&[]))]);
-        assert!(!file.exists());
-        // One that is torn, of another run or not ours gives no number at all.
-        let name = hex(&run);
-        assert_eq!(also_of(&name, &text), set(&[3, 4]));
+        // One that is torn, of another run or not ours says nothing at all.
+        assert_eq!(above_of(&name, &text), Some(above(&[3, 4], 7)));
         for bad in [
             &text[..text.len() - 1],
             &text[..text.len() - 2],
             text.strip_prefix(&name).unwrap(),
-            &text.replace("5", "6"),
+            &text.replace("05", "06"),
+            &text.replace(" 7\n", "\n"),
             &format!("{text}9\n"),
             &text.replace("\n4", "\n-4"),
             "",
             "3",
         ] {
-            assert_eq!(also_of(&name, bad), set(&[]), "{bad:?}");
+            assert_eq!(above_of(&name, bad), None, "{bad:?}");
         }
+        // There but torn, it is not an older node's: nothing is in doubt.
+        std::fs::write(&file, &text[..text.len() - 1]).unwrap();
+        let (mut torn, _) = InboxStore::open(&d, 10).unwrap();
+        assert_eq!(torn.bind(&a, run).unwrap().above, Some(above(&[], 0)));
+        assert_eq!(torn.unread_of_run(&run).len(), 3);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(torn.unread_of_run(&run).len(), 3, "a few stay unread");
         // It goes with the run, and the sweep takes another run's.
-        again.write_also(vec![(a.clone(), set(&[4]))]);
+        again.write_above(vec![(a.clone(), above(&[4], 0))]);
         let stale = d.join(format!("{}.read-also", hex(&[9u8; 16])));
         std::fs::write(&stale, "").unwrap();
         again.sweep(&[]);
@@ -1407,48 +1441,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// t-15593: a file that cannot be read now is not written over: what it holds goes to the broker first.
+    /// t-15601: of an ended run that an older node kept, no sender is told that what is in doubt was never read.
     #[test]
-    fn numbers_that_could_not_be_read_are_given_back_before_they_are_written() {
-        let d = dir("also-unread");
-        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+    fn what_is_in_doubt_in_an_ended_run_is_no_unread_mail() {
+        let d = dir("above-ended");
+        let (mut store, _) = InboxStore::open(&d, 100).unwrap();
         let a = AgentId::new("a");
         let run = [5u8; 16];
-        let set = |n: &[u64]| -> BTreeSet<u64> { n.iter().copied().collect() };
-        let file = d.join(format!("{}.read-also", hex(&run)));
-        // A folder in its place cannot be read as a file on any system.
-        std::fs::create_dir(&file).unwrap();
-        assert!(store.bind(&a, run).unwrap().also.is_empty());
-        assert!(store.write_also(vec![(a.clone(), set(&[8]))]).is_empty());
-        std::fs::remove_dir(&file).unwrap();
-        std::fs::write(&file, also_text(&hex(&run), &set(&[6]))).unwrap();
-        let back = store.write_also(vec![(a.clone(), set(&[8]))]);
-        assert_eq!(back, [(a.clone(), set(&[6]))]);
-        store.write_also(vec![(a.clone(), set(&[6, 8]))]);
-        let (mut again, _) = InboxStore::open(&d, 10).unwrap();
-        assert_eq!(again.bind(&a, run).unwrap().also, set(&[6, 8]));
+        store.bind(&a, run);
+        let items: Vec<_> = (2..=40).map(|n| message(n, "x")).collect();
+        store.write(got(&store, &items));
+        store.write_marks(vec![(a.clone(), 1)]);
+        assert!(store.unread_of_run(&run).is_empty());
+        store.write_above(vec![(a.clone(), above(&[], 30))]);
+        assert_eq!(store.unread_of_run(&run).len(), 10);
+        store.write_above(vec![(a.clone(), above(&[], 0))]);
+        assert_eq!(store.unread_of_run(&run).len(), 39);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// t-15593 with ADR-0211: of two kept runs, what both had read is read.
+    /// t-15593: a file that cannot be read now is not written over: what it holds goes to the broker first.
+    #[test]
+    fn numbers_that_could_not_be_read_are_given_back_before_they_are_written() {
+        let d = dir("above-unread");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let a = AgentId::new("a");
+        let run = [5u8; 16];
+        let file = d.join(format!("{}.read-also", hex(&run)));
+        // A folder in its place cannot be read as a file on any system.
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(store.bind(&a, run).unwrap().above, Some(above(&[], 0)));
+        assert!(store
+            .write_above(vec![(a.clone(), above(&[8], 0))])
+            .is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, above_text(&hex(&run), &above(&[6], 0))).unwrap();
+        let back = store.write_above(vec![(a.clone(), above(&[8], 0))]);
+        assert_eq!(back, [(a.clone(), above(&[6], 0))]);
+        store.write_above(vec![(a.clone(), above(&[6, 8], 0))]);
+        let (mut again, _) = InboxStore::open(&d, 10).unwrap();
+        assert_eq!(again.bind(&a, run).unwrap().above, Some(above(&[6, 8], 0)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15593 with ADR-0211: of two kept runs, what both had read is read; with one that an older node kept, that is not known.
     #[test]
     fn a_run_that_takes_kept_inboxes_takes_what_each_of_them_had_read() {
-        let d = dir("also-adopt");
+        let d = dir("above-adopt");
         let (mut store, _) = InboxStore::open(&d, 8).unwrap();
         let a = AgentId::new("a");
         let items = [1, 2, 3, 4].map(|n| message(n, "x"));
-        for (run, mark, also) in [([1; 16], 1, vec![3, 4]), ([2; 16], 3, vec![])] {
+        for (run, mark, kept) in [
+            ([1; 16], 1, Some(above(&[3, 4], 2))),
+            ([2; 16], 3, Some(above(&[], 0))),
+            ([3; 16], 3, None),
+        ] {
             store.bind(&a, run);
             store.write(got(&store, &items));
             store.write_marks(vec![(a.clone(), mark)]);
-            store.write_also(vec![(a.clone(), also.into_iter().collect())]);
+            store.write_above(kept.into_iter().map(|k| (a.clone(), k)).collect());
             store.bound.remove(&a);
         }
         store.bind(&a, [9; 16]);
+        let old = store.adopt(&a, [9; 16], &[[1; 16], [3; 16]]).unwrap();
+        assert_eq!((old.mark, old.above), (Some(1), None));
         let r = store.adopt(&a, [9; 16], &[[1; 16], [2; 16]]).unwrap();
-        assert_eq!((r.mark, r.also), (Some(1), [3].into()));
+        assert_eq!((r.mark, r.above), (Some(1), Some(above(&[3], 2))));
         store.write(got(&store, &r.messages));
-        assert!(!store.also_path(&hex(&[1; 16])).exists());
+        assert!(!store.above_path(&hex(&[1; 16])).exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

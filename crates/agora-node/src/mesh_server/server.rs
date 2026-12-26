@@ -1091,13 +1091,14 @@ impl MeshServer {
         #[cfg(test)]
         tests_hook::during_adopt(&self.mesh, &self.inbox_store);
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let newest = newest_of(&restored.messages);
         mesh.restore_inbox(agent, restored.messages);
         // The kept mark only rises, and wins here: the run's own mark is still what its join set, the newest of an inbox that held
         // nothing (a run minted a moment ago can have been handed no durable record: `bind_handoff_run` gives a new run only records sent
         // to it or to a run it carries, and an interrupted run is carried by none).
         if let Some(n) = restored.mark {
             mesh.restore_read_mark(agent, n);
-            mesh.restore_read_also(agent, &restored.also);
+            restore_above(&mut mesh, agent, restored.above.as_ref(), newest);
         }
         drop(mesh);
         drop(store);
@@ -1534,20 +1535,15 @@ impl MeshServer {
         if let Some(restored) = restored {
             // ADR-0147: the read mark kept with the run comes back with its inbox. An inbox kept by a node from before read marks has
             // none: what it holds is taken as read (as a fresh start begins at its inbox's newest), so no notice is about old items.
-            let mark = restored.mark.or_else(|| {
-                restored
-                    .messages
-                    .iter()
-                    .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
-                    .max()
-            });
+            let newest = newest_of(&restored.messages);
+            let mark = restored.mark.or(newest);
             mesh.restore_inbox(agent, restored.messages);
             if restored.known {
                 mesh.run_taken_up(agent);
             }
             if let Some(n) = mark {
                 mesh.restore_read_mark(agent, n);
-                mesh.restore_read_also(agent, &restored.also);
+                restore_above(&mut mesh, agent, restored.above.as_ref(), newest);
             }
         }
         let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
@@ -4740,17 +4736,12 @@ impl MeshServer {
             mesh.keep_dormant(info, until_ms);
             if let Some(restored) = restored {
                 // As for a run taken up (ADR-0147): an inbox kept with no mark is taken as read.
-                let mark = restored.mark.or_else(|| {
-                    restored
-                        .messages
-                        .iter()
-                        .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
-                        .max()
-                });
+                let newest = newest_of(&restored.messages);
+                let mark = restored.mark.or(newest);
                 mesh.restore_inbox(&agent, restored.messages);
                 if let Some(n) = mark {
                     mesh.restore_read_mark(&agent, n);
-                    mesh.restore_read_also(&agent, &restored.also);
+                    restore_above(&mut mesh, &agent, restored.above.as_ref(), newest);
                 }
             }
         }
@@ -5146,6 +5137,29 @@ pub fn closed_by_person(typed_at_ms: u64, ended_ms: u64) -> bool {
     typed_at_ms > 0 && ended_ms.saturating_sub(typed_at_ms) <= PERSON_CLOSE_MS
 }
 
+/// The number of the newest of `messages`.
+fn newest_of(messages: &[agora_mesh::broker::Message]) -> Option<u64> {
+    let numbers = messages
+        .iter()
+        .map(|m| m.id.strip_prefix("m-")?.parse().ok());
+    numbers.flatten().max()
+}
+
+/// t-15601: what was kept beside `agent`'s read mark, put back after it; with nothing kept, an older node kept the mark alone for items up
+/// to `newest`.
+fn restore_above(
+    mesh: &mut Mesh,
+    agent: &AgentId,
+    above: Option<&agora_mesh::broker::Above>,
+    newest: Option<u64>,
+) {
+    match (above, newest) {
+        (Some(above), _) => mesh.restore_read_above(agent, above),
+        (None, Some(newest)) => mesh.restore_mark_alone(agent, newest),
+        (None, None) => {}
+    }
+}
+
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
 /// briefly, no file I/O) and then written.
 fn flush_inboxes(
@@ -5191,13 +5205,14 @@ fn flush_locked(
     if wants.is_empty() {
         return s.take_adopted_done();
     }
-    let (got, marks, also) = {
-        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+    let (got, marks, above, passed_over) = {
+        let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         // t-15593: with the mark, what was read above it.
-        let also: Vec<_> = wants
+        let above: Vec<_> = wants
             .iter()
-            .map(|w| (w.agent.clone(), m.read_also(&w.agent)))
+            .map(|w| (w.agent.clone(), m.read_above(&w.agent)))
             .collect();
+        let passed_over = m.take_passed_over();
         let (got, marks): (Vec<_>, Vec<_>) = wants
             .into_iter()
             .map(|w| {
@@ -5207,18 +5222,24 @@ fn flush_locked(
                 ((w, items), mark)
             })
             .unzip();
-        (got, marks, also)
+        (got, marks, above, passed_over)
     };
+    for (agent, count) in passed_over {
+        crate::log_line!(
+            "mesh: {}: {count} older messages, not known to have been read, count as read; its inbox answer said so",
+            agent.as_str()
+        );
+    }
     // ADR-0147 (verification 4): the marks first, so a crash between the two never leaves a run's inbox written without its mark (read
     // after a restart as one from before read marks: every item taken as read). A mark without the newest items is harmless.
     let marks_back = s.write_marks(marks.into_iter().flatten().collect());
-    let also_back = s.write_also(also);
+    let above_back = s.write_above(above);
     #[cfg(test)]
     if CRASH_BETWEEN_MARK_AND_INBOX.with(std::cell::Cell::get) {
         panic!("a crash between the mark and the inbox");
     }
     let back = s.write(got);
-    if !marks_back.is_empty() || !also_back.is_empty() || !back.is_empty() {
+    if !marks_back.is_empty() || !above_back.is_empty() || !back.is_empty() {
         // Files that could not be read when their runs were bound, as `bind_handoff_run` puts them back.
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         for (agent, messages) in back {
@@ -5227,8 +5248,8 @@ fn flush_locked(
         for (agent, n) in marks_back {
             m.restore_read_mark(&agent, n);
         }
-        for (agent, also) in also_back {
-            m.restore_read_also(&agent, &also);
+        for (agent, above) in above_back {
+            m.restore_read_above(&agent, &above);
         }
     }
     s.take_adopted_done()
