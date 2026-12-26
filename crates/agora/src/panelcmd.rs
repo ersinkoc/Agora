@@ -597,7 +597,14 @@ mod tests {
         assert_eq!(distinct.len(), drawn.len(), "{drawn:?}");
         for p in drawn {
             assert!((20_000..30_000).contains(&p), "{p}");
-            let bound = std::net::TcpListener::bind(("127.0.0.1", p));
+            // The probe's own socket can live on for a moment: a child another test starts right then holds a copy until its exec (macOS
+            // sets close-on-exec only after the socket is made).
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut bound = std::net::TcpListener::bind(("127.0.0.1", p));
+            while bound.is_err() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                bound = std::net::TcpListener::bind(("127.0.0.1", p));
+            }
             assert!(bound.is_ok(), "{p}: {bound:?}");
         }
     }
