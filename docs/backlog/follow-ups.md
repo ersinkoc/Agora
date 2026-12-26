@@ -553,10 +553,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub_takeover_keep`, 0 in 21 runs since; the cause is read, not proven). Agora ran in one of its own panes, the pane was closed, then
   `agora down` and `agora` followed at once. A start knows a hub that is still ending by its dead supervisor's lock
   (`ends_after_its_supervisor`, `frontdoor.rs`); `agora down` may have taken that lock away already. The next try works.
-- **A private file that another program holds for a moment is not replaced on Windows** (t-15487, t-15488 rest). `agora agent standby on`
-  then says there is no answer though it is on (`mesh_standby.rs` `answer`), and an agent that restarts gets none of its shared servers
-  when its servers' file cannot be written (removed on purpose, `shared_items.rs`). The update's put-back, its record and a withdrawn item
-  are mended. Planned: one helper in `agora-platform` that a caller asks for by name, outside its lock.
+- **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
+  (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a
+  revoked server must not stay), and it runs inside the supervisor's lock (the restart hook, `supervisor/lifecycle.rs` and the kept launch
+  in `supervisor/config.rs`), so it may not wait there for `agora_platform::write_private_patient`. The mend: prune before the supervisor's
+  lock is taken, then write with patience. The standby answer, the update's put-back, its record and a withdrawn item are mended.
 - **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
   `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` and its `…_node_stops_…` twin failed
   once each with "timed out waiting for crash 1 of both on disk after 20.1 s" (`front_door.rs`, the wait after killing both

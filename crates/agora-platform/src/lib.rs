@@ -2410,6 +2410,38 @@ pub fn write_private_quick(path: &std::path::Path, contents: &[u8]) -> io::Resul
     })
 }
 
+/// t-15520: [`write_private`] for a file another program may hold open for a moment (on Windows a reader that does not share delete,
+/// a virus scanner or an indexer: [`file_held`]). The private temporary is written once; only renaming it over `path` is tried again,
+/// 50 ms apart, until `until`. When that time is gone the temporary is removed, `path` is left as it was (whole, its old content) and
+/// the last error is returned as it came. `path` itself is never opened, changed or removed here, so it is never less private in
+/// between. Elsewhere `file_held` is false: one try, as [`write_private`]. It sleeps: call it outside any lock, with one `until` for a
+/// round of files.
+pub fn write_private_patient(
+    path: &std::path::Path,
+    contents: &[u8],
+    until: std::time::Instant,
+) -> io::Result<()> {
+    write_private_with(path, contents, true, |temporary, path| {
+        loop {
+            match std::fs::rename(temporary, path) {
+                Err(e) if file_held(&e) => {
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(e);
+                    }
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(50)));
+                }
+                r => {
+                    r?;
+                    break;
+                }
+            }
+        }
+        sync_parent_dir(path);
+        Ok(())
+    })
+}
+
 /// Atomically replaces a private file and reports failure to make the name durable.
 /// Use before an external effect that must never outlive its local intent record.
 pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
@@ -10422,5 +10454,87 @@ pub unsafe fn read_clipboard_png(max: usize, done: Box<dyn FnOnce(ClipboardPng) 
     {
         let _ = max;
         done(ClipboardPng::None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod patient_write_tests {
+    use super::{write_private, write_private_patient};
+    use std::time::{Duration, Instant};
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("agora-plat-patient-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn names(d: &std::path::Path) -> Vec<String> {
+        let mut n: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        n.sort();
+        n
+    }
+
+    /// The test's own reader, holding `path` as a virus scanner or an indexer may: on Windows shared for read only, so it can be
+    /// neither replaced nor removed meanwhile (a plain `std::fs::File` shares delete and keeps nobody out).
+    fn hold(path: &std::path::Path) -> std::fs::File {
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 1);
+        open.open(path).unwrap()
+    }
+
+    /// t-15520: a file held for a moment is replaced once it is let go, and nothing is left beside it.
+    #[test]
+    fn a_file_held_for_a_moment_is_replaced_once_it_is_let_go() {
+        let d = dir("moment");
+        let f = d.join("answer");
+        write_private(&f, b"old").unwrap();
+        let held = hold(&f);
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        write_private_patient(&f, b"new", Instant::now() + Duration::from_secs(5)).unwrap();
+        letting_go.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+        assert_eq!(names(&d), ["answer"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15520: held past its time, the old file stays whole, the error is the one renaming gave, and no temporary is left. On Windows
+    /// [`write_private`] fails the same way at once: the case this helper is for.
+    #[test]
+    fn a_file_held_past_its_time_stays_whole_and_the_error_comes_back() {
+        let d = dir("past");
+        let f = d.join("answer");
+        write_private(&f, b"old").unwrap();
+        let held = hold(&f);
+        let once = write_private(&f, b"new");
+        let start = Instant::now();
+        let patient = write_private_patient(&f, b"newer", start + Duration::from_millis(400));
+        let took = start.elapsed();
+        drop(held);
+        if cfg!(windows) {
+            let once = once.unwrap_err();
+            let patient = patient.unwrap_err();
+            assert!(super::file_held(&once), "{once:?}");
+            assert_eq!(patient.raw_os_error(), once.raw_os_error(), "{patient:?}");
+            assert!(took >= Duration::from_millis(400), "{took:?}");
+            assert!(took < Duration::from_secs(10), "{took:?}");
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), "old");
+        } else {
+            once.unwrap();
+            patient.unwrap();
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), "newer");
+        }
+        assert_eq!(names(&d), ["answer"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

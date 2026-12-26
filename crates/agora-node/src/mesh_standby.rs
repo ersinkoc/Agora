@@ -21,7 +21,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use agora_core::AgentId;
 
@@ -176,6 +177,79 @@ pub fn file_name_ok(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// t-15520: how long the node tries to write one look's answers while another program holds a result file (on Windows a virus
+/// scanner, an indexer, a backup): one time for all of them, well inside the command's own wait.
+pub const ANSWER_PATIENCE: Duration = Duration::from_secs(2);
+
+/// t-15520: the answers of one look, each a result file and its line, written after the standby lock is let go.
+#[derive(Debug, Clone, Default)]
+pub struct Answers {
+    at_ms: u64,
+    files: Vec<(AgentId, PathBuf, String)>,
+}
+
+impl Answers {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Writes every answer by one time, `patience` from when the writing begins, while another program holds a result file
+    /// ([`agora_platform::write_private_patient`]). `answered` is the look time of the newest answer written for each agent, held
+    /// over the writing: an answer older than one written already (a later look's, written first) is left out, so it never takes
+    /// the newer one's place. One that cannot be written is said in the log, without its content, and the command says it had none.
+    pub fn write(&self, answered: &Mutex<BTreeMap<AgentId, u64>>, patience: Duration) {
+        if self.files.is_empty() {
+            return;
+        }
+        let mut answered = answered.lock().unwrap_or_else(|e| e.into_inner());
+        self.write_locked(&mut answered, std::time::Instant::now() + patience);
+    }
+
+    /// One try each, now, and only if no other round is writing (`answered` free): for a caller that may not wait (no thread could
+    /// be started for [`Self::write`]). Otherwise the answers are left out and said in the log.
+    pub fn try_write(&self, answered: &Mutex<BTreeMap<AgentId, u64>>) {
+        match answered.try_lock() {
+            Ok(mut answered) => self.write_locked(&mut answered, std::time::Instant::now()),
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                self.write_locked(&mut e.into_inner(), std::time::Instant::now());
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                for (id, _, _) in &self.files {
+                    crate::log_line!(
+                        "mesh standby: the answer to {} could not be written (busy)",
+                        id.as_str()
+                    );
+                }
+            }
+        }
+    }
+
+    fn write_locked(&self, answered: &mut BTreeMap<AgentId, u64>, until: std::time::Instant) {
+        for (id, path, line) in &self.files {
+            if answered.get(id).is_some_and(|newer| *newer > self.at_ms) {
+                continue;
+            }
+            let written = path
+                .parent()
+                .map_or(Ok(()), agora_platform::ensure_private_dir)
+                .and_then(|()| agora_platform::write_private_patient(path, line.as_bytes(), until));
+            match written {
+                Ok(()) => {
+                    answered.insert(id.clone(), self.at_ms);
+                }
+                Err(e) => crate::log_line!(
+                    "mesh standby: the answer to {} could not be written ({:?})",
+                    id.as_str(),
+                    e.kind()
+                ),
+            }
+        }
+        // Only a look within these ten minutes can still be in flight.
+        let at_ms = self.at_ms;
+        answered.retain(|_, t| t.saturating_add(600_000) > at_ms);
+    }
 }
 
 /// The request file for `id` in the data folder `data` (the command writes it with `agora_platform::write_private`).
@@ -443,6 +517,21 @@ impl Standby {
         live: &BTreeMap<AgentId, Live>,
         now_ms: u64,
     ) -> Vec<(AgentId, Outcome)> {
+        let (done, answers) = self.look_unanswered(allowed, live, now_ms);
+        // One try each, as before t-15520: the node itself writes them with patience ([`Answers::write`]).
+        answers.write(&Mutex::default(), Duration::ZERO);
+        done
+    }
+
+    /// t-15520: [`Self::look`] without writing the answers: they are returned, for the caller to write once it has let go of its lock
+    /// ([`Answers::write`]). The bindings are written before (here), so a command that has read its answer finds `show` saying the
+    /// same, never the state before it.
+    pub fn look_unanswered(
+        &mut self,
+        allowed: bool,
+        live: &BTreeMap<AgentId, Live>,
+        now_ms: u64,
+    ) -> (Vec<(AgentId, Outcome)>, Answers) {
         self.note_runs(live.values().map(|l| l.run), now_ms);
         if self.unread_bound || self.unread_declined {
             self.read_again();
@@ -473,10 +562,26 @@ impl Standby {
         if self.dirty {
             self.write_bound();
         }
-        for (id, outcome) in &done {
-            self.answer(id, *outcome, now_ms);
-        }
-        done
+        let files = match &self.dir {
+            Some(dir) => done
+                .iter()
+                .map(|(id, outcome)| {
+                    (
+                        id.clone(),
+                        dir.join(RESULTS).join(id.as_str()),
+                        outcome.line(now_ms),
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        (
+            done,
+            Answers {
+                at_ms: now_ms,
+                files,
+            },
+        )
     }
 
     /// What a request does, applied to the bindings.
@@ -560,16 +665,6 @@ impl Standby {
         // With requests left for the next look, the folder is read again then whatever its time says.
         self.requests_seen = if more { None } else { Some(modified) };
         out
-    }
-
-    fn answer(&self, id: &AgentId, outcome: Outcome, now_ms: u64) {
-        if let Some(dir) = &self.dir {
-            let _ = agora_platform::ensure_private_dir(&dir.join(RESULTS));
-            let _ = agora_platform::write_private(
-                &dir.join(RESULTS).join(id.as_str()),
-                outcome.line(now_ms).as_bytes(),
-            );
-        }
     }
 
     fn write_bound(&mut self) {
@@ -677,6 +772,80 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    /// A data folder with `agent-1` (structured, run [`RUN`]) seen, and its request `request` taken up by a look at `at`: the
+    /// outcome and the answers not written yet.
+    fn looked(name: &str, request: Request, at: u64) -> (PathBuf, Standby, Answers) {
+        let tmp = std::env::temp_dir().join(format!("agora-standby-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let l = live(&[("agent-1", RUN, true)]);
+        let mut s = Standby::open(Some(&tmp));
+        s.look(true, &l, at - 200);
+        prepare(&tmp).unwrap();
+        agora_platform::write_private(&request_path(&tmp, "agent-1"), request.line().as_bytes())
+            .unwrap();
+        let (done, answers) = s.look_unanswered(true, &l, at);
+        assert_eq!(done.len(), 1);
+        (tmp, s, answers)
+    }
+
+    /// t-15520: `path` held as a virus scanner or an indexer may: shared for read only, so it cannot be replaced meanwhile (a plain
+    /// `std::fs::File` shares delete and keeps nobody out). Windows only: elsewhere an open file keeps nobody out anyway.
+    #[cfg(windows)]
+    fn hold_unshared(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path)
+            .unwrap()
+    }
+
+    fn answer_of(tmp: &Path) -> (Outcome, u64) {
+        Outcome::parse(&std::fs::read_to_string(result_path(tmp, "agent-1")).unwrap()).unwrap()
+    }
+
+    /// t-15520: an answer whose result file another program holds for a moment (on Windows a virus scanner, an indexer, a backup) is
+    /// written once it is let go, not dropped. Windows only: elsewhere nothing holds a file.
+    #[cfg(windows)]
+    #[test]
+    fn an_answer_whose_file_is_held_for_a_moment_is_written_once_it_is_let_go() {
+        let (tmp, _s, answers) = looked("held", Request::On(1_000), 1_200);
+        agora_platform::write_private(
+            &result_path(&tmp, "agent-1"),
+            Outcome::Off.line(500).as_bytes(),
+        )
+        .unwrap();
+        let held = hold_unshared(&result_path(&tmp, "agent-1"));
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        // Far more than the moment it is held: the test is about waiting, not about the constant.
+        answers.write(&Mutex::default(), Duration::from_secs(30));
+        letting_go.join().unwrap();
+        assert_eq!(answer_of(&tmp), (Outcome::Bound(RUN), 1_200));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// t-15520: a later look's answer written first is not replaced by an earlier look's written after it.
+    #[test]
+    fn an_older_answer_never_takes_a_newer_ones_place() {
+        let (tmp, mut s, older) = looked("order", Request::On(1_000), 1_200);
+        agora_platform::write_private(
+            &request_path(&tmp, "agent-1"),
+            Request::Off(1_300).line().as_bytes(),
+        )
+        .unwrap();
+        let (done, newer) = s.look_unanswered(true, &live(&[("agent-1", RUN, true)]), 1_400);
+        assert_eq!(done, [(id("agent-1"), Outcome::Off)]);
+        let answered = Mutex::default();
+        newer.write(&answered, Duration::ZERO);
+        older.write(&answered, Duration::ZERO);
+        assert_eq!(answer_of(&tmp), (Outcome::Off, 1_400));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// ADR-0167 point 4: the reach file holds what the node last said, is written only when that changes, names only the enrolled

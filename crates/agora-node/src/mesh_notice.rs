@@ -536,6 +536,11 @@ pub struct Notices {
     /// ADR-0167: the owner's standby enrollments, and whether the node's policy `mesh.standby` allows them (off until
     /// [`Self::set_standby`]).
     standby: Mutex<(bool, crate::mesh_standby::Standby)>,
+    /// t-15520: the look time of the newest standby answer written for each agent ([`crate::mesh_standby::Answers::write`]).
+    standby_answered: Arc<Mutex<std::collections::BTreeMap<AgentId, u64>>>,
+    /// t-15520: how long a round of standby answers waits for a held file (`None`: [`crate::mesh_standby::ANSWER_PATIENCE`]); tests
+    /// lengthen it.
+    standby_patience: Mutex<Option<Duration>>,
     /// ADR-0167 point 4: the enrolled agents as the broker was last told ([`Self::standby_changed`]).
     standby_told: Mutex<std::collections::BTreeSet<AgentId>>,
     /// ADR-0167 Amendment A: the running agents and runs at the last look ([`Self::runs_changed`]).
@@ -801,14 +806,43 @@ impl Notices {
         live: &std::collections::BTreeMap<AgentId, crate::mesh_standby::Live>,
         now_ms: u64,
     ) -> Vec<(AgentId, crate::mesh_standby::Outcome)> {
-        let mut g = self.standby();
-        let allowed = g.0;
-        g.1.look(allowed, live, now_ms)
+        let (done, answers) = {
+            let mut g = self.standby();
+            let allowed = g.0;
+            g.1.look_unanswered(allowed, live, now_ms)
+        };
+        // t-15520: written outside the standby lock and off the supervising thread that looks, so a result file another program
+        // holds for a moment (on Windows a virus scanner, an indexer, a backup) is waited for without holding up anything else.
+        if !answers.is_empty() {
+            let answered = Arc::clone(&self.standby_answered);
+            let patience = self
+                .standby_patience
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or(crate::mesh_standby::ANSWER_PATIENCE);
+            let spare = answers.clone();
+            let spawned = std::thread::Builder::new()
+                .name("agora-standby-answer".into())
+                .spawn(move || answers.write(&answered, patience));
+            if spawned.is_err() {
+                // No thread: one try each, at once, and none while another round writes (this thread may not wait for it).
+                spare.try_write(&self.standby_answered);
+            }
+        }
+        done
     }
 
     /// ADR-0167: the live runs, noted at every look (when each was first seen), without the supervisor.
     pub fn standby_note_runs(&self, runs: impl Iterator<Item = [u8; 16]> + Clone, now_ms: u64) {
         self.standby().1.note_runs(runs, now_ms);
+    }
+
+    /// t-15520: how long a round of standby answers waits for a held result file, for tests on a loaded machine.
+    pub fn set_standby_answer_patience(&self, patience: Duration) {
+        *self
+            .standby_patience
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(patience);
     }
 
     /// ADR-0167: the standby budget, for tests that cannot wait an hour.
@@ -2401,6 +2435,69 @@ mod tests {
     }
 
     const SEC: Duration = Duration::from_secs(1);
+
+    /// t-15520: a standby answer whose result file another program holds is written later, on a thread of its own: the look (on
+    /// the node's supervising thread) does not wait for it. Windows only: elsewhere nothing holds a file.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_standby_answer_holds_up_no_look() {
+        use crate::mesh_standby::{prepare, request_path, result_path, Live, Outcome, Request};
+        let tmp =
+            std::env::temp_dir().join(format!("agora-notice-standby-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let n = Notices::default();
+        n.set_standby(true, Some(&tmp));
+        n.set_standby_answer_patience(Duration::from_secs(60));
+        let run = [7; 16];
+        let live: std::collections::BTreeMap<AgentId, Live> = [(
+            AgentId::new("agent-1"),
+            Live {
+                run,
+                structured: true,
+                terminal: false,
+            },
+        )]
+        .into();
+        assert!(n.standby_look(&live, 1_000).is_empty());
+        prepare(&tmp).unwrap();
+        let result = result_path(&tmp, "agent-1");
+        agora_platform::write_private(&result, Outcome::Off.line(500).as_bytes()).unwrap();
+        agora_platform::write_private(
+            &request_path(&tmp, "agent-1"),
+            Request::On(1_100).line().as_bytes(),
+        )
+        .unwrap();
+        // Held as a virus scanner may: shared for read only (a plain `std::fs::File` shares delete and keeps nobody out).
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&result)
+                .unwrap()
+        };
+        let start = Instant::now();
+        let done = n.standby_look(&live, 1_200);
+        let took = start.elapsed();
+        assert_eq!(done, [(AgentId::new("agent-1"), Outcome::Bound(run))]);
+        // Held for 3 s: a look that waited for it would take that long.
+        std::thread::sleep(Duration::from_secs(3).saturating_sub(start.elapsed()));
+        drop(held);
+        assert!(took < Duration::from_millis(2_500), "{took:?}");
+        let end = Instant::now() + Duration::from_secs(30);
+        let answer = loop {
+            let answer = std::fs::read_to_string(&result)
+                .ok()
+                .and_then(|t| Outcome::parse(&t));
+            if answer.is_some_and(|(_, at)| at == 1_200) || Instant::now() > end {
+                break answer;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(answer, Some((Outcome::Bound(run), 1_200)));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn neither_notice_route_carries_a_sender_id() {
