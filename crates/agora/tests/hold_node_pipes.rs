@@ -939,11 +939,12 @@ fn inbox_folder(rig: &Rig) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The runs' message files in the inbox folder; ADR-0147's read marks beside them (`<run>.read`) are [`read_marks`].
+/// The runs' message files in the inbox folder; ADR-0147's read marks beside them (`<run>.read`) are [`read_marks`],
+/// and `<run>.read-also` holds what was read above the mark (t-15593; every run has one).
 fn inbox_files(rig: &Rig) -> Vec<String> {
     inbox_folder(rig)
         .into_iter()
-        .filter(|n| !n.ends_with(".read"))
+        .filter(|n| !n.ends_with(".read") && !n.ends_with(".read-also"))
         .collect()
 }
 
@@ -1039,9 +1040,9 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
     wait_for("the ended run's inbox file to go", || {
         inbox_files(&rig).is_empty()
     });
-    // ADR-0147: its read mark goes with it.
+    // ADR-0147: its read mark goes with it, and what it read above that (t-15593).
     wait_for("the ended run's read mark to go", || {
-        read_marks(&rig).is_empty()
+        inbox_folder(&rig).is_empty()
     });
     drop(node);
 }

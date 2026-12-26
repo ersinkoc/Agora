@@ -2839,10 +2839,14 @@ fn a_kept_agent_hears_the_mesh_after_its_node_restarts_through_the_cursor_it_car
         .unwrap()
         .is_empty());
 
-    // The node stops (its endpoints close, as its process ending would) and the next one takes both agents up.
-    node.mesh.unregister(&AgentId::new(kept.clone()));
-    node.mesh.unregister(&AgentId::new(peer.clone()));
+    // The node stops and the next one takes both agents up. As `agora node` stops: the node's stop writes the inboxes and what was read
+    // of them, and its agents' endpoints close only when its process ends after that. Closed first, what the agent read last may not
+    // have been written yet (the writer's pass comes every 50 ms), and it would be shown once more (t-15601).
+    let mesh = std::sync::Arc::clone(&node.mesh);
     drop(node);
+    mesh.unregister(&AgentId::new(kept.clone()));
+    mesh.unregister(&AgentId::new(peer.clone()));
+    drop(mesh);
     let node = rig.node();
     assert!(node.mesh.is_registered(&AgentId::new(kept.clone())));
     let end = Instant::now() + Duration::from_secs(15);

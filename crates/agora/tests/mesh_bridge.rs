@@ -1043,6 +1043,10 @@ fn an_open_wait_gets_its_message_from_the_real_node_that_comes_back() {
     let first = say(&server, "before");
     let mut client = Client::start(&socket);
     client.initialize();
+    // The agent reads it: an item it was never handed comes back from below `since` too (t-15601).
+    client.request("tools/call", json!({"name": "inbox", "arguments": {}}));
+    let a = client.answer(Duration::from_secs(15)).expect("the inbox");
+    assert!(inbox(&a).iter().any(|m| m["body"] == "before"), "{a}");
     // What the bridge answers by itself when the time is over is what the node answers.
     let id = client.request(
         "tools/call",
