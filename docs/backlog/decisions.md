@@ -29,6 +29,9 @@ this page's history at 3284eebb2).
 - [ADR-0206](../adr/0206-which-board-can-read-a-task.md) (t-13517). A window shows a machine's own card but says the task is gone when it
   is opened. The hub could say which board can read a card before a window offers anything. We recommend option A of the record: one
   read-only question to the hub. Schema: one request and one answer. It was never put to the maintainer.
+- [ADR-0214](../adr/0214-a-person-stops-what-an-agent-left-running.md) (t-12751). The window counts the programs an agent left running but
+  cannot say which, nor end one. We recommend a list from which the owner stops the ones they tick, on Linux and Windows (a Mac cannot
+  tell). The alternatives are one button for all of them, or leaving it as it is. Schema: two requests and two answers.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
