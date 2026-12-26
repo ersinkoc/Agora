@@ -1,1 +1,0 @@
-- Restarting an ended Claude agent goes on with the whole conversation when Claude Code moved it into a new file while it ran. Until now the restart began from the older file, without what was said since.

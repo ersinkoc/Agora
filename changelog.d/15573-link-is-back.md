@@ -1,1 +1,0 @@
-- The node's log says when the connection to your Agora is back, after how many seconds and how many tries.

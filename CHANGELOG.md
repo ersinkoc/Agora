@@ -6,6 +6,57 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.104
+
+### In short
+- Restarting an ended Claude agent brings the whole conversation back also when Claude Code had moved it into a new file.
+- An OpenCode agent starts without a wait of half a minute and has Agora's tools from the start. If it cannot reach its AI service, its chat says so.
+- When a machine is very busy, a restart or an update of Agora waits for the agents that kept running, instead of showing them as interrupted.
+- The activity log shows when someone made a sign-in code for a team member.
+- You can set how often messages from other agents may wake an agent on a machine.
+- On a Mac, a job says how much processor it uses, as on Linux and Windows.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Your agents through a restart or an update
+- When a machine is so busy that Agora's helper process, which keeps the agents running, takes 10 to 30 seconds to answer, a restart or an update of Agora now waits for it. Before, Agora came up without those agents: they ran on, but were shown as interrupted until it started once more.
+- A machine that brings its agents back by itself in folders its owner listed (`resume.folders`) starts also when such a folder lies on a network drive that does not answer. The agent there comes back once the drive answers.
+- Restarting an ended Claude agent goes on with the whole conversation when Claude Code moved it into a new file while it ran. Before, the restart began from the older file, without what was said since.
+- When the power goes in the middle of an update that changes your Agora's database, the next start again keeps a copy of the database from before, so the update can still be taken back. This update does not change the database's form.
+- A shared tool that replaces its own program while it runs is no longer started a second time.
+
+### Your agents and their messages
+- An OpenCode agent starts without a wait of half a minute, and has Agora's tools for working with the other agents from the start.
+- When an agent such as OpenCode cannot reach its AI service and keeps trying without a word, its chat now says so after half a minute, with the last errors it wrote. Before, it only looked busy.
+- Two lines in a machine's policy file set how often messages from other agents may wake an agent there. `mesh.wakes_per_hour` is the most times in an hour (1 to 60, usually 20), and `mesh.wake_quiet` how long nobody may have typed in its terminal before (`30s` to `1h`, usually 2 minutes). More wakes use more of your plan. Where Agora knows how much of the plan is used, an agent near its limit gets no more than the usual number. `agora doctor` names the numbers and a line that Agora did not take.
+- Waiting messages to a chat agent keep their order when the agent begins a turn by itself just as its last one ended. After Stop in that moment the next waiting message is sent, and the queue no longer stands still.
+- In a flow whose decision step is written above its check, a task that passed the check now goes on to the reviewer. Before, it was put back on the board and given out again as if the check had failed.
+- An agent whose inbox is full keeps the notice that a message of its own did not arrive. Before, the next message from that machine could push the notice out unread.
+- A stray escape character in an agent's error output no longer joins two lines or leaves formatting codes in the message.
+
+### Machines and your Agora
+- The activity log now shows when someone made a sign-in code for a team member with `agora hub user login`. Before, only the use of the code was shown. The code itself is never in the log.
+- On a Mac, a job an agent runs (a build, a test) says how much processor it uses while it runs, and how much processor time it took when it is over, as on Linux and Windows.
+- A Mac that came back from an update with its old version and is switched off later is no longer said to be kept off the local network by macOS.
+- A machine's log (`node.log`) says when the connection to your Agora is back, after how many seconds and how many tries.
+- The list of workspaces opens also when a network drive no longer answers. If an agent's folder lies there, every workspace counts as in use and none is removed until the drive answers. A workspace whose own project lies there is shown with "Git could not answer" and stays.
+- Agent packages whose archive pads file sizes and permissions with spaces now unpack correctly. On Windows, installing stops if an archive contains a link whose target cannot be read.
+- Preview cookies with a very long lifetime now last until the preview ends instead of expiring at once.
+
 ## 0.3.103
 
 ### In short

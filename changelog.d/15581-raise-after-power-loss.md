@@ -1,1 +1,0 @@
-- When the power goes in the middle of an update of a hub, the next start again keeps a copy of the database of before, so the update can still be taken back.

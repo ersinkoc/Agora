@@ -1,1 +1,0 @@
-- The list of workspaces opens also when a network drive no longer answers. If an agent's folder lies there, every workspace counts as in use and none is removed until the drive answers. A workspace whose own project lies there is shown with "Git could not answer" and stays.

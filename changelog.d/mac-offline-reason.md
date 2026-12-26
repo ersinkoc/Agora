@@ -1,1 +1,0 @@
-- A Mac that came back from an update with its old version and is switched off later is no longer said to be kept off the local network by macOS.

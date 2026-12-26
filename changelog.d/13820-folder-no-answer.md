@@ -1,1 +1,0 @@
-- A machine that brings its agents back by itself in folders its owner listed (`resume.folders`) starts also when such a folder lies on a network drive that does not answer. The agent there comes back once the drive answers.

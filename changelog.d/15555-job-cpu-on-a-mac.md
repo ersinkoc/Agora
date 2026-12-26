@@ -1,1 +1,0 @@
-- On a Mac, a job an agent runs (a build, a test) says how much processor it uses while it runs, and how much processor time it took when it is over, as on Linux and Windows.

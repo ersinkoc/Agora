@@ -1,1 +1,0 @@
-- Waiting messages to a chat agent keep their order when the agent begins a turn by itself just as its last one ended. After Stop in that moment the next waiting message is sent and the queue no longer stands still.
