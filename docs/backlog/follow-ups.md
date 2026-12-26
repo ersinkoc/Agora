@@ -489,6 +489,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
   did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
   on Windows and macOS (Claude Code and Codex) are still owed (**win**, **mac**).
+- **The first opening of the 3D Office on Windows holds the page twice** (measured 2026-12-25, main `76c412b49`, headless Chrome over
+  Direct3D 11, 6 agents, five cold runs a card; no need to mend it now). Cold, the picture comes after 0.85 to 0.98 s, with two blocks
+  one after the other, 295 to 363 ms and 225 to 292 ms (Intel UHD and RTX 3080 Laptop). About 0.5 s of it is `getProgramInfoLog` for 12
+  shader programs, by reading the wait for the driver's compile. The same page loaded again: 0.41 to 0.53 s, longest block 114 ms. An idea,
+  not tried: three.js' `compileAsync` before the first draw. Not measured: the desktop app's WebView2, a window on the screen.
 - **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
