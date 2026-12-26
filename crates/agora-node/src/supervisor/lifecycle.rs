@@ -873,7 +873,7 @@ impl Supervisor {
     pub fn tick(&mut self, now: Instant) -> Vec<SupervisorEvent> {
         let mut events = Vec::new();
         // ADR-0118 Amendment D: this tick's restarts look for forked sessions' conversations for this long, all together.
-        self.fork_look_until = Instant::now() + FORK_LOOK;
+        self.fork_look_until = Instant::now() + self.fork_look;
         // ADR-0094: every plain terminal that is due is looked at in this one tick.
         self.front_round = (now >= self.front_next).then(|| {
             self.front_next = now + FOREGROUND_EVERY;

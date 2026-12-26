@@ -2415,6 +2415,8 @@ pub struct Supervisor {
     /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
     /// set at the start of each tick), so a storm of restarts never holds the lock longer than that.
     fork_look_until: Instant,
+    /// [`FORK_LOOK`]; a test sets its own ([`Supervisor::set_fork_look`]).
+    fork_look: Duration,
     /// ADR-0094: when the next round of looks at plain terminals is due, how many there were, and this tick's, when it is one.
     front_next: Instant,
     front_rounds: u64,
@@ -2520,6 +2522,7 @@ impl Supervisor {
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
             fork_look_until: Instant::now(),
+            fork_look: FORK_LOOK,
             front_next: Instant::now(),
             front_rounds: 0,
             front_round: None,

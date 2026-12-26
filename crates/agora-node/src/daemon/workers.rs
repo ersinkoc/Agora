@@ -3524,7 +3524,10 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
         std::fs::write(other.0.join("a.txt"), "changed\n").unwrap();
         let round = Instant::now();
         let kept = refresh.check(&slow.0, bound);
-        let fresh = refresh.check(&other.0, bound).expect("the other counted");
+        // Its own long limit: what is asked is that the slow one leaves it its turn, not how fast a busy machine's git is.
+        let fresh = refresh
+            .check(&other.0, REFRESH_GIT_TIME)
+            .expect("the other counted");
         let took = round.elapsed();
         assert_eq!(kept.as_ref(), Some(&counted), "{took:?}");
         assert_eq!((fresh.files_changed, fresh.insertions), (1, 1));

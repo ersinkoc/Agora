@@ -214,6 +214,8 @@ impl Env {
         });
         sup.register(m);
         sup.set_accounts(self.store.clone());
+        // The node's own 50 ms run out when a busy machine stalls (ci.yml run 51854103315); what they are for has its own test.
+        sup.set_fork_look(Duration::from_secs(10));
         sup
     }
 
@@ -606,6 +608,25 @@ fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_fork
     let (from, new) = forked(launches[0].split(" --settings").next().unwrap(), "R");
     assert_eq!(from, HELD);
     assert_ne!(new, unrecorded);
+    sup.stop(&id).unwrap();
+}
+
+/// ADR-0118 Amendment D: the look for a forked session's conversation is bounded; with no time left nothing is proved, and the restart
+/// resumes the agent's own session.
+#[test]
+fn a_restart_without_time_to_look_resumes_the_agents_own_session() {
+    let Some(e) = Env::new("nolook") else {
+        return;
+    };
+    e.conversation(HELD);
+    let mut sup = e.supervisor(Tool::FailsLater, true, true);
+    sup.set_fork_look(Duration::ZERO);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 2);
+    assert_eq!(launches.len(), 2, "{launches:?}");
+    let (from, first) = forked(&launches[0], "R");
+    assert_eq!(from, HELD);
+    assert_eq!(forked(&launches[1], "R").0, first);
     sup.stop(&id).unwrap();
 }
 

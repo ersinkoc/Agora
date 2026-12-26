@@ -3028,6 +3028,12 @@ impl Supervisor {
         self.fork_hook = Some(hook);
     }
 
+    /// Tests: how long a tick's restarts may look for forked sessions' conversations, so a machine that stalls does not decide it.
+    #[doc(hidden)]
+    pub fn set_fork_look(&mut self, look: Duration) {
+        self.fork_look = look;
+    }
+
     /// Lets go of the launch and abort hooks, for a node that has stopped: they hold the node's mesh, which holds what holds this
     /// supervisor, so in a process that goes on (a test, an embedding) the mesh, and the agents' endpoints it locks, would never be
     /// let go otherwise.
