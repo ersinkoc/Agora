@@ -5358,8 +5358,35 @@ pub fn process_stats(pid: u32) -> io::Result<ProcessStats> {
 /// went through: measured 2026-12-20). A member that ended between the table and its reading counts for nothing; a tree that is gone
 /// entirely is `NotFound`.
 pub fn tree_memory_bytes(root: u32) -> io::Result<u64> {
+    tree_used(root).map(|used| used.memory_bytes)
+}
+
+/// What a process tree uses, by one reading of the process table ([`tree_used`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeUsed {
+    /// As [`tree_memory_bytes`] says it.
+    pub memory_bytes: u64,
+    /// The CPU time of its members, and on macOS of those that ended below one of them and were collected (a build's compilers). One whose
+    /// parent ended first is counted no more, so a later reading can say less.
+    pub cpu_usec: u64,
+}
+
+/// The CPU time in microseconds of process `pid`, on macOS with that of the processes below it that ended.
+pub fn process_cpu_usec(pid: u32) -> io::Result<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::cpu_with_ended_usec(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        process_stats(pid).map(|s| (s.cpu_seconds * 1e6) as u64)
+    }
+}
+
+/// The memory ([`tree_memory_bytes`]) and CPU time of `root` and all below it.
+pub fn tree_used(root: u32) -> io::Result<TreeUsed> {
     let tree = process_tree(root)?;
-    let mut total = 0u64;
+    let mut used = TreeUsed::default();
     let mut read_any = false;
     for p in &tree {
         #[cfg(target_os = "macos")]
@@ -5367,12 +5394,15 @@ pub fn tree_memory_bytes(root: u32) -> io::Result<u64> {
         #[cfg(not(target_os = "macos"))]
         let one = process_stats(p.pid).map(|s| s.rss_bytes);
         if let Ok(bytes) = one {
-            total = total.saturating_add(bytes);
+            used.memory_bytes = used.memory_bytes.saturating_add(bytes);
             read_any = true;
+        }
+        if let Ok(usec) = process_cpu_usec(p.pid) {
+            used.cpu_usec = used.cpu_usec.saturating_add(usec);
         }
     }
     if read_any {
-        Ok(total)
+        Ok(used)
     } else {
         Err(io::Error::from(io::ErrorKind::NotFound))
     }
@@ -10249,6 +10279,95 @@ mod tree_memory_tests {
             ),
             "{err:?}"
         );
+    }
+}
+
+/// t-12005: a tree's CPU time counts what ended in it, as a build's compilers do one after another.
+#[cfg(all(test, target_os = "macos"))]
+#[allow(clippy::unwrap_used)]
+mod tree_cpu_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_trees_cpu_time_counts_the_processes_that_ended_in_it() {
+        // The work is done two levels below the root, and its parent ends too.
+        let spin = "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done";
+        let mut child = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!(
+                    "/bin/sh -c '/bin/sh -c \"{}\"; :'; echo; read x; exit 0",
+                    spin.replace('$', "\\$")
+                ),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let before = children_cpu();
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut [0]).unwrap();
+        let root = child.id();
+        assert_eq!(process_tree(root).unwrap().len(), 1, "all others ended");
+        let used = tree_used(root).unwrap();
+        drop(child.stdin.take());
+        // Ended and not collected yet: still told.
+        let until = Instant::now() + Duration::from_secs(5);
+        while process_identity(root).is_ok() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let last = process_cpu_usec(root).unwrap();
+        child.wait().unwrap();
+        let system = children_cpu() - before;
+        assert!(used.cpu_usec > 50_000, "{used:?}");
+        assert!(last >= used.cpu_usec, "{last} {used:?}");
+        // The system's own sum for this child, in another unit: other tests' children may add to it, never take away.
+        assert!(last <= system + 1_000, "{last} {system}");
+    }
+
+    /// What this process's collected children used, as `getrusage` says it.
+    fn children_cpu() -> u64 {
+        // SAFETY: an all-zero rusage is a valid out-buffer, and the call only fills it.
+        let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut u) }, 0);
+        [u.ru_utime, u.ru_stime]
+            .iter()
+            .map(|t| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64)
+            .sum()
+    }
+
+    /// Not a test: what a reading of a job's tree costs (`--ignored --nocapture`).
+    #[test]
+    #[ignore = "prints a measurement"]
+    fn cost_of_reading_a_tree() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 30 & done; wait",
+            ])
+            .spawn()
+            .unwrap();
+        while process_tree(child.id()).map_or(0, |t| t.len()) < 11 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..3 {
+            let began = Instant::now();
+            for _ in 0..200 {
+                tree_used(child.id()).unwrap();
+            }
+            let tree = began.elapsed() / 200;
+            let began = Instant::now();
+            for _ in 0..10_000 {
+                process_cpu_usec(child.id()).unwrap();
+            }
+            println!(
+                "{tree:?} a tree of 11, {:?} its root",
+                began.elapsed() / 10_000
+            );
+        }
+        kill_process_tree(&mut child);
+        let _ = child.wait();
     }
 }
 

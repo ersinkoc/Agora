@@ -56,7 +56,9 @@ try {
   await mesh.tool('job_wait', { job_id: over, timeout_s: 30 });
   // Benchmarks, which take no memory cap (a test or build job is ended at once where this machine's job scopes cannot hold one), and
   // which run alone: the second waits for the first.
-  const long = await submit({ argv: ['sh', '-c', 'echo started; while :; do i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; sleep 0.2; done'], class: 'bench', note: 'runs long', timeout_s: 900 });
+  // macOS caps nothing: a test job is watched there instead, and its figures come from that (t-15555); a benchmark is not watched.
+  const watched = process.platform === 'darwin';
+  const long = await submit({ argv: ['sh', '-c', 'echo started; while :; do i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; sleep 0.2; done'], class: watched ? 'test' : 'bench', note: 'runs long', timeout_s: 900 });
   await submit({ argv: ['sh', '-c', 'sleep 1'], class: 'bench', note: 'runs alone', timeout_s: 60 });
 
   // 1. The Machines place's row.
@@ -69,7 +71,8 @@ try {
   check(/^Running · /.test(runText), `it says how long it has run ("${runText}")`);
   // Its figures need a scope of its own (docs/backlog/follow-ups.md): a machine without a user manager measures none.
   const uses = await running.locator('.machine-jobs__state', { hasText: / [KMG]B/ }).first().innerText({ timeout: 40_000 }).catch(() => '');
-  if (uses || process.env.E2E_JOB_FIGURES) check(/^Running · .* · [\d.]+ [KMG]B$/.test(uses), `and what it uses now ("${uses}")`);
+  if (watched) check(/^Running · .* · [^·]+ CPU · [\d.]+ [KMG]B\b/.test(uses), `and what it uses now ("${uses}")`);
+  else if (uses || process.env.E2E_JOB_FIGURES) check(/^Running · .* · [\d.]+ [KMG]B$/.test(uses), `and what it uses now ("${uses}")`);
   else console.log(`note a running job says no figures here (${long})`);
   const waitText = await list.locator('[data-job-state="waiting"] .machine-jobs__state').first().innerText().catch(() => '');
   check(/^Next · Waiting to run alone$/.test(waitText), `the exclusive job waits and says why ("${waitText}")`);

@@ -38,5 +38,6 @@ reload and reconnect. The test did not establish the cause of the first observat
 Added on 2026-12-26: a likely cause. The language is changed in Settings, which takes the chat off the screen, and in 0.3.97 only the
 chat on the screen kept its words over a reload. A reload made in Settings loses them in 0.3.97 and keeps them since 0.3.98 (t-13750),
 run in a test of the message box. Whether that reload was made in Settings was not written down.
+One narrow way stays, by reading: a message box drawn while the window does not know the agent's folder loses its words when it is left.
 
 With different checkout names the project room and the posted row used different names for one project (F519161).

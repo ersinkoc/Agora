@@ -4199,6 +4199,29 @@ pub(crate) unsafe fn lower_priority() -> io::Result<()> {
 /// ADR-0197: the memory footprint of process `pid`, as the system's own accounting and Activity Monitor read it (`ri_phys_footprint`):
 /// it counts pages the system compressed or swapped, which a resident size drops under memory pressure.
 pub(crate) fn footprint(pid: u32) -> io::Result<u64> {
+    rusage(pid).map(|info| info.ri_phys_footprint)
+}
+
+/// The CPU time in microseconds of process `pid` and of every process below it that ended and was collected, as the system adds them up
+/// (`ri_child_*`: a parent takes over what its child used and had taken over itself). One that ended and is not collected yet still
+/// answers.
+pub(crate) fn cpu_with_ended_usec(pid: u32) -> io::Result<u64> {
+    let info = rusage(pid)?;
+    let ticks = [
+        info.ri_user_time,
+        info.ri_system_time,
+        info.ri_child_user_time,
+        info.ri_child_system_time,
+    ]
+    .iter()
+    .fold(0u64, |sum, n| sum.saturating_add(*n));
+    // Mach time units, not nanoseconds, on Apple silicon.
+    let (numer, denom) = timebase();
+    let ns = u128::from(ticks) * u128::from(numer) / u128::from(denom.max(1));
+    Ok(u64::try_from(ns / 1000).unwrap_or(u64::MAX))
+}
+
+fn rusage(pid: u32) -> io::Result<libc::rusage_info_v2> {
     // SAFETY: an all-zero rusage_info_v2 is a valid buffer for the kernel to fill.
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     // SAFETY: the buffer is a live rusage_info_v2, which is what flavor 2 fills.
@@ -4212,7 +4235,7 @@ pub(crate) fn footprint(pid: u32) -> io::Result<u64> {
     if r != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(info.ri_phys_footprint)
+    Ok(info)
 }
 
 /// Whether this process's disk I/O policy is the throttled one (macOS can read only its own).

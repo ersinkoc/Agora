@@ -96,7 +96,7 @@ pub struct Used {
 pub struct Outcome {
     pub ended: Ended,
     pub duration: Duration,
-    /// Where its scope could be read.
+    /// Where its scope or its tree could be read.
     pub memory_peak_bytes: Option<u64>,
     pub cpu_ms: Option<u64>,
     /// The cap it ran under, read back from its scope; `None`: no cap.
@@ -259,12 +259,14 @@ impl Scope {
     }
 }
 
-/// A job's memory where the runner has to watch it itself ([`Place::memory_watch`]).
+/// A job's memory and CPU time where the runner has to watch it itself ([`Place::memory_watch`]).
 struct Watched {
     /// The last read.
     now: Option<u64>,
     /// The most read so far.
     peak: Option<u64>,
+    /// The most CPU time read so far: what ended apart from the tree leaves a later reading.
+    cpu_usec: u64,
     read_at: Option<Instant>,
 }
 
@@ -275,11 +277,21 @@ impl Watched {
         if self.read_at.is_some_and(|t| t.elapsed() < WATCH_EVERY) {
             return false;
         }
-        let now = agora_platform::tree_memory_bytes(pid).ok();
+        let used = agora_platform::tree_used(pid).ok();
+        let now = used.map(|u| u.memory_bytes);
         self.read_at = Some(Instant::now());
         self.now = now;
         self.peak = self.peak.max(now);
+        self.cpu_usec = self.cpu_usec.max(used.map_or(0, |u| u.cpu_usec));
         now.is_some_and(|n| n > max)
+    }
+
+    /// The job's own process with all that ended below it, read before each look whether it ended: then it is asked for the last time,
+    /// and by then it has taken over what the others used. A job shorter than [`WATCH_EVERY`] is told by this alone.
+    fn own_cpu(&mut self, pid: u32) {
+        self.cpu_usec = self
+            .cpu_usec
+            .max(agora_platform::process_cpu_usec(pid).unwrap_or(0));
     }
 }
 
@@ -550,6 +562,7 @@ fn run_timed(
     let mut watched = Watched {
         now: None,
         peak: None,
+        cpu_usec: 0,
         read_at: None,
     };
     // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
@@ -620,9 +633,9 @@ fn run_timed(
                 })
             } else {
                 watched.now.map(|memory_bytes| Used {
+                    cpu_ms: watched.cpu_usec / 1000,
                     memory_bytes,
                     memory_peak_bytes: watched.peak.unwrap_or(0),
-                    ..Used::default()
                 })
             };
             if let Some(used) = used {
@@ -638,6 +651,9 @@ fn run_timed(
         } else {
             None
         };
+        if place.memory_watch.is_some() {
+            watched.own_cpu(pid);
+        }
         let looked = agora_platform::try_wait_tree(&mut child, &tree);
         if let (Ok(None), Some(moment), Some(told)) = (&looked, moment, place.on_alive) {
             told_alive = Some(Instant::now());
@@ -726,7 +742,8 @@ fn run_timed(
             .max(reached),
         cpu_ms: found
             .then_some(scope.cpu_usec / 1000)
-            .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000)),
+            .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000))
+            .or(place.memory_watch.map(|_| watched.cpu_usec / 1000)),
         // A scope this process made was proved before the job ran, also for a job over before the first look.
         memory_cap_bytes: place
             .memory_cap
@@ -1539,8 +1556,8 @@ mod tests {
         }
     }
 
-    /// t-12005: a running job's use is told while it runs, where its thread can read it: from its scope with its CPU time, or (macOS)
-    /// from the tree it watches, memory alone.
+    /// t-12005: a running job's use is told while it runs, where its thread can read it: from its scope, or (macOS) from the tree it
+    /// watches.
     #[cfg(unix)]
     #[test]
     fn a_running_jobs_use_is_told_where_it_can_be_read() {
@@ -1553,7 +1570,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let tell = |u: Used| {
             told.borrow_mut().push(u);
-            if u.memory_bytes > 0 && (u.cpu_ms > 0 || !scoped) {
+            if u.memory_bytes > 0 && u.cpu_ms > 0 {
                 stop.store(true, Ordering::SeqCst);
             }
         };
@@ -1570,6 +1587,25 @@ mod tests {
         assert_eq!(out.ended, Ended::Cancelled, "{:?}", told.borrow());
         let last = *told.borrow().last().unwrap();
         assert!(last.memory_peak_bytes >= last.memory_bytes, "{last:?}");
+        assert!(out.cpu_ms >= Some(last.cpu_ms), "{out:?} {last:?}");
+    }
+
+    /// t-12005: a watched job (macOS) says at its end the CPU time of all it ran, also of a child that did the work and ended, and of a
+    /// job over before its tree was read a second time.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_watched_job_says_the_cpu_time_of_all_it_ran() {
+        if !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mut p = place(&root, "cpu");
+        p.memory_watch = Some(1 << 30);
+        let (_l, file) = log_in(&root);
+        let work = "/bin/sh -c 'i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done'; true";
+        let out = run(&job(work), &p, file, &no_secrets, &AtomicBool::new(false));
+        assert_eq!(out.ended, Ended::Exit(0));
+        assert!(out.cpu_ms >= Some(50), "{out:?}");
     }
 
     /// t-12690: where the system holds a job to no memory cap (macOS), one whose tree passes its limit is ended, a child that grows
