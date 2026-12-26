@@ -1,0 +1,1 @@
+- A tool shared with your agents no longer starts a second time beside itself when its program had replaced itself with another one while it ran.

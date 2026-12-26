@@ -20,6 +20,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::{Class, Ended};
+use crate::spawn_record::{end_as_it_is, same_process, still_runs, Ending};
 
 /// How much of a job's output its log holds from the start.
 pub const LOG_HEAD: u64 = 32 << 20;
@@ -317,9 +318,7 @@ pub(super) fn end_with_apart(
             continue;
         }
         for m in below {
-            if !apart.contains(&m) {
-                apart.push(m);
-            }
+            keep_once(&mut apart, m);
         }
     }
     end();
@@ -327,19 +326,34 @@ pub(super) fn end_with_apart(
     for i in 0..apart.len() {
         let since = in_groups_of_their_own(apart[i].pid, job);
         // Asked after the look: a pid given to another process since names a stranger, and so does all below it.
-        if !agora_platform::process_still_running(&apart[i]) {
+        if !still_runs(&apart[i]) {
             continue;
         }
         for new in since {
-            if !apart.contains(&new) {
-                apart.push(new);
-            }
+            keep_once(&mut apart, new);
         }
     }
     apart
         .iter()
-        .filter(|m| agora_platform::kill_process_if_same(m).unwrap_or(false))
+        .filter(|m| matches!(end_now(m), Ending::Ended))
         .count()
+}
+
+/// Adds `m`, or puts it in the place of the older reading of the same process, whose name or group may have changed since.
+fn keep_once(apart: &mut Vec<agora_platform::ProcessIdentity>, m: agora_platform::ProcessIdentity) {
+    match apart.iter_mut().find(|a| same_process(a, &m)) {
+        Some(older) => *older = m,
+        None => apart.push(m),
+    }
+}
+
+/// Ends the process `m` names, read moments ago, also when it replaced its program since ([`crate::spawn_record::end_as_it_is`]).
+pub(super) fn end_now(m: &agora_platform::ProcessIdentity) -> Ending {
+    end_as_it_is(
+        m.clone(),
+        &agora_platform::process_identity,
+        &agora_platform::kill_process_if_same,
+    )
 }
 
 /// Whether the scope at `dir` holds exactly the cap `cap` (Linux `memory.max`): never "about" it, so a cap that did not apply is caught.
@@ -835,6 +849,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     use super::*;
+
+    /// A process read again takes the place of its older reading, so the end reaches the group it leads by now; another process with its
+    /// number stands beside it.
+    #[test]
+    fn a_process_read_again_counts_as_it_is_now() {
+        let p = |started: u64, group: u32, name: &str| agora_platform::ProcessIdentity {
+            pid: 70,
+            group,
+            started,
+            boot: "b".into(),
+            name: name.into(),
+        };
+        let mut apart = vec![p(5, 60, "sh")];
+        keep_once(&mut apart, p(5, 70, "sleep"));
+        assert_eq!(apart, [p(5, 70, "sleep")]);
+        keep_once(&mut apart, p(6, 70, "sleep"));
+        assert_eq!(apart, [p(5, 70, "sleep"), p(6, 70, "sleep")]);
+    }
+
+    /// t-14062: a helper in a group of its own that replaces its program between the look and the end is ended all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_changes_its_program_as_its_job_ends_is_ended() {
+        use std::os::unix::process::CommandExt as _;
+        let mut helper = std::process::Command::new("/bin/sh")
+            .args(["-c", "read go; exec sleep 60"])
+            .stdin(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = helper.id();
+        let name = || agora_platform::process_identity(pid).map(|p| p.name).ok();
+        let before = name();
+        let mut go = helper.stdin.take().unwrap();
+        let mut changed = false;
+        let ended = end_with_apart(
+            &[pid],
+            1,
+            |_| true,
+            || {
+                go.write_all(b"\n").unwrap();
+                let until = Instant::now() + Duration::from_secs(20);
+                while name() == before && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                changed = name() != before;
+            },
+        );
+        let _ = helper.kill();
+        helper.wait().unwrap();
+        assert!(changed, "it became another program");
+        assert_eq!(ended, 1);
+    }
 
     fn checkout() -> (tempfile_dir::Dir, PathBuf) {
         let d = tempfile_dir::Dir::new();

@@ -435,6 +435,14 @@ pub(crate) fn runs_as(
     }
 }
 
+/// Whether the process `recorded` names runs now, also under another name ([`runs_as`]); not when the system does not say.
+pub(crate) fn still_runs(recorded: &ProcessIdentity) -> bool {
+    matches!(
+        runs_as(recorded, &agora_platform::process_identity),
+        Ok(Some(_))
+    )
+}
+
 /// How often [`end_as_it_is`] tries to end one process whose name changes under it.
 const END_TRIES: usize = 3;
 

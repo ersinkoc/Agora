@@ -280,7 +280,8 @@ as this user can already read those values and end the user's processes themselv
 On Linux a wrong match needs the pid to come round again within the same tick. On macOS and Windows a clock set back would also have
 to land on the same microsecond or 100 ns unit.
 
-**Not changed.** Shared items and jobs compare the name in their own code; the same reasoning fits them, but they are a separate step.
+**Shared items and jobs** follow the same rule since 2026-12-26: a shared server that replaced its own program keeps its binding, so no
+second one starts beside it, and a job's end reaches a helper that changed its program between the look and the end.
 
 **From the build** (t-15508). The window and the CLI keep their words for the refusal with the process number: a machine with an earlier version
 still answers with it.

@@ -1829,7 +1829,7 @@ impl SharedItems {
             }
             if let Some(inst) = &l.instance {
                 let alive = match &inst.process {
-                    Some(p) => agora_platform::process_still_running(p),
+                    Some(p) => crate::spawn_record::still_runs(p),
                     None => !inst.dropped,
                 };
                 if alive {
@@ -2073,7 +2073,7 @@ impl SharedItems {
                     if inst
                         .process
                         .as_ref()
-                        .is_some_and(agora_platform::process_still_running) =>
+                        .is_some_and(crate::spawn_record::still_runs) =>
                 {
                     inst.dropped = true;
                 }
@@ -2486,7 +2486,7 @@ impl SharedItems {
             let instance = match e.get("instance") {
                 None | Some(Value::Null) => None,
                 Some(Value::Object(o)) => match process_from_json(o) {
-                    Some(p) if agora_platform::process_still_running(&p) => Some(Instance {
+                    Some(p) if crate::spawn_record::still_runs(&p) => Some(Instance {
                         generation: 1,
                         process: Some(p),
                         dropped: true,
@@ -4869,6 +4869,79 @@ mod tests {
         assert_eq!(s.launch("agent-1", "db", &id), Err("unknown_launch"));
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    /// t-14062: a server whose program replaced itself in place (an `env node` script, a shell's `exec`) is still that server: no second one
+    /// beside it, not after its launcher went, nor after the node's restart.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_server_that_changed_its_program_is_still_running() {
+        use std::io::Write as _;
+        let d = temp("server-exec");
+        let opened = || {
+            let s = open(
+                &d,
+                SharePolicy {
+                    secrets: ["DB".to_string()].into_iter().collect(),
+                    ..SharePolicy::default()
+                },
+            );
+            let mut db = item("db", "npx", "");
+            db.mcp.as_mut().unwrap().env = vec![v1::ShareValue {
+                name: "DB_URL".into(),
+                value: "{secret:DB}".into(),
+            }];
+            s.take(word("db", Some(db), 1, ShareScope::default()));
+            s.set_secrets(Box::new(|n| {
+                (n == "DB").then(|| "postgres://x".to_string())
+            }));
+            s
+        };
+        let s = opened();
+        let sock = Path::new("/run/m/agent-1.sock");
+        let id = s.servers_for("agent-1", "p", "k", sock)[0].args[4].clone();
+        s.bind_run("agent-1", [1; 16]);
+        let g = s.launch("agent-1", "db", &id).unwrap().instance;
+        let mut server = std::process::Command::new("/bin/sh")
+            .args(["-c", "read go; exec sleep 60"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let name = || {
+            agora_platform::process_identity(server.id())
+                .map(|p| p.name)
+                .unwrap()
+        };
+        let before = name();
+        s.instance_started("agent-1", "db", &id, g, server.id());
+        server.stdin.as_ref().unwrap().write_all(b"\n").unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while name() == before && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let changed = name() != before;
+        let running = s.launch("agent-1", "db", &id).map(|_| ());
+        s.instance_dropped("agent-1", "db", &id, g);
+        let launcher_gone = s.launch("agent-1", "db", &id).map(|_| ());
+        // The node starts again and takes the binding back for the same run.
+        drop(s);
+        let s = opened();
+        s.recover(&[("agent-1".into(), [1; 16], "p".into(), "k".into())]);
+        let hash = s.st().used["db"].item_hash.clone();
+        s.listed(vec![ShareItemInfo {
+            name: "db".into(),
+            item_hash: hash,
+            ..Default::default()
+        }]);
+        let node_again = s.launch("agent-1", "db", &id).map(|_| ());
+        let _ = server.kill();
+        server.wait().unwrap();
+        assert!(changed, "it became another program");
+        assert_eq!(running, Err("instance_live"));
+        assert_eq!(launcher_gone, Err("instance_live"));
+        assert_eq!(node_again, Err("instance_live"));
+        assert!(s.launch("agent-1", "db", &id).is_ok(), "free once it ended");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ADR-0133: a binding lasts the agent's run: one instance at a time, a new one after a clean end, a pause after a bad end, at most

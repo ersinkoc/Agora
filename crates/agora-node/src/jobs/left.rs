@@ -23,6 +23,8 @@ use std::time::Duration;
 use agora_platform::ProcessIdentity;
 use serde::{Deserialize, Serialize};
 
+use crate::spawn_record::Ending;
+
 /// How often the moment a job was last seen running is written, while any runs.
 pub const SEEN_EVERY: Duration = Duration::from_secs(2);
 /// Its file below `<data>/jobs`. Written with no sync: it has to survive the node, not the machine, and a lost write only makes the next
@@ -165,15 +167,16 @@ fn end_one(job: &First, seen: Option<u64>) -> usize {
         let still = |pid: u32| {
             members
                 .iter()
-                .any(|m| m.pid == pid && agora_platform::process_still_running(m))
+                .any(|m| m.pid == pid && crate::spawn_record::still_runs(m))
         };
         let mut in_session = 0;
         let mut refused = Vec::new();
         asked += super::run::end_with_apart(&pids, job.pid, still, || {
             for m in &members {
-                match agora_platform::kill_process_if_same(m) {
-                    Ok(ended) => in_session += usize::from(ended),
-                    Err(_) => refused.push(m.clone()),
+                match super::run::end_now(m) {
+                    Ending::Ended => in_session += 1,
+                    Ending::Gone => {}
+                    Ending::Runs(now) => refused.push(now),
                 }
             }
         });
