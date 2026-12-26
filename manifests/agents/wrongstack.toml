@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.25.1"
+version = "2026.12.26.1"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
 min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -241,7 +241,9 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+│[^\n]*\n╰─[^╯\n]*(?:Enter send|\? shortcuts · / commands · /panels|\? help · / cmds|\? · /)[^╯\n]*╯'
-not = [{ contains = "APPROVAL REQUIRED" }, { regex = '❯[^\S\n]+│[^\n]*\n╰─(?s:.*)╭─[^\n]*WRONGSTACK' }]
+# Nor may a panel that takes the keys: `/panels`, Settings and the like leave the empty box drawn above them, and their frame says what
+# Esc does (`panel_picker_1824@80x24`, captured: the search narrowed to one row).
+not = [{ contains = "APPROVAL REQUIRED" }, { regex = '❯[^\S\n]+│[^\n]*\n╰─(?s:.*)╭─[^\n]*WRONGSTACK' }, { regex = '❯[^\S\n]+│[^\n]*\n╰─(?s:.*)\n│[^\n]* Esc (?:clear|close|cancel)' }]
 
 
 [[typed]]

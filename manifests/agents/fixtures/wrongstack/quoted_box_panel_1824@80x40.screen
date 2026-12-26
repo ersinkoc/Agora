@@ -1,0 +1,17 @@
+Its empty box looks like this:
+╭─ ◆ WRONGSTACK ─────────────────────────────────────────────────────── Ready ─╮
+│ ❯                                                                            │
+╰─ [Block] · ? shortcuts · / commands · /panels to open a panel ───────────────╯
+ no-api-key · Context 1.6%
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◈ FLEET CONTROL                                                  ▶ 0 ○ 0 ✓ 0 │
+│                                                                              │
+│ CAPACITY [░░░░░░░░░░] 0/4   0↑ 0↓                                          — │
+│                                                                              │
+│ ◇ Fleet is ready                                                             │
+│                                                                              │
+│ Dispatch a task with /fleet dispatch or create a worker with /fleet spawn.   │
+│                                                                              │
+│                                                                              │
+│  F2/Esc  close /fleet dispatch · /fleet status                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

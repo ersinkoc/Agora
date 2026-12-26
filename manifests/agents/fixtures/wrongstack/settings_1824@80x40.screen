@@ -1,0 +1,24 @@
+╭─ ◆ WRONGSTACK ─────────────────────────────────────────────────────── Ready ─╮
+│ ❯                                                                            │
+╰─ [Block] · ? shortcuts · / commands · /panels to open a panel ───────────────╯
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Settings / Autonomy                                                     1/70 │
+│ Tab section · ↑↓ field · PgUp/PgDn page · ←→ change · / find · Esc close     │
+│ ── Autonomy ──────────────────────────────────────────────────────────────── │
+│ › Default autonomy mode                       ‹ off ›                        │
+│   Auto-proceed delay                          15s                            │
+│ ── UX ────────────────────────────────────────────────────────────────────── │
+│   Terminal title animation                    on                             │
+│   YOLO mode                                   off                            │
+│   Fleet chat                                  off                            │
+│   Completion chime                            on                             │
+│   Confirm before exit                         on                             │
+│   Next-step prediction                        on                             │
+│ ── Features ──────────────────────────────────────────────────────────────── │
+│   MCP servers                                 on                             │
+│   Plugins                                     on                             │
+│   Memory                                      on                             │
+│   ↳ Agent stops after each turn (normal)                                     │
+│ Persisted to ~/.wrongstack/profiles/default/config.json                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ stub-model · ↑3.9k ↓0

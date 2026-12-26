@@ -27,4 +27,16 @@ The `*_1824@*` screens and `typed@81x24`, `typed@82x24`, `typed@44x24`, `typed@3
 (25 December 2026): the box is laid out as the drawing code inside WrongStack 1.8.24 does it (header, row, and the longest hint that
 fits), read from the Linux program `~/.wrongstack/bin/wstack` 1.8.24. Its JavaScript is stored in UTF-16; search for `ComposerTopRail`,
 `IDLE_DISCOVERY_HINTS` and `COMPOSER_HINTS`. The panes are 120, 80, 44, 32 and 27 columns wide; in the two widest the box leaves room for
-the side panel. The lines above and below the box are made up. A capture of a real 1.8.24 start should replace them.
+the side panel. The lines above and below the box are made up. The start itself was captured since, see
+below; these stay for the widths.
+
+`idle_start_1824@80x24`, `panel_picker_1824@80x24`, `panel_picker_long_1824@80x40` and `settings_1824@80x40` are the text of real
+screens (WrongStack 1.8.24 on macOS, 26 December 2026), from the box down, without their styling: an empty home, a scratch repository,
+no network, the command line of the first section. The picker is `/panels` and Enter, in the short one after `goal`; Settings is
+`/settings` and Enter. Both leave the empty box drawn above them and take the keys. The box's header has no version number there.
+F1, F2, F4 to F7, F9, F10 and `?` put their panel in place of the box, so there is none to type into: `quoted_box_panel_1824@80x40` is
+such a panel (`/fleet`) under an empty box quoted in the conversation (the quote is made up).
+
+`swarm_tall_1824@80x40` is written from the drawing code (`FleetPanel`, `SwarmCard`), as it appears only while helpers run: at most three
+rows of cards and two todos, 14 rows with its frame. It is not ready: the node reads the box from the last 12 rows, so what it typed there could not be
+confirmed.

@@ -1,0 +1,18 @@
+· ✓ Spawned 7 subagent(s) of role tester.
+╭─ ◆ WRONGSTACK ─────────────────────────────────────────────────────── Ready ─╮
+│ ❯                                                                            │
+╰─ [Block] · ? shortcuts · / commands · /panels to open a panel ───────────────╯
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◈ AGENT SWARM / parallel workspace                        ● 5 LIVE 12i · 40t │
+│ ▎ 01 tester               ▶ RUN 0:41   ▎ 02 security-reviewer    ▶ RUN 0:41  │
+│ ▎  bash cargo test          4i · 12t   ▎  read auth.rs              3i · 9t  │
+│ ▎ 03 executor             ▶ RUN 0:41   ▎ 04 bug-hunter           ▶ RUN 0:41  │
+│ ▎  edit parser.rs            2i · 8t   ▎  grep unwrap               2i · 7t  │
+│ ▎ 05 code-reviewer        ▶ RUN 0:41   ▎ ++ 2 MORE                 ≡ HIDDEN  │
+│ ▎  thinking                  1i · 4t   ▎  Open the Agents monitor        F3  │
+│                                                                              │
+│ ◎ TODOS  1 active · 3 queued · 2 done                             F3 details │
+│  ├─ ▶ Write the parser tests                                                 │
+│  ├─ □ Read the notes                                                         │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ no-api-key · Context 1.6%

@@ -1,0 +1,19 @@
+╭─ ◆ WRONGSTACK ─────────────────────────────────────────────────────── Ready ─╮
+│ ❯                                                                            │
+╰─ [Block] · ? shortcuts · / commands · /panels to open a panel ───────────────╯
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ * Panels                                                                     │
+│ Type to find a panel · Esc, then ? shortcuts or /help                        │
+│ Workspace                                                                    │
+│ › Projects                                                                F1 │
+│   Worktrees                                                               F4 │
+│   Sessions                                                               F10 │
+│ Work                                                                         │
+│   Plan                                                                    F5 │
+│   Todos                                                                   F6 │
+│   Queue                                                                   F7 │
+│   Goal                                                                    F9 │
+│                                                                              │
+│ ↑↓ select · Enter open · Esc close                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ no-api-key · Context 1.6%
