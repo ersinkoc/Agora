@@ -209,11 +209,14 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   those are kept, with their words, t-13750). When a set does not fit, the tab keeps the words and warns on return
   before Send; a message that was sent and never answered then counts as a new one, since it lost its images. When storage refuses
   the snapshot, the tab gives up, in this order: the left chats' images, the left chats' drafts, the open chats' images (only when the
-  page goes away by itself); never the open chats' words. The update notice's Reload waits while an open chat's images or its draft
+  page goes away by itself), then the task drafts below; never the open chats' words. The update notice's Reload waits while an open chat's images or its draft
   cannot be saved, and leaves what was stored as it was; a chat left whose
   images will not fit is named in the notice before Reload is pressed, with a way to open it (t-13424). A left chat whose images
   storage itself refuses at the press cannot be named before; it says so when it is opened again. If the browser denies
   storage or kills the page before it can save, the draft can still be lost.
+- **A task's words** go into the same record: a new task, an edit and the note of a finish, the open form and at most ten closed ones,
+  counted apart from the chats. They are taken out of it when the page asks for them, and Cancel, Lock, sign-out and another person
+  forget them.
 - **Keyboard:** each remove button is in the tab order before the text box, and Backspace at the very start of the box removes the last
   image, as chips do.
 

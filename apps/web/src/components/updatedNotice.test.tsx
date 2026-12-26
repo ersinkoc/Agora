@@ -59,8 +59,8 @@ it('uses the desktop status line while present, with the full accessible name, a
   expect(toasts()).toHaveLength(0);
 });
 
-it('asks on Reload for a task draft left after the notice appeared, keeping the draft on Escape', async () => {
-  const key = JSON.stringify(['task-editor', 'board', 't-1']);
+it('asks on Reload for a folder left in Add a project after the notice appeared, keeping it on Escape', async () => {
+  const key = 'project-folder';
   act(() => root.render(<UpdatedToast onClose={() => {}} />));
   const reload = document.querySelector<HTMLButtonElement>('[data-updated-reload]')!;
   try {
@@ -76,6 +76,20 @@ it('asks on Reload for a task draft left after the notice appeared, keeping the 
     act(() => reload.click());
     expect(document.querySelector('[data-danger]')).not.toBeNull();
   } finally { clearReloadDrafts(); }
+});
+
+it('asks nothing for a task draft: the reload keeps it', () => {
+  const reload = vi.fn();
+  const real = window.location;
+  Object.defineProperty(window, 'location', { configurable: true, value: { ...real, reload } });
+  try {
+    keepDraft(JSON.stringify(['task-editor', 'board', 't-1']), { value: { title: 'Unfinished' } });
+    act(() => root.render(<UpdatedToast onClose={() => {}} />));
+    act(() => document.querySelector<HTMLButtonElement>('[data-updated-reload]')!.click());
+    expect(document.querySelector('[data-danger]')).toBeNull();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('agora.reloadDrafts.v1')).toContain('Unfinished');
+  } finally { Object.defineProperty(window, 'location', { configurable: true, value: real }); clearReloadDrafts(); }
 });
 
 it('shows one quiet update notice only while the link is live', () => {

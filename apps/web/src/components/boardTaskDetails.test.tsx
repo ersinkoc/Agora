@@ -766,6 +766,122 @@ describe('a new task asked for again is the same request (ADR-0208)', () => {
   });
 });
 
+describe('a task’s words over a page the phone dropped', () => {
+  afterEach(() => { clearReloadDrafts(); sessionStorage.clear(); });
+  /** The page goes as it is, and another takes its place: memory gone, the tab's record left. */
+  const dropped = async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    const record = sessionStorage.getItem('agora.reloadDrafts.v1');
+    window.dispatchEvent(new Event('pageshow'));
+    clearReloadDrafts();
+    await act(async () => root.render(null));
+    clearReloadDrafts();
+    if (record) sessionStorage.setItem('agora.reloadDrafts.v1', record);
+  };
+  const words = () => document.querySelector<HTMLTextAreaElement>('[data-board-task-dialog] textarea')!;
+  const titleField = () => document.querySelector<HTMLInputElement>('[data-board-task-dialog] form input')!;
+  type Api = Parameters<typeof BoardTaskDialog>[0]['api'];
+  const open = async (api: Api, more: Partial<Parameters<typeof BoardTaskDialog>[0]> = {}, b = board([task('t-1')])) => {
+    await act(async () => root.render(<BoardTaskDialog board={b} api={api} onClose={() => root.render(null)} {...more} />));
+  };
+
+  it('brings back a new task, typed or just closed, and nothing after Cancel', async () => {
+    const api = { edit: vi.fn(async () => {}) };
+    await open(api);
+    act(() => inputValue(titleField(), 'Release'));
+    await dropped();
+    await open(api);
+    expect(titleField().value).toBe('Release');
+    expect(document.querySelector('[data-task-draft]')!.textContent).toContain('haven’t been saved');
+    await click('Close');
+    await dropped();
+    await open(api);
+    expect(titleField().value).toBe('Release');
+    await click('Cancel');
+    await dropped();
+    await open(api);
+    expect(titleField().value).toBe('');
+    expect(api.edit).not.toHaveBeenCalled();
+  });
+
+  it('brings back a task that was on its way as one that may be there, under the same request', async () => {
+    const keys: (string | undefined)[] = [];
+    let answer: (() => void) | undefined;
+    const edit = vi.fn((_p: string, _e: unknown, key?: string) => { keys.push(key); return new Promise<void>((done) => { answer = done; }); });
+    await open({ edit });
+    act(() => inputValue(titleField(), 'Release'));
+    await click('Add task');
+    await dropped();
+    await open({ edit });
+    expect(document.querySelector('[data-task-draft]')!.textContent).toContain('Check the board');
+    await click('Add task');
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    // The answer comes: nothing is offered again.
+    await act(async () => answer!());
+    await dropped();
+    await open({ edit });
+    expect(titleField().value).toBe('');
+  });
+
+  it('offers nothing again when the answer comes while the window is hidden', async () => {
+    let answer: (() => void) | undefined;
+    const api = { edit: () => new Promise<void>((done) => { answer = done; }) };
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      await open(api);
+      act(() => inputValue(titleField(), 'Release'));
+      await click('Add task');
+      seen.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(sessionStorage.getItem('agora.reloadDrafts.v1')).toContain('Release');
+      await act(async () => answer!());
+      expect(sessionStorage.getItem('agora.reloadDrafts.v1')).toBeNull();
+    } finally { seen.mockRestore(); document.dispatchEvent(new Event('visibilitychange')); }
+  });
+
+  it('brings back an edit against the task it began from, and drops one that was saved after all', async () => {
+    let text = 'Original';
+    const edit = vi.fn(async () => {});
+    const api = { edit, read: async () => ({ detail: text }) };
+    const b = board([task('t-1')]);
+    const editIt = async () => { await open(api, { task: b.tasks[0] }, b); await click('Edit task'); };
+    await editIt();
+    act(() => inputValue(words(), 'Mine'));
+    await dropped();
+    text = 'Newer';
+    await open(api, { task: b.tasks[0] }, b);
+    expect(document.body.textContent).toContain('You have a draft in this window');
+    await click('Edit task');
+    expect(words().value).toBe('Mine');
+    expect(document.querySelector('[data-task-draft]')!.textContent).toContain('changed elsewhere');
+    expect(document.querySelector<HTMLButtonElement>('[data-board-task-dialog] button[type=submit]')!.disabled).toBe(true);
+    await dropped();
+    text = 'Mine';
+    await open(api, { task: b.tasks[0] }, b);
+    expect(document.body.textContent).not.toContain('You have a draft in this window');
+    await click('Edit task');
+    expect(document.querySelector('[data-task-draft]')).toBeNull();
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('brings back the note of a finish, also one on its way', async () => {
+    const b = board([task('t-1')]);
+    const api = { read: async () => ({ detail: 'Details' }), finish: () => new Promise<void>(() => {}) };
+    await open(api, { task: b.tasks[0], intent: 'send-to-review' }, b);
+    act(() => inputValue(words(), 'Please check the labels'));
+    await dropped();
+    await open(api, { task: b.tasks[0], intent: 'send-to-review' }, b);
+    expect(words().value).toBe('Please check the labels');
+    await click('Send to review');
+    await dropped();
+    await open(api, { task: b.tasks[0], intent: 'send-to-review' }, b);
+    expect(words().value).toBe('Please check the labels');
+    expect(document.querySelector('[data-task-draft]')!.textContent).toContain('Check the board');
+  });
+});
+
 it('keeps the unfinished review note with its task and action only', async () => {
   const b = board([task('t-1')]);
   const finish = vi.fn(async () => {});

@@ -4374,7 +4374,7 @@ app-updated-reload = Yeniden yükle
 app-updated-close = Kapat
 file-saved = { $name } kaydedildi. Klasör: { $folder }.
 file-not-saved = { $name } kaydedilemedi. Klasör: { $folder }. Klasöre yazılabildiğini ve yer olduğunu denetleyip yeniden deneyin.
-app-updated-draft-busy = Mesajın gönderilmesini bekleyin, sonra yeniden yükleyin.
+app-updated-draft-busy = Gönderim bitene kadar bekleyin, sonra yeniden yükleyin.
 app-updated-draft-images = Yeniden yüklemeden önce bekleyen görselleri gönderin veya kaldırın.
 app-updated-draft-unavailable = Taslağınız kaydedilemedi. Yeniden yüklemeden önce kopyalayın.
 # t-13424: before Reload, the chats left whose waiting images a reload would not keep.

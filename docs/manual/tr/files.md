@@ -122,7 +122,7 @@ Güncelleme sırasında sohbet ajanı çalışmayı sürdürse bile sırasını 
 Yeniden başlatma sonrasında konuşmada **Gönderilmedi** işaretini arayın. **Yeniden gönder** ile saklanan metni mesaj
 kutusuna geri alın. Göndermeden önce metnin sonunu kontrol edin ve eksik resimleri yeniden ekleyin.
 
-Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
+Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini, ayrıca yarım kalmış bir görevin metnini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
 
 ## Örnek
 

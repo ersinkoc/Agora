@@ -83,13 +83,40 @@ function leftRecord(draft: LeftDraft, budget: ImageBudget): object {
   return { text: draft.text, ...(!missing && draft.key && { key: draft.key }), ...pictures, ...(missing && { missingImages: true }), left: true };
 }
 
+// A task's own words (a new one, an edit, the note of a finish): held in memory while the page lives (`kept` below), in the tab's record while
+// it is away. The first question for a kept draft takes them out of the record again, so there is one copy at any time.
+export const TASK_DRAFTS_MAX = 10;
+const isTask = (key: string) => key.startsWith('["task-editor",') || key.startsWith('["task-note",');
+/** A task's draft whose form was closed: given up last of all when storage refuses, before the open chats' words. */
+const isClosedTask = (key: string, value: unknown) => isTask(key) && isObject(value) && value.closed === true;
+let adopted = false;
+function adopt(): void {
+  if (adopted) return;
+  adopted = true;
+  try {
+    const record = stored();
+    const tasks = Object.keys(record).filter(isTask);
+    if (!tasks.length) return;
+    // From here on memory alone has them, so the page's going away has to be heard, whoever asked first.
+    watch();
+    for (const key of tasks) {
+      if (isObject(record[key])) kept.set(key, record[key]);
+      delete record[key];
+    }
+    storedWrites++;
+    if (Object.keys(record).length === 0) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, JSON.stringify(record));
+  } catch { /* Storage is unavailable: nothing was kept. */ }
+}
+
 /** What would be stored now: the open composers first draw on the image allowance, then the chats left, newest first. In the record the
  *  left ones come first, newest last. */
 function collect(leaving: boolean): { entries: [string, unknown][]; budget: ImageBudget } {
   const budget = { left: DRAFT_IMAGE_BYTES };
   const opened = [...open].map(([key, read]) => [key, read(leaving, budget)] as [string, unknown]);
   const lefts = leftNotOpen().reverse().map(([key, draft]) => [key, leftRecord(draft, budget)] as [string, unknown]).reverse();
-  return { entries: [...lefts, ...opened], budget };
+  const tasks = [...kept].filter(([key, value]) => isTask(key) && !open.has(key) && isObject(value)).slice(-TASK_DRAFTS_MAX)
+    .map(([key, value]) => [key, { ...(value as object), closed: true }] as [string, unknown]);
+  return { entries: [...tasks, ...lefts, ...opened], budget };
 }
 
 /** The decoded bytes of a stored draft's images; anything that is not a list of `{ data }` strings counts as none. */
@@ -161,8 +188,8 @@ function withoutImages(value: unknown): unknown {
 }
 
 /** Writes the record: its left drafts bounded to the newest LEFT_DRAFTS_MAX (the record keeps the order they were kept in). When storage
- *  refuses, it gives up, step by step: the left chats' images, the left chats' drafts, then the open chats' images, so the open chats'
- *  words are never the price. Throws when even that is refused. */
+ *  refuses, it gives up, step by step: the left chats' images, the left chats' drafts, the open chats' images, then the closed task
+ *  drafts, so the open chats' words are never the price. Throws when even that is refused. */
 function write(next: Record<string, unknown>, pressed = false): 'images' | undefined {
   const lefts = Object.keys(next).filter((key) => isLeft(next[key]));
   for (const key of lefts.slice(0, Math.max(0, lefts.length - LEFT_DRAFTS_MAX))) delete next[key];
@@ -171,9 +198,9 @@ function write(next: Record<string, unknown>, pressed = false): 'images' | undef
     if (Object.keys(record).length === 0) sessionStorage.removeItem(KEY);
     else sessionStorage.setItem(KEY, JSON.stringify(record));
   };
-  const map = (record: Record<string, unknown>, change: (value: unknown) => unknown) =>
+  const map = (record: Record<string, unknown>, change: (value: unknown, key: string) => unknown) =>
     Object.fromEntries(Object.entries(record).flatMap(([key, value]) => {
-      const changed = change(value);
+      const changed = change(value, key);
       return changed === undefined ? [] : [[key, changed]];
     }));
   const steps = [
@@ -181,9 +208,10 @@ function write(next: Record<string, unknown>, pressed = false): 'images' | undef
     map(next, (value) => isLeft(value) ? withoutImages(value) : value),
     map(next, (value) => isLeft(value) ? undefined : value),
     map(next, (value) => isLeft(value) ? undefined : withoutImages(value)),
+    map(next, (value, key) => isLeft(value) || isClosedTask(key, value) ? undefined : withoutImages(value)),
   ];
   let refused: unknown;
-  for (const step of steps.slice(0, pressed ? 3 : 4)) {
+  for (const step of steps.slice(0, pressed ? 3 : 5)) {
     try { put(step); return; } catch (e) { refused = e; }
   }
   if (pressed) {
@@ -247,9 +275,12 @@ let before: { was: string | null } | undefined;
 let watching = false;
 
 function leave(): void {
+  adopt();
   try {
     before ??= { was: sessionStorage.getItem(KEY) };
     const next = Object.assign(Object.create(null), JSON.parse(before.was ?? '{}')) as Record<string, unknown>;
+    // This page holds every task's words itself: a copy left by a press of Reload that did not go through never comes back.
+    for (const key of Object.keys(next)) if (isTask(key)) delete next[key];
     const { entries, budget } = collect(true);
     for (const [key, value] of entries) {
       if (value !== undefined && value !== draftBusy) putLast(next, key, value);
@@ -291,6 +322,7 @@ export function clearReloadDrafts(): void {
   if (before) before = { was: null };
   kept.clear();
   left.clear();
+  adopted = false;
   cleared++;
   storedWrites++;
   try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(OWNER); } catch { /* Storage is unavailable. */ }
@@ -304,14 +336,20 @@ const kept = new Map<string, unknown>();
  *  after a sign-out, Lock or refused token clears, and the next person must not read them). */
 let cleared = 0;
 export function draftsCleared(): number { return cleared; }
-export function keepDraft(key: string, value: unknown): void { if (value === undefined) kept.delete(key); else kept.set(key, value); }
-export function keptDraft(key: string): unknown { return kept.get(key); }
-export function takeKeptDraft(key: string): unknown { const value = kept.get(key); kept.delete(key); return value; }
+export function keepDraft(key: string, value: unknown): void {
+  adopt();
+  // Kept again is the newest.
+  kept.delete(key);
+  if (value !== undefined) kept.set(key, value);
+  if (isTask(key)) { watch(); draftMoved(); }
+}
+export function keptDraft(key: string): unknown { adopt(); return kept.get(key); }
+export function takeKeptDraft(key: string): unknown { adopt(); const value = kept.get(key); kept.delete(key); return value; }
 
-/** Read at the press of Reload. Only window-local forms count, never a chat that the reload will keep. */
+/** Read at the press of Reload. Only window-local forms count, never a chat's or a task's words, which the reload will keep. */
 export function hasUnsavedForm(): boolean {
   for (const key of kept.keys()) {
-    if (key.startsWith('open-form:') || key === 'project-folder' || key.startsWith('["task-editor",') || key.startsWith('["task-note",')) return true;
+    if (key.startsWith('open-form:') || key === 'project-folder') return true;
   }
   return false;
 }

@@ -21,9 +21,8 @@ import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
-import { useUnsavedForm } from './kit/useDiscardChanges';
-import { useWindowDraft } from './useWindowDraft';
-import { draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
+import { useLeavingDraft, useWindowDraft } from './useWindowDraft';
+import { draftBusy, draftMoved, draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { StateAvatar } from './StateAvatar';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
@@ -107,7 +106,7 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
   </div>;
 }
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
-// Like a room left in Team chat, these words live only in this window. Lock and sign-out clear them.
+// Like a chat's, these words stay in this tab, over a page that goes away too (net/reloadDrafts.ts). Lock and sign-out clear them.
 type TaskDraft = { original: Draft; value: Draft; uncertain: boolean; sent?: SentTask };
 /** ADR-0208: the new task as it was last sent, and the key it went with. `lost`: it may have been made, so the key stays with it. */
 type SentTask = { task: string; key: string; lost: boolean };
@@ -117,6 +116,17 @@ const uncertainSave = (error: unknown) => boardEditError(error) === 'board-task-
 const taskDraftKey = (board: BoardModel, task?: BoardTaskModel, stage?: number) =>
   JSON.stringify(['task-editor', boardKey(board), task?.taskId, stage]);
 const sameFields = (a: Draft, b: Draft) => a.title === b.title && a.detail === b.detail && a.priority === b.priority && a.labels === b.labels;
+const isDraft = (d: Draft | undefined) => !!d && typeof d.title === 'string' && typeof d.detail === 'string' && typeof d.labels === 'string'
+  && typeof d.priority === 'number' && Array.isArray(d.dependsOn);
+const fieldsOf = (task?: BoardTaskModel, detail?: Detail): Draft => ({
+  title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
+  labels: task?.fields?.labels?.join('\n') ?? '', dependsOn: [],
+});
+/** The words left in a task's form, unless the task says the same by now (an edit whose answer never came was saved after all). */
+const leftDraft = (key: string, now: Draft): TaskDraft | undefined => {
+  const kept = keptDraft(key) as TaskDraft | undefined;
+  return kept && isDraft(kept.value) && isDraft(kept.original) && (!sameFields(kept.value, now) || kept.value.dependsOn.length > 0) ? kept : undefined;
+};
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused, pausedArgs }: {
@@ -133,11 +143,8 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   pausedArgs?: Record<string, string>;
 }) {
   const key = taskDraftKey(board, task, stage);
-  const [initial] = useState<Draft>(() => ({
-    title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
-    labels: task?.fields?.labels?.join('\n') ?? '', dependsOn: [],
-  }));
-  const [restored, restore] = useState(() => keptDraft(key) as TaskDraft | undefined);
+  const [initial] = useState<Draft>(() => fieldsOf(task, detail));
+  const [restored, restore] = useState(() => leftDraft(key, initial));
   const [draft, setDraft] = useState(restored?.value ?? initial);
   const changed = !!restored && !sameFields(restored.original, initial);
   const uncertain = useRef(restored?.uncertain ?? false);
@@ -153,11 +160,13 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   const era = useRef(draftsCleared());
   useEffect(() => { keepDraft(key, undefined); }, [key]);
   const edited = !sameFields(draft, initial) || draft.dependsOn.length > 0;
-  useUnsavedForm(edited);
-  useWindowDraft(key, () => {
-    if (forget.current || !edited) return;
-    return { key, value: { original: restored?.original ?? initial, value: draft, uncertain: uncertain.current, sent: sent.current } satisfies TaskDraft };
+  const words = (): TaskDraft => ({ original: restored?.original ?? initial, value: draft, uncertain: uncertain.current, sent: sent.current });
+  useLeavingDraft(key, (leaving) => {
+    // On its way: the page may never hear the answer, so it comes back as one that may have been saved, under the same request key.
+    if (busy.current) return leaving ? { ...words(), uncertain: true, ...(sent.current && { sent: { ...sent.current, lost: true } }) } : draftBusy;
+    return forget.current || !edited ? undefined : words();
   });
+  useWindowDraft(key, () => (forget.current || !edited ? undefined : { key, value: words() }));
   useEffect(() => {
     genRef.current++;
     busy.current = false;
@@ -216,6 +225,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       if (genRef.current === gen) {
         busy.current = false;
         setPending(false);
+        draftMoved();
       }
     }
   };
@@ -377,11 +387,15 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<BoardProblem>('');
   const [reason, setReason] = useState('');
-  useUnsavedForm(!!reason);
   const [noteRestored, setNoteRestored] = useState(false);
   const busy = useRef(false);
   const note = useRef<NoteDraft | undefined>(undefined);
   const forgetNote = () => { note.current = undefined; setNoteRestored(false); };
+  useLeavingDraft(confirm?.kind === 'finish' ? note.current?.key : undefined, (leaving) => {
+    const n = note.current;
+    if (!n?.text) return;
+    return !busy.current ? n : leaving ? { ...n, uncertain: true } : draftBusy;
+  });
   useWindowDraft(JSON.stringify([boardKey(board), task.taskId]), () => {
     const n = note.current;
     note.current = undefined;
@@ -470,7 +484,8 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       const target = wanted === 'mark-done' ? 'done' : 'review';
       const claim = task.status === 'claimed' && revision != null ? revision : 0;
       const key = JSON.stringify(['task-note', boardKey(board), taskId, target, String(claim)]);
-      const saved = takeKeptDraft(key) as NoteDraft | undefined;
+      const left = takeKeptDraft(key) as NoteDraft | undefined;
+      const saved = typeof left?.text === 'string' ? { key, text: left.text, uncertain: !!left.uncertain } : undefined;
       note.current = saved ?? { key, text: '', uncertain: false };
       setReason(note.current.text);
       setNoteRestored(!!saved);
@@ -516,7 +531,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   const former = useFormerLeader(board);
   return <fieldset disabled={!!paused} className="m-0 grid min-w-0 gap-4 border-0 p-0" data-board-details-paused={paused}>
     {paused && <p className="m-0 text-sm text-muted" role="status">{t(paused)}</p>}
-    {canEdit && detail && !!keptDraft(taskDraftKey(board, task)) &&
+    {canEdit && detail && !!leftDraft(taskDraftKey(board, task), fieldsOf(task, detail)) &&
       <p role="status" className="m-0 text-sm text-muted">{t('board-draft-edit')}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} />

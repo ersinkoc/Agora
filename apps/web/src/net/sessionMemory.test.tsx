@@ -181,6 +181,7 @@ const STORES: Record<string, string> = {
   'net/reloadDrafts.ts:open': 'kept: clearReloadDrafts() on Lock, sign-in or a different owner',
   'net/reloadDrafts.ts:before': 'kept: clearReloadDrafts()',
   'net/reloadDrafts.ts:cleared': 'kept: counter',
+  'net/reloadDrafts.ts:adopted': 'kept: whether the stored task drafts are in `kept` by now; clearReloadDrafts() starts it anew',
   'net/reloadDrafts.ts:watching': 'this tab’s UI state',
   'net/sentImages.ts:held': 'forgotten',
   'net/skipApproval.ts:answers': 'forgotten',

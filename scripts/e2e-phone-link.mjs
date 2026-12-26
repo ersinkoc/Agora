@@ -1,4 +1,4 @@
-// t-13424: what a phone does to a person's words and place. F518530: its link breaks while a message is on its way. The phone's page reaches the hub through this script's own
+// t-13424: what a phone does to a person's words and place, in a chat and in a task. F518530: its link breaks while a message is on its way. The phone's page reaches the hub through this script's own
 // relay, which can keep back what the hub says (a train's tunnel) and then cut the connection. The message arrived, the word that it did
 // not: the phone says it may have arrived, and the same message sent again reaches the agent once, not twice. A desktop window on the
 // same hub, whose link never broke, is asked how often the agent got it. Only agora-fake-agent. See browser-harness.mjs for prerequisites;
@@ -6,6 +6,7 @@
 import net from 'node:net';
 import { join } from 'node:path';
 import { collectPageErrors, startStack } from './browser-harness.mjs';
+import { meshRelay } from './mesh-relay.mjs';
 
 const webkit = process.env.E2E_ENGINE === 'webkit';
 let passed = 0;
@@ -40,8 +41,8 @@ async function relay(port) {
 let stack;
 let link;
 try {
-  stack = await startStack({ viewport: { width: 1280, height: 860 } });
-  const { page: desk, start, origin, run, work, errors } = stack;
+  stack = await startStack({ viewport: { width: 1280, height: 860 }, meshRelay: true });
+  const { page: desk, start, origin, run, work, proj, errors } = stack;
   await start('Fake chat agent');
   const chat = new URL(desk.url()).hash;
   await desk.waitForSelector('form textarea');
@@ -161,6 +162,58 @@ try {
     await phone.waitForSelector(`[role=${role}]`, { state: 'detached', timeout: 5000 }).catch(() => {});
     check((await phone.locator(`[role=${role}]`).count()) === 0 && (await phone.evaluate(() => window.location.hash)) === '#/agents', `the phone's Back closes "${name}" and stays with the agents`);
   }
+  // The words of a task over a page the phone dropped: typed, on their way, and an edit. A project on two machines is on the hub's
+  // board, where a person adds tasks.
+  await stack.addNode({ id: 'desk', project: proj, hostname: 'desk' });
+  const maker = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)[0];
+  const mesh = await meshRelay(stack.bin, stack.home, maker, 'phone-link-seed');
+  // The hub's board takes the agent's task once it has heard of the agent, a moment after its start.
+  let made;
+  for (let i = 0; i < 40; i++) {
+    made = await mesh.tool('task_create', { title: 'Write the release notes' });
+    if (made.error?.error?.code !== 'agent.not_found') break;
+    await wait(500);
+  }
+  mesh.close();
+  if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
+  await phone.evaluate(() => { window.location.hash = '#/board'; });
+  const add = phone.locator('.phone-board').getByRole('button', { name: 'Add task', exact: true }).first();
+  await add.waitFor();
+  const board = await phone.evaluate(() => window.location.hash);
+  const form = phone.locator('[data-board-task-dialog] form');
+  const title = form.locator('input').first();
+  const back = async () => { await phone.reload(); await phone.evaluate((h) => { window.location.hash = h; }, board); await add.waitFor(); await wait(500); await add.tap(); await form.waitFor(); };
+  const named = (words) => phone.locator('[data-task-id]', { hasText: words }).count();
+  await add.tap();
+  await title.fill('Feed the birds');
+  await back();
+  check((await title.inputValue()) === 'Feed the birds', `the page was dropped with a new task half written: Add task has the words again ("${await title.inputValue()}")`);
+  await form.getByRole('button', { name: 'Cancel', exact: true }).tap();
+  // Closing takes the dialog's own step out of the page's history; a reload in the middle of that is stopped by the browser.
+  await form.waitFor({ state: 'detached' });
+  await wait(500);
+  await back();
+  check((await title.inputValue()) === '', 'after Cancel nothing comes back');
+  await title.fill('Sweep the yard');
+  link.keepBack = true;
+  await form.locator('button[type=submit]').tap();
+  await wait(1500);
+  const dropped = phone.reload({ waitUntil: 'commit' }).catch(() => {});
+  await wait(300);
+  link.cut();
+  link.mend();
+  await dropped;
+  await phone.goto(phone.url()).catch(() => {});
+  await back();
+  check((await title.inputValue()) === 'Sweep the yard' && /may already be saved/.test(await form.innerText()), 'dropped while Add task waited for its answer: the words are there and say that the task may be on the board');
+  if (await title.inputValue()) {
+    await form.locator('button[type=submit]').tap();
+    await form.waitFor({ state: 'detached' });
+  }
+  await wait(1500);
+  check((await named('Sweep the yard')) === 1, `sent again, the task is on the board once (${await named('Sweep the yard')})`);
+  await back();
+  check((await title.inputValue()) === '', 'and it is not offered again');
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
 } catch (e) {
   console.error('FAIL', e);

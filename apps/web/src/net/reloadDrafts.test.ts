@@ -309,3 +309,75 @@ describe("chats already left, with their waiting images (t-13424 joined with t-1
     expect(m.leftImagesNotKept()).toEqual([]);
   });
 });
+
+describe("a task's words over a page that goes away", () => {
+  const KEY = 'agora.reloadDrafts.v1';
+  const fresh = async () => { vi.resetModules(); const m = await import('./reloadDrafts'); copies.push(m); return m; };
+  const task = (n: number) => JSON.stringify(['task-editor', 'board', `t-${n}`]);
+  const stored = () => JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Record<string, unknown>;
+  afterEach(() => { sessionStorage.clear(); });
+
+  it('keeps the open form and the closed ones, in memory again once asked for', async () => {
+    const page = await fresh();
+    page.keepDraft(task(1), { text: 'closed' });
+    page.registerReloadDraft(task(2), () => ({ text: 'open' }));
+    window.dispatchEvent(new Event('pagehide'));
+    const next = await fresh();
+    expect(next.keptDraft(task(1))).toMatchObject({ text: 'closed' });
+    expect(next.keptDraft(task(2))).toEqual({ text: 'open' });
+    // One copy: what is sent or cancelled from here on cannot come back from the record.
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    next.keepDraft(task(1), undefined);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(Object.keys(stored())).toEqual([task(2)]);
+  });
+
+  it('is written again when the page goes a second time and only another task was looked at', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ [task(1)]: { text: 'half a task' } }));
+    const page = await fresh();
+    expect(page.keptDraft(task(2))).toBeUndefined();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(stored()[task(1)]).toMatchObject({ text: 'half a task' });
+  });
+
+  it('keeps ten closed ones at most, the newest, and none of the chats give way for them', async () => {
+    const page = await fresh();
+    for (let i = 0; i < 10; i++) page.keepLeftDraft(`prompt:${i}`, { text: 'chat' });
+    for (let i = 0; i < 12; i++) page.keepDraft(task(i), { text: 'task' });
+    window.dispatchEvent(new Event('pagehide'));
+    const keys = Object.keys(stored());
+    expect(keys.filter((k) => k.startsWith('prompt:'))).toHaveLength(10);
+    expect(keys.filter((k) => !k.startsWith('prompt:'))).toEqual(Array.from({ length: 10 }, (_, i) => task(i + 2)));
+  });
+
+  it('keeps nothing of it after Lock or for another person', async () => {
+    const page = await fresh();
+    page.setDraftOwner('hub', 'ada');
+    page.keepDraft(task(1), { text: 'hers' });
+    window.dispatchEvent(new Event('pagehide'));
+    const next = await fresh();
+    const record = sessionStorage.getItem(KEY)!;
+    page.clearReloadDrafts();
+    sessionStorage.setItem(KEY, record);
+    sessionStorage.setItem(KEY + '.owner', JSON.stringify(['hub', 'ada']));
+    next.setDraftOwner('hub', 'bob');
+    expect(next.keptDraft(task(1))).toBeUndefined();
+    next.keepDraft(task(1), { text: 'his' });
+    next.clearReloadDrafts();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('gives closed task drafts up last, before the words of an open chat', async () => {
+    const page = await fresh();
+    page.keepDraft(task(1), { text: 'closed' });
+    page.registerReloadDraft('prompt:a', () => ({ text: 'open chat' }));
+    const put = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (v.includes('task-editor')) throw new Error('full');
+      put.call(this, k, v);
+    });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(stored()).toEqual({ 'prompt:a': { text: 'open chat' } });
+  });
+});

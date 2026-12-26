@@ -4599,7 +4599,7 @@ app-updated-reload = Reload
 app-updated-close = Close
 file-saved = Saved { $name } in { $folder }.
 file-not-saved = { $name } was not saved in { $folder }. Check that the folder can be written to and has space, then try again.
-app-updated-draft-busy = Wait for the message to finish sending, then reload.
+app-updated-draft-busy = Wait until sending is finished, then reload.
 app-updated-draft-images = Send or remove the waiting images before reloading.
 app-updated-draft-unavailable = Your draft could not be saved. Copy it before reloading.
 # t-13424: before Reload, the chats left whose waiting images a reload would not keep.

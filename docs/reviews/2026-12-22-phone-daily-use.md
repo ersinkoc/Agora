@@ -27,7 +27,8 @@ F518530 to F518535 are in 731a65f85, 7ae58f195, 2f2331ce5, 2f99b4ccb and 4f2e452
 
 ## What is left
 
-- A draft of a chat the person already left, and images waiting to be sent, do not outlive a dropped page.
+- Built since: a draft of a chat the person already left (t-13750), images waiting to be sent (t-13424), and the words of a task outlive
+  a dropped page.
 - At the time a silent link left a text send unexplained for about 10 seconds. The composer now explains the wait after 1.5 seconds (t-15404, `e2e-phone-link.mjs`). A real phone check remains open.
 - `e2e-phone-link.mjs` runs by hand until it has its step in CI.
 - Everything here on a real iPhone and a real Android phone.

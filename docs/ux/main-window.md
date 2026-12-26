@@ -59,10 +59,12 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`), first drawing the row's red
   acts-without-asking bolt there, with its tooltip, so it never leaves sight (t-12193). Board: its head holds
   **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
-  t-4357). Escape, Close or clicking outside keeps an unfinished task in this window. Open the same Add task, Edit task,
+  t-4357). Escape, Close or clicking outside keeps an unfinished task in this window, and so does a page
+  that goes away (a phone drops it while the person is in another app, or a reload; `net/reloadDrafts.ts`). Open the same Add task, Edit task,
   Mark done or Send to review action to continue. Undo returns to the saved fields. If the task changed while the editor
   was closed, copy your draft before undoing it. If a save got no answer, the draft reminds you to check the board
-  before sending again. Cancel, Lock, sign-out or reloading the window forgets the draft.
+  before sending again; a new task sent again then is the same request, so it is made once. Cancel, Lock or sign-out
+  forgets the draft. The dialog itself is not opened again by itself after a reload.
   If the saved copy of a shared board cannot be read, the owner sees recovery actions above the columns.
   Other people who can see that board see a notice that the owner can recover it (ADR-0039 Amendments E and F).
   A Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
@@ -182,15 +184,15 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   when a draft needs attention before reloading, the full notice appears below the top bar. On the phone it takes its
   own space above the page so project tabs and terminal lines stay visible.
   The notice stays until closed or reloaded, and is hidden
-  while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing a task draft,
+  while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing
   a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.
-  Escape keeps the draft. These edits stay in memory only. The browser’s own reload does not ask.
+  Escape keeps them. These edits stay in memory only; a task's words are kept over the reload, so it does not ask for them. The browser’s own reload does not ask.
   When sending text in Agent Chat takes 1.5 seconds, the composer says it is waiting for delivery confirmation.
   The text stays editable and Send waits for the result. Image sends show their own progress.
   Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. A page that goes away by itself (a phone drops it while the person is in another
-  app, or the browser's own reload) keeps the same drafts of the open composers, and an agent's message still on its way with them; its
-  waiting images are not kept (t-13424, `net/reloadDrafts.ts`). If the page leaves before a Team chat post gets its answer,
+  app, or the browser's own reload) keeps the same drafts of the open composers, and an agent's message still on its way with them;
+  waiting images within the limit of [image paste](image-paste.md) (t-13424, `net/reloadDrafts.ts`). If the page leaves before a Team chat post gets its answer,
   the same tab keeps a read-only copy among the ten most recent texts left behind, space permitting. The composer checks recent
   history for the person's own words in the same project and to the same recipient. A match can be an earlier post.
   The person can open or dismiss the copy. The window never puts it in the send box or resends it. Lock and signing in again forget them. When only a part's stylesheet is gone, the part draws without its styles.
