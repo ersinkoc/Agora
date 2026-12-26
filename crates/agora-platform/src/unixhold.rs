@@ -694,8 +694,14 @@ pub(crate) fn grow_send_buffer(sock: RawFd, bytes: usize) {
     if read != 0 {
         return;
     }
+    // Linux keeps, and answers with, twice what was set (`socket(7)`): half of it is what was asked for.
+    let have = if cfg!(any(target_os = "linux", target_os = "android")) {
+        now / 2
+    } else {
+        now
+    };
     let mut want = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
-    while want > now {
+    while want > have {
         // SAFETY: `want` outlives the call and its size is passed.
         let set = unsafe {
             libc::setsockopt(
@@ -1558,6 +1564,52 @@ mod tests {
         let _ = shell.wait();
         assert_eq!(looks, 2, "one that was ended stood beside it");
         assert_eq!(left, Vec::<libc::pid_t>::new());
+    }
+
+    /// Linux answers with twice what was set (`socket(7)`): a buffer of half the size asked for reads as if it had it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_send_buffer_of_half_the_size_is_raised_and_a_larger_one_is_left() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        fn size(s: &UnixStream) -> usize {
+            let (mut n, mut len): (libc::c_int, _) = (0, 4 as libc::socklen_t);
+            // SAFETY: `n` and `len` outlive the call and `len` is the size of `n`.
+            let r = unsafe {
+                libc::getsockopt(
+                    s.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&mut n as *mut libc::c_int).cast(),
+                    &mut len,
+                )
+            };
+            assert_eq!(r, 0);
+            n as usize
+        }
+        fn set(s: &UnixStream, n: libc::c_int) {
+            // SAFETY: `n` outlives the call and its size is passed.
+            let r = unsafe {
+                libc::setsockopt(
+                    s.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&n as *const libc::c_int).cast(),
+                    4,
+                )
+            };
+            assert_eq!(r, 0);
+        }
+        // Well below the 208 KiB every system takes unless its owner lowered `net.core.wmem_max`.
+        const ASKED: usize = 64 * 1024;
+        let (a, _b) = UnixStream::pair().unwrap();
+        set(&a, (ASKED / 2) as libc::c_int);
+        assert_eq!(size(&a), ASKED, "half of it, read back doubled");
+        grow_send_buffer(a.as_raw_fd(), ASKED);
+        assert_eq!(size(&a), 2 * ASKED, "raised to what was asked for");
+        set(&a, (3 * ASKED / 2) as libc::c_int);
+        grow_send_buffer(a.as_raw_fd(), ASKED);
+        assert_eq!(size(&a), 3 * ASKED, "a larger one is left as it is");
     }
 
     /// A bounded wait longer than one poll may last keeps polling until its own deadline (F78 review): with `poll(2)` capped
