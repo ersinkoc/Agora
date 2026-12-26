@@ -23,8 +23,8 @@
 // What differs between the systems is `OS` below; the checks are the same.
 //
 // Two machines, `desk` (hub and node) and `lin` (node), under `agora supervise` as their systemd units run them: SIGTERM, then a new
-// start. Ten fake agents: on desk two chats (one in the middle of a turn), three mesh peers and a terminal that prints ten lines a
-// second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
+// start. Eleven fake agents: on desk two chats (one in the middle of a turn), three mesh peers, a fourth in a project of its own that only
+// desk has, and a terminal that prints ten lines a second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
 // on the old version beside the new hub; then lin. After each step: the same agent processes, conversations, terminals (their first
 // line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
 // `agora doctor`, `agora agent list`. Before it all a first try fails: the new hub takes the store and then hangs, and the old one must
@@ -225,7 +225,7 @@ async function outside(argv) {
 
 async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events, copied, back, chrome, pw, W, P, port }) {
   const { scratchHomeEnv } = WIN ? await import('./scratch-home.mjs') : {};
-  const PORT = port, PROJECT = '6f0d8c1e-2a59-4a7e-9d3a-0c1d2e3f4a5b';
+  const PORT = port, PROJECT = '6f0d8c1e-2a59-4a7e-9d3a-0c1d2e3f4a5b', SOLO = '6f0d8c1e-2a59-4a7e-9d3a-0c1d2e3f4a5c';
   let bad = 0;
   const check = (what, ok, more = '') => { if (!ok) bad++; console.log(`${ok ? 'TRUE ' : 'FALSE'} ${what}${ok ? '' : `  << ${String(more).slice(0, 900).replace(/\n/g, ' | ')}`}`); return ok; };
   const until = async (f, s = 40, every = 200) => { for (const end = Date.now() + s * 1000; ;) { let v; try { v = await f(); } catch { v = null; } if (v) return v; if (Date.now() > end) return null; await sleep(every); } };
@@ -256,15 +256,18 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     if (fs.existsSync(`${P}/release-key`)) for (const d of [home, `${home}/hub`]) fs.copyFileSync(`${P}/release-key`, `${d}/release-key`);
     const env = { ...(WIN ? { ...process.env, ...scratchHomeEnv(user), LOCALAPPDATA: path.join(user, 'l'), APPDATA: path.join(user, 'r') } : { PATH: `${path.dirname(prog)}:/usr/bin:/bin`, HOME: user, TMPDIR: MAC ? `${W}/t` : '/tmp' }), USER: 'rehearsal', AGORA_HOME: home, AGORA_LANG: 'en', LANG: 'C.UTF-8', HOSTNAME: id, AGORA_NO_BROWSER: '1',
       AGORA_RELEASE_URL: `http://127.0.0.1:${releases.address().port}`, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
-    fs.writeFileSync(`${proj}/.agent-project.json`, `${JSON.stringify({ project_id: PROJECT })}\n`);
-    for (const a of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // `p-solo`: a project with a checkout on one machine only, whose board its node keeps.
+    for (const [dir, project] of [[proj, PROJECT], ...(id === 'desk' ? [[`${W}/p-solo`, SOLO]] : [])]) {
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(`${dir}/.agent-project.json`, `${JSON.stringify({ project_id: project })}\n`);
+      for (const a of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', dir, ...a], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    }
     const kind = (k, s) => fs.writeFileSync(`${home}/manifests/${k}.toml`, `kind = "${k}"\ndisplay_name = "Rehearsal ${k}"\nversion = "1"\nmin_engine = 1\n${s}\n`);
     fs.writeFileSync(`${W}/up.toml`, '[[frame]]\ntext = "up\\n"\ndelay_ms = 6000000\n');
     kind('peer', `[process]\nlaunch = ["${P}/agora-fake-agent${EXE}", "--script", "${W}/up.toml", "--relay"]\n[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]`);
     kind('chat', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter"]`);
     kind('turns', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter", "--turns"]`); // a prompt behind its turn waits at the node
     kind('tick', `[process]\nlaunch = ${JSON.stringify([...TICKER.by, `${P}/${TICKER.file}`, `${W}/tick-${id}`])}`);
-    const conf = (r) => fs.writeFileSync(`${home}/machine.toml`, `roles = ${r}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"]\nresume = "auto"\n`); conf(roles);
+    const conf = (r) => fs.writeFileSync(`${home}/machine.toml`, `roles = ${r}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"${id === 'desk' ? `, "${W}/p-solo"` : ''}]\nresume = "auto"\n`); conf(roles);
     const m = { id, home, proj, env, service, program, services: {} };
     m.agora = (...a) => run(prog, a, env);
     m.typed = async (...a) => { const r = await m.agora(...a); console.log(`\n[${id}] $ agora ${a.join(' ')}\n${r.out.replace(/^/gm, '    ')}\n    (exit ${r.code})`); return r; };
@@ -285,7 +288,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       m.stop = () => m.typed('down');
     }
     m.runs = (role, v, since = 0) => until(() => read(`${home}/run/${role}.version`).includes(v) && fs.statSync(`${home}/run/${role}.version`).mtimeMs >= since, 120, 50);
-    m.start = async (k) => { const r = await m.agora('agent', 'start', k, '--cwd', proj); const a = /agent-\d+/.exec(r.out)?.[0]; if (!a) console.log('did not start', id, k, r.out); return a; };
+    m.start = async (k, cwd = proj) => { const r = await m.agora('agent', 'start', k, '--cwd', cwd); const a = /agent-\d+/.exec(r.out)?.[0]; if (!a) console.log('did not start', id, k, r.out); return a; };
     return m;
   };
   // Each fake agent as "pid:start time", so a new process with an old pid counts as new.
@@ -321,7 +324,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     await enroll(desk); await enroll(lin); desk.up('node'); lin.up('node'); await desk.runs('node', OLD); await lin.runs('node', other?.version ?? OLD);
     await until(async () => (await desk.agora('status')).out.includes('connected to'), 30);
     const a = {};
-    for (const [k, m, w] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, other ? 'turns' : 'chat'], ['lt', lin, 'tick'], ...(other ? [] : [['q', desk, 'peer'], ['lq', lin, 'peer']])]) a[k] = await m.start(w);
+    for (const [k, m, w, at] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, other ? 'turns' : 'chat'], ['lt', lin, 'tick'], ...(other ? [] : [['q', desk, 'peer'], ['lq', lin, 'peer'], ['solo', desk, 'peer', `${W}/p-solo`]])]) a[k] = await m.start(w, at);
     if (!check('all agents start', Object.values(a).every(Boolean), JSON.stringify(a))) throw new Error('setup');
     await sleep(1500);
     await desk.agora('agent', 'prompt', a.chat, 'hello-before'); await desk.agora('agent', 'prompt', a.busy, 'hold:STARTED|FINISHED'); await lin.agora('agent', 'prompt', a.lc, 'hello-lin'); await sleep(1500);
@@ -382,7 +385,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     const same = (name) => { const now = agents(); check(`${name}: the same agent processes`, now === was, `${was} / ${now}`); };
     const clean = async (m, name) => {
       check(`${name}: ${m.id}'s status exits 0`, (await m.typed('status')).code === 0); check(`${name}: ${m.id}'s doctor exits 0`, (await m.typed('doctor')).code === 0);
-      const list = (await m.agora('agent', 'list')).out; const mine = (m === desk ? 5 : 3) + (other ? 0 : 1); check(`${name}: ${m.id}'s ${mine} agents run`, (list.match(/\trunning$/gm) ?? []).length === mine, list);
+      const list = (await m.agora('agent', 'list')).out; const mine = (m === desk ? 5 : 3) + (other ? 0 : m === desk ? 2 : 1); check(`${name}: ${m.id}'s ${mine} agents run`, (list.match(/\trunning$/gm) ?? []).length === mine, list);
     };
     const update = async (m) => {
       // `agora update` takes a newer version only: a candidate that still carries the old number is put in place by hand.
@@ -489,8 +492,15 @@ class Hub {
       check('put back: the same agent processes', agents() === was, `${was} / ${agents()}`); await messages('put back'); await look('put back');
     };
 
+    // The card of a project with a checkout on one machine only: up to 0.3.101 its node forgets it when it ends.
+    const soloCard = async (title) => { const c = client(desk, a.solo); console.log(`NOTE  a card on one machine's board: ${await c.call('task_create', { title })}`); c.end(); };
+    const soloKept = async (name, title, left) => {
+      const c = client(desk, a.solo, `${desk.home}/prog/agora${EXE}`), l = await c.call('task_list', {}), there = l.includes(title); c.end();
+      if (newer(left, '0.3.101')) check(`${name}: the card of a project on one machine is on its board`, there, l);
+      else console.log(`KNOWN ${name}: ${left} forgets the card of a project on one machine when it ends: ${there ? 'there' : 'lost, as known'}`);
+    };
     const updated = async () => {
-      await look('before'); await top('before'); await messages('before'); was = agents(); check('all ten agent processes', was.split(',').length === 10, was);
+      await look('before'); await top('before'); await messages('before'); was = agents(); check('all eleven agent processes', was.split(',').length === 11, was);
 
       await hangs();
 
@@ -501,6 +511,7 @@ class Hub {
       const unread = { busy: a.busy }; // the one whose held turn ends meanwhile
       for (const [k, m, f, to] of [['q', desk, 'p1', a.q], ['lq', lin, 'p1', `lin/${a.lq}`]]) { const c = client(desk, a[f]); console.log(`NOTE  left unread for ${m.id}'s ${k}: ${await c.call('send_message', { to, body: `unread-${k}.` })}`); c.end(); }
       { const c = client(desk, a.p1); console.log(`NOTE  a card: ${await c.call('task_create', { title: 'rehearsal-card' })}`); console.log(`NOTE  a lease: ${await c.call('lease_acquire', { paths: ['src/held.txt'], ttl_s: 3600 })}`); c.end(); }
+      await soloCard('solo-before');
       await sleep(3000); const kept = await rowsOf(), book = files();
       for (const [k, m] of [['q', desk], ['lq', lin]]) { const f = Object.values(book[m.id].inboxes).find((x) => x.includes(`unread-${k}.`)) ?? '', i = f.indexOf('"kind":"team"'); check(`before the update ${m.id} keeps ${k}'s message behind the role notice`, i > 0 && i < f.indexOf(`unread-${k}.`), f.slice(0, 600)); }
       const first = await hold(desk, 'p0'); await update(desk); gaps.length = 0; off.length = 0; shut = 0;
@@ -541,7 +552,8 @@ class Hub {
     // of rows, its last row's number and one hash over its rows in their order, up to the last row that `kept` names.
     const rowsOf = async (kept = {}) => {
       const { DatabaseSync } = await import('node:sqlite'); const all = {};
-      const row = (r) => JSON.stringify(r, (k, v) => (v instanceof Uint8Array ? Buffer.from(v).toString('hex') : typeof v === 'bigint' ? String(v) : v));
+      // A shared board's row ends with the event it was written through, which only goes on; all else in it must stay.
+      const row = (r) => JSON.stringify(String(r.key).startsWith('board.id:') && r.value instanceof Uint8Array ? { ...r, value: Buffer.from(Buffer.from(r.value).toString('latin1').replace(/,"through":\d+\}$/, '}'), 'latin1') } : r, (k, v) => (v?.type === 'Buffer' ? Buffer.from(v.data).toString('hex') : v instanceof Uint8Array ? Buffer.from(v).toString('hex') : typeof v === 'bigint' ? String(v) : v));
       const find = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? find(`${d}/${e.name}`) : e.name.endsWith('.db') ? [`${d}/${e.name}`] : []);
       for (const f of [...find(`${W}/desk`), ...find(`${W}/lin`)]) {
         const db = new DatabaseSync(f, { readOnly: true });
@@ -587,12 +599,12 @@ class Hub {
           else check(`${name}: the message left unread for ${m.id}'s ${k} is in its inbox, behind the role notice`, role >= 0 && role < at, i);
           c.end(); }
         const c = client(desk, a.p1, `${desk.home}/prog/agora${EXE}`); const l = await c.call('task_list', {}); check(`${name}: the card is on the board`, l.includes('rehearsal-card'), l); const w = await c.call('workspace_status', {}); check(`${name}: the lease is held`, w.includes('src/held.txt'), w); c.end(); };
-      await post('after the update', NEW); await compare('after the update'); grown('after the update', NEW);
+      await post('after the update', NEW); await soloKept('after the update', 'solo-before', OLD); await soloCard('solo-after'); await compare('after the update'); grown('after the update', NEW);
       // As a person without a login service does it: `agora down`, then `agora`.
       console.log('\n######## desk: agora down, then agora'); const procs = agents();
       const byHand = async (m, name, version) => { const at = Date.now(); const d = await m.typed('down'); check(`${name}: ${m.id}'s agora down exits 0`, d.code === 0, d.out); check(`${name}: ${m.id}'s agents live while its services are down`, agents() === procs, `${procs} / ${agents()}`);
         const u = await m.typed('--ui', 'none'); check(`${name}: ${m.id}'s agora starts again`, u.code === 0, u.out); await until(async () => (await m.agora('agent', 'list')).out.includes('running'), 60, 50); console.log(`TIME  ${m.id} away for ${Date.now() - at} ms by hand`); check(`${name}: ${m.id}'s node runs ${version}`, await m.runs('node', version, at)); await sleep(5000); };
-      await byHand(desk, 'by hand', NEW); check('by hand: the same agent processes', agents() === procs, `${procs} / ${agents()}`); await messages('by hand'); await look('by hand');
+      await byHand(desk, 'by hand', NEW); check('by hand: the same agent processes', agents() === procs, `${procs} / ${agents()}`); await messages('by hand'); await look('by hand'); await soloKept('by hand', 'solo-after', NEW);
       if (!back || OLD === NEW) return console.log('NOTE  the way back is left out: the old version has no release of its own to ask for');
       console.log(`\n######## back to ${OLD}`);
       for (const m of [lin, desk]) { const u = await m.typed('update', '--version', OLD); check(`back: ${m.id}: agora update --version ${OLD} is taken`, u.code === 0 && sha256(`${m.home}/prog/agora${EXE}`) === sha256(OLD_PROGRAM), u.out); await byHand(m, `back`, OLD); }
