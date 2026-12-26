@@ -726,7 +726,15 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let body = format!("if [ \"$1\" = -G ]; then {settings}; exit; fi\n{body}");
             let p = dir.join("ssh");
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            // Written by a shell: a file this process had open for writing can be held by a sibling test's fork for an instant, and running
+            // it then fails with ETXTBSY ("Text file busy").
+            let wrote = std::process::Command::new("/bin/sh")
+                .args(["-c", "printf '%s' \"$1\" > \"$0\""])
+                .arg(&p)
+                .arg(format!("#!/bin/sh\n{body}\n"))
+                .status()
+                .unwrap();
+            assert!(wrote.success());
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p.display().to_string()
         }
