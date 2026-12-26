@@ -1,0 +1,1 @@
+- When the folder of one agent lies on a network drive that no longer answers, the changes and the notes on shared folders of the other agents on that machine go on being kept up to date.

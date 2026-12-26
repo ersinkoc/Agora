@@ -365,11 +365,13 @@ struct HeldWorld<'a> {
     mesh: &'a crate::mesh_server::MeshServer,
     node: &'a str,
     stop: &'a AtomicBool,
+    places: crate::folder_place::Places,
 }
 
 impl crate::held_watch::World for HeldWorld<'_> {
     fn look(&mut self, folder: &Path, prefix: Option<&str>) -> Option<(git::HeldLook, String)> {
-        if self.stop.load(Ordering::Acquire) {
+        // One folder on a drive that is gone would end the looks at every other one.
+        if self.stop.load(Ordering::Acquire) || !self.places.answers(folder) {
             return None;
         }
         git::held_look_until(folder, prefix, Instant::now() + REFRESH_GIT_TIME)
@@ -414,21 +416,30 @@ pub(super) fn watch_held(
 ) {
     use crate::held_watch::{HeldWatch, Out, Running, NOTICE_FROM};
     let mut watch = HeldWatch::new(threshold_ms);
-    let mut world = HeldWorld { mesh, node, stop };
+    let mut world = {
+        let places = sup.lock().unwrap_or_else(|e| e.into_inner()).places();
+        HeldWorld {
+            mesh,
+            node,
+            stop,
+            places,
+        }
+    };
     while !stop.load(Ordering::Acquire) {
         let (views, places) = {
             let sup = sup.lock().unwrap_or_else(|e| e.into_inner());
             (sup.list(), sup.places())
         };
+        world.places = places.clone();
         let running: Vec<Running> = views
             .into_iter()
             .filter(|v| v.running)
-            // t-13863: what another project's folder holds is not said to these agents.
-            .filter(|v| {
-                !matches!(
-                    places.watch(&v.worktree, &v.project),
-                    Place::Another | Place::NoAnswer
-                )
+            // t-13863: what another project's folder holds is not said to these agents. One the system says nothing about is looked at
+            // no more until it does, and what was said of it stands.
+            .filter(|v| match places.watch(&v.worktree, &v.project) {
+                Place::Its | Place::Gone => true,
+                Place::Another => false,
+                Place::NoAnswer => !places.answers(&v.worktree),
             })
             .map(|v| Running {
                 id: v.id,
