@@ -167,8 +167,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again would close it.
 - **Agents of a keeper that was silent at the node's start wait for the next start** (t-13472). They run on and are shown as interrupted,
   still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
-  of the start (hooks files, kept sessions, job recipes) to spare them first. The window cannot say either of this truthfully yet:
-  ADR-0202 decision 3 (Proposed).
+  of the start (hooks files, kept sessions, job recipes) to spare them first. The window says that such an agent is taken up
+  at the next start (ADR-0202 decision 3).
 - **A few Mesh waits still look ten times a second** (t-13368). A quiet connection and one that waits in `inbox_wait` sleep now. What is
   left: a run that stands by in its `Stop` hook (`stand_wait`), a connection with an open `ask`, job or helper wait, a host-mode run's
   connection, and on Windows a quiet connection. Once the look a second behind `inbox_wait`'s wake has found nothing for some weeks, it can

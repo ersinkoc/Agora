@@ -747,6 +747,29 @@ pub(crate) fn head_on_stream(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir.join(standby_copy::HEAD_STREAM_FILE)).is_ok_and(|m| m.is_file())
 }
 
+/// The run `pid` (started at `start`) of the standby in `dir`: when it says it began, and the state written last (its word, when, and its
+/// detail). `None` when `session` names another run or no state is written.
+pub(crate) fn state_of_run(
+    dir: &Path,
+    pid: u32,
+    start: u64,
+) -> Option<(u64, (String, u64, String))> {
+    let session = read_line(dir, SESSION_FILE)?;
+    let since = session
+        .strip_prefix(&format!("{pid} {start} "))?
+        .trim()
+        .parse()
+        .ok()?;
+    let line = read_line(dir, STATE_FILE)?;
+    let mut w = line.split_whitespace();
+    let state = (
+        w.next()?.to_string(),
+        w.next()?.parse().ok()?,
+        w.next().unwrap_or_default().to_string(),
+    );
+    Some((since, state))
+}
+
 /// When the run named in `session` started, if that process still runs; `None` otherwise (or when the file is not exactly three
 /// integers).
 fn running_since(dir: &Path) -> Option<u64> {
@@ -1379,6 +1402,12 @@ pub fn run(say: &Say, o: &Opts) -> ExitCode {
         &[("dir", dir.display().to_string().into())],
     );
     let hub_dir = crate::hubcli::hub_dir(o);
+    // t-15525: said before the copy is opened. Opening it may move it to this release's store version, which takes as long as the copy is
+    // big; from here on no supervisor ends this run for being slow, and none goes back to a program that could not read the result.
+    let started = crate::home().join("run");
+    crate::supervise::say_started(move || {
+        crate::standbymove::write_started(&started, env!("CARGO_PKG_VERSION"), std::process::id())
+    });
     rt.block_on(follow_forever(say, &dir, &data, &socket, &hub_dir));
     rt.shutdown_timeout(Duration::from_secs(2));
     ExitCode::SUCCESS

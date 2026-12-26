@@ -211,11 +211,63 @@ pub(crate) trait Updater {
     fn went_back(&mut self, _pid: u32) -> Option<String> {
         None
     }
+    /// t-15525: the child `pid` was ended so that it starts again with the release its machine's node runs: that release, checked as one
+    /// handed over; `None` for any other end.
+    fn moved_on(&mut self, _pid: u32) -> Option<String> {
+        None
+    }
     /// D3: the child `pid`, which ended with the update code and handed nothing over, asked to start again as it is (its restart
     /// marker names it; the marker is taken in any case).
     fn asked_restart(&mut self, _pid: u32) -> bool {
         false
     }
+}
+
+/// t-15525: the standby's release ([`crate::standbymove`]). The program on disk is its node's and proven by that node, so it is never
+/// replaced here: a standby that does not come up with it is started from the program before it, until this supervisor starts anew.
+pub(crate) struct StandbyUpdater {
+    run: PathBuf,
+    /// The program before the one on disk, as an update keeps it beside it.
+    previous: PathBuf,
+    /// The standby is started from `previous`.
+    back: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Updater for StandbyUpdater {
+    fn handed_over(&mut self, _: End) -> Option<String> {
+        None
+    }
+    fn started(&mut self, pid: u32) -> bool {
+        crate::standbymove::read_started(&self.run).is_some_and(|(_, p)| p == pid)
+    }
+    fn put_back(&mut self) -> std::io::Result<Option<std::io::Error>> {
+        // Without it the standby starts once more as it is, by the restart rule.
+        self.back.set(self.previous.is_file());
+        Ok(None)
+    }
+    fn done(&mut self) {}
+    fn moved_on(&mut self, pid: u32) -> Option<String> {
+        let version = crate::standbymove::take_move(&self.run, pid)?;
+        self.back.set(false);
+        Some(version)
+    }
+}
+
+/// `cmd` with another program: the same arguments, environment and folder. Where its output goes is the caller's to set; its input is
+/// this process's own, as `cmd`'s is (nothing here sets it).
+fn with_program(cmd: &std::process::Command, program: &Path) -> std::process::Command {
+    let mut other = std::process::Command::new(program);
+    other.args(cmd.get_args());
+    for (k, v) in cmd.get_envs() {
+        match v {
+            Some(v) => other.env(k, v),
+            None => other.env_remove(k),
+        };
+    }
+    if let Some(dir) = cmd.get_current_dir() {
+        other.current_dir(dir);
+    }
+    other
 }
 
 /// ADR-0019 Amendment C, C3 (Q4): the home's node that the hub's supervisor ends because its release went back with the hub,
@@ -236,9 +288,11 @@ fn take_node_back(run: &Path, pid: u32) -> Option<String> {
     agora_node::updates::take_pid_marker(&run.join(NODE_BACK_FILE), pid).filter(|v| !v.is_empty())
 }
 
-/// No updates (a standby; the tests of the restart rule).
+/// No updates (the tests of the restart rule).
+#[cfg(test)]
 pub(crate) struct NoUpdates;
 
+#[cfg(test)]
 impl Updater for NoUpdates {
     fn handed_over(&mut self, _: End) -> Option<String> {
         None
@@ -810,6 +864,14 @@ pub(crate) fn run(
             }
             continue;
         }
+        // t-15525: ended by its machine's node so that it goes on with that node's release: at once, and checked.
+        if let Some(version) = updater.moved_on(b.child.id()) {
+            note(&Event::UpdateRestart {
+                version: version.clone(),
+            });
+            updating = Some(version);
+            continue;
+        }
         // ADR-0019 Amendment C, C3 (Q4): ended by the hub's supervisor because its release went back with the hub: the program now on
         // disk starts at once (no wait, no restart counted, and not taken for a refusal although it ended soon after its start).
         if let Some(version) = updater.went_back(b.child.id()) {
@@ -1062,6 +1124,13 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
         ),
         Event::AlreadyRunning => say.text(key!("supervise-already-running"), &[("role", r)]),
         Event::LostLock => say.text(key!("supervise-lost-lock"), &[("role", r)]),
+        // t-15525: operational log, not UI text.
+        Event::UpdateRestart { version } if role == Role::Standby => format!(
+            "supervisor: the local service runs release {version}; the standby copy starts again now to go on with it"
+        ),
+        Event::PutBack { version } if role == Role::Standby => format!(
+            "supervisor: the standby copy did not start with release {version} in time; it is started again, from the program before that release where one is kept beside it (.previous), until this supervisor starts anew"
+        ),
         Event::UpdateRestart { version } => say.text(
             key!("supervise-update-restart"),
             &[("role", r), ("version", version.clone().into())],
@@ -1254,14 +1323,21 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         u.clean_leftovers();
         hub_updates = Some(u);
     }
-    let mut no_updates = NoUpdates;
+    let back = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut standby_updates = StandbyUpdater {
+        run: h.join("run"),
+        previous: agora_node::updates::beside(Path::new(cmd.get_program()), ".previous"),
+        back: std::rc::Rc::clone(&back),
+    };
+    let standby_before = standby_updates.previous.clone();
     let updater: &mut dyn Updater = match (node_updates.as_mut(), hub_updates.as_mut()) {
         (Some(u), _) => u,
         (None, Some(u)) => u,
-        (None, None) => &mut no_updates,
+        (None, None) => &mut standby_updates,
     };
     // Where the notes go: the role's log opened here (`--log`), or this process's error output, which the front door already points
     // at that log.
+    let mut role_log = None;
     let mut out: Box<dyn Write> = if start.log {
         let log = role.log(&h);
         // Rotation renames by path: never inside a `logs` folder that is a link (the open below refuses it too).
@@ -1299,6 +1375,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
             }
             Err(e) => return fail(&e),
         };
+        role_log = file.try_clone().ok();
         match (file.try_clone(), file.try_clone()) {
             (Ok(o), Ok(e)) => {
                 cmd.stdout(o).stderr(e);
@@ -1343,7 +1420,16 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     let folder = role.folder(&h, &m);
     let code = run(
         &rule,
-        || agora_platform::spawn_bound(&mut cmd),
+        || {
+            if !back.get() {
+                return agora_platform::spawn_bound(&mut cmd);
+            }
+            let mut before = with_program(&cmd, &standby_before);
+            if let Some(log) = &role_log {
+                before.stdout(log.try_clone()?).stderr(log.try_clone()?);
+            }
+            agora_platform::spawn_bound(&mut before)
+        },
         || {
             let mine = frontdoor::read_lock(&lock).is_some_and(|l| {
                 me.as_ref()
@@ -2106,6 +2192,94 @@ mod tests {
         let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
         assert_eq!(starts, 1);
         assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
+    /// t-15525: a standby ended for its machine's release starts again at once, though killed and soon after its start; one that opens
+    /// its copy goes on with it, and one that does not runs the program before it, never replacing the program on disk.
+    #[test]
+    fn a_standby_ended_for_a_release_starts_again_and_goes_back_alone() {
+        for comes_up in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "agora-standby-updater-{comes_up}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let previous = dir.join("agora.previous");
+            std::fs::write(&previous, b"before").unwrap();
+            let back = std::rc::Rc::new(std::cell::Cell::new(false));
+            let mut u = StandbyUpdater {
+                run: dir.clone(),
+                previous,
+                back: std::rc::Rc::clone(&back),
+            };
+            let rule = RestartRule {
+                refusal_ms: 120_000,
+                ..fast_rule()
+            };
+            let (mut from_previous, mut events) = (Vec::new(), Vec::new());
+            run(
+                &rule,
+                || {
+                    from_previous.push(back.get());
+                    let started = from_previous.len();
+                    let b = agora_platform::spawn_bound(&mut match (started, comes_up) {
+                        (1, _) => child(100, 1),
+                        (2, false) => child(60_000, 0),
+                        _ => child(600, 0),
+                    })?;
+                    let pid = b.child.id();
+                    if started == 1 {
+                        std::fs::write(
+                            dir.join(crate::standbymove::MOVE_FILE),
+                            format!("0.3.103 {pid}\n"),
+                        )?;
+                    } else if comes_up {
+                        crate::standbymove::write_started(&dir, "0.3.103", pid)?;
+                    }
+                    Ok(b)
+                },
+                || None,
+                |e| events.push(e.clone()),
+                &mut u,
+                Duration::from_millis(400),
+                &NO_WAIT,
+                &agora_platform::stop_requested,
+            )
+            .unwrap();
+            let version = "0.3.103".to_string();
+            let restart = Event::UpdateRestart {
+                version: version.clone(),
+            };
+            if comes_up {
+                assert_eq!(
+                    events,
+                    [restart, Event::Updated { version }, Event::Stopped]
+                );
+                assert_eq!(from_previous, [false, false]);
+            } else {
+                assert_eq!(
+                    events,
+                    [restart, Event::PutBack { version }, Event::Stopped]
+                );
+                assert_eq!(from_previous, [false, false, true]);
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// The program before is started exactly as the one on disk is.
+    #[test]
+    fn another_program_takes_the_same_command_line() {
+        let mut cmd = std::process::Command::new("/new/agora");
+        cmd.args(["hub", "standby", "run"])
+            .env("AGORA_HOME", "/h")
+            .env_remove("AGORA_PANE")
+            .current_dir("/h");
+        let other = with_program(&cmd, Path::new("/new/agora.previous"));
+        assert_eq!(other.get_program(), "/new/agora.previous");
+        assert!(other.get_args().eq(cmd.get_args()));
+        assert!(other.get_envs().eq(cmd.get_envs()));
+        assert_eq!(other.get_current_dir(), cmd.get_current_dir());
     }
 
     /// ADR-0019 Amendment D, D3: a child that ended with the update code only to restart (its marker named it) starts again at once,

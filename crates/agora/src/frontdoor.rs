@@ -2435,7 +2435,7 @@ fn supervised_version(run: &Path, role: Role, child: u32) -> Option<String> {
     let (version, pid) = match role {
         Role::Hub => crate::hubrestart::read_started(run),
         Role::Node => agora_node::updates::read_started(run),
-        Role::Standby => None,
+        Role::Standby => crate::standbymove::read_started(run),
     }?;
     (pid == child).then_some(version)
 }
@@ -2808,6 +2808,11 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
 /// started by hand would not be started again, so a hub put back never ends it).
 pub(crate) fn supervised_node(home: &Path) -> Option<u32> {
     holder(home, Role::Node).and_then(|l| supervised_child(l.pid))
+}
+
+/// The standby process the standby's supervisor runs, as [`supervised_node`].
+pub(crate) fn supervised_standby(home: &Path) -> Option<u32> {
+    holder(home, Role::Standby).and_then(|l| supervised_child(l.pid))
 }
 
 /// The role process a supervisor runs (its `agora` child), when `pid` is a supervisor; `None` for a role started without one (by an
@@ -3209,6 +3214,12 @@ mod tests {
         );
         assert_eq!(supervised_version(&run, Role::Hub, 41), None);
         assert_eq!(supervised_version(&run, Role::Node, 42), None);
+        assert_eq!(supervised_version(&run, Role::Standby, 42), None);
+        crate::standbymove::write_started(&run, "0.3.93", 43).unwrap();
+        assert_eq!(
+            supervised_version(&run, Role::Standby, 43).as_deref(),
+            Some("0.3.93")
+        );
         assert_eq!(supervised_version(&run, Role::Standby, 42), None);
     }
 

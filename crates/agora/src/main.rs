@@ -212,6 +212,7 @@ mod rootstepcmd;
 mod secretcmd;
 mod servicecmd;
 mod standbycmd;
+mod standbymove;
 mod standbyrun;
 mod statuslinecmd;
 mod storagecheck;
@@ -2081,6 +2082,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     if let Some(program) =
         std::env::var_os(agora_node::updates::PROGRAM_ENV).filter(|p| !p.is_empty())
     {
+        // t-15525: the standby copy of this home goes on with this release too.
+        standbymove::spawn(h.clone(), PathBuf::from(&program));
         let (tx, flag) = (stop_tx.clone(), Arc::clone(&update_exit));
         node.updates
             .set_apply(Arc::new(agora_node::updates::Swap::new(

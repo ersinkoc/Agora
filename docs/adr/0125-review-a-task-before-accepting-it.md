@@ -227,7 +227,7 @@ owner's Review decision (ADR-0169) runs only on a board with Review, and Set up 
   the window and checks the switch and its off confirm.
 
 
-## Amendment D (Proposed 2026-12-23, t-13725). Cards of a project on one machine stay after a restart
+## Amendment D (2026-12-23, accepted 2026-12-24, t-13725). Cards of a project on one machine stay after a restart
 
 Status: Accepted (2026-12-24, the maintainer, in agent-305's window: "Tek makinedeki kartlar kalsın"). It changes one sentence of Amendment A, "Projects that have never enabled local Review keep the existing behavior", and
 adds to [ADR-0039 Amendment B](0039-shared-project-board.md). No `schema/` change; one new capability name.

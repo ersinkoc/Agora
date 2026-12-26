@@ -147,6 +147,17 @@ needs the hub to prove its log is the one the copy continues, a last-event hash 
 **Decision 2 (feed format).** Rows as the schema's own message (`ReplicaTable { name, columns, rows }` with typed cells) rather than a
 SQLite file per round: no file is written on the hub for it, and the standby's schema version is checked per message. A standby on an
 older schema refuses the feed (`hub.standby_schema`) and says so in `agora status`; an update of the standby machine fixes it.
+**An update moves the standby too (t-15525).** The update restarts the machine's node; the standby is a process of its own. The node of
+the new release, 90 s after its start, looks at the standby of its home every 20 s until it runs the same release (`run/standby.version`,
+written before the copy is opened). A standby of another release is ended once, by force, with a note in `run/standby.update`, and its
+supervisor starts it from the program on disk: at once, or after 30 s when that supervisor is from before this rule. It is ended only
+while its hub is there: it has followed for 30 s, or was refused with `hub.standby_schema` within the last minute. So it is never ended
+while its machine may ask for votes or takes over, and never on a machine that runs the hub. The copy stays and goes on. A standby that
+does not begin within 60 s is started from the program before (`.previous`, beside the program), until its supervisor starts anew; the
+program on disk, which the node runs, is not replaced. A supervisor from before this rule does not know that way back. Once it has begun
+it is never sent back: opening the copy moves it to the release's store version, and that takes as long as the copy is big. A copy that a
+new release has already moved to its own store version cannot be read by the program before; it is kept, and the next update or start of
+the standby reads it.
 
 ## 5. Schema (additive; needs agent-113's OK under the maintainer's standing approval)
 

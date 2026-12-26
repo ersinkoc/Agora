@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 struct Proc(Child);
@@ -738,6 +741,174 @@ fn the_standby_is_a_role_of_the_machine() {
         "the fake scheduler was never asked"
     );
     // The hub ends before its folder goes: Windows deletes no file a process still has open.
+    drop(s.hub);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// t-15525: the node of a release, started by its supervisor, ends a standby copy that still runs an earlier one, once; the copy goes
+/// on where it was, in the same file. A standby from before says no version, which is what this one is made to look like.
+#[test]
+fn a_standby_of_an_earlier_release_goes_on_with_the_nodes() {
+    let s = setup("move");
+    let hub_db = s.hub_dir.join("hub.db");
+    let copy = s.laptop.join("standby").join("standby.db");
+    let run = s.laptop.join("run");
+    let caught_up =
+        || max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events");
+    let session =
+        || std::fs::read_to_string(s.laptop.join("standby").join("session")).unwrap_or_default();
+    let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    wait("the copy catching up", Duration::from_secs(30), caught_up);
+    let (first, supervisor) = (
+        session(),
+        std::fs::read_to_string(run.join("standby.lock")).unwrap(),
+    );
+    let version = run.join("standby.version");
+    wait("the standby's version", Duration::from_secs(15), || {
+        version.exists()
+    });
+    std::fs::remove_file(&version).unwrap();
+    // A mark in the copy that only this file has: a copy made anew would not hold it.
+    let mark = "CREATE TABLE IF NOT EXISTS test_same_file (n INTEGER)";
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute_batch(mark)
+        .unwrap();
+
+    // The node as its login service starts it.
+    std::fs::create_dir_all(s.laptop.join("manifests")).unwrap();
+    fake_agent_bin::hide_installed_host(&s.laptop, &s.laptop.join("manifests"));
+    let home = s.laptop.to_str().unwrap();
+    let node = Proc(
+        agora(&s.laptop, &["supervise", "node", "--home", home, "--log"])
+            .env("HOME", s.root.join("fake-home"))
+            .env("XDG_CONFIG_HOME", s.root.join("fake-config"))
+            .env("AGORA_STANDBY_MOVE_MS", "500")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait(
+        "the standby starting again",
+        Duration::from_secs(60),
+        || version.exists() && session() != first,
+    );
+    let second = session();
+    let pid = second.split_whitespace().next().unwrap().to_string();
+    assert_eq!(
+        std::fs::read_to_string(&version).unwrap().trim(),
+        format!("{} {pid}", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(run.join("standby.lock")).unwrap(),
+        supervisor,
+        "its supervisor stays"
+    );
+    assert!(!run.join("standby.update").exists(), "its note was taken");
+    wait("the copy following", Duration::from_secs(30), caught_up);
+    assert_eq!(max(&copy, "SELECT COUNT(*) FROM test_same_file"), 0);
+    let log =
+        std::fs::read_to_string(s.laptop.join("logs").join("standby.log")).unwrap_or_default();
+    assert_eq!(
+        log.matches("the standby copy starts again now to go on with it")
+            .count(),
+        1,
+        "{log}"
+    );
+    // Once: it runs the node's release now.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(session(), second);
+
+    let (ok, out) = isolated(&s, &["down"]);
+    assert!(ok, "{out}");
+    drop(node);
+    scheduler_left_alone(&s.laptop);
+    drop(s.hub);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// t-15525: the node ends an earlier standby by force. A standby killed 20 times, at any moment of its run, while the hub writes: the
+/// copy is whole every time, never falls back, and is never made anew.
+#[test]
+fn a_standby_killed_at_any_moment_goes_on_with_the_same_copy() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let s = setup("killed");
+    let hub_db = s.hub_dir.join("hub.db");
+    let copy = s.laptop.join("standby").join("standby.db");
+    const EVENTS: &str = "SELECT MAX(pos) FROM events";
+    let caught_up = || max(&copy, EVENTS) == max(&hub_db, EVENTS);
+    let standby = || {
+        Proc(
+            agora(&s.laptop, &["hub", "standby", "run"])
+                .env("AGORA_STANDBY_RETRY_MS", "300")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let first = standby();
+    wait("the copy catching up", Duration::from_secs(30), caught_up);
+    drop(first);
+    // Only this file holds it: a copy made anew would not.
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute_batch("CREATE TABLE test_same_file (n INTEGER)")
+        .unwrap();
+
+    let (stop, written) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let store = agora_hub::store::SqliteStore::open(&hub_db).unwrap();
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                let seq = written.fetch_add(1, Ordering::Relaxed) as u64 + 1;
+                store
+                    .append_batch_with_setting("writer", seq, &[(seq, vec![7; 2000])], None)
+                    .unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        // The writer ends too when a check below fails.
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let _stop = Stop(&stop);
+        let (mut reached, mut moved) = (max(&copy, EVENTS), 0);
+        for round in 0..20 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos();
+            let ran = Duration::from_millis(300 + u64::from(nanos / 1000 % 2500));
+            let killed = standby();
+            std::thread::sleep(ran);
+            drop(killed);
+            let conn = rusqlite::Connection::open(&copy).unwrap();
+            let whole: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(whole, "ok", "round {round}, killed after {ran:?}");
+            drop(conn);
+            let now = max(&copy, EVENTS);
+            assert!(now >= reached, "round {round}: {now} after {reached}");
+            moved += usize::from(now > reached);
+            reached = now;
+            assert_eq!(max(&copy, "SELECT COUNT(*) FROM test_same_file"), 0);
+        }
+        // The control: it was killed while it copied, not before.
+        assert!(moved >= 3, "the copy grew in {moved} of 20 rounds");
+    });
+    assert!(written.load(Ordering::Relaxed) > 20);
+    let last = standby();
+    wait("the copy catching up", Duration::from_secs(60), caught_up);
+    assert_eq!(max(&copy, "SELECT COUNT(*) FROM test_same_file"), 0);
+    drop(last);
     drop(s.hub);
     let _ = std::fs::remove_dir_all(&s.root);
 }
