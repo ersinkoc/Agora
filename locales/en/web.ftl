@@ -1190,6 +1190,7 @@ audit-action-approval-decision-skip = Asked to change when the agent needs your 
 audit-action-approval-decision-other = Other request
 audit-action-sign-in = Signed in
 audit-action-user-add = Added a team member
+audit-action-user-code = Made a sign-in code for a team member
 audit-action-user-role = Changed a role
 audit-action-user-remove = Removed a team member
 audit-action-user-grant = Gave access to a project

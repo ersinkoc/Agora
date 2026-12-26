@@ -133,9 +133,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Before enabling `files.write`, decide what the window should say if a volume reports every file as
   writable by everyone and cannot store the narrower mode required by T53. The writer refuses the
   replacement before rename. The mode decision has unit coverage, with no run on a real FAT volume.
-- **A printed sign-in code leaves no row** (t-13611 follow-up). `agora hub user login ID` prints a sign-in code and writes no row for that;
-  the use of the code writes a `sign_in` row, after the session is made.
-
 - **Some missing activity log rows are not in the hub's status count** (t-13611 follow-up). The CLI has its own store connection, so its warning about a missing row is local to that command and does not enter the running hub's status count. `plugin_catalog.rs` writes its rows only for that CLI; the running hub reads the catalog and writes none.
 
 - **Some window work still waits on the hub store on a runtime worker** (t-13504 follow-up). Session checks now yield while the store connection is busy, but the reply audit and GitHub grant verification in

@@ -41,6 +41,24 @@ impl From<rusqlite::Error> for SignInError {
     }
 }
 
+/// Keeps `code` (its hash) for `user`, valid from `now_ms` for [`CODE_TTL_MS`]; codes that ran out go.
+pub(crate) fn keep_code(
+    tx: &rusqlite::Transaction<'_>,
+    code: &str,
+    user: Option<&str>,
+    now_ms: u64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM signin_codes WHERE expires_ms <= ?1",
+        [to_i64(now_ms)],
+    )?;
+    tx.execute(
+        "INSERT INTO signin_codes (code_hash, expires_ms, user_id) VALUES (?1, ?2, ?3)",
+        params![hash(code), to_i64(now_ms.saturating_add(CODE_TTL_MS)), user],
+    )?;
+    Ok(())
+}
+
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
@@ -206,18 +224,7 @@ impl<'a> SignIn<'a> {
         let code = new_code()?;
         let mut conn = self.store.lock()?;
         let tx = crate::store::write_tx(&mut conn)?;
-        tx.execute(
-            "DELETE FROM signin_codes WHERE expires_ms <= ?1",
-            [to_i64(now_ms)],
-        )?;
-        tx.execute(
-            "INSERT INTO signin_codes (code_hash, expires_ms, user_id) VALUES (?1, ?2, ?3)",
-            params![
-                hash(&code),
-                to_i64(now_ms.saturating_add(CODE_TTL_MS)),
-                user
-            ],
-        )?;
+        keep_code(&tx, &code, user, now_ms)?;
         tx.commit()?;
         Ok(code)
     }

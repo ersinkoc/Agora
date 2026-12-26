@@ -1122,6 +1122,7 @@ audit-action-approval-decision-skip = Ajanın izin isteme biçimini değiştirme
 audit-action-approval-decision-other = Diğer istek
 audit-action-sign-in = Giriş yaptı
 audit-action-user-add = Ekibe biri eklendi
+audit-action-user-code = Ekip üyesi için giriş kodu oluşturuldu
 audit-action-user-role = Rol değiştirildi
 audit-action-user-remove = Ekipten biri çıkarıldı
 audit-action-user-grant = Bir projeye erişim verildi

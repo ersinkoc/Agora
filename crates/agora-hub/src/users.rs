@@ -247,6 +247,30 @@ impl<'a> Users<'a> {
         })
     }
 
+    /// t-15547: a one-time sign-in code for the person `id`, with its row in the activity log (the person, never the code): whoever holds
+    /// the code signs in as them, so none is made without the row. `None` when there is no such person.
+    pub fn sign_in_code(&self, id: &str, now_ms: u64) -> Result<Option<String>, StoreError> {
+        let code = crate::enroll::new_code()?;
+        let made = self.change(now_ms, "user.code", |tx| {
+            let known = tx
+                .query_row("SELECT 1 FROM users WHERE id = ?1", [id], |_| Ok(()))
+                .optional()
+                .map_err(db)?
+                .is_some();
+            if !known {
+                return Ok((false, None));
+            }
+            crate::signin::keep_code(tx, &code, Some(id), now_ms).map_err(db)?;
+            let row = Changed {
+                target: id.to_string(),
+                outcome: "ok",
+                takes_away: false,
+            };
+            Ok((true, Some(row)))
+        })?;
+        Ok(made.then_some(code))
+    }
+
     /// Removes a person and every session and unused sign-in code of theirs.
     pub fn remove(&self, id: &str) -> Result<bool, StoreError> {
         self.change(crate::server::now_ms(), "user.remove", |tx| {
@@ -593,6 +617,28 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
 mod tests {
     use super::*;
 
+    /// t-15547: a code made for a person has its row, which names the person and never the code, and signs in as them.
+    #[test]
+    fn a_sign_in_code_for_a_person_has_its_row() {
+        use crate::signin::SignIn;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let users = Users::new(&store);
+        let eda = users.add("Eda", Role::Member, 1).unwrap().id;
+        let code = users.sign_in_code(&eda, 2).unwrap().unwrap();
+        assert_eq!(users.sign_in_code("nobody", 2).unwrap(), None);
+        let rows = crate::audit::Audit::new(&store).list(0, None, 100).unwrap();
+        let made: Vec<_> = rows.iter().filter(|r| r.action == "user.code").collect();
+        assert_eq!(made.len(), 1);
+        assert_eq!(
+            (made[0].who.as_str(), made[0].node.as_str()),
+            ("owner", "eda")
+        );
+        assert!(!format!("{:?}", made[0]).contains(&code));
+        let signin = SignIn::new(&store, std::sync::Arc::new(crate::enroll::Lockout::new()));
+        let token = signin.redeem(&code, 3).unwrap();
+        assert_eq!(signin.access(&token, 3).unwrap().user, eda);
+    }
+
     #[test]
     fn a_role_change_keeps_one_row_after_its_first_audit_insert_fails() {
         let store = SqliteStore::open_in_memory().unwrap();
@@ -636,6 +682,14 @@ mod tests {
         assert!(users.grant(&can, "laptop", "path:/a").is_err());
         assert!(users.set_role(&eda, Role::Owner).is_err());
         assert!(users.set_role(&eda, Role::Member).is_err(), "the same role");
+        assert!(users.sign_in_code(&eda, 2).is_err());
+        let codes = "SELECT COUNT(*) FROM signin_codes";
+        let kept: i64 = store
+            .lock()
+            .unwrap()
+            .query_row(codes, [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0, "no code without its row");
         assert!(tokens.create("new", 2, None).is_err());
         assert_eq!(said.get(), 0);
         let people = || -> Vec<(String, Role)> {

@@ -212,7 +212,7 @@ Main window layout: see `ux/main-window.md`.
   rows use `node` for the sign-in method and client origin. Successful sign-ins record the user and session.
   Failed attempts such as an incorrect code use `-` for the user and leave the session empty.
   Team changes use `owner` and an empty session. For `user.add` and `user.role`, `node` holds the affected
-  user ID and `outcome` holds the role. Removal records the affected user ID, and project grant and revoke
+  user ID and `outcome` holds the role. A sign-in code the owner prints for a person (`user.code`) and a removal record the affected user ID, and project grant and revoke
   rows record the user and project scope in `node`.
   Routed commands also record the project and agent they act on when the command or the hub's view names them, the
   requested signing device of a signed command, and the device a node verified (`docs/specs/protocol.md`, team audit).

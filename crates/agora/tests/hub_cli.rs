@@ -1501,6 +1501,11 @@ fn team_members_are_added_listed_changed_and_removed_from_the_command_line() {
     assert!(ok && !out.contains("laptop/web"), "{out}");
     let (ok, out, _) = run(&["hub", "user", "login", "ayse"]);
     assert!(ok && out.contains("Sign-in code"), "{out}");
+    let (ok, out, err) = run(&["hub", "user", "login", "nobody"]);
+    assert!(
+        !ok && err.contains("nobody") && out.is_empty(),
+        "{out}{err}"
+    );
     let (ok, _, err) = run(&["hub", "user", "remove", "nobody"]);
     assert!(!ok && err.contains("nobody"), "{err}");
     let (ok, _, _) = run(&["hub", "user", "remove", "ayse"]);
@@ -1526,6 +1531,7 @@ fn team_members_are_added_listed_changed_and_removed_from_the_command_line() {
             "user.role:ayse",
             "user.grant:ayse n1/#web",
             "user.revoke:ayse n1/#web",
+            "user.code:ayse",
             "user.remove:ayse"
         ],
         "{out}"

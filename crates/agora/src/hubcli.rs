@@ -2123,15 +2123,12 @@ fn hub_user_write(say: &Say, o: &Opts) -> ExitCode {
             }
             Err(e) => fail(e.to_string()),
         },
-        ["login", id] => match users.list() {
-            Ok(list) if list.iter().any(|u| u.id == *id) => match code_for(id) {
-                Ok(code) => {
-                    say.out(key!("cli-hub-login"), &[("code", code.into())]);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            },
-            Ok(_) => {
+        ["login", id] => match users.sign_in_code(id, server::now_ms()) {
+            Ok(Some(code)) => {
+                say.out(key!("cli-hub-login"), &[("code", code.into())]);
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
                 say.err(key!("cli-hub-user-unknown"), &[("id", (*id).into())]);
                 ExitCode::from(1)
             }
