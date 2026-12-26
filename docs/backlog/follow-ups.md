@@ -538,8 +538,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   running needs an amendment to ADR-0151 and a new message because `NodeOnline` resets the hub's view of the machine.
 - **Codex's added context reached the rollout, but the reply didn't use it** (t-6330, ADR-0175 decision 1, 2026-12-12). On codex-cli
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
-  did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
-  on Windows and macOS (Claude Code and Codex) are still owed (**win**, **mac**).
+  did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The same note
+  has real runs of the stand in `Stop` on macOS and Windows too; the added context of `PostToolUse` was seen on Linux only (**win**, **mac**).
 - **The first opening of the 3D Office on Windows holds the page twice** (measured 2026-12-25, main `76c412b49`, headless Chrome over
   Direct3D 11, 6 agents, five cold runs a card; no need to mend it now). Cold, the picture comes after 0.85 to 0.98 s, with two blocks
   one after the other, 295 to 363 ms and 225 to 292 ms (Intel UHD and RTX 3080 Laptop). About 0.5 s of it is `getProgramInfoLog` for 12
@@ -731,10 +731,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
-  Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
-  Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean
-  CI WebKit runs. The separate Mac layout-seeding stall was fixed in `5c649d2a1`.
 - WebKit plugin focus failed twice in CI (46261157676, 46306576945). On recurrence record whether the frame
   kept the keyboard and whether the shortcut opened `/?safe#/demo`. The Chromium assertion changed in `c0bc66fe9`.
   WebKit already allowed the frame to stay mounted. In two isolated runs of the focus check on Linux WebKit 27.2
