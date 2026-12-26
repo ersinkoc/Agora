@@ -610,6 +610,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Windows 11 cold start exceeds the ADR-0022 budget.** After a boot the node took 2,760 ms against 200 ms (2026-11-25).
   [Warm starts](../design/performance.md#windows-11-again-on-0386-t-10809-2026-12-18) took 111–204 ms on 0.3.86.
   Measure the first start after a boot again with the person's permission.
+  Measured on 0.3.102 (2026-12-26, i9-11980HK, Defender on, the node alone in a scratch home, 10 starts each, from the launch to
+  "The local service is running"): warm, median 209 ms with a project and 159 ms without. The first start of a newly copied program
+  took 706 and 617 ms: about 480 ms pass before its first log line. The same program in another new home is fast (123 to 142 ms).
+  - **The second start of a home took about 500 ms more** (every home tried). The cause is the check of
+    `<home>/bin/agora-browser.exe` (`place_browser_launcher`), which the first start copied.
+    With `links.open_in = here` the second start took 137 and 158 ms. A new release copies the helper again,
+    so by reading the start after an update's first one is slow too.
+  - The same check reads both 55 MB files at every start, about 45 ms of a warm one (six and ten starts compared).
+  - Possible mend: check the helper beside the start, not in it. Decide what an agent started before the check ends gets as `BROWSER`.
 
 ## Previews (ADR-0088)
 
