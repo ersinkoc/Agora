@@ -443,8 +443,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   would have (the owner's or the machine's share), a confined agent's job included; a bench has none. No `memory_cap_bytes` is said, since
   nothing is capped, and `jobs.uncapped = on` is still what turns jobs on there. The job also says its peak memory now. Ending a job there
   (its limit, a timeout, a cancel) also ends the members of its tree that are in a process group of their own, by pid and start time:
-  a signal to the job's group alone left them running. What survives on macOS: a process that left the tree by a double fork, which is
-  neither counted nor ended, and what a job that ended by itself left in another group.
+  a signal to the job's group alone left them running. Since 2026-12-26 (t-15627) it
+  also ends what the job's thread kept in a session of its own whose parent is gone, by the proof under "A node that is killed". What
+  survives on macOS: a process that left the tree by a double fork between two looks, which is neither counted nor ended, and what a job
+  that ended by itself left in another group.
 - **A node that stops** (t-12903; a stop, an update, a restart). Its running jobs were left to the watcher `end_with_parent` forks, which
   sends one `SIGTERM` to the job's group: a child in a group of its own and one that ignores `SIGTERM` went on (seen on macOS and, in the
   job's scope, on Linux: a scope does not end with its first process), while the next node said the job had ended. Now the node tells each
@@ -466,7 +468,7 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   kept file stays, so the ends are told once jobs are on again.
 - **A job with no scope on Linux** (t-12743; where there is no user manager; until Amendment A every confined agent's). Confinement has no pid namespace,
   so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on
-  gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree (`setsid -f`), and after the
+  gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree at once (`setsid -f`), and after the
   job's own end every child in another group.
 - **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
   `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`

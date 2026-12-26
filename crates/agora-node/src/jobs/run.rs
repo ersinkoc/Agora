@@ -594,39 +594,43 @@ fn run_timed(
         .then(|| super::left::Apart::new(pid, place.scope_name.clone()));
     // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
     let mut left_ended = 0usize;
-    let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
-        // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
-        // those either (macOS; on Linux a job on a machine with no user manager), they are named before the tree
-        // falls apart and ended one by one. What left the tree by a double fork is not among them.
-        let roots: &[u32] = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
-            &[pid]
-        } else {
-            &[]
+    let mut end_all =
+        |child: &mut std::process::Child, scope: &Scope, apart: Option<&super::left::Apart>| {
+            // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
+            // those either (macOS; on Linux a job on a machine with no user manager), they are named before the tree
+            // falls apart and ended one by one. Those in a session of their own whose parent is gone are below it no more: kept while they were.
+            let roots: &[u32] = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
+                &[pid]
+            } else {
+                &[]
+            };
+            // This process's own child, not collected before `kill_tree`: its pid is no other's.
+            left_ended += end_with_apart(
+                roots,
+                pid,
+                false,
+                |_| true,
+                || agora_platform::kill_tree(child, &tree),
+            );
+            if let Some(apart) = apart {
+                left_ended += super::left::end_kept(apart.kept());
+            }
+            if let Some(s) = &scope.found {
+                left_ended += agora_platform::end_agent_scope(s, SCOPE_GRACE);
+            }
         };
-        // This process's own child, not collected before `kill_tree`: its pid is no other's.
-        left_ended += end_with_apart(
-            roots,
-            pid,
-            false,
-            |_| true,
-            || agora_platform::kill_tree(child, &tree),
-        );
-        if let Some(s) = &scope.found {
-            left_ended += agora_platform::end_agent_scope(s, SCOPE_GRACE);
-        }
-    };
     let ended = loop {
         // A bounded share of output each turn, so a cancel, the time limit and the scope are looked at however fast the job writes.
         drain(&rx, &mut log, &mut kept, CHUNKS_PER_TURN);
         if unit.is_some() {
             let looking = scope.found.is_none();
             if scope.tick(pid, place.memory_cap).is_err() {
-                end_all(&mut child, &scope);
+                end_all(&mut child, &scope, apart.as_ref());
                 break Ended::Refused("memory_cap");
             }
             if looking && scope.found.is_none() && started.elapsed() > SCOPE_FOUND_WITHIN {
                 // The cap is not known to be in force: never run on uncapped.
-                end_all(&mut child, &scope);
+                end_all(&mut child, &scope, apart.as_ref());
                 break Ended::Refused("memory_cap");
             }
         }
@@ -636,11 +640,11 @@ fn run_timed(
             tree_read = Some(Instant::now());
         }
         if stop.load(Ordering::SeqCst) {
-            end_all(&mut child, &scope);
+            end_all(&mut child, &scope, apart.as_ref());
             break Ended::Cancelled;
         }
         if place.memory_watch.is_some_and(|max| watched.over(pid, max)) {
-            end_all(&mut child, &scope);
+            end_all(&mut child, &scope, apart.as_ref());
             break Ended::MemoryCap;
         }
         if let Some(told) = place
@@ -704,14 +708,14 @@ fn run_timed(
                 break Ended::Exit(code);
             }
             Ok(None) if worked() >= limit => {
-                end_all(&mut child, &scope);
+                end_all(&mut child, &scope, apart.as_ref());
                 break Ended::Timeout {
                     limit_s: limit.as_secs(),
                 };
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => {
-                end_all(&mut child, &scope);
+                end_all(&mut child, &scope, apart.as_ref());
                 break Ended::Refused("start");
             }
         }
@@ -1713,6 +1717,27 @@ mod tests {
             gone(&root.join("apart"));
             assert!(out.left_ended >= 1, "{out:?}");
         }
+    }
+
+    /// t-15627: a child in a session of its own whose parent ended before the job was cancelled is ended with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_ended_early_leaves_no_session_whose_parent_is_gone() {
+        let (_d, root) = checkout();
+        let (_l, file) = log_n(&root, 0x47);
+        let mut j = job(
+            "own() { if command -v setsid >/dev/null; then exec setsid \"$@\"; \
+             else exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \"$@\"; fi; }; \
+             ( own sleep 60 & echo $! > apart; sleep 3 ); sleep 60",
+        );
+        j.timeout = Duration::from_secs(5);
+        let mut p = place(&root, "apart-gone");
+        // A runner always asks to be told; the sessions are looked for then.
+        p.on_alive = Some(&|_, _| {});
+        let out = run(&j, &p, file, &no_secrets, &AtomicBool::new(false));
+        assert_eq!(out.ended, Ended::Timeout { limit_s: 5 }, "{out:?}");
+        gone(&root.join("apart"));
+        assert!(out.left_ended >= 1, "{out:?}");
     }
 
     /// t-12743: a confined agent's job has no scope on Linux: a time limit and a cancel end its children in groups of their own there too.

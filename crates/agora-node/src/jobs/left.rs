@@ -319,6 +319,11 @@ pub fn end_left<'a>(data: &Path, firsts: impl IntoIterator<Item = &'a First>) ->
     asked
 }
 
+/// Ends what is left of the sessions `kept` of a job that this node has just ended, by the same rule. How many were told to end.
+pub(super) fn end_kept(kept: &[LastSeen]) -> usize {
+    kept.iter().map(|(f, at)| end_one(f, Some(*at), true)).sum()
+}
+
 /// Whether `p` is this process, or above or below it: a node a job started looks at that job here.
 fn is_kin(p: &ProcessIdentity) -> bool {
     let me = std::process::id();
@@ -345,14 +350,14 @@ fn end_one(job: &First, seen: Option<u64>, apart: bool) -> usize {
     if !are_the_jobs(job, holder().as_ref(), &members, seen, now) {
         // Operational log, not UI text.
         crate::log_line!(
-            "jobs: {} processes may be left of a job of the node before; not known to be its own, left alone",
+            "jobs: {} processes may be left of an ended job; not known to be its own, left alone",
             members.len()
         );
         return 0;
     }
     if apart && members.iter().any(|m| is_agora(&m.name)) {
         crate::log_line!(
-            "jobs: {} processes a job of the node before started are Agora's own, left alone",
+            "jobs: {} processes an ended job started are Agora's own, left alone",
             members.len()
         );
         return 0;
@@ -395,7 +400,7 @@ fn end_one(job: &First, seen: Option<u64>, apart: bool) -> usize {
         }
     }
     crate::log_line!(
-        "jobs: {asked} processes left of a job of the node before were told to end; {} still there",
+        "jobs: {asked} processes left of an ended job were told to end; {} still there",
         members.len()
     );
     asked
