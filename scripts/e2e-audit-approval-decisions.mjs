@@ -37,7 +37,7 @@ try {
   for (const { label } of requests) {
     const row = page.locator('#settings-audit li').filter({ has: page.getByText(label, { exact: true }) });
     await row.waitFor();
-    assert.match(await row.innerText(), new RegExp(`owner[\\s\\S]*${agent}[\\s\\S]*laptop`));
+    assert.match(await row.innerText(), new RegExp(`Owner[\\s\\S]*${agent}[\\s\\S]*laptop`));
     const request = await row.getByText(`from ${agent}`, { exact: false }).boundingBox();
     const outcome = await row.getByText(label, { exact: true }).boundingBox();
     assert.ok(request && outcome && Math.abs(request.y - outcome.y) <= 2, `${label} is inline with the request`);
