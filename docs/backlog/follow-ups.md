@@ -123,6 +123,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **What the check of a folder made again does not see** (t-13863, `folder_place.rs`). A folder made again within the first moments of a run,
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both).
+- **A folder that became a link counts as the agent's own** (t-15581, by reading, `folder_place.rs`). When the agent's folder is replaced
+  by a link to another project, the look says it is still the same folder. The mend asks Git whose the link's target is, as for a folder
+  with other numbers. It must not simply say "another": a person who moved the project and left a link at the old place would be shut out.
+- **Three small ends of tunnels and the supervisor** (t-15581, found by an audit's own tests, not run again here). `ssh.rs`: an account that
+  runs no commands is not asked for its settings again, so a shared connection the person turns on later leaves the tunnel "down" until
+  the hub's next start; and a hub that ends in the milliseconds of `-O check` leaves its forward on the person's shared connection.
+  `supervise.rs`: a stop in the instant after a checked release's program ended makes the supervisor end with an error instead of 0.
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session
