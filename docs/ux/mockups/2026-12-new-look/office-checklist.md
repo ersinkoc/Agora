@@ -3,23 +3,25 @@
 The check list of slice 11 (`plan.md`), read by agent-205 on 2026-12-26 against `main` at 5c572e650. No code of these menus before the
 maintainer has chosen the look.
 
-## Decided (agent-305, 2026-12-26)
+## Decided (2026-12-26)
 
-By the numbers of "Missing or ambiguous" below. Where a table row says something else, this holds.
+**The maintainer, to agent-205:** one view selector; the desktop opens in 3D, the phone in Plan; search and filters stand on one line.
+
+The rest is agent-305's, by the numbers of "Missing or ambiguous" below. Where a table row says something else, this holds.
 
 1. With an empty search the machine list stands; both selectors are in the details; every cap has "Show all".
 2. Messages between buildings also in Plan, on the phone and without 3D.
-3. Three choices: 3D, Plan, Map. "Top view" stays a camera view. The old address and every saved choice stay valid.
+3. The one selector has three choices: 3D, Plan, Map. "Top view" stays a camera view. The old address and every saved choice stay valid.
 4. The phone's folded row always shows who waits, and opens by itself on a visit.
 5. All that the drawing left out stays: the walk pad, helper links, the agent's menu, hidden projects, the project menu, the board, GitHub,
    the local history.
 6. The directory is called Plan, never "Machines". A colour the person chose for a machine is never changed; only shape tells the request
    light from it.
-7. The project select does NOT go behind a filter button: it stays in the open, 2 presses as today. Only the state filters may fold, with a
-   one-press clear.
+7. The project select does NOT go behind a filter button: it stands open in the one line, 2 presses as today. Only the state filters may fold, with a
+   one-press clear. If the line does not fit on a phone, a picture comes before anything folds.
 8. As written.
 
-And one more: the phone opens 3D the first time, as today, and remembers the last choice from then on (the table's "Plan first" falls).
+And one more: the phone remembers the last choice (3D is one press there the first time; today it opens in it).
 
 ---
 
