@@ -1963,6 +1963,10 @@ cold starts justify another trial. Check sign-in in safe mode and with storage u
 unused groups of CSS brought it to 1,788,018 bytes. Adding 5 % to that measurement gives 1,877,419 bytes. The existing limit of
 1,860,000 leaves about 4 % headroom, so it stays in place.
 
+**The font without the weights nobody sees (t-15599, 2026-12-26).** The two Inter files held the weights 100 to 900, and the window
+draws 400 to 900. Cut to those, with every character kept, they went from 123,088 to 90,796 bytes. In Chromium at twice the pixel
+density, eight weights at five sizes in both themes came out the same pixel for pixel. The limit stays at 1,890,000.
+
 **Raised for the pause of all agents and what waits beside it (ADR-0210, 2026-12-25).** With the pause's window part the whole app as
 embedded came to 1,862,367, 2,367 over 1,860,000; the part itself takes about 7,200: its dialog 2,186, its texts in two languages 1,788,
 its demo 340 and the rest its card, its signing and its view. Nothing in it could go without a control or a text. The maintainer approved

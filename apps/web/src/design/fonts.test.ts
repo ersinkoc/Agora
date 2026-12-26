@@ -23,9 +23,10 @@ const faces = (): Face[] =>
   });
 
 // WOFF2 (W3C, "WOFF File Format 2.0"): a 48-byte header, a table directory, then one Brotli stream holding the tables in directory
-// order. Only `cmap` (known tag 0) and `GSUB` (28) are read; neither is ever transformed, so their bytes are the sfnt tables as is.
+// order. Only `cmap` (known tag 0), `GSUB` (28) and `fvar` (47) are read; none is ever transformed, so their bytes are the sfnt tables as is.
 const CMAP = 0;
 const GSUB = 28;
+const FVAR = 47;
 const tableOf = (bytes: Buffer, want: number): DataView => {
   expect(bytes.toString('latin1', 0, 4)).toBe('wOF2');
   const numTables = bytes.readUInt16BE(12);
@@ -181,6 +182,22 @@ describe('the shipped UI font', () => {
       expect(shown.replace(/[0-9]/g, ''), f.file).toBe('');
       if (f.file.endsWith('inter-latin.woff2')) expect(shown, f.file).toBe('0123456789');
     }
+  });
+
+  // The files hold the weights 400 to 900 only (t-15599, 32 kB less): a lighter text would silently be drawn at 400.
+  it('holds the weights its rules name, and no style asks for a lighter one', () => {
+    const rules = [...appCss.matchAll(/@font-face\s*{([^}]*)}/g)].map((m) => /font-weight: (\d+) (\d+);/.exec(m[1] ?? '')?.slice(1).map(Number));
+    expect(rules).toEqual(list.map((f) => {
+      const fvar = tableOf(readFileSync(`src/design/${f.file}`), FVAR);
+      const axis = fvar.getUint16(4);
+      expect([fvar.getUint16(8), fvar.getUint32(axis)]).toEqual([1, 0x77676874]); // one axis, `wght`
+      return [fvar.getInt32(axis + 4) / 65536, fvar.getInt32(axis + 12) / 65536];
+    }));
+    expect(rules[0]).toEqual([400, 900]);
+    const sources = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.(css|tsx?)$/.test(f) && !/\.test\.tsx?$/.test(f));
+    const lighter = sources.filter((f) =>
+      /font-weight:\s*[123]\d\d\b(?!\s+\d)|fontWeight:\s*'?[123]\d\d\b|\bfont-(?:thin|extralight|light)\b|\bfont-\[[123]\d\d\]|font-weight:\s*lighter/.test(readFileSync(`src/${f}`, 'utf8')));
+    expect(lighter).toEqual([]);
   });
 
   it('can tell a letter the font lacks', () => {
