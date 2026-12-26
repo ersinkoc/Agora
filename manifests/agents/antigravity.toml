@@ -2,7 +2,7 @@ kind = "antigravity"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.24.1"
+version = "2026.12.26.1"
 min_engine = 52
 
 # ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
@@ -104,6 +104,18 @@ state = "working"
 priority = 800
 region = "bottom_non_empty_lines(12)"
 contains = "esc to cancel"
+
+# agy ends its turn while a command or a sub-agent of its own still runs, shows the empty box, and goes on by itself when that ends: until
+# then it works (agy's own terminal status counts it as working too, by its change notes). The footer counts them: `1 task(s) · /tasks`
+# seen on agy 1.6.4 (`idle_task_164.screen`: that screen's lines, with other words for the command and the reply); the words for sub-agents
+# (`1 subagent`, `2 subagents`) were read in that program, not seen. Sub-agents that had ended were not counted. Not known: whether a dev
+# server agy started keeps the count, and with it `working`.
+[[rules]]
+id = "background_work"
+state = "working"
+priority = 790
+region = "bottom_non_empty_lines(2)"
+regex = '(?:^|[^\S\n])[1-9][0-9]* (?:task\(s\)|subagents?)(?: · [^\n]*)?[^\S\n]*$'
 
 [[rules]]
 id = "prompt_box"

@@ -468,6 +468,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   script with the window's activation check removed fails the expired case). Left, WebView2 only: the gesture script's "click
   elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
 
+- **An Antigravity agent with a dev server left running may stay Working** (2026-12-26, not seen). Its manifest's `background_work` takes a
+  running command or helper from the footer's count; whether that count leaves servers out is not known. While it says Working, a task
+  handed out waits (`task_dispatch.rs`), a pause waits for its rest (`daemon/pausing.rs`), and no notice is typed, which matters only where
+  a person added the mesh server to it by hand. Look at `background_work` again the day this kind gets the mesh tools.
+- **Nothing says that an idle agent has something running in the background.** Claude Code counts shells, monitors and helpers under its
+  box, Antigravity its tasks; a small mark beside Idle, for every kind, would be the honest state. A feature: it needs a field.
 - **What a dialog that opens while the node types can still take** ([the framed composer
   audit](../reviews/2026-12-04-codex-framed-composer-audit.md), O3; ADR-0145's note of 2026-12-24). The node sends one character, as a
   paste where the program takes pastes, and the rest only once the box shows it. In a program without pastes that character is a key: a
