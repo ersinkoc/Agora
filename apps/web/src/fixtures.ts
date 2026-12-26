@@ -548,7 +548,7 @@ function applyOfficeFleet(search: URLSearchParams): void {
         const state = fixedState ?? (['working', 'idle', 'working', 'finished', 'idle'] as const)[n % 5]!;
         agents.push({ id: `${host}/g${n}`, workspaceRef: { node: host, id: `${project}-${n}` },
           name: `${kind} · ${colour}${n >= 28 ? ` ${Math.floor(n / 28) + 1}` : ''}`, accent: `var(--agent-${colour})`, machineId: host,
-          machine: machines[m]!.name, workspace: project, project, projectId: `gen-${project}`, state, since: Date.now() - (n % 9 + 1) * 60_000,
+          machine: machines[m]!.name, ...(!online ? { away: true } : {}), workspace: project, project, projectId: `gen-${project}`, state, since: Date.now() - (n % 9 + 1) * 60_000,
           kind } as AgentTileModel);
         n++;
       }
