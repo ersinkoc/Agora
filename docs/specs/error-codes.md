@@ -93,7 +93,7 @@ general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_fi
 | `agent.running` | `agent_id` | the agent still runs, so it cannot be forgotten (ADR-0053). ADR-0108: also the node's answer to the forget the hub passes on, while the agent runs there (in the holder, waiting for a restart, or being resumed); the node then removes nothing |
 | `agent.not_interrupted` | `agent_id` | ADR-0060: `agent.resume` names an agent the node does not hold as interrupted or, for a person's command, as ended (stopped or ended by itself; Amendment C) (never seen, running, resumed already, forgotten (ADR-0108), ended for a reason a person may not undo (`resume_failed`), or no longer kept after 14 days) |
 | `agent.session_missing` | `agent_id` | ADR-0060: Resume needs the agent's own session id and a kind that can resume one; the node has neither, so only Start again (`new_session`; `agora agent resume AGENT_ID --again`) is possible |
-| `agent.folder_changed` | `agent_id`, `path` | ADR-0060: the agent's folder is gone or now has another project identity (ADR-0052); nothing was started |
+| `agent.folder_changed` | `agent_id`, `path` | ADR-0060: the agent's folder is gone or now has another project identity (ADR-0052); nothing was started. Also the answer to a look at its files, changes or history there (t-13863) |
 | `agent.parent_not_running` | `agent_id`, `parent_agent_id` | ADR-0060: a helper (ADR-0057) is resumed only while the agent that started it runs |
 | `agent.pausing` | | ADR-0210: a person is pausing the agents of this machine or project before a restart: nothing new starts there until the pause ends or is cancelled |
 | `agent.pause_open` | | ADR-0210: a pause that covers some of the same agents is open already |

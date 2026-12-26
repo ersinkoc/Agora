@@ -29,7 +29,7 @@ const LAST_WAIT: Duration = Duration::from_secs(1);
 pub(super) struct FolderLook {
     path: PathBuf,
     since: Instant,
-    answer: mpsc::Receiver<Result<agora_platform::HeldFolder, SupervisorError>>,
+    answer: mpsc::Receiver<(Result<agora_platform::HeldFolder, SupervisorError>, Place)>,
 }
 
 pub(super) enum Looked {
@@ -225,6 +225,15 @@ impl RestartStep {
 }
 
 impl Supervisor {
+    pub(crate) fn set_places(&mut self, places: Places) {
+        self.places = places;
+    }
+
+    /// t-13863: asked outside the supervisor's lock ([`Places::look`] may wait for Git).
+    pub(crate) fn places(&self) -> Places {
+        self.places.clone()
+    }
+
     /// t-6088 B3b (the node): the tick leaves the restarts it planned to the caller ([`Self::take_restarts`]), who starts them with the
     /// lock let go and puts them back ([`Self::put_back_restart`]). Off (the default, a `tick` of its own) they run in the tick.
     pub fn set_defer_restarts(&mut self, on: bool) {
@@ -239,16 +248,25 @@ impl Supervisor {
     /// t-13901: whether the folder of `id`, due to restart, answers: asked before the restart is planned, which reads it under the lock.
     /// `selected`: the folder a person selected (F1020), held as the look found it, so the start goes into exactly that one: a link
     /// swapped in for it is never followed ([`held_again`]), and one swapped in since is refused at the start.
-    pub(super) fn look_at_folder(&mut self, id: &AgentId, path: &Path, selected: bool) -> Looked {
+    pub(super) fn look_at_folder(
+        &mut self,
+        id: &AgentId,
+        path: &Path,
+        selected: bool,
+        project: &str,
+    ) -> Looked {
         loop {
             let known = self.folder_looks.get(id).is_some_and(|l| l.path == path);
             if !known {
                 let (say, answer) = mpsc::channel();
                 let (at, look) = (path.to_path_buf(), self.folder_opener);
+                let (places, project) = (self.places.clone(), project.to_string());
                 let begun = std::thread::Builder::new()
                     .name("agent-folder".into())
                     .spawn(move || {
-                        let _ = say.send(look(&at));
+                        // Held first, so it is the held folder that is judged: one swapped in later is refused at the start.
+                        let held = look(&at);
+                        let _ = say.send((held, places.look(&at, &project)));
                     });
                 if let Err(e) = begun {
                     return Looked::Answered(Err(SupervisorError::Spawn(e.to_string())));
@@ -272,16 +290,26 @@ impl Supervisor {
                 Ok(a) => a,
                 Err(mpsc::RecvTimeoutError::Timeout) if old => return Looked::Silent,
                 Err(mpsc::RecvTimeoutError::Timeout) => return Looked::NotYet,
-                Err(mpsc::RecvTimeoutError::Disconnected) => Err(SupervisorError::Spawn(
-                    "the look at its folder ended".into(),
-                )),
+                Err(mpsc::RecvTimeoutError::Disconnected) => (
+                    Err(SupervisorError::Spawn(
+                        "the look at its folder ended".into(),
+                    )),
+                    Place::Its,
+                ),
             };
             self.folder_looks.remove(id);
             // An answer that took long may be about another time: it is asked once more, now that it answers.
             if old {
                 continue;
             }
-            return Looked::Answered(if selected {
+            let (answer, place) = answer;
+            if place == Place::NoAnswer {
+                return Looked::Silent;
+            }
+            return Looked::Answered(if place == Place::Another {
+                // t-13863: the agent is not started again in another project's folder, nor its launch's files written there.
+                Err(SupervisorError::FolderMoved)
+            } else if selected {
                 answer.map(Some)
             } else {
                 // Its own worktree: only that it answers counts here; the start says what is wrong with it.

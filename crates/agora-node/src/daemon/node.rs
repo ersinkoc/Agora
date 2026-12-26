@@ -1,6 +1,7 @@
 //! Running the node: start, the control loop, commands from clients, and shutdown.
 
 use super::*;
+use crate::folder_place::Place;
 use crate::ledger::NotBroughtBack;
 
 impl Node {
@@ -261,6 +262,10 @@ impl Node {
             read_policy(&cfg.data_dir.join(POLICY_FILE)).credentials,
         ));
         sup.reserve_ids(ledger.next_id());
+        sup.set_places(crate::folder_place::Places::new(
+            &cfg.node_id,
+            Some(Arc::clone(&ledger)),
+        ));
         let owner = read_policy(&cfg.data_dir.join(POLICY_FILE));
         sup.set_skip_permissions(owner.skip_permissions);
         sup.set_self_report(owner.self_report);
@@ -871,7 +876,18 @@ impl Node {
                     };
                     let config = crate::jobs::probe::config(&jobs_policy, &machine, capped, data);
                     let (spawn, run) = crate::jobs::runner::Sources::threads();
+                    let place_sup = Arc::clone(&sup);
                     let sources = crate::jobs::runner::Sources {
+                        // t-13863: asked before a job is taken and again before it runs, both on threads that may wait.
+                        its_folder: Box::new(move |id: &AgentId| {
+                            let (view, places) = {
+                                let s = place_sup.lock().unwrap_or_else(|e| e.into_inner());
+                                (s.list().into_iter().find(|v| &v.id == id && v.running), s.places())
+                            };
+                            view.is_none_or(|v| {
+                                !matches!(places.look(&v.worktree, &v.project), Place::Another | Place::NoAnswer)
+                            })
+                        }),
                         // The agent as it runs here now: its checkout, its confinement (refused where the level changed since its
                         // launch, as a flow check's), its launch's recipe and its run in the ledger. The supervisor's lock is let go
                         // before the ledger is asked.
@@ -1107,6 +1123,15 @@ impl Node {
                                 return Err("confinement")
                             }
                         };
+                        let places = s.places();
+                        drop(s);
+                        // t-13863: no check runs in a folder that is another project's by now.
+                        if matches!(
+                            places.look(&v.worktree, &v.project),
+                            Place::Another | Place::NoAnswer
+                        ) {
+                            return Err("checkout");
+                        }
                         Ok(crate::flow_checks::Holder {
                             checkout: v.worktree,
                             sandbox,

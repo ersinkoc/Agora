@@ -1387,15 +1387,21 @@ impl Supervisor {
         if !self.defer_restarts {
             return self.restart(id, now, events);
         }
-        let Some((path, selected)) = self
-            .agents
-            .get(id)
-            .map(|e| (e.worktree.clone(), e.folder.clone()))
-        else {
+        let Some((path, selected, project)) = self.agents.get(id).map(|e| {
+            (
+                e.worktree.clone(),
+                e.folder.clone(),
+                e.agent.project.to_string(),
+            )
+        }) else {
             return;
         };
-        let looked =
-            self.look_at_folder(id, selected.as_deref().unwrap_or(&path), selected.is_some());
+        let looked = self.look_at_folder(
+            id,
+            selected.as_deref().unwrap_or(&path),
+            selected.is_some(),
+            &project,
+        );
         match looked {
             Looked::Answered(folder) => self.restart_in(id, now, events, Some(folder)),
             Looked::NotYet => {}

@@ -40,6 +40,7 @@ fn look<'a>(
     task: &'a str,
 ) -> impl Fn(&Path, &TaskCheckpoint) -> Look + 'a {
     move |checkout, c| {
+        its_folder(ctx, checkout, project)?;
         crate::git::checkpoint_look(
             checkout,
             project,
@@ -570,8 +571,26 @@ pub(super) fn task_checkpoint_probe(
                 .find(|v| v.id == *agent && agora_core::same_project(&v.project, &p.project_id))
                 .map(|v| v.worktree)
         },
-        crate::git::checkpoint_reach,
+        |checkout, commits, branch| {
+            its_folder(ctx, checkout, &p.project_id)?;
+            crate::git::checkpoint_reach(checkout, commits, branch)
+        },
     )
+}
+
+/// t-13863: nothing is looked for, nor fetched into, a folder that is no longer the project's.
+fn its_folder(
+    ctx: &ControlContext,
+    checkout: &Path,
+    project: &str,
+) -> Result<(), crate::git::GitError> {
+    let places = ctx.sup().places();
+    match places.look(checkout, project) {
+        Place::Another | Place::NoAnswer => {
+            Err(crate::git::GitError::NotARepository(checkout.to_path_buf()))
+        }
+        Place::Its | Place::Gone => Ok(()),
+    }
 }
 
 /// [`task_checkpoint_probe`] with `running` (whether the supervisor runs an agent now), `checkout` (where it works in the project) and

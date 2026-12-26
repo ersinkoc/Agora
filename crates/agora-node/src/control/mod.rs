@@ -32,6 +32,7 @@ use prost::Message;
 use crate::approvals::{SkipAsk, SkipKind, SkipRefusal};
 use crate::daemon::EventSink;
 use crate::files::is_git_component;
+use crate::folder_place::Place;
 use crate::git;
 use crate::supervisor::{
     Prepared, StartRequest, Submit, Supervisor, SupervisorError, SupervisorEvent,
@@ -69,6 +70,7 @@ pub(crate) use transfer::{leader_task_transfer, ControlPrompts};
 #[cfg(test)]
 pub(crate) use actions::record_always_answer;
 pub use client::{Client, RequestWriter};
+pub(crate) use execute::continuing_project;
 #[cfg(test)]
 pub(crate) use execute::resume_agent_by_person;
 use execute::*;

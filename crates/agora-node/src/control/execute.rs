@@ -1973,7 +1973,7 @@ fn before_remote(recorded: &str, current: &agora_core::ProjectId) -> Option<agor
 
 /// A folder key proves only this path on this node. HeldFolder guards it during the resume,
 /// not against a replacement at the same path before the node opened it.
-fn continuing_project(
+pub(crate) fn continuing_project(
     node: &str,
     recorded: &str,
     info: &v1::DirectoryInfo,
@@ -2575,13 +2575,42 @@ pub(super) const MAX_DIFF_BYTES: usize = 512 * 1024;
 /// The workspace of one of this node's agents, by the id the node reported it under. Only those: a client cannot
 /// point a git command at any other directory, nor at one a link put in the place of an agent's folder ([`still_in_place`]).
 pub(super) fn agent_worktree(ctx: &ControlContext, worktree_id: &str) -> Result<PathBuf, Error> {
-    let wt = ctx
-        .sup()
-        .list()
+    let (views, places) = {
+        let sup = ctx.sup();
+        (sup.list(), sup.places())
+    };
+    let mut its = views
         .into_iter()
-        .find(|v| v.worktree.to_string_lossy() == worktree_id)
-        .map(|v| v.worktree)
-        .ok_or_else(|| invalid("worktree_id"))?;
+        .filter(|v| v.worktree.to_string_lossy() == worktree_id);
+    let first = its.next().ok_or_else(|| invalid("worktree_id"))?;
+    let wt = first.worktree;
+    let changed = || {
+        Error::new(ErrorCode::AgentFolderChanged)
+            .with("agent_id", first.id.as_str())
+            .with("path", worktree_id)
+    };
+    // t-13863: a folder made again as another project is not shown as the agent's. Agents of several projects may have used the path one
+    // after another; the folder is shown for the one whose it is now.
+    let mut place = places.look(&wt, &first.project);
+    let mut asked = vec![first.project.clone()];
+    for v in its {
+        if matches!(place, Place::Its | Place::Gone) {
+            break;
+        }
+        if !asked.contains(&v.project) {
+            if places.look(&wt, &v.project) == Place::Its {
+                place = Place::Its;
+            }
+            asked.push(v.project);
+        }
+    }
+    match place {
+        Place::Its => {}
+        Place::Gone | Place::Another => return Err(changed()),
+        Place::NoAnswer => {
+            return Err(Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str()))
+        }
+    }
     if !still_in_place(ctx, &wt, &wt) {
         return Err(invalid("worktree_id"));
     }

@@ -181,3 +181,10 @@ file's id). Ticking "Create a shared project identity" in a node's own project w
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
 - The Windows permission entries that "wait for ADR-0050's design": ADR-0050's confinement is built and switched off (`ENABLED = false` in `crates/agora-platform/src/winconfine.rs`; `AGORA_WINDOWS_CONFINEMENT` turns it on for a check).
+- An agent's folder deleted and made again under the same path as another project is not shown as the agent's, and nothing is started or
+  written there for it (t-13863, `crates/agora-node/src/folder_place.rs`). The node keeps the folder's volume, file number and time of
+  making. While they stay, nothing is asked and a project that changes in place keeps its agent, as before. Other numbers only make the node
+  ask whose project is there, by the rules a resume goes by; a yes is kept, a no or no answer is asked again a few seconds later. Files,
+  Changes and the history then answer `agent.folder_changed` (`node.timeout` while Git gives no answer), the counts are taken back, a crashed
+  agent is not started again there, its jobs, its flow's checks and the look for a handed-over commit are refused, and the files a kept agent
+  is owed are not written. The running agent itself is not ended.

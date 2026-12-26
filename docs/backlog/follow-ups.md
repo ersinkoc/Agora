@@ -113,11 +113,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A folder the system itself does not answer for can still hold up a node's start** (t-13820, by reading). Git's answers have a limit now,
   but with a `resume` line in the policy the start resolves the folder of each interrupted agent (`covers_or_default` in
   `daemon/policy.rs`) before it announces them, and a hard network mount that is gone answers no such question.
-- **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
-  agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
-  refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by
-  the project, what they see by the path.
-
+- **What the check of a folder made again does not see** (t-13863, `folder_place.rs`). A folder made again within the first moments of a run,
+  before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
+  stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both).
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session

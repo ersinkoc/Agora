@@ -621,6 +621,8 @@ pub(super) fn adapter_root(folder: &Path) -> PathBuf {
 #[derive(Debug)]
 pub(super) struct OwedFiles {
     worktree: PathBuf,
+    /// Whose folder it is to be (t-13863): it may have been made again as another project while no node ran.
+    its: (Places, String),
     files: Vec<(PathBuf, String)>,
     pub(super) state: std::sync::Mutex<Owed>,
     changed: std::sync::Condvar,
@@ -642,10 +644,12 @@ impl OwedFiles {
     pub(super) fn beside(
         id: &AgentId,
         worktree: &Path,
+        its: (Places, String),
         files: Vec<(PathBuf, String)>,
     ) -> Arc<Self> {
         let owed = Arc::new(Self {
             worktree: worktree.to_path_buf(),
+            its,
             files,
             state: std::sync::Mutex::new(Owed::Not(String::new())),
             changed: std::sync::Condvar::new(),
@@ -669,9 +673,15 @@ impl OwedFiles {
         let started = std::thread::Builder::new()
             .name("agent-files".into())
             .spawn(move || {
-                let done = owed.files.iter().try_for_each(|(path, contents)| {
-                    write_in_worktree(&owed.worktree, path, contents)
-                });
+                let (places, project) = &owed.its;
+                let done = match places.look(&owed.worktree, project) {
+                    Place::Another | Place::NoAnswer => Err(std::io::Error::other(
+                        "its folder is another project's, or git gave no answer for it",
+                    )),
+                    Place::Its | Place::Gone => owed.files.iter().try_for_each(|(p, contents)| {
+                        write_in_worktree(&owed.worktree, p, contents)
+                    }),
+                };
                 if let Err(e) = &done {
                     // Operational log, not UI text.
                     crate::log_line!(

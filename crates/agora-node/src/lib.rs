@@ -40,6 +40,7 @@ pub mod doctor;
 pub mod event_buffer;
 pub mod files;
 pub mod flow_checks;
+mod folder_place;
 pub mod git;
 pub mod git_rest;
 pub mod gitconfig;

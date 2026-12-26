@@ -1394,6 +1394,7 @@ impl Supervisor {
             owed = Some(OwedFiles::beside(
                 id,
                 worktree,
+                (self.places.clone(), project.to_string()),
                 std::mem::take(&mut plan.files),
             ));
         }

@@ -1,6 +1,7 @@
 //! The node's background work: memory, git watching, resume rounds, workspace cleaning, chat events, and taking up held agents.
 
 use super::*;
+use crate::folder_place::Place;
 use crate::ledger::NotBroughtBack;
 
 /// After a fall in the number of running agents, wait for a stable count.
@@ -415,12 +416,20 @@ pub(super) fn watch_held(
     let mut watch = HeldWatch::new(threshold_ms);
     let mut world = HeldWorld { mesh, node, stop };
     while !stop.load(Ordering::Acquire) {
-        let running: Vec<Running> = sup
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .list()
+        let (views, places) = {
+            let sup = sup.lock().unwrap_or_else(|e| e.into_inner());
+            (sup.list(), sup.places())
+        };
+        let running: Vec<Running> = views
             .into_iter()
             .filter(|v| v.running)
+            // t-13863: what another project's folder holds is not said to these agents.
+            .filter(|v| {
+                !matches!(
+                    places.watch(&v.worktree, &v.project),
+                    Place::Another | Place::NoAnswer
+                )
+            })
             .map(|v| Running {
                 id: v.id,
                 folder: v.worktree,
@@ -480,7 +489,7 @@ pub(super) fn watch_git(
     let mut rest = crate::git_rest::Rest::default();
     wake.sleeps_here();
     while !stop.load(Ordering::Acquire) {
-        let (views, mut signs) = {
+        let (views, mut signs, places) = {
             let sup = sup.lock().unwrap_or_else(|e| e.into_inner());
             let views = sup.list();
             let mut signs = std::collections::HashMap::<PathBuf, Vec<_>>::new();
@@ -494,11 +503,12 @@ pub(super) fn watch_git(
                         terminal: sup.terminal(&v.id).map(|t| (t.seq(), t.inputs())),
                     });
             }
-            (views, signs)
+            (views, signs, sup.places())
         };
         rest.retain(|path| views.iter().any(|v| v.running && v.worktree == path));
         last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
         refresh.retain(|path| views.iter().any(|v| v.worktree == path));
+        places.retain(|path| views.iter().any(|v| v.worktree == path));
         // Shared sessions have one Git status call per directory. A legacy and a new binding each need their event.
         let mut paths = std::collections::BTreeMap::<&Path, (bool, bool)>::new();
         for v in views.iter().filter(|v| v.running) {
@@ -518,7 +528,28 @@ pub(super) fn watch_git(
             if !refresh.rests(path) && !rest.due(path, signs, asked, Instant::now()) {
                 continue;
             }
-            let st = refresh.check(path, REFRESH_GIT_TIME);
+            // t-13863: a folder made again as another project is not counted; the counts it had are taken back.
+            let mut place = Place::Another;
+            for v in views.iter().filter(|v| v.running && v.worktree == path) {
+                match places.watch(path, &v.project) {
+                    Place::Another => {}
+                    Place::NoAnswer => place = Place::NoAnswer,
+                    its => {
+                        place = its;
+                        break;
+                    }
+                }
+            }
+            let st = match place {
+                Place::NoAnswer => continue,
+                Place::Another => Some(git::GitStatus {
+                    files_changed: 0,
+                    insertions: 0,
+                    deletions: 0,
+                    head_commit: String::new(),
+                }),
+                Place::Its | Place::Gone => refresh.check(path, REFRESH_GIT_TIME),
+            };
             rest.read(path, st.clone());
             let Some(st) = st else {
                 continue;

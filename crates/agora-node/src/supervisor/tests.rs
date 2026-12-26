@@ -6238,6 +6238,45 @@ mail = "stop"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-13863: an agent that crashed is not started again in a folder that was made again as another project; once its own is back, it is.
+    #[test]
+    fn a_crashed_agent_is_not_started_in_another_projects_folder() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, mut sup, [(a, folder), (b, _)]) = two_due_in_folders("t13863");
+        let project = sup.agents[&a].agent.project.to_string();
+        assert_eq!(sup.places().look(&folder, &project), Place::Its);
+        let kept = root.join("kept");
+        std::fs::rename(&folder, &kept).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let failed = |events: &[SupervisorEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a))
+        };
+        let _ = loop_until(&mut sup, |s, events| {
+            s.agents[&b].terminal.is_some() && failed(events)
+        });
+        assert!(sup.agents[&b].terminal.is_some(), "the other restarted");
+        assert!(sup.agents[&a].terminal.is_none());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        // A look that waits to be taken holds the folder, on Windows against its removal.
+        sup.folder_looks.clear();
+        let end = Instant::now() + Duration::from_secs(20);
+        while std::fs::remove_dir(&folder).is_err() {
+            assert!(Instant::now() < end, "the folder is held");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::fs::rename(&kept, &folder).unwrap();
+        let _ = loop_until(&mut sup, |s, _| s.agents[&a].terminal.is_some());
+        assert!(sup.agents[&a].terminal.is_some(), "its own again: started");
+        for id in [a, b] {
+            sup.stop(&id).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-13901 keeps F1020: a link swapped in for an agent's selected folder is never followed at a restart, whether it was there when the
     /// folder was looked at or came between the look and the start.
     #[cfg(unix)]

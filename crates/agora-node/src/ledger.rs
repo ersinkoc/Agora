@@ -225,6 +225,9 @@ pub struct Entry {
     /// that ended within that wait left it: the next one never takes such a run up nor brings it back, and records the end that was
     /// asked for ([`Ledger::stops_left`]). Cleared by the end and by a new run; absent in an older entry, and an older node ignores it.
     pub stop_asked: bool,
+    /// t-13863: the numbers of the run's folder when it was last known to be the agent's ([`crate::folder_place`]); empty before the
+    /// first look, and an older node writes the entry without them.
+    pub folder_numbers: String,
     /// ADR-0210: a person's pause asked for that stop ([`Ledger::pause_stop`]), written with [`Self::stop_asked`] before the process
     /// ends and kept after the end ([`Self::paused`]). Cleared by a new run and by a person's own stop. An older node ignores it and
     /// writes the entry without it: a plain stop, which a person may take back.
@@ -936,6 +939,10 @@ impl Entry {
         agora_core::same_project(&parsed.to_string(), id).then_some(parsed)
     }
 
+    fn is_in(&self, folder: &Path, project: &str) -> bool {
+        Path::new(&self.folder) == folder && agora_core::same_project(&self.project_id, project)
+    }
+
     fn to_json(&self) -> Value {
         let mut v = self.to_json_base();
         // Keep the normal entry within its existing byte budget.
@@ -971,6 +978,9 @@ impl Entry {
         // t-14149: only while a stop that was asked for is not done, for the same reason.
         if let (true, Some(o)) = (self.stop_asked, v.as_object_mut()) {
             o.insert("stop_asked".into(), json!(true));
+        }
+        if let (false, Some(o)) = (self.folder_numbers.is_empty(), v.as_object_mut()) {
+            o.insert("folder_numbers".into(), json!(self.folder_numbers));
         }
         if let (true, Some(o)) = (self.from_copy, v.as_object_mut()) {
             o.insert("from_copy".into(), json!(true));
@@ -1103,6 +1113,7 @@ impl Entry {
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             stop_asked: flag(v, "stop_asked"),
+            folder_numbers: field(v, "folder_numbers"),
             from_copy: flag(v, "from_copy"),
             state_late: flag(v, "state_late"),
             not_brought_back: None,
@@ -2147,6 +2158,33 @@ impl Ledger {
         drop(st);
         let _ = self.flush();
         true
+    }
+
+    /// t-13863: the numbers kept for `folder` by an agent of `project` in it, the newest first.
+    pub(crate) fn folder_numbers(&self, folder: &Path, project: &str) -> Option<String> {
+        self.st()
+            .entries
+            .values()
+            .filter(|e| !e.folder_numbers.is_empty() && e.is_in(folder, project))
+            .max_by_key(|e| e.updated_at_ms)
+            .map(|e| e.folder_numbers.clone())
+    }
+
+    /// t-13863: `folder` is known to be `project`'s with these numbers, for each of its agents there. Written when they changed.
+    pub(crate) fn set_folder_numbers(&self, folder: &Path, project: &str, numbers: &str) {
+        let mut st = self.st();
+        let mut changed = false;
+        for e in st.entries.values_mut() {
+            if e.folder_numbers != numbers && e.is_in(folder, project) {
+                e.folder_numbers = numbers.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            st.dirty = true;
+            drop(st);
+            let _ = self.flush();
+        }
     }
 
     /// t-12337: the held conversation `from` of `agent_id` moved to `session` (`None`: no move known). Written when it changed; `false`

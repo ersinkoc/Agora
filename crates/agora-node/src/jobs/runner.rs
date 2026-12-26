@@ -110,6 +110,8 @@ pub type AgentFn = Box<dyn Fn(&AgentId) -> Option<AgentPlace> + Send + Sync>;
 /// What the runner asks of the rest of the node, never under its own lock.
 pub struct Sources {
     pub agent: AgentFn,
+    /// t-13863: whether the agent's folder is still its own ([`crate::folder_place`]).
+    pub its_folder: Box<dyn Fn(&AgentId) -> bool + Send + Sync>,
     pub machine: Box<dyn Fn() -> Machine + Send + Sync>,
     pub redact: Arc<dyn Fn(&str) -> String + Send + Sync>,
     pub now_ms: Box<dyn Fn() -> u64 + Send + Sync>,
@@ -518,6 +520,9 @@ impl Inner {
         }
         let dir = req.cwd.clone().unwrap_or_else(|| ".".into());
         crate::flow_checks::folder(&place.checkout, &dir).map_err(|_| SubmitRefused::Checkout)?;
+        if !(self.sources.its_folder)(agent) {
+            return Err(SubmitRefused::Checkout);
+        }
         let mut env = agent_env;
         for (k, v) in &req.env {
             env.retain(|(n, _)| !super::env::same_name(n, k));
@@ -750,6 +755,11 @@ impl Inner {
 
     /// A job's thread: its log, its run, its end.
     fn run_one(self: Arc<Self>, id: JobId, entry: Entry) {
+        // It may have waited for hours: the folder may have been made again as another project since.
+        if !(self.sources.its_folder)(&entry.view.agent) {
+            self.end(&id, finished(Ended::Refused("checkout")));
+            return;
+        }
         // A burst of jobs never passes the logs' budget before the hourly sweep.
         let aged = self.sweeps().now(crate::daemon::now_ms());
         self.sweep_logs(aged);
@@ -1336,6 +1346,8 @@ mod tests {
         refuse_spawn: Arc<AtomicBool>,
         /// Agents launched confined from now on.
         confined: Arc<AtomicBool>,
+        /// The agents' folder is another project's from now on.
+        elsewhere: Arc<AtomicBool>,
         // Drop the runner before removing the folder its workers may still use.
         _dir: Dir,
     }
@@ -1382,7 +1394,10 @@ mod tests {
         let (known, checkout) = (Arc::clone(&runs), dir.0.join("checkout"));
         let confined = Arc::new(AtomicBool::new(false));
         let confining = Arc::clone(&confined);
+        let elsewhere = Arc::new(AtomicBool::new(false));
+        let away = Arc::clone(&elsewhere);
         let sources = Sources {
+            its_folder: Box::new(move |_| !away.load(Ordering::SeqCst)),
             agent: Box::new(move |a: &AgentId| {
                 let run = known.lock().unwrap().get(a.as_str()).copied()?;
                 Some(AgentPlace {
@@ -1433,6 +1448,7 @@ mod tests {
             release,
             refuse_spawn,
             confined,
+            elsewhere,
             _dir: dir,
         }
     }
@@ -1583,6 +1599,25 @@ mod tests {
         let mut q = req("ok");
         q.cwd = Some("sub".into());
         assert!(r.runner.submit(&a(1), q).is_ok());
+    }
+
+    /// t-13863: no job runs in a folder that was made again as another project: a new one is refused, one that waited ends.
+    #[test]
+    fn no_job_runs_in_another_projects_folder() {
+        let r = rig(slots(1, 1), false);
+        let first = r.runner.submit(&a(1), req("block")).unwrap();
+        let second = r.runner.submit(&a(2), req("ok")).unwrap();
+        r.elsewhere.store(true, Ordering::SeqCst);
+        assert_eq!(
+            r.runner.submit(&a(1), req("ok")),
+            Err(SubmitRefused::Checkout)
+        );
+        r.release.store(true, Ordering::SeqCst);
+        assert_eq!(ended(&r, &a(1), first.job_id).ended, Some(Ended::Exit(0)));
+        assert_eq!(
+            ended(&r, &a(2), second.job_id).ended,
+            Some(Ended::Refused("checkout"))
+        );
     }
 
     /// A job is told waiting (when it waits), running and done, in that order; one beyond the class's slots waits for the slot and
@@ -1770,6 +1805,7 @@ mod tests {
                     sweep_orphans: false,
                 },
                 Sources {
+                    its_folder: Box::new(|_| true),
                     agent: Box::new(move |_| {
                         Some(AgentPlace {
                             sandbox_refused: false,
@@ -1866,6 +1902,7 @@ mod tests {
                 sweep_orphans: false,
             },
             Sources {
+                its_folder: Box::new(|_| true),
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
                         sandbox_refused: false,
@@ -1926,6 +1963,7 @@ mod tests {
                 sweep_orphans: false,
             },
             Sources {
+                its_folder: Box::new(|_| true),
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
                         sandbox_refused: false,
@@ -2329,6 +2367,7 @@ mod tests {
                 sweep_orphans: false,
             },
             Sources {
+                its_folder: Box::new(|_| true),
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
                         sandbox_refused: false,

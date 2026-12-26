@@ -4127,3 +4127,154 @@ fn a_prompt_of_images_with_no_words_is_taken_and_one_of_nothing_is_refused() {
     // One person's entry only: the image prompt's (replaced in place once given), none for the refused prompt.
     assert_eq!(people.len(), 1, "{people:?}");
 }
+
+/// t-13863: an agent keeps the project it was started in. Its folder deleted and made again as another repository is not that agent's folder:
+/// who may look goes by the project, so nothing of the new one is shown under it.
+#[test]
+fn a_folder_made_again_as_another_project_is_not_shown_under_an_ended_agent() {
+    a_folder_made_again("madeagain", true);
+}
+
+/// The same while the agent runs, and its counts. Not on Windows: a folder a program runs in cannot be removed there.
+#[cfg(unix)]
+#[test]
+fn a_folder_made_again_as_another_project_is_not_shown_under_the_agents_own() {
+    a_folder_made_again("madeagainruns", false);
+}
+
+/// Windows lets go of an ended program's folder, and of files just looked at, a moment later.
+fn in_a_moment(what: impl Fn() -> std::io::Result<()>) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Err(e) = what() {
+        assert!(Instant::now() < end, "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn a_folder_made_again(tag: &str, ended: bool) {
+    if !sh_on_path() || !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env(tag);
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let info = match ok(c.call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+        path: e.repo.to_string_lossy().into_owned(),
+        create_project_id: false,
+        authorization: None,
+    })))
+    .result
+    {
+        Some(Ok_::DirectoryInfo(i)) => i,
+        other => panic!("{other:?}"),
+    };
+    let path = info.path.clone();
+    let agent = match ok(c.call(Cmd::AgentLaunch(v1::AgentLaunch {
+        path: info.path,
+        project_id: info.project_id,
+        kind: "shell".into(),
+        ..Default::default()
+    })))
+    .result
+    {
+        Some(Ok_::AgentLaunch(a)) => a,
+        other => panic!("{other:?}"),
+    };
+    let read = |c: &mut Client| {
+        c.call(Cmd::FilesRead(v1::FilesRead {
+            worktree_id: path.clone(),
+            path: "a.txt".into(),
+        }))
+    };
+    let shown = |r: v1::CommandOk| match r.result {
+        Some(Ok_::FilesRead(f)) => f.data,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(shown(ok(read(&mut c))), b"x");
+    if ended {
+        ok(c.call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: agent.agent_id,
+            stop_helpers: false,
+        })));
+        assert_eq!(shown(ok(read(&mut c))), b"x");
+    }
+    // A project that changes in place stays the agent's.
+    git(
+        &e.repo,
+        &["remote", "add", "origin", "https://example.invalid/a/b.git"],
+    );
+    assert_eq!(shown(ok(read(&mut c))), b"x");
+    git(&e.repo, &["remote", "remove", "origin"]);
+    // Kept beside it: the same project, for later.
+    let kept = e.repo.with_extension("kept");
+    in_a_moment(|| std::fs::rename(&e.repo, &kept));
+    assert_eq!(err_code(read(&mut c)), "agent.folder_changed", "gone");
+    std::fs::create_dir_all(&e.repo).unwrap();
+    git(&e.repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(e.repo.join("a.txt"), "another's").unwrap();
+    git(&e.repo, &["add", "."]);
+    git(&e.repo, &["commit", "-q", "-m", "another"]);
+    assert_eq!(err_code(read(&mut c)), "agent.folder_changed");
+    assert_eq!(
+        err_code(c.call(Cmd::GitDiff(v1::GitDiff {
+            worktree_id: path.clone(),
+            path: String::new(),
+        }))),
+        "agent.folder_changed"
+    );
+    assert_eq!(
+        err_code(c.call(Cmd::GitLog(v1::GitLog {
+            worktree_id: path.clone(),
+            limit: 5,
+        }))),
+        "agent.folder_changed"
+    );
+    // Its counts are taken back: the other repository's are not this agent's.
+    let end = Instant::now() + Duration::from_secs(120);
+    let latest = || {
+        n.events
+            .events_after(0)
+            .into_iter()
+            .filter_map(|ev| match ev.body {
+                Some(v1::event::Body::WorkspaceStatusChanged(s)) => Some(s.head_commit),
+                _ => None,
+            })
+            .next_back()
+    };
+    while !ended && latest().is_none_or(|head| !head.is_empty()) {
+        assert!(Instant::now() < end, "{:?}", latest());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The same project again: shown as before, though a moment ago the answer was no.
+    let other = e.repo.with_extension("other");
+    in_a_moment(|| std::fs::rename(&e.repo, &other));
+    in_a_moment(|| std::fs::rename(&kept, &e.repo));
+    assert_eq!(shown(ok(read(&mut c))), b"x");
+    // Its own folder never moved: only the same project cloned anew is asked about, and an empty folder is no answer for good.
+    in_a_moment(|| std::fs::rename(&e.repo, &kept));
+    std::fs::create_dir_all(&e.repo).unwrap();
+    assert_eq!(err_code(read(&mut c)), "agent.folder_changed", "empty");
+    let anew = e.repo.with_extension("anew");
+    git(
+        kept.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            kept.to_str().unwrap(),
+            anew.to_str().unwrap(),
+        ],
+    );
+    git(&anew, &["remote", "remove", "origin"]);
+    in_a_moment(|| std::fs::rename(anew.join(".git"), e.repo.join(".git")));
+    in_a_moment(|| std::fs::rename(anew.join("a.txt"), e.repo.join("a.txt")));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        match read(&mut c) {
+            Ok(Ok(_)) => break,
+            _ if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(200))
+            }
+            r => panic!("{r:?}"),
+        }
+    }
+}

@@ -49,17 +49,20 @@ impl Supervisor {
                 self.restart_adapter(&id, now, events);
                 continue;
             }
-            let Some((path, selected)) = self
-                .adapters
-                .get(&id)
-                .map(|e| (e.worktree.clone(), e.folder.clone()))
-            else {
+            let Some((path, selected, project)) = self.adapters.get(&id).map(|e| {
+                (
+                    e.worktree.clone(),
+                    e.folder.clone(),
+                    e.agent.project.to_string(),
+                )
+            }) else {
                 continue;
             };
             match self.look_at_folder(
                 &id,
                 selected.as_deref().unwrap_or(&path),
                 selected.is_some(),
+                &project,
             ) {
                 Looked::Answered(folder) => self.restart_adapter_in(&id, now, events, Some(folder)),
                 Looked::NotYet => {}

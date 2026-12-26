@@ -22,6 +22,7 @@ use agora_platform::{spawn, ExitStatus, ProcessLimits, PtyConfig};
 use agora_protocol::{Error, ErrorCode};
 use agora_vt::Size;
 
+use crate::folder_place::{Place, Places};
 use crate::git::{self, GitError};
 use crate::holder::{HolderHub, HolderSession};
 use crate::holder_link::{Held, HeldPipe, LinkError, Refusal as HolderRefusal};
@@ -2431,6 +2432,8 @@ pub struct Supervisor {
     /// t-13901: the looks at the folders of agents due to restart, and how one is opened (a test gives one that does not answer).
     folder_looks: BTreeMap<AgentId, restart::FolderLook>,
     folder_opener: fn(&Path) -> Result<agora_platform::HeldFolder, SupervisorError>,
+    /// t-13863: whether each agent's folder is still its own.
+    places: Places,
     /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
     /// from the tick's first look), so a storm of restarts never holds the lock longer than that. `None` before the first.
     fork_look_until: Option<Instant>,
@@ -2483,6 +2486,7 @@ impl Supervisor {
     pub fn new(cfg: SupervisorConfig) -> Self {
         // Whether agents can have scopes of their own is learned off the start path, before the first start.
         agora_platform::prepare_own_scopes();
+        let places = Places::new(cfg.node.as_str(), None);
         Self {
             shared_hook: None,
             skills_probe: None,
@@ -2543,6 +2547,7 @@ impl Supervisor {
             defer_restarts: false,
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
+            places,
             fork_look_until: None,
             fork_look: FORK_LOOK,
             front_next: Instant::now(),
