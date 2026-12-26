@@ -157,6 +157,9 @@ export interface TaskFlowRun {
   loopCount: number;
   /** The last edge's note: the flow's text, and a check's output when the edge asks for it. Untrusted. */
   lastNote?: string;
+  /** Its two parts as the board's writer says them (t-13522); neither from an older writer, whose `lastNote` holds both. Untrusted. */
+  note?: string;
+  checkOutput?: string;
   state: 'running' | 'waiting' | 'paused' | 'ended';
   pausedWhy?: PauseReason;
 }

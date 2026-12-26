@@ -132,6 +132,23 @@ describe('a flow on the board (t-6005)', () => {
     expect(splitNote('a')).toEqual(['a', undefined]);
   });
 
+  it('takes the note and the output as the writer says them, a blank line in the note included (t-13522)', () => {
+    const run = { ...runs.get(1)!, lastNote: 'First.\n\nSecond.\n\n1 failed', note: 'First.\n\nSecond.', checkOutput: '1 failed' };
+    const parts = (el: Element) => [el.querySelector('.flow-output__head')?.textContent, el.querySelector('.flow-output pre')?.textContent, el.textContent?.includes('First.\n\nSecond.')];
+    mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />);
+    expect(parts(host)).toEqual(['Check output', '1 failed', true]);
+    host.remove();
+    mount(fixedFlowSource('p', AT), <FlowNoteFold run={run} />);
+    expect(parts(host)).toEqual(['Check output', '1 failed', true]);
+    host.remove();
+    mount(fixedFlowSource('p', AT), <FlowNoteFold run={{ ...run, checkOutput: undefined }} />);
+    expect(parts(host)).toEqual([undefined, undefined, true]);
+    host.remove();
+    // An older writer says one text: as before.
+    mount(fixedFlowSource('p', AT), <FlowNoteFold run={{ ...run, note: undefined, checkOutput: undefined }} />);
+    expect(parts(host)).toEqual(['Note continued or check output', 'Second.\n\n1 failed', false]);
+  });
+
   it('folds a card’s last note and the check’s output under its run line where the card has no Details (a machine’s own board, t-6003)', () => {
     mount(fixedFlowSource('p', AT), <BoardColumns board={board} />);
     const fold = host.querySelector<HTMLDetailsElement>('[data-task-id="p/t1"] [data-flow-note]')!;

@@ -1,0 +1,1 @@
+- A card's flow shows its note and the check's output apart, also when the note has more than one paragraph.

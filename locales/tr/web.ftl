@@ -6042,6 +6042,7 @@ flow-section-step-line = { $n } · { $step }
 flow-section-went-back = Geri döndü
 flow-section-went-back-of = { $count } / { $max }
 flow-section-note = Son not
+flow-section-check = Denetim çıktısı
 flow-section-output = Notun devamı veya denetim çıktısı
 flow-run-state-running = Çalışıyor
 flow-run-state-waiting = Bekliyor

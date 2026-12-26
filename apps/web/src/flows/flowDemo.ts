@@ -81,7 +81,9 @@ export function demoFlowRuns(): Map<number, TaskFlowRun> {
   return new Map([
     [1, run('give-developer', 'waiting', 2, 'The tests failed. Their output is below.\n\ntest auth::cookie_kept_on_restart ... FAILED\nfailures:\n    auth::cookie_kept_on_restart: assertion `left == right` failed\ntest result: FAILED. 41 passed; 1 failed; 0 ignored')],
     [2, run('tests', 'running')],
-    [3, run('tests-passed', 'ended', 3, 'The tests failed. Their output is below.')],
+    // As a writer of today says it: the note and the output apart (t-13522). Run 1 is as an older one does.
+    [3, { ...run('tests-passed', 'ended', 3, 'The tests failed. Their output is below.\n\ntest result: FAILED. 40 passed; 2 failed'),
+      note: 'The tests failed. Their output is below.', checkOutput: 'test result: FAILED. 40 passed; 2 failed' }],
     [5, run('review', 'waiting')],
   ]);
 }

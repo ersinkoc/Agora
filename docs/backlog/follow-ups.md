@@ -96,8 +96,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
   security read of its own: the ledger names the agent's project.
-- **Show whether the standby can take over in the owner's window** (t-13685). The node says it and the hub keeps it for the owner's full
-  window (`NodeSnapshot.standby_ready`); the window does not show it yet, so the owner still checks with `agora status` there.
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
   team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card lost before
   [ADR-0125 Amendment D](../adr/0125-review-a-task-before-accepting-it.md) can stay "Doing" there with no way to remove it. A saved ordinary board now survives a restart;
@@ -150,8 +148,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The window does not say why an agent with an unsaved last state was not brought back** (t-15507, ADR-0060 Amendment D, schema).
   The node's log names it, and the window shows it like any interrupted agent. A word `state_late` beside those of ADR-0205
   (`AgentInterrupted.not_brought_back`) would say it. Take it with the next schema step.
-- **The window's card does not yet read the flow's note and the check's output apart** (t-13522). The board's writer says both
-  (`TaskFlowRun.note`, `check_output`) and the terminal client shows them; the window still splits `last_note` at its blank line.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).

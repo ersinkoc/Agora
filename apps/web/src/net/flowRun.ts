@@ -22,7 +22,7 @@ export function flowRunOf(r: agora.v1.TaskFlowRun.$Properties | null | undefined
   if (!r || !state || !r.name || !r.stepId || r.flowSha256?.length !== 32) return undefined;
   const pausedWhy = state === 'paused' ? pauseReason(r.pausedWhy) : undefined;
   return { name: r.name, sha: hex(r.flowSha256), stepId: r.stepId, loopCount: r.loopCount ?? 0,
-    ...(r.lastNote ? { lastNote: r.lastNote } : {}), state, ...(pausedWhy ? { pausedWhy } : {}) };
+    ...(r.lastNote ? { lastNote: r.lastNote } : {}), ...(r.note ? { note: r.note } : {}), ...(r.checkOutput ? { checkOutput: r.checkOutput } : {}), state, ...(pausedWhy ? { pausedWhy } : {}) };
 }
 
 /** A flow's last change as the window saw it. `statement` only in the owner's windows. */

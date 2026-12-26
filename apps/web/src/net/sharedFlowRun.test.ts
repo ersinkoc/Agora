@@ -35,6 +35,15 @@ describe('a shared card\'s flow run in the window', () => {
     expect(card(v)?.checkpoint).toBeUndefined();
   });
 
+  it('carries the note and the check’s output as the writer says them, and one that alone changes is a change (t-13522)', () => {
+    const v = view();
+    const parts = (note: string, checkOutput: string) => changed({ ...run('tests', RUNNING, 'same'), note, checkOutput } as ReturnType<typeof run>);
+    applyEvent(v, 2, { producerId: 'hub', body: 'taskChanged', taskChanged: parts('A.\n\nB.', '1 failed') });
+    expect(card(v)?.flowRun).toMatchObject({ lastNote: 'same', note: 'A.\n\nB.', checkOutput: '1 failed' });
+    applyEvent(v, 3, { producerId: 'hub', body: 'taskChanged', taskChanged: parts('A.\n\nB.', '2 failed') });
+    expect(card(v)?.flowRun?.checkOutput).toBe('2 failed');
+  });
+
   it('is restated with none when the card leaves the run, and any other field differing makes it a write', () => {
     const v = view();
     applyEvent(v, 2, { producerId: 'hub', body: 'taskChanged', taskChanged: changed(run('hold', WAITING)) });

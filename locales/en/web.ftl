@@ -6469,6 +6469,7 @@ flow-section-went-back-of = { $count } of { $max ->
    *[other] { $max } times
 }
 flow-section-note = Last note
+flow-section-check = Check output
 flow-section-output = Note continued or check output
 flow-run-state-running = Running
 flow-run-state-waiting = Waiting

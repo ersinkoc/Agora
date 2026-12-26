@@ -21,7 +21,7 @@ const restatesCard = (b: agora.v1.TaskChanged.$Properties, card: TaskV): boolean
 /** Whether two cards' flow runs show the same. */
 const sameFlowRun = (a: TaskFlowRun | undefined, b: TaskFlowRun | undefined): boolean =>
   a === b || (!!a && !!b && a.name === b.name && a.sha === b.sha && a.stepId === b.stepId && a.loopCount === b.loopCount
-    && a.lastNote === b.lastNote && a.state === b.state);
+    && a.lastNote === b.lastNote && a.note === b.note && a.checkOutput === b.checkOutput && a.state === b.state);
 const withFlowRun = (r: agora.v1.TaskFlowRun.$Properties | null | undefined): { flowRun?: TaskFlowRun } => {
   const run = flowRunOf(r);
   return run ? { flowRun: run } : {};

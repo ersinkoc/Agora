@@ -223,7 +223,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
   const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
   const back = sameFlow ? backEdgeInto(sameFlow, run.stepId) : undefined;
   const why = pauseExplanation(run);
-  const [note, output] = splitNote(run.lastNote);
+  const [note, output, head] = noteOf(run);
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
       <div className="flex min-w-0 items-center gap-2">
@@ -240,7 +240,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{back ? t('flow-section-went-back-of', { count: run.loopCount, max: loopMax(back) }) : t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">
-            <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
+            <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t(head)}</div>
             <pre dir="auto">{visibleText(output)}</pre>
           </div>}
         </dd></>}
@@ -253,7 +253,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
  *  run line, so why a run went back or paused is in the window. */
 export function FlowNoteFold({ run }: { run: TaskFlowRun }) {
   const why = pauseExplanation(run);
-  const [note, output] = splitNote(run.lastNote);
+  const [note, output, head] = noteOf(run);
   if (!why && !note && !output) return null;
   return <>
     {why && <p className="flow-note m-0 wrap-anywhere" data-flow-pause-reason="">{why}</p>}
@@ -261,14 +261,19 @@ export function FlowNoteFold({ run }: { run: TaskFlowRun }) {
       <summary className="flow-note__head">{t('flow-section-note')}</summary>
       {note && <p dir="auto" className="m-0 whitespace-pre-wrap wrap-anywhere">{visibleText(note)}</p>}
       {output && <div className="flow-output">
-        <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
+        <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t(head)}</div>
         <pre dir="auto">{visibleText(output)}</pre>
       </div>}
     </details>}
   </>;
 }
 
-/** The runner appends check output after a blank line (ADR-0169 decision 1). Notes can contain blank lines too.
+/** A run's note, its check's output, and that output's heading: as the board's writer says them, else read out of its one text. */
+function noteOf(run: TaskFlowRun): [string | undefined, string | undefined, string] {
+  return run.note || run.checkOutput ? [run.note, run.checkOutput, 'flow-section-check'] : [...splitNote(run.lastNote), 'flow-section-output'];
+}
+
+/** An older writer sends one text. The runner appends check output after a blank line (ADR-0169 decision 1). Notes can contain blank lines too.
  *  Split only for display. The second block may contain more of the note, output, or both. */
 export function splitNote(note: string | undefined): [string | undefined, string | undefined] {
   if (!note) return [undefined, undefined];
