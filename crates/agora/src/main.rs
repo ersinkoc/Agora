@@ -191,6 +191,7 @@ mod mcpbridge;
 mod mcplaunch;
 mod meshbridge;
 mod meshstandbycmd;
+mod messagetoolscmd;
 mod nodepolicy;
 mod openurlcmd;
 mod orchestrate;
@@ -1094,13 +1095,14 @@ fn split_with_hint<'a>(
 }
 
 /// ADR-0188 decision 4 (S3): the words that follow `agora node`, which `agora wing` takes the same.
-pub(crate) const NODE_WORDS: [&str; 13] = [
+pub(crate) const NODE_WORDS: [&str; 14] = [
     "run",
     "enroll",
     "trust",
     "untrust",
     "follow",
     "typing",
+    "message-tools",
     "flow",
     "trust-alternates",
     "secret",
@@ -1345,6 +1347,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
         // ADR-0041 Amendment B, A2: whether typing into this machine's agents through the hub asks for a grant, chosen here.
         ["node", "typing"] => Box::new(typingcmd::typing),
+        ["node", "message-tools"] => Box::new(messagetoolscmd::message_tools),
         ["node", "flow"] => Box::new(flowcmd::flow),
         ["node", "trust-alternates"] => Box::new(alternatescmd::trust),
         ["node", "secret"] => Box::new(secretcmd::secret),
@@ -1618,6 +1621,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-wake-terminal-off", _) => key!("doctor-mesh-wake-terminal-off"),
         ("mesh-wake-terminal-leader", _) => key!("doctor-mesh-wake-terminal-leader"),
         ("mesh-wake-terminal-any", _) => key!("doctor-mesh-wake-terminal-any"),
+        ("message-tools-allowed", _) => key!("doctor-message-tools-allowed"),
+        ("message-tools-ask", _) => key!("doctor-message-tools-ask"),
         ("mesh-peer-mail-on", _) => key!("doctor-mesh-peer-mail-on"),
         ("mesh-peer-mail-off", _) => key!("doctor-mesh-peer-mail-off"),
         ("mesh-wake-resume-off", _) => key!("doctor-mesh-wake-resume-off"),

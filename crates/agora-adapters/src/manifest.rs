@@ -60,7 +60,8 @@ use serde::Deserialize;
 /// document each, picked and resumed only by `session/load` (ADR-0154 Amendment A).
 /// 55: `[hooks] tool` and `call`, and `[[hooks.event]] call`: where a hook's input names the tool call, and which event is before and
 /// which after it (ADR-0161 Amendment B, t-15492).
-pub const ENGINE_VERSION: u32 = 55;
+/// 56: `[mcp] unasked_rule`, how the tool's own settings name one of the mesh server's tools that it need not ask for (ADR-0213).
+pub const ENGINE_VERSION: u32 = 56;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -409,6 +410,10 @@ pub struct McpSpec {
     /// `shared_flag`, `server_flag` or `server_url_flag`.
     #[serde(default)]
     pub shared_in_config: bool,
+    /// ADR-0213 (engine 56): how a rule of the tool's own permissions names one tool of the mesh server (`{tool}`). The node writes such
+    /// rules into the run's settings file only where the machine's person chose it, and only for the tools of its own list
+    /// ([`crate::inject::MESSAGE_TOOLS`]). Only with `[hooks] format = "claude_settings_json"`.
+    pub unasked_rule: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -2523,6 +2528,26 @@ impl Manifest {
             {
                 return Err(invalid("mcp.shared_in_config"));
             }
+            // ADR-0213: one tool a rule, spelled out; a rule for a whole server or a pattern is never written.
+            if let Some(rule) = &m.unasked_rule {
+                // Named by the node's own server, so a manifest cannot let another server's tool of the same name go unasked.
+                let rest = rule.strip_suffix("{tool}").unwrap_or_default();
+                if self.min_engine < 56
+                    || !rest
+                        .trim_end_matches('_')
+                        .strip_suffix(crate::inject::MESH_SERVER)
+                        .is_some_and(|before| before.is_empty() || before.ends_with("__"))
+                    || !rest
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+                    || self
+                        .hooks
+                        .as_ref()
+                        .is_none_or(|h| h.format != "claude_settings_json")
+                {
+                    return Err(invalid("mcp.unasked_rule"));
+                }
+            }
             if !ok
                 || !m.shared_flag.iter().all(|arg| !arg.contains('\0'))
                 || !spawnable_env(&m.env)
@@ -3623,6 +3648,51 @@ mod launch_tests {
             at(20, &claude.replace("]\n", ", \"{plugin_id}\"]\n")).is_err(),
             "a folder layout names no plugin"
         );
+    }
+
+    /// ADR-0213: a rule names exactly one tool, from engine 56, for a kind whose settings file the node writes.
+    #[test]
+    fn unasked_rule_names_one_tool_from_engine_56() {
+        let at = |engine: u32, rule: &str, format: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n\
+                 [mcp]\nmethod = \"cli_flag\"\nflag = [\"--m\"]\nunasked_rule = \"{rule}\"\n\
+                 [hooks]\nformat = \"{format}\"\nsession = \"session_id\"\n{}\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+                if format == "claude_settings_json" {
+                    "flag = [\"--settings\", \"{hooks_file}\"]\n"
+                } else {
+                    ""
+                }
+            ))
+        };
+        let claude = "claude_settings_json";
+        let rule = "mcp__agora-mesh__{tool}";
+        assert_eq!(
+            at(56, rule, claude)
+                .unwrap()
+                .mcp
+                .unwrap()
+                .unasked_rule
+                .as_deref(),
+            Some(rule)
+        );
+        assert!(at(55, rule, claude).is_err());
+        assert!(at(56, rule, "codex_config_flags").is_err());
+        for bad in [
+            "mcp__agora-mesh",
+            "{tool}",
+            "mcp__agora-mesh__*{tool}",
+            "Bash({tool})",
+            "a{tool}{tool}",
+            "mcp__other__{tool}",
+            "mcp__agora-mesh__{tool}__x",
+            "mcp__agora-mesh-other__{tool}",
+            "mcp__other_agora-mesh__{tool}",
+            "",
+        ] {
+            assert!(at(56, bad, claude).is_err(), "{bad}");
+        }
     }
 
     /// ADR-0122 Amendment C: `shared_in_config` needs engine 22 and a JSON file named by `{config_file}` in a `cli_flag`, and no other

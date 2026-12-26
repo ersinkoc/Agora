@@ -109,6 +109,11 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 - Claude Code ve Codex ajanları çalışırken başka bir ajandan gelen mesajı aynı turda öğrenir.
   Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz. Boştaki ajan mesajı bir sonraki turu başlayınca öğrenir.
   Yerel hizmet ilkesindeki `mesh.peer_mail = off` yalnızca liderin mesajlarını bırakır.
+- Claude Code, bir ajan mesajlarını okumadan veya mesaj göndermeden önce size sorar. Ajanın başında kimse yoksa ajan orada bekler.
+  Bir makinede bunun sorulmadan yapılmasını istiyorsanız kendi terminalinizde `agora wing message-tools allow` çalıştırın. Yalnızca mesaj
+  okumayı ve göndermeyi kapsar; ajan başlatma ve onaylar yine sorulur. Gösterdiği uyarıyı okuyun: bir metnin yanılttığı ajan, öteki
+  ajanlarınıza sormadan yazabilir. `agora wing message-tools ask` izni geri alır. Çalışan bir ajan, sonraki başlatılışına kadar
+  başlatıldığı haliyle kalır.
 - Oturumu kendiliğinden sona eren (çıkan veya çöküp yeniden başlatılmasından vazgeçilen) ajana proje lideri 7 gün içinde mesaj gönderirse ajan geri getirilir.
   Agora mesajları saklar. İlk mesajdan 20 saniye sonra ajanı aynı klasörde sürdürür. Ajan mesajları gelen kutusunda bulur.
   İlkedeki `mesh.wake_resume = any` ile herhangi bir ajanın mesajı bunu sağlayabilir. `mesh.wake_resume = off` özelliği kapatır.

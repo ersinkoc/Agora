@@ -1121,6 +1121,16 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             out.push(c);
         }
     }
+    // ADR-0213: whether Claude Code agents here use the message tools without asking.
+    out.push(check(
+        if policy.unasked_tools {
+            "message-tools-allowed"
+        } else {
+            "message-tools-ask"
+        },
+        Status::Ok,
+        String::new(),
+    ));
     // t-6322 (ADR-0167 Amendment B): whether an agent whose session ended by itself is resumed for mail here, the latest one, and the
     // ones a bound holds back.
     out.push(check(

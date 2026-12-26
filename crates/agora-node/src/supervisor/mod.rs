@@ -2450,6 +2450,9 @@ pub struct Supervisor {
     pub(crate) browser: Option<agora_platform::BrowserLauncher>,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
     self_report_off: bool,
+    /// ADR-0213: the owner's `mesh.unasked_tools = messages`.
+    unasked_tools: Arc<std::sync::atomic::AtomicBool>,
+    unasked_audit: Option<PathBuf>,
     /// ADR-0190 slice 2: the host protocol probes' answers, kept per program file ([`crate::host_probe::Probes`]); warmed on a thread of its
     /// own, never run under this supervisor's lock.
     host_probes: Arc<crate::host_probe::Probes>,
@@ -2551,6 +2554,8 @@ impl Supervisor {
             shut_down: false,
             browser: None,
             self_report_off: false,
+            unasked_tools: Arc::default(),
+            unasked_audit: None,
             host_probes: Arc::default(),
             hooks_root: None,
             attachments_data: None,

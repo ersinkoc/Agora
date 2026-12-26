@@ -125,6 +125,7 @@ pub mod terminal_modes;
 pub mod tool_calls;
 pub mod transcript;
 pub mod typing;
+pub mod unasked;
 pub mod unread_feed;
 pub mod unread_keys;
 mod until;

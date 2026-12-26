@@ -2726,6 +2726,12 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         &[("count", (n as i64).into())],
                     );
                 }
+                // ADR-0213: said while it is on, as the person's own reminder.
+                if agora_node::daemon::read_policy(&data.join(agora_node::daemon::POLICY_FILE))
+                    .unasked_tools
+                {
+                    detail(say, key!("status-message-tools-allowed"), &[]);
+                }
                 // ADR-0019 Amendment A decision 4 (t-645 step 4): whether the node updates itself, why not when it is set, and how
                 // its last update by itself went.
                 for line in update_auto_lines(say, &data, running, agora_node::grants::now_ms()) {

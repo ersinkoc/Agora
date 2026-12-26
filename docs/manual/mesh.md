@@ -105,6 +105,11 @@ the board, and **Workspaces** shows the project folders and locked files across 
 - Claude Code and Codex agents that are at work are also told, in their running turn, when any other agent writes to them. Such a
   message never starts a turn and never keeps one going; an idle agent hears of it when its next turn begins. `mesh.peer_mail = off`
   in the node's policy leaves only the leader's messages.
+- Claude Code asks you before an agent reads its messages or sends one. If nobody watches the agent, it waits there. On a machine where
+  you want this to go without asking, run `agora wing message-tools allow` in a terminal of your own. It covers reading and sending
+  messages and nothing else: starting an agent and approvals still ask. Read the warning it shows: an agent that a text misleads can
+  then write to your other agents unasked. `agora wing message-tools ask` takes it back. An agent that runs already keeps what it was
+  started with until its next start.
 - An agent whose session ended by itself (it exited, or crashed and was given up on) is brought back when its project's leader
   sends it a message within 7 days: Agora keeps its messages and, 20 seconds after the first, resumes it in the same folder, where
   it finds them in its inbox. `mesh.wake_resume = any` in the node's policy does it for a message from any agent, and

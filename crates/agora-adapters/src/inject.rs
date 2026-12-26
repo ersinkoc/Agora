@@ -502,7 +502,8 @@ fn git_bash_path(p: &Path) -> String {
 }
 
 /// The settings file of `format = "claude_settings_json"`: `hooks` (ADR-0118) and `statusLine` (ADR-0091 step 4), each when given, and
-/// nothing else, so the file can change no permission, environment or other setting of the tool. The hooks' commands are quoted for the
+/// nothing else, so the file can change no permission, environment or other setting of the tool ([`with_unasked`] adds the one permission
+/// the machine's person may choose). The hooks' commands are quoted for the
 /// shell given with them. A native PowerShell entry also selects that shell explicitly (t-6723).
 pub fn claude_settings(
     hooks: Option<(&crate::manifest::HooksSpec, HookShell)>,
@@ -558,6 +559,37 @@ pub fn claude_settings_asking(
         top.insert("statusLine".into(), serde_json::Value::Object(line));
     }
     serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap_or_default()
+}
+
+/// ADR-0213: the tools of the mesh server an agent may use without its tool asking, where the machine's person chose so: reading what
+/// the others wrote and are, and sending messages. Never a start, a screen, an approval, a hand-over, a card or a lease. The list is
+/// here and not in a manifest, so a manifest cannot make it longer; a new tool is not in it until ADR-0213 is changed.
+pub const MESSAGE_TOOLS: [&str; 10] = [
+    "inbox",
+    "inbox_wait",
+    "agents_list",
+    "workspace_status",
+    "machines_list",
+    "task_list",
+    "team_status",
+    "project_notices",
+    "send_message",
+    "ask",
+];
+
+/// ADR-0213: `settings` (as [`claude_settings_asking`] wrote it) with one rule for each of [`MESSAGE_TOOLS`], spelled as the kind's
+/// `[mcp] unasked_rule` says. Text that is no JSON object is given back as it is.
+pub fn with_unasked(settings: &str, rule: &str) -> String {
+    let Ok(serde_json::Value::Object(mut top)) = serde_json::from_str(settings) else {
+        return settings.to_string();
+    };
+    let allow: Vec<String> = MESSAGE_TOOLS
+        .iter()
+        .map(|tool| rule.replace("{tool}", tool))
+        .collect();
+    top.insert("permissions".into(), json!({ "allow": allow }));
+    serde_json::to_string_pretty(&serde_json::Value::Object(top))
+        .unwrap_or_else(|_| settings.to_string())
 }
 
 /// ADR-0118 decision 9: the report command one `[[hooks.event]]` runs, every word quoted for the shell the tool runs it in. It holds no

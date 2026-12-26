@@ -288,6 +288,12 @@ impl Node {
         let owner = read_policy(&cfg.data_dir.join(POLICY_FILE));
         sup.set_skip_permissions(owner.skip_permissions);
         sup.set_self_report(owner.self_report);
+        // ADR-0213: followed below, with the policy's other lines.
+        let mut unasked = crate::unasked::Follow::new(&cfg.data_dir);
+        sup.set_unasked_tools(
+            unasked.flag(),
+            cfg.data_dir.join(crate::mesh_notice::AUDIT_FILE),
+        );
         // ADR-0196: write no helpers when the owner wants the local opener. A setup failure
         // leaves PATH and BROWSER alone and never prevents a terminal from starting.
         if owner.open_in_window {
@@ -2773,6 +2779,7 @@ impl Node {
                             ev.node_trusted_devices(now.clone());
                             said = Some(now);
                         }
+                        unasked.look();
                         if let Some(signed) = grants.follow_policy() {
                             crate::log_line!(
                                 "policy: signed_commands changed, gated now: [{}]",

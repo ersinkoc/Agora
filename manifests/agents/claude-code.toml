@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.25.3"
+version = "2026.12.26.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D). Engine 49: `[[hooks.event]] ask` and `[hooks] ask_max_s` (ADR-0200 layer 1).
-min_engine = 55
+min_engine = 56
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # The node types a prompt in one write here, after its last look at the empty box: how this box takes one pasted character and then typed
@@ -85,6 +85,10 @@ flag = ["--mcp-config", "{config_file}"]
 # ADR-0122: the owner's shared MCP servers, in a second file the node keeps outside the worktree (checked with `claude --help` on
 # Claude Code 2.1.332: `--mcp-config <configs...>` "Load MCP servers from JSON files or strings", and the option can be given again).
 shared_flag = ["--mcp-config", "{shared_config_file}"]
+# ADR-0213: a rule of Claude Code's own permissions for one tool of the mesh server, written into the run's settings file only where the
+# machine's person chose it. Checked on Claude Code 2.1.357 with a made-up key and a loopback endpoint: exact, after the folder's trust
+# question, behind an "ask" or "deny" of any other settings file, and it skips auto mode's own check.
+unasked_rule = "mcp__agora-mesh__{tool}"
 
 [skills]
 # ADR-0122 step 5: the owner's shared skills, as a plugin folder the node keeps outside the worktree (checked on Claude Code 2.1.332:

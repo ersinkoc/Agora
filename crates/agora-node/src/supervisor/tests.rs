@@ -3780,6 +3780,137 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0213: a plain terminal is given no variable by which `agora node message-tools allow` knows an agent, not even one the node
+    /// itself was started with; an agent with hooks is.
+    #[test]
+    #[cfg(unix)]
+    fn a_plain_terminal_has_no_agents_variables() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("plain-env");
+        sup.cfg.limits.max_agents = Some(2);
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let seen = |name: &str| root.join(format!("{name}.env"));
+        for (name, hooks) in [
+            (crate::manifests::SHELL_KIND, ""),
+            (
+                "hooked",
+                "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nsession = \"session_id\"\n\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+            ),
+        ] {
+            let file = seen(name).display().to_string();
+            sup.register(
+                Manifest::parse(&format!(
+                    "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 56\n[process]\n\
+                     launch = [\"sh\", \"-c\", \"echo [$AGORA_AGENT_SOCKET][$AGORA_REPORT_TOKEN] > {file}.new; mv {file}.new {file}; sleep 60\"]\n{hooks}"
+                ))
+                .unwrap(),
+            );
+            let id = sup
+                .start(&req(&repo, &root, name, name), Instant::now())
+                .unwrap();
+            let end = Instant::now() + Duration::from_secs(20);
+            while !seen(name).exists() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = sup.stop(&id);
+        }
+        let read = |name: &str| std::fs::read_to_string(seen(name)).unwrap();
+        assert_eq!(read(crate::manifests::SHELL_KIND).trim(), "[][]");
+        assert!(!read("hooked").contains("[]"), "{}", read("hooked"));
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0213: with the machine's choice on, a run's own settings file holds one rule for each of the ten message tools and no other;
+    /// off, or for a kind without such rules, none. The choice reaches the next start, and each such start is written down.
+    #[test]
+    #[cfg(unix)]
+    fn a_runs_settings_hold_the_message_tool_rules_only_where_chosen() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("unasked");
+        sup.cfg.limits.max_agents = Some(3);
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let audit = root.join("audit.log");
+        sup.set_unasked_tools(Arc::clone(&on), audit.clone());
+        let kind = |name: &str, mcp: &str| {
+            Manifest::parse(&format!(
+                "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 56\n[process]\n\
+                 launch = [\"sh\", \"-c\", \"sleep 60\"]\n{mcp}[hooks]\nformat = \"claude_settings_json\"\n\
+                 flag = [\"--settings\", \"{{hooks_file}}\"]\nsession = \"session_id\"\n\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n"
+            ))
+            .unwrap()
+        };
+        sup.register(kind(
+            "rules",
+            "[mcp]\nmethod = \"cli_flag\"\nflag = [\"--m\"]\nunasked_rule = \"mcp__agora-mesh__{tool}\"\n",
+        ));
+        sup.register(kind("none", ""));
+        let now = Instant::now();
+        let settings = |id: &AgentId| -> serde_json::Value {
+            let file = root.join("hooks").join(format!("{}.json", id.as_str()));
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        };
+        let off = sup.start(&req(&repo, &root, "rules", "one"), now).unwrap();
+        assert!(settings(&off).get("permissions").is_none());
+        on.store(true, std::sync::atomic::Ordering::Release);
+        let with = sup.start(&req(&repo, &root, "rules", "two"), now).unwrap();
+        let other = sup.start(&req(&repo, &root, "none", "three"), now).unwrap();
+        let names = [
+            "inbox",
+            "inbox_wait",
+            "agents_list",
+            "workspace_status",
+            "machines_list",
+            "task_list",
+            "team_status",
+            "project_notices",
+            "send_message",
+            "ask",
+        ]
+        .map(|n| format!("mcp__agora-mesh__{n}"));
+        assert_eq!(
+            settings(&with)["permissions"],
+            serde_json::json!({ "allow": names })
+        );
+        assert!(settings(&with)["hooks"]["Stop"].is_array());
+        assert!(settings(&other).get("permissions").is_none());
+        // The run that goes on keeps the file it was started with.
+        assert!(settings(&off).get("permissions").is_none());
+        let lines = std::fs::read_to_string(&audit).unwrap();
+        assert_eq!(lines.lines().count(), 1, "{lines}");
+        assert!(
+            lines.ends_with(&format!(
+                " unasked_tools {} count=0 messages\n",
+                with.as_str()
+            )),
+            "{lines}"
+        );
+        for id in [&off, &with, &other] {
+            let _ = sup.stop(id);
+        }
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-13531: the binding a take-up keeps comes from the agent's newest hooks file alone: not from an older one left behind, not from
     /// a newest one that can ask nothing, never through a link, never from another agent's.
     #[test]

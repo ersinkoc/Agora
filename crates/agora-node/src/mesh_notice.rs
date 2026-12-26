@@ -1745,6 +1745,30 @@ pub fn audit_resume(path: &Path, now_ms: u64, agent: &AgentId, count: usize, out
     audit_line(path, now_ms, "mesh_resume", agent, count, outcome);
 }
 
+/// ADR-0213: `mesh.unasked_tools` changed on this machine (`agent` `None`), or `agent` was started with its rules.
+pub fn audit_unasked(path: &Path, now_ms: u64, agent: Option<&AgentId>, on: bool) {
+    let machine = AgentId::new("machine");
+    let outcome = if on { "messages" } else { "off" };
+    audit_line(
+        path,
+        now_ms,
+        "unasked_tools",
+        agent.unwrap_or(&machine),
+        0,
+        outcome,
+    );
+}
+
+/// ADR-0213: whether the last change the audit file holds turned `mesh.unasked_tools` on; `false` when it holds none.
+pub fn last_unasked(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .find_map(|l| l.split_once(' ')?.1.strip_prefix("unasked_tools machine "))
+        .is_some_and(|rest| rest.ends_with(" messages"))
+}
+
 fn audit_line(path: &Path, now_ms: u64, tag: &str, agent: &AgentId, count: usize, outcome: &str) {
     let id = agent.as_str();
     if id.is_empty()

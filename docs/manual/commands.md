@@ -113,6 +113,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora wing trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]` — Offers this machine the owner's trusted devices from the running Agora and records any you approve locally.
 - `agora wing untrust DEVICE_ID [--data DIR]` — Removes a device key from this machine's local trust list, changing which approvals it accepts.
 - `agora wing typing ask | free | status [--data DIR]` — Shows or changes whether typing into this machine's agents from a window needs a grant, updating local policy that the running Agora reads.
+- `agora wing message-tools ask | allow | status [--data DIR]` — Shows or changes whether Claude Code agents on this machine ask before they read and send messages between your agents; `allow` needs your own yes in a terminal.
 - `agora wing flow status | off | give | give_and_check [--data DIR]` — Shows or changes which local actions an agent's flow may take, updating this machine's saved policy.
 - `agora wing secret set NAME | list | remove NAME [--data DIR]` — Stores or removes secrets for this machine's agents, or lists their names; the values stay on this machine.
 - `agora wing reset-buffer [--data DIR]` — Moves aside this machine's unsent updates while its local service is stopped. Stop the local service and save a copy of its unsent updates first.

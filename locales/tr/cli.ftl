@@ -86,6 +86,7 @@ cli-usage =
       agora wing trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
       agora wing untrust CİHAZ_ID [--data DİZİN]
       agora wing typing ask | free | status [--data DİZİN]
+      agora wing message-tools ask | allow | status [--data DİZİN]
       agora wing flow status | off | give | give_and_check [--data DİZİN]
       agora wing secret set AD | list | remove AD [--data DİZİN]
       agora wing reset-buffer [--data DİZİN]
@@ -449,6 +450,8 @@ doctor-mesh-wake-terminal-any = Bu makinede terminalde boşta bekleyen bir ajana
 doctor-mesh-wake-terminal-off = Agora, beklemeye almadığınız sürece bu makinede terminaldeki ajanlara onlara gönderilen mesajlar için bir şey yazmaz (politika: mesh.wake_terminal = off).
 doctor-mesh-peer-mail-on = Bu makinede çalışan bir ajana, süren turunda, lideri dışındaki ajanlardan mesaj beklediği de söylenir. Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz (politika: mesh.peer_mail = on).
 doctor-mesh-peer-mail-off = Bu makinede çalışan bir ajana yalnızca liderinin mesajları söylenir; öteki ajanların mesajları, ajan gelen kutusunu okuyana kadar bekler (politika: mesh.peer_mail = off).
+doctor-message-tools-allowed = Bu makinedeki Claude Code ajanları, sonraki başlatılışlarından itibaren ajanlarınız arasındaki mesajları sormadan okur ve gönderir (politika: mesh.unasked_tools = messages). Yeniden sorulması için: `agora wing message-tools ask`.
+doctor-message-tools-ask = Bu makinedeki Claude Code ajanları, ajanlarınız arasındaki mesajları okumadan veya göndermeden önce sorar (politika: mesh.unasked_tools = off).
 doctor-mesh-stand = Bu ajanlar turlarının sonunda başka bir ajandan gelecek mesajı bekliyor, en fazla 30 dakika: { $detail }. Bir mesaj onları uyandırır; onlara gönderdiğiniz bir satır beklemeyi bitirir.
 doctor-mesh-standby-budget = Beklemedeki bu ajanlar bu saat içinde diğer ajanlardan gelen mesajlar için { $limit } kez başlatıldı, bu yüzden Agora saat dolana kadar onlar için yeni tur başlatmıyor: { $detail }. Birbirine yanıt veren iki ajan buna yol açabilir; mesajları beklemeye devam eder.
 doctor-mesh-host-unreached = Bu ajanlar host kipinde çalışıyor ve bekleyen mesajlarının son bir saatteki son bildirimi onlara ulaşmadı (programları almadı ya da yanıt vermedi): { $detail }. Bir ajan, bu arada mesajlarını kendi okumuş olsa bile, sonraki bir bildirimi alana kadar burada adı geçer. Mesajları beklemeye devam eder ve gönderenlerine haber verilir; yerine onlara hiçbir şey yazılmaz. Ajanı yeniden başlatmak host'unu yeniden başlatır.
@@ -642,6 +645,18 @@ cli-typing-unread-line = Agora'nız üzerinden bu makinedeki terminal ajanların
 cli-typing-unread-refused = Yazma tek başına kapatılamaz: { $file } dosyasındaki bir signed_commands satırı okunamıyor ("=" yok ya da ardından virgülle ayrılmış komut adları gelmiyor), bu yüzden bu makine bir şeyi değiştiren her şey için izin istiyor. O satırı düzeltin ya da silin, sonra bunu yeniden çalıştırın.
 cli-typing-not-own = { $file } politika dosyası bir bağlantı, ikinci bir adı var ya da başka bir kullanıcıya ait; bu yüzden olduğu gibi bırakıldı. Bunu yerel hizmetin çalıştığı kullanıcı olarak çalıştırın; politika dosyası da o kullanıcının düz bir dosyası olsun.
 cli-typing-failed = { $file } politika dosyası yazılamadı: { $reason }
+cli-message-tools-ask = Bu makinedeki Claude Code ajanları, ajanlarınız arasındaki mesajları okumadan veya göndermeden önce sorar.
+cli-message-tools-allowed = Bu makinedeki Claude Code ajanları, ajanlarınız arasındaki mesajları sormadan okur ve gönderir.
+cli-message-tools-risk = Bu makinedeki Claude Code ajanları, ajanlarınız arasındaki mesajları size sormadan ve Claude Code'un kendi denetimi olmadan okuyup gönderecek. Bir metin bir ajanı yanıltırsa o ajan, başka makinelerdekiler dahil öteki ajanlarınıza yazabilir. Ajan başlatma ve izninizi gerektiren her şey yine sorulur.
+cli-message-tools-confirm = İzin verilsin mi? [e/H]
+cli-message-tools-unchanged = Hiçbir şey değişmedi: sormaya devam ederler.
+cli-message-tools-from-agent = Bunu sizin yerinize bir ajan seçemez. Komutu bu makinede, kendi terminalinizde siz çalıştırın.
+cli-message-tools-no-terminal = Bunun için terminalde sizin onayınız gerekir; hiçbir şey değişmedi. Komutu bu makinede bir terminalde çalıştırın.
+cli-message-tools-no-file = Şu anda etkisi yok: buradaki ajanlar kendi durumlarını bildirmiyor (politika: agents.self_report = off), bu yüzden bu izni taşıyacak bir ayar dosyası almıyorlar.
+cli-message-tools-running = { $count ->
+    [one] Şu anda burada bir Claude Code ajanı çalışıyor. Sonraki başlatılışına kadar başlatıldığı haliyle kalır.
+   *[other] Şu anda burada { $count } Claude Code ajanı çalışıyor. Sonraki başlatılışlarına kadar başlatıldıkları haliyle kalırlar.
+}
 cli-hub-device-forgotten = { $id } cihazı artık listelenmiyor. Makineler onu reddetmeye devam eder.
 cli-hub-device-not-forgotten = { $id } bu Agora'da kaldırılmış bir cihaz değil; yalnızca kaldırılmış cihazlar unutulabilir.
 # ADR-0086 Amendment C: `agora hub user add|role|remove|grant|revoke` ve `agora hub devices forget` sonrasında çalışan hub değişikliği
@@ -1375,6 +1390,7 @@ status-holder-refused = bu makinenin ajan koruyucusu ({ $pid } numaralı süreç
 status-node-not-answering = Şu anda yanıt vermiyor. Bu durum sürerse `agora doctor` çalıştırın.
 status-agents-held = yeniden başlatırsanız çalışmaya devam edecek ajan: { $count }
 status-agents-kept = Yerel hizmet olmadan çalışmaya devam eden ajan: { $count } (`agora` onları geri alır, `agora down --agents` durdurur)
+status-message-tools-allowed = Buradaki Claude Code ajanları mesajları sormadan okur ve gönderir (`agora wing message-tools ask` geri alır)
 status-log = günlük: { $log }
 status-update-auto-on = Agora'ından kendini güncelliyor (update.auto = { $channel })
 status-update-auto-off-channel = update.auto = { $auto } bir şey yapmıyor: bu yerel hizmetin izlediği kanal (update.channel) değil ve kanal asla değiştirilmez

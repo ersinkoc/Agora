@@ -239,6 +239,18 @@ impl Supervisor {
             &endpoint.command,
             ask_binding.as_deref(),
         );
+        // ADR-0213: only where the machine's person chose it, for a kind that has such rules.
+        let unasked = manifest
+            .and_then(|m| m.mcp.as_ref()?.unasked_rule.as_deref())
+            .filter(|_| {
+                self.unasked_tools
+                    .load(std::sync::atomic::Ordering::Acquire)
+            });
+        let allowing = |text: String| match unasked {
+            Some(rule) => agora_adapters::inject::with_unasked(&text, rule),
+            None => text,
+        };
+        let text = allowing(text);
         let leaf = if by_handle {
             // A fresh name for each start: while an earlier run's grant holds its file, nothing can be renamed over it.
             let mut b = [0u8; 8];
@@ -256,6 +268,14 @@ impl Supervisor {
         // and must never open another agent's hooks file (agora-ac's review).
         if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
             return Err(SupervisorError::Spawn("hooks: not a plain file".into()));
+        }
+        // A run taken up from the holder is no start; known by its permission hook, so a kind without one has a line for it all the same.
+        if let Some(audit) = self
+            .unasked_audit
+            .as_ref()
+            .filter(|_| unasked.is_some() && existing_binding.is_none())
+        {
+            crate::mesh_notice::audit_unasked(audit, crate::daemon::now_ms(), Some(id), true);
         }
         // One flag names the file: `[hooks] flag` when the kind has hooks (the manifest checks `[status_line] flag` says the same).
         let args = match (hooks, status.as_ref()) {
@@ -291,7 +311,7 @@ impl Supervisor {
                         native_args,
                         path,
                         session_commands: session_hook_commands(&settings).ok()?,
-                        settings,
+                        settings: allowing(settings),
                     })
                 })
             }
@@ -319,6 +339,13 @@ impl Supervisor {
             hook_settings: None,
             ask_binding,
         })
+    }
+
+    /// ADR-0213: the owner's `mesh.unasked_tools`, followed while the node runs. Applies to launches after a change.
+    /// Each start with the rules is written to `audit`.
+    pub fn set_unasked_tools(&mut self, on: Arc<std::sync::atomic::AtomicBool>, audit: PathBuf) {
+        self.unasked_tools = on;
+        self.unasked_audit = Some(audit);
     }
 
     /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report

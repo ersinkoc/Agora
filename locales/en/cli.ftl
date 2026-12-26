@@ -86,6 +86,7 @@ cli-usage =
       agora wing trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
       agora wing untrust DEVICE_ID [--data DIR]
       agora wing typing ask | free | status [--data DIR]
+      agora wing message-tools ask | allow | status [--data DIR]
       agora wing flow status | off | give | give_and_check [--data DIR]
       agora wing secret set NAME | list | remove NAME [--data DIR]
       agora wing reset-buffer [--data DIR]
@@ -459,6 +460,8 @@ doctor-mesh-wake-terminal-any = When any agent sends a message to an idle agent 
 doctor-mesh-wake-terminal-off = Agora does not type into agents in a terminal on this machine for messages sent to them, unless you put one in standby (policy: mesh.wake_terminal = off).
 doctor-mesh-peer-mail-on = An agent at work on this machine is also told, in its running turn, that messages from agents other than its leader wait for it. Such a message never starts a turn or keeps one going (policy: mesh.peer_mail = on).
 doctor-mesh-peer-mail-off = An agent at work on this machine is told only of its leader's messages; messages from other agents wait until it reads its inbox (policy: mesh.peer_mail = off).
+doctor-message-tools-allowed = Claude Code agents on this machine read and send messages between your agents without asking, from their next start on (policy: mesh.unasked_tools = messages). To be asked again: `agora wing message-tools ask`.
+doctor-message-tools-ask = Claude Code agents on this machine ask before they read or send messages between your agents (policy: mesh.unasked_tools = off).
 doctor-mesh-stand = These agents are waiting at the end of their turn for a message from another agent, for up to 30 minutes: { $detail }. A message wakes them; a line you send them ends the wait.
 doctor-mesh-standby-budget = These agents in standby were started for messages from other agents { $limit } times this hour, so Agora starts no more turns for them until the hour is over: { $detail }. Two agents answering each other can do this; their messages stay waiting.
 doctor-mesh-host-unreached = These agents run in host mode, and the last notice of their waiting messages did not reach them in the last hour (their program did not take it or did not answer): { $detail }. An agent is named until it takes a later notice, even if it read its messages by itself meanwhile. Their messages stay waiting and their senders are told; nothing is typed into them instead. Restarting the agent starts its host again.
@@ -710,6 +713,18 @@ cli-typing-unread-line = Typing into this machine's terminal agents through your
 cli-typing-unread-refused = Typing cannot be turned off alone: a signed_commands line in { $file } cannot be read (it has no "=", or what follows is not command names separated by commas), so the local service asks for a grant for everything that changes something. Fix or remove that line, then run this again.
 cli-typing-not-own = The policy file { $file } is a link, has a second name or belongs to another user, so it was left as it is. Run this as the user the local service runs as, with the policy file a plain file of that user's.
 cli-typing-failed = The policy file { $file } could not be written: { $reason }
+cli-message-tools-ask = Claude Code agents on this machine ask before they read or send messages between your agents.
+cli-message-tools-allowed = Claude Code agents on this machine read and send messages between your agents without asking.
+cli-message-tools-risk = Claude Code agents on this machine will read and send messages between your agents without asking you, and without Claude Code's own check. If a text misleads an agent, it can write to your other agents, also on other machines. Starting an agent still asks, and so does everything else that needs your permission.
+cli-message-tools-confirm = Let them? [y/N]
+cli-message-tools-unchanged = Nothing was changed: they go on asking.
+cli-message-tools-from-agent = An agent cannot choose this for you. Run it yourself, in a terminal of your own on this machine.
+cli-message-tools-no-terminal = This needs your own yes in a terminal, so nothing was changed. Run it in a terminal on this machine.
+cli-message-tools-no-file = It has no effect now: agents here report no state of their own (policy: agents.self_report = off), so they get no settings file that could hold it.
+cli-message-tools-running = { $count ->
+    [one] One Claude Code agent runs here now. It keeps what it was started with until its next start.
+   *[other] { $count } Claude Code agents run here now. They keep what they were started with until their next start.
+}
 cli-hub-device-forgotten = Device { $id } is no longer listed. Machines keep refusing it.
 cli-hub-device-not-forgotten = Device { $id } is not a removed device on this Agora; only removed devices can be forgotten.
 # ADR-0086 Amendment C: after `agora hub user add|role|remove|grant|revoke` and `agora hub devices forget`, the running hub carries the
@@ -1464,6 +1479,7 @@ status-holder-refused = this machine's agent keeper (process { $pid }) is too ol
 status-node-not-answering = It does not answer right now. If this stays, run `agora doctor`.
 status-agents-held = agents that keep running if you restart it: { $count }
 status-agents-kept = agents still running without the local service: { $count } (`agora` brings them back, `agora down --agents` stops them)
+status-message-tools-allowed = Claude Code agents here read and send messages without asking (`agora wing message-tools ask` takes it back)
 status-log = log: { $log }
 status-update-auto-on = updates itself from your Agora (update.auto = { $channel })
 status-update-auto-off-channel = update.auto = { $auto } does nothing: it is not the channel the local service follows (update.channel), and it never switches channels

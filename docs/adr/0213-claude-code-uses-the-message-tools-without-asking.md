@@ -46,10 +46,11 @@ Not tried: macOS, Windows, a company's managed settings (the docs say a company 
 7. The list of tools is in the node. The agent's manifest says only how its rules are written and where they go, so a manifest a person
    puts in place cannot make the list longer, and an agent without such a form is not touched.
 8. **The person sees the choice.** `agora status` and `agora doctor` say when it is on. One line in the audit log says when it changed, also
-   when the file was changed by hand; a start with the rules is written there too (`mesh.unasked_tools=messages`), without any message
-   text.
-9. **Windows without Git Bash: nothing.** A run has no settings file there today, so it gets no rules, and the command says so on that
-   machine. A file for these rules alone would be a step of its own.
+   when the file was changed by hand; a start with the rules is written there too (`unasked_tools`, with the agent's name), without any
+   message text.
+9. **No file for the rules alone.** They go into the settings file a run gets anyway, on every system. A run that gets none (reports are
+   off, `agents.self_report = off`, or a confined run whose file the system cannot grant) gets no rules; the command says so when the
+   machine's policy makes it so. (Corrected on 2026-12-26: this point said that Windows without Git Bash has no such file. It has one.)
 
 ## The risk
 
@@ -64,7 +65,7 @@ audit log, `agora status` and `agora doctor` make it seen.
 
 The command says it in these words: "Claude Code agents on this machine will read and send messages between your agents without asking you,
 and without Claude Code's own check. If a text misleads an agent, it can write to your other agents, also on other machines. Starting an
-agent and approvals still ask."
+agent still asks, and so does everything else that needs your permission."
 
 ## Considered
 

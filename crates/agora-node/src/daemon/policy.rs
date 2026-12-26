@@ -151,6 +151,9 @@ pub struct Policy {
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
+    /// ADR-0213: whether an agent whose tool asks before each call of the mesh server may read and send messages without that question
+    /// (`mesh.unasked_tools = off | messages`, default off). Anything else is off and a line not understood.
+    pub unasked_tools: bool,
     /// ADR-0019 Amendment A decision 7: this node follows the preview channel (`update.channel = preview`); anything else, a typo
     /// included, is the stable channel (a typo never widens).
     pub update_preview: bool,
@@ -297,6 +300,7 @@ impl Default for Policy {
             restart_off: false,
             remote_from_window_off: false,
             self_report: true,
+            unasked_tools: false,
             update_preview: false,
             update_auto: UpdateAuto::Off,
             history: crate::transcript::Limits::default(),
@@ -622,6 +626,12 @@ pub fn policy_of(text: &str) -> Policy {
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
+                "mesh.unasked_tools" => {
+                    p.unasked_tools = unquote(v) == "messages";
+                    if !matches!(unquote(v), "messages" | "off") {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
                 // ADR-0167 Amendment D: a word it does not know turns it off.
                 "mesh.peer_mail" => match unquote(v) {
                     "on" | "true" => p.peer_mail = true,

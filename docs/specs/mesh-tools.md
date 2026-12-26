@@ -287,6 +287,13 @@ agent, so it starts no turn and keeps none going. With `off` the hooks say only 
 policy file, are `off`. A kind in host mode (ADR-0190) and a kind without such hooks hear of the leader's items only. Read at the node's
 start; `agora doctor` names it.
 
+**Message tools without the tool's own question (ADR-0213).** The node policy line `mesh.unasked_tools = off | messages` (default `off`;
+any other value, and an unreadable policy file, are `off`). With `messages`, an agent whose manifest has `[mcp] unasked_rule` (Claude Code)
+gets one permission rule in its run's settings file for each of `inbox`, `inbox_wait`, `agents_list`, `workspace_status`, `machines_list`,
+`task_list`, `team_status`, `project_notices`, `send_message` and `ask`. The list is the program's, never a manifest's. Written with
+`agora node message-tools ask | allow | status`, followed while the node runs, applied at an agent's next start. A change, and each start
+with the rules, is one `unasked_tools` line in `<data>/mesh-notices.log`. `agora doctor` names the value.
+
 **Reach (ADR-0167 point 4).** The node tells its broker which agents are enrolled whenever that changes; `agents_list` and
 `workspace_status` rows of this node's agents then carry `reach` (`waiting`, `wake` or `unread`), so a leader can match it with a
 direct acknowledgement. While any run is enrolled the node also writes `<data>/mesh-standby/reach` (`<ID> <reach>` for each agent

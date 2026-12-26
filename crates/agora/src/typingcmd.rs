@@ -14,7 +14,7 @@ use crate::trustcli::refuse_wrong_data_folder;
 use crate::{nodepolicy, Opts, Say};
 
 /// The policy file's text; a file that is not there is an empty policy.
-fn read(say: &Say, file: &Path) -> Result<String, ExitCode> {
+pub(crate) fn read(say: &Say, file: &Path) -> Result<String, ExitCode> {
     match std::fs::read_to_string(file) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -47,7 +47,7 @@ fn say_state(say: &Say, text: &str) {
 ///
 /// agora-ac's N3: a file that is there must be a plain file of this user's with one name; a link, a second name or another user's file is
 /// left as it is.
-fn write(say: &Say, file: &Path, text: &str) -> Result<(), ExitCode> {
+pub(crate) fn write(say: &Say, file: &Path, text: &str) -> Result<(), ExitCode> {
     if agora_platform::check_own_file(file).is_err() {
         say.err(
             key!("cli-typing-not-own"),
