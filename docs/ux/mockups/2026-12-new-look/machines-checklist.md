@@ -20,6 +20,8 @@ By the numbers of the list below. Where a later row says something else, this ho
 11. Offline is not stopped, and no figures are not zero. The four sets of the health view stay.
 12. to 14. As written. "Start here" stays beside a warning; the row's menu takes the fuller set of abilities.
 15. On the desktop a click opens the row in place (a move, named to the maintainer). "+N" and the faces lead to the hidden ones.
+16. On the phone a machine's version stands at the right of its name; only a row with something to press takes a second line. The chosen tab
+    is scrolled into view, whichever it is.
 
 ---
 
