@@ -473,7 +473,8 @@ pub fn tools() -> Vec<Value> {
                  &["task_id", "summary", "operation"])),
         t("lease_acquire",
           "Take an exclusive, time-limited claim on files or folders so no other agent edits them meanwhile. \
-           All paths or none.",
+           All paths or none. A refusal (lease.held) names your path, the held_path it meets and who holds that; a \
+           running holder's node can renew its lease, so ask the holder rather than wait for expires_at.",
           schema(&[("paths", strings("Paths relative to the project root; a folder covers everything below it. Globs (* or ?) are refused: name the files or their folder")),
                    ("ttl_s", number("Seconds to hold it. On a project shared with other machines your node renews a lease of 30 s or more while you run, so this only bounds how long it outlives a machine that went away")), ("reason", string("Why, for the others to read"))],
                  &["paths", "ttl_s"])),
@@ -4532,6 +4533,9 @@ mod tests {
         assert!(err);
         assert_eq!(r["error"]["code"], "lease.held");
         assert_eq!(r["error"]["params"]["holder_agent_id"], "a");
+        // t-15634: the path that was asked for and, beside it, the one that is held.
+        assert_eq!(r["error"]["params"]["path"], "src");
+        assert_eq!(r["error"]["params"]["held_path"], "src/a.rs");
         let (_, err) = payload(call(
             &mut a,
             &mut m,

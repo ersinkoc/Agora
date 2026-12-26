@@ -130,9 +130,11 @@ into it is dropped. If the task changed since the command read it, nothing moves
 
 A lease coordinates edits to a file or folder. Call `lease_acquire` with paths relative to the project root, a
 duration in seconds, and a reason. A folder covers its descendants. When another agent holds a conflicting path,
-the whole request is refused. Hold only what you will work on and call `lease_release` with the returned ID
-when the paths are free. The node renews shared-board leases of at least 30 seconds while the holder runs.
-A node-local lease runs for its requested duration unless it ends sooner.
+the whole request is refused, and the refusal names your path (`path`), the held one (`held_path`) and its
+holder. Ask the holder rather than wait for `expires_at`: a renewed lease ends later. Hold only what you will
+work on and call `lease_release` with the returned ID when the paths are free. The node renews shared-board
+leases of at least 30 seconds while the holder runs. A node-local lease runs for its requested duration unless
+it ends sooner.
 
 If you edit a file outside the window while the folder's agents are quiet, allow about 15 seconds for the change to
 appear. With **Changes** open, or while an agent starts, receives input or produces output, the machine checks every

@@ -11,6 +11,8 @@ use crate::ids::AgentId;
 pub enum LeaseError {
     /// Another agent holds a lease on this path or a parent/child of it.
     Conflict {
+        /// The path of that lease as its holder named it: the asked one, a folder above it or something under it.
+        path: String,
         holder: AgentId,
         /// When the conflicting lease ends (ms), so the caller can say how long to wait.
         expires_at_ms: u64,
@@ -158,6 +160,7 @@ impl LeaseTable {
             .max_by_key(|l| l.expires_at_ms)
         {
             return Err(LeaseError::Conflict {
+                path: other.path.clone(),
                 holder: other.holder.clone(),
                 expires_at_ms: other.expires_at_ms,
             });
@@ -243,6 +246,7 @@ mod tests {
         assert_eq!(
             t.acquire("src/net/tcp.rs", &ag("b"), 1, 100),
             Err(LeaseError::Conflict {
+                path: "src/net".into(),
                 holder: ag("a"),
                 expires_at_ms: 100
             })
@@ -250,6 +254,7 @@ mod tests {
         assert_eq!(
             t.acquire("src", &ag("b"), 1, 100),
             Err(LeaseError::Conflict {
+                path: "src/net".into(),
                 holder: ag("a"),
                 expires_at_ms: 100
             })
@@ -378,6 +383,7 @@ mod tests {
             assert_eq!(
                 table.acquire(second, &ag("other"), 0, 100),
                 Err(LeaseError::Conflict {
+                    path: first.to_string(),
                     holder: ag("owner"),
                     expires_at_ms: 100,
                 }),
@@ -413,6 +419,7 @@ mod tests {
             assert_eq!(
                 table.acquire(path, &other, 1, 100),
                 Err(LeaseError::Conflict {
+                    path: composed.to_string(),
                     holder: owner.clone(),
                     expires_at_ms: 100,
                 }),
@@ -495,6 +502,7 @@ mod tests {
         assert_eq!(
             t.acquire("src", &ag("c"), 10, 30),
             Err(LeaseError::Conflict {
+                path: "src/b.rs".into(),
                 holder: ag("b"),
                 expires_at_ms: 120,
             })

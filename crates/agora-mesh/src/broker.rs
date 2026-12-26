@@ -321,9 +321,10 @@ pub enum MeshError {
     /// Only the claiming agent may do this to the task.
     NotTaskOwner(String),
     DependencyUnknown(String),
-    /// A lease conflict, with the path that conflicts and who holds it.
+    /// A lease conflict: the path that was asked for, the path of the lease it conflicts with (t-15634) and who holds that.
     LeaseHeld {
         path: String,
+        held_path: String,
         holder: AgentId,
         /// When the lease that conflicts ends (ms).
         expires_at_ms: u64,
@@ -395,10 +396,12 @@ impl MeshError {
             }
             Self::LeaseHeld {
                 path,
+                held_path,
                 holder,
                 expires_at_ms,
             } => Error::new(ErrorCode::LeaseHeld)
                 .with("path", path.as_str())
+                .with("held_path", held_path.as_str())
                 .with("holder_agent_id", holder.as_str())
                 .with(
                     "expires_at",
@@ -5062,10 +5065,12 @@ impl Mesh {
                     }
                     return Err(match e {
                         LeaseError::Conflict {
+                            path: held_path,
                             holder,
                             expires_at_ms,
                         } => MeshError::LeaseHeld {
                             path: p.clone(),
+                            held_path,
                             holder,
                             expires_at_ms,
                         },
@@ -7579,6 +7584,7 @@ mod tests {
             err,
             MeshError::LeaseHeld {
                 path: "src/b/deep.rs".into(),
+                held_path: "src/b".into(),
                 holder: id("a"),
                 // `a` took `src/b` at 1000 ms for the TTL the first call gave it; the error carries when that ends.
                 expires_at_ms: 1000,
@@ -7598,6 +7604,38 @@ mod tests {
             .unwrap();
         // Leases are per project.
         m.lease_acquire(&id("c"), &["src/a.rs".into()], 1000, 50)
+            .unwrap();
+    }
+
+    /// t-15634: a refusal says which path is held, above the asked one or under it, to an agent of the holder's own project only: one of
+    /// another project is never refused for it, and what refuses it is its own project's.
+    #[test]
+    fn a_refusal_names_the_held_path_and_never_another_projects() {
+        let mut m = mesh();
+        m.register(agent("d", "other", "laptop"));
+        m.lease_acquire(&id("a"), &["src/secret/plan.rs".into()], 1000, 0)
+            .unwrap();
+        m.lease_acquire(&id("d"), &["src/open".into()], 500, 0)
+            .unwrap();
+        let mut refused = |by: &str, path: &str| {
+            let e = m
+                .lease_acquire(&id(by), &[path.into()], 1000, 10)
+                .unwrap_err()
+                .to_error(&Limits::default());
+            assert_eq!(e.code, ErrorCode::LeaseHeld);
+            ["path", "held_path", "holder_agent_id"].map(|k| match e.params.get(k) {
+                Some(agora_protocol::ParamValue::Str(v)) => v.clone(),
+                other => panic!("{k}: {other:?}"),
+            })
+        };
+        assert_eq!(refused("b", "src"), ["src", "src/secret/plan.rs", "a"]);
+        assert_eq!(
+            refused("b", "src/secret/plan.rs/x"),
+            ["src/secret/plan.rs/x", "src/secret/plan.rs", "a"]
+        );
+        // `a`'s lease ends later, so it would be the one named if it counted here.
+        assert_eq!(refused("c", "src"), ["src", "src/open", "d"]);
+        m.lease_acquire(&id("c"), &["src/secret".into()], 1000, 10)
             .unwrap();
     }
 

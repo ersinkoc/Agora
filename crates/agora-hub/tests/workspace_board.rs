@@ -265,6 +265,7 @@ fn changing_workspace_identity_keeps_existing_agents_on_their_original_board_unt
     );
     assert!(failed);
     assert_eq!(error["error"]["code"], "lease.held");
+    assert_eq!(error["error"]["params"]["held_path"], "peer.txt");
     assert!(
         !call(
             &board,

@@ -129,6 +129,8 @@ Komut görevi okuduktan sonra görev değiştiyse hiçbir işlem yapılmaz.
 Bir dosyayı veya klasörü belirli süreyle tutarak diğer ajanlarla düzenlemeleri koordine edebilirsiniz.
 `lease_acquire` çağrısında proje köküne göre yolları, süreyi saniye cinsinden ve tutma nedenini belirtin.
 Klasör altındaki tüm yolları kapsar. Çakışan bir yolu başka bir ajan tutuyorsa isteğin tamamı reddedilir.
+Ret yanıtında istediğiniz yol (`path`), tutulan yol (`held_path`) ve onu tutan ajan yazar. `expires_at` zamanını beklemek yerine
+o ajana sorun, çünkü yenilenen bir tutma daha geç biter.
 Yalnızca üzerinde çalışacağınız yolları tutun. İşiniz bittiğinde dönen kimlikle `lease_release` çağırın.
 Paylaşılan panoda yerel hizmet en az 30 saniyelik tutma sürelerini ajan çalıştığı sürece yeniler.
 Tek makinede tutulan panoda dosya tutma, daha önce bırakılmadıkça istenen süre boyunca geçerlidir.
