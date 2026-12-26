@@ -1805,6 +1805,7 @@ interrupted-note-new = Makinesi durduğunda çalışıyordu. Konuşması sürdü
 interrupted-note-chat = Makinesi durduğunda çalışıyordu. “Devam et”, onu aynı klasörde yeniden başlatır ve ajandan konuşmasını yüklemesini ister; yükleyemeyen bir ajan yeni bir konuşma başlatır.
 # needs a native read
 interrupted-state = Makinesiyle birlikte durdu
+interrupted-running = Hâlâ çalışıyor
 # t-10753: the agent view of a running agent whose machine is not connected: its state pill and head, instead of its last known state.
 agent-machine-away = Makine çevrimdışı
 agent-machine-away-seen = Makine çevrimdışı, son görülme: { $when }

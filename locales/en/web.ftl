@@ -1886,6 +1886,8 @@ interrupted-no-session = Its conversation cannot be continued.
 interrupted-note-new = It was running when its machine stopped. Its conversation cannot be continued; Start again opens a new one in the same folder.
 interrupted-note-chat = It was running when its machine stopped. Resume starts it again in the same folder and asks the agent to load its conversation; an agent that cannot starts a new one.
 interrupted-state = Stopped with its machine
+# Its process went on when its machine's Agora stopped; Agora is not connected to it now.
+interrupted-running = Still running
 # t-10753: the agent view of a running agent whose machine is not connected: its state pill and head, instead of its last known state.
 agent-machine-away = Machine away
 agent-machine-away-seen = Machine away, last seen { $when }

@@ -56,7 +56,7 @@ function activity(a: AgentTileModel, ctx: TileContext): string {
   if (ctx.ask && a.state === 'needs-you' && !a.closed) return t('fleet-tile-asks', { what: ctx.ask });
   if (a.activity && a.state === 'working' && !a.closed) return activityText(a.activity);
   if (line && !a.closed) return line;
-  if (a.interrupted) return t(a.interrupted.reasonKey ?? 'fleet-tile-stopped');
+  if (a.interrupted) return t(a.interrupted.reasonKey ?? (a.interrupted.stillRunning ? 'interrupted-running' : 'fleet-tile-stopped'));
   // The badge already says it ended with an error; the line adds what the badge does not: the exit code.
   if (endedWithError(a)) { const code = shownExitCode(a); return code === undefined ? '' : t('fleet-exit-code', { code }); }
   return line;

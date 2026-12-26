@@ -1,0 +1,1 @@
+- An agent whose process outlived its machine's Agora says "Still running" in the lists and on its page, no longer "Stopped with its machine".

@@ -75,6 +75,27 @@ describe('an agent stopped with its machine', () => {
     expect(host.textContent).not.toContain('Finished');
   });
 
+  // ADR-0202 decision 3: its process outlived the machine's Agora, so nothing on the screen says it stopped, or when it ended.
+  it('is "Still running" everywhere when its process went on, never "Stopped with its machine"', () => {
+    const outlived: AgentTileModel = { ...stopped, startedMs: Date.now() - 3600_000, interrupted: { resumable: true, stillRunning: true, kept: true } };
+    expect(shownState(outlived)).toEqual({ state: 'unknown', word: 'Still running', short: 'Still running' });
+    act(() => root.render(<ClosedSummary agent={outlived} now={Date.now()} onDismiss={noop} onResume={noop} />));
+    expect(host.querySelector('h2')?.nextElementSibling?.textContent).toBe('Still running');
+    expect(host.textContent).toContain('It is still running. Agora takes it up');
+    for (const word of ['Stopped with', 'Ended', 'Ran for']) expect(host.textContent).not.toContain(word);
+    act(() => root.render(<AgentTile agent={outlived} onOpen={noop} />));
+    expect(host.textContent).toContain('Still running');
+    expect(host.textContent).not.toContain('Stopped');
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={[outlived]} machines={machines} open={[]} current=""
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} onResume={noop} />));
+    const row = [...host.querySelectorAll('.ide-row')].find((r) => r.textContent?.includes('shell · rose'));
+    expect(row?.textContent).toContain('Still running');
+    expect(row?.textContent).not.toContain('Stopped');
+    // One that did stop still says when it ended.
+    act(() => root.render(<ClosedSummary agent={{ ...stopped, startedMs: Date.now() - 3600_000 }} now={Date.now()} onDismiss={noop} onResume={noop} />));
+    for (const word of ['Ended', 'Ran for']) expect(host.textContent).toContain(word);
+  });
+
   // Real-machine run 2026-12-03 (macOS F10): rm-acp's pane said "Resume continues its conversation", but an ACP agent that cannot load
   // its session starts a new one. Only a terminal kind (its manifest's resume command) is said to continue it for certain.
   it('says what Resume does for its kind', () => {

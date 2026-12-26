@@ -57,6 +57,9 @@ export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHi
   const code = gaveUp && gaveUp.params?.exit_code === undefined ? undefined : shownExitCode(agent);
   const failed = endedWithError(agent);
   const stopped = !!agent.interrupted && !failed;
+  // Its process outlived its machine's Agora: it did not stop, and has no end to tell of.
+  const running = stopped && !!agent.interrupted?.stillRunning;
+  const stoppedWord = t(running ? 'interrupted-running' : 'interrupted-state');
   // With Start again available, the existing note already explains the missing conversation.
   const explainsNew = onResume && agent.interrupted && !agent.interrupted.resumable && !agent.interrupted.stillRunning;
   const reason = agent.interrupted?.reasonKey;
@@ -68,10 +71,10 @@ export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHi
       <div className="mx-auto grid max-w-xl gap-4">
         <div className="flex items-start gap-3">
           {/* An agent stopped with its machine did not finish: a neutral mark and its own words (real-machine run 2026-12-03, RM-20). */}
-          {stopped ? <StatusMark state="idle" label={t('interrupted-state')} /> : <span className={failed ? undefined : 'text-finished'}><StateMark state="finished" failed={failed} /></span>}
+          {stopped ? <StatusMark state={running ? 'unknown' : 'idle'} label={stoppedWord} /> : <span className={failed ? undefined : 'text-finished'}><StateMark state="finished" failed={failed} /></span>}
           <div className="min-w-0">
             <h2 className="m-0 text-base normal-case tracking-normal text-ink">{visible(agent.name)}</h2>
-            <p className={`m-0 ${failed ? 'text-ink' : stopped ? 'text-muted' : 'text-finished'}`}>{failed ? t(code === undefined ? 'closed-failed-signal' : 'closed-failed', { code: code ?? 0 }) : stopped ? t('interrupted-state') : t('closed-ok')}</p>
+            <p className={`m-0 ${failed ? 'text-ink' : stopped ? 'text-muted' : 'text-finished'}`}>{failed ? t(code === undefined ? 'closed-failed-signal' : 'closed-failed', { code: code ?? 0 }) : stopped ? stoppedWord : t('closed-ok')}</p>
           </div>
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}
@@ -91,8 +94,8 @@ export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHi
           <dt className="text-muted">{t('closed-machine')}</dt><dd className="m-0 truncate">{visible(agent.machine)}</dd>
           <dt className="text-muted">{t('closed-folder')}</dt><dd className="m-0 break-all font-mono text-xs">{visible(agent.workspace || agent.project || '—')}</dd>
           {agent.branch && <><dt className="text-muted">{t('closed-branch')}</dt><dd className="m-0 font-mono text-xs">{visible(agent.branch)}</dd></>}
-          <dt className="text-muted">{t('closed-ended-label')}</dt><dd className="m-0">{agent.endedMs ? ago(agent.endedMs, now) : t('closed-earlier')}</dd>
-          {ran && <><dt className="text-muted">{t('closed-ran-label')}</dt><dd className="m-0">{ran}</dd></>}
+          {!running && <><dt className="text-muted">{t('closed-ended-label')}</dt><dd className="m-0">{agent.endedMs ? ago(agent.endedMs, now) : t('closed-earlier')}</dd></>}
+          {ran && !running && <><dt className="text-muted">{t('closed-ran-label')}</dt><dd className="m-0">{ran}</dd></>}
           <dt className="text-muted">{t('closed-changes-label')}</dt><dd className="m-0">{changes > 0 ? t('changes-files', { count: changes }) : t('closed-changes-none')}</dd>
           {!!agent.tokens && <><dt className="text-muted">{t('closed-tokens-label')}</dt><dd className="m-0">{t('agent-tokens', { count: agent.tokens })}</dd></>}
         </dl>
