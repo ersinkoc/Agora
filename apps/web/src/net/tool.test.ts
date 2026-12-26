@@ -142,6 +142,13 @@ describe('what an approval in words leaves out', () => {
     const cut = '{"env":{"command":"ls"},"command":"rm -rf …';
     expect(readDetail(cut)).toEqual({ text: cut, left: [] });
   });
+  // The details are the node's own for a Bash command that begins with `{` (`input_text` in `hook_ask.rs`, whose test holds the first).
+  it('shows a command that looks like an object whole, never a piece of it', () => {
+    const command = '{"command":"ls","x":"$(id)"}';
+    expect(readDetail('{"command":"{\\"command\\":\\"ls\\",\\"x\\":\\"$(id)\\"}","description":"List"}')).toEqual({ text: command, left: [] });
+    expect(readDetail(JSON.stringify({ command, file_path: '/w/a', url: 'x' }))).toEqual({ text: command, left: ['file_path', 'url'] });
+  });
+
   it('shows a key that stands twice, and a shell from an unusual place, as they came', () => {
     const twice = '{"command":"ls","command":"rm -rf x"}';
     expect(readDetail(twice)).toEqual({ text: twice, left: [] });

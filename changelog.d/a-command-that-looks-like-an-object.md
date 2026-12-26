@@ -1,0 +1,1 @@
+- A permission request for a shell command that begins with `{` shows the whole command. Its card could show only a part of it.

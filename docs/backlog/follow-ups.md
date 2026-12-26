@@ -723,10 +723,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`agora node follow` and a standby's takeover look at this machine's kept hub record again after the person's answer, but not under a
   lock** (t-12881, F517601 and F517602). The command and the node are two processes and share no lock for `hub-record`, so a newer record
   the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
-- **A hook's or an L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
-  `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`; the node's
-  hook path (ADR-0200) and an L3 adapter pass the input as it is. Such an agent can only lie about its own question, its command stays beside
-  it, and Allow means what it always did. A way: the same envelope in the node's hook path.
+- **An L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
+  `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`, and so does
+  the node for a hook's request; an L3 adapter's detail passes as it is, as the node cannot tell it from the bridge's. Such an adapter can only
+  lie about its own question, its command stays beside it, and Allow means what it always did.
 - **One `allow_once` and one `reject_once` can be a choice too** (ADR-0200 option D, t-13509): "The production one" and "The test one", where Deny
   sends the second. The card names neither. Option D carries every option by its name; for ACP it needs the options on the adapter's
   `approval/request` and the chosen one on `approval/resolve`, which ADR-0200's schema section does not list yet.

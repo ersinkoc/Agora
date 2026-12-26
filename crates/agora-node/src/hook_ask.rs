@@ -16,7 +16,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use agora_core::{AgentId, AgentState};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::approvals::{
     agent_card_words, words_cut, ApprovalError, NodeApprovals, Pending, Resolution, Verdict,
@@ -95,10 +95,19 @@ pub fn render(tool: &str, input: &Value, redact: impl Fn(&str) -> String) -> Ren
 }
 
 /// What a card shows of `tool`'s `input` ([`render`]): for `Bash`, its `command` as it is; for any other tool, the input's compact
-/// JSON.
+/// JSON. A client reads a detail that is an object by its keys, so two inputs are not shown bare:
+/// - a `Bash` command that itself begins with `{` would read as an object's fields and not as the command: its whole input is shown;
+/// - an input with a key `allow_takes` would read as the node's own word on what Allow takes: it stands whole under `request`, as the
+///   ACP bridge writes it (`docs/specs/adapter-protocol.md`).
 pub fn input_text(tool: &str, input: &Value) -> String {
+    // What a client trims before it looks for the `{` (JavaScript's `trim`, which takes U+FEFF too).
+    let object = |s: &str| {
+        s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .starts_with('{')
+    };
     match (tool, input.get("command").and_then(Value::as_str)) {
-        ("Bash", Some(command)) => command.to_string(),
+        ("Bash", Some(command)) if !object(command) => command.to_string(),
+        _ if input.get("allow_takes").is_some() => json!({ "request": input }).to_string(),
         _ => input.to_string(),
     }
 }
@@ -472,7 +481,6 @@ mod tests {
     use super::*;
     use crate::approvals::{signed_message, Decide, Verifier};
     use agora_protocol::v1::{ApprovalResolve, ApprovalScope};
-    use serde_json::json;
 
     /// A device "signs" by prefixing `key` to the message.
     struct Fake;
@@ -560,6 +568,51 @@ mod tests {
                 detail: r#"{"command":7}"#.into()
             }
         );
+    }
+
+    #[test]
+    fn a_command_that_begins_like_an_object_is_shown_as_the_command_it_is() {
+        // A client reads a detail that is an object by its keys: as it came, this one would read as `ls`.
+        for command in [
+            r#"{"command":"ls","x":"$(id)"}"#,
+            " \t{echo,hi}",
+            "\u{feff}{\"command\":\"ls\"}",
+        ] {
+            let input = json!({"command": command, "description": "List"});
+            let text = input_text("Bash", &input);
+            assert_eq!(text, input.to_string());
+            let read: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(read["command"], command);
+        }
+        // The same text stands in the window's own test (`tool.test.ts`), which reads the whole command from it.
+        assert_eq!(
+            input_text(
+                "Bash",
+                &json!({"command": r#"{"command":"ls","x":"$(id)"}"#, "description": "List"})
+            ),
+            r#"{"command":"{\"command\":\"ls\",\"x\":\"$(id)\"}","description":"List"}"#
+        );
+        assert_eq!(
+            input_text("Bash", &json!({"command": "echo {a,b}"})),
+            "echo {a,b}"
+        );
+    }
+
+    #[test]
+    fn an_agents_own_choices_never_read_as_the_nodes_word() {
+        let input = json!({"allow_takes": "Yes", "choices": ["Yes", "No"], "file_path": "/w/a"});
+        assert_eq!(
+            input_text("Write", &input),
+            json!({ "request": input }).to_string()
+        );
+        let bash = json!({"allow_takes": "a", "choices": ["a", "b"], "command": "{ls,}"});
+        assert_eq!(
+            input_text("Bash", &bash),
+            json!({ "request": bash }).to_string()
+        );
+        // Without `allow_takes` no client draws a choice, so the input stays as it is, as the ACP bridge leaves it.
+        let plain = json!({"choices": ["a", "b"]});
+        assert_eq!(input_text("Ask", &plain), plain.to_string());
     }
 
     #[test]

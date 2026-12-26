@@ -197,7 +197,8 @@ Layered, in this order. Each layer can ship alone.
    - the "Autonomy" rules.
 4. The node raises `ApprovalRequested`:
    - `action` from the tool word, which the window maps to a title;
-   - `detail` is the node's rendering of `input`;
+   - `detail` is the node's rendering of `input`: a Bash command as it is, anything else as JSON. A command that begins with `{` stands
+     inside its input's JSON, and an input with a key `allow_takes` stands under `request`, so neither reads as something else;
    - the card carries "asked by <agent>", as ACP's card does;
    - ALWAYS is in `scopes` only under the rules of "Allow always".
 5. The window draws the existing card. A new **feedback** field on Deny comes with the schema.
