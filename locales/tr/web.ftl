@@ -5183,6 +5183,7 @@ start-session-continue-count =
 start-session-continue-unknown = Bu klasöre bakılıyor…
 start-shell-about = Ajansız, düz terminal
 start-session-empty = Bu klasörde önceki oturum yok
+start-session-empty-elsewhere = Başka bir kayıt klasöründe tutulan oturumlar listelenmez.
 start-session-choose-sheet = Bir oturum seçin
 start-session-loading = Bu klasördeki önceki oturumlara bakılıyor…
 start-session-failed = Önceki oturumlar listelenemedi. Yeni bir oturum yine başlatılabilir.

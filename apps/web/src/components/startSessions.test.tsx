@@ -154,6 +154,7 @@ describe('the start window, earlier conversations (ADR-0154)', () => {
     expect(said()).toBe('None in this folder');
     click(continueTab());
     expect(win().querySelector('[data-start-session="empty"]')?.textContent).toContain('No earlier conversations in this folder');
+    expect(win().querySelector('[data-start-session="empty"]')?.textContent).toContain('Conversations kept in another storage folder are not listed.');
     expect(button('Continue')?.disabled).toBe(true);
 
     click(card('Claude Code'));

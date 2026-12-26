@@ -32,6 +32,8 @@ export function SessionPick({ rows, value, onChange, onRefresh, onOpen, now, dis
   if (rows.length === 0) {
     return <div className="grid gap-1.5" data-start-session="empty">{heading}
       <div className="flex items-center gap-2"><p role="note" className="m-0 flex-1 text-caption text-muted">{t('start-session-empty')}</p>{refresh}</div>
+      {/* ADR-0154 Amendment A: only the kind's own storage folder is read. */}
+      <p className="m-0 text-caption text-muted">{t('start-session-empty-elsewhere')}</p>
     </div>;
   }
   const picked = rows.find((r) => r.id === value);

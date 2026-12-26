@@ -5482,6 +5482,7 @@ start-session-continue-count =
 start-session-continue-unknown = Looking in this folder…
 start-shell-about = A plain terminal, without an agent
 start-session-empty = No earlier conversations in this folder
+start-session-empty-elsewhere = Conversations kept in another storage folder are not listed.
 start-session-choose-sheet = Choose a conversation
 start-session-loading = Looking for earlier conversations in this folder…
 start-session-failed = The earlier conversations could not be listed. A new one can still start.
