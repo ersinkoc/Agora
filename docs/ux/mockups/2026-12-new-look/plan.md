@@ -186,6 +186,12 @@ filled with it and says why; the Agora that `agora desktop` asked for is named e
 certificate for the same address is offered, never taken; Cancel goes back; the busy local address waits for Connect; no second connection
 while the first runs; the English words when the app does not answer.
 
+**Kept too, held against today's code by agent-38:** the saved Agora signs in by itself, and the reason stands beside the form when it cannot be
+reached; another address or another certificate stays an explicit choice, with Cancel (`shell.js` 237-288). In both fields a right click
+and Shift+F10 open Cut, Copy, Paste and Select all (`shell.js` 316-390), in either step. The Mac's own menus stay whole (the app's, File with
+⌘W, ⇧⌘T and ⇧⌘W, Edit, View, Window, Help: `menu.rs` 117-139) and never fold into the window's ⋯: nothing the new shell moves
+behind ⋯ leaves them. The strip that drags the window keeps its place in both steps.
+
 **A pasted certificate** needs no box today, only the sentence that asks to compare, and it stays so (agent-305): the rule at the head of
 this plan holds in both directions, and asking for more than today is a change of its own too. The box is for a certificate read from the
 address.
