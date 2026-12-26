@@ -189,8 +189,8 @@ export function followingOf(state: number | null | undefined, sinceMs: number): 
 /** t-13685: a standby's report: '' when it could take over, the reason when not (`other` for one it did not name). */
 export const notReadyOf = (r: agora.v1.IStandbyReadyChanged | null | undefined): string | undefined => r?.state === 1 ? '' : r?.state === 2 ? r.reason || 'other' : undefined;
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
- *  refusal code, when. */
-export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean }
+ *  refusal code, when. `startedSince`: the machine's Agora has started since that word, with whatever release. */
+export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean; startedSince?: boolean }
 /** t-645 step 4: the machine's `update.auto` (`off`, `stable`, `preview`) and, set but doing nothing, why (`channel`, `supervisor`,
  *  `unreadable`), from its latest start; unknown words are nothing. */
 const AUTO_WORDS = new Set(['off', 'stable', 'preview']);
@@ -1079,7 +1079,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       // The start says which program it is (`build`) and, ADR-0069, where it runs from when that folder is not on the PATH. The last
       // resources it reported stay until it reports new ones, as on the hub.
       v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', ...(was?.displayName ? { displayName: was.displayName } : {}), os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}),
-        releaseTarget: b.releaseTarget ?? '', updateChannel: b.updateChannel ?? '', ...(was?.update ? { update: was.update } : {}),
+        releaseTarget: b.releaseTarget ?? '', updateChannel: b.updateChannel ?? '', ...(was?.update ? { update: { ...was.update, startedSince: true } } : {}),
         ...(autoWord(b.updateAuto, AUTO_WORDS) ? { updateAuto: autoWord(b.updateAuto, AUTO_WORDS) } : {}),
         ...(autoWord(b.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(b.updateAutoOff, AUTO_OFF_WORDS) } : {}),
         // ADR-0132: the hub's word on the current link stays: after a restart the node's buffered start arrives after that word.

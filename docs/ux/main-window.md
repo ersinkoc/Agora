@@ -572,7 +572,8 @@ has it the machine cannot reach a hub on the local network, so it says nothing. 
 whose last word was *restarting* into a version it has not come back with, for longer than the supervisor's start wait plus 30 s
 (90 s). Its card, and the update dialog when it is open, then say "macOS may be keeping it off the local network" and where to allow
 "agora" (System Settings › Privacy & Security › Local Network), then to restart Agora on that Mac. It goes as soon as the machine is
-back. A window opened after the restart knows no stage (the hub's snapshot carries none), so it shows the plain offline card. Screens:
+back, and does not come again when the machine leaves later, whatever version it came back with. A window opened after the restart knows no stage (the hub's snapshot carries none), so it shows the plain offline card
+([ADR-0019 Amendment F](../adr/0019-updates-and-version-skew.md) proposes to change that). Screens:
 `screens/machine-local-network-{dark,light}.png` (the demo machines page with `?demo-update&demo-lan`).
 
 **Updates itself** (t-645 step 4): a machine whose settings say `update.auto` shows one short line on its card under its gauges:

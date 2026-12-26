@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyEvent, fromSnapshot, machines } from './view';
+import { LOCAL_NETWORK_HINT_AFTER_MS, localNetworkHint } from './nodeUpdate';
 
 // ADR-0019 Amendment A (t-645): what the window knows of a machine to offer it an update, and how an update goes.
 describe('a machine that takes updates', () => {
@@ -22,6 +23,21 @@ describe('a machine that takes updates', () => {
       nodeOnline: { nodeId: 'mac', hostname: 'mac', os: 'macos', build: '0.3.50', releaseTarget: 'aarch64-apple-darwin', updateChannel: 'preview' } });
     const [m] = machines(view);
     expect(m).toMatchObject({ build: '0.3.50', updateChannel: 'preview', update: { version: '0.3.50', stage: 'restarting' } });
+  });
+
+  it('a Mac that came back with its old version is not called kept off the local network when it leaves later (t-601)', () => {
+    const view = fromSnapshot({ nodes: [{ nodeId: 'mac', hostname: 'mac', os: 'macos', online: true, build: '0.3.49' }] });
+    const link = (pos: number, up: boolean) => applyEvent(view, pos, { producerId: 'hub', atMs: pos, body: 'nodeLink', nodeLink: { nodeId: 'mac', up, generation: pos, reason: 1, lastHeardMs: pos } });
+    const says = () => localNetworkHint(machines(view)[0]!, 5 + LOCAL_NETWORK_HINT_AFTER_MS);
+    link(1, true);
+    applyEvent(view, 5, { producerId: 'mac', atMs: 5, body: 'nodeUpdateProgress', nodeUpdateProgress: { nodeId: 'mac', version: '0.3.50', stage: 'restarting', atMs: 5 } });
+    link(6, false);
+    expect(says()).toBe(true);
+    link(7, true);
+    applyEvent(view, 8, { producerId: 'mac', atMs: 8, body: 'nodeOnline', nodeOnline: { nodeId: 'mac', hostname: 'mac', os: 'macos', build: '0.3.49' } });
+    link(9, false);
+    expect(machines(view)[0]!.online).toBe(false);
+    expect(says()).toBe(false);
   });
 });
 

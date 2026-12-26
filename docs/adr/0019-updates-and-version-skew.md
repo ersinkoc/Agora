@@ -656,6 +656,41 @@ No schema, error code, key, principal or signature namespace changes; the plan i
 - The release files keep the names `agora-<target>[.exe]` (programs, `.sha256`, `.sig`, `agora-manifest.json` and its `.sig`, the lists, the
   desktop installers), because a program already installed builds those names itself.
 
+## Amendment F: a window opened later learns that a Mac went away in its update (Proposed 2026-12-26, t-601)
+
+Waits for the maintainer: it needs a schema change. Nothing of it is built.
+
+**What happens today.** A new Agora program on a Mac may need macOS's Local Network permission again. Without it the machine cannot reach a
+hub on the local network and stays Offline until a person allows it, once for nine hours. A window that was open during the restart says so
+(`docs/ux/main-window.md`, "A Mac that does not come back"). A window opened later, or reloaded, shows the plain Offline card: the machine's
+last word on its update is an event, the hub keeps nothing of it, and the snapshot has no field for it. What the snapshot does have (the old
+version, offline, last seen) is the same for a Mac that was shut down.
+
+**Proposed.** One field in `NodeSnapshot` (`schema/agora/v1/client.proto`), with a message that exists:
+
+```proto
+  // ADR-0019 Amendment F: the machine's latest `NodeUpdateProgress` since its latest start; the owner's full snapshot only, never set for
+  // anyone else. Absent: none since then, or not known (an older hub).
+  NodeUpdateProgress update_progress = 42;
+```
+
+42 is the next free number on `main` today; it is taken when the schema step starts. The other step that waits for the schema (t-15526, the
+window names a changed agent description) needs a list of its own from the node and takes a later number if it also lands in `NodeSnapshot`.
+
+- **Who gets it:** the owner's full window, as the live event does.
+- **Kept and cleared:** the hub keeps the latest word of each machine in its saved view (its format goes up by one and it is built again from the
+  event log, so it is right over a restart of the hub, also for a machine that is offline already). The machine's next `NodeOnline` clears
+  it, with whatever version it starts; "done" and "put back" come after that start and are kept.
+- **What the person sees:** the sentence of today on the machine's card, by the rule of today: a Mac, offline, whose last word was "restarting"
+  into a version it has not come back with, 90 s ago or more. No new words, and no end to it: while that is the machine's last word it stays
+  the likeliest reason.
+- **Older window:** ignores the field. **Older hub:** leaves it empty; the window does as today.
+- **Limits:** the sentence says "may". It is also shown for a Mac put to sleep or shut down between that word and its return, for one whose
+  new program does not start at all, and for one that reaches the hub another way (Tailscale, a public address), where this permission does
+  not count; the hub does not tell the window which way a machine comes.
+
+**Without it:** the reason stays in the window that watched, and on the Mac itself (`agora status`, and `agora` when it opens the window).
+
 ## Status of the build (2026-12-13, t-6776)
 
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.

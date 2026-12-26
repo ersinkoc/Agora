@@ -182,9 +182,10 @@ export const LOCAL_NETWORK_HINT_AFTER_MS = UPDATE_START_WAIT_MS + 30_000;
 /** t-601: whether to tell the person that macOS may be keeping a Mac off the local network. A new Agora program on a Mac may need the
  *  Local Network permission again, and until it has it the machine cannot reach a hub on the local network, so it says nothing more. The
  *  window only infers it: a Mac, out of reach, whose last word was `restarting` into a version it has not come back with, for longer than
- *  [`LOCAL_NETWORK_HINT_AFTER_MS`]. Pure: `nowMs` is the window's clock. */
+ *  [`LOCAL_NETWORK_HINT_AFTER_MS`]. A start since then, also with the old version (put back by hand), reached the hub: whatever keeps the
+ *  machine away later is not this. Pure: `nowMs` is the window's clock. */
 export function localNetworkHint(m: Pick<MachineModel, 'os' | 'online' | 'build' | 'update'>, nowMs: number): boolean {
   const u = m.update;
-  return m.os === 'macos' && !m.online && u?.stage === 'restarting' && m.build !== u.version
+  return m.os === 'macos' && !m.online && u?.stage === 'restarting' && !u.startedSince && m.build !== u.version
     && nowMs - u.atMs >= LOCAL_NETWORK_HINT_AFTER_MS;
 }
