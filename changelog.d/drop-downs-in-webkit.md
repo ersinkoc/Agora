@@ -1,0 +1,1 @@
+- Drop-downs are as high as the other fields in the macOS desktop app and in Safari, where they were half as high and hard to hit with a finger.

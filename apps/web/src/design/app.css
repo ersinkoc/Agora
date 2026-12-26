@@ -2292,3 +2292,19 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 @media (pointer: coarse) {
   .composer-images__remove::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.25rem) / -2); }
 }
+/* F518982: a drop-down is as high as our CSS says in every engine. WebKit on macOS (the desktop app, Safari) draws one with the system's look
+   about 22 px high and takes neither padding nor min-height, so a finger had half of --tap. Its look goes, and the arrow is drawn here, in
+   the control's own text colour. `:root` outweighs the places that set a whole `background` or `padding` of their own. A list (`multiple`,
+   `size`) has no arrow, a chip that brings its own says `appearance-none`, and forced colours keep the system's control. */
+@media not (forced-colors: active) {
+  :root select:not([multiple], [size], .appearance-none) {
+    appearance: none;
+    padding-inline-end: 1.625rem;
+    text-overflow: ellipsis;
+    background-image: linear-gradient(45deg, transparent 36.5%, currentColor 42.5% 57.5%, transparent 63.5%), linear-gradient(-45deg, transparent 36.5%, currentColor 42.5% 57.5%, transparent 63.5%);
+    background-position: right 0.875rem center, right 0.5625rem center;
+    background-size: 0.3125rem 0.3125rem;
+    background-repeat: no-repeat;
+  }
+  [dir='rtl'] select:not([multiple], [size], .appearance-none) { background-position: left 0.5625rem center, left 0.875rem center; }
+}
