@@ -19,7 +19,11 @@ const url = `http://127.0.0.1:${server.httpServer.address().port}/#/demo`;
 const shots = process.env.AGORA_SCREENSHOTS;
 const browser = await launch(pw, { executablePath, args: ['--no-sandbox'] });
 const net = watchNetwork(browser);
-const open = page => page.locator('[data-card-themes]').click();
+// The editor is loaded when it is opened.
+const open = async page => {
+  await page.locator('[data-card-themes]').click();
+  await page.locator('.card-editor').waitFor();
+};
 const apply = async page => {
   await page.locator('.card-editor [data-variant=primary]').click();
   await page.locator('.card-editor').waitFor({ state: 'hidden' });

@@ -9,7 +9,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { themeStore } from '../themes/store';
 import type { CardLook } from '../themes/look';
-import { CardThemes } from './CardThemes';
+import { CardThemes } from './CardDesigns';
 import { cardEdge } from './CardFace';
 import { THEME_DESIGN, cardViews, layoutOf, presets, readCards, saveCards, themeLayout, themeLines } from './cardLayouts';
 
@@ -110,7 +110,8 @@ describe('the editor\'s "Follow the theme"', () => {
     await act(async () => {
       root.render(<CardThemes fleet={[agent]} current={agent.id} closeDesign={() => {}} factsOf={(a) => ({ agent: a, now: 1 })} />);
     });
-    await act(async () => { document.querySelector<HTMLButtonElement>('[data-card-themes]')!.click(); });
+    // The editor is loaded when it is opened.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-card-themes]')!.click(); await import('./CardThemes'); });
     const choice = document.querySelector<HTMLButtonElement>('[data-design-theme]')!;
     await act(async () => { choice.click(); });
     return { choice, close: () => { act(() => root.unmount()); host.remove(); } };

@@ -1,6 +1,6 @@
 import { useContext, useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '../components/Icon';
-import { OpenCardDesigns } from '../components/CardThemes';
+import { OpenCardDesigns } from '../components/CardDesigns';
 import { THEME_DESIGN, useCards } from '../components/cardLayouts';
 import { visible } from '../net/hidden';
 import { LanguageControl } from '../components/LanguagePicker';

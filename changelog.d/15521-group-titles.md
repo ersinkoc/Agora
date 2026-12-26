@@ -1,0 +1,1 @@
+- The titles of the groups in the Agents list (machines, projects, agents, states) can be cards in the group's colour. Choose Tint, Card, Solid or Line under Agent card designs, Group titles, for all of them or for each grouping, and pick a colour for each kind of agent.

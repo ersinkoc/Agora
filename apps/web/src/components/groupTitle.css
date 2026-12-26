@@ -1,0 +1,44 @@
+/* The head of a group in the Agents list drawn as a card in the group's colour (docs/ux/agent-cards.md, 7). `--group-head` is what
+   the head stands on; its hidden + and ⋯ take it too, so they cover what lies under them. */
+.ide-group[data-title-look] { --group-hover: color-mix(in oklab, var(--text) 6%, var(--group-head)); border-color: transparent; background: transparent; }
+.ide-group[data-title-look] > .ide-group__head { min-height: 34px; margin-bottom: 4px; border: 0; border-radius: var(--radius-m); background: var(--group-head); }
+.ide-group[data-title-look] > .ide-group__head:has(> button):hover { background: var(--group-hover); }
+.group-title__mark { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--space-2); color: var(--group-colour); }
+[data-title-mark=machine]:has(> .rounded-full) { flex-direction: row-reverse; }
+
+.ide-group[data-title-look=tint] { --group-head: color-mix(in oklab, var(--group-colour) 18%, var(--surface-1)); }
+/* A quiet word keeps its contrast on the tint. */
+.ide-group[data-title-look=tint] > .ide-group__head [data-last-seen] { color: color-mix(in oklab, var(--text) 75%, var(--group-head)); }
+
+.ide-group[data-title-look=card] { --group-head: var(--surface-raised, var(--surface-1)); }
+.ide-group[data-title-look=card] > .ide-group__head { min-height: 44px; border: 1px solid color-mix(in oklab, var(--group-colour) 60%, var(--border)); box-shadow: var(--shadow); }
+[data-title-look=card] .group-title__mark { width: 28px; height: 28px; border-radius: var(--radius-s); background: color-mix(in oklab, var(--group-colour) 22%, var(--surface-1)); }
+[data-title-look=card] .group-title__mark > .rounded-full { position: absolute; inset-inline-end: -2px; bottom: -2px; box-shadow: 0 0 0 2px var(--group-head); }
+
+/* A list at its narrowest: the dot lies on the mark, and a card's mark is smaller, so the name keeps its room. */
+.ide-group[data-title-look] > .ide-group__head { container-type: inline-size; }
+@container (max-width: 15rem) {
+  .group-title__mark > .rounded-full { position: absolute; inset-inline-end: -3px; bottom: -2px; box-shadow: 0 0 0 2px var(--group-head); }
+  [data-title-look=card] .group-title__mark { width: 20px; height: 20px; }
+  [data-title-look=card] > .ide-group__head > .ide-row { gap: 0.375rem; }
+}
+
+.ide-group[data-title-look=solid] { --group-head: var(--group-colour); --group-hover: color-mix(in oklab, var(--surface-1) 10%, var(--group-head)); }
+.ide-group[data-title-look=solid] > .ide-group__head { color: var(--surface-1); }
+[data-title-look=solid] > .ide-group__head :is(.group-title__mark, .kit-mark, .kit-avatar, svg, .text-ink, .text-muted, .ide-iconbtn) { color: inherit; }
+[data-title-look=solid] > .ide-group__head .kit-avatar { background: transparent; box-shadow: none; }
+[data-title-look=solid] > .ide-group__head .bg-finished { background: currentColor; }
+[data-title-look=solid] > .ide-group__head .bg-unknown { background: var(--group-head); box-shadow: inset 0 0 0 2px currentColor; }
+
+.ide-group[data-title-look=line] { --group-head: var(--surface-1); }
+:root:not([data-layout='flat']) .shell-side .ide-group[data-title-look=line] { --group-head: var(--ground); }
+.ide-group[data-title-look=line] > .ide-group__head { border-bottom: 2px solid var(--group-colour); border-radius: 0; }
+[data-title-look=line] > .ide-group__head [data-group-name] { color: color-mix(in oklab, var(--group-colour) 75%, var(--text)); }
+@media (forced-colors: active) { .ide-group[data-title-look] > .ide-group__head { border: 1px solid CanvasText; } }
+/* The dialog's choices: each look as a head of its own. */
+.group-title__looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-2); }
+.group-title__looks > button { display: grid; align-items: center; }
+.group-title__looks .ide-group { margin: 0; border-color: transparent; background: transparent; }
+.group-title__looks .ide-group[data-title-look=line] { --group-head: transparent; }
+.group-title__looks .ide-group:not([data-title-look]) > .ide-group__head { background: transparent; }
+.group-title__looks .ide-group__head { min-height: 34px; margin-bottom: 0; }

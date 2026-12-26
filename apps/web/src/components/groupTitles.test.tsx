@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+// t-15521: the heads of the Agents list's groups as cards: none until chosen, then every grouping's groups carry the look and a colour.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import { chooseGroupLook, chooseTitleLook, GROUP_TITLES_KEY } from '../net/groupTitles';
+import type { MachineModel } from '../net/view';
+import { Explorer } from './Explorer';
+import GroupTitles from './GroupTitles';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+const base = { machine: 'Laptop', machineId: 'laptop', workspace: '/w/shop', project: 'shop', projectId: 'id:shop', preview: '', accent: 'var(--agent-teal)' };
+const fleet: AgentTileModel[] = [
+  { ...base, id: 'laptop/a1', name: 'claude · amber', kind: 'claude', state: 'needs-you' },
+  { ...base, id: 'laptop/a2', name: 'codex · teal', kind: 'codex', state: 'working' },
+  { ...base, id: 'laptop/a3', name: 'build', state: 'finished', projectId: undefined, project: undefined, workspace: '' },
+];
+const machines = [{ id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 2, lastSeenMs: Date.now() }] as MachineModel[];
+const noop = () => {};
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => { root.unmount(); chooseTitleLook('classic'); chooseGroupLook('state', undefined); }); host.remove(); });
+const list = (by: 'machine' | 'project' | 'kind' | 'state') => act(() => root.render(<Explorer embedded by={by} onBy={noop} spread={new Map()} fleet={fleet}
+  machines={machines} open={[]} projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+const looks = () => [...host.querySelectorAll<HTMLElement>('section:is([data-group], [data-machine-id])')]
+  .map(s => [s.dataset.titleLook, s.style.getPropertyValue('--group-colour')]);
+
+it('leaves every head as it is until a look is chosen', () => {
+  for (const by of ['machine', 'project', 'kind', 'state'] as const) {
+    list(by);
+    expect(looks().length).toBeGreaterThan(0);
+    expect(looks().every(([look, colour]) => !look && !colour), by).toBe(true);
+    expect(host.querySelector('[data-title-mark]')).toBeNull();
+  }
+});
+
+it('draws every grouping in the chosen look, each group in its colour', () => {
+  act(() => { chooseTitleLook('tint'); chooseGroupLook('state', 'solid'); });
+  for (const by of ['machine', 'project', 'kind'] as const) {
+    list(by);
+    const drawn = looks();
+    expect(drawn.every(([look]) => look === 'tint'), by).toBe(true);
+    // One project alone has a colour too; what has no project or kind is grey.
+    expect(drawn.every(([, colour]) => /^var\(--(agent-(teal|violet|sky|mint)|text-muted)\)$/.test(colour ?? '')), JSON.stringify(drawn)).toBe(true);
+    expect(drawn.some(([, colour]) => colour?.startsWith('var(--agent-')), by).toBe(true);
+    expect(host.querySelectorAll('[data-title-mark]').length).toBe(drawn.length);
+  }
+  list('state');
+  expect(looks()).toEqual([['solid', 'var(--state-needs-you)'], ['solid', 'var(--state-working)'], ['solid', 'var(--state-finished)']]);
+});
+
+it('the dialog chooses a look for all, one for a grouping and a kind\'s colour, and keeps them on this device', () => {
+  act(() => root.render(<GroupTitles agents={fleet} close={noop} />));
+  const $ = <T extends Element>(css: string) => document.querySelector<T>(`[data-group-titles] ${css}`)!;
+  expect($('[data-title-choice=classic]').getAttribute('aria-pressed')).toBe('true');
+  expect($('[data-kind-colour]')).toBeNull();
+  act(() => $<HTMLButtonElement>('[data-title-choice=card]').click());
+  act(() => $<HTMLButtonElement>('[data-kind-colour=codex] [data-colour=mint]').click());
+  const state = $<HTMLSelectElement>('[data-title-group=state]');
+  act(() => { state.value = 'line'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!)).toEqual({ v: 1, all: 'card', byGroup: { state: 'line' }, kindColours: { codex: 'mint' } });
+  act(() => { state.value = ''; state.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!).byGroup).toEqual({});
+});

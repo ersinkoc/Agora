@@ -28,13 +28,13 @@ import { leaderFirst, type AgentRoleV } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
-import { useProjectColourOf } from '../net/projectColour';
+import { assignProjectColours, useProjectColourOf } from '../net/projectColour';
 import { toggleFolded, useFoldedGroups } from '../net/foldedGroups';
 import { modelWords } from './ModelChip';
 import { ContextBar, hasContextBar } from './SessionBar';
 import { plain } from './boardColumns';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
-import { groupFleet, workingCounts, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
+import { agentKindOf, groupFleet, workingCounts, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { foldProjectId as foldStoredProjectId } from '../net/projectIds';
 import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
@@ -44,7 +44,10 @@ import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWind
 import { agentNumberLabels, matchesAgentNumber, type AgentNumberLabel } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
-import { CardThemes } from './CardThemes';
+import { CardThemes } from './CardDesigns';
+import { titleProps, TitleMark } from './GroupTitle';
+import { kindColours, titleLook, useGroupTitles } from '../net/groupTitles';
+import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours } from '../net/machineColour';
 import { showsNoAsk } from './NoAskBadge';
 import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
 import { cardLineCount, cardViews, layoutOf, showsEnd, useCardLook, useCards } from './cardLayouts';
@@ -264,6 +267,19 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const fold = (key: string) => (searching ? setSearchFolds((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key])) : toggleFolded(key));
   // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
   const projectColour = useProjectColourOf(fleet);
+  // How this grouping's heads look, and the colour a head takes as a card (net/groupTitles.ts). One project alone has a colour here too.
+  const titles = useGroupTitles();
+  const headLook = titleLook(titles, by);
+  const carded = headLook !== 'classic';
+  const machineColours = useMachineColours();
+  const headColours = useMemo(() => !carded ? undefined : by === 'machine' ? assignMachineColours(knownMachineIds(machines, fleet), machineColours)
+    : by === 'kind' ? kindColours(fleet.map(agentKindOf), titles) : undefined, [carded, by, machines, fleet, machineColours, titles]);
+  const headOf = (key: string) => {
+    if (!carded) return {};
+    if (by === 'state') return titleProps(headLook, key === 'failed' ? 'var(--danger)' : `var(--state-${key})`);
+    const colour = by === 'project' ? key && (projectColour(key) ?? assignProjectColours([key]).get(key)) : headColours?.get(key);
+    return titleProps(headLook, colour ? machineColourVar(colour) : undefined);
+  };
   // Naming an agent (net/agentNames.ts): the card being named, kept here by id so a fleet update or a windowed row does not lose it,
   // and by its place, since in the old frame an agent that needs you is listed twice (in Needs you and in its group) and only the card
   // whose pencil was pressed becomes the field.
@@ -485,7 +501,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const active = row.agents.filter((a) => !a.closed);
     const live = fixedOrder ? active : sortByUrgency(active);
     const stopped = row.agents.filter((a) => a.closed);
-    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group">
+    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group" {...headOf(row.key)}>
       <div className="ide-group__head group relative flex items-center">
         <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)} data-project-row={row.key}
           // The context-menu key or Shift+F10 opens the row's ⋯ (docs/ux/sidebar-projects.md).
@@ -497,7 +513,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
             more.click();
           }}>
           <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
-          <ProjectFolder colour={colour} />
+          {carded ? <TitleMark by="project" groupKey={row.key} /> : <ProjectFolder colour={colour} />}
           {groupName(title)}
           {groupCounts(row.agents, sp)}
         </button>
@@ -576,11 +592,11 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         const sp = by === 'project' ? spread.get(g.key) : undefined;
         const title = groupTitle(g, by);
         const colour = by === 'project' ? projectColour(g.key) : undefined;
-        return <section key={key} data-group={g.key} className="ide-group">
+        return <section key={key} data-group={g.key} className="ide-group" {...headOf(g.key)}>
           <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
-              {by === 'project' && <ProjectFolder colour={colour} />}
+              {carded ? <TitleMark by={by} groupKey={g.key} /> : by === 'project' && <ProjectFolder colour={colour} />}
               {groupName(title)}
               {groupCounts(g.agents, sp)}
             </button>
@@ -602,12 +618,13 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         const closed = folded.has(machine);
         const name = m?.name ?? machine;
         // ADR-0070: an offline machine says when it was last heard from: "offline · 2 hr" on the row, the full words in its tooltip.
+        const dot = <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />;
         const seen = m && !m.online ? t('machine-last-seen', { when: ago(m.lastSeenMs, now) }) : undefined;
-        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group">
+        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group" {...headOf(m?.id ?? machine)}>
           <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!closed} aria-label={t('ide-toggle-machine', { name: visible(name) })} title={seen ? `${t('machine-offline')} · ${seen}` : undefined} onClick={() => fold(machine)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${closed ? 'rtl:rotate-180' : 'rotate-90'}`} />
-              <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />
+              {carded ? <TitleMark by="machine" groupKey={machine}>{dot}</TitleMark> : dot}
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
               <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name>{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
               {/* Whole or not at all: where the name's floor and the folded counts leave no room for it, its words wrap out of the

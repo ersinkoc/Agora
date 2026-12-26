@@ -213,7 +213,7 @@ import { FlowContext, useFlowSourceOverLink, type FlowSource } from './flows/flo
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
-import { CardDesignDialog, OpenCardDesigns } from './components/CardThemes';
+import { CardDesignDialog, OpenCardDesigns } from './components/CardDesigns';
 import { CardBoards } from './components/CardFace';
 import { CardSessionSource } from './components/CardSession';
 import { LeaderMenu } from './components/LeaderMenu';

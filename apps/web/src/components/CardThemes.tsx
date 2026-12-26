@@ -1,6 +1,6 @@
 import { searchFold } from '../searchFold';
 import * as Dialog from './kit/Dialog';
-import { createContext, useContext, useRef, useState } from 'react';
+import { lazy, Suspense, useContext, useRef, useState } from 'react';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -18,7 +18,10 @@ import {
 } from './cardLayouts';
 import { Icon } from './Icon';
 import { Button, FilterField, StatusMark } from './kit';
+import type { PreviewSource } from './CardDesigns';
 import { foldName } from './startPins';
+
+const GroupTitles = lazy(() => import('./GroupTitles'));
 
 function example(): Facts {
   const choice = (id: string) => ({ id, name: id, description: '', skipsPermissions: false });
@@ -62,14 +65,6 @@ function closedSample(facts: Facts): Facts {
       activity: undefined, since: 940000, endedMs: 940000, exitCode: 1, skipsPermissions: false } };
 }
 
-interface PreviewSource {
-  fleet: readonly Facts['agent'][];
-  current?: string;
-  factsOf: (a: Facts['agent']) => Facts;
-}
-
-export const OpenCardDesigns = createContext<(() => void) | undefined>(undefined);
-
 // The agent list may be unmounted when opened from Appearance or the command palette.
 export function CardDesignDialog({ fleet, machines, approvals, close }: {
   fleet: PreviewSource['fleet']; machines: readonly MachineModel[]; approvals: readonly ApprovalModel[]; close: () => void;
@@ -86,19 +81,6 @@ export function CardDesignDialog({ fleet, machines, approvals, close }: {
         number: numbers.get(agent.id), role: roles.get(agent.id),
         doing: ask ? t(`office-asks-${askKind(ask)}`) : agentDoing(agent, tasks ?? [], agent, 60) };
     }} />
-  </Dialog.Root>;
-}
-
-export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource & { designFor?: string; closeDesign: () => void }) {
-  const button = useRef<HTMLButtonElement>(null);
-  const [width, setWidth] = useState(0);
-  return <Dialog.Root open={width > 0} onOpenChange={open => {
-    const row = button.current?.closest('aside')?.querySelector('[data-agent-row]');
-    setWidth(open ? row?.clientWidth || 280 : 0);
-  }}>
-    <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-open-hint')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="idCard" /></button></Dialog.Trigger>
-    {designFor && <RowDesign key={designFor} {...source} current={designFor} close={closeDesign} />}
-    {width > 0 && <Editor {...source} width={width} close={() => setWidth(0)} />}
   </Dialog.Root>;
 }
 
@@ -132,7 +114,7 @@ function AgentChoices({ agents }: { agents: PreviewSource['fleet'] }) {
   </option>);
 }
 
-function Editor({ close, width, fleet, current, factsOf, standalone }: PreviewSource & { width: number; close: () => void; standalone?: boolean }) {
+export function Editor({ close, width, fleet, current, factsOf, standalone }: PreviewSource & { width: number; close: () => void; standalone?: boolean }) {
   // The standalone editor has no Dialog.Trigger for Radix to return to.
   const opener = useRef<HTMLElement | null>(null);
   const prefs = useCards();
@@ -146,6 +128,7 @@ function Editor({ close, width, fleet, current, factsOf, standalone }: PreviewSo
   const [pinned, setPinned] = useState(base.pinned ?? []);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
+  const [titles, setTitles] = useState(false);
   function clearSearch() {
     setSearch('');
     setFilter('');
@@ -309,6 +292,8 @@ function Editor({ close, width, fleet, current, factsOf, standalone }: PreviewSo
           <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} themed={themed} />
           <TargetCards agents={agents} current={agentId} rules={rules} targets={targets} change={setTargets}
             fallback={id} choices={choices} edits={edits} factsOf={previewFacts} themed={themed} />
+          <Button size="sm" data-group-titles-open="" onClick={() => setTitles(true)}>{t('cards-titles')}</Button>
+          {titles && <Suspense fallback={null}><GroupTitles agents={agents} close={() => setTitles(false)} /></Suspense>}
         </div>
       </div>
       <div className="card-studio">
@@ -540,7 +525,7 @@ function pick(id: string, choices: Preferences['custom'], themed: Layout | undef
 }
 
 // Keep a single dialog outside the windowed rows. A disappearing agent must never switch the edit to a neighbour.
-function RowDesign({ fleet, current, factsOf, close }: PreviewSource & { current: string; close: () => void }) {
+export function RowDesign({ fleet, current, factsOf, close }: PreviewSource & { current: string; close: () => void }) {
   const prefs = useCards();
   const [base] = useState(prefs);
   const themed = themeLayout(useCardLook());

@@ -170,3 +170,22 @@ reach `lines`, and the Docker visual of one sample theme with a block, in both t
 
 **Decided.** The maintainer chose (b) on 2026-12-20 ("önerilerine evet", relayed by agent-224). The ADR-0113 amendment "a theme may
 suggest a card look" holds the decision and the build steps.
+
+## 7. Group titles as cards (t-15521, built 2026-12-26)
+
+The head of a group in the Agents list, whether it groups by machine, project, agent or state, can be a card in the group's colour. The
+maintainer chose from a sketch of four looks and asked for all of them:
+
+- **Tint** (the first suggestion): the colour, soft, under the whole head. **Card**: a raised, framed head, 44 px high, the mark on a tile.
+  **Solid**: the full colour, its words in the surface's. **Line**: a coloured line under the head, and the name in the colour.
+- **Classic** is the head as it always was, and stays until a person chooses.
+- One look is for every grouping (Machine, Project, Agent, State), and each can have its own.
+- The colour is the group's own: a machine's frame colour (chosen on its page), a project's colour (its menu), a state's colour (fixed), and for
+  a kind of agent one of the same four colours, no two alike while they last, that can be changed in the dialog. What has no project or no
+  kind is grey.
+
+It opens from Agent card designs, **Group titles**; a choice shows at once. It is kept on this device under `fleet.groupTitles.v1`,
+`{ v: 1, all, byGroup, kindColours }` (`net/groupTitles.ts`). That is a key of its own because an older window that saves the card designs
+drops fields it does not know. The Needs you, Other agents and Closed sections are no groups of a grouping and keep their heads.
+`scripts/e2e-agents-list-fit.mjs` measures every look in every grouping at 220 and 288 px in both themes: nothing leaves the head, and its
+words have a contrast of 4.5:1 at least.

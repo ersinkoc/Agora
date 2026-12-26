@@ -197,6 +197,46 @@ try {
       await ctx.close();
     }
   }
+  // t-15521: the heads as cards. In every look and grouping, in both themes and down to 220 px, the name and the counts lie inside the head,
+  // the head has its height, and its words read (4.5:1) on what it is filled with.
+  for (const scheme of ['dark', 'light']) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
+    for (const look of ['tint', 'card', 'solid', 'line']) for (const by of ['machine', 'project', 'kind', 'state']) for (const width of [220, 288]) {
+      const page = await ctx.newPage();
+      await page.addInitScript(([s, l]) => {
+        localStorage.setItem('agora.theme', s);
+        localStorage.setItem('fleet.groupTitles.v1', JSON.stringify({ v: 1, all: l }));
+      }, [scheme, look]);
+      await page.goto(`${base}?w=${width}&by=${by}`);
+      await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-title-look]').length > 0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const heads = await page.$$eval('[data-title-look] > .ide-group__head', (all) => {
+        const cx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const light = (colour) => {
+          cx.fillStyle = colour; cx.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...cx.getImageData(0, 0, 1, 1).data].map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return all.map((head) => {
+          const ground = light(getComputedStyle(head).backgroundColor);
+          const name = head.querySelector('[data-group-name]');
+          const words = [name, head.querySelector('[data-group-counts]'), head.querySelector('[data-last-seen]')].filter(Boolean);
+          const counts = head.querySelector('[data-group-counts-one]') ?? head.querySelector('[data-group-counts-wide]');
+          const box = head.getBoundingClientRect();
+          return { name: name.textContent, high: Math.round(box.height), spare: Math.round(box.right - counts.getBoundingClientRect().right), over: Math.round(counts.getBoundingClientRect().left - name.getBoundingClientRect().right),
+            floor: name.clientWidth + 1 >= Math.min(name.scrollWidth, parseFloat(getComputedStyle(name).minWidth)),
+            contrast: Math.min(...words.map((w) => { const l = light(getComputedStyle(w).color); return (Math.max(l, ground) + 0.05) / (Math.min(l, ground) + 0.05); })) };
+        });
+      });
+      const least = Math.min(...heads.map((h) => h.contrast));
+      check(heads.length > 0 && heads.every((h) => h.high >= (look === 'card' ? 44 : 34) && h.spare >= 4 && h.over >= 0 && h.floor) && least >= 4.5,
+        `${scheme}, ${width} px, ${look} heads by ${by}: ${heads.length}, inside and whole, least contrast ${least.toFixed(2)}${heads.every((h) => h.contrast >= 4.5 && h.spare >= 4 && h.over >= 0 && h.floor) ? '' : ` ${JSON.stringify(heads)}`}`);
+      if (shots) await page.locator('#list').screenshot({ path: join(shots, `group-titles-${look}-${by}-${width}-${scheme}.png`) });
+      await page.close();
+    }
+    await ctx.close();
+  }
   // t-13658: the counts grow while the head keeps its width (CI run 51255152750 waited 30 s for a fold that never came): they fold all the
   // same, and never squeeze the project's name.
   {
