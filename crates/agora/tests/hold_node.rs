@@ -442,6 +442,50 @@ fn a_screen_handed_over_whole_is_not_drawn_again() {
     assert_eq!(drawn(&node), 1, "{}", screen(&node, &id));
 }
 
+/// CI run 51854103315: such a program is told of no window change at all. One that looked at its size between the two resizes drew
+/// itself again. One left a row short by a node killed in mid-nudge still gets its own size back.
+#[test]
+fn a_program_whose_screen_was_handed_over_whole_hears_of_no_size() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "no-size",
+        &agent(
+            r#"trap 'echo "told of a size"' WINCH; echo up; while :; do sleep 0.05; done"#,
+            "",
+        ),
+    );
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    wait_for("the first screen", || screen(&node, &id).contains("up"));
+    let told = |node: &Node| screen(node, &id).matches("told of a size").count();
+    let resize = |node: &Node, short: u16| {
+        let s = node.supervisor.lock().unwrap();
+        let terminal = s.terminal(&AgentId::new(&id)).unwrap();
+        let size = terminal.snapshot().size;
+        let _ = terminal
+            .input_handle()
+            .unwrap()
+            .resize(size.cols, size.rows - short);
+    };
+    let before = told(&node);
+    drop(node);
+    let node = rig.node();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(told(&node), before, "{}", screen(&node, &id));
+    // The control: a row less is heard, and the next take-up gives the row back, once.
+    resize(&node, 1);
+    wait_for("a row less", || told(&node) == before + 1);
+    drop(node);
+    let node = rig.node();
+    wait_for("its own size again", || told(&node) == before + 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(told(&node), before + 2, "{}", screen(&node, &id));
+}
+
 #[test]
 fn a_quiet_screen_and_mouse_tracking_survive_two_clean_node_restarts() {
     if !holder_here() {

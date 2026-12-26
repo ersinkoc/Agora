@@ -1,0 +1,1 @@
+- After Agora restarts, an agent whose screen was kept no longer now and then prints its conversation a second time on a busy machine.

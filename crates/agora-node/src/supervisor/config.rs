@@ -762,17 +762,19 @@ impl Supervisor {
                 }
             })
         });
-        // Two resizes so the program gets a window change even when the size did not differ. t-13437: with nothing between them a
-        // program reads its size after both, sees the one it had and draws nothing (Codex 0.179: 60 bytes, against its whole screen
-        // after 20 ms). That is right for a screen that came over whole (Claude Code would print its conversation again); one that did
-        // not stays blank for good, so its program gets one row less now and its own size a moment later (`tick_agent`).
+        // A screen that came over whole needs nothing drawn, so its program hears of no size: one resize to the size it has, which is
+        // news only to one left a row short by a node killed in mid-nudge. (Two resizes, one row less and back, let a program that
+        // looked between them draw itself again; Claude Code would print its conversation again.) t-13437: one that did not come over
+        // whole stays blank for good unless its program draws, so it gets one row less now and its own size a moment later
+        // (`tick_agent`): with nothing between the two a program sees the size it had and draws nothing (Codex 0.179: 60 bytes,
+        // against its whole screen after 20 ms).
         let nudge = terminal.input_handle().ok().and_then(|ctl| {
             let (size, seq) = (terminal.vt_size(), terminal.seq());
-            let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
             if handed_over && !terminal.blank() {
                 let _ = ctl.resize(size.cols, size.rows);
                 return None;
             }
+            let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
             Some(super::Nudge { at: now, seq })
         });
         let terminal = self.listed(&id, terminal);
