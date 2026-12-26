@@ -8,7 +8,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
@@ -41,6 +41,48 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// A hub that said it runs, and its port. A port another program took between `free_port` and the hub's start is tried again with another
+/// one; any other end shows what the hub said.
+fn start_hub(home: &Path, hub_dir: &Path, mut port: impl FnMut() -> u16) -> (Child, u16) {
+    let said = home.join("hub-said.txt");
+    for tries in 1.. {
+        let port = port();
+        let mut hub = agora(
+            home,
+            &[
+                "hub",
+                "run",
+                "--listen",
+                &format!("0.0.0.0:{port}"),
+                "--name",
+                "hub.test",
+                "--hub-dir",
+            ],
+        )
+        .arg(hub_dir)
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&said).unwrap())
+        .spawn()
+        .unwrap();
+        let mut out = BufReader::new(hub.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        if line.contains("running on") {
+            std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+            return (hub, port);
+        }
+        let _ = hub.kill();
+        let ended = hub.wait().unwrap();
+        let err = std::fs::read_to_string(&said).unwrap();
+        let taken = std::net::TcpListener::bind(("0.0.0.0", port)).is_err();
+        assert!(
+            taken && tries < 5,
+            "the hub on port {port} ended ({ended}, port taken: {taken}): {line}{err}"
+        );
+    }
+    unreachable!()
+}
+
 /// Three machines the hub has heard from, as their `NodeOnline` left them: the hub's own and two others.
 fn machines_online(hub_dir: &Path) {
     use agora_hub::store::EventStore;
@@ -68,6 +110,24 @@ fn machines_online(hub_dir: &Path) {
 }
 
 #[test]
+fn a_hub_whose_port_was_taken_is_started_on_another() {
+    let root = std::env::temp_dir().join(format!("agora-takeover-port-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, hub_dir) = (root.join("home"), root.join("hub"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = held.local_addr().unwrap().port();
+    let mut first = Some(taken);
+    let (mut hub, port) = start_hub(&home, &hub_dir, || first.take().unwrap_or_else(free_port));
+    let _ = hub.kill();
+    let _ = hub.wait();
+    assert_ne!(port, taken);
+    assert!(first.is_none(), "the taken port was tried");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_owners_terminal_signs_a_takeover_list_and_the_hub_checks_it_as_a_windows() {
     let root = std::env::temp_dir().join(format!("agora-takeover-part-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -89,29 +149,7 @@ fn the_owners_terminal_signs_a_takeover_list_and_the_hub_checks_it_as_a_windows(
             .set("a long enough screen password")
             .unwrap();
     }
-    let port = free_port();
-    let mut hub = agora(
-        &home,
-        &[
-            "hub",
-            "run",
-            "--listen",
-            &format!("0.0.0.0:{port}"),
-            "--name",
-            "hub.test",
-            "--hub-dir",
-        ],
-    )
-    .arg(&hub_dir)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap();
-    let mut out = BufReader::new(hub.stdout.take().unwrap());
-    let mut line = String::new();
-    out.read_line(&mut line).unwrap();
-    assert!(line.contains("running on"), "{line}");
-    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    let (mut hub, port) = start_hub(&home, &hub_dir, free_port);
     // The owner's device, and the two other machines enrolled, as enrolment and `agora tui` would have left them.
     {
         let store = agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap();
