@@ -2540,7 +2540,13 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         let held = holder(&h, role);
         // F518976: a node that holds its data folder runs, also while it takes no connection (its table of open files is full).
         let node_runs = role == Role::Node && crate::node_holds_data(&data);
-        let answers = node_runs || role_answers(&h, &m, role);
+        // Nothing answers for a standby copy: it runs while its supervisor has a process for it (t-15600: after one crash it was
+        // shown as not running for good).
+        let copy_runs = role == Role::Standby
+            && held
+                .as_ref()
+                .is_some_and(|l| supervised_child(l.pid).is_some());
+        let answers = node_runs || copy_runs || role_answers(&h, &m, role);
         let waiting = held
             .as_ref()
             .filter(|_| !answers)

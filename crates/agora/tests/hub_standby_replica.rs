@@ -830,6 +830,59 @@ fn a_standby_of_an_earlier_release_goes_on_with_the_nodes() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// t-15600: nothing answers for a standby, so after one crash `agora status` went on saying that it was not running and would start again
+/// shortly. It says so while its supervisor waits, and that it runs once it does.
+#[test]
+fn a_standby_that_runs_again_after_a_crash_is_shown_as_running() {
+    let s = setup("again");
+    let version = s.laptop.join("run").join("standby.version");
+    let pid = || -> Option<u32> {
+        let text = std::fs::read_to_string(&version).ok()?;
+        text.split_whitespace().nth(1)?.parse().ok()
+    };
+    let status = || isolated(&s, &["status"]).1;
+    let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    wait("the standby's version", Duration::from_secs(15), || {
+        pid().is_some()
+    });
+    let first = pid().unwrap();
+    let out = status();
+    assert!(
+        out.contains(&format!("is running (process {first},")),
+        "{out}"
+    );
+
+    // Within 10 s of its start an end is a refusal, which is not started again.
+    std::thread::sleep(Duration::from_secs(12));
+    let id = agora_platform::process_identity(first).unwrap();
+    agora_platform::kill_one_if_same(&id).unwrap();
+    const WAITS: &str = "starts it again shortly (restart 1 of 5)";
+    wait("the crash being told", Duration::from_secs(15), || {
+        status().contains(WAITS)
+    });
+
+    wait(
+        "the standby starting again",
+        Duration::from_secs(60),
+        || pid().is_some_and(|p| p != first),
+    );
+    let again = pid().unwrap();
+    let out = status();
+    assert!(
+        out.contains(&format!("is running (process {again},"))
+            && out.contains("restarted once in the last 10 minutes")
+            && !out.contains(WAITS),
+        "{out}"
+    );
+
+    let (ok, out) = isolated(&s, &["down"]);
+    assert!(ok, "{out}");
+    scheduler_left_alone(&s.laptop);
+    drop(s.hub);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
 /// t-15525: the node ends an earlier standby by force. A standby killed 20 times, at any moment of its run, while the hub writes: the
 /// copy is whole every time, never falls back, and is never made anew.
 #[test]
