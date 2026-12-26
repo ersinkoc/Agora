@@ -105,7 +105,7 @@ diğer pencereler de güncellenir. Güncellemeden sonra **Yeniden yükle** düğ
 
 Bitmiş bir sohbet ajanının kayıtlı konuşmasını, makinesindeki hizmet yeniden başladıktan sonra da okuyabilirsiniz.
 
-Sona eren bir sohbet yüklenmezse **Yeniden dene** seçeneğini kullanın. Makinede ajanın kaydı artık yoksa **Devam Et**
+Sona eren bir sohbet yüklenmezse **Yeniden dene** seçeneğini kullanın. Makinede ajanın kaydı artık yoksa **Devam et**
 ve **Yeniden başlat** işlemleri kullanılamaz. Yeni bir konuşma için **Ajan başlat** seçeneğini kullanın.
 
 Telefonda, sona eren terminal ajanının özetinde **Son çıktı** ile saklanan son ekranı ve son satırları okuyabilirsiniz.

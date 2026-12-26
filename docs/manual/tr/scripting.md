@@ -107,7 +107,7 @@ Yerel hizmet yeniden başladıktan sonra, üst ajanı çalışmadığı için ge
 
 Makine yeniden başladığında bir ajan geri dönmediyse penceredeki satırına bakın. Makine nedenini bildiriyorsa orada
 başlatma girişiminin başarısız olduğunu, sürdürülecek bir konuşma kalmadığını ya da kararın size bırakıldığını
-görebilirsiniz. **Devam Et** konuşmayı sürdürür. **Yeniden başlat** aynı klasörde yeni bir konuşma açar.
+görebilirsiniz. **Devam et** konuşmayı sürdürür. **Yeniden başlat** aynı klasörde yeni bir konuşma açar.
 
 Makinedeki tüm terminaller kullanılıyorsa yeni ajan başlatma komutu bunu bildirir. Bir terminali boşaltın veya başka bir programın bitmesini bekleyin; macOS genelinde en fazla 511 terminal açılabilir.
 
