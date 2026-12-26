@@ -560,6 +560,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **A Windows start from an agent's terminal promises two different lifetimes** (t-15589, by reading).
+  `crates/agora/src/frontdoor.rs` `bring_up` says `frontdoor-in-job` when `spawn_detached` returns `in_job`: that role could not leave
+  the terminal's job and ends when the terminal closes. A later successful `open` (also the desktop fallback) can still say
+  `frontdoor-running`, which promises it keeps running after the window closes. Both English and Turkish `locales/*/cli.ftl` say
+  these opposite things. A proposed mend: carry the constrained-start result to the final message and choose wording that keeps the
+  warning, with the text in the locales and a test that this start never gets the unconditional promise. Keep the Windows job's
+  containment as it is; this is a message/return-value follow-up, not permission to escape it. Not built.
+
 - **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
   10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
   got `tty size`). Agora loses none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
