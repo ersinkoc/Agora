@@ -158,7 +158,8 @@ async function board() {
   await focused(title);
   console.log('ok   Details from the card menu returns to its title');
   await page(1440, '#/machines/map');
-  await hit('[data-machines-tab=map] [role=group] > button', 'Map');
+  await tabTo('[data-machines-tab=map] [data-office-views] [aria-checked=true]');
+  await key('End');
   await visible('.fleet-map');
   if (!await p.locator('[data-map-project]').count()) {
     await tabTo('[aria-label="Group by"] [aria-checked=true]');

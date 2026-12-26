@@ -58,7 +58,7 @@ try {
           await page.locator('main .machines--lines').evaluate((el, show) => { el.style.display = show ? '' : 'none'; }, lines);
           await page.evaluate(() => document.fonts.ready);
           if (tab === 'map') {
-            await page.locator('main [data-machines-tab] [role=group] > button').first().click();
+            await page.locator('main [data-machines-tab] [data-office-views] [role=radio]').last().click();
             await page.locator('main .fleet-map').waitFor();
           }
           const size = await page.locator('main .kit-tabs').evaluate((tabs) => {
@@ -88,7 +88,7 @@ try {
           };
           if (tab !== 'plans') await capture(tab);
           if (tab === 'map' && height >= 700) {
-            await page.locator('main [data-machines-tab] [role=group] > button').nth(1).click();
+            await page.locator('main [data-machines-tab] [data-office-views] [role=radio]').first().click();
             await page.locator('main .office-stage').waitFor();
             const office = await page.locator('main .office-shell').evaluate((el) => {
               const area = el.closest('.shell-machines-mapped');
@@ -98,7 +98,7 @@ try {
             });
             if (Math.abs(office.gap) > 1 || office.height < size.min) failures.push(`3D ${width} add=${open} lines=${lines}: ${JSON.stringify(office)}`);
             await capture('3d');
-            await page.locator('main [data-machines-tab] [role=group] > button').first().click();
+            await page.locator('main [data-machines-tab] [data-office-views] [role=radio]').last().click();
           }
         }
         const label = `${width}x${height} add=${open} lines=${lines}`;
