@@ -33,6 +33,8 @@ struct State {
     held: Option<Instant>,
     /// The time the last press or repeat said of itself.
     last: Option<u32>,
+    /// When the last press or repeat came that said no time (0).
+    timeless: Option<Instant>,
     /// How many pages began since the app started: an image asked for by one is not for the next.
     page: u64,
 }
@@ -50,10 +52,20 @@ impl ImageKey {
     /// The key went down, or repeats, while the page of the tunnel on `port` was there (`None`: no hub's page). `time` is the event's own.
     pub fn down(&self, port: Option<u16>, time: u32, now: Instant) {
         let Ok(mut s) = self.0.lock() else { return };
-        if s.before_last(time).is_some() {
+        // Without a time, one soon after another is that one again, or a repeat.
+        let again = if time == 0 {
+            s.timeless
+                .replace(now)
+                .is_some_and(|last| now.saturating_duration_since(last) <= REPEATS_WITHIN)
+        } else {
+            s.before_last(time).is_some()
+        };
+        if again {
             return;
         }
-        s.last = Some(time);
+        if time != 0 {
+            s.last = Some(time);
+        }
         let repeats = s
             .held
             .is_some_and(|last| now.saturating_duration_since(last) <= REPEATS_WITHIN);
@@ -66,7 +78,7 @@ impl ImageKey {
     pub fn up(&self, time: u32) {
         if let Ok(mut s) = self.0.lock() {
             // A release handed back late, after another press, is not that press's.
-            if s.before_last(time).is_none_or(|ago| ago == 0) {
+            if time == 0 || s.before_last(time).is_none_or(|ago| ago == 0) {
                 s.held = None;
             }
         }
@@ -162,6 +174,31 @@ mod tests {
         k.up(1510);
         k.down(Some(1), 3500, t + ms(3500));
         assert!(!took(&k, 1, t + ms(3500)));
+    }
+
+    /// An event may say nothing of its time (0): GDK allows it, and an input method that sends a key on may do so.
+    #[test]
+    fn a_key_without_a_time_counts_again_once_a_second_has_passed() {
+        let (k, t) = (ImageKey::default(), Instant::now());
+        for n in [0, 2000, 4000] {
+            k.down(Some(1), 0, t + ms(n));
+            assert!(took(&k, 1, t + ms(n)), "press at {n} ms");
+            k.up(0);
+            k.down(Some(1), 0, t + ms(n + 12));
+            assert!(!took(&k, 1, t + ms(n + 12)), "handed back");
+        }
+        // Held down for three seconds.
+        for n in (4500..7500).step_by(30) {
+            k.down(Some(1), 0, t + ms(n));
+            assert!(!took(&k, 1, t + ms(n)), "repeat at {n} ms");
+        }
+        // It leaves the keys that say their time alone.
+        k.down(Some(1), 9000, t + ms(9000));
+        assert!(took(&k, 1, t + ms(9000)));
+        k.up(9010);
+        k.down(Some(1), 0, t + ms(9500));
+        k.down(Some(1), 9000, t + ms(11000));
+        assert!(!took(&k, 1, t + ms(11000)), "9000 again");
     }
 
     #[test]
