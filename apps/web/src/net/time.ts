@@ -40,19 +40,26 @@ export function when(ms: number, now: number): string {
   return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(at);
 }
 
-/** "1 h 5 min", "42 s": how long something ran. The unit marks are the same in every language, like KB. */
+const MARKS = { second: 's', minute: 'min', hour: 'h', day: 'd' } as const;
+/** "4 min": a length of time in one unit. English has the short marks; every other language its own short word ("4 dk." in Turkish), as
+ *  the browser knows it (t-15535). */
+export function inUnit(n: number, unit: keyof typeof MARKS): string {
+  const lang = getLanguage();
+  return lang === 'en' ? `${n} ${MARKS[unit]}` : unitFormat(lang, unit).format(n);
+}
+
+/** "1 h 5 min", "42 s": how long something ran. */
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
-  const h = Math.floor(s / 3600);
-  return `${h} h ${Math.floor((s % 3600) / 60)} min`;
+  if (s < 60) return inUnit(s, 'second');
+  if (s < 3600) return `${inUnit(Math.floor(s / 60), 'minute')} ${inUnit(s % 60, 'second')}`;
+  return `${inUnit(Math.floor(s / 3600), 'hour')} ${inUnit(Math.floor((s % 3600) / 60), 'minute')}`;
 }
 
 /** "4.1 s", "0.6 s", "12 s", "2 min 5 s": a short run keeps one decimal (a step is often a second or two); longer ones use `duration`. */
 export function preciseDuration(ms: number): string {
   const v = Math.max(0, ms);
-  if (v < 10_000) return `${oneDecimal(v / 1000)} s`;
+  if (v < 10_000) return getLanguage() === 'en' ? `${oneDecimal(v / 1000)} s` : inUnit(Math.round(v / 100) / 10, 'second');
   return duration(v);
 }
 

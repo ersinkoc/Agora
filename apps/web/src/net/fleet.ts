@@ -4,6 +4,7 @@
 // about as much as drawing one row.
 import { type AgentTileModel, type UiState, endedWithError, machineKey } from '../model';
 import { foldProjectId } from '../terminal/typingGrant';
+import { inUnit } from './time';
 import { detailText, saysNothing } from './tool';
 import type { PairCard } from './pairing';
 import { type ApprovalModel, type MachineModel, visible } from './view';
@@ -323,15 +324,15 @@ export function emptyKind(link: 'connecting' | 'live' | 'offline', agents: numbe
   return link === 'live' ? 'first-run' : undefined;
 }
 
-// A short span for "in this state for": "40 s", "12 min", "2 h 5 min", "3 d". The marks are the same in every language, like KB.
+// A short span for "in this state for": "40 s", "12 min", "2 h 5 min", "3 d", in the window's language.
 export function span(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s} s`;
+  if (s < 60) return inUnit(s, 'second');
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
+  if (m < 60) return inUnit(m, 'minute');
   const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-  return `${Math.floor(h / 24)} d`;
+  if (h < 24) return m % 60 ? `${inUnit(h, 'hour')} ${inUnit(m % 60, 'minute')}` : inUnit(h, 'hour');
+  return inUnit(Math.floor(h / 24), 'day');
 }
 
 

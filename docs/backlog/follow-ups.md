@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The Agents list's fit check has two reds in Turkish** (t-15535). `scripts/e2e-agents-list-fit.mjs` speaks English only. Made to speak
+  Turkish, 2 of 326 are red in WebKit, dark and light: at 288 px, 125 % text, the font coming late after a wider one, "webshop's
+  changes on two machines are a mark with its words in the tooltip". Not known: whether the page is wrong or only the row's expectation.
 - **A first message is refused while a tall panel stands under WrongStack's box** (t-15451). `[[ready]]` and `[[typed]]` in
   `manifests/agents/wrongstack.toml` read the last 12 non-empty lines, the state rules 24. A swarm or fleet panel of about eight rows
   pushes the box out of the 12. A fresh start shows none. Try 24 lines with a captured panel, and check that an old box in the

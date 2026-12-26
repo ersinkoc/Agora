@@ -5,6 +5,7 @@ import { visible } from '../net/hidden';
 import { getLanguage, t } from '../i18n';
 import { CodeDetails } from '../components/CodeDetails';
 import { SettingsCard } from '../components/SettingsCard';
+import { browserName, originParts } from '../components/SignedIn';
 
 // Who did what on this hub, newest first. The hub shows it to its owner only.
 export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult> }) {
@@ -14,7 +15,9 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
   const [resultWho, setResultWho] = useState('');
   useEffect(() => {
     let live = true;
-    const asked = who.trim();
+    const typed = who.trim();
+    // The first owner is shown in words (`person`), so those words find them too.
+    const asked = personId(typed) === personId(t('audit-role-owner')) ? OWNER : typed;
     // Said as the id that was asked for (F519062: the name typed, as the hub makes an id of it), or as typed when none can come of it.
     const done = (r: AuditResult) => { if (live) { setResult(r); setResultWho(personId(asked) || asked); } };
     const timer = setTimeout(() => { void load(asked).then(done, () => done({ ok: false, reason: 'failed' })); }, who ? 250 : 0);
@@ -32,7 +35,7 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
       {result === undefined ? null : !result.ok ? (
         <p className="m-0 px-4 pb-4" role="alert">{t(`audit-${result.reason}`)}</p>
       ) : result.rows.length === 0 ? (
-        <p className="m-0 px-4 pb-4 text-muted">{resultWho ? t('audit-empty-person', { who: resultWho }) : t('audit-empty')}</p>
+        <p className="m-0 px-4 pb-4 text-muted">{resultWho ? t('audit-empty-person', { who: person(resultWho) }) : t('audit-empty')}</p>
       ) : (
         <ul className="m-0 grid min-w-0 list-none p-0">
           {result.rows.map((r) => {
@@ -49,13 +52,13 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
                   ? <span className="muted mono min-w-0 max-w-24 wrap-anywhere" title={t('audit-reported-device-hint')}>{visible(r.device)}</span>
                   : mark
                     // A reported decision is a claim the hub did not check: its person is not shown as firmly as one who acted here.
-                    ? <span className="muted min-w-0 max-w-24 wrap-anywhere">{r.who}</span>
-                    : <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>}
+                    ? <span className="muted min-w-0 max-w-24 wrap-anywhere">{person(r.who)}</span>
+                    : <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{person(r.who)}</strong>}
                 {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
                 <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: visible(r.agentId) })
                   : action}</span>
-                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{visible(targetLabel(r.action, r.node))}</span> : null}
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' || signInWay(r.action, r.node) ? 'muted' : 'muted mono'}>{visible(targetLabel(r.action, r.node))}</span> : null}
                 {role ? <span className="muted">{role}</span> : outcome === 'problem' ? (
                   <span className="min-w-0 wrap-anywhere">
                     {problem(r) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />
@@ -77,6 +80,10 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
   );
 }
 
+// The person who set this Agora up has the id `owner` until they are given a name.
+const OWNER = 'owner';
+const person = (who: string): string => who === OWNER ? t('audit-role-owner') : who;
+
 // Only these two changes put a role in the outcome. A refusal of a user command is still a refusal.
 function roleLabel(r: AuditRow): string | undefined {
   if (r.action !== 'user.add' && r.action !== 'user.role') return undefined;
@@ -87,8 +94,17 @@ function roleLabel(r: AuditRow): string | undefined {
 // Activity keeps the machine and agent but no other error parameters.
 const problem = (r: AuditRow): string | undefined => errorText(r.outcome, { ...(r.node ? { node_id: r.node } : {}), ...(r.agentId ? { agent_id: r.agentId } : {}) });
 
+// Only a sign-in's row: another action may carry a free name there (a plugin's folder called `code x`).
+const signInWay = (action: string, node: string): string | undefined => action === 'sign_in' ? /^(code|passkey) \S/.exec(node)?.[1] : undefined;
+
 // t-935: a setting's change names the setting by its key (the hub's `user_settings::KEYS`); the page says it in words.
 function targetLabel(action: string, node: string): string {
+  // A sign-in names how, from where and with which browser (`code 203.0.113.1 firefox/android`), as Where you're signed in says them.
+  const way = signInWay(action, node);
+  if (way) {
+    const { address, browser } = originParts(node);
+    return [t(way === 'code' ? 'signin-code' : 'settings-passkeys'), address, browser && browserName(browser)].filter(Boolean).join(' · ');
+  }
   if (action !== 'settings.set') return node;
   const key = `audit-setting-${node.replace(/_/g, '-')}`;
   const text = t(key);

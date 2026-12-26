@@ -1,6 +1,6 @@
 import { getLanguage } from '../i18n';
 import type { ConfigOptionModel, SessionModel, SessionOptionModel } from '../model';
-import { duration } from '../net/time';
+import { duration, inUnit } from '../net/time';
 
 // ADR-0058: what the session bar of a chat agent shows and asks. Pure, so it is tested without a page.
 
@@ -28,7 +28,7 @@ export const contextFill = (pct: number): 'bg-accent' | 'bg-needs-you' => (pct >
  *  under a minute. The usage dialog's conversation row says the same (t-11614 slice 2). */
 export function elapsedShort(ms: number): string | undefined {
   if (ms < 60_000) return undefined;
-  return ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min` : duration(Math.floor(ms / 60_000) * 60_000);
+  return ms < 3_600_000 ? inUnit(Math.floor(ms / 60_000), 'minute') : duration(Math.floor(ms / 60_000) * 60_000);
 }
 
 // "12.3k", "1.2M": a token count short enough for a chip.

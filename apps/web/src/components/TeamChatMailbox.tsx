@@ -1,6 +1,7 @@
 import { searchFold } from '../searchFold';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
+import { inUnit } from '../net/time';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
@@ -160,6 +161,9 @@ function BodyBlocks({ blocks, onChip, project }: { blocks: readonly BodyBlock[];
     })}
   </div>;
 }
+
+// A row's end has room for "5m" in English; other languages say their own short word.
+const shortRun = (n: number, unit: 'minute' | 'second') => getLanguage() === 'en' ? `${n}${unit[0]}` : inUnit(n, unit);
 
 function AttachmentCard({ att }: { att: GroupedAttachment }) {
   const [open, setOpen] = useState(false);
@@ -472,7 +476,7 @@ export function TeamChatMailbox({
             const fromText = fromLabel(m);
             const att0 = p.attachments[0];
             const more = previewLine(p);
-            const durText = durationMs !== undefined ? (durationMs >= 60_000 ? `${Math.round(durationMs / 60_000)}m` : `${Math.max(1, Math.round(durationMs / 1000))}s`) : undefined;
+            const durText = durationMs === undefined ? undefined : durationMs >= 60_000 ? shortRun(Math.round(durationMs / 60_000), 'minute') : shortRun(Math.max(1, Math.round(durationMs / 1000)), 'second');
             return (
               <button key={key} type="button" role="option" aria-selected={selected}
                 className={`chat-mailbox__row ${selected ? 'is-selected' : ''} ${unread ? 'is-unread' : ''}`}

@@ -29,6 +29,31 @@ describe('Activity', () => {
     await show(async () => ({ ok: true, rows: rows(3), older: false }));
     expect(host.textContent).not.toContain(t('audit-older-left-out', { count: 3 }));
   });
+  it('says the first owner and how someone signed in in words, and finds the owner by the word shown (t-15535)', async () => {
+    const asked: string[] = [];
+    const trail: AuditRow[] = [
+      { ...rows(1)[0]!, id: 3, who: 'owner', action: 'sign_in', node: 'code 203.0.113.1 firefox/android' },
+      { ...rows(1)[0]!, id: 2, action: 'sign_in', node: 'passkey - safari/macos' },
+      { ...rows(1)[0]!, id: 1, action: 'plugin.add', node: 'code my plugin' },
+    ];
+    await show(async (who) => { asked.push(who); return { ok: true, rows: trail, older: false }; });
+    const [first, second, third] = [...host.querySelectorAll('li')].map((li) => li.textContent);
+    expect(first).toContain('Owner');
+    expect(first).toContain('Code · 203.0.113.1 · Firefox on Android');
+    expect(second).toContain('eda');
+    expect(second).toContain('Passkey · Safari on macOS');
+    // Another action's free name stays as it is.
+    expect(third).toContain('code my plugin');
+    const input = host.querySelector('input')!;
+    for (const word of ['Owner', 'owner', 'eda']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, word);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    }
+    expect(asked).toEqual(['', 'owner', 'owner', 'eda']);
+  });
   it('says, for one person, that nothing was done by them rather than that nothing happened (F519064)', async () => {
     const asked: string[] = [];
     await show(async (who) => { asked.push(who); return { ok: true, rows: who ? [] : rows(3), older: false }; });

@@ -62,7 +62,7 @@ describe('an Activity outcome', () => {
     expect(items[1]?.querySelector('[title^="Reported by the machine: decided there"]')).not.toBeNull();
     // The person of a reported decision is quieter than one who acted here.
     expect(items[0]?.querySelector('strong')).toBeNull();
-    expect(items[2]?.querySelector('strong')?.textContent).toBe('owner');
+    expect(items[2]?.querySelector('strong')?.textContent).toBe(t('audit-role-owner'));
     expect(items[2]?.textContent).toContain('Allowed always');
     expect(items[2]?.textContent).not.toContain('·');
     // A mark on anything but a decision outcome is not one.

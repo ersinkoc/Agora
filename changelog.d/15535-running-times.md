@@ -1,0 +1,1 @@
+- Running times read in the window's language ("1 sa. 29 dk." in Turkish); English is as before. The activity log says the owner and how someone signed in in words.
