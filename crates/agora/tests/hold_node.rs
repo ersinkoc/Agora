@@ -3358,6 +3358,39 @@ fn a_held_agent_whose_entry_names_no_keeper_is_taken_up_by_its_process() {
     assert_ne!(node.ledger.get(&id).unwrap().holder_pid, 0);
 }
 
+/// The other order: the node wrote the keeper and ended before it wrote the process. The keeper's own word is enough, also with no row
+/// in the spawn record.
+#[test]
+fn a_held_agent_whose_entry_names_its_keeper_and_no_process_is_taken_up() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let (_rig, node, pid) = next_node_finds("noprocess", |rig| {
+        let list = rig.root.join("data/sessions/ledger.json");
+        let mut whole: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&list).expect("ledger")).expect("json");
+        let entries = whole["entries"].as_array_mut().expect("entries");
+        assert_eq!(entries.len(), 1);
+        let e = &mut entries[0];
+        assert_ne!(e["holder_pid"], 0, "its keeper is in the list");
+        assert_ne!(e["pid"], 0, "its process is in the list");
+        e["pid"] = 0.into();
+        e["process_started"] = 0.into();
+        e["process_boot"] = "".into();
+        e["process_name"] = "".into();
+        std::fs::write(&list, whole.to_string()).expect("ledger");
+        let _ = std::fs::remove_file(rig.root.join("data/spawned-processes.json"));
+    });
+    let id = node.ledger.entries()[0].agent_id.clone();
+    assert!(alive(pid) && held(&node, &id));
+    assert_eq!(pid_of(&node, &id), pid);
+    // And the list learns the process again.
+    wait_for("the process in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.pid == pid)
+    });
+}
+
 /// t-6472 follow-up: a held agent whose node went away right after its start, before a supervision tick wrote its holder to the ledger
 /// (ADR-0079 decision 9), is the holder's still. The next node takes it up from the holder, the same process, instead of ending it as
 /// one the ledger names no holder for: the node's spawn record (t-6465), or the process a tick wrote in the instant the ledger began to
