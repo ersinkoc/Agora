@@ -499,6 +499,15 @@ pub const REASON_HOST_RESTARTED: &str = "host_restarted";
 /// t-13437: why a run's mail only waits unread: its terminal's screen has been blank for a while, so nothing is typed into it.
 pub const REASON_SCREEN_BLANK: &str = "screen_blank";
 
+/// t-15587: a notice of this node about the agent's own message (failed, waiting, how it went). It names the machine the message was for,
+/// but that machine did not send it, so it is not that machine's to displace in a full inbox.
+fn tells_of_delivery(m: &Message) -> bool {
+    matches!(
+        m.kind,
+        "delivery_failed" | "delivery_waiting" | "delivery_outcome"
+    )
+}
+
 /// Every kind an inbox item can have. The broker files no other ([`inboxes`] checks it in debug builds), and the node's durable copy of an
 /// inbox reads its kinds from here: one it does not know would read back as a plain message.
 pub const INBOX_KINDS: [&str; 15] = [
@@ -2170,7 +2179,9 @@ impl Mesh {
     fn oldest_from_machine(&self, agent: &AgentId, origin: &str) -> Option<usize> {
         let prefix = format!("{origin}/");
         self.inboxes.ordinary(agent)?.iter().position(|m| {
-            m.provenance.node == origin && m.provenance.from.as_str().starts_with(&prefix)
+            m.provenance.node == origin
+                && m.provenance.from.as_str().starts_with(&prefix)
+                && !tells_of_delivery(m)
         })
     }
 
@@ -2206,7 +2217,7 @@ impl Mesh {
         // Per machine: how many it holds and where its oldest is.
         let mut held: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for (at, m) in inbox.iter().enumerate() {
-            if m.provenance.node != "hub" {
+            if m.provenance.node != "hub" && !tells_of_delivery(m) {
                 held.entry(&m.provenance.node).or_insert((0, at)).0 += 1;
             }
         }
@@ -6297,6 +6308,37 @@ mod tests {
         let told = MeshError::InboxFull("b".into()).to_error(&m.limits());
         assert_eq!(told, Error::new(ErrorCode::MeshInboxFull).with("to", "b"));
         assert!(bodies(&m).starts_with(&["from a person".into(), "from the board".into()]));
+    }
+
+    /// t-15587: "your message to desk did not arrive" is no post of desk's: desk's next post displaces a post of its own.
+    #[test]
+    fn a_full_inbox_keeps_the_notice_that_a_message_was_not_delivered() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: 4,
+            ..Limits::default()
+        });
+        m.register(agent("b", "p", "server"));
+        m.delivery_failed(&id("b"), "m-9", "desk/x", "node.offline", 0);
+        for i in 0..5 {
+            m.deliver_remote("desk", "x", &id("b"), &format!("d{i}"), &[], 1)
+                .unwrap();
+        }
+        let page = m.inbox(&id("b"), None, 10).unwrap();
+        let bodies: Vec<&str> = page.iter().map(|x| x.body.as_str()).collect();
+        assert_eq!(bodies, ["node.offline", "d2", "d3", "d4"]);
+        // Nor does it count for the machine that holds most, which gives a new machine a place.
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: GIVES_A_PLACE,
+            ..Limits::default()
+        });
+        m.register(agent("b", "p", "server"));
+        for _ in 0..GIVES_A_PLACE {
+            m.delivery_failed(&id("b"), "m-9", "desk/x", "node.offline", 0);
+        }
+        assert_eq!(
+            m.deliver_remote("win", "w", &id("b"), "w0", &[], 2),
+            Err(MeshError::InboxFull("b".into()))
+        );
     }
 
     /// t-14036: what the agent was already handed goes first, whoever sent it, and nothing unread does while there is some of it.
