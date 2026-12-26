@@ -1,4 +1,5 @@
 import { Color, type Vector3 } from 'three';
+import { isColourName, type MachineColour } from '../net/machineColour';
 
 const WARM_WINDOW = new Color('#ffe07a');
 const DARK_WINDOW = new Color('#131926');
@@ -10,12 +11,29 @@ import { BASE_FLOOR_Y, FLOOR_DOOR } from './floorPlan';
 import { LIFT_CAR_DEPTH, LIFT_GROUND_LANDING_OFFSET, LIFT_LANDING_TOP, LIFT_SIDE_CLEARANCE } from './lift';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette, type Slot } from './scenery';
 
-export function houseStyle(p: Palette, identity: string, online: boolean) {
+// A large lit surface needs headroom for sun and shade. Keep the chosen hue, with amber
+// less saturated on the facade so the roof signal reads separately from the trim.
+export function facadeColour(p: Palette, hue: MachineColour): Color {
+  if (isColourName(hue)) return p.machine[hue];
+  const colour = new Color(hue);
+  const light = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
+  const min = p.daylight ? 0.06 : 0.14;
+  const max = p.daylight ? 0.40 : 0.58;
+  if (light < min) colour.lerp(new Color(1, 1, 1), (min - light) / (1 - light));
+  if (light > max) colour.multiplyScalar(max / light);
+  if (colour.r > colour.g && colour.g > colour.b * 1.5 && colour.g > colour.r * 0.18) {
+    colour.lerp(new Color().setScalar(Math.max(min, Math.min(max, light))), 0.66);
+  }
+  return colour;
+}
+
+export function houseStyle(p: Palette, identity: string, online: boolean, hue?: MachineColour) {
   let index = 0;
   for (const glyph of identity) index = (index * 31 + glyph.codePointAt(0)!) >>> 0;
   const profile = index % p.houses.length;
   // t-2951: in daylight an offline house is a step darker than the ground it stands on, so it reads as "off", not as missing.
-  return { profile, facade: online ? p.houses[profile]! : p.daylight ? p.stone.clone().lerp(p.muted, 0.42) : p.stone };
+  const facade = online && hue ? facadeColour(p, hue) : p.houses[profile]!;
+  return { profile, facade: online ? facade : p.daylight ? p.stone.clone().lerp(p.muted, 0.42) : p.stone };
 }
 
 function lantern(b: Blocks, p: Palette, x: number, y: number, z: number, height = 1.65) {
@@ -35,24 +53,46 @@ function bench(b: Blocks, p: Palette, x: number, y: number, z: number) {
 
 export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: number, depth: number, centerZ: number, close: boolean, parks: readonly GardenPlot[]) {
   const trim = p.stone.clone().lerp(p.muted, 0.15);
-  b.add(0, -0.79, centerZ, width - 0.65, 0.36, depth - 0.65, p.line);
-  b.add(0, -0.54, centerZ, width, 0.27, depth, trim);
-  b.add(0, -0.30, centerZ, width - 0.27, 0.23, depth - 0.27, p.stone);
-  const joint = p.stone.clone().lerp(p.line, 0.41);
-  const stride = close ? 2.1 : 2.8;
-  for (let x = stride / 2; x < width / 2 - 0.18; x += stride) {
-    for (const side of [-1, 1]) b.add(side * x, -0.181, centerZ, 0.029, 0.019, depth - 0.49, joint);
-  }
-  for (let z = stride / 2; z < depth / 2 - 0.18; z += stride) {
-    for (const side of [-1, 1]) b.add(0, -0.181, centerZ + side * z, width - 0.49, 0.019, 0.029, joint);
-  }
-  if (!close) {
+  if (close) {
+    b.add(0, -0.79, centerZ, width - 0.65, 0.36, depth - 0.65, p.line);
+    b.add(0, -0.54, centerZ, width, 0.27, depth, trim);
+    b.add(0, -0.30, centerZ, width - 0.27, 0.23, depth - 0.27, p.stone);
+    const joint = p.stone.clone().lerp(p.line, 0.41);
+    const stride = 2.1;
+    for (let x = stride / 2; x < width / 2 - 0.18; x += stride) {
+      for (const side of [-1, 1]) b.add(side * x, -0.181, centerZ, 0.029, 0.019, depth - 0.49, joint);
+    }
+    for (let z = stride / 2; z < depth / 2 - 0.18; z += stride) {
+      for (const side of [-1, 1]) b.add(0, -0.181, centerZ + side * z, width - 0.49, 0.019, 0.029, joint);
+    }
+  } else {
+    // Two rounded layers in the existing box and cylinder batches. No new material or draw pass.
+    const lawn = p.daylight ? p.mint.clone().lerp(p.porcelain, 0.38) : p.stone.clone().lerp(p.foliage, 0.028);
+    const path = p.daylight ? p.porcelain.clone().lerp(WARM_WINDOW, 0.55) : p.stone.clone().lerp(p.wood, 0.28);
+    for (const [out, y, colour] of [[0.32, -0.61, p.lane], [0, -0.39, lawn]] as const) {
+      const r = 3 + out;
+      const w = width - 6;
+      const d = depth - 6;
+      b.add(0, y, centerZ, w, 0.4, d + 2 * r, colour);
+      for (const side of [-1, 1]) {
+        b.add(side * (w + r) / 2, y, centerZ, r, 0.4, d, colour);
+        for (const end of [-1, 1]) b.roundProp(side * w / 2, y - 0.001, centerZ + end * d / 2, 2 * r, 0.4, 2 * r, colour);
+      }
+    }
+    b.shade(0, -0.84, centerZ, width * 1.65, depth * 1.6, p.shadow);
     const paving = p.slab.clone().lerp(p.wood, 0.22);
     const rear = centerZ - depth / 2 + 2.4;
     for (const side of [-1, 1]) {
-      const edgeX = side * (width / 2 - 0.72);
-      b.add(edgeX, -0.158, centerZ, 0.13, 0.065, depth - 1.07, trim);
-      b.add(0, -0.158, centerZ + side * (depth / 2 - 0.55), width - 1.28, 0.065, 0.14, trim);
+      const edgeX = side * (width / 2 - 1.3);
+      b.add(edgeX, -0.17, centerZ, 1.35, 0.04, depth - 8, path);
+      b.add(0, -0.17, centerZ + side * (depth / 2 - 4), width - 1.3, 0.045, 1.35, path);
+      for (let j = -2; j <= 2; j++) {
+        const z = centerZ + j * (depth - 13) / 5;
+        if (parks.some((park) => Math.abs(park.x - edgeX) < PARK_W && Math.abs(park.z - z) < PARK_D)) continue;
+        plants(b, p, edgeX + side * 0.78, -0.16, z, 1.35);
+        b.lightPool(edgeX, -0.14, z + 1.1, 5.2, 6, p.lamp);
+        lantern(b, p, edgeX + side * 0.78, -0.16, z + 1.1);
+      }
       b.add(side * width * 0.22, -0.171, rear, width * 0.34, 0.057, 2.15, paving);
       for (const offset of [-0.29, 0, 0.29]) {
         const x = side * width * 0.22 + offset * width * 0.34;
@@ -199,7 +239,7 @@ export function courtyard(b: Blocks, p: Palette, hub: Vector3, post: Vector3) {
     b.add(x + bay * 0.77, 0.95, z + 1.01, 0.64, 0.26, 0.045, p.accent, true);
     b.add(x + bay * 0.77, 0.59, z + 1.01, 0.59, 0.08, 0.07, p.muted);
   }
-  b.roundProp(x, 1.68, z - 0.18, 3.73, 0.28, 2.74, p.stone);
+  b.roundProp(x, 1.68, z - 0.18, 3.73, 0.28, 2.74, p.machine.teal);
   b.roundProp(x, 1.88, z - 0.18, 2.81, 0.19, 2.07, p.lane);
   b.roundProp(x, 2.045, z - 0.18, 0.88, 0.17, 0.88, p.accent);
   b.roundProp(x, 2.191, z - 0.18, 0.51, 0.22, 0.51, p.porcelain);
@@ -498,13 +538,13 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
 
 /** Separate deck outside the machine lots. Its dock connects to the central postal track. */
 export function repositoryBuilding(b: Blocks, p: Palette, x: number, z: number) {
-  const glass = p.litGlass.clone().lerp(p.panel, 0.23);
-  const canopy = p.houses[1]!.clone().lerp(p.back, 0.35);
+  const glass = p.daylight ? p.machine.sky : p.litGlass.clone().lerp(p.panel, 0.23);
+  const canopy = p.daylight ? p.machine.violet : p.houses[1]!.clone().lerp(p.back, 0.35);
   b.add(x, 0.015, z, 8.82, 0.17, 5.85, p.line);
   b.add(x, 0.125, z, 8.52, 0.075, 5.56, p.stone);
   b.shade(x + 0.46, 0.171, z + 0.3, 10.1, 6.7, p.shadow);
   b.add(x, 0.35, z, 6.54, 0.38, 4.1, p.stone);
-  b.add(x, 1.99, z, 5.92, 3.32, 3.32, p.back);
+  b.add(x, 1.99, z, 5.92, 3.32, 3.32, p.daylight ? p.ink : p.back);
   b.add(x, 3.73, z - 0.11, 6.18, 0.25, 3.76, canopy);
   b.add(x, 3.93, z - 0.29, 4.2, 0.17, 2.45, p.stone);
   b.roundProp(x, 4.1, z - 0.43, 2.1, 0.18, 1.55, canopy);

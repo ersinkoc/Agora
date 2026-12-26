@@ -43,6 +43,8 @@ Both layouts show the same three machines, four projects, and 20 agents.
 
 ## 3D Office
 
+- The trim and the dot beside each online building's name use its machine colour. A light on the roof marks a machine where an agent needs you, even if the request is on a lower floor. It stays steady when motion is paused or reduced. Offline buildings have dark floors and a dashed label.
+
 - In the campus view, a working agent has a wide, steady bar above its head. The shape distinguishes work from idle even with motion paused or reduced. Inside a floor, the small light leaves the monitor visible. See the [campus check](../reviews/2026-12-25-campus-working.md).
 
 - **Time** (`Follow my local time` default, **Day**, **Evening**, **Night**, remembered per device) smoothly shifts the sky, directional sun/moon lighting, and active building window glow without rebuilding the scene.

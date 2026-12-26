@@ -35,13 +35,14 @@ export function officePalette(element: HTMLElement) {
     // In daylight the ground sits a step below the white labels and pale roofs, so they stand out from it (t-2536).
     stone: slab.clone().lerp(muted, daylight ? 0.34 : 0.12),
     shadow: daylight ? muted.clone().lerp(violet, 0.12) : back,
-    foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.34 : 0.15),
+    foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.12 : 0.15),
     wood: muted.clone().lerp(color('agent-rose'), 0.22).lerp(slab, 0.45),
     water: slab.clone().lerp(teal, daylight ? 0.55 : 0.42),
     lamp: color('agent-amber').lerp(daylight ? panel : ink, 0.15),
     litGlass: sky.clone().lerp(daylight ? panel : accent, daylight ? 0.62 : 0.46),
     porcelain: panel.clone().lerp(ink, daylight ? 0 : 0.52),
-    houses: [teal, violet, sky].map((hue) => slab.clone().lerp(hue, daylight ? 0.55 : 0.23)),
+    machine: { teal, violet, sky, mint },
+    houses: [teal, violet, sky].map((hue) => slab.clone().lerp(hue, daylight ? 0.88 : 0.23)),
     lane: slab.clone().lerp(accent, 0.15),
     suit: ['sky', 'rose', 'violet', 'teal', 'slate'].map((hue) => color(`agent-${hue}`)),
     states: {
@@ -348,6 +349,7 @@ export function officeFloor(
   const shadedAmber = p.states['needs-you'].clone().multiplyScalar(0.78);
   const interiorGlass = online ? facade.clone().lerp(p.litGlass, 0.56) : (p.daylight ? p.ink : p.back);
   const strips: Slot[] = [];
+  const windows: Slot[] = [];
   const block = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color, glow = false) =>
     b.add(x + dx, y + dy, z + dz, w, h, d, color, glow);
   const stripBlock = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color) =>
@@ -355,7 +357,7 @@ export function officeFloor(
   block(0, -0.245, 0, FLOOR_W, 0.49, FLOOR_D, p.line);
   block(0, -0.045, 0, FLOOR_W + 0.08, 0.11, FLOOR_D + 0.07, facade);
   block(0, 0.014, 0, FLOOR_W - 0.19, 0.045, FLOOR_D - 0.18, p.stone);
-  block(0, -0.196, 5.075, 12.35, 0.115, 0.061, p.stone);
+  block(0, -0.196, 5.075, 12.35, 0.22, 0.061, facade, online);
   if (selected && online) block(0, -0.276, 5.099, 11.46, 0.035, 0.043, p.porcelain, online);
   // Thick enough to read from the campus: the floor's state at a glance.
   else stripBlock(0, -0.25, 5.11, 11.46, 0.15, 0.08, strip);
@@ -369,11 +371,16 @@ export function officeFloor(
   // The cutaway keeps a real facade at the back and low railings on the open sides.
   block(0, 0.35, -4.94, 12.26, 0.70, 0.13, facade);
   block(0, 1.37, -4.935, 12.25, 1.53, 0.14, p.back.clone().lerp(facade, 0.55));
-  block(0, 2.19, -4.895, 12.34, 0.12, 0.24, facade);
+  block(0, 2.19, -4.895, 12.34, 0.30, 0.42, facade, online);
   block(0, 2.113, -4.734, 11.78, 0.042, 0.028, p.porcelain, online);
   for (let bay = -5; bay <= 5; bay++) {
     const bx = bay * 1.07;
     block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, interiorGlass);
+    if (online && !selected && bay % 3 === 0) {
+      const pane = b.addSlot(x + bx, y + 1.43, z - 4.822, 0.88, 1.15, 0.006, p.lamp, true);
+      b.show(pane, signal !== 'calm');
+      windows.push(pane);
+    }
     stripBlock(bx, 1.05, -4.814, 0.86, 0.11, 0.042, strip);
     block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
     if (selected) {
@@ -389,7 +396,7 @@ export function officeFloor(
     }
   }
 
-  const timber = p.wood.clone().lerp(p.porcelain, p.daylight ? 0.12 : 0.24);
+  const timber = online ? p.wood.clone().lerp(p.lamp, 0.22).lerp(p.porcelain, 0.18) : p.shadow;
   b.deck(x, y + 0.069, z, 12.02, 9.68, timber);
   block(1.0, 0.075, 0.07, 0.90, 0.021, 8.29, facade.clone().lerp(p.slab, 0.72));
   for (const edge of [0.58, 1.43]) block(edge, 0.091, 0.07, 0.026, 0.011, 8.18, p.porcelain.clone().lerp(p.stone, 0.66));
@@ -491,6 +498,7 @@ export function officeFloor(
     if (!online) return;
     const color = next === 'needs-you' && dimmed ? shadedAmber : signalColor(next);
     for (const slot of strips) b.paint(slot, color);
+    for (const pane of windows) b.show(pane, next !== 'calm');
   };
 }
 
@@ -694,6 +702,9 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   const { marks: lines, tick } = workstation(b, p, at, agent, status, online, detail);
   const showTick = (state: OfficeAgent['state']) => { for (const part of tick) b.show(part, state === 'finished'); };
   showTick(agent.state);
+  // A working screen lights behind the glyphs. The same instance goes dark when work stops.
+  const lit = online && !detail ? b.addSlot(x - 0.12, y + 1.18, z - 0.958, 0.88, 0.40, 0.01, p.litGlass, true) : undefined;
+  if (lit) b.show(lit, agent.state === 'working');
   b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line, false, 'satin');
   b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain, false, 'satin');
   if (detail) b.roundProp(x + 0.64, y + 0.791, z - 0.63, 0.20, 0.018, 0.20, p.lane);
@@ -728,6 +739,7 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
     b.paint(frontStrip, now);
     for (const line of lines) b.paint(line, now);
     showTick(state);
+    if (lit) b.show(lit, state === 'working');
   };
 }
 

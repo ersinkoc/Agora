@@ -33,7 +33,16 @@ export function placeOffBody(size: { w: number; h: number }, body: Rect, anchorX
   for (let step = 0; step < 8 && y - hh >= room.top + EDGE; step++) {
     const o = hit(x, y);
     if (!o) return { x, y, near: step === 0 && x === anchorX };
-    y = o.y - (o.h + size.h) / 2 - LABEL_GAP;
+    // On a phone two long names and a request often share the strip of sky below the title.
+    // Slide along the roof before dropping down the side when climbing would hit the title.
+    const above = o.y - (o.h + size.h) / 2 - LABEL_GAP;
+    if (above - hh < room.top + EDGE) {
+      for (const side of SIDES) {
+        const next = o.x + side * ((o.w + size.w) / 2 + LABEL_GAP);
+        if (next >= low && next + hw <= room.right - EDGE && !hit(next, y)) return { x: next, y, near: false };
+      }
+    }
+    y = above;
   }
   for (const side of SIDES) {
     const bx = side > 0 ? body.r + hw + LABEL_GAP : body.l - hw - LABEL_GAP;

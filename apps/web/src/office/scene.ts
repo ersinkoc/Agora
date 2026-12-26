@@ -1,3 +1,4 @@
+import type { MachineColour } from '../net/machineColour';
 import {
   ACESFilmicToneMapping, Box3, Color, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
@@ -22,6 +23,7 @@ import { measureRoute, placeOnRoute } from './navigation';
 import { CAT_RADIUS, catPath, catSeatAtDesk, catSeatNear, circuitDistanceNear, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { avatar, figureColours } from './avatar';
 import { CrowdDots, fullFigures, type DotColours } from './crowdDots';
+import { roofBeacon } from './roofBeacon';
 import { FloorPulse } from './floorPulse';
 import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
@@ -38,8 +40,8 @@ export { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT };
 // lying under the one above it. t-5495: meets and the campus's own placement live in labelPlace.ts.
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
 const CAMPUS_TAG_ROOM = 96;
-// On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
-const CAMPUS_TAG_ROW = 56;
+// On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels). Leave a gap below the title.
+const CAMPUS_TAG_ROW = 60;
 const MAX_FLIGHTS = 12;
 /** t-6313 step 7: the share of a drag's leftover motion the camera takes each frame as it glides to a stop. */
 const CAMERA_DAMPING = 0.12;
@@ -190,7 +192,8 @@ export class OfficeScene {
   // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
   private floorStrips = new Map<string, { signal: FloorSignal; paint: FloorPaint }>();
   private floorPulse = new FloorPulse(() => this.invalidate());
-  private buildingWindows = new Map<string, { paint: (activeFloors: readonly boolean[], glow: number) => void; active: boolean[] }>();
+  private colours: ReadonlyMap<string, MachineColour> = new Map();
+  private buildingWindows = new Map<string, { beacon?: ReturnType<typeof roofBeacon>; paint: (activeFloors: readonly boolean[], glow: number) => void; active: boolean[] }>();
   private timeOfDay: TimeOfDayPreset = 'day';
   private shadowExtent = 12;
   private currentGlow = 0;
@@ -269,6 +272,7 @@ export class OfficeScene {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.radius = 2;
     this.sun.shadow.normalBias = 0.025;
     // Before the light map below: a canvas that changes its size waits for everything drawn before it, and without a graphics card that
     // held the page for most of a second. `sizeCanvas` then finds the size already set.
@@ -351,7 +355,8 @@ export class OfficeScene {
     this.resizeToHost();
   }
 
-  update(buildings: readonly OfficeBuilding[], selection?: OfficeSelection, route?: OfficeActivity) {
+  update(buildings: readonly OfficeBuilding[], selection?: OfficeSelection, route?: OfficeActivity, colours = this.colours) {
+    this.colours = colours;
     this.buildings = buildings;
     this.selection = selection;
     const routeChanged = route?.key !== this.route?.key;
@@ -366,7 +371,7 @@ export class OfficeScene {
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => {
       const floors = floorsOf(building);
       const desks = floors.map((floor) => desksOf(building, floor));
-      return [building.id, building.online, gardenSeatIds(building, desks.flat()), floors.map((floor, index) => [floor.id, floor.hasBoard,
+      return [building.id, this.colours.get(building.id), building.online, gardenSeatIds(building, desks.flat()), floors.map((floor, index) => [floor.id, floor.hasBoard,
         // A state change repaints the desk and the mark in place.
         desks[index]!.map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
         // t-6313 step 9: who stands at the floor's hot-desk bench; a state change repaints a figure in place.
@@ -474,12 +479,14 @@ export class OfficeScene {
     for (const building of buildings) {
       if (!building.online) continue;
       const windows = this.buildingWindows.get(building.id);
+      let waiting = false;
       building.floors.forEach((floor, level) => {
         if (windows && level < windows.active.length) {
           windows.active[level] = floor.agents.some((a) => a.state === 'working' || a.state === 'needs-you');
         }
         const strips = this.floorStrips.get(officeKey(building.id, floor.id));
         const signal = floorSignal(floor.agents);
+        waiting ||= signal === 'needs-you';
         if (strips && strips.signal !== signal) {
           strips.signal = signal;
           strips.paint(signal, this.floorPulse.track(strips.paint, signal === 'needs-you'));
@@ -504,6 +511,7 @@ export class OfficeScene {
           figure.agent = agent;
         }
       });
+      windows?.beacon?.(waiting);
       if (windows && this.currentGlow > 0) windows.paint(windows.active, this.currentGlow);
     }
   }
@@ -627,9 +635,12 @@ export class OfficeScene {
         new Vector3(base.x + deck.x, GARDEN_Y, base.z + deck.z),
         deck.width / 2, deck.depth / 2, landscape.obstacles, 0.21,
       );
-      const style = houseStyle(p, building.id, building.online);
+      const style = houseStyle(p, building.id, building.online, this.colours.get(building.id));
       const paintWindows = buildingCore(b, p, base, levels.length, style, building.online, showFloor);
       this.buildingWindows.set(building.id, {
+        beacon: !active && building.online
+          ? roofBeacon(b, p, base, levels.length, this.floorPulse, building.floors.some((f) => floorSignal(f.agents) === 'needs-you'))
+          : undefined,
         paint: paintWindows,
         active: levels.map((floor) => building.online && !!floor?.agents.some((a) => a.state === 'working' || a.state === 'needs-you')),
       });
@@ -719,6 +730,7 @@ export class OfficeScene {
           const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court, !!bench);
           const home = gardens.commute.points[0]!;
           figure.human.position.copy(home);
+          if (!active && full) figure.human.scale.multiplyScalar(1.18);
           this.model.add(figure.human);
           const labelHeight = 2.75 - (deskIndex % 3) * 0.26;
           const previous = priorFigures.get(agent.id);
@@ -767,7 +779,7 @@ export class OfficeScene {
       this.campusFrames.push(frame);
       this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 3.34, -(levels.length - 1) * 0.9)));
       // The building itself, without the room the camera's frame keeps above its roof for the tags.
-      this.labelBodies.set(officeKey(building.id), new Box3(frame.min.clone(), new Vector3(frame.max.x, top + 0.6, frame.max.z)));
+      this.labelBodies.set(officeKey(building.id), new Box3(frame.min.clone(), new Vector3(frame.max.x, top + 2.45, frame.max.z)));
     });
 
     // Helper relationships are local to the same visible floor, even if a remote helper was started elsewhere.
@@ -1095,6 +1107,7 @@ export class OfficeScene {
     if (this.plan) view.set(0, 1, 0.005);
     // An agent up close: from higher and a little farther, so its screen and desk read and the plants beside it stay below the view.
     else if (picked) view.set(0.92, 1.12, -0.5).applyAxisAngle(right, atDesk ? 0 : picked.rotation.y);
+    else if (this.repositoryVisible && this.campusFrames.length) view.set(0.36, 1.12, 1.32);
     else view.set(0.64, 1.05, 1.16);
     view.normalize();
     right.cross(view).normalize();
@@ -1108,8 +1121,8 @@ export class OfficeScene {
       const half = Math.tan(this.camera.fov * Math.PI / 360);
       // The roofs may go low (to 0.05 of the half height above centre) so the tags clear the card; the ground keeps 0.3 below.
       const bound = (px: number, least: number) => half * Math.max(least, Math.min(0.79, 1 - 2 * px / Math.max(1, this.height)));
-      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect,
-        bound(this.insets.bottom, 0.3), bound(CAMPUS_TAG_ROOM + (this.insets.top > 0 ? CAMPUS_TAG_ROW + this.insets.top : 0), 0.05)));
+      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, half * 0.92 * this.camera.aspect,
+        bound(this.insets.bottom, 0.3), bound(this.insets.top > 0 ? CAMPUS_TAG_ROW + this.insets.top : CAMPUS_TAG_ROOM, 0.05)));
     } else if (!picked && !this.frame.isEmpty()) {
       // Fit the architecture and labels to the actual pane, including a narrow pane beside other panels.
       for (const x of [this.frame.min.x, this.frame.max.x]) {

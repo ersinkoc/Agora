@@ -37,6 +37,7 @@
     {"id": "place.machines", "steps": [{"place": "Machines"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "place.map", "steps": [{"place": "Map"}], "expect": "main[data-place=\"office\"]"},
     {"id": "place.map.3d", "steps": [{"hash": "#/office"}], "expect": ".office-viewport canvas", "wait": 20000},
+    {"id": "place.map.machine-colour", "steps": [{"hash": "#/office"}], "expect": ".office-building-tag[data-office-colour][data-online=true]:visible", "wait": 20000},
     {"id": "place.map.campus-working", "steps": [{"hash": "#/office"}], "expect": ".office:has(.office-viewport canvas) .office-campus-summary span:nth-child(2):has-text('working')", "wait": 20000},
     {"id": "place.map.traffic", "steps": [{"hash": "#/office"}, {"click": ".office button:has-text('Traffic')"}], "expect": ".office-changes .office-row", "wait": 20000},
     {"id": "place.settings", "steps": [{"place": "Settings"}], "expect": "main[data-place=\"settings\"]"},

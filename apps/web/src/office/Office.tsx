@@ -1,3 +1,4 @@
+import { assignMachineColours, knownMachineIds, useMachineColours, machineColourVar } from '../net/machineColour';
 import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import './officeWords';
 import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
@@ -142,6 +143,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   // t-4478: the shell's right sidebar draws the requests while it is open; the campus column then points to it.
   const inSidebar = useContext(SidebarNeeds);
+  const choices = useMachineColours();
+  const colours = useMemo(() => assignMachineColours(knownMachineIds(machines, fleet), choices), [machines, fleet, choices]);
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
   const places = useMemo(() => officePlaces(buildings), [buildings]);
@@ -581,7 +584,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (!scene) return;
     scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
-    scene.update(sceneBuildings, sceneSelection, route);
+    scene.update(sceneBuildings, sceneSelection, route, colours);
     scene.setRepositoryNode(activeRepositoryNode(pane, repository, project?.id), investigationPoint);
     scene.setWalk(walking);
     const keys = new Set(activity.map((event) => event.key));
@@ -643,6 +646,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 </>}
                 {campusShown.map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
+                  const colour = entry.online ? colours.get(entry.id) : undefined;
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
                   const seen = lastSeen(entry);
@@ -651,10 +655,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const unread = buildingUnread(entry, (id) => tiles.get(id));
                   return <Fragment key={entry.id}>
                     {mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id)) && <button type="button" className="office-tag office-building-tag" title={visible(entry.name)} data-point={officeKey(entry.id)} hidden
+                      data-office-colour={colour}
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
                       data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}
                       onClick={() => enterMachine(entry, scopedCampus)}>
-                      <span className="office-dot" data-online={entry.online} aria-hidden="true" />
+                      <span className="office-dot" data-online={entry.online} aria-hidden="true" style={colour ? { background: machineColourVar(colour) } : undefined} />
                       <span className="office-building-body">
                         <span className="office-tag-name">{visible(entry.name)}</span>
                         {chips.shown.length > 0 && <span className="office-project-chips">

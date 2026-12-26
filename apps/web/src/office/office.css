@@ -116,6 +116,7 @@
   border-radius: 50%;
   background: var(--office-status, var(--state-idle));
 }
+.office-building-tag .office-dot { border-radius: 22%; width: 0.55rem; height: 0.55rem; }
 .office-dot[data-online='true'] { --office-status: var(--state-finished); }
 .office [data-state='working'] { --office-status: var(--state-working); }
 .office [data-state='needs-you'] { --office-status: var(--state-needs-you); }
@@ -764,3 +765,7 @@
   box-shadow: 0 -0.25rem 0.75rem color-mix(in srgb, var(--surface-0) 60%, transparent); }
 .office-answer-bar .office-button { min-height: var(--tap); margin-inline-start: auto; padding-inline: var(--space-6); }
 .office-back { align-self: flex-start; width: fit-content; }
+
+@container office-stage (max-width: 28rem) {
+  .office-building-tag { max-width: min(13rem, 54cqi); }
+}

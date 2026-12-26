@@ -1,7 +1,7 @@
 // t-5495: a building's tag never lies over its own building. Pure: the campus passes screen boxes (centre, width and height) and the
 // building's projected rect; the tag goes above it, else beside it (right, then left), and never inside it.
 import { describe, expect, it } from 'vitest';
-import { placeOffBody, type Rect } from './labelPlace';
+import { meets, placeOffBody, type Rect } from './labelPlace';
 
 const room = { top: 40, bottom: 860, left: 0, right: 1000 };
 const tag = { w: 120, h: 40 };
@@ -38,6 +38,18 @@ describe('a tag beside its building (t-5495)', () => {
     const q = placeOffBody(tag, edge, 900, room, []);
     expect(q.x + tag.w / 2).toBeLessThanOrEqual(edge.l);
     expect(inside(q, edge)).toBe(false);
+  });
+
+  it('slides a long machine name next to a waiting chip under the phone title', () => {
+    const phone = { top: 198, bottom: 448, left: 0, right: 390 };
+    const body = { l: 90, t: 262, r: 220, b: 340 };
+    const chip = { x: 281, y: 243, w: 48, h: 44 };
+    const name = { w: 208, h: 44 };
+    const placed = placeOffBody(name, body, 156, phone, [chip]);
+    expect(meets(chip, { ...placed, ...name })).toBe(false);
+    expect(placed.y - name.h / 2).toBeGreaterThan(phone.top);
+    expect(placed.y + name.h / 2).toBeLessThan(body.t);
+    expect(placed.x - name.w / 2).toBeGreaterThan(phone.left);
   });
 
   it('stays inside the stage, and off the building even when nothing else fits', () => {

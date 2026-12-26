@@ -53,7 +53,7 @@ describe('the garden lift', () => {
     const palette: Palette = {
       shadow: ink, line: ink, stone, foliage: stone, wood: ink, lane: ink, muted: stone, porcelain: stone, lamp: stone,
       accent, panel: ink, houses: [stone, stone, stone], back: ink, slab: stone, ink, mint: stone,
-      suit: [stone], daylight: false, water: stone, litGlass: stone,
+      machine: { sky: stone, mint: stone, violet: stone, teal: stone }, suit: [stone], daylight: false, water: stone, litGlass: stone,
       states: { idle: stone, working: accent, 'needs-you': accent, finished: stone, unknown: ink },
     };
     const view = officeGarden(b, palette, lot, stone, 3, gardenLayout(seats), true);

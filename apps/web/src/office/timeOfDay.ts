@@ -38,11 +38,11 @@ export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): T
   switch (preset) {
     case 'day':
       return {
-        skyTop: 'transparent',
-        skyBottom: 'transparent',
-        sunColor: daylightTheme ? '#faf4ee' : '#f2ece6',
+        skyTop: daylightTheme ? '#cce6ff' : 'transparent',
+        skyBottom: daylightTheme ? '#fff7e6' : 'transparent',
+        sunColor: daylightTheme ? '#ffe1ac' : '#f2ece6',
         sunIntensity: daylightTheme ? 1.85 : 2.05,
-        sunPosition: [-0.65, 1.3, 0.65],
+        sunPosition: [-1.15, 0.85, 0.65],
         ambientSky: daylightTheme ? '#eef2fb' : '#dce6fa',
         ambientGround: daylightTheme ? '#d2d4df' : '#64687a',
         ambientIntensity: daylightTheme ? 0.65 : 0.95,
@@ -50,8 +50,8 @@ export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): T
         fillIntensity: daylightTheme ? 0.45 : 0.85,
         rimColor: daylightTheme ? '#d9e5fa' : '#b2c8f0',
         rimIntensity: daylightTheme ? 0.65 : 1.05,
-        envIntensity: daylightTheme ? 0.52 : 0.34,
-        exposure: daylightTheme ? 1.05 : 1.15,
+        envIntensity: daylightTheme ? 0.30 : 0.34,
+        exposure: daylightTheme ? 0.68 : 1.15,
         windowGlow: 0,
       };
     case 'evening':
@@ -77,13 +77,13 @@ export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): T
         skyTop: daylightTheme ? '#0c1428' : '#050812',
         skyBottom: daylightTheme ? '#18274a' : '#0c152b',
         sunColor: '#7ea8ff',
-        sunIntensity: daylightTheme ? 0.48 : 0.42,
+        sunIntensity: daylightTheme ? 0.62 : 0.60,
         sunPosition: [-0.92, 0.72, -0.58],
         ambientSky: '#a7bff3',
         ambientGround: '#6c6383',
         ambientIntensity: daylightTheme ? 0.60 : 0.80,
-        fillColor: '#ffdbb4',
-        fillIntensity: daylightTheme ? 0.50 : 0.64,
+        fillColor: '#ffc480',
+        fillIntensity: daylightTheme ? 0.72 : 0.83,
         rimColor: '#72a0ff',
         rimIntensity: 0.48,
         envIntensity: 0.26,
