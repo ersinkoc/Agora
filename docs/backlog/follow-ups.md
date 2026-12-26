@@ -87,6 +87,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     replay of processor time per update, beside the running hub, instead of a wait. It needs an ADR (it amends ADR-0135) and nothing
     is built. Until a hub has several million events the gain is a second or two, once per update,
     so the advice is: not now (agent-305, 2026-12-24).
+- **An ended run that an older node kept counts the agent's own items when it decides what is in doubt** (t-15601 review, agent-169,
+  by reading). `InboxStore::unread_of_run` gives `doubt_of_mark_alone` every item of an unread kind (`is_unread_kind`), while the
+  broker's `restore_mark_alone` leaves out the agent's own (`counts_as_unread`). In a run kept by a node from before 0.3.105, the agent's
+  own items can tip the count past one page (20), or stand right after the mark: then fewer senders are told of mail that run never
+  read. Once per such run, after the update; nothing is shown wrongly. Mend: the same filter on both sides (`unread_of_run` is then told
+  the run's agent), with a test of an ended run whose 21st item is the agent's own.
 - **A person's message to an agent whose mail a restart deletes is lost without a word** (t-13886, read, not built). A start that
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
   wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.
