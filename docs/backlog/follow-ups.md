@@ -691,7 +691,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0.3.39 and 0.3.41 lost macOS's Local Network permission (`No route to host`, once unnoticed for nine hours) until the person allowed it
   again; 0.3.40 and 0.3.44 did not. Not met since, only because that Mac reaches the hub over Tailscale. Those updates were made by hand;
   one from the window, and its hint for this, have not been seen on a Mac. A window opened after the restart shows only the plain Offline
-  card.
+  card. Two amendments are proposed and wait for the maintainer (**decision**): one snapshot field for every window
+  ([ADR-0019 F](../adr/0019-updates-and-version-skew.md)), and the desktop app saying it of its own Mac
+  ([ADR-0048 K](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)).
 - **Keep typing responsive beside many busy terminals** (t-13459). In [headless Linux runs](../design/performance.md#typing-beside-16-active-terminals-t-13459)
   the echo appeared at p95 85–116.4 ms with 16 staggered redraws and 429.5–648 ms with 16 continuous writers.
   The old 16 MB command used five writers. Repeat the one gmktec sample per mode without other projects running.

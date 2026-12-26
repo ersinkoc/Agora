@@ -469,3 +469,40 @@ The maintainer accepted this amendment as drafted ("ikisine de evet", relayed by
 - The shell opens the selected file without following a link, checks that the opened file is regular, and accepts only PNG, JPEG, GIF, or WebP by the header bytes. It refuses a file larger than 8 MiB, including one that grows during the read. The page gets bytes as a binary IPC response. The page retains the existing basename from the drop event and checks the bytes again in its usual attachment flow.
 - Like a drop into a browser, a drop into the desktop hub page makes the supported image available to that page (T55). The page decides which pane received the drop. The shell can attest that a file came from the native drop, while the page controls the target displayed for it. No pending slot can be used to select another file.
 - A hub page from before this amendment ignores the drop id and keeps pasting local paths. An app from before this amendment still shows the existing note when an image is dropped on a remote pane.
+
+## Amendment K (Proposed 2026-12-26, t-601): the hub's page may ask the app whether macOS keeps this Mac off the local network
+
+Status of this amendment: **Proposed**. It waits for the maintainer, together with [ADR-0019 Amendment F](0019-updates-and-version-skew.md)
+(the same trouble seen from another machine). Nothing of it is built.
+
+**Why.** macOS can take the Local Network permission from the `agora` program, after an update or by hand. The machine's node then cannot
+reach a hub on the local network, while the desktop app on that same Mac, a program with a permission of its own, still can. The person
+sits at the Mac, sees this very Mac as Offline, and is told no reason. The node knows it: it notes the system's refusal in `hub-link` in
+its data folder, and `agora status` reads it. The window only guesses, from an update it watched itself.
+
+**Proposed.** One more command for the hub's page, granted beside the others for the tunnel's page only (`HUB_PAGE_COMMANDS`):
+
+- `own_link()` takes no arguments and answers `{ machine, kept_off }`, or nothing. `machine` is this machine's id at the hub, `kept_off`
+  whether macOS keeps its node off the local network now. Never the system's text, an address, a path or any other reason for a lost link.
+- It answers only when all of these hold, else nothing: the call is from the main window's page at the current tunnel's port; the node's own
+  link folder names the same CA the window has pinned (`drop::local_node`), so a node that belongs to another Agora is not spoken of; and the
+  node answers on its local socket, because a node that was stopped leaves its last note behind.
+- `kept_off` is true only for the note "unreachable" with the refusal macOS gives (`link_state::no_route`), on macOS. A hub that is off, a
+  wrong address or no network at all is false.
+- The page asks only while it shows the card of an Offline Mac, once when the card appears and again when that Mac's state changes. Nothing
+  runs in an idle app, and the shell never looks by itself.
+
+**What the person sees.** The callout of today on that machine's card. Its text says "It has not come back since it restarted to update",
+which need not be true here; it becomes what holds in both cases: "It cannot reach your Agora. On that Mac, allow “agora” in System
+Settings › Privacy & Security › Local Network, then restart Agora on that Mac." The words change in the step that builds this, not before.
+
+**Older and newer.** An older app has no such command and a browser no shell: the window does as today. A page from an older hub never asks.
+
+**What it does not cover.** Someone who looks from another machine or in a browser (ADR-0019 Amendment F), and an app that is itself kept
+off the local network, which says so on its own screen already.
+
+**What a hostile page could gain.** The page of a hub the person already joined learns its own machine's id, which it has, and one bit about
+that machine's network permission. It cannot name a file, a machine or an address, and nothing is changed or opened. Threat model: T173.
+
+**Alternative considered.** The shell calls a function of the page by itself, as for a dropped or saved file: no new command, but it would
+have to read the note again and again, which wakes an idle laptop.
