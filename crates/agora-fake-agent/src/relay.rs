@@ -102,7 +102,19 @@ pub fn start_for_session(servers: &serde_json::Value) {
         );
         return;
     };
-    STARTED.call_once(|| listen(socket, (String::new(), Vec::new()), Mode::Raw));
+    STARTED.call_once(|| {
+        // t-15569: `--relay-also=NAME` also carries connections to another agent's socket NAME, made at `NAME.also`, so a test can
+        // speak there from inside this agent's tree, which is outside that one's.
+        if let Some(other) =
+            std::env::args().find_map(|a| a.strip_prefix("--relay-also=").map(str::to_string))
+        {
+            if let Some(at) = relay_path(&socket.with_file_name(format!("{other}.also"))) {
+                let to = socket.with_file_name(&other);
+                listen_at(at, to, (String::new(), Vec::new()), Mode::Raw);
+            }
+        }
+        listen(socket, (String::new(), Vec::new()), Mode::Raw);
+    });
 }
 
 /// The agent's mesh socket in the `mcpServers` of an adapter's `session/start`: the `agora-mesh` entry's value after `--socket`.
@@ -118,9 +130,13 @@ fn socket_in_servers(servers: &serde_json::Value) -> Option<PathBuf> {
 
 /// Listens on the relay socket for `socket` and carries each connection by `mode`, on a thread of its own.
 fn listen(socket: PathBuf, server: (String, Vec<String>), mode: Mode) {
-    let Some(path) = relay_path(&socket) else {
-        return;
-    };
+    if let Some(path) = relay_path(&socket) {
+        listen_at(path, socket, server, mode);
+    }
+}
+
+/// [`listen`] at `path` instead of the socket's own relay path.
+fn listen_at(path: PathBuf, socket: PathBuf, server: (String, Vec<String>), mode: Mode) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }

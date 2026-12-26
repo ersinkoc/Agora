@@ -1576,6 +1576,174 @@ impl Session<'_> {
     }
 }
 
+/// t-15569: the client asks for the tools again: the list it got during its agent's start had only what every agent is offered.
+fn list_changed() -> Message {
+    Message::Notification {
+        method: "notifications/tools/list_changed".into(),
+        params: json!({}),
+    }
+}
+
+/// t-15569: a connection made while its agent's session is being opened ([`Door::Handshake`]). `initialize`, `ping` and `tools/list`
+/// are answered from a conversation and a broker of its own, both empty: nothing of the project is read, and nothing says the agent is
+/// connected. Any other call waits for the start's end, at most [`START_CALL_WAIT`].
+struct Early {
+    agent: AgentId,
+    conn: McpConnection,
+    empty: Mesh,
+}
+
+/// What a connection did before its agent was there: its `initialize`, whether it listed the tools, and the line still to be served.
+struct Shaken {
+    initialize: Option<String>,
+    listed: bool,
+    held: Option<String>,
+}
+
+impl Early {
+    fn new(agent: &AgentId, spawn: bool) -> Self {
+        let mut conn = McpConnection::new(agent.clone());
+        if spawn {
+            conn.enable_spawn();
+        }
+        Self {
+            agent: agent.clone(),
+            conn,
+            empty: Mesh::new(Limits::default()),
+        }
+    }
+
+    /// Serves the connection from its first line `text` until its agent is there and the peer is judged again, against the agent's own
+    /// process. `None`: the connection ends (the client went away, the start failed, the endpoint stops, or it is refused).
+    #[allow(clippy::too_many_arguments)] // each is one part of the connection its caller holds
+    fn serve(
+        mut self,
+        text: String,
+        reader: &mut BufReader<LocalStream>,
+        line: &mut Vec<u8>,
+        writer: &mut LocalStream,
+        peer: Option<u32>,
+        links: &Links<'_>,
+        stop: &AtomicBool,
+    ) -> Option<Shaken> {
+        let reports = links.reports.as_deref()?;
+        let mut shaken = Shaken {
+            initialize: None,
+            listed: false,
+            held: None,
+        };
+        let mut since = Instant::now();
+        let mut next = Some(text);
+        while !stop.load(Ordering::Acquire) {
+            // Judged before each line: one that comes once the agent is there is answered by the agent's own conversation.
+            let door = reports.door(&self.agent, peer);
+            match door {
+                Door::Judged(true) => {
+                    shaken.held = next.or(shaken.held);
+                    return Some(shaken);
+                }
+                Door::Judged(false) => {
+                    let _ = send(writer, &outside_agent());
+                    return None;
+                }
+                // The start failed and its agent is gone: what was allowed under it ends with it.
+                Door::Unheld => return None,
+                Door::Handshake | Door::Wait => {}
+            }
+            // While the supervisor is busy it is not known whether the start still runs: the line waits.
+            if door == Door::Handshake {
+                if let Some(text) = next.take() {
+                    if !self.answered(&text, writer, &mut shaken)? {
+                        since = Instant::now();
+                        shaken.held = Some(text);
+                    }
+                    continue;
+                }
+            }
+            if next.is_some() {
+                std::thread::sleep(POLL);
+                continue;
+            }
+            // Nothing is read while a line waits, so a client that goes away meanwhile is seen only after the wait, which is bounded.
+            if let Some(held) = &shaken.held {
+                if since.elapsed() >= START_CALL_WAIT {
+                    send(writer, &too_early(held)?).ok()?;
+                    shaken.held = None;
+                }
+                std::thread::sleep(POLL);
+                continue;
+            }
+            let room = (MAX_LINE + 1).saturating_sub(line.len()) as u64;
+            match read_mesh_line(reader, line, room, false, &mut false) {
+                Ok(0) => return None,
+                Ok(_) if line.len() > MAX_LINE => return None,
+                Ok(_) if line.ends_with(b"\n") => {
+                    let read = std::str::from_utf8(line).ok()?.trim().to_string();
+                    line.clear();
+                    next = Some(read).filter(|t| !t.is_empty());
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether `text` was dealt with here (`false`: it waits for the agent); `None` when the client is gone.
+    fn answered(
+        &mut self,
+        text: &str,
+        writer: &mut LocalStream,
+        shaken: &mut Shaken,
+    ) -> Option<bool> {
+        let method = match read_line(text) {
+            Line::One(Message::Request { method, .. }) => method,
+            // A notification has no answer; none of them changes anything here.
+            Line::One(_) | Line::Ignore => return Some(true),
+            Line::Refuse(err) => return send(writer, &err).ok().map(|()| true),
+            Line::Batch(_) => return Some(false),
+        };
+        if !matches!(method.as_str(), "initialize" | "ping" | "tools/list") {
+            return Some(false);
+        }
+        let Outcome::Reply(mut msg) = self.conn.handle(text, &mut self.empty, now_ms()) else {
+            return Some(false);
+        };
+        if let Message::Response { result, .. } = &mut msg {
+            match method.as_str() {
+                "initialize" => {
+                    result["capabilities"]["tools"]["listChanged"] = json!(true);
+                    shaken.initialize = Some(text.to_string());
+                }
+                "tools/list" => shaken.listed = true,
+                _ => {}
+            }
+        }
+        send(writer, &msg).ok().map(|()| true)
+    }
+}
+
+/// The answer to a call that waited [`START_CALL_WAIT`] for its agent's start; `None` for a batch, whose connection ends instead.
+fn too_early(line: &str) -> Option<Message> {
+    let error = agora_protocol::Error::new(agora_protocol::ErrorCode::MeshTimeout);
+    match read_line(line) {
+        Line::One(Message::Request { id, method, .. }) if method == "tools/call" => Some(
+            tool_reply(&id, agora_mesh::mcp::protocol_error_result(&error)),
+        ),
+        Line::One(Message::Request { id, .. }) => Some(Message::ErrorResponse {
+            id,
+            code: -32001,
+            data: Some(json!({"code": error.code.as_str()})),
+        }),
+        _ => None,
+    }
+}
+
 /// A long timeout only for the first bytes of a new line. read_until can
 /// issue multiple reads, so a fragment needs POLL again before it continues.
 fn read_mesh_line(
@@ -1703,7 +1871,7 @@ pub(super) fn serve(
             Ok(_) if line.len() > MAX_LINE => break,
             Ok(_) if line.ends_with(b"\n") => {
                 // MCP's stdio transport is UTF-8: a line that is not is a parse error, never read with replacement characters.
-                let Ok(text) = std::str::from_utf8(&line).map(|t| t.trim().to_string()) else {
+                let Ok(mut text) = std::str::from_utf8(&line).map(|t| t.trim().to_string()) else {
                     line.clear();
                     let err = Message::ErrorResponse {
                         id: Value::Null,
@@ -1771,9 +1939,45 @@ pub(super) fn serve(
                     }
                     // ADR-0158: any other first line is served only from the agent's own process or one below it. The rest of the
                     // connection is never judged again: it is the same process.
-                    if !admitted(links.reports.as_deref(), agent, peer, stop) {
-                        let _ = send(&mut writer, &outside_agent());
-                        break;
+                    match at_the_door(links.reports.as_deref(), agent, peer, stop) {
+                        (Door::Judged(true) | Door::Unheld, waited) => {
+                            // It came before the run it now belongs to was there to be bound.
+                            if waited && s.github_reporting_run.is_none() {
+                                s.github_reporting_run =
+                                    links.take_next.bind_github_reporting_run(agent, stop);
+                            }
+                        }
+                        (Door::Judged(false) | Door::Wait, _) => {
+                            let _ = send(&mut writer, &outside_agent());
+                            break;
+                        }
+                        (Door::Handshake, _) => {
+                            let early = Early::new(agent, links.helpers.is_some());
+                            let Some(shaken) = early.serve(
+                                text,
+                                &mut reader,
+                                &mut line,
+                                &mut writer,
+                                peer,
+                                links,
+                                stop,
+                            ) else {
+                                break;
+                            };
+                            s.github_reporting_run =
+                                links.take_next.bind_github_reporting_run(agent, stop);
+                            // The connection's own conversation starts now: what it answers to `initialize` was already said.
+                            if let Some(init) = &shaken.initialize {
+                                let _ = route(init, &mut s, mesh, links);
+                            }
+                            if shaken.listed && send(&mut writer, &list_changed()).is_err() {
+                                break;
+                            }
+                            match shaken.held {
+                                Some(held) => text = held,
+                                None => continue,
+                            }
+                        }
                     }
                 }
                 if serve_line(&text, &mut writer, &mut s, mesh, links).is_err() {

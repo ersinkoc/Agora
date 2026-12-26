@@ -998,6 +998,209 @@ fn only_an_adapter_agents_own_processes_speak_on_its_mesh_socket() {
     assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
 }
 
+/// t-15569: an adapter kind whose session opens only once `opens` is there, as an agent that waits for its mesh server before it
+/// answers `session/new` (opencode 1.x); `more` are arguments of its own.
+fn waiting_kind(e: &Env, kind: &str, opens: &Path, more: &[&str]) {
+    let mut command = vec![
+        fake_adapter_path(),
+        "--adapter".to_string(),
+        "--relay-session".to_string(),
+        format!("--session-waits={}", opens.display()),
+    ];
+    command.extend(more.iter().map(|a| a.to_string()));
+    let command = serde_json::to_string(&command).unwrap();
+    add_manifest(
+        e,
+        &format!("{kind}.toml"),
+        &format!("kind = \"{kind}\"\ndisplay_name = \"W\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"),
+    );
+}
+
+/// A command on a connection of its own, answered on a thread.
+fn on_a_thread(
+    n: &Node,
+    cmd: Cmd,
+) -> std::thread::JoinHandle<std::io::Result<Result<v1::CommandOk, v1::ErrorInfo>>> {
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    std::thread::spawn(move || c.call(cmd))
+}
+
+/// A connection that sent `initialize` and has no answer after `wait`.
+fn unanswered(path: &Path, wait: Duration) -> std::io::BufReader<agora_platform::LocalStream> {
+    use std::io::{BufRead, Write};
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let mut w = loop {
+        match agora_platform::local_connect(path) {
+            Ok(w) => break w,
+            Err(e) => assert!(std::time::Instant::now() < end, "{}: {e}", path.display()),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    writeln!(
+        w,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
+    )
+    .unwrap();
+    w.set_read_timeout(Some(wait)).unwrap();
+    let mut r = std::io::BufReader::new(w);
+    let mut line = String::new();
+    assert!(r.read_line(&mut line).is_err(), "answered: {line:?}");
+    r
+}
+
+/// The next line of `r` is the refusal of a process outside the agent, and the connection is closed.
+fn then_refused(mut r: std::io::BufReader<agora_platform::LocalStream>) {
+    use std::io::BufRead;
+    // Already answered and closed, macOS refuses the option (EINVAL); what came before the end is read at once all the same.
+    let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(10)));
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    assert!(line.contains("mesh.outside_agent"), "{line:?}");
+    line.clear();
+    assert_eq!(r.read_line(&mut line).unwrap_or(0), 0, "closed: {line:?}");
+}
+
+/// t-15569: an agent that answers `session/new` only once its mesh server has answered starts at once and has its tools. While its
+/// session opens its own processes shake hands and no more: the list is the one every agent gets, the broker does not count the agent as
+/// connected, and a call waits for the start and is then answered as the agent. A resume does the same. Two such agents start side by
+/// side; a process outside the agent, the other agent's adapter included, gets no answer during the start and is refused after it.
+#[test]
+fn an_agent_that_waits_for_its_mesh_server_before_its_session_opens_starts_with_its_tools() {
+    use agora_core::AgentId;
+    use serde_json::json;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("mesh-in-start");
+    let (one, two) = (e.dir.join("one.opens"), e.dir.join("two.opens"));
+    let n = {
+        waiting_kind(&e, "one", &one, &[]);
+        waiting_kind(&e, "two", &two, &["--relay-also=agent-1.sock"]);
+        node(&e, NodeLimits::default())
+    };
+    let id = AgentId::new("agent-1");
+    let socket = n.mesh.socket_path(&id);
+    let mesh = n.mesh.mesh();
+    let connected = || mesh.lock().unwrap().has_connected(&id);
+
+    let first = on_a_thread(&n, start_cmd("one"));
+    // The handshake is served while the session is still opening ([`Mcp::connect`] waits at most 10 s for the answer).
+    let mut own = Mcp::connect(&relay(&socket));
+    let early = own.rpc("tools/list", json!({}));
+    let names = |v: &serde_json::Value| {
+        v["result"]["tools"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no tools: {v}"))
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(names(&early).contains(&"send_message".to_string()));
+    assert!(!connected(), "said to be connected before it is there");
+
+    // The second agent starts meanwhile. From inside its tree the first one's socket gives nothing.
+    let second = on_a_thread(&n, start_cmd("two"));
+    let mut other = Mcp::connect(&relay(&n.mesh.socket_path(&AgentId::new("agent-2"))));
+    assert!(other.rpc("tools/list", json!({}))["result"].is_object());
+    let also = relay(&socket).with_file_name("agent-1.sock.also");
+    let from_other = unanswered(&also, Duration::from_millis(600));
+    let from_outside = unanswered(&socket, Duration::from_millis(600));
+
+    // A call made during the start waits for it.
+    let call = own.send(
+        "tools/call",
+        json!({"name": "agents_list", "arguments": {}}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!first.is_finished() && !connected());
+    std::fs::write(&one, "").unwrap();
+    let a = started(ok(first.join().unwrap())).agent_id;
+    assert_eq!(a, id.as_str());
+    let changed = own.read();
+    assert_eq!(changed["method"], "notifications/tools/list_changed");
+    let answer = own.read();
+    assert_eq!(answer["id"], call);
+    let (list, err) = decode_tool(&answer);
+    assert!(!err, "{list}");
+    let there = |id: &str| list.as_array().unwrap().iter().any(|x| x["agent_id"] == id);
+    assert!(there("agent-1"), "answered before it was there: {list}");
+    assert!(connected());
+    then_refused(from_other);
+    then_refused(from_outside);
+    refused_outside(&socket);
+
+    std::fs::write(&two, "").unwrap();
+    let b = started(ok(second.join().unwrap())).agent_id;
+    assert_eq!(other.read()["method"], "notifications/tools/list_changed");
+    let (sent, err) = other.tool("send_message", json!({"to": a, "body": "hello"}));
+    assert!(!err, "{sent}");
+    let (inbox, _) = own.tool("inbox", json!({}));
+    assert_eq!(inbox[0]["provenance"]["agent"], json!(b), "{inbox}");
+
+    // A resume opens its session the same way.
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    ok(c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: a.clone(),
+        stop_helpers: false,
+    })));
+    std::fs::remove_file(&one).unwrap();
+    let _ = std::fs::remove_file(relay(&socket));
+    let resumed = on_a_thread(
+        &n,
+        Cmd::AgentResume(v1::AgentResume {
+            agent_id: a.clone(),
+            ..Default::default()
+        }),
+    );
+    let mut own = Mcp::connect(&relay(&socket));
+    assert!(own.rpc("tools/list", json!({}))["result"].is_object());
+    assert!(!resumed.is_finished());
+    std::fs::write(&one, "").unwrap();
+    ok(resumed.join().unwrap());
+    assert_eq!(own.read()["method"], "notifications/tools/list_changed");
+    assert!(!own.tool("inbox", json!({})).1);
+}
+
+/// t-15569: a call made during a start that does not end is answered `mesh.timeout`, and the connection goes on; a start that fails takes
+/// the connection made under it with it.
+#[test]
+fn a_mesh_call_during_a_start_ends_and_a_failed_start_ends_its_connection() {
+    use agora_core::AgentId;
+    use serde_json::json;
+    use std::io::BufRead;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("mesh-start-fails");
+    let opens = e.dir.join("opens");
+    waiting_kind(&e, "one", &opens, &[]);
+    let n = node(&e, NodeLimits::default());
+    let socket = n.mesh.socket_path(&AgentId::new("agent-1"));
+    let first = on_a_thread(&n, start_cmd("one"));
+    let mut own = Mcp::connect(&relay(&socket));
+    own.r
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(28)))
+        .unwrap();
+    let (said, err) = own.tool("inbox", json!({}));
+    assert!(err && said.to_string().contains("mesh.timeout"), "{said}");
+    assert!(own.rpc("ping", json!({}))["result"].is_object());
+    std::fs::write(&opens, "end").unwrap();
+    first
+        .join()
+        .unwrap()
+        .expect("io")
+        .expect_err("the start fails");
+    let mut line = String::new();
+    assert_eq!(own.r.read_line(&mut line).unwrap_or(0), 0, "{line:?}");
+    assert!(!n
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .has_connected(&AgentId::new("agent-1")));
+}
+
 #[test]
 fn agents_on_one_node_coordinate_through_their_own_mesh_endpoints() {
     if !sh_on_path() {

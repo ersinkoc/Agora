@@ -3,7 +3,7 @@
 use super::*;
 
 /// ADR-0158: what a connection on an agent's mesh socket is judged by ([`Supervisor::mesh_root`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeshRoot {
     /// No agent of this supervisor's has the endpoint: any process is served (ADR-0158 point 2).
     Any,
@@ -11,6 +11,8 @@ pub enum MeshRoot {
     Process(u32),
     /// An agent held here whose process is not there just now: not judged until it is.
     NotNow,
+    /// t-15569: an adapter agent whose session is being opened by this process: it, or a process below it, may shake hands only.
+    Starting(agora_platform::ProcessIdentity),
 }
 
 /// t-6088 B: how long [`Supervisor::shutdown`] waits for a start spawning its process without the lock (a spawn through the holder,
@@ -284,8 +286,14 @@ impl Supervisor {
     /// take-up) is [`MeshRoot::NotNow`]; an endpoint for an agent it does not hold is [`MeshRoot::Any`] (ADR-0158 point 2).
     pub fn mesh_root(&self, id: &AgentId) -> MeshRoot {
         // t-6088 B: an agent whose process runs before its put-back is held, and not yet judged.
-        if self.still_starting(id) {
-            return MeshRoot::NotNow;
+        // t-15569: an adapter that already runs is named, for the handshake alone.
+        if let Some(runs) = self
+            .starting_agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+        {
+            return runs.clone().map_or(MeshRoot::NotNow, MeshRoot::Starting);
         }
         if let Some(e) = self.adapters.get(id) {
             return match &e.adapter {
@@ -1167,7 +1175,9 @@ impl Supervisor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let kept = |id: &AgentId| {
-            self.agents.contains_key(id) || self.adapters.contains_key(id) || starting.contains(id)
+            self.agents.contains_key(id)
+                || self.adapters.contains_key(id)
+                || starting.contains_key(id)
         };
         let mut launched = self
             .launched_accounts

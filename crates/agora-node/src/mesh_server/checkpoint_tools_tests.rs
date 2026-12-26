@@ -129,14 +129,31 @@ fn the_holder_writes_a_checkpoint_on_this_nodes_board_and_a_shared_project_waits
 /// run now; the hub's answer reaches the agent as the hub wrote it.
 #[test]
 fn a_shared_projects_checkpoint_goes_to_the_hub_stamped_with_the_run() {
-    shared_checkpoint(false);
+    shared_checkpoint(Came::Running);
+}
+
+/// t-15569: a connection that came while its agent was starting speaks for the run that start made: one that waited for its first answer
+/// until the agent was there, and one that shook hands during the start.
+#[test]
+fn a_connection_made_during_a_start_checkpoints_as_the_run_that_start_made() {
+    shared_checkpoint(Came::Waited);
+    shared_checkpoint(Came::ShookHands);
+}
+
+/// When the connection of [`shared_checkpoint`] came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    Running,
+    Kept,
+    Waited,
+    ShookHands,
 }
 
 /// During adoption the supervisor announces the kept run, reopens its endpoint and only later
 /// installs the live gate. The fake agent reconnects and reads its inbox in that interval.
 #[test]
 fn a_kept_agents_early_connection_can_checkpoint_after_the_gate_is_ready() {
-    shared_checkpoint(true);
+    shared_checkpoint(Came::Kept);
 }
 
 #[test]
@@ -157,11 +174,37 @@ fn startup_stamps_end_with_the_run_or_an_incomplete_startup() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-fn shared_checkpoint(kept: bool) {
-    struct Run(Mutex<[u8; 16]>);
+fn shared_checkpoint(came: Came) {
+    let kept = came == Came::Kept;
+    /// The run, and whether its agent is there yet.
+    struct Run(Mutex<[u8; 16]>, AtomicBool);
     impl TakeNextGate for Run {
         fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+            if !self.1.load(Ordering::Acquire) {
+                return Err("unknown_run");
+            }
             Ok(*self.0.lock().unwrap())
+        }
+    }
+    struct Starting(Arc<Run>, Door);
+    impl StateReports for Starting {
+        fn report(
+            &self,
+            _: &AgentId,
+            _: Option<u32>,
+            _: &str,
+            _: &str,
+            _: u64,
+            _: Option<&str>,
+        ) -> Result<(), &'static str> {
+            Err("disabled")
+        }
+        fn door(&self, _: &AgentId, _: Option<u32>) -> Door {
+            if self.0 .1.load(Ordering::Acquire) {
+                Door::Judged(true)
+            } else {
+                self.1
+            }
         }
     }
     /// Who asked, for which project, with what, from which run.
@@ -205,11 +248,12 @@ fn shared_checkpoint(kept: bool) {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("ckpt-shared-{kept}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ckpt-shared-{came:?}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let server = MeshServer::new(&dir, Limits::default()).unwrap();
     let hub = Arc::new(Hub::default());
-    let run = Arc::new(Run(Mutex::new([7; 16])));
+    let starts = matches!(came, Came::Waited | Came::ShookHands);
+    let run = Arc::new(Run(Mutex::new([7; 16]), AtomicBool::new(!starts)));
     if kept {
         server.bind_handoff_run(&AgentId::new("a"), "p", Some([7; 16]));
     } else {
@@ -218,7 +262,24 @@ fn shared_checkpoint(kept: bool) {
     server.set_remote(Arc::clone(&hub) as Arc<dyn RemoteLink>);
     server.open_local_boards(&dir, "n", &["p".to_owned()].into());
     server.mark_shared_for_test("p");
+    if starts {
+        let door = if came == Came::Waited {
+            Door::Wait
+        } else {
+            Door::Handshake
+        };
+        server.set_state_reports(Arc::new(Starting(Arc::clone(&run), door)));
+    }
+    let there = Arc::clone(&run);
+    let start = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(if starts { 400 } else { 0 }));
+        there.1.store(true, Ordering::Release);
+    });
     let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    if came == Came::ShookHands {
+        assert!(!run.1.load(Ordering::Acquire), "answered during the start");
+    }
+    start.join().unwrap();
     let args = json!({"task_id": "t-9", "summary": "half", "commits": ["ab".repeat(20)]});
     if kept {
         assert!(a.tool("inbox", json!({})).unwrap().is_array());

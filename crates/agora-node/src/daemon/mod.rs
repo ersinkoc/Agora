@@ -1655,20 +1655,44 @@ impl crate::mesh_server::StateReports for HookReports {
     /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge
     /// connects): busy, `None`, and the connection asks again.
     fn admits(&self, agent: &AgentId, peer: Option<u32>) -> Option<bool> {
-        let judge = |sup: &crate::supervisor::Supervisor| match sup.mesh_root(agent) {
-            crate::supervisor::MeshRoot::Process(root) => Some(inside(Some(root), peer)),
+        match self.door(agent, peer) {
+            crate::mesh_server::Door::Judged(ok) => Some(ok),
+            crate::mesh_server::Door::Unheld => Some(true),
+            crate::mesh_server::Door::Wait | crate::mesh_server::Door::Handshake => None,
+        }
+    }
+
+    fn door(&self, agent: &AgentId, peer: Option<u32>) -> crate::mesh_server::Door {
+        use crate::mesh_server::Door;
+        // Read under the lock, judged after it is let go: a waiting connection asks again and again, and the judging reads processes.
+        let root = match self.supervisor.try_lock() {
+            Ok(sup) => sup.mesh_root(agent),
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().mesh_root(agent),
+            Err(std::sync::TryLockError::WouldBlock) => return Door::Wait,
+        };
+        match root {
+            crate::supervisor::MeshRoot::Process(root) => Door::Judged(inside(Some(root), peer)),
             // ADR-0158 point 2: an endpoint for an agent the supervisor does not hold is unchanged and admits any.
-            crate::supervisor::MeshRoot::Any => Some(true),
+            crate::supervisor::MeshRoot::Any => Door::Unheld,
             // An agent the supervisor holds whose process is not there just now (a terminal between runs, an adapter that waits for a
             // restart or a resume, a kept agent before its take-up attaches it): not judged yet. The connection waits unserved and is
             // judged once the agent has its root again, or ends with the endpoint; so nothing gets in between runs and stays in, and
             // the agent's own bridge (which would stop for good on a refusal) is not refused for a moment's gap (agent-192's review).
-            crate::supervisor::MeshRoot::NotNow => None,
-        };
-        match self.supervisor.try_lock() {
-            Ok(sup) => judge(&sup),
-            Err(std::sync::TryLockError::Poisoned(p)) => judge(&p.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => None,
+            crate::supervisor::MeshRoot::NotNow => Door::Wait,
+            // t-15569: its adapter runs and its session is being opened. The adapter is still the process the start named (a pid alone
+            // may be another process's by now), and the peer is judged against it by the same rule. One outside it is not refused for
+            // good here: it waits, as before, for the agent's root.
+            crate::supervisor::MeshRoot::Starting(adapter) => {
+                // Its name and group may change as it starts (a scope's helper becomes the adapter), its pid and start do not.
+                let same = agora_platform::process_identity(adapter.pid).is_ok_and(|p| {
+                    (p.pid, p.started, p.boot) == (adapter.pid, adapter.started, adapter.boot)
+                });
+                if same && inside(Some(adapter.pid), peer) {
+                    Door::Handshake
+                } else {
+                    Door::Wait
+                }
+            }
         }
     }
 

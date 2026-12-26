@@ -2418,7 +2418,7 @@ pub struct Supervisor {
     /// t-6088 B: the agents whose process is started (or being started) without the lock and not yet put in their place: their mesh
     /// connections and reports wait for that. Lock order as `ending_agents`: taken for a moment under the supervisor's lock or with
     /// none, never held while the supervisor's lock is waited for.
-    starting_agents: Arc<Mutex<BTreeSet<AgentId>>>,
+    starting_agents: Arc<Mutex<BTreeMap<AgentId, Option<agora_platform::ProcessIdentity>>>>,
     /// ADR-0154 Amendment A: the conversations a start picked and is loading without the lock, by the agent it starts
     /// ([`start::PickMark`]); held as a running agent's are, until the agent is put back or the start is given up.
     picks: Arc<Mutex<BTreeMap<String, AgentId>>>,

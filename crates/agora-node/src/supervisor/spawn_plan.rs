@@ -651,7 +651,12 @@ impl AdapterPlan {
 
     /// Starts the adapter and opens its session, without the supervisor's lock. A start that fails ends what it started
     /// ([`launch_adapter`]) and takes back the private temp folder its profile made.
-    pub(crate) fn start(mut self) -> Result<super::launch::Launched, SupervisorError> {
+    ///
+    /// t-15569: `starting` is told which process the adapter is as soon as it runs, before its session is asked for.
+    pub(crate) fn start(
+        mut self,
+        starting: &super::start::StartingMark,
+    ) -> Result<super::launch::Launched, SupervisorError> {
         let Some(p) = self.planned.take() else {
             return Err(SupervisorError::Spawn("started twice".into()));
         };
@@ -690,6 +695,7 @@ impl AdapterPlan {
             runner.as_deref(),
             enforceable,
             hold,
+            &|pid| starting.adapter_runs(pid),
         )
         .map_err(|e| program_missing_from(&kind, program.as_ref(), e));
         if started.is_err() {

@@ -82,6 +82,8 @@ pub(super) type Launched = (
 ///
 /// `hold`: the owner's `sandbox.hold`. A confined adapter then asks the holder to run its start step first
 /// ([`launch_held_confined_adapter`]), and is started by the node when the holder cannot.
+///
+/// `runs`: told the adapter's process once it runs, before its session is asked for, and `None` when it is given up (t-15569).
 #[allow(clippy::too_many_arguments)] // each is one part of the start the caller made
 pub(super) fn launch_adapter(
     agent: &AgentId,
@@ -98,6 +100,7 @@ pub(super) fn launch_adapter(
     runner: Option<&Path>,
     enforceable: bool,
     hold: bool,
+    runs: &dyn Fn(Option<u32>),
 ) -> Result<Launched, SupervisorError> {
     let mut config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
     // t-11732: an adapter the node does not confine runs in a scope of its own, as a terminal agent does (`Supervisor::start`'s
@@ -121,6 +124,7 @@ pub(super) fn launch_adapter(
         folder,
         enforceable,
         hold,
+        runs,
         scopes_now: agora_platform::own_scopes_now,
     };
     launch_adapter_with(&start, config, unscoped, git_config)
@@ -141,6 +145,8 @@ pub(super) struct AdapterStart<'a> {
     pub(super) folder: Option<&'a agora_platform::HeldFolder>,
     pub(super) enforceable: bool,
     pub(super) hold: bool,
+    /// Told the adapter's process once it runs, and `None` when it is given up (t-15569).
+    pub(super) runs: &'a dyn Fn(Option<u32>),
     /// Whether agents can be given scopes of their own now, checked at once ([`agora_platform::own_scopes_now`]): asked only after a
     /// scoped start failed at once, to tell the helper's failure from the adapter's own.
     pub(super) scopes_now: fn() -> bool,
@@ -169,6 +175,7 @@ pub(super) fn launch_adapter_with(
         folder,
         enforceable,
         hold,
+        runs,
         scopes_now,
     } = *start;
     let moved = || folder.is_some_and(|f| !f.in_place());
@@ -213,8 +220,16 @@ pub(super) fn launch_adapter_with(
             (adapter, confinement)
         }
     };
-    match open_session(&adapter, checkout_root, worktree, resume, mesh) {
+    // An agent may start its mesh server while its session opens, and answer only once that server has (opencode 1.x): the server's
+    // connection is judged by this process, not left until the start has ended.
+    runs(Some(adapter.pid()));
+    let opened = open_session(&adapter, checkout_root, worktree, resume, mesh);
+    if opened.is_err() {
+        runs(None);
+    }
+    match opened {
         Ok(_) if moved() => {
+            runs(None);
             discard_adapter(adapter, git_config);
             Err(SupervisorError::FolderMoved)
         }

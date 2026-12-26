@@ -1,0 +1,1 @@
+- An OpenCode agent starts without a wait of half a minute, and has Agora's tools for working with the other agents from the start.

@@ -1836,7 +1836,7 @@ impl Supervisor {
         self.starting_agents
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(id)
+            .contains_key(id)
     }
 
     /// t-6088 B (tests): the agents [`Self::still_starting`] holds.
@@ -1845,7 +1845,7 @@ impl Supervisor {
         self.starting_agents
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .iter()
+            .keys()
             .cloned()
             .collect()
     }

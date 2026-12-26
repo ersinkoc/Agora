@@ -214,7 +214,7 @@ impl RestartStep {
             RestartWhat::Adapter { plan, .. } => plan
                 .take()
                 .ok_or_else(twice)
-                .and_then(AdapterPlan::start)
+                .and_then(|p| p.start(&self._starting))
                 .map(|l| Spawned(SpawnedWhat::Adapter(Box::new(l)))),
         };
         if let Some(hook) = &self.hook {

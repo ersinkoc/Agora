@@ -4652,6 +4652,7 @@ mail = "stop"
             folder: None,
             enforceable: false,
             hold: false,
+            runs: &|_| (),
             scopes_now,
         };
         let launch = crate::supervisor::launch::launch_adapter_with;
@@ -4740,6 +4741,7 @@ mail = "stop"
             None,
             false,
             false,
+            &|_| (),
         )
         .expect("an adapter with its own way to the manager starts");
         assert!(!session.is_empty(), "the adapter's session opened");
@@ -5634,6 +5636,7 @@ mail = "stop"
         // Through the handshake: the lock is taken at once, the agent is in no list, a stop of it is not found.
         let mut longest = Duration::ZERO;
         let mut looked = 0;
+        let mut named = None;
         while !starting.is_finished() {
             let at = Instant::now();
             let mut s = sup.lock().unwrap();
@@ -5641,7 +5644,12 @@ mail = "stop"
             if s.still_starting(&id) {
                 assert!(!s.list().iter().any(|v| v.id == id));
                 assert!(matches!(s.stop(&id), Err(SupervisorError::NotFound(_))));
-                assert!(matches!(s.mesh_root(&id), MeshRoot::NotNow));
+                // t-15569: not judged for good, and from the spawn on the starting adapter is named.
+                match s.mesh_root(&id) {
+                    MeshRoot::NotNow => {}
+                    MeshRoot::Starting(p) => named = Some(p.pid),
+                    other => panic!("{other:?}"),
+                }
                 looked += 1;
             }
             drop(s);
@@ -5669,6 +5677,7 @@ mail = "stop"
             "{view:?}"
         );
         assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        assert_eq!(named, Some(pid));
         s.stop(&id).unwrap();
         drop(s);
         drop(sup);
@@ -5872,6 +5881,7 @@ mail = "stop"
         };
         let pid = pid_in(&pid_file);
         let (mut longest, mut looked) = (Duration::ZERO, 0);
+        let mut named = None;
         while !resuming.is_finished() {
             let at = Instant::now();
             let mut s = sup.lock().unwrap();
@@ -5881,7 +5891,12 @@ mail = "stop"
                     s.resume(&id, Instant::now()),
                     Err(SupervisorError::StillRunning(_))
                 ));
-                assert!(matches!(s.mesh_root(&id), MeshRoot::NotNow));
+                // t-15569: not judged for good, and from the spawn on the starting adapter is named.
+                match s.mesh_root(&id) {
+                    MeshRoot::NotNow => {}
+                    MeshRoot::Starting(p) => named = Some(p.pid),
+                    other => panic!("{other:?}"),
+                }
                 // A list meanwhile keeps the level and account the resume noted (t-6003 S3b-3c-3).
                 let _ = s.list();
                 looked += 1;
@@ -5906,6 +5921,7 @@ mail = "stop"
             "{view:?}"
         );
         assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        assert_eq!(named, Some(pid));
         s.stop(&id).unwrap();
         drop(s);
         drop(sup);

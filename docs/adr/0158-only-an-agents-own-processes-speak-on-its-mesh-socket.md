@@ -127,6 +127,22 @@ as any agent of the same user.
 - **Tests:** the fake adapter's and the fake ACP agent's `--relay-session` carry a test's connections to the socket their session's
   `mcpServers` names, from inside the adapter's tree (`crates/agora-fake-agent/src/relay.rs`).
 
+## Implementation notes (t-15569): the handshake during a start
+
+- **Why.** opencode 1.19.6 answers `session/new` only once each of its MCP servers has answered, or after 30 s. Its connection was not
+  judged until the start had ended, and the start waited for that answer: the start took 37 s and the agent had no mesh tools (Linux,
+  2026-12-26, no login, no network). wrongstack-acp starts its server at the first prompt, so it does not meet this; antigravity-acp
+  starts it at `session/new`, and whether it waits for the answer is not measured.
+- **Who.** The start's mark carries the adapter's process, by its pid and its start time, from its spawn until its session is open or
+  given up. `Supervisor::mesh_root` then answers `Starting`, and the rule is the one above: that process or one below it. Any other
+  process gets no answer during the start, as before, and is refused once the agent has its root. The peer is judged again then.
+- **What.** Only `initialize`, `ping` and `tools/list` are answered, from an empty conversation and an empty broker: the list is the one
+  every agent gets, nothing of the project is read, and the agent does not count as connected. When the start has ended the
+  connection's own conversation begins, its run is bound, and a client that listed the tools is told `notifications/tools/list_changed`,
+  so it asks for the whole list. Any other call waits for the start, at most 20 s, and is then answered `mesh.timeout`.
+- **A start that fails** ends the connections made under it. A first start, a resume and the node's own restart go the same way. A
+  terminal agent's start names no process, so nothing changes for one.
+
 ## Status of the build (2026-12-13, t-6792)
 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.

@@ -1016,6 +1016,26 @@ pub trait StateReports: Send + Sync {
     fn admits(&self, _agent: &AgentId, _peer: Option<u32>) -> Option<bool> {
         Some(true)
     }
+
+    /// t-15569: [`Self::admits`] for a connection that may come while its agent's session is still being opened: then `peer` is judged
+    /// by the same rule against the adapter that start runs, and may shake hands only ([`Door::Handshake`]).
+    fn door(&self, agent: &AgentId, peer: Option<u32>) -> Door {
+        self.admits(agent, peer).map_or(Door::Wait, Door::Judged)
+    }
+}
+
+/// What a connection on an agent's mesh socket may do now ([`StateReports::door`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    /// Judged for good: served (`true`), or refused as `mesh.outside_agent`.
+    Judged(bool),
+    /// The supervisor holds no agent of this name: any peer is served (ADR-0158 point 2).
+    Unheld,
+    /// Not judged yet: it asks again.
+    Wait,
+    /// t-15569: the agent's session is being opened by an adapter, and the peer is that process or one below it. An agent may answer
+    /// `session/new` only once its mesh server has answered (opencode 1.x), so the handshake is served; nothing else is.
+    Handshake,
 }
 
 /// ADR-0175 decision 1 (t-6330): what a [`REPORT_STATE_METHOD`] line asks of the run's mail, when it names its hook event (`event`, a
@@ -1438,23 +1458,30 @@ fn outside_agent() -> Message {
     }
 }
 
-/// ADR-0158: asks `reports` whether `peer` may speak as `agent`, again while the supervisor is busy, until `stop`.
-fn admitted(
+/// t-15569: how long a call made while its agent's session is still being opened waits for that start to end; then it is answered
+/// `mesh.timeout`. An agent that makes a call before it answers `session/new` would otherwise hold its own start for as long.
+const START_CALL_WAIT: Duration = Duration::from_secs(20);
+
+/// ADR-0158: asks `reports` what `peer` may do as `agent`, again while it cannot be judged, until `stop` (then it is refused); and
+/// whether it had to ask again. Never [`Door::Wait`].
+fn at_the_door(
     reports: Option<&dyn StateReports>,
     agent: &AgentId,
     peer: Option<u32>,
     stop: &AtomicBool,
-) -> bool {
+) -> (Door, bool) {
     let Some(reports) = reports else {
-        return true;
+        return (Door::Judged(true), false);
     };
+    let mut waited = false;
     while !stop.load(Ordering::Acquire) {
-        if let Some(ok) = reports.admits(agent, peer) {
-            return ok;
+        match reports.door(agent, peer) {
+            Door::Wait => waited = true,
+            door => return (door, waited),
         }
         std::thread::sleep(POLL);
     }
-    false
+    (Door::Judged(false), waited)
 }
 
 /// The windows of a [`REPORT_QUOTA_METHOD`] line: at most [`agora_adapters::manifest::MAX_STATUS_WINDOWS`], each exactly `minutes` (a

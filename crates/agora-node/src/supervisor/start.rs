@@ -1670,7 +1670,7 @@ impl LaunchStep {
             LaunchWhat::Adapter { plan, .. } => plan
                 .take()
                 .ok_or_else(|| SupervisorError::Spawn("spawned twice".into()))
-                .and_then(AdapterPlan::start)
+                .and_then(|p| p.start(&self._starting))
                 .map(|l| Spawned(SpawnedWhat::Adapter(Box::new(l)))),
         };
         if let Some(hook) = &self.hook {
@@ -1729,18 +1729,36 @@ impl Spawned {
 /// t-6088 B: an agent marked as starting: its process may run before it is put in its place ([`Supervisor::put_back`]), and its mesh
 /// connections and reports wait for that ([`Supervisor::still_starting`]). Let go when dropped, under the lock or with none.
 pub(crate) struct StartingMark {
-    set: Arc<Mutex<BTreeSet<AgentId>>>,
+    /// t-15569: with each, the adapter this start runs, once it is started ([`Self::adapter_runs`]).
+    set: Arc<Mutex<BTreeMap<AgentId, Option<agora_platform::ProcessIdentity>>>>,
     id: AgentId,
 }
 
 impl StartingMark {
-    pub(super) fn take(set: &Arc<Mutex<BTreeSet<AgentId>>>, id: &AgentId) -> Self {
+    pub(super) fn take(
+        set: &Arc<Mutex<BTreeMap<AgentId, Option<agora_platform::ProcessIdentity>>>>,
+        id: &AgentId,
+    ) -> Self {
         set.lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone());
+            .insert(id.clone(), None);
         Self {
             set: Arc::clone(set),
             id: id.clone(),
+        }
+    }
+
+    /// t-15569: the adapter this start runs (`None`: it runs none any more), so the agent's own processes can shake hands on its mesh
+    /// socket while its session opens ([`super::MeshRoot::Starting`]). It is named by its pid and its start, never by the pid alone.
+    pub(super) fn adapter_runs(&self, pid: Option<u32>) {
+        let process = pid.and_then(|pid| agora_platform::process_identity(pid).ok());
+        if let Some(entry) = self
+            .set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&self.id)
+        {
+            *entry = process;
         }
     }
 }
