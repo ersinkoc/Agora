@@ -249,6 +249,12 @@ impl OutputSubscription {
         self.let_go.load(Ordering::Acquire)
     }
 
+    /// Whether nothing holds the terminal any more, so that [`Self::resync`] finds none.
+    #[cfg(test)]
+    pub(crate) fn terminal_gone(&self) -> bool {
+        self.terminal.strong_count() == 0
+    }
+
     /// [`TerminalHandle::resync`] on the terminal this subscription is of, never on another (F1500: after a restart the agent's
     /// terminal is the next process's). `None` once that terminal is gone.
     pub fn resync(&self) -> Option<Snapshot> {

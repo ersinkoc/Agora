@@ -2209,20 +2209,44 @@ mod idempotency_tests {
     }
 
     /// F1500: a subscriber that fell behind a process that crashed is resynced from that process's terminal, never repainted with the
-    /// screen of the process the restart started since (it gets the unknown exit: the crashed terminal is gone).
+    /// screen of the process the restart started since. The crashed terminal is let go with the last copy of its screen (ADR-0100
+    /// Amendment C, `agora-ended-screen`); from then on the subscriber gets the unknown exit.
     ///
     /// The lag is made by output the subscribers never read. On Unix a 6 MB flood does it; through ConPTY that flood took minutes on a
     /// Windows runner (#1176), but a pseudoconsole hands its output over in many small chunks, so a few seconds of output fill the
     /// subscriber queue there.
     #[test]
     fn a_lagged_subscriber_of_a_crashed_process_is_never_repainted_with_the_restarted_one() {
+        if let Some(frames) = relayed_after_a_restart("f1500", false) {
+            assert_eq!(
+                frames, "snapshot, resize, exit(-2147483648)",
+                "nothing of the next process"
+            );
+        }
+    }
+
+    /// t-15652: the same while something still holds the crashed terminal (the copy of its screen takes a moment, longer on a busy
+    /// machine; CI met it): its own last screen and its own exit, and nothing of the next process either.
+    #[test]
+    fn a_lagged_subscriber_of_a_crashed_process_still_held_gets_that_ones_screen_and_exit() {
+        if let Some(frames) = relayed_after_a_restart("f1500h", true) {
+            assert_eq!(
+                frames, "snapshot, resize, snapshot, resize, exit(3)",
+                "the crashed process's own end"
+            );
+        }
+    }
+
+    /// The frames a subscriber that fell behind a crashed process is sent once the next process runs. `held`: the crashed terminal is
+    /// held until then; otherwise the node has let it go, which is waited for. `None` where the platform has no terminals.
+    fn relayed_after_a_restart(name: &str, held: bool) -> Option<String> {
         if !agora_platform::PTY_SUPPORTED
             || !agora_platform::LOCAL_SOCKETS_SUPPORTED
             || !sh_on_path()
         {
-            return;
+            return None;
         }
-        let dir = forget_dir("f1500");
+        let dir = forget_dir(name);
         let repo = dir.join("proj");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -2254,7 +2278,7 @@ mod idempotency_tests {
             root: repo,
         }];
         let n = Forgetting::new(
-            "f1500",
+            name,
             sup,
             projects,
             crate::ledger::Ledger::in_memory(),
@@ -2279,6 +2303,7 @@ mod idempotency_tests {
         // Two subscribers of the first process, neither reading: one relayed before the restart, one after it.
         let control = subscribe(&n.ctx, &req, 3).unwrap();
         let case = subscribe(&n.ctx, &req, 5).unwrap();
+        let hold = held.then(|| n.ctx.sup().terminal(&id).unwrap().watch());
         std::fs::write(dir.join("go"), b"").unwrap();
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
@@ -2372,13 +2397,19 @@ mod idempotency_tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        // Nothing of the node keeps the crashed terminal for longer than the copy of its screen takes.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !held && !case.sub.terminal_gone() {
+            assert!(
+                Instant::now() < deadline,
+                "the crashed terminal is still held"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let frames = relay(&case, 5);
+        drop(hold);
         let _ = n.ctx.sup().stop(&id);
-        assert_eq!(
-            describe(&frames),
-            "snapshot, resize, exit(-2147483648)",
-            "nothing of the next process"
-        );
+        Some(describe(&frames))
     }
 }
 
