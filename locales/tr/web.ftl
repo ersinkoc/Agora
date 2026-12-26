@@ -5444,6 +5444,7 @@ preview-inspect-setup-origin = Aracı bu pencerenin tam kökeniyle çağırın. 
 preview-inspect-timeout = Seçim zaman aşımına uğradı. Devam etmek için yeniden bir öğe seçin.
 preview-inspect-navigation = Önizleme değişti. Yeniden bir öğe seçin.
 preview-inspect-invalid = Uygulama geçersiz bir mesaj gönderdiği için seçim sona erdi.
+preview-inspect-too_fast = Arka arkaya çok hızlı oldu. Yeniden deneyin.
 preview-inspect-rate_limited = Uygulama çok fazla mesaj gönderdiği için seçim sona erdi.
 preview-inspect-disposed = Uygulama seçim aracını durdurdu.
 preview-review-title = Önizleme geri bildirimini gözden geçir

@@ -1,5 +1,5 @@
 import {
-  BOOTSTRAP_MS, BRIDGE, SELECTION_MS, VERSION, closeInspectionPorts, inspectionNonce, inspectionRateGate, isPreviewInspectionWindowMessage,
+  BOOTSTRAP_MS, BRIDGE, MAX_MESSAGES_PER_SECOND, SELECTION_MS, VERSION, closeInspectionPorts, inspectionNonce, inspectionRateGate, isPreviewInspectionWindowMessage,
   validatePreviewInspectionMessage, type InspectionDocument, type InspectionElement, type InspectionIdentity,
   type InspectionReason,
 } from '../../../../packages/preview-inspector/protocol.mjs';
@@ -20,7 +20,8 @@ export interface InspectionTarget {
 
 export type InspectionState = { phase: 'idle' | 'connecting' | 'picking' }
   | { phase: 'review'; element: InspectionElement; target: InspectionTarget }
-  | { phase: 'ended'; reason: InspectionReason };
+  /** `too_fast`: this window's own word, never the page's. */
+  | { phase: 'ended'; reason: InspectionReason | 'too_fast' };
 
 interface Session {
   target: InspectionTarget;
@@ -39,6 +40,8 @@ export class PreviewInspection {
 
   private probing?: { stop: () => void };
   private ended = false;
+  /** When this window wrote to the page, the last second or so. */
+  private sent: number[] = [];
 
   /** `supported` hears whether the framed page answered a probe (true), did not (false), or is not known yet (undefined: a new page). */
   constructor(
@@ -59,7 +62,7 @@ export class PreviewInspection {
     const source = target?.frame.contentWindow;
     if (!target || !source || target.origin === window.origin || this.session) return;
     const identity: InspectionIdentity = { bridge: BRIDGE, version: VERSION, generation: this.generation, session: inspectionNonce() };
-    const hello = () => source.postMessage({ ...identity, type: 'hello' }, target.origin);
+    const hello = () => { this.count(); source.postMessage({ ...identity, type: 'hello' }, target.origin); };
     const done = (answer: boolean) => { this.stopProbe(); this.supported(answer); };
     const onMessage = (event: MessageEvent) => {
       if (event.source !== source || event.origin !== target.origin || !isPreviewInspectionWindowMessage(event.data)) return;
@@ -87,6 +90,11 @@ export class PreviewInspection {
     const target = this.target();
     const source = target?.frame.contentWindow;
     if (!target || !source || target.origin === window.origin) return;
+    if (!this.hasRoom()) {
+      this.ended = true;
+      this.update({ phase: 'ended', reason: 'too_fast' });
+      return;
+    }
     const session: Session = {
       target, source,
       identity: { bridge: BRIDGE, version: VERSION, generation: this.generation, session: inspectionNonce() },
@@ -96,7 +104,18 @@ export class PreviewInspection {
     window.addEventListener('message', this.onWindow);
     session.timer = setTimeout(() => this.finish(session, 'unsupported'), BOOTSTRAP_MS);
     this.update({ phase: 'connecting' });
+    this.count();
     source.postMessage({ ...session.identity, type: 'hello' }, target.origin);
+  }
+
+  private count(): void { this.sent.push(performance.now()); }
+
+  /** Whether the page would still answer a new selection's hello and connect: it leaves the eleventh message of a second unanswered, which
+   *  looks like a page without the inspector. A little over a second, because the page counts from when it receives them. */
+  private hasRoom(): boolean {
+    const since = performance.now() - 1_200;
+    this.sent = this.sent.filter((at) => at > since);
+    return this.sent.length + 2 <= MAX_MESSAGES_PER_SECOND;
   }
 
   private onWindow = (event: MessageEvent): void => {
@@ -118,6 +137,7 @@ export class PreviewInspection {
     session.phase = 'armed';
     port1.onmessage = (reply) => this.onPort(session, reply);
     port1.onmessageerror = () => this.finish(session, 'invalid');
+    this.count();
     session.source.postMessage({ ...identity, type: 'connect' }, session.target.origin, [port2]);
   };
 
@@ -206,6 +226,7 @@ export class PreviewInspection {
     if (session.port && session.document) {
       session.port.onmessage = null;
       session.port.onmessageerror = null;
+      this.count();
       session.port.postMessage({ ...session.document, type: 'cancel' });
       session.port.close();
     }

@@ -5758,6 +5758,7 @@ preview-inspect-setup-origin = Call it with this window’s exact origin. Keep t
 preview-inspect-timeout = Selection timed out. Select an element again to continue.
 preview-inspect-navigation = The preview changed. Select an element again.
 preview-inspect-invalid = Selection ended because the app sent an invalid message.
+preview-inspect-too_fast = Too many at once. Try again.
 preview-inspect-rate_limited = Selection ended because the app sent too many messages.
 preview-inspect-disposed = The app stopped its selection tool.
 preview-review-title = Review preview feedback

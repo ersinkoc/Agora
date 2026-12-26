@@ -7,6 +7,7 @@ export const MAX_SELECTOR_BYTES: 2048;
 export const MAX_TEXT_BYTES: 4096;
 export const MAX_PATH_BYTES: 2048;
 export const MAX_COORDINATE: 1000000;
+export const MAX_MESSAGES_PER_SECOND: 10;
 export type InspectionReason = 'cancelled' | 'timeout' | 'navigation' | 'unsupported' | 'invalid' | 'rate_limited' | 'disposed';
 
 export interface InspectionElement {

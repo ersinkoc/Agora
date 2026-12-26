@@ -142,6 +142,27 @@ describe('probing a page for the inspector (no click)', () => {
     expect(state).toEqual({ phase: 'idle' });
   });
 
+  it('says too fast instead of asking a page that would no longer answer, and a click a moment later works', () => {
+    let last: InspectionState | undefined;
+    const quick = new PreviewInspection(() => target, (current) => { last = current; });
+    post.mockReset();
+    const pick = () => {
+      quick.start();
+      windowMessage({ ...post.mock.lastCall![0], type: 'ready', document: documentNonce });
+      quick.stop();
+    };
+    for (let i = 0; i < 3; i++) pick();
+    const asked = post.mock.calls.length;
+    quick.start();
+    expect(last).toEqual({ phase: 'ended', reason: 'too_fast' });
+    expect(post).toHaveBeenCalledTimes(asked);
+    vi.advanceTimersByTime(1_300);
+    quick.start();
+    expect(last).toEqual({ phase: 'connecting' });
+    expect(post).toHaveBeenCalledTimes(asked + 1);
+    quick.stop();
+  });
+
   it('says a page that never answers does not, after the second hello', () => {
     probed.probe();
     vi.advanceTimersByTime(1_000);

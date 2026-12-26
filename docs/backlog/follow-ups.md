@@ -654,9 +654,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-13417, `a9633d3dc`) passed all six checks without a network retry in 184 s (39 designs and 40 previews in
   English, Turkish and English with forced colours). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
-- **Preview says "This page cannot select an element." when it was asked too fast** (ci.yml run 51691691142, 2026-12-25). The inspector takes
-  10 messages a second and leaves the eleventh unanswered, so the pane takes the page for one without the inspector. Only a script is that
-  fast (four selections in a second). Better words would be "Too many at once, try again".
 - **One click of `e2e-board-view.mjs` got no answer for 12 s in CI, cause unknown** (run 51499857285, 2026-12-24, line 190: "Projects" in
   the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
   that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38

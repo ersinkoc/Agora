@@ -1,0 +1,1 @@
+- Selecting elements in a preview very quickly, one after another, now says to try again instead of saying that the page cannot do it.

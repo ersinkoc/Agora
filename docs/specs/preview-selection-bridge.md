@@ -79,7 +79,8 @@ types and individual bounds before serializing; do not recursively serialize an 
 small. Limits on retained/processed data cannot bound the browser's structured-clone delivery cost for hostile traffic.
 
 Bootstrap times out in two seconds. Selection mode expires after 60 seconds. One selected result is accepted per explicit session;
-a duplicate result, malformed traffic or more than 10 messages in one second closes inspection with a stable reason. Wrong
+a duplicate result, malformed traffic or more than 10 messages in one second closes inspection with a stable reason. The
+window counts what it sends and starts no selection the page would leave unanswered; it says to try again instead. Wrong
 window/origin traffic is ignored without traversing its payload. Unrelated window messages without the bridge marker are ignored. The page never chooses an agent, opens another port, evaluates a
 selector, reads parent state, invokes a hub action or writes terminal bytes through this bridge.
 

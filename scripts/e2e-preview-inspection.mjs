@@ -95,6 +95,21 @@ try {
     }, origin);
   };
 
+  // Faster than the page answers: the window says so, the page is not taken for one without the inspector, and the next click works.
+  await page.waitForTimeout(1300);
+  const quick = async () => page.evaluate(async () => {
+    const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Select an element');
+    for (let i = 0; i < 40; i++) { b.click(); await new Promise((done) => setTimeout(done, 15)); }
+  });
+  await quick();
+  await pane.getByText('Too many at once. Try again.').waitFor({ timeout: 5000 });
+  assert.equal(await pane.getByText('This page cannot select an element.').count(), 0);
+  await page.waitForTimeout(1300);
+  await select.click();
+  await pane.getByText('Pick an element in the preview.', { exact: false }).waitFor({ timeout: 5000 });
+  await select.click();
+  armed = Date.now() + 800;
+  console.log('ok   selecting too fast says so, and the next click works');
   await button.click();
   assert.equal(await frame.locator('#save-count').innerText(), '1');
   await arm();
