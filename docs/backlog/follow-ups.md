@@ -724,6 +724,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
   preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
   hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
+- **The web files inside the program have 5 KB left under their line** (t-15541, 2026-12-26): 1,884,895 of 1,890,000 bytes, as
+  `check-web-size.mjs` counts them (deflated). Giving a part its own words costs a little here, so no further part gets them until there is
+  room. What fills it, in deflated KB, each part's share estimated from the source maps: the window's own code about 1,020 (components 362,
+  `net` 169, the Office 81, message types 72, themes 45, the rest about 290), libraries about 395 (three 132, xterm with its parts 128,
+  react 69, highlight.js 44), words 184 (English 102, Turkish 82), fonts 123, styles 69, the Office's floor picture 57, icons 31. One thing
+  to look into, only with the maintainer's word: the component gallery and the demo's data are about 25 of it and ship in every program.
 - **Report a stalled Linux updater to the window** (F519250). On gmktec on 2026-12-23 the watcher stopped with
   "Too many open files" while installing 0.3.97. After 90 seconds online on an older version following a restart report,
   the window now suggests checking `agora status`. Only the machine can confirm that an administrator must act.
