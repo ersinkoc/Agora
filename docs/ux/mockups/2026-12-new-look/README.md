@@ -89,8 +89,8 @@ Nothing goes. "Moves" names the new place.
 | Start: folder first, in three steps | One page. Start stays off until the machine has read the folder, and says what it waits for. "Asks for permission" or "Skips permissions" are today's words, never remembered, and skipping is confirmed each time (`starts`). Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
 | Team chat: three columns | Two: rooms and people, then one conversation; a message opened stands beside it with its replies, files and task |
 | Team chat: Everyone across projects | Its own row above the rooms, with projects, machines, kinds, wake and how long it is kept |
-| Team chat: waiting for a reply, activity, from me, mark all read, archive | The room's ⋯ |
-| Team chat: a post that broke off | A line above the rooms: "Sent to 11 of 23", See, dismiss |
+| Team chat: waiting for a reply, activity, from me, mark all read | In the open, one press as today: the first and third above the rooms, the others at the head of the conversation ([chat-usage-checklist.md](chat-usage-checklist.md)) |
+| Team chat: a post that broke off | A line above the rooms: "A message broke off, not known who got it", See, dismiss |
 | Usage: plans, tokens, context | The same facts; the fullest limit of a plan is a ring, the others bars |
 | Phone bar: Home, Agents, Projects, Team chat, Machines | The same; More stays behind the ⋯ at the top |
 
@@ -150,7 +150,7 @@ Presses counted on the drawings, from the page itself; typing not counted.
 | Home | Allow a short request 1, an edit 2 (Review, then Allow) · answer a question 1 · open a report 1 |
 | Start | Start with the first choices 1 · another agent 2 · another machine 2 |
 | Team chat | Answer in the open room 1 · open another room 1 · open the task named in a message 1 |
-| Usage | See which plan is nearly used 0 · one project's tokens 2 · open the agent with the fullest context 1 |
+| Usage | See which plan is nearly used 0 · one project's tokens 0, its detail 1 · open the agent with the fullest context 1 |
 
 The Start page's first values are today's: the last choice for the project, else the machine's defaults. The permission is never among them:
 it is "Asks for permission" each time. "Work in its own copy" starts off each time. A machine without the project's folder says so on its row. "Start here" opens the page with that machine, or project,
