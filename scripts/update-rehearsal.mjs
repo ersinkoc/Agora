@@ -23,7 +23,7 @@
 // What differs between the systems is `OS` below; the checks are the same.
 //
 // Two machines, `desk` (hub and node) and `lin` (node), under `agora supervise` as their systemd units run them: SIGTERM, then a new
-// start. Eleven fake agents: on desk two chats (one in the middle of a turn), three mesh peers, a fourth in a project of its own that only
+// start. Fourteen fake agents: on desk two chats (one in the middle of a turn), six mesh peers, a seventh in a project of its own that only
 // desk has, and a terminal that prints ten lines a second; on lin a chat, two peers and that terminal. A window stays open without a reload. Order: desk's hub, then desk's node; lin stays
 // on the old version beside the new hub; then lin. After each step: the same agent processes, conversations, terminals (their first
 // line too), messages both ways, a mesh wait held over the restart, a message unread behind a role notice, `agora status`,
@@ -324,7 +324,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     await enroll(desk); await enroll(lin); desk.up('node'); lin.up('node'); await desk.runs('node', OLD); await lin.runs('node', other?.version ?? OLD);
     await until(async () => (await desk.agora('status')).out.includes('connected to'), 30);
     const a = {};
-    for (const [k, m, w, at] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, other ? 'turns' : 'chat'], ['lt', lin, 'tick'], ...(other ? [] : [['q', desk, 'peer'], ['lq', lin, 'peer'], ['solo', desk, 'peer', `${W}/p-solo`]])]) a[k] = await m.start(w, at);
+    for (const [k, m, w, at] of [['p0', desk, 'peer'], ['p1', desk, 'peer'], ['chat', desk, 'chat'], ['busy', desk, 'chat'], ['tick', desk, 'tick'], ['lp', lin, 'peer'], ['lc', lin, other ? 'turns' : 'chat'], ['lt', lin, 'tick'], ...(other ? [] : [['q', desk, 'peer'], ['lq', lin, 'peer'], ['solo', desk, 'peer', `${W}/p-solo`], ['s1', desk, 'peer'], ['s2', desk, 'peer'], ['s3', desk, 'peer']])]) a[k] = await m.start(w, at);
     if (!check('all agents start', Object.values(a).every(Boolean), JSON.stringify(a))) throw new Error('setup');
     await sleep(1500);
     await desk.agora('agent', 'prompt', a.chat, 'hello-before'); await desk.agora('agent', 'prompt', a.busy, 'hold:STARTED|FINISHED'); await lin.agora('agent', 'prompt', a.lc, 'hello-lin'); await sleep(1500);
@@ -385,7 +385,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     const same = (name) => { const now = agents(); check(`${name}: the same agent processes`, now === was, `${was} / ${now}`); };
     const clean = async (m, name) => {
       check(`${name}: ${m.id}'s status exits 0`, (await m.typed('status')).code === 0); check(`${name}: ${m.id}'s doctor exits 0`, (await m.typed('doctor')).code === 0);
-      const list = (await m.agora('agent', 'list')).out; const mine = (m === desk ? 5 : 3) + (other ? 0 : m === desk ? 2 : 1); check(`${name}: ${m.id}'s ${mine} agents run`, (list.match(/\trunning$/gm) ?? []).length === mine, list);
+      const list = (await m.agora('agent', 'list')).out; const mine = (m === desk ? 5 : 3) + (other ? 0 : m === desk ? 5 : 1); check(`${name}: ${m.id}'s ${mine} agents run`, (list.match(/\trunning$/gm) ?? []).length === mine, list);
     };
     const update = async (m) => {
       // `agora update` takes a newer version only: a candidate that still carries the old number is put in place by hand.
@@ -499,8 +499,31 @@ class Hub {
       if (newer(left, '0.3.101')) check(`${name}: the card of a project on one machine is on its board`, there, l);
       else console.log(`KNOWN ${name}: ${left} forgets the card of a project on one machine when it ends: ${there ? 'there' : 'lost, as known'}`);
     };
+    // An agent whose `since` went past an item it was never handed, and which then read `above` more (t-15601). Up to 0.3.104 nothing hands
+    // it that item; its node keeps a mark right before it and forgets, when it ends, what was read above.
+    const crossed = {};
+    const cross = async (k, above) => {
+      const c = client(desk, a[k]), from = ['p1', 'p0', 'q'].map((f) => client(desk, a[f])), say = (i, body) => from[i % 3].call('send_message', { to: a[k], body: `${k}-${body}.` });
+      await say(0, 'read'); const first = await c.call('inbox', {}); await say(0, 'skipped');
+      const own = /m-\d+/.exec(await c.call('send_message', { to: a.p1, body: `${k}-own.` }))[0]; for (let i = 0; i < above; i++) await say(i, `above-${i}`);
+      const page = await c.call('inbox', { since: own, limit: 100 }), late = newer(OLD, '0.3.104'); crossed[k] = above; c.end(); for (const f of from) f.end();
+      check(`before the update ${k} reads the ${above} above a message its since passed over${late ? ', and that one' : ''}`, first.includes(`${k}-read.`) && aboveIn(page) === above && page.includes(`${k}-skipped.`) === late, page);
+    };
+    const aboveIn = (page) => (page.match(/above-\d+\./g) ?? []).length;
+    // The second part of an `inbox` answer (docs/specs/mesh-tools.md), {} without one.
+    const second = (page) => { const i = page.lastIndexOf('] {'); return i < 0 ? {} : JSON.parse(page.slice(i + 2)); };
+    // Its first look after the update: more than a page above is told of once and shown on request, a page or less comes once more.
+    const lookBack = async (name, k) => {
+      const above = crossed[k], c = client(desk, a[k]), from = client(desk, a.p1), told = !newer(OLD, '0.3.104') && above > 20, more = !newer(OLD, '0.3.104') && !told;
+      await from.call('send_message', { to: a[k], body: `${k}-new.` }); from.end(); await sleep(300);
+      const page = await c.call('inbox', {}), part = second(page);
+      check(`${name}: ${k} gets its new message${more ? `, the one passed over and the ${above} above it` : ' and nothing it had read'}`, page.includes(`${k}-new.`) && !page.includes(`${k}-read.`) && page.includes(`${k}-skipped.`) === more && aboveIn(page) === (more ? above : 0), page);
+      check(`${name}: ${k} is told of ${told ? above + 1 : 'none'} passed over`, (part.passed_over ?? 0) === (told ? above + 1 : 0), JSON.stringify(part));
+      if (told) { const old = await c.call('inbox', { since: part.passed_over_after, limit: 100 }); check(`${name}: ${k} finds it where it was told to look`, old.includes(`${k}-skipped.`) && !old.includes(`${k}-read.`), old); }
+      const again = second(await c.call('inbox', {})); check(`${name}: ${k} is told once and has none left`, !again.passed_over && !again.unread_left, JSON.stringify(again)); c.end();
+    };
     const updated = async () => {
-      await look('before'); await top('before'); await messages('before'); was = agents(); check('all eleven agent processes', was.split(',').length === 11, was);
+      await look('before'); await top('before'); await messages('before'); was = agents(); check('all fourteen agent processes', was.split(',').length === 14, was);
 
       await hangs();
 
@@ -511,7 +534,7 @@ class Hub {
       const unread = { busy: a.busy }; // the one whose held turn ends meanwhile
       for (const [k, m, f, to] of [['q', desk, 'p1', a.q], ['lq', lin, 'p1', `lin/${a.lq}`]]) { const c = client(desk, a[f]); console.log(`NOTE  left unread for ${m.id}'s ${k}: ${await c.call('send_message', { to, body: `unread-${k}.` })}`); c.end(); }
       { const c = client(desk, a.p1); console.log(`NOTE  a card: ${await c.call('task_create', { title: 'rehearsal-card' })}`); console.log(`NOTE  a lease: ${await c.call('lease_acquire', { paths: ['src/held.txt'], ttl_s: 3600 })}`); c.end(); }
-      await soloCard('solo-before');
+      await soloCard('solo-before'); await cross('s1', 24); await cross('s2', 24); await cross('s3', 5);
       await sleep(3000); const kept = await rowsOf(), book = files();
       for (const [k, m] of [['q', desk], ['lq', lin]]) { const f = Object.values(book[m.id].inboxes).find((x) => x.includes(`unread-${k}.`)) ?? '', i = f.indexOf('"kind":"team"'); check(`before the update ${m.id} keeps ${k}'s message behind the role notice`, i > 0 && i < f.indexOf(`unread-${k}.`), f.slice(0, 600)); }
       const first = await hold(desk, 'p0'); await update(desk); gaps.length = 0; off.length = 0; shut = 0;
@@ -520,6 +543,10 @@ class Hub {
       console.log(`TIME  the hub's port closed for ${gaps.join(', ')} ms`); console.log(`TIME  the window without a connection for ${off.join(', ')} ms`); check('mixed: the open window is connected again by itself', !shut && off.length > 0);
       const before = +read(`${W}/tick-desk`); await node(desk, 'mixed');
       same('mixed'); await wake(first, a.p0, 'mixed'); await messages('mixed'); await look('mixed'); check('mixed: the program in the terminal went on', +read(`${W}/tick-desk`) > before); await clean(desk, 'mixed'); await clean(lin, 'mixed');
+      // The 48 that two of them had read and their node forgot: the window's number does not count them.
+      await page.evaluate(() => { location.hash = '#/agents'; }); const unreadIn = async () => +/(\d+) unread/.exec((await page.locator('body').innerText()).split('\n').reverse().join('\n'))?.[1];
+      const number = await until(async () => { const n = await unreadIn(); return n < 24 && `${n}`; }, 10); check(`mixed: the window's number of unread messages counts none of them (${number ?? await unreadIn()})`, !!number);
+      await lookBack('mixed', 's1'); await lookBack('mixed', 's3');
 
       console.log('\n######## lin follows');
       const second = await hold(lin, 'lp'); await update(lin); await node(lin, 'both new');
@@ -545,7 +572,7 @@ class Hub {
         const left = (await lin.agora('agent', 'list')).out.split('\n').filter((l) => l.startsWith(`${slow}\t`)).join(); check(`an agent whose stop the restart cut short stays stopped (the stop said: ${said.out.split('\n')[0]})`, !!slow && !/\t(running|interrupted)\b/.test(left), left);
         await look('after its own update');
       }
-      await more(unread, kept, book);
+      await lookBack('after more restarts', 's2'); await more(unread, kept, book);
       for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
     // Every row of every table of the hub's and both nodes' databases, as text. A table of over 100,000 rows is not held: it is its number
