@@ -565,11 +565,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `LOOK_WAIT` is a failed attempt); at the restart, under the lock, given is checked against the scope again without waiting (more
   revoked since: one try, else the file goes, as now); every writer of the file takes a per-agent sequence, and the prune renames only
   while it is unchanged, one try at a time inside a small mutex, so a stop or a new launch is never overwritten.
-- **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
-  `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` and its `…_node_stops_…` twin failed
-  once each with "timed out waiting for crash 1 of both on disk after 20.1 s" (`front_door.rs`, the wait after killing both
-  agents), while headless browser checks ran beside the build; the same tree was green on AERO. Not repeated alone, so whether it
-  is load or the kill itself (t-14570 added the details a failed `taskkill` gives) is not known; keep the limit until it is.
 
 - **Windows test for `agora-node/tests/git_config_cleanup.rs`** (a launch's own Git configuration goes with its launch): on Windows that file exists only
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a

@@ -1203,22 +1203,34 @@ fn alive(pid: u32) -> bool {
 /// Kills `pid` outright, so it runs no code of its own on the way out: `SIGKILL` on Unix, `TerminateProcess` on Windows.
 #[track_caller]
 fn kill_outright(pid: u32) {
+    kill_all_outright(&[pid]);
+}
+
+/// Kills every process of `pids` outright in ONE call (one `kill`, one `taskkill` with a `/PID` each), so no process start lies
+/// between their ends (t-15533: two calls a second apart let the node restart the first before it recorded the second's crash).
+fn kill_all_outright(pids: &[u32]) {
+    let ids: Vec<String> = pids.iter().map(u32::to_string).collect();
     if cfg!(unix) {
         assert!(Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
+            .arg("-KILL")
+            .args(&ids)
             .status()
             .unwrap()
             .success());
     } else {
         // Not `terminate_process`: that asks a process with a stop event to stop (M2.6). `taskkill /F` is `TerminateProcess`.
         let start = Instant::now();
+        let mut args = vec!["/F".to_string()];
+        for id in &ids {
+            args.extend(["/PID".to_string(), id.clone()]);
+        }
         let out = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
+            .args(&args)
             .output()
-            .unwrap_or_else(|e| panic!("taskkill /F /PID {pid} after {:?}: {e}", start.elapsed()));
+            .unwrap_or_else(|e| panic!("taskkill {args:?} after {:?}: {e}", start.elapsed()));
         assert!(
             out.status.success(),
-            "taskkill /F /PID {pid} failed after {:?} ({})\nstdout: {}\nstderr: {}",
+            "taskkill {args:?} failed after {:?} ({})\nstdout: {}\nstderr: {}",
             start.elapsed(),
             out.status,
             String::from_utf8_lossy(&out.stdout),
@@ -2588,9 +2600,9 @@ fn a_node_that_goes_while_crashed_agents_wait(tag: &str, how: fn(&Path)) {
                 pid(id) > 0 && ledger_entry(&home, id).is_some_and(|e| e["session_id"] != "")
             })
         });
-        for id in &agents {
-            kill_outright(pid(id));
-        }
+        // Both at once: the node restarts a crashed agent after 1 s, and the wait below needs both crashes on disk together, so the
+        // agents are still waiting for their restart when the node ends (t-15533).
+        kill_all_outright(&agents.each_ref().map(|id| pid(id)));
         wait_for(
             &format!("crash {crash} of both on disk"),
             Duration::from_secs(20),
