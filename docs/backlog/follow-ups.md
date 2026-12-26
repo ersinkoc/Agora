@@ -112,6 +112,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The list of workspaces waits for a drive that never answers** (measured 2026-12-26 with system calls held back, `workspaces.rs`
   `spellings`). One agent's folder on a network drive that is gone keeps that question open for the one who asked it. The agent list,
   prompts, starts, stops and the watchers of the other agents go on.
+- **A drive that goes away while a watcher is inside it holds that watcher** (t-13863, by reading). `watch_git` and `watch_held` ask first
+  whether a folder answers (`folder_place.rs`), then go into it; `git.rs` `pin` resolves the path on the watcher's own thread. A drive
+  that goes away between the two holds the watcher, and with it the other agents' Git status, until the system gives up.
+- **A drive that takes more than half a second for every plain question is never seen as answering** (t-13863, by reading). A watcher
+  waits `QUICK` (500 ms) and the answer that comes later is not kept, so that folder's Git status does not come. A person's own look
+  waits 3 s and is not touched by this.
 - **A project folder on a drive that never answers makes a start long** (t-13820, measured 2026-12-26 with system calls held back). A node
   whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
   it is up. With only an agent's folder there it is 10 to 13 s. An agent that waited, and whose folder then proves not to be listed in
