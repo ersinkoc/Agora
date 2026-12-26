@@ -6503,8 +6503,10 @@ mail = "stop"
         let argv = [
             "sh".to_string(),
             "-c".into(),
+            // Git's `sh` on Windows counts its processes by itself: `$$` there names some other process, or none. No `exec`: it would
+            // give the program a new number.
             format!(
-                "echo $$ > '{0}.new'; mv '{0}.new' '{0}'; exec sleep 60",
+                "{{ cat /proc/$$/winpid 2>/dev/null || echo $$; }} > '{0}.new'; mv '{0}.new' '{0}'; sleep 60; :",
                 pid_file.display()
             ),
         ];
@@ -6525,6 +6527,7 @@ mail = "stop"
         let mut restarting = Restarts::new();
         restarting.begin(planned);
         let pid = pid_in(&pid_file);
+        assert!(agora_platform::process_exists(pid), "the restart's process");
         assert!(restarting.take(Duration::ZERO).is_empty(), "still starting");
         drop(restarting);
         assert!(!sup.still_starting(&b));
