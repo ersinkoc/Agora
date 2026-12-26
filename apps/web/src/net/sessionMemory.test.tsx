@@ -33,6 +33,7 @@ const STORES: Record<string, string> = {
   'components/boardQuery.ts:asked': 'forgotten',
   'components/boardQuery.ts:held': 'forgotten',
   'components/boardQuery.ts:openAsked': 'forgotten',
+  'components/ColourChoice.tsx:asked': 'forgotten',
   'components/BoardTaskDetails.tsx:LEADER_LINES': 'constant',
   'components/BoardTaskDetails.tsx:lateEdits': 'kept: era-tagged with draftsCleared (F518905)',
   'components/BoardTaskDetails.tsx:lateId': 'kept: counter',

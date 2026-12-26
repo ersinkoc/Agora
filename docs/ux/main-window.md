@@ -421,8 +421,9 @@ moves by itself (the old diagram with animated links is gone):
 
 **Frame colour** (ADR-0113 amendment): with two machines or more, each machine has a colour of its own, teal, violet, sky or mint.
 Every window gives the same machines the same colours, four machines four different ones. An agent's pane bar carries its machine's
-colour as a line along its lower edge, so it is hard to type into the wrong machine. A machine card's **Frame colour** row changes it
-on this device, kept in this browser like the layout; a chosen colour stays put. A colour nobody chose can change when a machine is
+colour as a line along its lower edge, so it is hard to type into the wrong machine. A machine card's **Frame colour** row changes it,
+to one of the four or, with **Custom colour…**, to any other, and back to the automatic one. It is kept in this browser like the layout and
+synced as the person's themes are; a chosen colour stays put. One that would be lost on the theme is drawn a little nearer to the text's colour. A colour nobody chose can change when a machine is
 added or forgotten (the colours stay apart, so a machine sorted before it may take it); choosing one, its current one too, keeps it.
 With one machine nothing is shown.
 

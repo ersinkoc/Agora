@@ -3,8 +3,9 @@ import type { ProjectSpread } from '../net/fleet';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
 import { Menu, type MenuItem } from '../layout/Menu';
-import { MACHINE_COLOURS, machineColourVar, type MachineColour } from '../net/machineColour';
-import { chooseProjectColour } from '../net/projectColour';
+import { colourItems } from './ColourChoice';
+import { machineColourVar, type MachineColour } from '../net/machineColour';
+import { chooseProjectColour, hasProjectColour } from '../net/projectColour';
 
 // The same project open on several machines, said once and the same way everywhere (cards, the agent list, group headers): a chip with the
 // machine count, the machines' names on hover. Only drawn for a project the hub identified on more than one machine (net/fleet.ts,
@@ -35,15 +36,14 @@ export function ProjectFolder({ colour, className = 'size-3.5' }: { colour?: Mac
 }
 
 /** The colours a project can take, the current one ticked: the items of its colour menu (and of the Colour entry of its row's menu). */
-export function projectColourItems(projectId: string, colour: MachineColour): MenuItem[] {
-  return MACHINE_COLOURS.map((c) => ({
-    label: t(`theme-agent-colour-${c}`), checked: c === colour, run: () => chooseProjectColour(projectId, c),
-    lead: <span aria-hidden className="project-colour__swatch" data-colour={c} style={{ background: machineColourVar(c) }} />,
-  }));
+export function projectColourItems(projectId: string, name: string, colour: MachineColour): MenuItem[] {
+  return colourItems({
+    label: t('project-colour', { name: visible(name) }), colour, chosen: hasProjectColour(projectId), choose: (c) => chooseProjectColour(projectId, c),
+  });
 }
 
 // A project's colour is changed in one place only (ADR-0024): this menu on its heading when the list is grouped by project.
 export function ProjectColourMenu({ projectId, name, colour, className }: { projectId: string; name: string; colour: MachineColour; className?: string }) {
-  const items = projectColourItems(projectId, colour);
+  const items = projectColourItems(projectId, name, colour);
   return <Menu label={t('project-colour', { name: visible(name) })} items={items} className={className}><Icon name="palette" className="size-3.5" /></Menu>;
 }

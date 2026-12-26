@@ -321,3 +321,44 @@ describe('in this window', () => {
     attachFrameColours(undefined, false);
   });
 });
+
+describe('a custom colour', () => {
+  const text = (v: unknown) => JSON.stringify(v);
+  const read = (v: unknown) => { const r = readColours(text(v)); if (!r.ok) throw new Error('newer'); return r.remote; };
+
+  it('stands in a field of its own, with the nearest of the four names in its place for an older window', () => {
+    const v = valueOf(entries({ 'm:a': ['#2090ff', 7], 'p:x': ['violet', 5], 'p:y': ['', 6] }));
+    expect(v).toEqual({
+      [FORMAT_KEY]: 1, machines: { a: { colour: 'sky', at: 7 } }, projects: { x: { colour: 'violet', at: 5 }, y: { colour: '', at: 6 } },
+      custom: { machines: { a: { colour: '#2090ff', at: 7 } }, projects: { y: { colour: '', at: 6 } } },
+    });
+    expect(plain(read(v).items)).toEqual({ 'm:a': ['#2090ff', 7], 'p:x': ['violet', 5], 'p:y': ['', 6] });
+  });
+
+  it('is not lost to an older window, whose own later choice or removal still wins', () => {
+    const mine = entries({ 'm:a': ['#2090ff', 7] });
+    // What a window of 0.3.103 writes back: its map, and `custom` as it was.
+    const older = (a: [string, number]) => ({ [FORMAT_KEY]: 1, machines: { a: { colour: a[0], at: a[1] } }, projects: {}, custom: { machines: { a: { colour: '#2090ff', at: 7 } } } });
+    expect(plain(mergeColours(mine, read(older(['sky', 7]))))).toEqual({ 'm:a': ['#2090ff', 7] });
+    expect(plain(mergeColours(new Map(), read(older(['sky', 7]))))).toEqual({ 'm:a': ['#2090ff', 7] });
+    expect(plain(mergeColours(mine, read(older(['teal', 8]))))).toEqual({ 'm:a': ['teal', 8] });
+    expect(plain(mergeColours(mine, read(older(['', 8]))))).toEqual({ 'm:a': ['', 8] });
+  });
+
+  it('that was taken back does not come back from a device or a field that still has it', () => {
+    const back = valueOf(entries({ 'm:a': ['', 9] }));
+    expect(back.custom).toEqual({ machines: { a: { colour: '', at: 9 } } });
+    const stale = entries({ 'm:a': ['#2090ff', 7] });
+    expect(plain(mergeColours(stale, read(back)))).toEqual({ 'm:a': ['', 9] });
+    // The mark of the older map alone (its other half trimmed away or lost), and the other way round.
+    expect(plain(mergeColours(stale, read({ ...back, custom: undefined })))).toEqual({ 'm:a': ['', 9] });
+    expect(plain(mergeColours(stale, read({ ...back, machines: {} })))).toEqual({ 'm:a': ['', 9] });
+  });
+
+  it('is read strictly: another form is not applied, and is written back as it was', () => {
+    const odd = { a: { colour: '#FFF', at: 3 }, b: { colour: 'url(x)', at: 3 }, c: { colour: 'teal', at: 3 } };
+    const r = read({ [FORMAT_KEY]: 1, machines: { d: { colour: '#2090ff', at: 3 } }, projects: {}, custom: { machines: odd } });
+    expect(r.items.size).toBe(0);
+    expect(valueOf(r.items, r.extra)).toEqual({ [FORMAT_KEY]: 1, machines: { d: { colour: '#2090ff', at: 3 } }, projects: {}, custom: { machines: odd } });
+  });
+});

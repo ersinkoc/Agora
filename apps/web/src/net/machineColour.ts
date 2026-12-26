@@ -1,6 +1,7 @@
 import { tabList, type TabOwner } from './tabList';
 import { stampFrameColour } from './frameColourAt';
 import { useSyncExternalStore } from 'react';
+import { type Custom, customVar, isCustom } from '../themes/custom';
 
 // ADR-0113 amendment (2026-11-30): a frame colour per machine, so a person does not type into the wrong machine. The colours are the
 // agent palette's own tokens (each theme sets them readably) without amber ("needs you"), rose (the danger red, ADR-0102) and
@@ -9,22 +10,27 @@ import { useSyncExternalStore } from 'react';
 // another on this device. The chosen ones are kept in this browser (like the layout), in a shape a synced setting can take later.
 
 export const MACHINE_COLOURS = ['teal', 'violet', 'sky', 'mint'] as const;
-export type MachineColour = (typeof MACHINE_COLOURS)[number];
+export type ColourName = (typeof MACHINE_COLOURS)[number];
+/** One of the four names, or any colour a person chose, as `#rrggbb` (amendment of 2026-12-26). A default is always a name. */
+export type MachineColour = ColourName | Custom;
+export const isColourName = (c: unknown): c is ColourName => (MACHINE_COLOURS as readonly unknown[]).includes(c);
 
-/** A colour name as the CSS token it stands for. */
-export const machineColourVar = (c: MachineColour): string => `var(--agent-${c})`;
+/** A colour as the CSS value a line, a dot or an icon is drawn in: visible on every surface (themes/custom.ts). */
+export const machineColourVar = (c: MachineColour): string => (isCustom(c) ? customVar(c, 'mark') : `var(--agent-${c})`);
+/** A colour as it was chosen, for its swatch. */
+export const swatchColour = (c: MachineColour): string => (isCustom(c) ? c : `var(--agent-${c})`);
 
 /**
  * A machine's own colour: FNV-1a (32 bit) over its id's UTF-8 bytes, modulo the palette. The terminal client computes the same
  * (crates/agora-tui, `machine_colour`); the two share test vectors.
  */
-export function defaultMachineColour(machineId: string): MachineColour {
+export function defaultMachineColour(machineId: string): ColourName {
   let h = 0x811c9dc5;
   for (const b of new TextEncoder().encode(machineId)) {
     h ^= b;
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return MACHINE_COLOURS[h % MACHINE_COLOURS.length] as MachineColour;
+  return MACHINE_COLOURS[h % MACHINE_COLOURS.length] as ColourName;
 }
 
 /**
@@ -100,7 +106,7 @@ export function parseChoices(text: string | null | undefined, field: string, max
     const map = v[field];
     if (v.v !== 1 || typeof map !== 'object' || map === null || Array.isArray(map)) return out;
     for (const [id, c] of Object.entries(map as Record<string, unknown>).slice(0, MAX_CHOSEN)) {
-      if (id.length > 0 && id.length <= maxId && (MACHINE_COLOURS as readonly string[]).includes(c as string)) out[id] = c as MachineColour;
+      if (id.length > 0 && id.length <= maxId && (isColourName(c) || isCustom(c))) out[id] = c;
     }
   } catch { /* none chosen */ }
   return out;
@@ -151,10 +157,16 @@ const machineStore = choiceStore(MACHINE_COLOURS_KEY, parseMachineColours);
 export const watchMachineColours = machineStore.watch;
 const chosen = (): MachineColours => machineStore.get();
 
-/** Chooses a machine's colour on this device (every choice is kept; see choiceStore). */
-export function chooseMachineColour(machineId: string, colour: MachineColour): void {
+/** `map` with `id` set to `colour`, or without it: the automatic colour again. */
+export function withChoice(map: Readonly<Record<string, MachineColour>>, id: string, colour: MachineColour | undefined): Record<string, MachineColour> {
+  const { [id]: _, ...rest } = map;
+  return colour ? { ...rest, [id]: colour } : rest;
+}
+
+/** Chooses a machine's colour on this device (every choice is kept; see choiceStore); none is its automatic one again. */
+export function chooseMachineColour(machineId: string, colour: MachineColour | undefined): void {
   stampFrameColour('machines', machineId);
-  machineStore.set({ v: 1, machines: { ...machineStore.latest().machines, [machineId]: colour } });
+  machineStore.set({ v: 1, machines: withChoice(machineStore.latest().machines, machineId, colour) });
 }
 
 /** The machine colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */

@@ -90,14 +90,37 @@ try {
   await laptop.waitForFunction((m) => !(m in JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines), later, { timeout: 15000 });
   console.log('laptop took the mark:', JSON.stringify(await chosen(laptop)), 'times', JSON.stringify(await times(laptop)));
 
+  // Any colour: the laptop types a code in the dialog, the phone shows it; the phone goes back to the automatic one, the laptop follows.
+  await openMachines(laptop);
+  await swatch(laptop, 'custom').click();
+  const dialog = laptop.locator('[data-colour-dialog]');
+  await dialog.locator('input:not([type=color])').fill('FFFF00');
+  if (process.env.SHOT) await laptop.screenshot({ path: process.env.SHOT });
+  await dialog.locator('button[type=submit]').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await swatch(laptop, 'custom').getAttribute('aria-checked'), 'true');
+  const yellow = Object.entries(await chosen(laptop)).find(([, c]) => c === '#ffff00')?.[0];
+  assert.ok(yellow, 'the laptop chose a custom colour');
+  await laptop.waitForTimeout(3000);
+  await comeBack(phone);
+  await phone.waitForFunction((m) => JSON.parse(localStorage.getItem('agora.machineColours.v1')).machines[m] === '#ffff00', yellow, { timeout: 15000 });
+  // The same machine there: the two windows may list them in another order.
+  await phone.goto(`${origin}/#/machines/${encodeURIComponent(yellow)}/settings`);
+  await phone.locator('.machine-colour').first().locator('[data-colour=custom][aria-checked=true]').waitFor();
+  await swatch(phone, 'auto').click();
+  await phone.waitForTimeout(3000);
+  await comeBack(laptop);
+  await laptop.waitForFunction((m) => !(m in JSON.parse(localStorage.getItem('agora.machineColours.v1')).machines), yellow, { timeout: 15000 });
+  console.log('a custom colour reached the phone, and its way back to the automatic one the laptop');
+
   // The write is in the owner's Activity, with no part of the value.
   const audit = run(['hub', 'audit', 'export', '--hub-dir', hubDir]);
   assert.match(audit, /settings\.set/, audit);
-  assert.doesNotMatch(audit, /violet|sky/, 'the audit trail holds nothing of the value');
+  assert.doesNotMatch(audit, /violet|sky|ffff00/, 'the audit trail holds nothing of the value');
 
   assert.deepEqual(elsewhere, [], 'the windows asked no other origin');
   assert.deepEqual(errors, []);
-  console.log('ok: a frame colour chosen in one browser, a later choice and a removal mark reached the other through the hub, same origin only');
+  console.log('ok: a frame colour chosen in one browser, a later choice, a removal mark and a custom colour reached the other through the hub, same origin only');
 } finally {
   await stack?.close();
 }

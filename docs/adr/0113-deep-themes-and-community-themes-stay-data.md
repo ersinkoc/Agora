@@ -309,6 +309,30 @@ line, a changelog fragment, check-docs, and a visual run only if a screen change
 and `frameColourAt.ts`, the hint under the switch naming colours in en and tr, `docs/ux/themes.md` ("Frame colours follow the same
 switch"). The follow-up in `follow-ups.md` about the switch's wording is removed: the hint names colours, the label stays.
 
+## Amendment: a machine, a project, a kind and a state may have any colour (Accepted 2026-12-26, t-15592)
+
+Status: Accepted. The maintainer asked for it on 2026-12-26: beside the four frame colours, a person may choose any colour for a
+machine, a project, a kind of agent or a state's head. "One of the four" (the amendment above, points 2 and 6) stays the rule for the
+**automatic** colours only, which do not change; amber, red and grey, never automatic, may be chosen. No schema change: the hub keeps the value
+opaque.
+
+1. **A colour is one of the four names or `#rrggbb`** in lower case, read by one strict reader (`apps/web/src/themes/custom.ts`)
+   wherever it is stored or comes in. Anything else is left out, since what passes goes into CSS.
+2. **The synced value keeps custom colours in a field of its own**, format 1 as before:
+   `"custom": { "machines": { "<id>": { "colour": "#1f8fff", "at": <ms> } }, "projects": { … } }`. In the old maps the same id has the
+   nearest of the four names (by hue) with the same time. A window from before cannot read `#rrggbb`; written in the old maps, such an
+   entry would be replaced by that window's own older choice. As it is, that window shows the near name and writes `custom` back as it was
+   (point 3 above). A new window takes the later of an id's two entries, the custom one on a tie, so a name chosen or a choice
+   taken back later in an old window still wins. A removal mark is written in both places.
+3. **It is always readable.** The chosen colour is stored, and shown in its swatch, as it is. A head filled with it has black or white
+   words, whichever has more contrast (one always has 4.5:1), at rest and under the pointer. As a line, a dot or an icon it moves towards the
+   theme's text only as far as 3:1 needs, as a name's colour as far as 4.5:1 needs, and as a tint it is as strong as the words and the
+   states' marks on it allow. This is worked out once for each colour and again when the theme changes.
+4. **A state's colour is its head's**, in the Agents list by state. The state's mark keeps its own colour everywhere, so amber still
+   means "needs you".
+5. **Scope.** Colours of kinds and states stay on the device, under the group titles' own key. The terminal client draws automatic
+   colours only, as before.
+
 ## Amendment: a theme may suggest a card look, which a person follows by choice (Accepted 2026-12-20, t-11470 step 5)
 
 Status: Accepted in substance. The maintainer, 2026-12-20, relayed by agent-224, answering (a), (b) or (c) on

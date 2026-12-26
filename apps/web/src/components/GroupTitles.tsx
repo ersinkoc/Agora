@@ -1,11 +1,13 @@
-// Group titles: how the heads of the Agents list's groups look, for all groupings or for each, and the colours of the kinds of agent.
+// Group titles: how the heads of the Agents list's groups look, for all groupings or for each, and the colours of the kinds of agent
+// and of the states.
 // A choice shows in the list at once and is kept on this device. Opened from the card designs, so it is loaded only then.
-import { agentKindOf, GROUP_BYS } from '../net/fleet';
-import { chooseGroupLook, chooseKindColour, chooseTitleLook, kindColours, TITLE_LOOKS, titleLook, useGroupTitles, type TitleLook } from '../net/groupTitles';
-import { MACHINE_COLOURS, machineColourVar } from '../net/machineColour';
+import { agentKindOf, GROUP_BYS, STATE_GROUPS } from '../net/fleet';
+import { chooseGroupLook, chooseHeadColour, chooseTitleLook, kindColours, TITLE_LOOKS, titleLook, useGroupTitles, type TitleLook } from '../net/groupTitles';
+import type { MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { AgentTileModel } from '../model';
+import { ColourSwatches } from './ColourChoice';
 import { GROUP_WORD } from './GroupByControl';
 import { titleProps, TitleMark } from './GroupTitle';
 import { Icon } from './Icon';
@@ -30,7 +32,7 @@ export default function GroupTitles({ agents, close }: { agents: readonly AgentT
           <div role="group" aria-label={t('cards-titles')} className="group-title__looks">
             {looks.map(look => <button key={look} type="button" className="card-choice-main" data-title-choice={look}
               aria-pressed={titles.all === look} onClick={() => chooseTitleLook(look)}>
-              <span aria-hidden className="ide-group block" {...titleProps(look, machineColourVar('teal'))}>
+              <span aria-hidden className="ide-group block" {...titleProps(look, 'teal')}>
                 <span className="ide-group__head flex items-center gap-2 px-2">
                   {look !== 'classic' && <TitleMark by="project" groupKey="" />}
                   <span className="truncate font-semibold" data-group-name="">{word(look)}</span>
@@ -47,18 +49,21 @@ export default function GroupTitles({ agents, close }: { agents: readonly AgentT
               </select>
             </label>)}
           </div>
-          {titleLook(titles, 'kind') !== 'classic' && kinds.map(kind => {
-            const label = t('project-colour', { name: visible(kind) });
-            return <div key={kind} className="machine-colour" role="radiogroup" aria-label={label} data-kind-colour={kind}>
-              <span className="min-w-0 flex-1 truncate">{label}</span>
-              {MACHINE_COLOURS.map(c => <button key={c} type="button" role="radio" aria-checked={c === colours.get(kind)} title={t(`theme-agent-colour-${c}`)}
-                aria-label={t(`theme-agent-colour-${c}`)} className="machine-colour__swatch" data-colour={c} onClick={() => chooseKindColour(kind, c)}>
-                <span aria-hidden style={{ background: machineColourVar(c) }} />
-              </button>)}
-            </div>;
-          })}
+          {titleLook(titles, 'kind') !== 'classic' && kinds.map(kind => <Row key={kind} of="kindColours" id={kind} name={visible(kind)}
+            colour={colours.get(kind)} chosen={Object.hasOwn(titles.kindColours, kind)} />)}
+          {titleLook(titles, 'state') !== 'classic' && STATE_GROUPS.map(state => <Row key={state} of="stateColours" id={state}
+            name={t(state === 'failed' ? 'fleet-failed' : `state-${state}`)} colour={titles.stateColours[state]} chosen={state in titles.stateColours} />)}
         </div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+/** The colour of one kind's or state's head. A state without a choice has its mark's colour, so no swatch is on. */
+function Row({ of, id, name, colour, chosen }: { of: 'kindColours' | 'stateColours'; id: string; name: string; colour?: MachineColour; chosen: boolean }) {
+  const label = t('project-colour', { name });
+  return <div className="machine-colour" role="radiogroup" aria-label={label} {...{ [of === 'kindColours' ? 'data-kind-colour' : 'data-state-colour']: id }}>
+    <span className="min-w-0 flex-1 truncate">{label}</span>
+    <ColourSwatches label={label} colour={colour} chosen={chosen} choose={c => chooseHeadColour(of, id, c)} />
+  </div>;
 }

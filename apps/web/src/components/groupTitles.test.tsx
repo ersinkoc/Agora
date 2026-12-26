@@ -7,6 +7,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { chooseGroupLook, chooseTitleLook, GROUP_TITLES_KEY } from '../net/groupTitles';
 import type { MachineModel } from '../net/view';
+import { ColourDialogHost } from './ColourChoice';
 import { Explorer } from './Explorer';
 import GroupTitles from './GroupTitles';
 
@@ -62,7 +63,39 @@ it('the dialog chooses a look for all, one for a grouping and a kind\'s colour, 
   act(() => $<HTMLButtonElement>('[data-kind-colour=codex] [data-colour=mint]').click());
   const state = $<HTMLSelectElement>('[data-title-group=state]');
   act(() => { state.value = 'line'; state.dispatchEvent(new Event('change', { bubbles: true })); });
-  expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!)).toEqual({ v: 1, all: 'card', byGroup: { state: 'line' }, kindColours: { codex: 'mint' } });
+  expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!)).toEqual({ v: 1, all: 'card', byGroup: { state: 'line' }, kindColours: { codex: 'mint' }, stateColours: {} });
   act(() => { state.value = ''; state.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!).byGroup).toEqual({});
+});
+
+it('takes any colour for a kind and a state, keeps the solid head readable, and goes back to the automatic one', async () => {
+  act(() => { chooseTitleLook('solid'); root.render(<><GroupTitles agents={fleet} close={noop} /><ColourDialogHost /></>); });
+  const $ = <T extends Element>(css: string) => document.querySelector<T>(css)!;
+  const type = (text: string) => {
+    const field = $<HTMLInputElement>('[data-colour-dialog] input:not([type=color])');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const use = () => $<HTMLButtonElement>('[data-colour-dialog] button[type=submit]');
+  for (const [row, field, key] of [['state', 'stateColours', 'working'], ['kind', 'kindColours', 'claude']] as const) {
+    const at = `[data-${row}-colour=${key}]`;
+    expect($(`${at} [data-colour=auto]`)).toBeNull();
+    await act(async () => { await import('./ColourDialog'); $<HTMLButtonElement>(`${at} [data-colour=custom]`).click(); });
+    await act(async () => {});
+    expect(use().disabled).toBe(true);
+    act(() => type('#ff'));
+    expect(use().disabled).toBe(true);
+    act(() => type('FFFF00'));
+    act(() => use().click());
+    expect(document.querySelector('[data-colour-dialog]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!)[field][key]).toBe('#ffff00');
+    expect($(`${at} [data-colour=custom]`).getAttribute('aria-checked')).toBe('true');
+  }
+  list('state');
+  const head = host.querySelector<HTMLElement>('[data-group=working]')!;
+  expect(head.style.getPropertyValue('--group-colour')).toBe('#ffff00');
+  expect(head.style.getPropertyValue('--group-ink')).toBe('#000000');
+  act(() => root.render(<GroupTitles agents={fleet} close={noop} />));
+  for (const at of ['[data-state-colour=working]', '[data-kind-colour=claude]']) act(() => $<HTMLButtonElement>(`${at} [data-colour=auto]`).click());
+  expect(localStorage.getItem(GROUP_TITLES_KEY)).not.toMatch(/working|claude/);
 });

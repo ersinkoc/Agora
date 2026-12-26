@@ -55,7 +55,7 @@ describe('a project\'s colour', () => {
     expect(colour).toBeDefined();
     act(() => colour?.click());
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role=menu] [role=menuitemradio]')];
-    expect(items.map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual(['Teal', 'Violet', 'Sky', 'Mint']);
+    expect(items.map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual(['Teal', 'Violet', 'Sky', 'Mint', 'Custom colour…']);
     expect(items.filter((b) => b.getAttribute('aria-checked') === 'true').length).toBe(1);
     const other = items.find((b) => b.getAttribute('aria-checked') !== 'true' && !b.textContent?.toLowerCase().includes(headingColour('id:beta') ?? '-')) as HTMLButtonElement;
     const name = (other.getAttribute('aria-label') ?? other.textContent ?? '').trim().toLowerCase();

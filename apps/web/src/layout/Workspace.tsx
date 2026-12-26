@@ -1,7 +1,8 @@
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
+import { customVar, isCustom } from '../themes/custom';
+import { assignMachineColours, knownMachineIds, machineColourVar, swatchColour, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
@@ -316,7 +317,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const agentName = <><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</>;
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}
-        data-project-tint={colour} style={colour && ({ '--project': machineColourVar(colour), '--project-strength': `var(--project-${colour}-tint, var(--tint))` } as CSSProperties)}>
+        data-project-tint={colour} style={colour && ({ '--project': swatchColour(colour), '--project-strength': isCustom(colour) ? customVar(colour, 'pane') : `var(--project-${colour}-tint, var(--tint))` } as CSSProperties)}>
         {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}

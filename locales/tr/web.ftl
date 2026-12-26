@@ -3118,6 +3118,13 @@ machine-frame-colour = { $name } için çerçeve rengi
 machine-frame-colour-label = Çerçeve rengi
 # t-571: Proje başlığındaki, projenin bu cihazdaki rengini değiştiren menü.
 project-colour = { $name } rengi
+# Bir makine, proje, agent türü ya da durum için herhangi bir renk: karesi, penceresi ve otomatik renge dönüş.
+colour-custom = Özel renk…
+colour-auto = Otomatik renge dön
+colour-pick = Renk seç
+colour-code = Renk kodu
+colour-code-hint = Altı rakam ya da a ile f arasında harf, örneğin #1f8fff.
+colour-use = Bu rengi kullan
 # Proje bazında sol liste (docs/ux/sidebar-projects.md, ADR-0157).
 sidebar-projects-title = Projeler
 sidebar-pinned = Sabitlenenler

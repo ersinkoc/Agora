@@ -180,12 +180,16 @@ maintainer chose from a sketch of four looks and asked for all of them:
   **Solid**: the full colour, its words in the surface's. **Line**: a coloured line under the head, and the name in the colour.
 - **Classic** is the head as it always was, and stays until a person chooses.
 - One look is for every grouping (Machine, Project, Agent, State), and each can have its own.
-- The colour is the group's own: a machine's frame colour (chosen on its page), a project's colour (its menu), a state's colour (fixed), and for
-  a kind of agent one of the same four colours, no two alike while they last, that can be changed in the dialog. What has no project or no
-  kind is grey.
+- The colour is the group's own: a machine's frame colour (chosen on its page), a project's colour (its menu), a state's own colour, and for
+  a kind of agent one of the same four colours, no two alike while they last. A kind's and a state's can be changed in the dialog. What has
+  no project or no kind is grey.
+- **Any colour** (ADR-0113, the amendment of 2026-12-26): wherever a colour is chosen, **Custom colour…** beside the four opens the
+  browser's own picker and a field for the colour's code, and a chosen colour can go back to the automatic one. The head stays readable
+  whatever the colour (`themes/custom.ts`): black or white words on a solid head, and a line, an icon or a name moved towards the text's
+  colour where the chosen one would be lost on the theme. A state's mark keeps its own colour.
 
 It opens from Agent card designs, **Group titles**; a choice shows at once. It is kept on this device under `fleet.groupTitles.v1`,
-`{ v: 1, all, byGroup, kindColours }` (`net/groupTitles.ts`). That is a key of its own because an older window that saves the card designs
+`{ v: 1, all, byGroup, kindColours, stateColours }` (`net/groupTitles.ts`). That is a key of its own because an older window that saves the card designs
 drops fields it does not know. The Needs you, Other agents and Closed sections are no groups of a grouping and keep their heads.
 `scripts/e2e-agents-list-fit.mjs` measures every look in every grouping at 220 and 288 px in both themes: nothing leaves the head, and its
 words have a contrast of 4.5:1 at least.
@@ -193,4 +197,5 @@ words have a contrast of 4.5:1 at least.
 Under the pointer a head keeps its own colour, a step towards the text's; the solid one moves away from the words written on it and takes a
 thin line, so it never reads worse there (t-15591). A colour that needs other words than the surface's
 brings them as `--group-ink`, and its ground under the pointer as `--group-lift`. The same script points at every head and its button, presses it and reaches
-it by the keyboard, in eight themes of both layouts, and measures what is painted.
+it by the keyboard, in eight themes of both layouts, and measures what is painted, and does so for five hard custom colours: yellow, white,
+black, red and grey.

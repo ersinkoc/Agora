@@ -24,13 +24,17 @@ describe('a machine card\'s frame colour', () => {
     expect(groups.length).toBe(2);
     const laptop = [...groups].find((g) => g.getAttribute('aria-label')?.includes('laptop')) as HTMLElement;
     const swatches = [...laptop.querySelectorAll<HTMLButtonElement>('[role=radio]')];
-    expect(swatches.map((b) => b.dataset.colour)).toEqual([...MACHINE_COLOURS]);
+    expect(swatches.map((b) => b.dataset.colour)).toEqual([...MACHINE_COLOURS, 'custom']);
     expect(swatches.filter((b) => b.getAttribute('aria-checked') === 'true').length).toBe(1);
     const other = swatches.find((b) => b.getAttribute('aria-checked') !== 'true') as HTMLButtonElement;
     act(() => other.click());
     expect(assignMachineColours(['laptop', 'desk']).get('laptop')).toBe(other.dataset.colour);
     expect(window.localStorage.getItem(MACHINE_COLOURS_KEY)).toContain('laptop');
     expect(laptop.querySelector('[aria-checked=true]')?.getAttribute('data-colour')).toBe(other.dataset.colour);
+    // The way back shows only for a chosen colour, and forgets the choice.
+    act(() => laptop.querySelector<HTMLButtonElement>('[data-colour=auto]')!.click());
+    expect(window.localStorage.getItem(MACHINE_COLOURS_KEY)).not.toContain('laptop');
+    expect(laptop.querySelector('[data-colour=auto]')).toBeNull();
   });
 
   it('takes a machine\'s own colour when another machine had it first', () => {

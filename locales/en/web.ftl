@@ -3280,6 +3280,13 @@ machine-frame-colour = Frame colour of { $name }
 machine-frame-colour-label = Frame colour
 # t-571: the menu on a Project heading that changes the project's colour on this device.
 project-colour = Colour of { $name }
+# Any colour, for a machine, a project, a kind of agent or a state: its swatch, its dialog, and the way back to the automatic one.
+colour-custom = Custom colour…
+colour-auto = Back to the automatic colour
+colour-pick = Pick a colour
+colour-code = Colour code
+colour-code-hint = Six digits or letters from a to f, such as #1f8fff.
+colour-use = Use this colour
 # The left list by project (docs/ux/sidebar-projects.md, ADR-0157).
 sidebar-projects-title = Projects
 sidebar-pinned = Pinned

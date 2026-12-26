@@ -9,7 +9,8 @@ import { useStartGrantAccess } from '../net/startGrant';
 import { StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, useMachineStartGrants, type StartGrantAsk } from './StartGrants';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './AutoTakeover';
 import { shownState } from './StateBadge';
-import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
+import { ColourSwatches } from './ColourChoice';
+import { assignMachineColours, chooseMachineColour, knownMachineIds, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { FleetUpdate } from './FleetUpdate';
@@ -532,17 +533,14 @@ function SelfUpdate({ m }: { m: MachineModel }) {
   </div>;
 }
 
-/** ADR-0113 amendment: the machine's frame colour on this device, one of the palette's, as a row of swatches (a radio group). */
+/** ADR-0113 amendment: the machine's frame colour on this device, one of the palette's or any other, as a row of swatches (a radio group). */
 function FrameColour({ machine, colour }: { machine: MachineModel; colour: MachineColour }) {
+  const label = t('machine-frame-colour', { name: visible(machine.name) });
+  const chosen = machine.id in useMachineColours().machines;
   return (
-    <div className="machine-colour" role="radiogroup" aria-label={t('machine-frame-colour', { name: visible(machine.name) })}>
+    <div className="machine-colour" role="radiogroup" aria-label={label}>
       <span className="text-xs text-muted">{t('machine-frame-colour-label')}</span>
-      {MACHINE_COLOURS.map((c) => (
-        <button key={c} type="button" role="radio" aria-checked={c === colour} title={t(`theme-agent-colour-${c}`)} aria-label={t(`theme-agent-colour-${c}`)}
-          className="machine-colour__swatch" data-colour={c} onClick={() => chooseMachineColour(machine.id, c)}>
-          <span aria-hidden style={{ background: machineColourVar(c) }} />
-        </button>
-      ))}
+      <ColourSwatches label={label} colour={colour} chosen={chosen} choose={(c) => chooseMachineColour(machine.id, c)} />
     </div>
   );
 }

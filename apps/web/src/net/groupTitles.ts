@@ -2,21 +2,22 @@
 // group's colour. Kept on this device under a key of its own: an older window that saves the card designs would drop a field it does
 // not know.
 import { GROUP_BYS, type GroupBy } from './fleet';
-import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
+import { assignColours, choiceStore, parseChoices, withChoice, type MachineColour } from './machineColour';
 
 export const TITLE_LOOKS = ['tint', 'card', 'solid', 'line'] as const;
 /** `classic` is the head without a card. */
 export type TitleLook = 'classic' | (typeof TITLE_LOOKS)[number];
-/** `all` is every grouping's look, `byGroup` a grouping's own, `kindColours` the colours chosen for kinds of agent. A machine's and a
- *  project's colour stay in their own stores (machineColour.ts, projectColour.ts); a state has the colour of its mark. */
-export interface GroupTitles { v: 1; all: TitleLook; byGroup: Partial<Record<GroupBy, TitleLook>>; kindColours: Record<string, MachineColour> }
+/** `all` is every grouping's look, `byGroup` a grouping's own, `kindColours` and `stateColours` the colours chosen for kinds of agent and
+ *  for states. A machine's and a project's colour stay in their own stores (machineColour.ts, projectColour.ts); a state without a choice
+ *  has the colour of its mark. */
+export interface GroupTitles { v: 1; all: TitleLook; byGroup: Partial<Record<GroupBy, TitleLook>>; kindColours: Record<string, MachineColour>; stateColours: Record<string, MachineColour> }
 export const GROUP_TITLES_KEY = 'fleet.groupTitles.v1';
 
 const known = (look: unknown): look is TitleLook => look === 'classic' || (TITLE_LOOKS as readonly unknown[]).includes(look);
 
 /** Reads a stored value; anything it does not know is left out. */
 export function parseGroupTitles(text: string | null | undefined): GroupTitles {
-  const out: GroupTitles = { v: 1, all: 'classic', byGroup: {}, kindColours: parseChoices(text, 'kindColours', 256) };
+  const out: GroupTitles = { v: 1, all: 'classic', byGroup: {}, kindColours: parseChoices(text, 'kindColours', 256), stateColours: parseChoices(text, 'stateColours', 32) };
   try {
     const v = JSON.parse(text || '{}') as { v?: unknown; all?: unknown; byGroup?: Record<string, unknown> } | null;
     if (v?.v !== 1) return out;
@@ -42,9 +43,10 @@ export function chooseGroupLook(by: GroupBy, look: TitleLook | undefined): void 
   else delete byGroup[by];
   store.set({ ...now, byGroup });
 }
-export function chooseKindColour(kind: string, colour: MachineColour): void {
+/** Chooses the colour of a kind's or a state's head; none is its automatic one again. */
+export function chooseHeadColour(of: 'kindColours' | 'stateColours', key: string, colour: MachineColour | undefined): void {
   const now = store.latest();
-  store.set({ ...now, kindColours: { ...now.kindColours, [kind]: colour } });
+  store.set({ ...now, [of]: withChoice(now[of], key, colour) });
 }
 
 /** The colours of the kinds a window knows, no two alike while the palette lasts, as machines and projects have theirs. */

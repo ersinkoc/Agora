@@ -1,18 +1,26 @@
 // Keeping the frame colours a person chose for machines and projects the same on all their devices (ADR-0113, "frame colours are kept
 // the same on a person's devices"). The hub keeps one value per person under the key `frame_colours`, opaque to it. This window writes
-// it and checks every entry in it again on load: a colour must be one of the four frame colours.
+// it and checks every entry in it again on load: a colour must be one of the four frame colours or `#rrggbb`.
 //
 // The value, format 1 (JSON, ids in code point order so the same choices give the same bytes on every device):
 //   { "agora-frame-colours": 1, "machines": { "<id>": { "colour", "at" } }, "projects": { "<id>": { "colour", "at" } } }
+// A custom colour (`#rrggbb`) stands in a field of its own beside them, `"custom": { "machines": {…}, "projects": {…} }` with the same
+// entries, and the nearest of the four names is in its place above, with the same time. A window from before custom colours cannot read
+// one and would write its own older choice over it; so it shows the near name and carries `custom` along unread. The later of the two
+// entries counts, the custom one on a tie: a name chosen, or a choice taken back, in such a window wins. Removal marks are in both.
+//
 // An empty `colour` is a removal mark: the person went back to the default colour at `at`. Merging is by id, the later `at` wins, the
 // hub's on a tie, a time believed only up to the hub's now plus five minutes (`settingsSync.ts`). An entry this window cannot read is
 // not applied; it is written back as it was, unless this browser has a choice of its own for that id.
 //
 // Inside, one list serves both maps: a machine `m` is the id `m:<id>`, a project `p` is `p:<id>`.
 import { SAFE } from '../plugins/safe';
+import { isCustom } from '../themes/custom';
 import { themeSync } from '../themes/sync';
+import { oklch } from '../themes/derived';
+import { AGENT_COLOURS } from '../themes/tokens';
 import { type FrameColourAt, type FrameKind, frameColourTimes, setFrameColourTimes, watchColourTimes } from './frameColourAt';
-import { MACHINE_COLOURS, type MachineColour, byCodePoint, machineColourChoices, setMachineColourChoices, subscribeMachineColours, watchMachineColours } from './machineColour';
+import { type ColourName, isColourName, MACHINE_COLOURS, type MachineColour, byCodePoint, machineColourChoices, setMachineColourChoices, subscribeMachineColours, watchMachineColours } from './machineColour';
 import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, mergeByTime } from './settingsSync';
 import { projectColourChoices, setProjectColourChoices, subscribeProjectColours, watchProjectColours } from './projectColour';
 import { foldProjectEntries, foldProjectId } from './projectIds';
@@ -35,8 +43,16 @@ export interface FrameEntry { colour: MachineColour | ''; at: number }
 export type FrameEntries = ReadonlyMap<string, FrameEntry>;
 const PREFIX = { machines: 'm:', projects: 'p:' } as const;
 const KINDS: readonly FrameKind[] = ['machines', 'projects'];
+const CUSTOM = { machines: 'customMachines', projects: 'customProjects' } as const;
 
-const isColour = (c: unknown): c is MachineColour => typeof c === 'string' && (MACHINE_COLOURS as readonly string[]).includes(c);
+/** The named colour nearest to one, for windows from before custom colours. */
+export function nearestName(c: MachineColour): ColourName {
+  if (!isCustom(c)) return c;
+  const hue = (h: string) => { const [, chroma, turn] = oklch(h); const r = (turn * Math.PI) / 180; return [chroma * Math.cos(r), chroma * Math.sin(r)] as const; };
+  const from = hue(c);
+  const far = (n: ColourName) => { const to = hue(AGENT_COLOURS.dark[n]); return (to[0] - from[0]) ** 2 + (to[1] - from[1]) ** 2; };
+  return MACHINE_COLOURS.reduce((best, n) => (far(n) < far(best) ? n : best));
+}
 
 export interface RemoteColours { items: Map<string, FrameEntry>; extra?: Raw }
 export type ReadColours = { ok: true; remote: RemoteColours } | { ok: false; newer: true };
@@ -66,20 +82,26 @@ export function readColours(text: string): ReadColours {
   if (typeof format !== 'number' || !Number.isInteger(format) || format < 1) return { ok: true, remote: NOTHING };
   if (format > FORMAT) return { ok: false, newer: true };
   const items = new Map<string, FrameEntry>();
-  const unread: Record<string, Raw> = { machines: {}, projects: {} };
-  for (const kind of KINDS) {
-    const map = value[kind];
-    if (!isObject(map)) continue;
+  const unread: Record<string, Raw> = { machines: {}, projects: {}, customMachines: {}, customProjects: {} };
+  const custom = isObject(value.custom) ? value.custom : {};
+  const readMap = (kind: FrameKind, map: unknown, left: Raw, known: (c: unknown) => boolean) => {
+    if (!isObject(map)) return;
     for (const [id, e] of Object.entries(map)) {
-      const ok = isObject(e) && id.length > 0 && idBytes(id) <= MAX_ID && (e.colour === '' || isColour(e.colour));
-      if (!ok) { unread[kind]![id] = e; continue; }
-      const at = Number((e as Raw).at);
-      items.set(PREFIX[kind] + id, { colour: (e as Raw).colour as FrameEntry['colour'], at: Number.isFinite(at) && at > 0 ? at : 0 });
+      const ok = isObject(e) && id.length > 0 && idBytes(id) <= MAX_ID && (e.colour === '' || known(e.colour));
+      if (!ok) { left[id] = e; continue; }
+      const n = Number((e as Raw).at);
+      const at = Number.isFinite(n) && n > 0 ? n : 0;
+      const before = items.get(PREFIX[kind] + id);
+      if (!before || at >= before.at) items.set(PREFIX[kind] + id, { colour: (e as Raw).colour as FrameEntry['colour'], at });
     }
+  };
+  for (const kind of KINDS) {
+    readMap(kind, value[kind], unread[kind]!, isColourName);
+    readMap(kind, custom[kind], unread[CUSTOM[kind]]!, isCustom);
   }
   const extra: Raw = {};
-  for (const k of Object.keys(value).filter((k) => k !== FORMAT_KEY && k !== 'machines' && k !== 'projects').sort()) extra[k] = value[k];
-  if (Object.keys(unread.machines!).length + Object.keys(unread.projects!).length > 0) extra[UNREAD] = unread;
+  for (const k of Object.keys(value).filter((k) => k !== FORMAT_KEY && k !== 'machines' && k !== 'projects' && k !== 'custom').sort()) extra[k] = value[k];
+  if (Object.values(unread).some((m) => Object.keys(m).length > 0)) extra[UNREAD] = unread;
   return { ok: true, remote: { items: trimFrameEntries(items), ...(Object.keys(extra).length > 0 ? { extra } : {}) } };
 }
 
@@ -89,14 +111,20 @@ export function valueOf(items: FrameEntries, extra?: Raw): Raw {
   const unread = isObject(rest[UNREAD]) ? (rest[UNREAD] as Record<string, Raw>) : {};
   delete rest[UNREAD];
   const out: Raw = { [FORMAT_KEY]: FORMAT };
-  for (const kind of KINDS) {
-    const own = [...items].filter(([id]) => id.startsWith(PREFIX[kind])).map(([id, e]) => [id.slice(PREFIX[kind].length), { colour: e.colour, at: e.at }] as const);
+  const custom: Raw = {};
+  const mapOf = (held: unknown, own: [string, unknown][], mine: ReadonlySet<string>): Raw => {
     const all = new Map<string, unknown>(own);
-    const held = isObject(unread[kind]) ? (unread[kind] as Raw) : {};
-    for (const [id, raw] of Object.entries(held)) if (!all.has(id)) all.set(id, raw);
-    out[kind] = Object.fromEntries([...all].sort((a, b) => byCodePoint(a[0], b[0])));
+    for (const [id, raw] of Object.entries(isObject(held) ? held : {})) if (!mine.has(id)) all.set(id, raw);
+    return Object.fromEntries([...all].sort((a, b) => byCodePoint(a[0], b[0])));
+  };
+  for (const kind of KINDS) {
+    const own = [...items].filter(([id]) => id.startsWith(PREFIX[kind])).map(([id, e]) => [id.slice(PREFIX[kind].length), e] as const);
+    const mine = new Set(own.map(([id]) => id));
+    out[kind] = mapOf(unread[kind], own.map(([id, e]) => [id, { colour: e.colour && nearestName(e.colour), at: e.at }]), mine);
+    const map = mapOf(unread[CUSTOM[kind]], own.filter(([, e]) => !e.colour || isCustom(e.colour)).map(([id, e]) => [id, { colour: e.colour, at: e.at }]), mine);
+    if (Object.keys(map).length > 0) custom[kind] = map;
   }
-  return { ...out, ...rest };
+  return { ...out, ...(Object.keys(custom).length > 0 ? { custom } : {}), ...rest };
 }
 
 /** The union of this browser's choices and the hub's: by id the later time, the hub's on a tie; every time cut back to `limit`. Pure. */

@@ -3,7 +3,7 @@
 // commit, or its portable id), so every checkout and worktree of one project share the colour.
 import { useMemo } from 'react';
 import { stampFrameColour } from './frameColourAt';
-import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
+import { assignColours, choiceStore, parseChoices, withChoice, type MachineColour } from './machineColour';
 import { foldProjectEntries, foldProjectId } from './projectIds';
 
 /** The colours chosen on this device: `{ v: 1, projects: { <project id>: <colour> } }`. */
@@ -57,11 +57,11 @@ export function useProjectColourOf(agents: readonly { projectId?: string }[]): (
   }, [key, chosen]);
 }
 
-/** Chooses a project's colour on this device (every choice is kept, like a machine's). */
-export function chooseProjectColour(projectId: string, colour: MachineColour): void {
+/** Chooses a project's colour on this device (every choice is kept, like a machine's); none is its automatic one again. */
+export function chooseProjectColour(projectId: string, colour: MachineColour | undefined): void {
   const id = foldProjectId(projectId);
   stampFrameColour('projects', id);
-  store.set({ v: 1, projects: { ...store.latest().projects, [id]: colour } });
+  store.set({ v: 1, projects: withChoice(store.latest().projects, id, colour) });
 }
 
 /** The project colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */
@@ -73,3 +73,6 @@ export const subscribeProjectColours = store.subscribe;
 export function useProjectColours(): ProjectColours {
   return store.use();
 }
+
+/** Whether a person chose this project's colour here. */
+export const hasProjectColour = (projectId: string): boolean => foldProjectId(projectId) in store.get().projects;

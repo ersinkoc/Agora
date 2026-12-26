@@ -47,7 +47,7 @@ import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardDesigns';
 import { titleProps, TitleMark } from './GroupTitle';
 import { kindColours, titleLook, useGroupTitles } from '../net/groupTitles';
-import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours } from '../net/machineColour';
+import { assignMachineColours, knownMachineIds, useMachineColours } from '../net/machineColour';
 import { showsNoAsk } from './NoAskBadge';
 import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
 import { cardLineCount, cardViews, layoutOf, showsEnd, useCardLook, useCards } from './cardLayouts';
@@ -276,9 +276,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     : by === 'kind' ? kindColours(fleet.map(agentKindOf), titles) : undefined, [carded, by, machines, fleet, machineColours, titles]);
   const headOf = (key: string) => {
     if (!carded) return {};
-    if (by === 'state') return titleProps(headLook, key === 'failed' ? 'var(--danger)' : `var(--state-${key})`);
+    if (by === 'state') return titleProps(headLook, titles.stateColours[key] ?? (key === 'failed' ? 'var(--danger)' : `var(--state-${key})`));
     const colour = by === 'project' ? key && (projectColour(key) ?? assignProjectColours([key]).get(key)) : headColours?.get(key);
-    return titleProps(headLook, colour ? machineColourVar(colour) : undefined);
+    return titleProps(headLook, colour || undefined);
   };
   // Naming an agent (net/agentNames.ts): the card being named, kept here by id so a fleet update or a windowed row does not lose it,
   // and by its place, since in the old frame an agent that needs you is listed twice (in Needs you and in its group) and only the card

@@ -1,3 +1,4 @@
+import { customTheme } from './custom';
 import { chooseIconSet } from '../components/iconSets';
 import {
   CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type CardLook, type Chrome, type FloorItem, type LookExtras,
@@ -485,5 +486,6 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
   if (contrastTheme) { data[chromeData('layout')] = 'flat'; data[chromeData('glow')] = 'none'; }
   for (const k of CHROME_DATA) setData(root, k, data[k]);
   chooseIconSet(data.icons); // t-6699: a set other than `lines` is drawn once its chunk has loaded
+  customTheme(root, tokens, s);
   root.dataset.theme = s; // the scheme's shadows, `color-scheme` and the terminal's palette follow it
 }

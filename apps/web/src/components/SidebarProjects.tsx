@@ -62,7 +62,7 @@ export function useProjectMenu(row: Pick<SidebarProject, 'key' | 'name' | 'pinne
   const [quotaOpen, setQuotaOpen] = useState(false);
   const own: MenuItem[] = [
     ...(keepable(row.key) ? [{ label: t(row.pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(row.key, !row.pinned, row.name) }] : []),
-    ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(row.key, colour) }] : []),
+    ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(row.key, row.name, colour) }] : []),
     ...((quota || quotaView) && keepable(row.key) ? [{ label: t('project-quota-menu'), run: () => setQuotaOpen(true) }] : []),
     ...(keepable(row.key) ? [{ label: t('project-remove'), divider: true, run: onRemove }] : []),
   ];

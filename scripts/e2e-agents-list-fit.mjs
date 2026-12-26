@@ -360,6 +360,50 @@ try {
     }
     await ctx.close();
   }
+  // A custom colour: five hard ones on machines, projects and states, in every look and both themes, at rest and under the pointer. The
+  // words have 4.5:1 on the head, the group's mark, its folder and its line 3:1.
+  const HARD = ['#ffff00', '#ffffff', '#000000', '#ff0000', '#808080'];
+  for (const scheme of ['dark', 'light']) for (const look of ['tint', 'card', 'solid', 'line']) for (const by of ['machine', 'project', 'state']) for (const turn of by === 'state' ? [0, 2] : [0, 1, 3]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
+    const page = await ctx.newPage();
+    await page.addInitScript(([s, l, hard]) => {
+      const of = (ids) => Object.fromEntries(ids.map((id, i) => [id, hard[i % hard.length]]));
+      localStorage.setItem('agora.theme', s);
+      localStorage.setItem('fleet.groupTitles.v1', JSON.stringify({ v: 1, all: l, stateColours: of(['needs-you', 'working', 'idle']) }));
+      localStorage.setItem('agora.machineColours.v1', JSON.stringify({ v: 1, machines: of(['laptop', 'build']) }));
+      localStorage.setItem('agora.projectColours.v1', JSON.stringify({ v: 1, projects: of(['id:webshop', 'id:portal']) }));
+    }, [scheme, look, [...HARD.slice(turn), ...HARD.slice(0, turn)]]);
+    await page.goto(`${base}?w=288&by=${by}`);
+    await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-title-look]').length > 0);
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    const least = { rest: 99, hovered: 99, mark: 99 };
+    const heads = page.locator('[data-title-look] > .ide-group__head');
+    for (let i = 0; i < await heads.count(); i++) for (const when of ['rest', 'hovered']) {
+      if (when === 'hovered') { await heads.nth(i).hover(); await page.waitForTimeout(200); } else await page.mouse.move(900, 800);
+      const got = await heads.nth(i).evaluate((head, lined) => {
+        const cx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const light = (...colours) => {
+          for (const c of colours) { cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); }
+          const [r, g, b] = [...cx.getImageData(0, 0, 1, 1).data].map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        const css = (el) => getComputedStyle(el);
+        const ground = css(head).backgroundColor;
+        const words = [head.querySelector('[data-group-name]'), head.querySelector('[data-group-counts]')].filter(Boolean).map((w) => ratio(light(css(w).color), light(ground)));
+        const mark = head.querySelector('.group-title__mark');
+        const marks = mark ? [ratio(light(css(mark.querySelector('svg') ?? mark).color), light(ground, css(mark).backgroundColor))] : [];
+        if (lined) marks.push(ratio(light(css(head).borderBottomColor), light(ground)));
+        return { words: Math.min(...words), marks: Math.min(99, ...marks) };
+      }, look === 'line');
+      least[when] = Math.min(least[when], got.words);
+      least.mark = Math.min(least.mark, got.marks);
+    }
+    await page.mouse.move(900, 800);
+    check(least.rest >= 4.5 && least.hovered >= 4.5 && least.mark >= 3, `${scheme}, ${look} heads by ${by} in hard colours from ${HARD[turn]}: words ${least.rest.toFixed(2)}, hovered ${least.hovered.toFixed(2)}, marks ${least.mark.toFixed(2)}`);
+    if (shots) await page.locator('#list').screenshot({ path: join(shots, `custom-colour-${look}-${by}-${turn}-${scheme}.png`) });
+    await ctx.close();
+  }
   // t-13658: the counts grow while the head keeps its width (CI run 51255152750 waited 30 s for a fold that never came): they fold all the
   // same, and never squeeze the project's name.
   {

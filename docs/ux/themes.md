@@ -526,7 +526,8 @@ a machine or a project (`docs/ux/main-window.md`) is a fifth settings value, the
 devices under "Keep my themes the same on my devices": on, a colour chosen here shows on the other devices when they come back into view;
 off, or in safe mode, nothing is read or written and the colours stay per device, as before.
 - **The value** (`apps/web/src/net/frameColoursSync.ts`): `{ "agora-frame-colours": 1, "machines": { "<id>": { "colour", "at" } }, "projects": { ... } }`,
-  ids in code point order. A colour is one of `teal`, `violet`, `sky`, `mint`; an empty `colour` is a mark that the person went back
+  ids in code point order. A colour is one of `teal`, `violet`, `sky`, `mint`; a custom one (`#rrggbb`) stands under
+  `custom.machines` or `custom.projects`, with the nearest of the four in its place for an older window; an empty `colour` is a mark that the person went back
   to the default colour at `at`. At most 250 entries for each map, the oldest first out.
 - **Merging** is by id: the later `at` wins, the hub's on a tie, a time believed only up to the hub's now plus 5 minutes. The local
   stores (`agora.machineColours.v1`, `agora.projectColours.v1`) stay what the window draws from; the time of each choice is kept beside

@@ -21,6 +21,7 @@ import { approvalName } from './net/approvalText';
 import { CommandPalette, paletteAgent, type PaletteItem } from './components/CommandPalette';
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
+import { ColourDialogHost } from './components/ColourChoice';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { demoData, loadedDemo, useDemo } from './demoData';
 import { QuotaProvider } from './components/Quota';
@@ -2291,6 +2292,7 @@ export function App() {
       }} />}
       {/* t-3729: the one right-click menu open now, from any part of the window. */}
       <ContextMenuHost />
+      <ColourDialogHost />
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
       {SAFE && <SafeModeNote />}

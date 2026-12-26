@@ -270,7 +270,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
         const colour = colourOf(group.id);
         return [
           { label: t(pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(group.id, !pinned, name) },
-          ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(group.id, colour) }] : []),
+          ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(group.id, name, colour) }] : []),
           { label: t('project-remove'), divider: true, run: () => removal.ask({ key: group.id, name }) },
         ];
       }) : {};
