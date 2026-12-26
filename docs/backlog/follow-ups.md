@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **rusqlite 0.44 with SQLite 3.55.0 is ready and waits** (t-15583, decided 2026-12-26): a first .0 release of 2026-12-07 under the store
+  that holds everything, and its notes name nothing we miss in 3.54.1. The first of these opens it again: SQLite 3.55.1, a security notice
+  on 3.54.1, or 1 March 2027. The patch is on the card and on the Mac (`~/.cache/agt36/t15583/36-rusqlite.patch`, sha256
+  `28e4afa17d88…`): two places compare `extended_code.get()`. Measured on macOS: the released 0.3.103 and the new program open, write, back up
+  and restore each other's store; a standby's copy follows between old and new both ways; with 7,000,000 events (720 MB) a start takes 1.97 s
+  in both, a backup 1.17 s before and 1.22 s after. Not run: Linux, Windows, a hub under steady load.
 - **`ring` is on its way out of rustls** (t-15579, **decision**). From 0.23.48 rustls marks `ring::default_provider()` as deprecated, because
   `ring` has no post-quantum key exchange, and ureq 3.6 asks for such a rustls. We name `ring` in about 40 places, so rustls stays at
   0.23.47 and ureq at 3.5.2 until an ADR says whether we move to aws-lc (a C build on every system, a larger program) or stay.
