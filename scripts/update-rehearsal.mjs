@@ -569,10 +569,19 @@ class Hub {
       }
       return all;
     };
+    // What a person has read (`read_marks`) goes on while their window is open: a later version of it is as good when it still has every
+    // mark, none of them earlier.
+    const marksWentOn = (x, now) => {
+      const row = JSON.parse(x); if (row.key !== 'read_marks' || !row.user_id) return false;
+      const later = [...now ?? []].map((y) => JSON.parse(y)).find((y) => y.key === row.key && y.user_id === row.user_id);
+      if (!later || later.version <= row.version) return false;
+      const marks = (r) => JSON.parse(Buffer.from(r.value, 'hex').toString()), had = marks(row), has = marks(later);
+      return ['seen', 'cleared'].every((k) => Object.entries(had[k] ?? {}).every(([id, at]) => has[k]?.[id] >= at));
+    };
     // What is in `then` and not, as it was, in `now`: how many rows, and one of them.
     const lost = (then, now) => {
       if (then.sha) return now?.sha === then.sha && now.size === then.size ? [] : [`${then.size} rows up to ${then.upto}, now ${now?.size}, ${now?.sha === then.sha ? 'the same' : 'another'} hash`];
-      return [...then].filter((x) => !now?.has?.(x));
+      return [...then].filter((x) => !now?.has?.(x) && !marksWentOn(x, now));
     };
     // The nodes' own files: the ledger of agents by its agents, and the conversations, which only grow.
     const files = () => Object.fromEntries([desk, lin].map((m) => { const d = `${m.home}/data`; return [m.id, { ledger: read(`${d}/sessions/ledger.json`), talks: Object.fromEntries(fs.readdirSync(`${d}/transcripts`).map((f) => [f, read(`${d}/transcripts/${f}`)])), inboxes: Object.fromEntries(fs.readdirSync(`${d}/inboxes`).filter((f) => !f.includes('.')).map((f) => [f, read(`${d}/inboxes/${f}`)])) }]; }));
