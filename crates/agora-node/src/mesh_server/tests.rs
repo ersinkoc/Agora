@@ -10277,6 +10277,45 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-15601: a pass of the writer after an agent left the mesh leaves what was kept of its reading above the mark.
+    #[test]
+    fn a_pass_after_an_agent_left_keeps_what_it_had_read_above_its_mark() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [8u8; 16];
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("agora-above-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inboxes = dir.join("inboxes");
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        // The store without its writer thread: only this test's flush writes.
+        let (store, _) = crate::inbox_store::InboxStore::open(&inboxes, 200).unwrap();
+        *server.inbox_store.lock().unwrap() = Some(store);
+        server.bind_handoff_run(&a, "p", Some(run));
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        {
+            let mut m = server.mesh.lock().unwrap();
+            let mut last = 0;
+            for body in ["skipped", "read"] {
+                let sent = m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
+                last = sent[2..].parse().unwrap();
+            }
+            m.mark_page_read(&a, &[last]);
+        }
+        server.flush_inboxes();
+        let kept = || std::fs::read_to_string(inboxes.join(format!("{hex}.read-also"))).unwrap();
+        let before = kept();
+        assert_eq!(before.lines().count(), 2, "{before:?}");
+        server.unregister(&a);
+        server.flush_inboxes();
+        assert_eq!(kept(), before);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_agent_in_inbox_wait_is_counted_as_waiting() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

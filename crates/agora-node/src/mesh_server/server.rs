@@ -5210,7 +5210,7 @@ fn flush_locked(
         // t-15593: with the mark, what was read above it.
         let above: Vec<_> = wants
             .iter()
-            .map(|w| (w.agent.clone(), m.read_above(&w.agent)))
+            .filter_map(|w| Some((w.agent.clone(), m.read_above(&w.agent)?)))
             .collect();
         let passed_over = m.take_passed_over();
         let (got, marks): (Vec<_>, Vec<_>) = wants

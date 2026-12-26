@@ -3054,14 +3054,13 @@ impl Mesh {
         self.read_marks.get(agent).map(|m| m.upto)
     }
 
-    /// t-15593: what the node keeps of `agent`'s reading beside [`Self::read_mark`].
-    pub fn read_above(&self, agent: &AgentId) -> Above {
-        let mark = self.read_marks.get(agent);
-        mark.map(|m| Above {
+    /// t-15593: what the node keeps of `agent`'s reading beside [`Self::read_mark`]; `None` for an agent without a mark, one that left
+    /// the mesh too: what was kept of it stays as it is.
+    pub fn read_above(&self, agent: &AgentId) -> Option<Above> {
+        self.read_marks.get(agent).map(|m| Above {
             also: m.also.clone(),
             doubt: m.doubt,
         })
-        .unwrap_or_default()
     }
 
     /// ADR-0175 decision 6 (t-6332): the node gave `agent`'s model the fixed mail line ("You have N unread Agora mesh messages ...")
@@ -7412,7 +7411,7 @@ mod tests {
         assert_eq!(m.unread_direct_from(&id("a"), |_| true).0, 0, "no wake");
         assert!(m.overdue(u64::MAX, true).is_empty(), "no sender is told");
         // A second start before the agent asked, with a message that came in between.
-        let beside = m.read_above(&id("a"));
+        let beside = m.read_above(&id("a")).unwrap();
         assert_eq!(beside, above(&[], old[199]));
         let mut m = again(old[0] - 1, Some(beside));
         assert_eq!(m.unread(&id("a")), None);
@@ -7424,7 +7423,7 @@ mod tests {
         assert_eq!(page, [old[199] + 5]);
         assert_eq!(note.passed_over, Some((200, old[0] - 1)));
         assert_eq!(m.take_passed_over(), [(id("a"), 200)]);
-        assert_eq!(m.read_above(&id("a")), Above::default());
+        assert_eq!(m.read_above(&id("a")), Some(Above::default()));
         assert_eq!(turn(&mut m, Some(old[199]), 50).1, PageNote::default());
         assert_eq!(turn(&mut m, Some(old[0] - 1), 5).0, old[..5], "to look");
         // Without `since` too, and what is on the page is not said to be passed over.
@@ -7446,7 +7445,7 @@ mod tests {
         // One that ends below the mark leaves the doubt as it is.
         let mut m = again(old[9], Some(above(&[], old[199])));
         assert_eq!(turn(&mut m, Some(old[0]), 5).1, PageNote::default());
-        assert_eq!(m.read_above(&id("a")).doubt, old[199]);
+        assert_eq!(m.read_above(&id("a")).map(|k| k.doubt), Some(old[199]));
         // No more than a page holds: they stay unread and are handed.
         for (n, counted) in [(20, Some(20)), (21, None)] {
             let mut m = mesh();
@@ -7533,7 +7532,7 @@ mod tests {
         m.restore_read_mark(&id("a"), 5);
         m.restore_read_above(&id("a"), &above(&[3, 7], 0));
         assert_eq!(m.read_mark(&id("a")), Some(5));
-        assert_eq!(m.read_above(&id("a")), above(&[7], 0));
+        assert_eq!(m.read_above(&id("a")), Some(above(&[7], 0)));
     }
 
     #[test]

@@ -99,6 +99,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A way: say it in the window on the agent's row after the start, from the same plan.
   It needs a field: the smallest is a count of the person's deleted messages in `AgentUnreadChanged`, for a day when a schema step is
   open anyway. Since ADR-0211 it happens only to an agent that cannot be resumed.
+- **No test holds that a run's inbox is unbound or written before its agent leaves the mesh** (t-15601, by reading). `unregister` in
+  `crates/agora-node/src/mesh_server/server.rs` leaves the run bound in the inbox store; the live node unbinds it first (`publish_run`)
+  or writes first (`Drop`). Left first, the read mark on disk stays the one of the last pass, and what was read after it is shown once
+  more at the next start.
 - **Handle interrupted installer and release scratch files** (t-13756). The shell installer uses an exit trap and
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
