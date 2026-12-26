@@ -182,9 +182,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   until its next resume (which runs under a new id and heals it). On blackview no Claude agent's hook states have reached the hub
   since 12-17/18 (agent-279's count, m-…875); whether that is this or another cause is open. Measure at the next login-change fork:
   the session ledger's `session_mismatch` flag for that run says the hooks named another id.
-- **A "Continue one" of a conversation Claude Code moved in place, picked by its launch id, shows only the turns before the move**
-  (t-12337, t-12392). The agent's own resume follows the move and its Chat view and last reply read the moved file, but the session
-  list offers the launch id's file, which ends at the move; another agent that continues it gets the conversation up to there.
 - **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,
   agent-249's read). The six blocked rules give way to "· esc to interrupt" or a whole prompt box (a rule, the `❯` row, a rule) in
   the bottom 12 non-empty rows, and a real question draws neither, but a dialog short enough to leave quoted text of either above it
@@ -744,6 +741,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A one-machine board's card can still be lost when the node does not stop by itself** (t-15228). The answer to the agent comes before
   the write: the file is written every half second and at each stop. A crash, a kill or a power cut loses the changes since the last
   pass. Closing it means a write before each answer.
+  Measured on gmktec with a trial that writes before it answers (debug build, 2026-12-26), ms from the call to "made", middle / 95 %:
+
+  | agents and board | today | written first |
+  |---|---|---|
+  | one agent, small board | 0.5 / 0.8 | 18 / 34 |
+  | one agent, 500 cards | 0.4 / 0.6 | 35 / 50 |
+  | one agent, 3,500 cards | 0.9 / 1.1 | 147 / 164 |
+  | 40 agents at once, small board | 0.5 / 1.0 | 210 / 956 |
+  | 40 agents at once, 500 cards | 0.7 / 2.0 | 729 / 1,556 |
+
+  Writing first changes point 3 of the amendment, so it waits for the maintainer's word.
 - **A full disk can leave the second copy of the agents' list without a new agent's process** (ADR-0079 Amendments A and C). The spawn
   record's row goes once the ledger has the process in memory, also when that write, or the copy's, failed. If the node then stops before a
   write succeeds and the list itself is damaged, the agent is ended at the next start. Letting the row go only after the copy was written

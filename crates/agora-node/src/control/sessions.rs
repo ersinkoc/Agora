@@ -104,12 +104,7 @@ pub(super) fn refuse_held(
     found: &Listed,
 ) -> Result<(), Error> {
     let held = held(ctx, sup.running_sessions());
-    match session_list::open_state(
-        &found.id,
-        found.updated_at_ms,
-        &held,
-        crate::grants::now_ms(),
-    ) {
+    match session_list::open_state_of(found, &held, crate::grants::now_ms()) {
         session_list::Open::Held(_, agent) => Err(sup_err(SupervisorError::SessionInUse(agent))),
         _ => Ok(()),
     }

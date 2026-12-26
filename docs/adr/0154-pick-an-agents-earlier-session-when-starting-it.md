@@ -145,6 +145,13 @@ Where the build differs from the text above, by choice:
   ids of letters, digits, `.`, `_` and `-` on a command line (ADR-0060), so `[sessions] id_after = "/"` (engine 36) lists the
   part after the day, `sess_01M9…`; the check itself is unchanged and judges the result. No `launch_args`: the options of a new launch
   were not checked with `--resume`.
+- **A conversation the tool moved while it ran** (t-12337, t-15542, 2026-12-26). Claude Code may go on in a new file whose lines keep the
+  id the conversation began with, while `--resume` takes a file's name. With `[sessions] id_filename`, the row's id is the file's name when
+  that is an id, so continuing it brings the part after the move too. There is still one row: the earlier file, which ends at the move, is
+  left out. When the earlier file was written to after the move, both are listed, since each goes on by itself. An agent that runs the
+  conversation holds it under either id.
+  Known limit: when the conversation was continued once more from its first file and that one moved as well, two later files name the same
+  first conversation; only the newer is listed.
 
 ## Open questions
 

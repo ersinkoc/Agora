@@ -23,7 +23,11 @@ pub const TITLE_CHARS: usize = 80;
 /// One earlier session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
+    /// What the tool's resume command takes.
     pub id: String,
+    /// The id the conversation began with, which its lines name: another one than `id` when the tool moved the conversation into a new
+    /// file while it ran (t-12337). An agent that runs it is known by either.
+    pub conversation: String,
     /// From the line that names the session (`[sessions] time`), else 0.
     pub started_at_ms: u64,
     /// The file's modification time.
@@ -441,12 +445,23 @@ fn list_until(src: &Source, folder: &Path, only: Option<&str>, deadline: Instant
         let Some((id, started, title)) = read_head(&path, src, folder, &canon) else {
             continue;
         };
-        // One row per session: the newest file of it (they come newest first).
-        if out.iter().any(|l| l.id == id) || only.is_some_and(|o| o != id) {
+        // A tool that resumes by the file's name: a conversation it moved while it ran (its lines keep the first id) is continued by the
+        // name of the file it went on in, or the part after the move would be missing.
+        let conversation = id;
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| src.spec.id_filename && crate::session_files::is_uuid(s))
+            .map_or_else(|| conversation.clone(), str::to_string);
+        // One row per session: the newest file of it (they come newest first), and no file that ends where a listed one went on.
+        let over =
+            |l: &Listed| l.id == id || (l.conversation == conversation && l.id != l.conversation);
+        if out.iter().any(over) || only.is_some_and(|o| o != id) {
             continue;
         }
         out.push(Listed {
             id,
+            conversation,
             started_at_ms: started,
             updated_at_ms: updated,
             size_bytes: size,
@@ -582,6 +597,19 @@ pub fn open_state(
     }
 }
 
+/// [`open_state`] of a listed session: held by an agent that runs it under the id it began with, too.
+pub fn open_state_of(
+    l: &Listed,
+    held: &std::collections::HashMap<String, (Held, String)>,
+    now_ms: u64,
+) -> Open {
+    let of = |id: &str| open_state(id, l.updated_at_ms, held, now_ms);
+    match of(&l.id) {
+        by_id @ Open::Held(..) => by_id,
+        _ => of(&l.conversation),
+    }
+}
+
 /// Whether a picked session may be started: not one an agent of the node holds. An interrupted holder is brought back by its own Resume,
 /// so one conversation never has two agents (that would run two processes on it once both are started).
 pub fn may_start(open: &Open) -> bool {
@@ -644,7 +672,7 @@ pub fn wire(
     listed
         .into_iter()
         .map(|l| {
-            let (state, agent) = match open_state(&l.id, l.updated_at_ms, held, now_ms) {
+            let (state, agent) = match open_state_of(&l, held, now_ms) {
                 Open::None => (S::None, String::new()),
                 Open::Recent => (S::Recent, String::new()),
                 Open::Held(Held::Running, a) => (S::Running, a),
@@ -689,7 +717,7 @@ pub fn check_pick(
         .into_iter()
         .find(|l| l.id == session)
         .ok_or(PickRefused::NotFound)?;
-    match open_state(session, found.updated_at_ms, held, now_ms) {
+    match open_state_of(&found, held, now_ms) {
         Open::Held(_, agent) => Err(PickRefused::InUse(agent)),
         _ => Ok(found),
     }
@@ -914,6 +942,82 @@ title_skip = ["<"]
             list(&src, work.path(), Some(c)).is_empty(),
             "another folder's session is never found"
         );
+    }
+
+    /// t-15542: Claude Code moves a running conversation into a new file, whose lines go on naming the id it began with. The list offers
+    /// the file it went on in (`--resume` takes a file's name), once, and it is held while an agent runs it under either id.
+    #[test]
+    fn a_conversation_moved_in_place_is_offered_as_the_file_it_went_on_in() {
+        let home = tmp();
+        let work = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let proj = home.path().join(".k/projects/x");
+        let first = "11111111-1111-4111-8111-111111111111";
+        let moved = "22222222-2222-4222-8222-222222222222";
+        let again = "33333333-3333-4333-8333-333333333333";
+        let file = |id: &str| format!("{id}.jsonl");
+        let copy = |text: &str| {
+            let mut v: Value = serde_json::from_str(&user(&w, first, text, false)).expect("json");
+            v["forkedFrom"] = serde_json::json!({"sessionId": first, "messageUuid": "m-1"});
+            v.to_string()
+        };
+        let old = write(&proj, &file(first), &[user(&w, first, "before", false)]);
+        let on = write(
+            &proj,
+            &file(moved),
+            &[copy("before"), user(&w, first, "after", false)],
+        );
+        touch(&old, 900);
+        touch(&on, 600);
+        let m = manifest();
+        let mut spec = m.sessions.clone().expect("sessions");
+        spec.id_filename = true;
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec: &spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let ids = || -> Vec<String> {
+            list(&src, work.path(), None)
+                .into_iter()
+                .map(|l| l.id)
+                .collect()
+        };
+        assert_eq!(ids(), [moved], "one row, the later file");
+        assert_eq!(list(&src, work.path(), Some(moved)).len(), 1);
+        assert_eq!(list(&src, work.path(), Some(first)).len(), 1);
+
+        let now = millis(SystemTime::now());
+        for session in [first, moved] {
+            let held = held_by([("agent-1".to_string(), session.to_string())], []);
+            assert_eq!(
+                check_pick(&src, work.path(), moved, &held, now),
+                Err(PickRefused::InUse("agent-1".into()))
+            );
+            let row = &wire(list(&src, work.path(), None), &held, now)[0];
+            assert_eq!(row.open_agent_id, "agent-1");
+        }
+
+        // Moved once more: only the last one.
+        let last = write(
+            &proj,
+            &file(again),
+            &[copy("before"), user(&w, first, "later", false)],
+        );
+        touch(&last, 300);
+        assert_eq!(ids(), [again]);
+
+        // The first file went on after the moves (continued from it before this was known): both ways on are there.
+        touch(&old, 100);
+        assert_eq!(ids(), [first, again]);
+
+        // A copy a person made, under a name that is no id, stands for its conversation as before.
+        let mine = write(&proj, "backup.jsonl", &[user(&w, first, "before", false)]);
+        touch(&mine, 50);
+        assert_eq!(ids(), [first, again]);
     }
 
     /// ADR-0154 Amendment A: the shipped WrongStack chat kind lists the conversations its ACP server keeps, one JSON document each,
