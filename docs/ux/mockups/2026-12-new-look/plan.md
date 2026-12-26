@@ -3,6 +3,12 @@
 A proposal (t-15602). Nothing here starts before the maintainer has chosen the pictures. Sizes are a guess from the files' lengths:
 S is one file or two, M a page, L a page with its own state.
 
+## The rule over every picture
+
+What a person can allow, where, after seeing what, and with how many presses stays exactly as it is today (agent-305, 2026-12-26). A slice
+changes how a request looks, never that. Slices 6 and 8 walk [home-start-checklist.md](home-start-checklist.md) line by line, have a test for
+each of its decided points, and are read by agent-305 before they land.
+
 ## Rules that keep two agents out of one file
 
 1. **A page owns its files.** The table names them. Another page's file is changed only by its owner, on a request.
@@ -89,6 +95,106 @@ and the pages that follow have to pay for themselves by the hand-made parts they
 button and that nothing but an answer uses it; a test that `Meter` always has its number; `PictureChoice` by arrow keys and with a screen
 reader's names; the flat window layout and forced colours looked at once each. The amber's two fixed colours are tokens of their own that a
 theme cannot set, as the danger red is; that is a line in `docs/ux/themes.md` and in the visual language.
+
+## Slice 2 in detail: the shell
+
+Read on the tree of round 30. "Rows" of the table above counts what tests the shell itself; every other row of the window walks through it
+too: 65 of the 280 rows begin with a press on the icon bar.
+
+**First landing: the cut. Nothing visible changes.**
+
+| File today | Lines | Becomes |
+| --- | --- | --- |
+| `shell/places.tsx` | 371 | The list `PLACES` and nothing else. `AgentsPlace.tsx` (the list's head, the offline card, the trail), `BoardPlace.tsx` (the list of projects, quiet and removed ones, All projects, one project), `OfficePlace.tsx`; Home, Team chat, Machines, Usage and Settings have their own file already |
+| `components/Console.tsx` | 769 | One component that holds the panes, the panel and the bar's ⋯. Its ⋯ goes to `shell/topMore.tsx` with its rows, its bottom lines to `shell/notes.tsx`. The panes' state stays in one place: it is one state, and cutting it would be a change |
+| `phone/Phone.tsx` | 1170 | The frame, the bar and More stay. A module each for the request and its dock, Home, the agent, Projects, Office with the preview. After agent-69's phone cut, on top of it |
+| `App.tsx` | 2393 | The demo's data and the phone's switch of pages go out. The rest is this window's connection and stays |
+
+Tests that read these files as text have to follow: `amberOnlyNeedsYou.test.ts` counts by file name (six entries for these four), `boardScroll.test.tsx`
+reads `places.tsx`, `homeTerminalPalette.test.tsx` and `appSessionState.test.ts` read `App.tsx`. Proof as for the styles (t-15612): the same
+screens bit for bit, all reachable rows, the same bytes give or take the module heads.
+
+**Second landing: the look**, in this order, one commit each, the window whole after every one:
+
+1. **The bar.** Names, counts, groups, fold. `nav.ts`: `barWidth` 224 or 62 instead of 76 or 52. The stored `agora.shell.bar` keeps its
+   meaning (`icons` opens it folded). A browser that never chose gets the names, which reverses Amendment D move 1; that is part of
+   Amendment E and of the maintainer's yes. Under 640 px of height, and where the panes would fall under 480 px, it folds by itself.
+2. **The projects in the bar**, by today's rules and order (`useListedBoards`, `ProjectRow`): pinned, active; quiet and removed ones behind
+   All projects. The list beside Projects goes in the same commit, not before.
+3. **Search, ⋯ and Lock** into the bar; the page's head takes the trail and the panel's button; the top bar and `topFit.ts` go.
+4. **The bottom bar goes**, last, once each of its lines has its new place (below).
+5. **The right panel**: closed until opened, then open from place to place; `Inspector.tsx`, `ClipboardPanel.tsx`, `ToolPanes.tsx` get their
+   heads. `agora.shell.sidebar.v1` holds a choice per place today; a stored "open" still opens it there.
+
+**What the code holds and the drawing did not show.** Found while writing this, and drawn now (`bars`).
+
+| Today | Proposed |
+| --- | --- |
+| Bottom bar: an agent being installed, a machine updating, a task handed on | One line above the bar's foot while it lasts, with "+N", opening the same page as today |
+| Bottom bar: "Updated", Reload; a typing permission for a whole project or machine; the public link; safe mode; a failed removal | The same line's place, one under the other, the failure first |
+| Bottom bar: a plugin's own items | Under them; more than two go behind the bar's ⋯ |
+| Icon bar: the health ring, and the list it opens over the second area | The ring stands at the foot in place of the dot, and opens Machines, where the same figures are |
+| Top bar: Offline, Reconnecting, "behind" | The foot's words, with the time last seen; Retry stays in the page's calm line, where it is today |
+| ⋯: a dot for a new preview or an address to open | The same dot on the bar's ⋯, folded too |
+
+**The app's own window.** On a Mac the page lies under the title bar: the window's three buttons take 92 × 44 px at the top left
+(`titlebar.rs`). The open bar leaves that band free above its first line. The folded bar is 62 px, narrower than the buttons, so the page's
+head starts 30 px further in; in full screen both are 0. The band, and the empty parts of the page's head, move the window
+(`data-tauri-drag-region`). On Windows the head of the page, or of the panel when it is open, ends with the window's three buttons, 46 px
+each; every page needs a head of 44 px for that, the empty ones too. `titlebar.rs` and the app do not change.
+
+**Reachable rows.** 65 rows use `goPlace` (`scripts/e2e-frame.mjs`), one function: it is changed once. The bar's buttons keep the class
+`shell-place` and their name, so the 49 scripts that use the shell's classes mostly stay as they are. Rewritten in the same commit, none
+dropped: `top.more`, `top.tools`, `top.tools-panes`, `theme.starter-classic` (the ⋯ is in the bar), `status.working-count-opens-agents` (the
+count on Agents), `update.status-line` and `update.add-task` (the new line), `home.sidebar-open`, `home.side-quiet`, `home.side-subjects` (the
+panel's button first). New ones: fold and open the bar, a project from the bar, its menu, All projects, Lock at the foot, each line of the
+table above, the panel closed and still closed on the next page.
+
+**What holds it:** the test files that use them (11 for `Shell.tsx`, 24 for `nav.ts`, 26 for `places.tsx`, 19 for `Console.tsx`); 13 test files
+read `shell.css` as text and are rewritten with it. New: keyboard order bar, page, panel; a screen reader's name with the count ("Agents, 30"); the fold in Arabic
+(right to left); 200 % zoom; the three window frames above; an idle window with 30 agents costs no more, since the counts now stand in a bar
+that is always drawn.
+
+**Bytes.** The rules of the top bar, the icon bar and the bottom bar are 63 of the 402 in `shell.css` and 1.1 KB of its 8.7 KB (gzip); the
+drawing's rules for the bar, the head and the panel are 0.6 KB. So the styles should not grow. The code was not measured: the bar gains the
+projects, which are in the window already, and loses `topFit.ts`. Words: about ten new lines in each language, against the names of the strips
+that go. Measured again before the second landing's first commit; if it grows, the entry is looked at first.
+
+## Slice 13 in detail: the desktop app's first window
+
+This window decides whom the app trusts. Its rules do not change: the same commands of the app, the same checks before `connect`, the same
+stored choice. It is read by agent-305 before it lands.
+
+| File | Today | Change |
+| --- | --- | --- |
+| `apps/desktop/ui/index.html` | 40 lines, one form | The same fields and ids in two steps |
+| `shell.js` | 390 lines | Which step shows; nothing in `open`, `savedPort`, `showPrint`, `discover` or the edit menu |
+| `shell.css` | 81 lines | The drawing's steps, by the window's tokens. `flow-policy.html`, the second small window, uses this file too: both are looked at |
+| `locales/*/desktop.ftl` and `CONNECT_WORDS` in `src-tauri/src/main.rs` | 98 lines in English | The new words need a line in both, and in `EN` in `shell.js`; `desktopShellTokens.test.ts` holds the three together |
+
+**Which step shows is read from the form's state, not kept beside it**, so the two cannot disagree:
+
+- *Address*: no certificate yet. Continue reads the certificate from the address (today "Get it from this address") and connects nothing.
+  "I have a certificate file" opens the field to paste into.
+- *Fingerprint*: a certificate is there. All 32 pairs, the command with Copy, the box, empty each time. Back, or a change of the address,
+  empties the box and the certificate, as an edit does today.
+- *Sign in* is drawn as the third step, but it is your Agora's own page, after this window. The step is only named here. This window never
+  asks for a password.
+
+**Kept, each with its test today** (`desktopShell.test.ts`): the saved Agora opens without a question; when it does not answer, the form is
+filled with it and says why; the Agora that `agora desktop` asked for is named exactly as given and fills the form only on a press; another
+certificate for the same address is offered, never taken; Cancel goes back; the busy local address waits for Connect; no second connection
+while the first runs; the English words when the app does not answer.
+
+**One question for the reader.** A certificate that was pasted needs no box today, only the sentence that asks to compare. The drawing's box
+is for both. Asking for it there too is stricter, and a change of behaviour: agent-305 decides.
+
+**In two landings:** the styles and the head first, one form as today; then the steps. **Checks:** the two test files,
+`e2e-desktop-certificate-discovery.mjs`, `e2e-desktop-long-names.mjs`, `e2e-desktop-tunnel.mjs`, the strip that moves the window on a Mac,
+pictures in both schemes and languages at the app's smallest window, and the built app on Windows (WHITE) and on a Mac. It has no row in
+`scripts/reachable.json`, which walks the window's page only; its check is the first of these scripts, which gets a line for each step.
+
+**Bytes:** these files are in the app, not in the window, so none of the five limits counts them. 26 KB today; a guess for the steps is 2 KB more.
 
 ## Not settled
 

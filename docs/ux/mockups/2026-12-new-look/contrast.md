@@ -28,6 +28,10 @@ the theme's amber for text, and meters use that amber too.
 | Working text on card | 4.5 | 5.79 | sand, light | 0 |
 | Finished text on card | 4.5 | 5.74 | sand, light | 0 |
 | Failed text on card | 4.5 | 5.71 | Dracula, dark | 0 |
+| Filled red button, ink | 4.5 | 5.15 | Dracula, dark | 0 |
+| Muted on a request card | 4.5 | 5.43 | Gruvbox, light | 0 |
+| Muted in the red question | 4.5 | 4.94 | Gruvbox, light | 0 |
+| Red bar on its track | 3 | 3.84 | Dracula, dark | 0 |
 | Idle ring on card | 3 | 5.39 | Nightfall, dark | 0 |
 | Away ring on card | 3 | 3.36 | Dracula, dark | 0 |
 | Red button text | 4.5 | 4.73 | Dracula, dark | 0 |

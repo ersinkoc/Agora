@@ -18,7 +18,7 @@ ${n('needs','bell',w('Needs you','Sizi bekliyor'),'<span class="count need">3</s
 ${n('projects','board',w('All projects','Tüm projeler'),c(142))}
 ${PROJ.map(([p,h,d,x])=>`<a class="ni ${proj===p?'on':''}" style="${hue(h)}"><span class="dot" style="margin:0 4px 0 5px"></span><span class="grow cut">${p}</span>${x?`<span class="count need">${x}</span>`:c(d)}</a>`).join('')}
 <div class="grow"></div>${n('settings','settings',w('Settings','Ayarlar'))}
-<div class="row" style="padding:9px 9px 2px;border-top:1px solid var(--line);margin-top:7px;color:var(--mut);font-size:12px"><span style="width:8px;height:8px;border-radius:9px;background:var(--ok)"></span><span class="grow cut">${w('4 of 5 machines online','5 makineden 4’ü çevrimiçi')}</span>${I('lock')}</div></nav>`};
+<div class="row" style="padding:9px 9px 2px;border-top:1px solid var(--line);margin-top:7px;color:var(--mut);font-size:12px"><span style="width:8px;height:8px;border-radius:9px;background:var(--ok)"></span><span class="grow cut">${w('4 of 5 machines online','4/5 makine çevrimiçi')}</span>${I('lock')}</div></nav>`};
 const barP=on=>`<div class="bar">${[['home','home',w('Home','Ana sayfa'),1],['agents','agents',w('Agents','Ajanlar')],['projects','board',w('Projects','Projeler')],['chat','chat',w('Team chat','Ekip sohbeti')],['machines','machine',w('Machines','Makineler')]].map(([i,c,t,n])=>`<a class="${on===i?'on':''}">${I(c)}<span class="cut">${t}</span>${n?'<span class="count need">3</span>':''}</a>`).join('')}</div>`;
 
 const PC=v=>TR?'%'+v:v+'%';

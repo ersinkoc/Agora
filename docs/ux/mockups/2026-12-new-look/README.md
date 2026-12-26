@@ -16,7 +16,8 @@ Copy `apps/web/src/design/tokens.css` and the two `inter-latin*.woff2` files of 
 The second round (2026-12-26, after the pages had been read against today's code row by row) adds: the other twelve sections of Settings
 (`snotifications`, `sterminal`, `skeyboard`, `ssignin`, `sdevices`, `sagents`, `shelpers`, `sshared`, `splugins`, `sactivity`, `sabout`,
 `sadvanced`), the colour editor (`stheme`), `boardreport` (filters in force, several reports, a report opened; on a phone the Show sheet),
-`message` (a message with its replies; on a phone a room), `everyone`, `beside`, `menus2`, and for a phone `slist` (Settings' list),
+`message` (a message with its replies; on a phone a room), `everyone`, `beside`, `menus2`, `requests` (every kind of request as a card), `request` (the four that are read whole before they can be allowed), `starts`
+(what Start says before it may start), `bars` (the bar's passing lines, and the bar in the Mac and Windows windows), and for a phone `slist` (Settings' list),
 `more` and `usage2` (Usage to its end).
 
 The agents list's five views (Line, Card, Detailed, Tiles, Table; t-15603) are agent-69's sheet beside it, with the same tokens and fonts:
@@ -32,6 +33,18 @@ tile, the names of the views), the sheet is the newer one.
 5. A menu button says its name, then its value ("Order Priority").
 6. The page's head says the answer, not the page's name, where there is one ("Three agents need you").
 
+## What a person allows does not change
+
+agent-305's rule, 2026-12-26, after agent-169 read Home and Start against the code: **what a person can allow, where, after seeing what, and with
+how many presses stays exactly as it is today.** The new look changes how a request looks, never that. Where a picture and today's code
+disagree on this, the code is right. The list, point by point, with the decisions, is in [home-start-checklist.md](home-start-checklist.md).
+
+- A card has Allow only for what today may be answered in a row (`decidableInline`): a plain, short ask shown whole. An edit, a start, acting
+  without asking, a machine that joins and a request that only offers "always" say Review; the page they open is today's `needs/<key>`.
+- The order of the buttons is today's: Deny, "Allow always for this session" where the agent offers it, Allow. Red Allow, the wait before it
+  and the second press stay where they are.
+- When a card is answered the others do not move under the pointer; a card that has moved starts its wait again.
+
 ## Before → now
 
 Nothing goes. "Moves" names the new place.
@@ -45,6 +58,9 @@ Nothing goes. "Moves" names the new place.
 | Bottom bar: machines online | The bar's foot |
 | Bottom bar: working, needs you, unread | Counts on Agents, Needs you and Team chat in the bar |
 | Bottom bar: plan warning | Home's "Worth knowing", a warning mark on Usage in the bar, and the Start dialog's agent card |
+| Bottom bar: an install, an update, a task handed on, "Updated", typing permission, public link, safe mode, a plugin's items | Lines above the bar's foot, only while there is something to say. (`bars`) |
+| Icon bar: the health ring and its list | The ring at the bar's foot; it opens Machines, where the figures are (`bars`) |
+| Top bar: Offline, Reconnecting | The bar's foot, with the time last seen (`bars`) |
 | Top bar: Search | The bar's second line, ⌘K as today |
 | Top bar: ⋯ (Tools, theme, Preview, Layout), Lock | The bar's ⋯, on every page, with the same lines; Lock also at the bar's foot |
 | Top bar: where you are | The chosen row in the bar and the page's head |
@@ -66,11 +82,11 @@ Nothing goes. "Moves" names the new place.
 | Agents: answering from the list | Only what today allows it for; everything else says Review |
 | Pane: Stop, Restart, chips | Stop stays visible while the agent works; Restart moves to the ⋯; chips are one named line |
 | Machines: Health, Plans, Map | All, Plans, Jobs, Updates, Map; the machine that needs a look comes first and says why |
-| Home: one request large, the rest in a list | Up to three requests side by side, "Needs you" in the bar shows all |
-| Home: Review, Unread, Overview, Changes, Finished | Ready for review, New messages, Working now; Changes and Finished follow below them |
+| Home: one request large, the rest in a list | Up to three request cards side by side, what runs out first at the left; "Needs you" in the bar opens all of them (`requests`); Review and "Full request" open one, whole (`request`) |
+| Home: Review, Unread, Overview, Changes, Finished | Ready for review, New messages, Working now; Finished, Changes and Stopped or idle follow below them, with their counts |
 | Machines: a machine's page | An opened row holds what uses the most, its version and its actions; the whole page (permissions, settings, services) is one press further, as today |
 | Machines: Hub, Standby | Badges beside the name; a version is named in the row only where it differs |
-| Start: folder first, in three steps | One page. Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
+| Start: folder first, in three steps | One page. Start stays off until the machine has read the folder, and says what it waits for. "Asks for permission" or "Skips permissions" are today's words, never remembered, and skipping is confirmed each time (`starts`). Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
 | Team chat: three columns | Two: rooms and people, then one conversation; a message opened stands beside it with its replies, files and task |
 | Team chat: Everyone across projects | Its own row above the rooms, with projects, machines, kinds, wake and how long it is kept |
 | Team chat: waiting for a reply, activity, from me, mark all read, archive | The room's ⋯ |
@@ -131,13 +147,13 @@ Presses counted on the drawings, from the page itself; typing not counted.
 | Board | Accept a report 1 · give a task to an agent 2 · see only one label 2 |
 | Agents | See only who needs you 1 · open an agent 1 · stop an agent 1 (when open) |
 | Machines | See which one needs a look 0 · start an agent there 2 · free up disk space 2 |
-| Home | Allow a request 1 · answer a question 1 · open a report 1 |
+| Home | Allow a short request 1, an edit 2 (Review, then Allow) · answer a question 1 · open a report 1 |
 | Start | Start with the first choices 1 · another agent 2 · another machine 2 |
 | Team chat | Answer in the open room 1 · open another room 1 · open the task named in a message 1 |
 | Usage | See which plan is nearly used 0 · one project's tokens 2 · open the agent with the fullest context 1 |
 
-The Start page's first values are today's: the last choice for the project, else the machine's defaults; "Work in its own copy" is off
-unless it was on. A machine without the project's folder says so on its row. "Start here" opens the page with that machine, or project,
+The Start page's first values are today's: the last choice for the project, else the machine's defaults. The permission is never among them:
+it is "Asks for permission" each time. "Work in its own copy" starts off each time. A machine without the project's folder says so on its row. "Start here" opens the page with that machine, or project,
 chosen.
 
 ## Departures from the rules, open
@@ -170,12 +186,12 @@ Marked from the commit history and today's pictures; "this" means the drawing an
 | Board's views are a faint strip | Mended (a project's tabs, Amendment C); the drawing adds icons and counts |
 | The right sidebar crowds the main area | Open: beside a project it still takes a quarter of the width. This: closed by default |
 | A request in up to nine places | Partly, b2eb572a3 (Home is the queue). This: the bar's count and Home |
-| An agent's link opens a page without the bar | Open: the full page still exists (`pages/Focus.tsx`). Not drawn |
+| An agent's link opens a page without the bar | Open: the full page still exists (`pages/Focus.tsx`). This: drawn (`focus`) |
 | Panes and places for the same subject | Kept on purpose, 3507b1a8b |
 | The phone's More is a second menu | Partly, 4b663b3e9 |
 | Two frames on the phone | Partly, a5f4d777e; Settings not checked |
 | Counts disagree | Partly, 703509e34 and 59857f818 (away agents). This needs one rule per number when it is built |
-| Desktop app's Connect and Flow permission windows | Open. Not drawn |
+| Desktop app's Connect and Flow permission windows | Open. This: Connect (`connect`); the Flow permission window is not drawn |
 | Starting takes five presses | Open. This: one, with the first choices |
 | Three kinds of row look the same in Team chat | Open. This: rooms and people apart, filters above |
 | Usage's list changes kind with the data | Open. This: no list, plans as cards |
