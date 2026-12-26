@@ -2113,9 +2113,26 @@ impl Nudge {
 }
 
 /// ADR-0118 Amendment D: the longest the restarts of one tick look, all together, for forked sessions' conversations under the
-/// supervisor's lock (one directory read per project folder of the kind's sessions; far less on a usual machine). Past it nothing is
-/// proved, and a restart resumes the agent's own session.
+/// supervisor's lock (one directory read per project folder of the kind's sessions; far less on a usual machine). A restart whose look
+/// ran out waits for the next tick's.
 const FORK_LOOK: Duration = Duration::from_millis(50);
+
+/// The most looks of one restart that may run out, and the longest it waits for its turn to look behind others: then it resumes the
+/// agent's own session without an answer.
+const FORK_LOOKS: u8 = 5;
+const FORK_WAIT: Duration = Duration::from_secs(5);
+
+/// The look of the restart due at `due` for a conversation under the forked `session`; it holds for that restart and session only.
+#[derive(Clone)]
+struct ForkWait {
+    due: Instant,
+    session: String,
+    since: Instant,
+    /// Its looks that ran out of time.
+    ran_out: u8,
+    /// The answer: whether the session was proved never written.
+    missing: Option<bool>,
+}
 
 /// What becomes of a terminal agent that ended at once in its own scope once the check of the scopes has answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2208,6 +2225,8 @@ struct Entry {
     /// ADR-0118 Amendment D: the node resumed this agent under an id it chose, `(that id, the id it was resumed from)`. It holds only
     /// while that id is still the agent's session ([`Entry::fork_of`]).
     fork: Option<(String, String)>,
+    /// What is known of `fork`'s conversation for the restart that is due.
+    fork_wait: Option<ForkWait>,
     /// t-12337: the agent's own tool moved its held conversation in place (Claude Code forks a running session into a new file at a
     /// login change, the rows still naming the launch id): `(the moved id, the held id it moved from)`, from the usage reader's facts
     /// ([`Supervisor::note_moved_sessions`]) or the session ledger. Only a resume of the held id uses it ([`Entry::resume_id`]); the
@@ -2413,8 +2432,8 @@ pub struct Supervisor {
     folder_looks: BTreeMap<AgentId, restart::FolderLook>,
     folder_opener: fn(&Path) -> Result<agora_platform::HeldFolder, SupervisorError>,
     /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
-    /// set at the start of each tick), so a storm of restarts never holds the lock longer than that.
-    fork_look_until: Instant,
+    /// from the tick's first look), so a storm of restarts never holds the lock longer than that. `None` before the first.
+    fork_look_until: Option<Instant>,
     /// [`FORK_LOOK`]; a test sets its own ([`Supervisor::set_fork_look`]).
     fork_look: Duration,
     /// ADR-0094: when the next round of looks at plain terminals is due, how many there were, and this tick's, when it is one.
@@ -2521,7 +2540,7 @@ impl Supervisor {
             defer_restarts: false,
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
-            fork_look_until: Instant::now(),
+            fork_look_until: None,
             fork_look: FORK_LOOK,
             front_next: Instant::now(),
             front_rounds: 0,

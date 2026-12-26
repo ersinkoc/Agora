@@ -441,10 +441,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ([ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md)). Not measured: five flooding panes with the graphics-card
   renderer on a real display (`PERF_HEADED=1 PERF_GPU=1`).
 
-- **A restart on a stalling machine can ask for a conversation that was never written** (ADR-0118 Amendment D). The node looks at most 50 ms per
-  tick whether a forked conversation has a file. An agent resumed under a forked id, never spoken to, whose program fails while the machine
-  stalls, is then resumed under that empty id, and later restarts go on from it. The conversation it came from stays on the disk. Keeping the
-  first id beside the pair until a turn was taken would close it.
+- **A restart can go on without knowing whether its forked conversation was written** (ADR-0118 Amendment D). It waits while the looks (50 ms per
+  tick) run out, but after five of its own, or 5 s behind others, it resumes the agent's own session. Only a sessions folder that stays that
+  slow gets there. An agent never spoken to then goes on from an empty session; the conversation it came from stays on the disk.
 - **Agents whose own state reports are missing** (ADR-0118). Without them the state is read from the screen.
   - **A confined agent on Windows**: its hooks run in Git Bash or PowerShell 7, and neither starts confined (Amendment E found no way).
   - **Claude Code on Windows without Git Bash**: the node has the PowerShell form (`windows_powershell_min_version`), and the shipped

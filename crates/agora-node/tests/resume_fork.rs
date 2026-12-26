@@ -9,7 +9,7 @@ use agora_core::{AgentId, NodeId};
 use agora_node::accounts::AccountStore;
 use agora_node::supervisor::{
     ForkLaunch, HookReport, MovedFact, NodeLimits, RestartPolicy, Restore, StartRequest,
-    Supervisor, SupervisorConfig,
+    Supervisor, SupervisorConfig, SupervisorEvent,
 };
 use agora_node::terminal::TerminalOptions;
 use std::path::{Path, PathBuf};
@@ -303,6 +303,16 @@ impl Env {
         })
         .unwrap();
         id
+    }
+
+    /// The launches after a second of ticks.
+    fn wait_for_quiet(&self, sup: &mut Supervisor) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < end {
+            sup.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        self.launches()
     }
 
     /// Ticks until `n` launches were logged (or a while passed), and returns them.
@@ -611,19 +621,71 @@ fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_fork
     sup.stop(&id).unwrap();
 }
 
-/// ADR-0118 Amendment D: the look for a forked session's conversation is bounded; with no time left nothing is proved, and the restart
-/// resumes the agent's own session.
+/// Ticks until `id`'s first process has ended and its restart is due.
+fn until_restart_is_due(sup: &mut Supervisor, id: &AgentId) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !sup
+        .tick(Instant::now())
+        .iter()
+        .any(|e| matches!(e, SupervisorEvent::Exited { agent, .. } if agent == id))
+    {
+        assert!(Instant::now() < end, "the program did not end");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    std::thread::sleep(Duration::from_millis(30));
+}
+
+/// ADR-0118 Amendment D: a look that ran out of time is no answer. The restart waits for the next tick's and then resumes the held
+/// conversation, never the empty session of a run that was not spoken to.
 #[test]
-fn a_restart_without_time_to_look_resumes_the_agents_own_session() {
-    let Some(e) = Env::new("nolook") else {
+fn a_restart_whose_look_ran_out_waits_and_resumes_the_held_conversation() {
+    let Some(e) = Env::new("lookwaits") else {
         return;
     };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::FailsLater, true, true);
     sup.set_fork_look(Duration::ZERO);
     let id = e.resumed(&mut sup, HELD, None, false);
+    until_restart_is_due(&mut sup, &id);
+    for _ in 0..3 {
+        sup.tick(Instant::now());
+    }
+    sup.set_fork_look(Duration::from_secs(10));
     let launches = e.wait_for(&mut sup, 2);
     assert_eq!(launches.len(), 2, "{launches:?}");
+    assert_eq!(forked(&launches[1], "R").0, HELD, "{launches:?}");
+    sup.stop(&id).unwrap();
+}
+
+/// A stop while a restart waits for its look ends the wait: nothing starts again.
+#[test]
+fn a_stop_ends_the_wait_for_a_look() {
+    let Some(e) = Env::new("lookstop") else {
+        return;
+    };
+    e.conversation(HELD);
+    let mut sup = e.supervisor(Tool::FailsLater, true, true);
+    sup.set_fork_look(Duration::ZERO);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    until_restart_is_due(&mut sup, &id);
+    sup.tick(Instant::now());
+    sup.stop(&id).unwrap();
+    assert_eq!(e.wait_for_quiet(&mut sup).len(), 1);
+}
+
+/// With no answer after its bounded waits the restart goes on, in the agent's own session, and no attempt was used up meanwhile.
+#[test]
+fn a_restart_never_told_whether_the_session_exists_resumes_the_agents_own() {
+    let Some(e) = Env::new("nolook") else {
+        return;
+    };
+    e.conversation(HELD);
+    let mut sup = e.supervisor(Tool::FailsUnspoken, true, true);
+    sup.set_fork_look(Duration::ZERO);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 4);
+    // The resume and all its 3 restarts.
+    assert_eq!(launches.len(), 4, "{launches:?}");
     let (from, first) = forked(&launches[0], "R");
     assert_eq!(from, HELD);
     assert_eq!(forked(&launches[1], "R").0, first);

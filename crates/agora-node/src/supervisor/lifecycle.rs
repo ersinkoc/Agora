@@ -1,6 +1,7 @@
 //! An agent's life: spawning terminals, held agents, the tick, restart, stop, restore and resume.
 
 use super::*;
+use crate::session_list::SessionLook;
 
 /// ADR-0160 Amendment A (t-6584 step 4): what [`Supervisor::launch_held_confined`] did.
 pub(super) enum HeldConfined {
@@ -872,8 +873,8 @@ impl Supervisor {
     /// per-agent pacer decides when a screen is actually inspected. Returns the events since the last call.
     pub fn tick(&mut self, now: Instant) -> Vec<SupervisorEvent> {
         let mut events = Vec::new();
-        // ADR-0118 Amendment D: this tick's restarts look for forked sessions' conversations for this long, all together.
-        self.fork_look_until = Instant::now() + self.fork_look;
+        // ADR-0118 Amendment D: this tick's first look for a forked session's conversation starts their time.
+        self.fork_look_until = None;
         // ADR-0094: every plain terminal that is due is looked at in this one tick.
         self.front_round = (now >= self.front_next).then(|| {
             self.front_next = now + FOREGROUND_EVERY;
@@ -1380,6 +1381,9 @@ impl Supervisor {
         now: Instant,
         events: &mut Vec<SupervisorEvent>,
     ) {
+        if !self.fork_look_answers(id, now) {
+            return;
+        }
         if !self.defer_restarts {
             return self.restart(id, now, events);
         }
@@ -1705,11 +1709,86 @@ impl Supervisor {
         }
     }
 
-    /// ADR-0118 Amendment D: the id a restart of `id` resumes. Its own session, unless that is one the node forked whose program has
-    /// written no conversation under it yet (it was never spoken to), proved by the kind's session files in the run's account: then
-    /// the id it was forked from, which holds the conversation. The look is bounded ([`FORK_LOOK`] per tick, for all its restarts): it
-    /// runs under the supervisor's lock, only for such a restart; when it cannot prove the absence, the agent's own session is resumed,
-    /// as before.
+    /// ADR-0118 Amendment D: whether the due restart of `id` may go: at once unless its session is one the node forked. Then its program may
+    /// have written no conversation under it yet (it was never spoken to), and the kind's session files in the run's account are asked.
+    /// The looks run under the supervisor's lock, [`FORK_LOOK`] in all per tick. A look that ran out of time says nothing, so the restart
+    /// stays due and the next tick looks again: no attempt is used up, and a stop or a resume by hand ends the wait as it ends any due
+    /// restart. After [`FORK_LOOKS`] looks that ran out, or [`FORK_WAIT`], it goes without an answer.
+    fn fork_look_answers(&mut self, id: &AgentId, now: Instant) -> bool {
+        let Some(entry) = self.agents.get(id) else {
+            return true;
+        };
+        let (Some(due), Some(session)) = (entry.restart_at, entry.agent.session.clone()) else {
+            return true;
+        };
+        if entry.fresh_next || entry.moved_of_held().is_some() || entry.fork_of().is_none() {
+            return true;
+        }
+        let mut wait = match &entry.fork_wait {
+            Some(w) if w.due == due && w.session == session => w.clone(),
+            _ => ForkWait {
+                due,
+                session,
+                since: now,
+                ran_out: 0,
+                missing: None,
+            },
+        };
+        if wait.missing.is_some() {
+            return true;
+        }
+        let kind = entry.agent.kind.clone();
+        let first = self.fork_look_until.is_none();
+        let until = *self
+            .fork_look_until
+            .get_or_insert_with(|| Instant::now() + self.fork_look);
+        let left = until.saturating_duration_since(Instant::now());
+        // The first of a tick always looks, so each tick answers one or counts one.
+        if first || !left.is_zero() {
+            match self.look_for_fork(id, &kind, &wait.session, left) {
+                SessionLook::Missing => wait.missing = Some(true),
+                SessionLook::NotMissing => wait.missing = Some(false),
+                SessionLook::RanOut => wait.ran_out += 1,
+            }
+        }
+        if wait.missing.is_none()
+            && (wait.ran_out >= FORK_LOOKS
+                || now.saturating_duration_since(wait.since) >= FORK_WAIT)
+        {
+            crate::log_line!(
+                "restart: {}: not known in time whether its forked conversation was written; its own session is resumed",
+                id.as_str()
+            );
+            wait.missing = Some(false);
+        }
+        let answered = wait.missing.is_some();
+        if let Some(entry) = self.agents.get_mut(id) {
+            entry.fork_wait = Some(wait);
+        }
+        answered
+    }
+
+    /// Whether `id`'s forked `session` has a conversation in the run's account, looked for no longer than `budget`.
+    fn look_for_fork(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        session: &str,
+        budget: Duration,
+    ) -> SessionLook {
+        if !self.check_before_resume(kind) {
+            return SessionLook::NotMissing;
+        }
+        self.sessions_source(kind, &self.account_choice(Some(id)))
+            .ok()
+            .flatten()
+            .map_or(SessionLook::NotMissing, |src| {
+                crate::session_list::look_within(&src.glob, session, budget)
+            })
+    }
+
+    /// ADR-0118 Amendment D: the id a restart of `id` resumes. Its own session, unless that is one the node forked and proved never
+    /// written ([`Self::fork_look_answers`]): then the id it was forked from, which holds the conversation.
     pub(super) fn restart_source(&self, id: &AgentId) -> Option<String> {
         let entry = self.agents.get(id)?;
         // t-12337: a restart of the held conversation continues the one it moved to. The move holds only while the usage reader still
@@ -1718,26 +1797,13 @@ impl Supervisor {
             return Some(moved.to_string());
         }
         let held = entry.agent.session.clone();
-        let (Some(from), Some(session)) = (entry.fork_of(), held.as_deref()) else {
-            return held;
-        };
-        // The time left of this tick's look (a storm of restarts shares it); none left proves nothing.
-        let budget = self
-            .fork_look_until
-            .saturating_duration_since(Instant::now());
-        if budget.is_zero() || !self.check_before_resume(&entry.agent.kind) {
-            return held;
-        }
-        let source = self
-            .sessions_source(&entry.agent.kind, &self.account_choice(Some(id)))
-            .ok()
-            .flatten();
-        match source {
-            Some(src)
-                if crate::session_list::definitely_missing_within(&src.glob, session, budget) =>
-            {
-                Some(from.to_string())
-            }
+        let missing = entry.fork_wait.as_ref().is_some_and(|w| {
+            w.missing == Some(true)
+                && entry.restart_at == Some(w.due)
+                && held.as_deref() == Some(w.session.as_str())
+        });
+        match entry.fork_of() {
+            Some(from) if missing => Some(from.to_string()),
             _ => held,
         }
     }
@@ -2033,6 +2099,7 @@ impl Supervisor {
                 native_since: None,
                 unspoken: None,
                 fresh_next: false,
+                fork_wait: None,
                 // ADR-0154: a picked conversation stays one, so its resume never falls back to a new conversation.
                 picked: r.picked,
                 // ADR-0118 Amendment D: the pair holds while its session is still the agent's.

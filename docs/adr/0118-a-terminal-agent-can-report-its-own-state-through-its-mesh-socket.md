@@ -519,6 +519,8 @@ Option 1 is built in steps (plan and changes in
 - **Step 2 (024137ef6).** The node side. A native resume of a kind with `fork_args` runs under a new id the node chose. The session
   ledger keeps the pair (`fork_session`, `fork_of`). A session never spoken to is resumed from the id it was forked from, and a
   forked session is never started from nothing.
+  The look for the forked session's conversation gets 50 ms per tick. From 2026-12-26 a restart whose look ran out waits for the next
+  tick's, five of its own or 5 s behind others at most, and only then resumes the agent's own session.
 - **Step 3 (0d8af25f0).** The fake agent writes its conversation only at a turn, and node-restart tests cover the fork, the fallback
   and the chain.
 - **Step 4.** The claude-code manifest's `fork_args` line, with `min_engine = 41` (manifest version 2026.12.17.1). It ships in 0.3.84,

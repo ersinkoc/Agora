@@ -216,13 +216,24 @@ const MAX_FILES: usize = 5000;
 /// ADR-0179: only a complete negative lookup proves absence. Never read conversation text or use
 /// the picker's head/file limits. On a timeout, unreadable directory or link, let the native tool try.
 pub(crate) fn definitely_missing(glob: &str, session: &str) -> bool {
-    definitely_missing_within(glob, session, MAX_TIME)
+    look_within(glob, session, MAX_TIME) == SessionLook::Missing
 }
 
-/// [`definitely_missing`] that gives up (not proved) after `budget`, for a look under a lock (ADR-0118 Amendment D).
-pub(crate) fn definitely_missing_within(glob: &str, session: &str, budget: Duration) -> bool {
+/// What a bounded look for a conversation's file found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionLook {
+    /// Proved: there is none.
+    Missing,
+    /// There is one, or its absence cannot be proved here however long the look.
+    NotMissing,
+    /// The time was gone before the look ended: it says nothing.
+    RanOut,
+}
+
+/// [`definitely_missing`] that ends after `budget`, for a look under a lock (ADR-0118 Amendment D).
+pub(crate) fn look_within(glob: &str, session: &str, budget: Duration) -> SessionLook {
     let Some(root) = glob.strip_suffix("/*/*.jsonl") else {
-        return false;
+        return SessionLook::NotMissing;
     };
     if root.contains('*')
         || session.is_empty()
@@ -230,7 +241,7 @@ pub(crate) fn definitely_missing_within(glob: &str, session: &str, budget: Durat
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
-        return false;
+        return SessionLook::NotMissing;
     }
     missing_in(
         Path::new(root),
@@ -240,31 +251,37 @@ pub(crate) fn definitely_missing_within(glob: &str, session: &str, budget: Durat
     )
 }
 
-fn missing_in(root: &Path, session: &str, deadline: Instant, limit: usize) -> bool {
+fn missing_in(root: &Path, session: &str, deadline: Instant, limit: usize) -> SessionLook {
     let dirs = match std::fs::read_dir(root) {
         Ok(dirs) => dirs,
-        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SessionLook::Missing,
+        Err(_) => return SessionLook::NotMissing,
     };
     let name = format!("{session}.jsonl");
     for (i, dir) in dirs.enumerate() {
-        if i >= limit || Instant::now() >= deadline {
-            return false;
+        if i >= limit {
+            return SessionLook::NotMissing;
         }
-        let Ok(dir) = dir else { return false };
+        if Instant::now() >= deadline {
+            return SessionLook::RanOut;
+        }
+        let Ok(dir) = dir else {
+            return SessionLook::NotMissing;
+        };
         let Ok(ty) = dir.file_type() else {
-            return false;
+            return SessionLook::NotMissing;
         };
         if ty.is_symlink() {
-            return false;
+            return SessionLook::NotMissing;
         }
         if ty.is_dir()
             && !std::fs::symlink_metadata(dir.path().join(&name))
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
-            return false;
+            return SessionLook::NotMissing;
         }
     }
-    true
+    SessionLook::Missing
 }
 
 /// The files a glob matches (`*` within one path component). The fixed folder before the first `*` is taken as the owner set it up (it
@@ -806,18 +823,10 @@ title_skip = ["<"]
         std::fs::create_dir(&dir).unwrap();
         let glob = format!("{}/*/*.jsonl", root.path().display());
         assert!(definitely_missing(&glob, "abc-123"));
-        assert!(!missing_in(
-            root.path(),
-            "abc-123",
-            Instant::now() + MAX_TIME,
-            0
-        ));
-        assert!(!missing_in(
-            root.path(),
-            "abc-123",
-            Instant::now(),
-            MAX_ENTRIES
-        ));
+        let look = |until, limit| missing_in(root.path(), "abc-123", until, limit);
+        assert_eq!(look(Instant::now() + MAX_TIME, 0), SessionLook::NotMissing);
+        // Out of time is no answer, and is told apart from one.
+        assert_eq!(look(Instant::now(), MAX_ENTRIES), SessionLook::RanOut);
         assert!(!definitely_missing(&glob, "../invalid"));
         std::fs::write(
             dir.join("abc-123.jsonl"),
