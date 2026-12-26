@@ -10,7 +10,7 @@ import { ReachSettings, type AccessResult } from './ReachSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const base: Reach = { passwordSet: true, listen: { addr: '0.0.0.0:7443', beyondLoopback: true, public: false }, tailscale: { state: 'ok', name: 'box.tail1234.ts.net' },
-  serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: [], fromWindow: false };
+  serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [], header: '' }, names: [], fromWindow: false, proxyFromWindow: false };
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
@@ -36,14 +36,14 @@ describe('the reach card', () => {
     expect(host.querySelector('.text-danger')).toBeNull();
   });
   it('warns, in the danger role, of Funnel and of a rule Agora did not set up, and of a damaged proxy file', async () => {
-    await show(async () => ({ ...base, funnel: true, foreignServe: true, proxy: { state: 'damaged', hosts: [] } }));
+    await show(async () => ({ ...base, funnel: true, foreignServe: true, proxy: { state: 'damaged', hosts: [], header: '' } }));
     expect(host.querySelectorAll('.text-danger')).toHaveLength(2);
     expect(host.textContent).toContain('Tailscale Funnel is on');
     expect(host.textContent).toContain('settings file is damaged');
   });
   it('lists public names and shows the words for a machine with no Tailscale and no password', async () => {
     await show(async () => ({ ...base, passwordSet: false, listen: undefined, serve: undefined, tailscale: { state: 'not_installed', name: '' },
-      proxy: { state: 'on', hosts: ['agora.example.com'] } }));
+      proxy: { state: 'on', hosts: ['agora.example.com'], header: '' } }));
     const text = host.textContent ?? '';
     expect(text).toContain('Not set. Set one');
     expect(text).toContain('Not running here');

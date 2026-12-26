@@ -16,12 +16,20 @@ describe('loadReach', () => {
     expect(f).toHaveBeenCalledWith('/api/reach', { headers: { accept: 'application/json', authorization: 'Bearer tok' } });
     expect(r).toEqual({
       passwordSet: true, listen: { addr: '0.0.0.0:7443', beyondLoopback: true, public: false }, tailscale: { state: 'ok', name: 'box.tail1234.ts.net' },
-      serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: ['box.tail1234.ts.net'], fromWindow: false,
+      serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [], header: '' }, names: ['box.tail1234.ts.net'], fromWindow: false, proxyFromWindow: false,
     });
   });
   it('takes fromWindow only when it is exactly true', async () => {
     expect((await loadReach('t', answer({ ...good, fromWindow: true }) as unknown as typeof fetch))?.fromWindow).toBe(true);
     for (const v of ['true', 1, null]) expect((await loadReach('t', answer({ ...good, fromWindow: v }) as unknown as typeof fetch))?.fromWindow).toBe(false);
+  });
+  it('takes proxyFromWindow only when it is exactly true, never from fromWindow, and the record\'s header', async () => {
+    const read = async (b: object) => loadReach('t', answer({ ...good, ...b }) as unknown as typeof fetch);
+    expect((await read({ proxyFromWindow: true }))?.proxyFromWindow).toBe(true);
+    expect((await read({ fromWindow: true }))?.proxyFromWindow).toBe(false);
+    for (const v of ['true', 1, null]) expect((await read({ proxyFromWindow: v }))?.proxyFromWindow).toBe(false);
+    expect((await read({ proxy: { state: 'on', hosts: ['hub.example.com'], header: 'cf-connecting-ip' } }))?.proxy.header).toBe('cf-connecting-ip');
+    expect((await read({ proxy: { state: 'on', hosts: ['hub.example.com'] } }))?.proxy.header).toBe('');
   });
   it('accepts a hub with no listener and no rule', async () => {
     const r = await loadReach('t', answer({ ...good, listen: null, serve: null }) as unknown as typeof fetch);

@@ -85,6 +85,7 @@ import { setIdleMinutes, useIdleMinutes, watchIdle } from './net/idle';
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { ReachSettings } from './components/ReachSettings';
+import type { SendProxy } from './components/ReachProxy';
 import { loadReach, openAddress } from './net/hubReach';
 import { Console, type ConsoleProject } from './components/Console';
 import type { SettingsHost, ShellHost } from './shell/place';
@@ -813,6 +814,13 @@ export function App() {
     if (!api || !device || !hubNode) throw new CommandError('node.offline');
     const ok = await api.command(hubNode, { remoteAccess: await signRemoteAccess(device, hubNode, on) });
     return ok.remoteAccess ?? {};
+  }, [api, device, live]);
+  // ADR-0067 Amendment B (t-15510): the owner's signed public name of a proxy, to the machine that runs this Agora; the card signs it.
+  const sendProxy = useCallback<SendProxy>(async (build) => {
+    const hubNode = live ? machines(live).find((m) => m.hubLocal)?.id : undefined;
+    if (!api || !device || !hubNode) throw new CommandError('node.offline');
+    const ok = await api.command(hubNode, { remoteProxy: await build(device, hubNode) });
+    return ok.remoteProxy ?? {};
   }, [api, device, live]);
   // ADR-0157 Amendment B: asks the hub to forget one known folder of a machine; undefined when it did, else the hub's code.
   const forgetFolder = useCallback(async (nodeId: string, path: string): Promise<string | undefined> => {
@@ -2070,7 +2078,7 @@ export function App() {
       onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
     sessions: hub ? <>
       <SignedInSettings load={loadSessions} end={endOwn} />
-      {role === 'owner' && <ReachSettings load={loadOwnReach} address={openAddress()} toggle={device ? setAccess : undefined} linkLive={link === 'live'} />}
+      {role === 'owner' && <ReachSettings load={loadOwnReach} address={openAddress()} toggle={device ? setAccess : undefined} sendProxy={device ? sendProxy : undefined} linkLive={link === 'live'} />}
     </> : undefined,
   };
   // t-5518 step 2: a machine's page (#/machines/<id>) runs its agents' own updaters, with what Settings → Agents had for them.

@@ -2,7 +2,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shortCount } from './components/sessionChoice';
 import { actionKey } from './net/audit';
-import { chooseLanguage, directionOf, getLanguage, getLanguagePreference, pickLanguage, setLanguage, subscribeLanguage, t } from './i18n';
+import { addWords, chooseLanguage, directionOf, getLanguage, getLanguagePreference, pickLanguage, setLanguage, subscribeLanguage, t } from './i18n';
+// The rarely opened cards' own words (t-15510): loaded here so the literal-key check below sees them as their chunks do.
+import './components/reachProxyWords';
 
 // Every key the UI asks for must exist in locales/en/web.ftl (a missing key would render as its id).
 function sources(dir: string): string[] {
@@ -41,7 +43,7 @@ describe('i18n', () => {
       for (const m of readFileSync(f, 'utf8').matchAll(/\bt\('([a-z0-9-]+)'/g)) keys.add(m[1] as string);
     }
     expect(keys.size).toBeGreaterThan(5);
-    for (const k of keys) expect(t(k, { tool: 't', machine: 'm', id: 'i', name: 'n', count: 1, former: 'no', accepted: 1, outcome: 1, online: 1, total: 1, when: 'w', code: 1, reason: 'r', amount: '$1', date: 'd', kind: 'k', agentKind: 'a', node: 'n', percent: 1, used: 'u', size: 's', stderr_tail: 't', detail: 'd', rpc_code: 'r', stage: 's', minutes: 5, days: 2, hours: 3, kinds: 'k', min: 8, fingerprint: 'f', machines: 'm', max: 1, field: 'f', token: 't', base: 'b', label: 'l', fg: 'f', bg: 'b', ratio: 1, scheme: 's', program: 'p', value: 'v', settings: 's', where: 'w', file: 'f', address: 'a', os: 'o', what: 'w', state: 's', time: 't', day: 'd', short: 's', done: 1, title: 't', agent: 'a', project: 'p', colour: 'c', control: 'c', text: 't', region: 'r', values: 'v', from: 'f', to: 't', version: 'v', author: 'a', licence: 'l', key: 'k', command: 'c', n: 1, format: 'f', list: 'l', space: 's', keys: 'k', part: 'p', mine: 'm', theirs: 't', a: 'a', b: 'b', panels: 'p', panel: 'p', names: 'n', port: 1, agents: 1, mount: 'm', free: 'f', parent: 'p', browser: 'b', system: 's', branch: 'b', publisher: 'p', lines: 2, role: 'r', old: 'o', usual: 'u', window: 'w', ago: 'a', route: 'r', path: 'p', group: 'g', leader: 'l', holder: 'h', commits: 2, missing: 'm', paths: 'p', reach: 'r', left: 'l', length: 'n', target: 't', warn: 1, tokens: 't', doing: 1, added: 1, removed: 1, limit: 1, then: 't', who: 'w', column: 'c', note: 'n', step: 's', bound: 1, after: 'a', dir: 'd', device: 'd', tasks: 1, flow: 'f', steps: 's', checks: 1, choice: 'c', sha: 'abcd1234', kept: 'k', hub: 'h', age: 'a', seconds: 1, repository: 'r', given: 1, own: 1, sentence: 's', named: 'no' }), k).not.toBe(k);
+    for (const k of keys) expect(t(k, { tool: 't', machine: 'm', id: 'i', name: 'n', count: 1, former: 'no', accepted: 1, outcome: 1, online: 1, total: 1, when: 'w', code: 1, reason: 'r', amount: '$1', date: 'd', kind: 'k', agentKind: 'a', node: 'n', percent: 1, used: 'u', size: 's', stderr_tail: 't', detail: 'd', rpc_code: 'r', stage: 's', minutes: 5, days: 2, hours: 3, kinds: 'k', min: 8, fingerprint: 'f', machines: 'm', max: 1, field: 'f', token: 't', base: 'b', label: 'l', fg: 'f', bg: 'b', ratio: 1, scheme: 's', program: 'p', value: 'v', settings: 's', where: 'w', file: 'f', address: 'a', os: 'o', what: 'w', state: 's', time: 't', day: 'd', short: 's', done: 1, title: 't', agent: 'a', project: 'p', colour: 'c', control: 'c', text: 't', region: 'r', values: 'v', from: 'f', to: 't', version: 'v', author: 'a', licence: 'l', key: 'k', command: 'c', n: 1, format: 'f', list: 'l', space: 's', keys: 'k', part: 'p', mine: 'm', theirs: 't', a: 'a', b: 'b', panels: 'p', panel: 'p', names: 'n', port: 1, agents: 1, mount: 'm', free: 'f', parent: 'p', browser: 'b', system: 's', branch: 'b', publisher: 'p', lines: 2, role: 'r', old: 'o', usual: 'u', window: 'w', ago: 'a', route: 'r', path: 'p', group: 'g', leader: 'l', holder: 'h', commits: 2, missing: 'm', paths: 'p', reach: 'r', left: 'l', length: 'n', target: 't', warn: 1, tokens: 't', doing: 1, added: 1, removed: 1, limit: 1, then: 't', who: 'w', column: 'c', note: 'n', step: 's', bound: 1, after: 'a', dir: 'd', device: 'd', tasks: 1, flow: 'f', steps: 's', checks: 1, choice: 'c', sha: 'abcd1234', kept: 'k', hub: 'h', age: 'a', seconds: 1, repository: 'r', given: 1, own: 1, sentence: 's', named: 'no', host: 'h', header: 'h' }), k).not.toBe(k);
   });
   it('has no message id twice in a locale file (the second would silently win or lose)', () => {
     for (const lang of readdirSync('../../locales')) {
@@ -82,6 +84,27 @@ describe('i18n', () => {
     expect(t('machines-online', { count: 2 })).toBe('2 makine çevrimiçi');
     setLanguage('en');
     expect(t('state-needs-you')).toBe('Needs you');
+  });
+  it('keeps a card\'s own words apart: the same keys in both languages, none also in web.ftl (t-15510)', () => {
+    const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1] as string);
+    const web = new Set(ids(readFileSync('../../locales/en/web.ftl', 'utf8')));
+    for (const file of ['reach-proxy.ftl']) {
+      const en = ids(readFileSync(`../../locales/en/${file}`, 'utf8'));
+      const tr = ids(readFileSync(`../../locales/tr/${file}`, 'utf8'));
+      expect(en.length, file).toBeGreaterThan(5);
+      expect([...en].sort(), file).toEqual([...tr].sort());
+      expect(en.filter((k) => web.has(k)), file).toEqual([]);
+    }
+  });
+  it('adds a card\'s words once, and finds a key asked for before they came (t-15510)', () => {
+    expect(t('i18n-test-late-word')).toBe('i18n-test-late-word');
+    addWords('en', 'i18n-test-late-word = Came later');
+    addWords('en', 'i18n-test-late-word = Came later');
+    expect(t('i18n-test-late-word')).toBe('Came later');
+    setLanguage('tr');
+    expect(t('reach-proxy-ack')).toBe('Anlıyorum');
+    setLanguage('en');
+    expect(t('reach-proxy-ack')).toBe('I understand');
   });
   it('has a Turkish message for every English one', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1]);

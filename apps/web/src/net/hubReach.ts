@@ -7,10 +7,13 @@ export interface Reach {
   serve?: { name: string; port: number };
   foreignServe: boolean;
   funnel: boolean;
-  proxy: { state: 'off' | 'on' | 'damaged'; hosts: string[] };
+  /** `header`: the header the record names (ADR-0067 Amendment B: a window's off signs exactly it); empty when none is known. */
+  proxy: { state: 'off' | 'on' | 'damaged'; hosts: string[]; header: string };
   names: string[];
   /** ADR-0067 Amendment A3: the machine that runs this Agora takes a signed turn on or off of Tailscale access from this window. */
   fromWindow: boolean;
+  /** ADR-0067 Amendment B: that machine takes a signed public name of a proxy from this window (`remote.proxy.v1`); never inferred from `fromWindow`. */
+  proxyFromWindow: boolean;
 }
 
 const STATES: readonly string[] = ['ok', 'not_installed', 'logged_out', 'no_name', 'error'];
@@ -29,8 +32,8 @@ export async function loadReach(token: string, fetcher: typeof fetch = fetch): P
     if (l && (typeof l.addr !== 'string' || typeof l.beyondLoopback !== 'boolean' || typeof l.public !== 'boolean')) return undefined;
     if (sv && (typeof sv.name !== 'string' || typeof sv.port !== 'number')) return undefined;
     return {
-      fromWindow: b.fromWindow === true,
-      passwordSet: b.passwordSet, foreignServe: b.foreignServe, funnel: b.funnel, names, proxy: { state: px.state, hosts },
+      fromWindow: b.fromWindow === true, proxyFromWindow: b.proxyFromWindow === true,
+      passwordSet: b.passwordSet, foreignServe: b.foreignServe, funnel: b.funnel, names, proxy: { state: px.state, hosts, header: typeof px.header === 'string' && px.header.length <= 64 ? px.header : '' },
       tailscale: { state: ts.state, name: ts.name },
       ...(l ? { listen: { addr: l.addr, beyondLoopback: l.beyondLoopback, public: l.public } } : {}),
       ...(sv ? { serve: { name: sv.name, port: sv.port } } : {}),

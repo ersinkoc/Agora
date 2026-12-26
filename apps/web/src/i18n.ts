@@ -15,6 +15,21 @@ const LOADERS: Record<string, () => Promise<{ web: string; errors: string }>> = 
 const SOURCES: Record<string, string> = { en: webEn };
 const ERROR_SOURCES: Record<string, string> = {};
 
+// A rarely opened card's own words (t-15510): its chunk hands them over with `addWords`, so neither the sign-in nor the window carries
+// them. They follow the language's web.ftl in its bundle; a key web.ftl also has keeps web.ftl's words (a test forbids the overlap).
+const EXTRA: Record<string, string[]> = {};
+const extraOf = (lang: string): string => (EXTRA[lang] ?? []).map((s) => `\n${s}`).join('');
+
+/** Adds a card's own words for `lang` (a Fluent source), once: the same source again changes nothing. Called by the card's chunk before
+ *  it draws; a language loaded later takes them too. */
+export function addWords(lang: string, source: string): void {
+  const list = (EXTRA[lang] ??= []);
+  if (list.includes(source)) return;
+  list.push(source);
+  const b = bundles.get(lang);
+  if (b) { b.source += `\n${source}`; b.index = undefined; }
+}
+
 /** A loaded language's shared error words (errors.ftl); undefined for English (net/errorText.ts has it) or one not loaded yet. */
 export const errorSource = (lang: string): string | undefined => ERROR_SOURCES[lang];
 const loading = new Map<string, Promise<void>>();
@@ -49,7 +64,7 @@ function bundle(lang: string): Lazy {
   if (!b) {
     // `SOURCES.en`, not `webEn` again: the minifier writes a string constant out at every use, and a second use put English's
     // 302 kB in the chunk twice (check-web-size.mjs now fails on that).
-    b = { bundle: new FluentBundle(lang, { useIsolating: false }), source: SOURCES[lang] ?? SOURCES.en ?? '', read: new Set() };
+    b = { bundle: new FluentBundle(lang, { useIsolating: false }), source: (SOURCES[lang] ?? SOURCES.en ?? '') + extraOf(lang), read: new Set() };
     bundles.set(lang, b);
   }
   return b;
@@ -68,9 +83,10 @@ function indexOf(b: Lazy): Map<string, [number, number]> {
 /** Parses the entry `id` (a message, or a term with its `-`) into the bundle once, with every message and term it refers to. */
 function read(b: Lazy, id: string): void {
   if (b.read.has(id)) return;
-  b.read.add(id);
   const at = indexOf(b).get(id);
+  // Not marked when missing: a card's words may come later (`addWords`).
   if (!at) return;
+  b.read.add(id);
   const resource = new FluentResource(b.source.slice(at[0], at[1]));
   const errors = b.bundle.addResource(resource);
   if (errors.length > 0) console.error('locale errors', b.bundle.locales[0], errors);

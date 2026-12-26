@@ -93,6 +93,7 @@
     {"id": "settings.terminal", "steps": [{"hash": "#/settings/terminal"}], "expect": "[data-settings-section=\"terminal\"]"},
     {"id": "settings.keyboard", "steps": [{"hash": "#/settings/keyboard"}], "expect": "[data-settings-section=\"keyboard\"]"},
     {"id": "settings.sessions", "steps": [{"hash": "#/settings/sign-in"}], "expect": "#settings-sessions [data-sessions]"},
+    {"id": "settings.reach-proxy", "steps": [{"hash": "#/settings/sign-in"}], "expect": "[data-reach-proxy]", "wait": 20000, "when": "the owner; with a signing device and a machine that takes it from the window (remote.proxy.v1) it is a form, else the commands to type"},
     {"id": "settings.sign-in", "steps": [{"hash": "#/settings/sign-in"}], "expect": "[data-settings-section=\"sign-in\"]"},
     {"id": "settings.devices", "steps": [{"hash": "#/settings/devices"}], "expect": "[data-settings-section=\"devices\"]"},
     {"id": "settings.agents", "steps": [{"hash": "#/settings/agents"}], "expect": "[data-settings-section=\"agents\"]"},

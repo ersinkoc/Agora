@@ -6,8 +6,11 @@ import { answerLost } from '../net/requestKey';
 import { visible } from '../net/view';
 import { Button } from './kit';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
+import type { SendProxy } from './ReachProxy';
 
 const QrAddress = lazy(() => import('./QrAddress'));
+// ADR-0067 Amendment B: the public-name form, with its own words, only where the machine takes it from the window.
+const ReachProxy = lazy(() => import('./ReachProxy'));
 
 /** What a signed turn on or off came back with (`RemoteAccessResult`): the machine's own refusal and its one parameter, or the address. */
 export interface AccessResult { address?: string | null; refusal?: string | null; refusalParam?: string | null }
@@ -18,7 +21,7 @@ const REACH_REUSE_MS = 11_000;
 // (`reach.fromWindow`), a button turns Tailscale access on or off, signed by this device.
 // t-13635: `linkLive` false: this window's connection to your Agora is away. A change never sent then says so; one whose answer was lost
 // says it may have happened, and the card is read again once the connection is back.
-export function ReachSettings({ load, address, toggle, linkLive = true }: { load: () => Promise<Reach | undefined>; address?: string; toggle?: (on: boolean) => Promise<AccessResult>; linkLive?: boolean }) {
+export function ReachSettings({ load, address, toggle, sendProxy, linkLive = true }: { load: () => Promise<Reach | undefined>; address?: string; toggle?: (on: boolean) => Promise<AccessResult>; sendProxy?: SendProxy; linkLive?: boolean }) {
   const [reach, setReach] = useState<Reach>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -149,6 +152,8 @@ export function ReachSettings({ load, address, toggle, linkLive = true }: { load
           </span>}
         </div>
       )}
+      {/* Without the machine's yes (`proxyFromWindow`) or a signing device the card only says the commands, and sends nothing. */}
+      {reach && <Suspense fallback={null}><ReachProxy proxy={reach.proxy} send={reach.proxyFromWindow ? sendProxy : undefined} reload={() => setFreshFrom(Date.now() + REACH_REUSE_MS)} linkLive={linkLive} /></Suspense>}
       <SettingsBlock><p className="set-item__meta m-0">{t('reach-https-note')}</p></SettingsBlock>
     </SettingsCard>
   );

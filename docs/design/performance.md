@@ -2124,6 +2124,14 @@ Chromium, CPU throttled 4×, loopback and 20 Mbit/s, en and tr) did not separate
 other agents' builds, and two runs of one build differed by up to 80 %. Same pixels: the Docker visual regression 26/26 at 0 px, and
 sign-in, Home and Settings in Turkish and English, dark and light, identical between the builds before and after.
 
+### A rarely opened card brings its own words (t-15510, 2026-12-25)
+
+A card that few windows ever open, and only under a condition the hub states, keeps its words in a file of its own,
+`locales/<lang>/<card>.ftl`, next to `web.ftl`: the card's lazy chunk imports both languages raw and hands them to `addWords` (`i18n.ts`)
+before it draws. Neither the sign-in nor the window then carries them; `t()` is unchanged, a missing key falls back to English, and a key
+that `web.ftl` also has is refused by `i18n.test.ts`. The first is the public-name card (`ReachProxy`, `reach-proxy.ftl`). Use this way,
+not a second one, for the next such card, and add its file to `check-web-size.mjs` (once in the built app) and `i18n.test.ts`.
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the
