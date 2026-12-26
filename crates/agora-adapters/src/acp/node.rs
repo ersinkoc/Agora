@@ -219,6 +219,7 @@ impl<W: Write> Bridge<W> {
                 done(self)?;
                 self.said = false;
                 self.turn_mark = mark;
+                self.silence = Silence::new(Instant::now());
                 // A permission still pending keeps the agent waiting for the user, whatever else it is sent.
                 self.state(if self.perms.is_empty() {
                     "WORKING"

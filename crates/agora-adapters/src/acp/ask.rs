@@ -286,6 +286,11 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    /// Whether a call the running turn made has not ended.
+    pub(super) fn any(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     /// A `tool_call` or `tool_call_update` of the running session.
     pub(super) fn note(&mut self, u: &Value) {
         let Some(id) = call_id(u) else { return };

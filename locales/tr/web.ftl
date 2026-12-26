@@ -933,6 +933,7 @@ approval-diff-whole = Dosyanın tamamı, ajanın yazacağı haliyle.
 approval-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
 notice-adapter-turn_failed = Ajanın sırası başarısız oldu (hata { $rpc_code }). Sağlayıcısı isteği reddetmiş olabilir; yeniden deneyin ya da başka bir model seçin. { $stderr_tail }
 notice-adapter-turn_stopped = Ajan sırasını kendisi bitirdi ({ $stop_reason }).
+notice-adapter-agent_silent = Ajan bir süre sustu ve hata yazdı. { $stderr_tail }
 notice-adapter-turn_empty = Ajan hiçbir şey söylemeden sırasını bitirdi. Sağlayıcısı isteği reddetmiş olabilir. { $stderr_tail }
 notice-adapter-agent_exited = Ajan durdu (adım { $stage }, çıkış kodu { $exit_code }). Son çıktısı: { $stderr_tail }
 notice-adapter-agent_refused = Ajan başlamayı reddetti (adım { $stage }, hata { $rpc_code }): { $detail }

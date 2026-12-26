@@ -960,6 +960,10 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
             key!("tui-notice-turn_stopped"),
             &[("stop_reason", p("stop_reason"))],
         ),
+        "adapter.agent_silent" => t(
+            key!("tui-notice-agent_silent"),
+            &[("stderr_tail", p("stderr_tail"))],
+        ),
         "adapter.turn_empty" => t(
             key!("tui-notice-turn_empty"),
             &[("stderr_tail", p("stderr_tail"))],

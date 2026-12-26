@@ -29,6 +29,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         models: Vec::new(),
         stderr: Arc::new(Mutex::new(Kept::default())),
         turn_mark: 0,
+        silence: Silence::new(Instant::now()),
         rich: Rich::default(),
         home: None,
     };
@@ -2471,5 +2472,89 @@ fn a_turn_takes_its_stderr_from_the_pipe_and_not_what_came_before() -> std::io::
     assert!(tail.contains("provider refused the key"), "{tail:?}");
     assert!(!tail.contains("older line"), "{tail:?}");
     drop(w);
+    Ok(())
+}
+
+/// t-15575: an agent that sends nothing during a turn and keeps writing errors to stderr has them said once, after [`SILENT_AFTER`], with
+/// nothing else changed. Lines that name no error, one error alone, errors beside a running tool, an open question or output are not said.
+#[test]
+fn a_silent_turn_that_keeps_writing_errors_says_so_once() -> std::io::Result<()> {
+    use super::*;
+    use std::io::Write;
+
+    let told = |b: &Bridge<Vec<u8>>| -> Vec<Value> {
+        String::from_utf8_lossy(&b.out)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|v| v.pointer("/params/notice").cloned())
+            .collect()
+    };
+    // A turn that begins now; `wrote` comes 5 s into it and `then` happens before the looks that follow, up to a minute after.
+    let run = |wrote: &str, then: &dyn Fn(&mut Bridge<Vec<u8>>, Instant)| {
+        let (r, mut w) = std::io::pipe()?;
+        let mut b = bridge_with_buffered_chat()?;
+        b.stderr = Arc::new(Mutex::new(Kept::with_pipe(r)?));
+        b.waiting.insert(
+            1,
+            Waiting::Prompt {
+                cancelling: false,
+                superseded: false,
+            },
+        );
+        w.write_all(b"ERROR an older line\nERROR an older line\n")?;
+        let start = Instant::now();
+        b.silence = Silence::new(start);
+        b.look_at_silence(start)?;
+        w.write_all(wrote.as_bytes())?;
+        then(&mut b, start + Duration::from_secs(5));
+        for s in 6..=60 {
+            b.look_at_silence(start + Duration::from_secs(s))?;
+            assert!(s >= 30 || told(&b).is_empty(), "said after {s} s");
+        }
+        drop(w);
+        std::io::Result::Ok(b)
+    };
+    let errors = "level=INFO message=stream\nlevel=ERROR no way to example.invalid key=sk-fake0123456789abcdefghij\n".repeat(3);
+
+    let mut b = run(&errors, &|_, _| ())?;
+    let said = told(&b);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["code"], "adapter.agent_silent");
+    let tail = said[0]["params"]["stderr_tail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(tail.contains("no way to example.invalid"), "{tail}");
+    assert!(
+        !tail.contains("sk-fake") && !tail.contains("older"),
+        "{tail}"
+    );
+    assert!(!String::from_utf8_lossy(&b.out).contains("state/update"));
+    // The turn's end still knows whether the agent said anything.
+    assert!(!b.said);
+    // The agent speaks and falls silent again: the same turn says it once.
+    b.silence.broken(Instant::now());
+    assert!(b.silence.told);
+
+    let quiet = |wrote: &str, then: &dyn Fn(&mut Bridge<Vec<u8>>, Instant)| {
+        std::io::Result::Ok(told(&run(wrote, then)?))
+    };
+    let none: Vec<Value> = Vec::new();
+    let info = "level=INFO message=stream\nlevel=WARN message=slow\n".repeat(3);
+    assert_eq!(quiet(&info, &|_, _| ())?, none, "no error named");
+    assert_eq!(quiet("level=ERROR once\n", &|_, _| ())?, none, "one error");
+    let tool = json!({"toolCallId": "t1", "title": "build", "status": "in_progress"});
+    assert_eq!(
+        quiet(&errors, &|b, _| b.calls.note(&tool))?,
+        none,
+        "a tool runs"
+    );
+    let ended = |b: &mut Bridge<Vec<u8>>, _: Instant| b.waiting.clear();
+    assert_eq!(quiet(&errors, &ended)?, none, "no turn runs");
+    // It spoke after the errors: they belong to what came before.
+    assert_eq!(
+        quiet(&errors, &|b, now| b.silence.broken(now))?,
+        none,
+        "it speaks"
+    );
     Ok(())
 }

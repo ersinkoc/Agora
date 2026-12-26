@@ -1124,6 +1124,35 @@ fn an_empty_turn_carries_what_the_agent_wrote_to_stderr_during_it() {
     );
 }
 
+/// t-15575: through the whole bridge and in real time (30 s): an agent that sends nothing and keeps writing errors is said in the
+/// conversation while its turn runs, and the turn is left alone.
+#[test]
+fn an_agent_that_keeps_failing_without_a_word_is_said_during_its_turn() {
+    let mut n = started();
+    let begun = Instant::now();
+    n.call(
+        "session/prompt",
+        json!({"sessionId": "acp-s1", "text": "stuck-loud"}),
+    );
+    while notices(&n).is_empty() {
+        assert!(
+            begun.elapsed() < Duration::from_secs(39),
+            "{:#?}",
+            n.messages()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(begun.elapsed() >= Duration::from_secs(29));
+    let said = notices(&n);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert_eq!(said[0]["code"], "adapter.agent_silent");
+    let tail = said[0]["params"]["stderr_tail"].as_str().unwrap();
+    assert!(tail.contains("cannot reach example.invalid"), "{tail}");
+    let last =
+        n.wait(|m| m["method"] == "state/update" && m["params"]["state"] != "AGENT_STATE_IDLE");
+    assert_eq!(last["params"]["state"], "AGENT_STATE_WORKING");
+}
+
 #[test]
 fn a_delayed_startup_idle_cannot_end_the_first_prompt() {
     let mut n = started();

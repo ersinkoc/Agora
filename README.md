@@ -128,7 +128,7 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 | --- | --- | --- |
 | Shell | `shell` | Live terminal without an agent account |
 | Native terminal with state detection | `claude-code`, `codex`, `wrongstack`, `antigravity` | Real terminal captures, plus a live mesh task with WrongStack. WrongStack 1.8.16 or newer runs in host mode: it reports its own state and takes its mail itself |
-| Structured chat via ACP | `wrongstack-acp`, `opencode-acp`, `antigravity-acp` | A real WrongStack turn through the node. OpenCode and Antigravity still await an end-to-end run with the real program |
+| Structured chat via ACP | `wrongstack-acp`, `opencode-acp`, `antigravity-acp` | A real WrongStack turn through the node. OpenCode starts, stops and resumes with the real program on Linux, without a model call; Antigravity still awaits such a run. OpenCode needs no sign-in: without one it sends prompts to its own free service |
 | External adapter | Install or provide a compatible adapter process | Adapter host and conformance tests |
 
 Claude Code and Codex use their native terminal integrations. Structured agents can supply chat, plans,

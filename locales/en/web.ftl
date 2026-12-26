@@ -1002,6 +1002,7 @@ approval-diff-whole = The whole file, as the agent would write it.
 approval-request-cut = Part of the agent's request was shortened. You can allow this request only once.
 notice-adapter-turn_failed = The agent's turn failed (error { $rpc_code }). Its provider may have refused the request; try again or choose another model. { $stderr_tail }
 notice-adapter-turn_stopped = The agent stopped its turn ({ $stop_reason }).
+notice-adapter-agent_silent = The agent was silent for a while and wrote errors. { $stderr_tail }
 notice-adapter-turn_empty = The agent ended its turn without saying anything. Its provider may have refused the request. { $stderr_tail }
 notice-adapter-agent_exited = The agent stopped (step { $stage }, exit code { $exit_code }). Its last output: { $stderr_tail }
 notice-adapter-agent_refused = The agent refused to start (step { $stage }, error { $rpc_code }): { $detail }

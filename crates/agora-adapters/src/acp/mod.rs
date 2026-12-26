@@ -60,6 +60,11 @@ const AGENT_WRITE_QUEUE: usize = 64;
 /// prompt beyond MAX_LINE, by ~43 MiB of base64 plus six headers per image prompt. The writer
 /// can hold two such lines (one in flight), in addition to the ordinary 8 MiB queue.
 const AGENT_WRITE_BYTES: usize = 8 * 1024 * 1024;
+/// t-15575: how long an agent may send nothing during a turn before the errors it wrote to stderr meanwhile are said, how many such
+/// lines it takes (a loop of failing tries writes several, one is often harmless), and how often that is looked at.
+const SILENT_AFTER: Duration = Duration::from_secs(30);
+const SILENT_ERRORS: usize = 2;
+const SILENT_LOOK: Duration = Duration::from_secs(1);
 /// How long agent text chunks are joined into one chat item.
 const JOIN: Duration = Duration::from_millis(150);
 /// The most text one joined item holds: a chunk that would take it past this is sent in an item of its own (Audit F54).
@@ -740,8 +745,37 @@ struct Bridge<W: Write> {
     /// The agent's stderr, how much of it there was when the current turn began, and the bridge's own home folder (if it has one).
     stderr: Arc<Mutex<Kept>>,
     turn_mark: u64,
+    silence: Silence,
     home: Option<String>,
     rich: Rich,
+}
+
+/// t-15575: the running turn's silence: since when the agent sent nothing, how much of its stderr there was then (`None` until it is
+/// first looked at, so a message of the agent's costs no read), when it is looked at next, and whether this turn already had its notice.
+struct Silence {
+    since: Instant,
+    mark: Option<u64>,
+    look: Instant,
+    told: bool,
+}
+
+impl Silence {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            mark: None,
+            look: now,
+            told: false,
+        }
+    }
+
+    /// The agent sent something.
+    fn broken(&mut self, now: Instant) {
+        *self = Self {
+            told: self.told,
+            ..Self::new(now)
+        };
+    }
 }
 
 impl<W: Write> Bridge<W> {
@@ -752,6 +786,46 @@ impl<W: Write> Bridge<W> {
         take_all(&self.stderr, STDERR_ROUND, |k| {
             stderr_tail_at(k.since(self.turn_mark), self.home.as_deref())
         })
+    }
+
+    /// t-15575: an agent whose service cannot be reached may try again for good and say so only on its stderr (opencode 1.x): its turn
+    /// then looks like work. Said once a turn, as a notice: the turn, the state and the agent are left alone. Not while a tool runs (its
+    /// silence is the tool's) or the person is asked something.
+    fn look_at_silence(&mut self, now: Instant) -> io::Result<()> {
+        if self.silence.told || now < self.silence.look {
+            return Ok(());
+        }
+        self.silence.look = now + SILENT_LOOK;
+        if !self.prompt_open() || self.cancel_open() || !self.perms.is_empty() || self.calls.any() {
+            self.silence.broken(now);
+            return Ok(());
+        }
+        let Some(mark) = self.silence.mark else {
+            self.silence.mark = Some(self.stderr_mark());
+            return Ok(());
+        };
+        if now.saturating_duration_since(self.silence.since) < SILENT_AFTER {
+            return Ok(());
+        }
+        // The clean-up only for errors that are said: this is looked at every second while an agent thinks.
+        let said = take_all(&self.stderr, STDERR_ROUND, |k| {
+            let wrote = k.since(mark);
+            let errors = String::from_utf8_lossy(wrote)
+                .lines()
+                .filter(|l| names_a_failure(l))
+                .count();
+            (errors >= SILENT_ERRORS).then(|| stderr_tail_at(wrote, self.home.as_deref()))
+        });
+        let Some((tail, places)) = said.filter(|(tail, _)| !tail.is_empty()) else {
+            return Ok(());
+        };
+        self.silence.told = true;
+        self.notice_cut(
+            "adapter.agent_silent",
+            &json!({"stderr_tail": tail}),
+            "stderr_tail",
+            &places,
+        )
     }
 
     /// How much the agent has written to stderr until now, all of what already waits in the pipe included (t-12371), for a turn's
@@ -1566,6 +1640,7 @@ where
         models: Vec::new(),
         stderr: Arc::clone(&kept),
         turn_mark: 0,
+        silence: Silence::new(Instant::now()),
         rich: Rich::default(),
         home: std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
@@ -1584,6 +1659,7 @@ where
                 Ok(Ev::Agent(Input::Line(line))) => {
                     // The agent can print noise on stdout. Malformed JSON and non-UTF-8 lines are ignored.
                     if let Ok(m) = serde_json::from_slice(&line) {
+                        b.silence.broken(Instant::now());
                         b.handle_agent(&m)?;
                     }
                 }
@@ -1608,6 +1684,7 @@ where
             if !b.text.is_empty() && b.text_since.elapsed() >= JOIN {
                 b.flush_text()?;
             }
+            b.look_at_silence(Instant::now())?;
         };
         if failure.is_some() {
             let _ = child.kill();

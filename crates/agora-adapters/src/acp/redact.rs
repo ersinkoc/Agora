@@ -325,7 +325,14 @@ pub fn replace_any_home(line: &str) -> String {
 /// Whether a log line names a level that means something went wrong (`ERROR`, `FATAL`, `WARN`, `WARNING`) as a whole word in capitals.
 pub(super) fn names_a_problem(line: &str) -> bool {
     line.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| matches!(w, "ERROR" | "FATAL" | "WARN" | "WARNING"))
+        .any(|w| matches!(w, "WARN" | "WARNING"))
+        || names_a_failure(line)
+}
+
+/// t-15575: [`names_a_problem`] without the warnings, which an agent that works well writes too.
+pub(super) fn names_a_failure(line: &str) -> bool {
+    line.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| matches!(w, "ERROR" | "FATAL"))
         || has_failing_http_status(line)
 }
 
