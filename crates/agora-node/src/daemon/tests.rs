@@ -1607,7 +1607,7 @@ pub(super) mod announce_tests {
     /// loop here is the one the node had; every mix of kind, session and last automatic resume, more of them than one start brings back.
     #[test]
     fn the_agents_a_start_brings_back_are_chosen_as_before() {
-        use crate::daemon::workers::{auto_wanted, bring_back};
+        use crate::daemon::workers::{auto_wanted, bring_back, real_folders};
         let now = 100 * AUTO_RESUME_COOLDOWN_MS;
         let agents: Vec<crate::ledger::Entry> = (0..60)
             .map(|n: u64| crate::ledger::Entry {
@@ -1645,8 +1645,9 @@ pub(super) mod announce_tests {
         ] {
             let mut waiting: Vec<String> = Vec::new();
             let mut counts = [0usize; 4];
+            let real = real_folders(&resume, &agents, &[]);
             for e in &agents {
-                if !auto_wanted(&resume, all, e, &[]) {
+                if !auto_wanted(&resume, all, e, &[], &real) {
                     counts[0] += 1;
                 } else if e.session_id.is_empty() {
                     counts[1] += 1;

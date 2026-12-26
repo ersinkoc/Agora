@@ -1340,7 +1340,7 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
 /// How long a node's start waits for Git's answers about its own projects, all of them together. Git reads a project's whole history for
 /// it, so a large one on a slow disk takes seconds; what takes this long does not answer (a network drive that is gone). A new release
 /// that does not say it is up within `UPDATE_START_WAIT` (60 s, `crates/agora/src/supervise.rs`) is put back, so this and
-/// the first round of resumes (`FIRST_ROUND_WAIT` in [`crate::daemon`]) together stay well below that.
+/// the two waits of the resumes (`FOLDERS_WAIT` and `FIRST_ROUND_WAIT` in [`crate::daemon`]) together stay well below that.
 pub(crate) const CHECKOUTS_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
 
 /// [`discover_checkout`] of a node's own projects, in their order: four at a time (t-13820), since the node's control socket waits for them
@@ -1352,7 +1352,7 @@ pub(crate) fn discover_checkouts(projects: &[PathBuf]) -> Vec<Result<CheckoutInf
 /// `ask` about each of `paths`, for at most `limit` altogether: four at a time, and every one still in the queue at once when no answer came
 /// for a quarter of it (the four hang, and the others may well answer). A thread past the limit is left behind and not waited for: it hangs
 /// in the system (as the Git it started may), where nothing can end it. A thread that cannot be started is no error: that one is asked here.
-fn asked_within<T: Send + 'static>(
+pub(crate) fn asked_within<T: Send + 'static>(
     paths: &[PathBuf],
     limit: std::time::Duration,
     ask: impl Fn(&Path) -> Result<T, GitError> + Clone + Send + 'static,

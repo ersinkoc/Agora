@@ -206,20 +206,80 @@ impl ResumePolicy {
     /// manifest has `[structured.acp]`), so the owner's file needs no hand edit for them. A `resume.kinds` line, empty or not, is
     /// exactly the list; the folders still decide where, and `resume = ask` still brings back nothing.
     pub fn covers_or_default(&self, kind: &str, folder: &Path, structured: &[String]) -> bool {
+        self.lists(kind, structured) && {
+            let folder = real(folder);
+            self.folders.iter().any(|f| folder.starts_with(real(f)))
+        }
+    }
+
+    /// Whether `auto` covers agents of `kind` in some folder: asked first, as it needs nothing from the disk.
+    fn lists(&self, kind: &str, structured: &[String]) -> bool {
         let listed: &[String] = if self.kinds_set {
             &self.kinds
         } else {
             structured
         };
-        let folder =
-            agora_platform::canonicalize_plain(folder).unwrap_or_else(|_| folder.to_path_buf());
-        self.auto
-            && listed.iter().any(|k| k == kind)
-            && self.folders.iter().any(|f| {
-                let listed = agora_platform::canonicalize_plain(f).unwrap_or_else(|_| f.clone());
-                folder.starts_with(&listed)
-            })
+        self.auto && listed.iter().any(|k| k == kind)
     }
+
+    /// [`Self::covers_or_default`] with folders asked about before ([`Self::real_folders`]); `None` when the system gave no answer for
+    /// this one. A listed folder without an answer stands as it is written.
+    pub(super) fn covers_in(
+        &self,
+        kind: &str,
+        folder: &Path,
+        structured: &[String],
+        real: &RealFolders,
+    ) -> Option<bool> {
+        if !self.lists(kind, structured) {
+            return Some(false);
+        }
+        let folder = real.0.get(folder)?;
+        Some(
+            self.folders
+                .iter()
+                .any(|f| folder.starts_with(real.0.get(f).unwrap_or(f))),
+        )
+    }
+
+    /// Where the listed folders and those of the `agents` (kind and folder) it may cover really are, each asked of the system on a thread
+    /// of its own, for at most [`FOLDERS_WAIT`] altogether: a network drive that is gone may never answer.
+    pub(super) fn real_folders<'a>(
+        &self,
+        agents: impl Iterator<Item = (&'a str, &'a str)>,
+        structured: &[String],
+    ) -> RealFolders {
+        let mut asked: Vec<PathBuf> = agents
+            .filter(|(kind, _)| self.lists(kind, structured))
+            .map(|(_, folder)| PathBuf::from(folder))
+            .collect();
+        if asked.is_empty() {
+            return RealFolders::default();
+        }
+        asked.extend(self.folders.iter().cloned());
+        asked.sort();
+        asked.dedup();
+        let answers = crate::git::asked_within(&asked, FOLDERS_WAIT, |p| Ok(real(p)));
+        RealFolders(
+            asked
+                .into_iter()
+                .zip(answers)
+                .filter_map(|(p, a)| Some((p, a.ok()?)))
+                .collect(),
+        )
+    }
+}
+
+/// How long a node's start waits for the folders of the agents it may bring back ([`ResumePolicy::real_folders`]).
+const FOLDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The folders that answered, and where each really is.
+#[derive(Default)]
+pub(super) struct RealFolders(std::collections::HashMap<PathBuf, PathBuf>);
+
+/// `folder` with its links followed, or as it is when it is not there.
+fn real(folder: &Path) -> PathBuf {
+    agora_platform::canonicalize_plain(folder).unwrap_or_else(|_| folder.to_path_buf())
 }
 
 impl Policy {
@@ -1460,6 +1520,34 @@ mod resume_default_tests {
 
     fn structured() -> Vec<String> {
         vec!["wrongstack-acp".into(), "opencode-acp".into()]
+    }
+
+    /// t-13820: a folder the system gave no answer for is neither covered nor not; a listed one stands as it is written; and nothing is
+    /// asked of the disk for a kind that is not listed.
+    #[test]
+    fn a_folder_without_an_answer_is_neither_covered_nor_not() {
+        use super::RealFolders;
+        let base = agora_platform::canonicalize_plain(&std::env::temp_dir()).unwrap();
+        let (dir, there) = (base.join("gone"), base.display().to_string());
+        let folder = dir.display().to_string();
+        let auto = policy_of(&format!(
+            "resume = auto\nresume.kinds = k\nresume.folders = {there}\n"
+        ))
+        .resume;
+        let asked = |kind: &str| auto.real_folders([(kind, folder.as_str())].into_iter(), &[]);
+        assert_eq!(auto.covers_in("k", &dir, &[], &asked("k")), Some(true));
+        assert!(asked("other").0.is_empty());
+        let none = RealFolders::default();
+        assert_eq!(auto.covers_in("k", &dir, &[], &none), None);
+        assert_eq!(auto.covers_in("other", &dir, &[], &none), Some(false));
+        let only = |p: std::path::PathBuf| RealFolders([(dir.clone(), p)].into());
+        assert_eq!(
+            auto.covers_in("k", &dir, &[], &only(dir.clone())),
+            Some(true)
+        );
+        // Where it really is counts, not its name.
+        let away = only(base.parent().unwrap().join("away"));
+        assert_eq!(auto.covers_in("k", &dir, &[], &away), Some(false));
     }
 
     /// ADR-0093 decision 5: with no `resume.kinds` line the structured kinds are covered (where `resume = auto` and the folders say so);

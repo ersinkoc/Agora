@@ -2249,13 +2249,17 @@ fn resume_agent_who(
     } else {
         None
     };
-    // The questions above may have waited long for a folder that gave no answer: the owner may have turned this off since the start.
-    if by == ResumeBy::Auto
-        && resume_policy
-            .as_ref()
-            .is_some_and(|p| p.resume.set && !p.resume.auto)
-    {
-        return Err(not_interrupted());
+    // The questions above may have waited long for a folder that gave no answer: the owner may have turned this off since the start, and
+    // whether the folder is one of those they listed could not be told then.
+    if by == ResumeBy::Auto {
+        if let Some(p) = resume_policy.as_ref().filter(|p| p.resume.set) {
+            let kind = std::slice::from_ref(&entry.kind);
+            let structured = ctx.sup().structured_acp(&entry.kind);
+            let by_default = if structured { kind } else { &[] };
+            if !p.resume.covers_or_default(&entry.kind, &folder, by_default) {
+                return Err(not_interrupted());
+            }
+        }
     }
     let restore = crate::supervisor::Restore {
         account: entry.account.clone(),

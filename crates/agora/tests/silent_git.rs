@@ -333,3 +333,29 @@ fn an_agent_waits_for_the_person_once_coming_back_is_turned_off() {
     assert!(ledger_entry(&rig, &id).interrupted());
     node.end();
 }
+
+/// Also when coming back is on, for other folders than its own: that is asked again once its folder answers.
+#[test]
+fn an_agent_waits_for_the_person_once_its_folder_is_not_listed() {
+    let rig = Rig::new("unlisted");
+    let id = rig.interrupted();
+    let node = rig.waiting(&id);
+    let policy = |folder: &std::path::Path| {
+        format!(
+            "resume = auto\nresume.kinds = k\nresume.folders = {}\n",
+            folder.display()
+        )
+    };
+    let other = rig.root.join("manifests");
+    std::fs::write(rig.root.join("data/policy"), policy(&other)).unwrap();
+    rig.silent(false);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(rig.starts(), 1);
+    assert!(ledger_entry(&rig, &id).interrupted());
+    node.end();
+    // Control: with its own folder listed it comes back.
+    std::fs::write(rig.root.join("data/policy"), policy(&rig.folder)).unwrap();
+    let node = RealNode::start(&rig, "ask", false, SOON);
+    wait_for("the agent to come back", SOON, || rig.runs(&id));
+    node.end();
+}

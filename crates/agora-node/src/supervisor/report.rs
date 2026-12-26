@@ -1542,6 +1542,14 @@ impl Supervisor {
         Some(manifest.driver(Path::new("")).is_some())
     }
 
+    /// ADR-0093 decision 5: whether the resume policy covers `kind` where the owner wrote no `resume.kinds` line.
+    pub(crate) fn structured_acp(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.manifest.structured.as_ref())
+            .is_some_and(|s| s.acp.is_some())
+    }
+
     /// ADR-0149: discover the node's opted-in kinds without probing their logins.
     pub(crate) fn default_login_tools(&self) -> Vec<agora_protocol::v1::AgentDefaultLoginTool> {
         self.kinds

@@ -107,12 +107,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
-- **A folder the system itself does not answer for can still hold up a node's start** (t-13820, by reading). Git's answers have a limit now,
-  but with a `resume` line in the policy the start resolves the folder of each interrupted agent (`covers_or_default` in
-  `daemon/policy.rs`) before it announces them, and a hard network mount that is gone answers no such question.
 - **The list of workspaces waits for a drive that never answers** (measured 2026-12-26 with system calls held back, `workspaces.rs`
   `spellings`). One agent's folder on a network drive that is gone keeps that question open for the one who asked it. The agent list,
   prompts, starts, stops and the watchers of the other agents go on.
+- **A project folder on a drive that never answers makes a start long** (t-13820, measured 2026-12-26 with system calls held back). A node
+  whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
+  it is up. With only an agent's folder there it is 10 to 13 s. An agent that waited, and whose folder then proves not to be listed in
+  `resume.folders`, stays offered without a reason shown.
 - **What the check of a folder made again does not see** (t-13863, `folder_place.rs`). A folder made again within the first moments of a run,
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both).

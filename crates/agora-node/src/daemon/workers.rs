@@ -760,8 +760,9 @@ pub(super) fn bring_back(
     let mut left = Vec::new();
     let mut late = Vec::new();
     let mut session = Vec::new();
+    let real = real_folders(resume, interrupted, structured);
     for e in interrupted {
-        let why = if !auto_wanted(resume, resume_all, e, structured) {
+        let why = if !auto_wanted(resume, resume_all, e, structured, &real) {
             NotBroughtBack::NotCovered
         } else if e.session_id.is_empty() {
             NotBroughtBack::NoSession
@@ -876,18 +877,34 @@ fn park_helper(ctx: &ControlContext, ledger: &crate::ledger::Ledger, helper: &st
 }
 
 /// ADR-0062 item 4: whether the node brings `e` back by itself: by the owner's `resume` line when there is one (it always wins),
-/// otherwise by `agora node run --resume auto`.
+/// otherwise by `agora node run --resume auto`. One whose folder gave no answer (`real`) is wanted: its resume waits for that folder and
+/// asks the policy again before it starts anything ([`crate::control::resume_agent`]).
 pub(super) fn auto_wanted(
     resume: &super::policy::ResumePolicy,
     resume_all: bool,
     e: &crate::ledger::Entry,
     structured: &[String],
+    real: &super::policy::RealFolders,
 ) -> bool {
     if resume.set {
-        resume.covers_or_default(&e.kind, Path::new(&e.folder), structured)
+        resume
+            .covers_in(&e.kind, Path::new(&e.folder), structured, real)
+            .unwrap_or(true)
     } else {
         resume_all
     }
+}
+
+/// What [`auto_wanted`] has to know of the folders of `entries`.
+pub(super) fn real_folders(
+    resume: &super::policy::ResumePolicy,
+    entries: &[crate::ledger::Entry],
+    structured: &[String],
+) -> super::policy::RealFolders {
+    resume.real_folders(
+        entries.iter().map(|e| (e.kind.as_str(), e.folder.as_str())),
+        structured,
+    )
 }
 
 /// t-13898: the helpers a parent's put-back readied, kept for the start's next round only if the node would still bring each back by
@@ -901,18 +918,19 @@ pub(super) fn still_wanted(
     structured: &[String],
     now_ms: u64,
 ) -> Vec<String> {
+    let ready: Vec<_> = ready.iter().filter_map(|id| ledger.get(id)).collect();
+    let real = real_folders(resume, &ready, structured);
     ready
         .into_iter()
-        .filter(|id| {
-            ledger.get(id).is_some_and(|e| {
-                e.interrupted()
-                    && !e.stop_asked
-                    && !e.never_by_itself()
-                    && !e.session_id.is_empty()
-                    && auto_wanted(resume, resume_all, &e, structured)
-                    && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
-            })
+        .filter(|e| {
+            e.interrupted()
+                && !e.stop_asked
+                && !e.never_by_itself()
+                && !e.session_id.is_empty()
+                && auto_wanted(resume, resume_all, e, structured, &real)
+                && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
         })
+        .map(|e| e.agent_id)
         .collect()
 }
 
