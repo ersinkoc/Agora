@@ -23,8 +23,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
   times out of three alone; a whole run on another Windows machine was green. `agora-node/tests/skip_approval.rs`
   (`an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick`) gives the slow agent 10 s to start; the whole test takes 7 to 8 s there
-  even alone. It also missed the start in t-13262. Check the thread's start and connection times and its result on failure.
-  Keep the 1.5 s bound on the other agent's reply.
+  even alone. It also missed the start in t-13262. The thread's start, connection times and result on failure are recorded since
+  `df19fe049` (t-13262); capture those diagnostics if it recurs. Keep the 1.5 s bound on the other agent's reply.
   `agora-hub/src/server/replica/tests.rs` (`a_flush_is_held_only_once_its_whole_round_is_acknowledged`) waits 5 s for a flush whose
   acknowledgements are sent for 1.5 s, and got `TimedOut`. Find what each waits for before making a wait longer.
   The two port tests in `agora/tests/front_door.rs` (`two_first_starts_at_once_get_a_port_each`,
@@ -509,11 +509,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
 - **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
-- **A host's session switch in the middle of a run** (t-10435, ADR-0190, 2026-12-18). A host-mode run binds its first session id and
-  refuses another (ADR-0118 decision 6). ADR-0118 Amendment B's switch on `resume` or `clear` needs a proof that the new id is this
-  run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
-  (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
-  and worktree); `clear` needs a new proof or a node-chosen id.
 - **After a killed node, one kind of a job's leftovers runs on** (t-12903, ADR-0197). The next node ends the job's session, not a child that
   made a session of its own and whose parent is gone (macOS, and on Linux a job with no scope). It needs the member kept while the job runs.
 - **Two gaps stay in a running job's figures** (ADR-0197 §3, t-12005). A job on Linux with neither a scope nor a cap says nothing, nor
@@ -714,7 +709,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   is deleted at once. The node's webhook receipts read one clock too, but only one slot is reused, and only when all are full.
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
-- **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven; it stays so, the maintainer, 2026-12-25). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). A wedged hub is the person's to restart: taking over could also unseat one that is only slow. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
+- **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven; it stays so, the maintainer, 2026-12-25). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). A wedged hub is the person's to restart: taking over could also unseat one that is only slow. A2's lease-stop and healing order is proved on real clocks by `a2_a_hub_cut_off_stops_serving_before_a_standby_may_ask_and_serves_again_when_healed` (`a19288658`, t-13881). Left: a takeover while the old hub is alive but isolated; one host still reaches its advertised addresses and cannot bind its occupied port, so the complete check needs two hosts or two network namespaces.
 - **Going past a lost hub from an older export costs the machines their certificates** (t-12881, F517603, measured on 2026-12-22 on Linux).
   It takes two takeovers (`docs/design/hub-takeover.md` section 1), and the hub of the second trusts only the CA the first one made: it
   refused a machine's certificate of the first hub (`unknown ca`), and the machine had to enroll again. After one takeover the same machine

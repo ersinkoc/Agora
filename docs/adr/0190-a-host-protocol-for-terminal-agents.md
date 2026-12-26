@@ -271,10 +271,10 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   `AGORA_AGENT_BIN` is for `agora mesh stdio`. On Windows WrongStack is a native `wstack.exe` (`PATHEXT` picks it, not
   `wrongstack.cmd`; agent-134 on WHITE), so the started process is the one that reports. Whether the tool's own process, and not a
   worker it starts, opens the connection is for its developer to confirm.
-- **Sessions.** A host binds the first session id it reports by ADR-0118 decision 6, as any kind that learns its id, and never takes
-  another one afterwards (**since Amendment F it follows a new one**). ADR-0118 Amendment B's switch in the middle of a run (`resume`, `clear`) needs a proof that the new id is
-  this run's, which WrongStack's session layout does not give yet (its ids are read from file contents, not chosen by the node or
-  named by the file): not taken; a follow-up.
+- **Sessions.** A host binds the first session id it reports by ADR-0118 decision 6. Since Amendment F (`6782a7bbd`, t-13516), a
+  `session_start` from the process the node started can move it to a new conversation, with the run's token, a newer sequence and an
+  id no other agent holds. The node checks the session's folder when its kind has a session store, then checks the run again before
+  adopting the new id. Amendment F defines the complete rule.
 - **No stand for a host.** A report line asking to stand by (`stand_s`) from a host-mode run is refused `event`: standing by is the
   wake of decision 3.
 - A taken-up host run (from the holder, after a node restart) keeps no token or mode on the new node: it is marked "host, unreachable
