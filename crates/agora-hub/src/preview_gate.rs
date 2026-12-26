@@ -416,7 +416,14 @@ fn rewrite_set_cookie(v: &str, prefix: &str, now_s: i64, ends_s: i64) -> Option<
             .split_once('=')
             .map_or((a, ""), |(k, v)| (k.trim(), v.trim()));
         if k.eq_ignore_ascii_case("max-age") {
-            max_age = Some(val.parse().unwrap_or(0));
+            // Even an age too large for i64 is capped below. A malformed age still expires immediately.
+            max_age = Some(val.parse().unwrap_or_else(|_| {
+                if !val.is_empty() && val.bytes().all(|b| b.is_ascii_digit()) {
+                    left
+                } else {
+                    0
+                }
+            }));
         } else if k.eq_ignore_ascii_case("expires") {
             expires = Some(http_date(val).map_or(0, |at| at - now_s));
         } else if k.eq_ignore_ascii_case("domain") || a.is_empty() {
@@ -782,6 +789,21 @@ Cookie: p7450-f3a_theme=dark\r\nAccept: text/html\r\n\r\n";
         // Upgrade without Connection: Upgrade is not an upgrade, and its Upgrade header is dropped.
         let r = rewrite_request(b"GET / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n", &p()).unwrap();
         assert!(!r.upgrade && !text(&r.head).contains("websocket"));
+    }
+
+    #[test]
+    fn oversized_max_age_stops_at_the_end_of_the_preview() {
+        for (age, expected) in [
+            ("9223372036854775808", 60),
+            ("-9223372036854775809", 0),
+            ("92233720368547758080x", 0),
+        ] {
+            let cookie = format!("n=v; Max-Age={age}");
+            assert_eq!(
+                rewrite_set_cookie(&cookie, "p_", 10, 70),
+                Some(format!("p_n=v; Max-Age={expected}"))
+            );
+        }
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub fn valid_name(name: &str) -> bool {
 fn octal(field: &[u8]) -> Option<usize> {
     let s: String = field
         .iter()
-        .take_while(|b| **b != 0 && **b != b' ')
+        .take_while(|b| **b != 0)
         .map(|b| *b as char)
         .collect();
     let s = s.trim();
@@ -245,6 +245,18 @@ mod tests {
         }
         out.extend_from_slice(&[0u8; 1024]);
         out
+    }
+
+    #[test]
+    fn space_padded_octal_keeps_the_next_entry_aligned() {
+        let mut bytes = tar(&[("one", b"x", b'0'), ("two", b"y", b'0')]);
+        bytes[100..108].copy_from_slice(b"    755 ");
+        bytes[124..136].copy_from_slice(b"          1 ");
+        let entries = unpack(&bytes).unwrap();
+        assert!(entries[0].executable);
+        assert_eq!(entries[0].data, b"x");
+        assert_eq!(entries[1].data, b"y");
+        assert_eq!(octal(b"1 2"), None);
     }
 
     #[test]

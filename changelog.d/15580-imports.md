@@ -1,0 +1,3 @@
+- Agent packages with space-padded file sizes and permissions now unpack correctly. On Windows, installation stops if an archive contains a link whose target cannot be read.
+- A stray escape character in an agent's error output no longer joins two lines or leaves formatting codes in the message.
+- Preview cookies with very large lifetimes now last until the preview ends instead of expiring immediately.

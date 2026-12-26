@@ -141,7 +141,7 @@ fn walk_tree(
             .into_owned();
         let parts = plain_parts(&path).ok_or(ArchiveError::UnsafePath)?;
         let kind = entry.header().entry_type();
-        if let Ok(Some(target)) = entry.link_name() {
+        if let Some(target) = entry.link_name().map_err(|_| ArchiveError::UnsafePath)? {
             let from = match kind {
                 tar::EntryType::Link => 0,
                 _ => parts.len() - 1,
@@ -286,7 +286,7 @@ fn walk(
         let parts = plain_parts(&path).ok_or(ArchiveError::UnsafePath)?;
         // A link's target is checked like a path: an archive with a link out of its folder is a crafted one, named or not. A
         // symbolic link's target is read from the link's own folder, a hard link's from the archive's top.
-        if let Ok(Some(target)) = entry.link_name() {
+        if let Some(target) = entry.link_name().map_err(|_| ArchiveError::UnsafePath)? {
             let from = match entry.header().entry_type() {
                 tar::EntryType::Link => 0,
                 _ => parts.len() - 1,
@@ -800,6 +800,55 @@ mod tests {
             Err(ArchiveError::UnsafePath)
         );
         assert!(sink.0.is_empty());
+    }
+
+    /// t-15561: a link whose target cannot be read as a path is refused like a path out of the folder, in both readers, not skipped.
+    /// Only Windows fails to read one (a target that is not Unicode, here the bytes ff fe); elsewhere any bytes are a path.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_target_that_is_not_unicode_refuses_the_archive() {
+        fn unreadable_link(name: &str, kind: tar::EntryType) -> Vec<u8> {
+            let mut h = tar::Header::new_old();
+            {
+                let old = h.as_old_mut();
+                old.name[..name.len()].copy_from_slice(name.as_bytes());
+                old.linkname[..2].copy_from_slice(&[0xff, 0xfe]);
+            }
+            h.set_entry_type(kind);
+            h.set_mode(0o755);
+            h.set_size(0);
+            h.set_cksum();
+            h.as_bytes().to_vec()
+        }
+        /// `head` (whole 512-byte headers) put before the entries of `rest`, a `.tar.gz` as `tar_gz` makes it.
+        fn before(head: &[u8], rest: &[u8]) -> Vec<u8> {
+            let mut raw = Vec::new();
+            flate2::read::GzDecoder::new(rest)
+                .read_to_end(&mut raw)
+                .unwrap();
+            let mut joined = head.to_vec();
+            joined.extend_from_slice(&raw);
+            let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+            gz.write_all(&joined).unwrap();
+            gz.finish().unwrap()
+        }
+        for kind in [tar::EntryType::Symlink, tar::EntryType::Link] {
+            let program = before(
+                &unreadable_link("dir/l", kind),
+                &tar_gz(&[file("agent", b"ok")]),
+            );
+            assert_eq!(
+                take(&program, "agent", 1024),
+                Err(ArchiveError::UnsafePath),
+                "{kind:?}"
+            );
+            let tree_archive = before(&unreadable_link("pkg/vendor/l", kind), &codex_like(vec![]));
+            assert_eq!(
+                tree(&tree_archive, LISTED, 1024),
+                Err(ArchiveError::UnsafePath),
+                "{kind:?}"
+            );
+        }
     }
 
     /// agent-224: an entry whose name is empty or only `./` is refused as an unsafe path before anything reads its parts, in both

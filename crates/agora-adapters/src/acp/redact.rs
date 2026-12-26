@@ -128,10 +128,11 @@ pub(super) fn stderr_tail_at(raw: &[u8], home: Option<&str>) -> (String, Vec<usi
     while let Some(c) = chars.next() {
         match c {
             // ESC [ ... final byte (CSI); ESC ] (OSC), ESC P, ESC _ and ESC ^ with their whole payload, up to BEL or ESC \;
-            // otherwise ESC and one more character. The 8-bit forms (CSI U+009B, OSC U+009D) are read the same way.
+            // otherwise ESC and one more character unless a line or another escape starts.
+            // The 8-bit forms (CSI U+009B, OSC U+009D) are read the same way.
             '\u{1b}' | '\u{9b}' | '\u{9d}' => {
                 let kind = if c == '\u{1b}' {
-                    chars.next()
+                    chars.next_if(|&n| !matches!(n, '\n' | '\r' | '\u{1b}'))
                 } else if c == '\u{9b}' {
                     Some('[')
                 } else {
@@ -531,6 +532,12 @@ mod tests {
         assert_eq!(kept_bytes, b"0123456789abcdefghijklmnopqrstuvwxy");
         drop(w);
         Ok(())
+    }
+
+    #[test]
+    fn lone_escape_keeps_the_next_line_and_escape() {
+        assert_eq!(stderr_tail(b"one\x1b\ntwo", None), "one\ntwo");
+        assert_eq!(stderr_tail(b"\x1b\x1b[31mred", None), "red");
     }
 
     #[test]

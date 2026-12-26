@@ -412,6 +412,7 @@ impl DiskEventLog {
         self.offsets.clear();
         self.first_seq = next;
         self.end = HEADER_LEN;
+        self.torn = false;
         self.mark();
         self.ack(next - 1)
     }
@@ -914,6 +915,21 @@ mod tests {
         let log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert_eq!(log.replay_after(0).unwrap(), evs(1..=4));
         assert_eq!(log.next_seq(), 5);
+    }
+
+    #[test]
+    fn catch_up_replaces_the_torn_file_but_keeps_an_open_hold() {
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        log.hold_from(1);
+        log.torn = true;
+        log.advance_to(5).unwrap();
+        assert!(!log.torn);
+        assert_eq!(log.hold, Some((1, None)));
+        assert_eq!(log.append(&ev(5)).unwrap().seq, 5);
+        drop(log);
+        let reopened = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!(reopened.replay_after(4).unwrap(), vec![ev(5)]);
     }
 
     /// t-584 (C2): after a power loss that lost the log's unsynced tail but not the synced ack, numbering goes on after the ack: the
