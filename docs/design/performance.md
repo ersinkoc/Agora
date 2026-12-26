@@ -674,6 +674,13 @@ noisy on a shared machine):
 | One terminal's detection | 22.1 µs / 74 µs | 15.6 µs / 56–70 µs |
 | Of it, the lock held (the screen read) | 22.1 µs (all of it) | 13.0 µs / 70 µs |
 
+Screen-check pacing (AERO, 2026-12-26, t-14087/t-15565): every terminal uses the same adaptive interval, starting at 100 ms,
+doubling every four unchanged readings up to 2 s; a pending state change uses 100 ms. No shipped caller ever set a terminal hidden.
+In one 12 s run each, 16 fake agents redrawing every 50 ms used 62 ms/s of node CPU with two screen rules and 65 without them;
+when their text changed between working and idle every 2 s, 56 and 51 ms/s. Published 0.3.102 code, release build, quiet AERO,
+scratch home; process CPU time. These single runs do not isolate rule cost. The hidden rate was not wired and was not measured,
+nor were 1/8 agents or large screens. The unused visibility switch was removed without changing the shipped pace.
+
 ### Hub cold start against history size (architecture review R4, 2026-11-14)
 
 The hub rebuilds its view by replaying its whole event log at start (`View::rebuild`), so its cold start grows with history. Measured

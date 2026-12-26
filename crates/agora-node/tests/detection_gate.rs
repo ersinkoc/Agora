@@ -181,12 +181,11 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// ADR-0117 decision 1, "the pacer during a pending change": a terminal nobody looks at is checked at the hidden pace (500 ms and
-/// more), but while a move to idle waits for its confirmation it is checked at the visible floor (100 ms), so it settles within about
-/// `idle_confirm_ms` plus one check, as a visible one does. Driven through `Supervisor::tick` on a clock the test sets, once the
-/// screen shows the box: at the hidden pace the confirmation would need the check at 1000 ms.
+/// ADR-0117 decision 1: a stable terminal backs off to 2 s, but a pending move to idle is checked at
+/// the 100 ms floor. Drive the clock after the fake agent is released to show its box: leaving the
+/// back-off in place would miss the 600 ms confirmation within this test's 1000 ms window.
 #[test]
-fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
+fn a_backed_off_terminal_is_checked_at_the_floor_while_its_idle_waits() {
     use agora_core::{AgentState, NodeId};
     use agora_node::supervisor::{RestartPolicy, StartRequest, Supervisor, SupervisorConfig};
     if !agora_platform::PTY_SUPPORTED {
@@ -194,7 +193,7 @@ fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
     }
     private_home::init();
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("gate-hidden-{}", std::process::id()));
+        .join(format!("gate-backed-off-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -221,10 +220,12 @@ fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
             .success();
         assert!(ok, "git {args:?}");
     }
-    let script = root.join("hidden.toml");
+    let script = root.join("backed-off.toml");
+    let show_box = root.join("show-box");
+    let wait_file = serde_json::to_string(&show_box.to_string_lossy()).unwrap();
     std::fs::write(
         &script,
-        "[[frame]]\ntext = \"GATE-WORKING\"\ndelay_ms = 1500\n[[frame]]\ntext = \"GATE-BOX\"\ndelay_ms = 120000\n",
+        format!("[[frame]]\ntext = \"GATE-WORKING\"\n[[frame]]\nwait_file = {wait_file}\ntext = \"GATE-BOX\"\ndelay_ms = 120000\n"),
     )
     .unwrap();
     let launch = serde_json::to_string(&vec![
@@ -259,16 +260,22 @@ fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
             Instant::now(),
         )
         .unwrap();
-    sup.set_visible(&id, false);
     let state = |sup: &Supervisor| sup.list().into_iter().find(|a| a.id == id).map(|a| a.state);
-    // Working, on the real clock and at the hidden pace.
+    // Working on the real clock; the next frame waits for our file, not a scheduling-sensitive delay.
     let until = Instant::now() + Duration::from_secs(20);
     while state(&sup) != Some(AgentState::Working) {
         assert!(Instant::now() < until, "never working: {:?}", state(&sup));
         sup.tick(Instant::now());
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The box, read straight from the terminal: no check runs meanwhile, so the move to idle starts at the first tick below.
+    // Back off while the screen is held at working, then let the fake show the idle box.
+    let stable_start = Instant::now();
+    for step in 0..=20u64 {
+        sup.tick(stable_start + Duration::from_secs(step * 2));
+    }
+    assert_eq!(sup.detection_interval(&id), Some(Duration::from_secs(2)));
+    std::fs::write(&show_box, "go").unwrap();
+    // Read the box without ticking: the pending idle change starts at t0 below.
     let screen = |sup: &Supervisor| {
         sup.terminal(&id)
             .unwrap()
@@ -278,8 +285,8 @@ fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
         assert!(Instant::now() < until, "never the box: {}", screen(&sup));
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The clock starts past the next check the last tick set (at most the hidden 500 ms after it), so the first tick below checks.
-    let t0 = Instant::now() + Duration::from_millis(600);
+    // The last stable tick was at 40 s, with the next check due at 42 s.
+    let t0 = stable_start + Duration::from_secs(42);
     let mut idle_at = None;
     for step in 0..=20u64 {
         sup.tick(t0 + Duration::from_millis(step * 50));
@@ -291,7 +298,7 @@ fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
     let idle_at = idle_at.expect("never idle within 1000 ms of the clock");
     assert!(
         (600..=800).contains(&idle_at),
-        "said idle {idle_at} ms after the box was first read: checked at the hidden pace, not the floor"
+        "said idle {idle_at} ms after the box was first read: checked with the back-off, not the floor"
     );
     sup.stop(&id).unwrap();
     let _ = std::fs::remove_dir_all(&root);

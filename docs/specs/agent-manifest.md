@@ -166,7 +166,7 @@ format = "json"                         # only json for now
 # ADR-0117 decision 1 (optional; older engines ignore it and detect as without it): how long a screen reading must hold before it
 # changes the state. Working -> idle (or done) only after every check for idle_confirm_ms read it (any other reading drops it);
 # blocked -> anything else only after no blocked rule matched for blocked_hold_ms, and the person's input to the terminal ends that
-# hold at once. Working and blocked readings apply at once. While a change waits, the next check is at the visible floor (100 ms).
+# hold at once. Working and blocked readings apply at once. While a change waits, the next check is at the minimum interval (100 ms).
 # The node's facts and the agent's own reports bypass it. 0 (or no table) is "at once".
 # idle_confirm_ms = 300                      # 0..=2000
 # blocked_hold_ms = 800                      # 0..=5000; needs idle_confirm_ms > 0 (rest after a hold is confirmed too)
@@ -383,8 +383,8 @@ Engine details (`agora-adapters`):
   `[[rules]]` are an error. `min_engine` above the engine's version is rejected; from engine 17 it is read before anything else, so
   a value the engine cannot read in a newer manifest is refused as too new (`engine_too_old`), not as malformed. An engine-16 node
   refuses a manifest using `skills_folder` as a parse error, not engine_too_old.
-- Detection interval is adaptive (`Pacer`): faster while visible, slower when hidden, backing off while the state
-  is stable. Hidden terminals are still checked.
+- Detection interval is adaptive (`Pacer`): every terminal starts at 100 ms and backs off up to 2 s while the state
+  is stable, whether anyone watches it or not. A pending state change uses the 100 ms minimum interval.
 
 Rule semantics: highest-priority matching rule wins; `all` = AND, `any` = OR, `not` = exclusion; regions are
 `title`, `bottom_lines(n)`, `bottom_non_empty_lines(n)` (and, with engine 9, the anchored regions). A state an ACP agent or an adapter

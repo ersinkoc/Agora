@@ -939,13 +939,6 @@ impl Supervisor {
         Ok(true)
     }
 
-    /// Whether anyone is looking at the agent's terminal; hidden terminals are still checked, less often.
-    pub fn set_visible(&mut self, id: &AgentId, visible: bool) {
-        if let Some(e) = self.agents.get_mut(id) {
-            e.visible = visible;
-        }
-    }
-
     pub fn terminal(&self, id: &AgentId) -> Option<&TerminalHandle> {
         self.agents.get(id)?.terminal.as_ref()
     }
@@ -1118,7 +1111,7 @@ impl Supervisor {
     /// detection. `None` for an agent that is not a running terminal agent.
     pub fn detection_interval(&self, id: &AgentId) -> Option<Duration> {
         let e = self.agents.get(id).filter(|e| e.terminal.is_some())?;
-        Some(e.pacer.interval(e.visible))
+        Some(e.pacer.interval())
     }
 
     pub fn terminal_readiness(&self, id: &AgentId) -> Option<(AgentState, bool)> {

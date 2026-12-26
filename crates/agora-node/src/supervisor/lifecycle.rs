@@ -1323,7 +1323,7 @@ impl Supervisor {
                 state: AgentState::Unknown,
                 reported: false,
             });
-            entry.next_check = now + entry.pacer.interval(entry.visible);
+            entry.next_check = now + entry.pacer.interval();
             return;
         }
         let current = entry.agent.state();
@@ -1341,12 +1341,12 @@ impl Supervisor {
         };
         let changed = applied.is_some_and(|state| set_state(entry, state, Origin::Screen, events));
         entry.pacer.record(changed);
-        // While a change waits, the next check is due at the visible floor, visible or not, without the back-off.
+        // While a change waits, the next check is due at the minimum interval, without the back-off.
         entry.next_check = now
             + if entry.gate.waiting() {
-                entry.pacer.visible_min
+                entry.pacer.min
             } else {
-                entry.pacer.interval(entry.visible)
+                entry.pacer.interval()
             };
     }
 
@@ -2085,7 +2085,6 @@ impl Supervisor {
                 blank_since: None,
                 blank: false,
                 nudge: None,
-                visible: true,
                 restarts: 0,
                 restart_at: None,
                 scope_doubt: None,

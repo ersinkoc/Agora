@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use agora_adapters::{Detector, Manifest, ManifestError, Pacer};
+use agora_adapters::{Detector, Manifest, ManifestError};
 use agora_core::AgentState;
 use agora_vt::{AlacrittyTerminal, Size, Terminal};
 
@@ -82,8 +82,8 @@ fn scrolled_back_output_is_never_read() {
 
 #[test]
 fn detection_does_not_depend_on_anyone_watching() {
-    // The detector takes only the terminal; there is no visibility input. A hidden terminal is still
-    // detected, and the pacer merely checks it less often.
+    // The detector takes only the terminal; there is no visibility input. A terminal nobody watches
+    // is still detected at the same adaptive pace.
     let t = term_with(
         &std::fs::read(format!(
             "{}/tests/fixtures/screens/blocked.screen",
@@ -92,8 +92,6 @@ fn detection_does_not_depend_on_anyone_watching() {
         .unwrap(),
     );
     assert_eq!(detector().detect(&t).unwrap().state, AgentState::Blocked);
-    let p = Pacer::default();
-    assert!(p.interval(false) > p.interval(true));
 }
 
 fn bad(replacement: (&str, &str)) -> ManifestError {

@@ -2191,7 +2191,6 @@ struct Entry {
     /// ADR-0161 Amendment B: the tool calls its hooks said are open; none outside `Working`.
     calls: crate::tool_calls::OpenCalls,
     next_check: Instant,
-    visible: bool,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (a `shell` agent), found by its foreground
     /// program's name; its screen rules read the terminal while it runs. Only the node's process lookup sets it.
     inside: Option<String>,

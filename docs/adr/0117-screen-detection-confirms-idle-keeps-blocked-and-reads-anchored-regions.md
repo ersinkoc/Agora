@@ -65,10 +65,9 @@ Constraints that shape the answer:
      on any check for `blocked_hold_ms`. Input the person sends to the terminal (keys, a paste, an answer) ends the hold at once, so an
      answered prompt shows `working` without the delay. Nothing is sent again while the state stays `blocked`: the node never
      re-emits a state it already announced (a periodic re-announce is rejected, see Alternatives).
-   - **The pacer during a pending change.** While a change is pending, the next check is due at the visible floor (100 ms) whether the
+   - **The pacer during a pending change.** While a change is pending, the next check is due at the minimum interval (100 ms) whether the
      terminal is visible or not, and the pacer's back-off does not apply; the pacer records "changed" only when a change is applied.
-     So a visible terminal shows idle within about `idle_confirm_ms` plus one check of the first idle reading, and a hidden one costs
-     a few extra checks per transition.
+     Every terminal shows idle within about `idle_confirm_ms` plus one check of the first idle reading, whether anyone watches it or not.
    - **Where it lives.** A pure gate in `agora-adapters` next to `Pacer` (`fn offer(&mut self, reading, now) -> Option<AgentState>`,
      clock passed in, no I/O), owned by the node's per-agent entry. Node facts (exit, stop, crash, restart) and reported states
      bypass it and clear anything pending. `agora agent explain` reads one screen and is not affected; `terminal_readiness`
@@ -323,7 +322,7 @@ Ship each step in its own commit. The first of steps 2 to 5 raises `ENGINE_VERSI
   a blocked rule, unknown anchor, duplicate anchor, 9 anchors, `search` 201, hold in `[[ready]]`); `explain` equals `detect` on every
   shipped fixture, holds included.
 - **Integration (agora-fake-agent):** a scripted agent that flickers between working and the idle box every 150 ms produces one
-  `AgentStateChanged`, not one per flicker; a hidden terminal with a pending change is checked at the visible floor until it settles.
+  `AgentStateChanged`, not one per flicker; a backed-off terminal with a pending change is checked at the minimum interval until it settles.
 - **Signed updates:** fixtures signed by a public test seed (as `tests/fixtures/agent-list/`): a valid list replaces rules; an entry
   with `[process]` is refused; an older `version` is refused; an expired list leaves built-in rules; policy off fetches nothing.
 - **Benchmark:** each step records the detection-tick time and lock hold time against the baseline. Measure PTY throughput in the
@@ -346,7 +345,7 @@ The maintainer resolved these questions on 2026-11-27.
    `docs/specs/agent-manifest.md`. No shipped screen relies on file order to choose a state.
 2. Step 2: the gate is built (2026-11-28), not yet enabled in a shipped manifest. `agora_adapters::Gate` (`crates/agora-adapters/src/gate.rs`,
    tests on an injected clock) and the `[detection]` table (`DetectionSpec`, bounds 2000 and 5000 ms); the supervisor offers each
-   paced reading to the agent's gate, checks at the visible floor while a change waits, ends a blocked hold when the terminal's input
+   paced reading to the agent's gate, checks at the minimum interval while a change waits, ends a blocked hold when the terminal's input
    count moved (`TerminalHandle::inputs`, every write through `InputHandle` counted), and clears the gate on every state that is not
    the screen's. Review of e1b6b760: the hold is measured from the first reading without the dialog (never from the last check that saw it, so a check
    after a back-off cannot take one redraw for an answer); a check with no opinion drops an idle being confirmed; the person's input is kept
@@ -360,9 +359,9 @@ The maintainer resolved these questions on 2026-11-27.
    300 and 800 ms in their manifests (the maintainer's starting values, to be confirmed by the captures). **Engine note:** the engine
    was already at 7 (ADR-0122's `shared_flag`); `[detection]` needs no `min_engine` (an older engine ignores it), and hold rules
    (step 3) will raise `ENGINE_VERSION` to 8 and need `min_engine = 8`.
-   A hidden terminal is checked at the visible floor while its move to idle waits: it is said idle 600 to 800 ms after the first idle
-   reading, where the hidden pace would wait for the check at 1000 ms
-   (`detection_gate.rs` `a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits`, t-3535).
+   A backed-off terminal is checked at the minimum interval while its move to idle waits: it is said idle 600 to 800 ms after the first idle
+   reading, rather than waiting 2 s (`detection_gate.rs`
+   `a_backed_off_terminal_is_checked_at_the_floor_while_its_idle_waits`, t-3535, updated by t-15565).
 3. Step 3: hold rules are built (2026-11-28), not yet used by a shipped manifest. `RuleState::Hold` (`ENGINE_VERSION` 8; a manifest with
    one needs `min_engine = 8`, and a hold at or above any `blocked` rule's priority refuses it; not allowed in `[[ready]]`/`[[typed]]`).
    `Detector::detect` stops at a matching hold and answers "no opinion", which is what all three call sites already do for it: the

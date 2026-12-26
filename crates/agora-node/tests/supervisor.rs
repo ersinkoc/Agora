@@ -870,7 +870,7 @@ fn a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules() 
     let _ = std::fs::remove_dir_all(&e.dir);
 }
 
-/// ADR-0094 (the macOS check of 0.3.41): a plain terminal nobody watches and that is idle is still looked at, less often, so an agent
+/// ADR-0094 (the macOS check of 0.3.41): a plain terminal nobody watches and that is idle is still looked at, so an agent
 /// started in it without a window open (typed by `agora agent prompt`, the mesh, a tab in the background) is listed as itself.
 #[test]
 fn an_agent_started_in_an_idle_terminal_nobody_watches_is_still_found() {
@@ -902,7 +902,6 @@ fn an_agent_started_in_an_idle_terminal_nobody_watches_is_still_found() {
     req.kind = "shell".into();
     let id = sup.start(&req, Instant::now()).unwrap();
     // Nobody watches it, and it is idle.
-    sup.set_visible(&id, false);
     sup.report_state(&id, AgentState::Idle).unwrap();
     sup.tick(Instant::now());
     sup.terminal(&id)
