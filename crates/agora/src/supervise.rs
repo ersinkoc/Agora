@@ -910,11 +910,13 @@ pub(crate) fn run(
             }
             continue;
         }
-        // t-15525: ended by its machine's node so that it goes on with that node's release: at once, and checked.
+        // t-15525: ended by its machine's node so that it goes on with that node's release: at once, and checked. Checked as one handed
+        // over: a full disk says nothing about the release, so the check waits for room and goes on (the branch below).
         if let Some(version) = updater.moved_on(b.child.id()) {
             note(&Event::UpdateRestart {
                 version: version.clone(),
             });
+            waits_for_space = true;
             updating = Some(version);
             continue;
         }
@@ -2308,6 +2310,104 @@ mod tests {
                     [restart, Event::PutBack { version }, Event::Stopped]
                 );
                 assert_eq!(from_previous, [false, false, true]);
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// t-15597: a standby moved on that ends for want of room is checked again once there is room, as one handed over: the move is not
+    /// refused, the check is not lost, and a release that still does not come up goes back.
+    #[test]
+    fn a_standby_moved_on_that_loses_room_is_checked_again_when_there_is_room() {
+        for comes_up in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "agora-standby-room-{comes_up}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let previous = dir.join("agora.previous");
+            std::fs::write(&previous, b"before").unwrap();
+            let back = std::rc::Rc::new(std::cell::Cell::new(false));
+            let mut u = StandbyUpdater {
+                run: dir.clone(),
+                previous,
+                back: std::rc::Rc::clone(&back),
+            };
+            // Full for the first look, then room again within the run.
+            let looks = std::cell::Cell::new(0u32);
+            let full = || {
+                looks.set(looks.get() + 1);
+                looks.get() == 1
+            };
+            let space = Space {
+                from_start: false,
+                full: &full,
+                look: Duration::from_millis(10),
+            };
+            let (mut from_previous, mut events) = (Vec::new(), Vec::new());
+            run(
+                &fast_rule(),
+                || {
+                    from_previous.push(back.get());
+                    let started = from_previous.len();
+                    let b = agora_platform::spawn_bound(&mut match started {
+                        1 => child(100, 1),
+                        2 => child(100, i32::from(crate::storagecheck::EXIT_NO_SPACE)),
+                        _ => child(600, 0),
+                    })?;
+                    let pid = b.child.id();
+                    if started == 1 {
+                        std::fs::write(
+                            dir.join(crate::standbymove::MOVE_FILE),
+                            format!("0.3.103 {pid}\n"),
+                        )?;
+                    } else if comes_up && started == 3 {
+                        crate::standbymove::write_started(&dir, "0.3.103", pid)?;
+                    }
+                    Ok(b)
+                },
+                || None,
+                |e| events.push(e.clone()),
+                &mut u,
+                Duration::from_millis(400),
+                &space,
+                &agora_platform::stop_requested,
+            )
+            .unwrap();
+            let version = "0.3.103".to_string();
+            if comes_up {
+                assert_eq!(
+                    events,
+                    [
+                        Event::UpdateRestart {
+                            version: version.clone()
+                        },
+                        Event::NoSpace,
+                        Event::SpaceAgain,
+                        Event::Updated {
+                            version: version.clone()
+                        },
+                        Event::Stopped,
+                    ],
+                    "{events:?}"
+                );
+                assert_eq!(from_previous, [false, false, false]);
+            } else {
+                assert_eq!(
+                    events,
+                    [
+                        Event::UpdateRestart {
+                            version: version.clone()
+                        },
+                        Event::NoSpace,
+                        Event::SpaceAgain,
+                        Event::PutBack { version },
+                        Event::Stopped,
+                    ],
+                    "{events:?}"
+                );
+                assert_eq!(from_previous, [false, false, false, true]);
             }
             std::fs::remove_dir_all(&dir).unwrap();
         }

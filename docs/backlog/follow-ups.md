@@ -30,6 +30,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The two port tests in `agora/tests/front_door.rs` (`two_first_starts_at_once_get_a_port_each`,
   `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept`) can be red on a busy disk too: a hub that needs more than the 20 s
   `agora` gives it was seen on blackview while another build ran.
+- **confined_job_scope can be red once in a while on blackview** (2026-12-26). In a whole run of `agora` the four `a_confined_job_*` tests
+  failed together, and alone the same target failed 1 of 5 and 2 of 5 on different tests a few minutes later; on the pristine main it
+  failed the same way, so nothing brought it in. The node's own lines say the scope was "not made" (`No such file or directory`,
+  `Resource temporarily unavailable (os error 11)`, `timed out`) while the test then finds scope units `loaded active running` and calls
+  them left behind. It is the machine's systemd user instance making the scope slowly, not the code; it was green in the 0.3.104 landing
+  run the same day. A run of `agora`'s own tests alone on a quiet machine decides.
 - **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532). Open Settings, Keyboard,
   focus Find a command or a key, type, then dismiss the keyboard. In a WebKit component test with a simulated
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
