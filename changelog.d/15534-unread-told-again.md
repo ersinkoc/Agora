@@ -1,0 +1,1 @@
+- An idle agent in standby that was told of a message and did not read it is told once more after 30 minutes and a last time two hours later, not while its plan's limit is near or reached.

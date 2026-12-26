@@ -246,8 +246,10 @@ dispatch prompt, not in `inbox_wait`, one try in flight, at most one try a minut
 refuses the try (`in_turn`). A terminal agent (Amendment A) gets the notice by the terminal route of `mesh.tell_idle`: typed only
 into the kind's empty input box and entered only when the box shows exactly the notice, and only once no input reached its terminal
 for 2 minutes (`QUIET`, counted from the node's first look at the run when none came since the node took it up; the node's own typing
-counts): checked when the try is chosen and again right before typing (`skipped reason=input`). Items that arrive together wait one 20 s grace and are one notice; the same items never start
-another, only a newer direct item does, after its own grace. Right before it is sent, under the supervisor lock, the node checks
+counts): checked when the try is chosen and again right before typing (`skipped reason=input`). Items that arrive together wait one 20 s grace and are one notice. Once a notice reached the run, the same items start
+another only twice: once after 30 minutes and a last time 2 hours after that, while they are still unread, the agent idle and its
+kind's plan window not spent (ADR-0167 Amendment E; the audit line says `again=1` or `again=2`). One that a guard holds more than
+24 hours past its time is dropped with the one after it. A newer direct item starts anew, after its own grace. Right before it is sent, under the supervisor lock, the node checks
 again that the agent's live run is the bound one and still enrolled (`skipped reason=consent` otherwise; nothing sent). The read
 mark is never moved by the node: the agent reads its inbox itself, so a failed try leaves everything unread. A run gets at most
 20 wakes an hour (`STANDBY_BUDGET` in `STANDBY_WINDOW`): past that, `skipped reason=budget` is audited once, nothing is tried until a

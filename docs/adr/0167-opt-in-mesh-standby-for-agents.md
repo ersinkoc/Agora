@@ -275,3 +275,31 @@ events, which use the same rule, stay with the leader's items. `agora doctor` na
 
 **Tests when built:** `hook_mail` and `daemon` unit tests (a peer's item under `leader`: context yes; stop, stand, typed notice and resume
 no; `mesh.peer_mail = off` and `off` silent) and `crates/agora/tests/self_report.rs` end to end.
+
+## Amendment E (Accepted 2026-12-26): an unread message is told again, twice
+
+Accepted by the maintainer on 2026-12-26 in agent-305's window ("hepsine önerilerini onaylıyorum"), on agent-69's plan. Built (t-15534).
+
+**What happened.** A standby wake, or under `leader` the hook's line inside a turn, went out once per newest item. An agent that took
+it and did not read its inbox sat idle with "N unread" until another message came or the person typed; its sender heard `not_read`
+once after ten minutes. blackview's log (12-04 to 12-24) counts at most 76 of 1,670 agents told that still had the item unread at
+their next line more than ten minutes later.
+
+**Decision.**
+
+1. After a notice that reached the run (typed, confirmed, sent, a host's accept, the hook's blocking line, or under `leader` the hook's
+   line inside a turn), the same newest item still unread is told again **once after 30 minutes**, and **a last time 2 hours after
+   that** (`STANDBY_AGAIN`), then never for these items. A newer item starts anew, with its own grace.
+2. Every gate of decision 4 and Amendment A holds as for the first wake: idle between turns, the empty box, 2 minutes without input,
+   one try a minute, 20 wakes an hour, the same fixed notice, the read mark never moved.
+3. **Not while the plan is spent.** A telling again waits while the agent's kind has a plan window (ADR-0156) at `critical` or
+   `exhausted` that is not reset yet, and comes once it is, if still due and not held past the 24 hours of point 4. The first wake is
+   as before (no plan check of its own).
+4. A try that does not reach the run does not count: the next try is the same telling again. A telling again that any guard holds
+   more than 24 hours past its time is dropped, with the one after it (`STANDBY_AGAIN_DROP`): an agent is never woken days later for an
+   old message. One held by the plan comes at most once after the reset; the next one counts its 2 hours from that telling.
+5. The audit line of a telling again says `again=1` or `again=2`. Nothing changes for the window or the sender; no schema.
+
+**What it costs.** Each telling again is one more turn of the agent, most likely without the provider's cache by then (not
+measured). By the count above, at most a few first tellings again a day on the busiest machine.
+

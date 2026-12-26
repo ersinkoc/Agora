@@ -32,6 +32,15 @@ pub const STANDBY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// ADR-0167 Amendment A: a terminal agent is woken only when no input reached its terminal for this long (the node's own typing
 /// included), so a person who just typed or just pressed Enter there is never interrupted.
 pub const QUIET: Duration = Duration::from_secs(120);
+/// t-15534 (ADR-0167 Amendment E): after a standby wake (or the `leader` hook's line) reached a run, the same newest item still unread
+/// is told again once after the first of these, a last time the second after that, and then never: a newer item starts anew.
+pub const STANDBY_AGAIN: [Duration; 2] = [
+    Duration::from_secs(30 * 60),
+    Duration::from_secs(2 * 60 * 60),
+];
+/// t-15534: a telling again that any guard held this long past its time is dropped, with the one after it: an agent is never woken
+/// days later for an old message.
+pub const STANDBY_AGAIN_DROP: Duration = Duration::from_secs(24 * 60 * 60);
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
 /// t-6413: the plan windows' numbers last sent, in the node's data folder, so a node's restart keeps the resume for mail's plan gate
@@ -419,6 +428,8 @@ pub struct Attempt {
     pub count: usize,
     pub newest: u64,
     pub route: Route,
+    /// t-15534: 1 or 2 for a standby wake that tells the same newest item again ([`STANDBY_AGAIN`]); 0 otherwise.
+    pub again: u8,
 }
 
 /// The sizes of the rule (the ADR's defaults; a test makes them short).
@@ -491,6 +502,10 @@ struct PerRun {
     // ADR-0180: the hook and terminal take the same lock to claim a leader wake.
     leader_claim: Option<u64>,
     hook_seen: u64,
+    /// t-15534: when [`Self::hook_seen`] last rose: the `leader` hook's line told the run of that item then.
+    hook_seen_at: Option<Instant>,
+    /// t-15534: how often the same newest item was told again after it reached the run (0, 1 or 2; 2: never again).
+    again: u8,
     /// ADR-0175 decision 6 (t-6332): how the node last tried to reach the run and why it did not, as the words a sender is told
     /// ([`Notices::tried`]).
     tried: Option<(&'static str, &'static str)>,
@@ -691,14 +706,7 @@ impl Notices {
     /// t-6322 (ADR-0167 Amendment B point 5): `critical` or `exhausted` when a window of `kind` not reset by `now_ms` says so (the
     /// worst of them). Per kind: a machine with several accounts of a kind holds back for any of them.
     pub fn plan_limit(&self, kind: &str, now_ms: u64) -> Option<&'static str> {
-        self.s()
-            .plan_windows
-            .iter()
-            .filter(|(k, _, resets)| k == kind && (*resets == 0 || *resets > now_ms))
-            .map(|(_, p, _)| *p)
-            .max()
-            .map(crate::quota_routes::level)
-            .filter(|l| matches!(*l, "critical" | "exhausted"))
+        plan_level(&self.s().plan_windows, kind, now_ms)
     }
 
     /// The mail worker resumes one agent at a time. Never hold the notice lock over a spawn.
@@ -952,9 +960,16 @@ impl Notices {
         }
         let verdict = crate::hook_mail::judge(&mut r.hook, &mut r.wakes, budget, seen, now);
         if let Some(v) = verdict {
-            r.hook_seen = r.hook_seen.max(v.newest);
+            if v.newest > r.hook_seen {
+                r.hook_seen = v.newest;
+                r.hook_seen_at = Some(now);
+                r.again = 0;
+            }
         }
         if let Some(v) = verdict.filter(|v| v.say == crate::hook_mail::Say::Block) {
+            if r.told.is_none_or(|(_, n)| n < v.newest) {
+                r.again = 0;
+            }
             r.told = Some((now, v.newest));
         }
         drop(s);
@@ -1079,7 +1094,7 @@ impl Notices {
             policy,
             wake,
             resume: _,
-            plan_windows: _,
+            plan_windows,
             plan_kept: _,
             for_mail,
             resuming: _,
@@ -1170,6 +1185,7 @@ impl Notices {
                         count: 0,
                         newest: 0,
                         route: Route::Host,
+                        again: 0,
                     });
                 }
                 r.host_outcome = None;
@@ -1179,6 +1195,7 @@ impl Notices {
                 r.told = None;
                 r.given = None;
                 r.held_until = None;
+                r.again = 0;
                 continue;
             };
             r.unread_since.get_or_insert(now);
@@ -1215,9 +1232,38 @@ impl Notices {
             // A context hook records hook_seen without a terminal delivery. Do not retry
             // the same leader item every minute while it remains unread.
             let leader_only = standby && v.machine && !v.enrolled && *wake == WakeTerminal::Leader;
+            // t-15534 (ADR-0167 Amendment E): the newest item already reached the run (a wake, or the `leader` hook's line), so it is
+            // told again only after STANDBY_AGAIN, at most twice, and never while the kind's plan window is spent.
+            let told_at = r
+                .told
+                .filter(|(_, n)| *n >= unread.newest)
+                .map(|(at, _)| at);
+            let hook_at = r
+                .hook_seen_at
+                .filter(|_| (early || leader_only) && r.hook_seen >= unread.newest);
+            let last_told = match (told_at, hook_at) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            // Held past its time by more than STANDBY_AGAIN_DROP: these items are not told again at all.
+            if standby
+                && usize::from(r.again) < STANDBY_AGAIN.len()
+                && last_told.is_some_and(|at| {
+                    now.duration_since(at)
+                        > STANDBY_AGAIN[usize::from(r.again)] + STANDBY_AGAIN_DROP
+                })
+            {
+                r.again = 2;
+            }
+            let again = standby
+                && usize::from(r.again) < STANDBY_AGAIN.len()
+                && last_told.is_some_and(|at| {
+                    now.duration_since(at) >= STANDBY_AGAIN[usize::from(r.again)]
+                })
+                && !plan_spent(plan_windows, &v.kind, now_ms);
             if !(told_by_policy || standby)
                 || (!r.worked && !early)
-                || ((early || leader_only) && r.hook_seen >= unread.newest)
+                || ((early || leader_only) && r.hook_seen >= unread.newest && !again)
                 || !between_turns
                 || v.starting
                 || v.waiting
@@ -1232,19 +1278,21 @@ impl Notices {
             let held = |since: Option<Instant>| {
                 since.is_some_and(|t| now.duration_since(t) >= timing.grace)
             };
-            let due = match r.told {
-                // The first notice: the oldest unread is past the grace, by its own time and by the node's (a hub's clock may differ).
-                None => {
-                    held(r.unread_since)
-                        && Duration::from_millis(now_ms.saturating_sub(unread.oldest_at_ms))
-                            >= timing.grace
-                }
-                // Messages came since the last notice: they get the grace too.
-                Some(_) if unread.newest > told_newest => held(r.newer_since),
-                // ADR-0167: a standby wake is never repeated for the same messages; only a newer one wakes the run again.
-                Some(_) if standby => false,
-                Some((at, _)) => now.duration_since(at) >= timing.repeat,
-            };
+            let due = again
+                || match r.told {
+                    // The first notice: the oldest unread is past the grace, by its own time and by the node's (a hub's clock may differ).
+                    None => {
+                        held(r.unread_since)
+                            && Duration::from_millis(now_ms.saturating_sub(unread.oldest_at_ms))
+                                >= timing.grace
+                    }
+                    // Messages came since the last notice: they get the grace too.
+                    Some(_) if unread.newest > told_newest => held(r.newer_since),
+                    // ADR-0167: a standby wake is not repeated for the same messages before STANDBY_AGAIN (above); a newer one wakes the
+                    // run again.
+                    Some(_) if standby => false,
+                    Some((at, _)) => now.duration_since(at) >= timing.repeat,
+                };
             if !due {
                 continue;
             }
@@ -1278,6 +1326,7 @@ impl Notices {
                 count: unread.count,
                 newest: unread.newest,
                 route,
+                again: if again { r.again + 1 } else { 0 },
             });
         }
         drop(s);
@@ -1616,6 +1665,8 @@ impl Notices {
                     || matches!(outcome, Outcome::Host(HostOutcome::Accepted { .. }))
                 {
                     r.told = Some((now, attempt.newest));
+                    // t-15534: a telling again counts; any other telling that reached the run starts the count anew.
+                    r.again = attempt.again;
                     r.given = (!matches!(outcome, Outcome::Host(_))).then_some(attempt.newest);
                     r.newer_since = None;
                     r.held_until = None;
@@ -1658,7 +1709,7 @@ impl Notices {
                 // reason=<word>|reason|unreached>`; `unread: 0` is not a wake.
                 Outcome::Host(HostOutcome::Cleared) => {}
                 Outcome::Host(host) => {
-                    let words = host.words();
+                    let words = again_words(host.words(), attempt.again);
                     audit_line(
                         &path,
                         crate::daemon::now_ms(),
@@ -1668,12 +1719,13 @@ impl Notices {
                         &words,
                     );
                 }
-                outcome => audit(
+                outcome => audit_line(
                     &path,
                     crate::daemon::now_ms(),
+                    "mesh_notice",
                     &attempt.agent,
                     attempt.count,
-                    outcome,
+                    &again_words(outcome.words(), attempt.again),
                 ),
             }
         }
@@ -1711,6 +1763,31 @@ fn audit_line(path: &Path, now_ms: u64, tag: &str, agent: &AgentId, count: usize
     if let Ok(mut f) = agora_platform::open_append_owner_created(path) {
         let _ = f.write_all(line.as_bytes());
     }
+}
+
+/// t-15534: an audit line's outcome words, with `again=<n>` for a telling again ([`STANDBY_AGAIN`]).
+fn again_words(words: String, again: u8) -> String {
+    if again == 0 {
+        words
+    } else {
+        format!("{words} again={again}")
+    }
+}
+
+/// t-6322: `critical` or `exhausted` when a window of `kind` in `windows` not reset by `now_ms` says so (the worst of them).
+fn plan_level(windows: &[(String, u32, u64)], kind: &str, now_ms: u64) -> Option<&'static str> {
+    windows
+        .iter()
+        .filter(|(k, _, resets)| k == kind && (*resets == 0 || *resets > now_ms))
+        .map(|(_, p, _)| *p)
+        .max()
+        .map(crate::quota_routes::level)
+        .filter(|l| matches!(*l, "critical" | "exhausted"))
+}
+
+/// t-15534: whether `kind`'s plan window is spent now ([`plan_level`]): a telling again waits for its reset.
+fn plan_spent(windows: &[(String, u32, u64)], kind: &str, now_ms: u64) -> bool {
+    plan_level(windows, kind, now_ms).is_some()
 }
 
 /// The outcome words of a `host_notice` audit line (`<ms> host_notice <agent> count=<n> <outcome...>`, t-11064).
@@ -2621,6 +2698,7 @@ mod tests {
             count: 2,
             newest: 4,
             route: Route::Host,
+            again: 0,
         };
         let run = |run: Option<[u8; 16]>, last_input: Option<Instant>| HostRun {
             host_mode: true,
@@ -3487,9 +3565,9 @@ mod tests {
         assert_eq!(woke.len(), 1);
         assert!(woke[0].standby && woke[0].count == 1 && woke[0].newest == 6);
         n.finished(&woke[0], Outcome::Sent, t0 + 631 * SEC);
-        // Never repeated for the same items, even long after the classic repeat.
+        // Not repeated for the same items within STANDBY_AGAIN's first time, though long past the classic repeat (t-15534).
         assert!(n
-            .tick(&[enrolled(u)], t0 + 7200 * SEC, 7_200_000)
+            .tick(&[enrolled(u)], t0 + 2400 * SEC, 2_400_000)
             .is_empty());
         // One not enrolled is not woken this way, nor (Amendment A) a structured one the machine's terminal line would cover.
         let mut not_enrolled = enrolled(mixed(1, 9, 1, 9));
@@ -3507,6 +3585,98 @@ mod tests {
                 )
                 .is_empty());
         }
+    }
+
+    /// t-15534 (ADR-0167 Amendment E): after a standby wake reached the run, the same newest item still unread is told again once
+    /// after 30 minutes and a last time 2 hours after that, then never; a newer item starts anew; a telling again waits while the
+    /// kind's plan window is spent, and comes once it is reset.
+    #[test]
+    fn a_standby_wake_is_told_again_twice_then_never() {
+        let n = Notices::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let tick = |u: &Option<Unread>, s: u64| n.tick(&[enrolled(u.clone())], at(s), s * 1000);
+        let u = mixed(1, 6, 1, 6);
+        tick(&u, 0);
+        let woke = tick(&u, 30);
+        assert_eq!((woke.len(), woke[0].again), (1, 0));
+        n.finished(&woke[0], Outcome::Sent, at(31));
+        // Inside the first 30 minutes: nothing.
+        assert!(tick(&u, 31 + 29 * 60).is_empty());
+        // Past them: told again, the first time.
+        let woke = tick(&u, 31 + 30 * 60 + 1);
+        assert_eq!(woke.len(), 1, "{woke:?}");
+        assert!(woke[0].standby && woke[0].newest == 6 && woke[0].again == 1);
+        let first = 31 + 30 * 60 + 2;
+        n.finished(&woke[0], Outcome::Sent, at(first));
+        // Two hours from that telling, not from the first wake.
+        assert!(tick(&u, first + 2 * 3600 - 60).is_empty());
+        // The kind's plan window is spent: the telling waits ...
+        n.set_plan_windows(vec![("codex".into(), 100, (first + 3 * 3600) * 1000)]);
+        assert!(tick(&u, first + 2 * 3600 + 1).is_empty());
+        // ... and comes once the window is reset.
+        let last = first + 3 * 3600 + 1;
+        let woke = tick(&u, last);
+        assert_eq!(woke.len(), 1, "{woke:?}");
+        assert_eq!(woke[0].again, 2);
+        n.finished(&woke[0], Outcome::Sent, at(last));
+        // Then never again for these items.
+        for later in [3600, 3 * 3600, 24 * 3600] {
+            assert!(tick(&u, last + later).is_empty());
+        }
+        // A newer item starts anew: a first wake after its grace, and its own telling again later.
+        let newer = mixed(2, 7, 2, 7);
+        let s = last + 24 * 3600 + 60;
+        tick(&newer, s);
+        let woke = tick(&newer, s + 30);
+        assert_eq!((woke.len(), woke[0].newest, woke[0].again), (1, 7, 0));
+        n.finished(&woke[0], Outcome::Sent, at(s + 31));
+        let woke = tick(&newer, s + 31 + 30 * 60 + 1);
+        assert_eq!((woke.len(), woke[0].again), (1, 1));
+    }
+
+    /// t-15534: a telling again held by a guard (here the plan) for more than 24 hours past its time is dropped with the one after it.
+    #[test]
+    fn a_telling_again_held_past_a_day_is_dropped() {
+        let n = Notices::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let tick = |u: &Option<Unread>, s: u64| n.tick(&[enrolled(u.clone())], at(s), s * 1000);
+        let u = mixed(1, 6, 1, 6);
+        tick(&u, 0);
+        let woke = tick(&u, 30);
+        n.finished(&woke[0], Outcome::Sent, at(31));
+        let reset = 31 + 30 * 60 + 25 * 3600;
+        n.set_plan_windows(vec![("codex".into(), 100, reset * 1000)]);
+        assert!(tick(&u, 31 + 30 * 60 + 1).is_empty());
+        assert!(tick(&u, 31 + 30 * 60 + 24 * 3600 + 60).is_empty());
+        // The plan is free again past the day: nothing, then or later.
+        for later in [1, 3 * 3600, 48 * 3600] {
+            assert!(tick(&u, reset + later).is_empty());
+        }
+        // A newer item is told as always.
+        let newer = mixed(2, 7, 2, 7);
+        n.set_plan_windows(Vec::new());
+        tick(&newer, reset + 49 * 3600);
+        assert_eq!(tick(&newer, reset + 49 * 3600 + 30).len(), 1);
+    }
+
+    /// t-15534: a telling again that does not reach the run (nothing sent) does not count: the next try is another first telling again.
+    #[test]
+    fn a_telling_again_that_did_not_reach_the_run_is_tried_again() {
+        let n = Notices::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let tick = |u: &Option<Unread>, s: u64| n.tick(&[enrolled(u.clone())], at(s), s * 1000);
+        let u = mixed(1, 6, 1, 6);
+        tick(&u, 0);
+        let woke = tick(&u, 30);
+        n.finished(&woke[0], Outcome::Sent, at(31));
+        let woke = tick(&u, 31 + 30 * 60 + 1);
+        assert_eq!(woke[0].again, 1);
+        n.finished(&woke[0], Outcome::Skipped(Skip::Busy), at(31 + 30 * 60 + 2));
+        let woke = tick(&u, 31 + 30 * 60 + 120);
+        assert_eq!((woke.len(), woke[0].again), (1, 1), "{woke:?}");
     }
 
     /// ADR-0167 Amendment A: a terminal agent enrolled for its run, or covered by the machine's `mesh.wake_terminal`, is woken for
@@ -3865,6 +4035,69 @@ mod tests {
                 n.finished(&a, Outcome::Skipped(Skip::Busy), now);
                 assert!(report().is_some());
             }
+        }
+    }
+
+    /// t-15534: under `leader`, an item the hook showed inside a turn is not woken for at once, but told again after 30 minutes from
+    /// the hook's own telling and a last time 2 hours after that, then never, as a wake is.
+    #[test]
+    fn under_leader_the_hooks_line_is_told_again_twice_then_never() {
+        let start = Instant::now();
+        let view = Seen {
+            route: Some(Route::Terminal),
+            helper: false,
+            machine: true,
+            turned: true,
+            leader_known: false,
+            ..seen(AgentState::Idle, mixed(1, 8, 1, 8))
+        };
+        let hook = crate::hook_mail::Seen {
+            role: crate::hook_mail::Role::Context,
+            covered: true,
+            direct: 1,
+            newest: 8,
+            stop_hook_active: false,
+            person_started: true,
+            quiet: true,
+        };
+        let n = Notices::default();
+        n.set_standby(true, None);
+        n.set_wake_terminal(WakeTerminal::Leader);
+        let tick = |s: u64| {
+            n.tick(
+                std::slice::from_ref(&view),
+                start + Duration::from_secs(s),
+                s * 1000,
+            )
+        };
+        tick(0);
+        let a = tick(121).remove(0);
+        // The hook shows the item inside a turn first; the terminal's try is given up.
+        assert!(n
+            .hook_mail(&a.agent, a.run, &hook, start + 121 * SEC, 121_000, true)
+            .is_some());
+        n.finished(&a, Outcome::Skipped(Skip::Consent), start + 121 * SEC);
+        assert!(tick(242).is_empty());
+        assert!(tick(121 + 29 * 60).is_empty());
+        let again = tick(121 + 30 * 60 + 1);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!((again[0].newest, again[0].again), (8, 1));
+        let first = 121 + 30 * 60 + 2;
+        n.finished(
+            &again[0],
+            Outcome::Typed,
+            start + Duration::from_secs(first),
+        );
+        assert!(tick(first + 2 * 3600 - 60).is_empty());
+        let last = tick(first + 2 * 3600 + 1);
+        assert_eq!((last.len(), last[0].again), (1, 2), "{last:?}");
+        n.finished(
+            &last[0],
+            Outcome::Typed,
+            start + Duration::from_secs(first + 2 * 3600 + 2),
+        );
+        for later in [3600, 24 * 3600] {
+            assert!(tick(first + 2 * 3600 + later).is_empty());
         }
     }
 

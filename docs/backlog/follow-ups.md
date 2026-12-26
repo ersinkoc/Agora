@@ -531,12 +531,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A chat agent that is not in standby never hears of its mail while idle** (t-14604, read on e75ba1941). `mesh.wake_terminal` covers
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.
-- **An agent told once of a message is never told of it again** (t-14604). The notice and the hooks go out once per newest item, so an
-  agent that took the line and did not read its inbox stays silent until another message comes. The sender hears `hook/not_read` once
-  after ten minutes. How often: in blackview's `mesh-notices.log` (12-04 to 12-24) at most 76 of 1,670 agents told still had the item
-  unread at their next line more than ten minutes later (busy ones among them). A second line after a longer time would end it; it
-  changes ADR-0147's one notice for each newest item, so an amendment first.
 
+- **A first standby wake does not look at the plan** (t-15534, a question for the maintainer). Since ADR-0167 Amendment E a telling
+  again waits while the agent's kind has a plan window at `critical` or `exhausted`; the first wake for a new item does not, as before
+  (`Notices::plan_limit` is read only by the resume for mail and the tellings again). Holding the first wake too would change what an
+  enrolled agent does today; decide before building it.
 - **An SSH tunnel over a shared connection is shown as down** (2026-12-25, seen with 0.3.101 and OpenSSH 10.2). When the person's settings share
   one connection (`ControlMaster`) and it is open, the hub's `ssh -N -R` hands the forward to it and ends at once with status 0. `agora hub
   ssh` then says "down: ssh ended" and the hub dials again up to once a minute. Not checked: whether the forward the shared connection
