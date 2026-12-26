@@ -39,12 +39,14 @@ const virtual = `
 import { createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Explorer } from '/src/components/Explorer.tsx';
-import { setLanguage } from '/src/i18n.ts';
+import { languageReady, setLanguage, t } from '/src/i18n.ts';
 import '/src/design/app.css';
 import '/src/shell/shell.css';
 import { initTheme } from '/src/themes/store.ts';
 initTheme();
-setLanguage('en');
+setLanguage(new URLSearchParams(location.search).get('lang') ?? 'en');
+// Another language than English comes in a file of its own: the list is drawn once, in it.
+await languageReady();
 const now = Date.now();
 const base = { machine: 'Laptop', machineId: 'laptop', workspace: '/w/webshop', project: 'webshop', projectId: 'id:webshop', preview: '', branch: 'main', since: now - 24000 };
 const fleet = [
@@ -71,6 +73,7 @@ createRoot(document.getElementById('root')).render(
   h('div', { id: 'list', className: 'shell-side bg-surface-1 text-ink', style: { width: width + 'px', height: '560px', display: 'flex', flexDirection: 'column' } },
     h(Explorer, { embedded: true, by: params.get('by') ?? 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects: [], project: '', onProject: noop,
       onToggle: noop, onStart: noop, onCollapse: noop, onDismiss: noop, doingOf: (a) => doing[a.id] })));
+window.__words = { lang: document.documentElement.lang, changing: t('fleet-project-changing', { count: 2 }) };
 window.__ready = true;
 `;
 const server = await createServer({
@@ -91,14 +94,19 @@ await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/__agents-list-fit.html`;
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
+// ALL_TR=1: the Turkish pass over everything the English one measures.
+const ALL = process.env.ALL_TR === '1';
+const LANGS = ['en', 'tr'];
+const RUNS = ALL ? [['en', 'dark'], ['en', 'light'], ['tr', 'dark'], ['tr', 'light']] : [['en', 'dark'], ['en', 'light'], ['tr', 'dark']];
+const said = (lang) => (lang === 'en' ? '' : 'Turkish, ');
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
 try {
   // The heads by machine: the counts stay inside the head, and the offline time is whole or not there (it pushed the count of what needs
-  // you out of the list at 220 px).
-  for (const width of [220, 240, 260, 288, 390]) {
+  // you out of the list at 220 px). In Turkish it is longer ("çevrimdışı · 2 sa.") and leaves at 288 px too; the dot and the tooltip say it.
+  for (const lang of LANGS) for (const width of [220, 240, 260, 288, 390]) {
     const page = await browser.newPage();
-    await page.goto(`${base}?w=${width}&by=machine`);
+    await page.goto(`${base}?w=${width}&by=machine&lang=${lang}`);
     await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -112,16 +120,17 @@ try {
       const inside = !seen || (words.top < box.bottom - 1);
       return { name: name.textContent, spare: Math.round(right - counts.getBoundingClientRect().right), floor: parseFloat(getComputedStyle(name).minWidth), shown: name.clientWidth,
         seen: !seen ? 'online' : !inside ? 'left out' : words.left >= box.left - 1 && words.right <= box.right + 1 ? 'whole' : 'cut' };
-    }))) check(h.spare >= 0 && h.shown >= Math.floor(h.floor) && h.seen !== 'cut' && (width < 288 || h.seen !== 'left out'),
-      `${width} px, by machine, ${h.name}: the counts are inside the head (${h.spare} px to its end), the name keeps its floor, the offline time is ${h.seen}`);
+    }))) check(h.spare >= 0 && h.shown >= Math.floor(h.floor) && h.seen !== 'cut' && (width < (lang === 'en' ? 288 : 390) || h.seen !== 'left out'),
+      `${said(lang)}${width} px, by machine, ${h.name}: the counts are inside the head (${h.spare} px to its end), the name keeps its floor, the offline time is ${h.seen}`);
     if (process.env.ZZP) await page.locator('#list').screenshot({ path: `${process.env.ZZP}-${width}.png` });
     await page.close();
   }
-  for (const scheme of ['dark', 'light']) {
+  // Turkish words are longer: a second pass in dark over the narrow widths and one look, not everything twice.
+  for (const [lang, scheme] of RUNS) {
     // The last case draws the list first in a wider fallback font and lets Inter arrive late, as a cold CI runner does (CI run
     // 50102717141 on 833d5cd33): the counts must unfold once the font that fits them has come, though the head's box never changed.
     for (const [scale, width, late] of [[1, 220], [1, 288], [1, 480], [1.25, 220], [1.25, 288], [1.25, 288, true]]) {
-      const label = `${scheme} ${Math.round(scale * 100)} % ${width} px${late ? ', Inter late after a wider fallback' : ''}`;
+      const label = `${said(lang)}${scheme} ${Math.round(scale * 100)} % ${width} px${late ? ', Inter late after a wider fallback' : ''}`;
       const ctx = await browser.newContext({ viewport: { width: Math.round(1920 / scale), height: Math.round(1080 / scale) }, deviceScaleFactor: scale, colorScheme: scheme });
       const page = await ctx.newPage();
       if (late) {
@@ -139,8 +148,10 @@ try {
         // A project kept in the person's list with no agent, added after every agent here started.
         localStorage.setItem('agora.projects.v1', JSON.stringify({ 'agora-projects': 1, projects: { 'id:api': { name: 'api', folders: [], pinned: false, at: Date.now() } } }));
       }, scheme);
-      await page.goto(`${base}?w=${width}`);
+      await page.goto(`${base}?w=${width}&lang=${lang}`);
       await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
+      const words = await page.evaluate(() => window.__words);
+      check(words.lang === lang, `${label}: the list is drawn in ${words.lang}`);
       await page.evaluate(() => document.fonts.ready);
       // A head measures again when a font finishes loading; give that one frame to draw.
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -190,24 +201,24 @@ try {
       const order = await page.$$eval('[data-project-row]', (btns) => btns.map((b) => b.dataset.projectRow));
       check(order.length === 3 && order[2] === 'id:api', `${label}: the projects with running agents come first (${order.join(', ')})`);
       const changing = await page.$eval('[data-project-row="id:webshop"] [data-group-counts]', (c) => ({ title: c.title, mark: !!c.querySelector('[data-project-changing]') }));
-      check(changing.mark && changing.title.includes('Agents on 2 machines have changes in this project.'), `${label}: webshop's changes on two machines are a mark with its words in the tooltip`);
+      check(changing.mark && changing.title.includes(words.changing), `${label}: webshop's changes on two machines are a mark with its words in the tooltip`);
       check(await page.locator('[role=note]').count() === 0, `${label}: no note under a project's head`);
       for (const r of rows) check(r.seen.length === 1, `${label} ${r.id}: line two is one fact ${JSON.stringify(r.seen)}`);
-      if (shots && scale === 1 && width !== 480) await page.locator('#list').screenshot({ path: join(shots, `agents-list-fit-${width}-${scheme}.png`) });
+      if (shots && scale === 1 && width !== 480) await page.locator('#list').screenshot({ path: join(shots, `agents-list-fit-${width}-${scheme}${lang === 'en' ? '' : `-${lang}`}.png`) });
       await ctx.close();
     }
   }
   // t-15521: the heads as cards. In every look and grouping, in both themes and down to 220 px, the name and the counts lie inside the head,
   // the head has its height, and its words read (4.5:1) on what it is filled with.
-  for (const scheme of ['dark', 'light']) {
+  for (const [lang, scheme] of RUNS) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
-    for (const look of ['tint', 'card', 'solid', 'line']) for (const by of ['machine', 'project', 'kind', 'state']) for (const width of [220, 288]) {
+    for (const look of lang === 'en' || ALL ? ['tint', 'card', 'solid', 'line'] : ['card']) for (const by of ['machine', 'project', 'kind', 'state']) for (const width of [220, 288]) {
       const page = await ctx.newPage();
       await page.addInitScript(([s, l]) => {
         localStorage.setItem('agora.theme', s);
         localStorage.setItem('fleet.groupTitles.v1', JSON.stringify({ v: 1, all: l }));
       }, [scheme, look]);
-      await page.goto(`${base}?w=${width}&by=${by}`);
+      await page.goto(`${base}?w=${width}&by=${by}&lang=${lang}`);
       await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-title-look]').length > 0);
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -231,8 +242,8 @@ try {
       });
       const least = Math.min(...heads.map((h) => h.contrast));
       check(heads.length > 0 && heads.every((h) => h.high >= (look === 'card' ? 44 : 34) && h.spare >= 4 && h.over >= 0 && h.floor) && least >= 4.5,
-        `${scheme}, ${width} px, ${look} heads by ${by}: ${heads.length}, inside and whole, least contrast ${least.toFixed(2)}${heads.every((h) => h.contrast >= 4.5 && h.spare >= 4 && h.over >= 0 && h.floor) ? '' : ` ${JSON.stringify(heads)}`}`);
-      if (shots) await page.locator('#list').screenshot({ path: join(shots, `group-titles-${look}-${by}-${width}-${scheme}.png`) });
+        `${said(lang)}${scheme}, ${width} px, ${look} heads by ${by}: ${heads.length}, inside and whole, least contrast ${least.toFixed(2)}${heads.every((h) => h.contrast >= 4.5 && h.spare >= 4 && h.over >= 0 && h.floor) ? '' : ` ${JSON.stringify(heads)}`}`);
+      if (shots) await page.locator('#list').screenshot({ path: join(shots, `group-titles-${look}-${by}-${width}-${scheme}${lang === 'en' ? '' : `-${lang}`}.png`) });
       await page.close();
     }
     await ctx.close();
