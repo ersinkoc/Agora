@@ -228,3 +228,4 @@ Date: YYYY-MM-DD
 | 0210 | A person pauses all agents before a restart, and they go on afterwards | Accepted |
 | 0211 | Unread mail follows a conversation resumed after a full restart | Accepted |
 | 0212 | A machine that joins another Agora starts a clean record | Accepted |
+| 0213 | Claude Code may read and send agent messages without asking, when the machine's person says so | Accepted |
