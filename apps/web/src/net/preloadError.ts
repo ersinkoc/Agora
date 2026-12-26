@@ -32,6 +32,14 @@ export const appUpdated = {
   reset(): void { updated = false; },
 };
 
+let quiet = 0;
+/** Fetches a part ahead of its use. While it goes on, a file that does not come says nothing and is not taken: the network may only be
+ *  away for a moment, and nobody has asked for the part yet. A part that is drawn says it itself (`lazyPart`). */
+export async function quietly<T>(load: () => Promise<T>): Promise<T> {
+  quiet += 1;
+  try { return await load(); } finally { quiet -= 1; }
+}
+
 /** Vite's words for a stylesheet it could not load (its preload helper's `Unable to preload CSS for <url>`). */
 function stylesheet(payload: unknown): boolean {
   return payload instanceof Error && payload.message.startsWith('Unable to preload CSS');
@@ -47,6 +55,7 @@ export function installPreloadErrorHandler(host: Pick<Window, 'addEventListener'
   host.addEventListener('pageshow', () => { leaving = false; });
   host.addEventListener('vite:preloadError', (e) => {
     if (leaving) { e.preventDefault(); return; }
+    if (quiet > 0) return;
     appUpdated.mark();
     if (stylesheet((e as Event & { payload?: unknown }).payload)) e.preventDefault();
   });

@@ -4,9 +4,7 @@ import { attentionList, decidableInline } from '../net/fleet';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { boardPageOf, projectPageSegment, type BoardPage } from '../shell/projectPage';
 
-// A phone: a narrow window, or a short one on a touch screen (a phone held sideways). A tablet and every desktop window keep the
-// full window.
-export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer: coarse)';
+export { PHONE_QUERY } from './width';
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).

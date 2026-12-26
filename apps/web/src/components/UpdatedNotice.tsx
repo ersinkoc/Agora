@@ -47,11 +47,12 @@ function useReload() {
     : problem === 'images' ? 'app-updated-draft-images' : 'app-updated-draft-unavailable') };
 }
 
-/** The words and the button, in the place of the part that could not be loaded. */
-export function PartUpdated() {
+/** The words and the button, in the place of the part that could not be loaded. `screen`: that part is all there is on the page, so they
+ *  stand in its middle, clear of the window's own notice at the edge. */
+export function PartUpdated({ screen }: { screen?: boolean }) {
   const { reload, problem, question } = useReload();
   return (
-    <div className="part-updated" data-part-updated="">
+    <div className={screen ? 'part-updated part-updated--screen' : 'part-updated'} data-part-updated="">
       <Callout icon="download" title={t('app-updated')} actions={<Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>}>{problem && <span role="status">{problem}</span>}</Callout>
       {question}
     </div>
@@ -59,13 +60,13 @@ export function PartUpdated() {
 }
 
 /** Around a lazy part's `Suspense`: a `PartMissing` is drawn as `PartUpdated`; any other error goes on to whatever caught it before. */
-export class PartBoundary extends Component<{ children: ReactNode }, { error?: unknown }> {
+export class PartBoundary extends Component<{ children: ReactNode; screen?: boolean }, { error?: unknown }> {
   state: { error?: unknown } = {};
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
     const { error } = this.state;
     if (error === undefined) return this.props.children;
-    if (error instanceof PartMissing) return <PartUpdated />;
+    if (error instanceof PartMissing) return <PartUpdated screen={this.props.screen} />;
     // Not ours: thrown again from here, it reaches the boundary above (or the root) as it did before this one existed.
     throw error;
   }

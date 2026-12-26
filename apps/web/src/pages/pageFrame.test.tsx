@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import { PhonePlaces } from '../phone/Phone';
+import { PhonePlaces } from '../phone/PhoneFrame';
 import { PageFrame } from './PageFrame';
 
 // A page outside the window (Settings, Machines, this device) on a phone draws the phone's bar (phone.md): Back is a finger-sized icon

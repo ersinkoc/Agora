@@ -1958,6 +1958,18 @@ but `perf-first-load` drew the window later on a first visit at CPU x4 in 5 of 5
 a browser prepares the files of a page side by side. In two it is as quick as before (six rounds in turn on gmktec, beside other work,
 median of the rounds' p50: cold x4 798 ms, before 811; cached x4 258 ms, before 292).
 
+**The phone's screens load on their own (t-15604, 2026-12-26).** A computer loaded them and never showed them. They are a part now
+(`apps/web/src/phone/DeferredPhone.tsx`, on `components/deferredPart.tsx`): the window went from 752,151 to 743,428 gzip bytes, the
+embedded build from 1,864,369 to 1,869,147, as a chunk compresses worse alone. A window as narrow as a phone asks for the part beside the
+window's own code (`main.tsx`) and waits for both before its first drawing, so its frame never stands there empty; any other fetches it
+once it is drawn and idle, so made narrow later it is there, also while the hub is away. `scripts/e2e-phone-part.mjs` checks this, and a
+part whose file an update took away. The next place to take out goes the same way, cut where the place is opened.
+
+**Fewer files count most on a far line.** The hub speaks HTTP/1.1, so a browser asks for six files at a time, and forty small ones wait in
+seven rows. A first visit on a phone (390 px, loads of the builds taken in turn on gmktec, median): with 500 ms added to each request
+4,785 ms before, 2,740 in two pieces with the phone's part asked for afterwards, 2,247 asked for beside them; with 100 ms and CPU x4
+1,506, 1,071 and 1,004; with nothing added and CPU x4 723, 643 and 659. Reloads were the same or quicker.
+
 **What the build leaves out of the generated protocol code (2026-12-25).** `apps/web/pruneEncode.ts` drops, besides the encoders and
 decoders nobody calls, the unused `create` functions, the blocks that keep unknown fields (protobufjs drops those fields by default)
 and the types whose name the app never writes. On the tree with the pause dialog that took the window from 775,801 to 772,015 gzip bytes and

@@ -14,12 +14,19 @@ import { installDesktopCommands } from './net/desktopCommand';
 import { installDesktopSaved } from './net/desktopSaved';
 import { prepareGallery } from './GalleryRoute';
 import { demoFirst, loadDemo } from './demoData';
+import { afterPaint } from './net/afterPaint';
+import { preloadPhone } from './phone/DeferredPhone';
+import { phoneNow } from './phone/PhoneFrame';
 
 export { App } from './App';
 
-/** What the window's first paint needs beyond its chunk: a window without a session (the demo page, the development page) and the
+/** What the window's first paint needs beyond its chunk: a window as narrow as a phone draws the phone's screens (t-15604); a window without a session (the demo page, the development page) and the
  *  gallery show the demo data, a chunk of its own (t-10828). */
 export function prepareWindow(session: boolean): Promise<unknown> {
+  return Promise.all([demoOf(session), phoneNow() ? preloadPhone() : undefined]);
+}
+
+function demoOf(session: boolean): Promise<unknown> {
   const hash = window.location.hash;
   if (hash.startsWith('#/gallery')) return Promise.all([loadDemo(), prepareGallery()]);
   return demoFirst(session, hash) ? loadDemo() : Promise.resolve();
@@ -43,4 +50,6 @@ export function startWindow(): void {
   installDesktopSaved();
   // Inside the desktop app: the commands its menu runs (Close Pane, Reopen Closed Tab, Settings; t-3844).
   installDesktopCommands();
+  // The places this window does not show yet, fetched once it is drawn: opened later, they are there, also while the hub is away.
+  afterPaint(() => void preloadPhone());
 }

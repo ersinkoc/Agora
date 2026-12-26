@@ -3,6 +3,7 @@
 // session gets this screen from the small entry chunk; the window is a chunk of its own, loaded in idle time once the form is drawn
 // and shown once the sign-in stored its session. The window draws the same screen after a lock or a refused session (`useSignInFlow`).
 import { useEffect, useSyncExternalStore } from 'react';
+import { afterPaint } from './net/afterPaint';
 import { getLanguage, subscribeLanguage, t } from './i18n';
 import { passkeysSupported } from './net/passkey';
 import { useSignInFlow } from './net/useSignInFlow';
@@ -15,30 +16,6 @@ import { Callout } from './components/kit/Callout';
  *  window's to decide, as before. */
 export function signInFirst(hash: string, session: boolean, dev: boolean): boolean {
   return !session && !dev && hash !== '#/demo' && !hash.startsWith('#/gallery');
-}
-
-type Timers = Pick<Window, 'setTimeout' | 'clearTimeout' | 'requestAnimationFrame' | 'cancelAnimationFrame'> & Partial<Pick<Window, 'requestIdleCallback' | 'cancelIdleCallback'>>;
-
-/** Runs `run` once the frame being drawn is on the screen and the browser is idle: two frames first (the first frame callback comes
- *  before the frame that draws the page, and an idle period can come before that frame is shown), then `requestIdleCallback` where
- *  there is one (WebKit has none: a short timer). Returns its cancel. */
-export function afterPaint(run: () => void, w: Timers = window): () => void {
-  let cancel = () => {};
-  const idle = () => {
-    if (w.requestIdleCallback && w.cancelIdleCallback) {
-      const id = w.requestIdleCallback(run, { timeout: 2000 });
-      cancel = () => w.cancelIdleCallback?.(id);
-    } else {
-      const id = w.setTimeout(run, 200);
-      cancel = () => w.clearTimeout(id);
-    }
-  };
-  const first = w.requestAnimationFrame(() => {
-    const second = w.requestAnimationFrame(idle);
-    cancel = () => w.cancelAnimationFrame(second);
-  });
-  cancel = () => w.cancelAnimationFrame(first);
-  return () => cancel();
 }
 
 /** `onSignedIn`: the session is stored; show the window. `prefetch`: start loading the window's chunk. */

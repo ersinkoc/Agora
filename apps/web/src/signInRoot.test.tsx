@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterPaint, signInFirst, WindowMissing } from './signInRoot';
+import { afterPaint } from './net/afterPaint';
+import { signInFirst, WindowMissing } from './signInRoot';
 
 describe('signInFirst (t-6575)', () => {
   it('draws the sign-in screen from the entry only with no session, outside the demo, the gallery and the dev server', () => {

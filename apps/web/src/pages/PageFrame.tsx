@@ -4,7 +4,7 @@ import { HeaderLinks } from '../components/HeaderLinks';
 import { Icon } from '../components/Icon';
 import { useContext, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { InPhonePlaces, PhoneLinkRow, PhoneMoreLink, usePhone } from '../phone/Phone';
+import { InPhonePlaces, PhoneLinkRow, PhoneMoreLink, usePhone } from '../phone/PhoneFrame';
 import { WindowHeader } from '../shell/WindowButtons';
 
 // Pages other than the window itself (machines, this device, audit): the same title bar, content in a readable column.

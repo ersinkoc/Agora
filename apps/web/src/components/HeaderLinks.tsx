@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { isMachinesHash, isSettingsHash } from '../net/paletteExtras';
 import { requestOffice, requestPlace } from '../layout/requests';
-import { usePhone } from '../phone/Phone';
+import { usePhone } from '../phone/PhoneFrame';
 import { Icon, type IconName } from './Icon';
 
 // The places of the title bar's right side, as icons beside Lock: the map's 3D Office (the fleet at work, ADR-0129), Settings (this device

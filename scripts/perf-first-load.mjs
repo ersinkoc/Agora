@@ -6,7 +6,9 @@
 // first drawn window element, FCP and LCP, at CPU x1 and x4 (a slow laptop's proxy), seven rounds each.
 //
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chromium> [AGORA_PERF_BIN=<release agora>] node scripts/perf-first-load.mjs
+//   PERF_WIDTH=390 measures a phone's window, PERF_LATENCY=100 adds that many ms to every request (a far or a mobile line).
 import { startStack } from './browser-harness.mjs';
+const WIDTH = Number(process.env.PERF_WIDTH ?? 1440), LATENCY = Number(process.env.PERF_LATENCY ?? 0);
 const pct = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))];
 let stack;
 try {
@@ -19,9 +21,10 @@ try {
   const one = async (ctx, p, throttle) => {
     const cdp = await ctx.newCDPSession(p);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+    if (LATENCY) { await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: LATENCY, downloadThroughput: -1, uploadThroughput: -1 }); }
     await p.addInitScript(() => {
       window.__m = { fcp: 0, lcp: 0 };
-      const look = () => { if (document.querySelector('aside.shell-side') || document.querySelector('main [role=tab]')) window.__shellAt = performance.now(); else requestAnimationFrame(look); };
+      const look = () => { if (document.querySelector('aside.shell-side') || document.querySelector('main [role=tab]') || document.querySelector('.phone__main')) window.__shellAt = performance.now(); else requestAnimationFrame(look); };
       requestAnimationFrame(look);
       new PerformanceObserver((l) => l.getEntries().forEach((e) => { if (e.name === 'first-contentful-paint') window.__m.fcp = e.startTime; })).observe({ type: 'paint', buffered: true });
       new PerformanceObserver((l) => l.getEntries().forEach((e) => { window.__m.lcp = e.startTime; })).observe({ type: 'largest-contentful-paint', buffered: true });
@@ -39,7 +42,7 @@ try {
   for (const throttle of [1, 4]) {
     const cold = [], first = [], cached = [];
     for (let i = 0; i < 7; i++) {
-      const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 }, storageState: state });
+      const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: WIDTH, height: 900 }, storageState: state });
       const p = await ctx.newPage();
       await one(ctx, p, throttle);
       await p.goto(`${origin}/#/`, { waitUntil: 'commit' });

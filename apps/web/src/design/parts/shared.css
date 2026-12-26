@@ -26,6 +26,7 @@
   .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
   .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
   .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
+  .part-updated--screen { min-height: 70dvh; }
   .ide-iconbtn { @apply inline-grid size-7 place-items-center rounded-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
   .ide-iconbtn[aria-pressed='true'] { @apply bg-surface-2 text-ink; }
   /* t-10930: something new behind the button (a preview suggestion behind More ⋯): a small accent dot at its top end corner. */

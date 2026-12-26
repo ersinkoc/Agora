@@ -12,9 +12,10 @@ import { installSafeKey } from './plugins/safe';
 import { installDesktopStillPage } from './net/desktopShell';
 import { installDesktopZoom } from './net/desktopZoom';
 import { IS_MAC } from './keys/strokes';
-import { installPreloadErrorHandler } from './net/preloadError';
+import { installPreloadErrorHandler, quietly } from './net/preloadError';
 import { languageReady } from './i18n';
 import { hubConnection } from './net/session';
+import { PHONE_QUERY } from './phone/width';
 import { SignInRoot, signInFirst, WindowMissing } from './signInRoot';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme.
@@ -30,7 +31,11 @@ installDesktopStillPage();
 
 // The window's chunk, fetched once; a fetch that failed (the network, or a hub updated meanwhile) is tried again at the next call.
 let windowChunk: Promise<typeof import('./windowMain')> | undefined;
-const loadWindow = () => (windowChunk ??= import('./windowMain').catch((error: unknown) => { windowChunk = undefined; throw error; }));
+const loadWindow = () => {
+  // A window as narrow as a phone draws the phone's screens first (`prepareWindow`): asked for beside the window's chunk, not after it.
+  if (!windowChunk && window.matchMedia?.(PHONE_QUERY).matches) void quietly(() => import('./phone/Phone')).catch(() => {});
+  return (windowChunk ??= import('./windowMain').catch((error: unknown) => { windowChunk = undefined; throw error; }));
+};
 
 // The first paint waits for the chosen language's messages (t-6517), so a window in Turkish never shows English first.
 const root = document.getElementById('root');

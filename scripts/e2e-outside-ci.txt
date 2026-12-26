@@ -14,3 +14,4 @@ by-hand e2e-update-everything.mjs a drill of "Update everything": it needs AGORA
 by-hand e2e-phone-link.mjs waits for its CI step: the Mac that wrote it may not push workflow files (t-13424)
 by-hand e2e-two-windows.mjs waits for its CI step: the Mac that wrote it may not push workflow files (t-13484)
 by-hand e2e-keyboard-walk.mjs local keyboard walk in both themes with a disposable project and fake agent (t-14319)
+by-hand e2e-phone-part.mjs waits for its CI step: changes of the workflow files are on hold (t-15604); run it with a change of the phone's screens or of a part loaded on its own

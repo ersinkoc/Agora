@@ -162,6 +162,7 @@ const STORES: Record<string, string> = {
   'net/pasteRefused.ts:refused': 'this tab’s UI state',
   'net/pinnedOnScreen.ts:counts': 'this tab’s UI state',
   'net/pinnedOnScreen.ts:version': 'this tab’s UI state',
+  'net/preloadError.ts:quiet': 'kept: counter',
   'net/preloadError.ts:updated': 'this tab’s UI state',
   'net/projectIds.ts:moves': 'constant',
   'net/projectList.ts:EMPTY': 'constant',
