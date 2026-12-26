@@ -270,6 +270,10 @@ export class OfficeScene {
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.025;
+    // Before the light map below: a canvas that changes its size waits for everything drawn before it, and without a graphics card that
+    // held the page for most of a second. `sizeCanvas` then finds the size already set.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.sizeCanvas(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight));
     const pmrem = new PMREMGenerator(this.renderer);
     const envScene = new RoomEnvironment();
     this.envRT = pmrem.fromScene(envScene, 0.04);
@@ -285,7 +289,6 @@ export class OfficeScene {
     this.oak.repeat.set(2, 2);
     this.oak.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.blocks = new Blocks(this.oak);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     // The dev server's renderer for `scripts/perf-office-matrix.mjs` (t-6313), which counts renders and shadow passes.
     if (import.meta.env.DEV) (window as unknown as { __officeRenderer?: WebGLRenderer }).__officeRenderer = this.renderer;
     const canvas = this.renderer.domElement;
@@ -1223,12 +1226,20 @@ export class OfficeScene {
     this.update(this.buildings, this.selection, this.route);
   };
 
+  /** Only a size that differs is set: setting the same one again empties the canvas and waits for what was drawn, too. */
+  private sizeCanvas(width: number, height: number) {
+    const { domElement: canvas } = this.renderer;
+    const ratio = this.renderer.getPixelRatio();
+    if (canvas.width === Math.floor(width * ratio) && canvas.height === Math.floor(height * ratio)) return;
+    this.renderer.setSize(width, height, false);
+  }
+
   private resizeToHost = () => {
     this.width = Math.max(1, this.host.clientWidth);
     this.height = Math.max(1, this.host.clientHeight);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(this.width, this.height, false);
+    this.sizeCanvas(this.width, this.height);
     // A tag may draw compact or whole at the new size (office.css, t-3145): measured again on its next frame.
     this.labelSizes = new WeakMap();
     if (this.atHome) this.reset();
