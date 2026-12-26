@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharedRefusal } from '../net/errorText';
 import { visible } from '../net/hidden';
@@ -150,7 +150,9 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
       <ListRow leading={<StatusMark state={markOf(j)} failed={failedOf(j)} label={state.words} />}
         label={<>{agentName}<span className="text-muted">{' · '}</span><span className="machine-jobs__kind">{kind}</span></>}
         sub={j.note ? <bdi className="machine-jobs__note" title={j.note}>{j.note}</bdi> : undefined}
-        meta={<><span className="machine-jobs__state" title={state.title}>{[state.words, ...facts].join(' · ')}</span>{j.exclusive && <Tag>{t('machine-jobs-alone')}</Tag>}{buttons}</>} />
+        meta={<><span className="machine-jobs__state" title={state.title}>{state.words}
+        {/* A line that is full ends between two facts, never inside a figure ("2.4 GB of 8.0 GB"). */}
+        {facts.map((fact, i) => <Fragment key={i}>{' · '}<span className="whitespace-nowrap">{fact}</span></Fragment>)}</span>{j.exclusive && <Tag>{t('machine-jobs-alone')}</Tag>}{buttons}</>} />
       {asking
         ? <div role="alertdialog" aria-label={t('machine-jobs-cancel-ask')} className="machine-jobs__confirm flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-s border border-danger/60 bg-surface-2 px-3 py-1.5"
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); stopAsking(); } }}>
