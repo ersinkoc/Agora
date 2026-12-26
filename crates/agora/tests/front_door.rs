@@ -1176,6 +1176,55 @@ fn a_caller_capturing_the_output_is_not_kept_waiting_by_the_daemons() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// `agora down` right after the hub's supervisor died (its pane closed with it, a crash), then `agora` at once: the hub that is still
+/// going away must not be taken for another program on the hub's address (Windows, AERO, 2026-12-25). The ending hub is played by a
+/// listener that takes connections and drops them, as a hub that closes does, for three seconds.
+#[test]
+fn agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("down-after-death");
+    let addr = format!("127.0.0.1:{}", free_port());
+    machine_at(&home, &addr);
+    let _down = Down(home.to_path_buf());
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let supervisor = lock_pid(&home, "hub").unwrap();
+    let hub = supervised_child(supervisor).unwrap();
+    kill_outright(supervisor);
+    wait_for(
+        "the hub to end with its supervisor",
+        Duration::from_secs(20),
+        || !alive(supervisor) && !alive(hub),
+    );
+    // What the ended hub had open still takes connections for a moment.
+    // Windows refuses the bind for about a second while the dead hub's connections are in TIME_WAIT (seen on WHITE).
+    let mut ending = None;
+    wait_for("the dead hub's port", Duration::from_secs(20), || {
+        ending = std::net::TcpListener::bind(&addr).ok();
+        ending.is_some()
+    });
+    let ending = ending.unwrap();
+    ending.set_nonblocking(true).unwrap();
+    let lingering = std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            if let Ok((c, _)) = ending.accept() {
+                drop(c);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = run(&home, &[]);
+    lingering.join().unwrap();
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert!(!err.contains("agora --listen"), "{err}");
+    assert!(lock_pid(&home, "hub").is_some_and(alive));
+}
+
 /// The process holding a role's lock (its supervisor), if the lock is there.
 fn lock_pid(home: &Path, role: &str) -> Option<u32> {
     std::fs::read_to_string(home.join(format!("run/{role}.lock")))

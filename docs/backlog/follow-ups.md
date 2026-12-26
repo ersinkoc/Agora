@@ -549,10 +549,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **Agora started right after `agora down` can say once that its address is in use** (Windows, AERO, 2026-12-25; red once in
-  `hub_takeover_keep`, 0 in 21 runs since; the cause is read, not proven). Agora ran in one of its own panes, the pane was closed, then
-  `agora down` and `agora` followed at once. A start knows a hub that is still ending by its dead supervisor's lock
-  (`ends_after_its_supervisor`, `frontdoor.rs`); `agora down` may have taken that lock away already. The next try works.
 - **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
   (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a
   revoked server must not stay), and it runs inside the supervisor's lock (the restart hook, `supervisor/lifecycle.rs` and the kept launch

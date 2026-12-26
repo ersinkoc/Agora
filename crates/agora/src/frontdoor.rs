@@ -2873,6 +2873,14 @@ pub(crate) fn stop_role(
             break;
         };
         if !l.alive() {
+            // Its supervisor died (a closed pane, a crash): the role it ran is still going away, and its dead lock is what tells the
+            // next start so (`ends_after_its_supervisor`). Removed only once the role is quiet, as below, or after the same 5 s.
+            if let Some(m) = machine {
+                let end = Instant::now() + Duration::from_secs(5);
+                while role_answers(h, m, role) && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
             if let Err(e) = remove_lock_of(&lock, &l) {
                 *code = down_lock_failed(say, &lock, &e);
             }
