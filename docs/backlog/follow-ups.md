@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`ring` is on its way out of rustls** (t-15579, **decision**). From 0.23.48 rustls marks `ring::default_provider()` as deprecated, because
+  `ring` has no post-quantum key exchange, and ureq 3.6 asks for such a rustls. We name `ring` in about 40 places, so rustls stays at
+  0.23.47 and ureq at 3.5.2 until an ADR says whether we move to aws-lc (a C build on every system, a larger program) or stay.
 - **A first message is refused while a tall panel stands under WrongStack's box** (t-15451, looked at 2026-12-26). Only the AGENT SWARM panel
   does that, up to 14 rows, while helpers run; every other tall panel takes the box's place or the keys, where refusing is right. More rows
   in `[[ready]]` alone change nothing: the node reads the box itself from the last 12 rows for every kind (`Detector::input_box_text`), and

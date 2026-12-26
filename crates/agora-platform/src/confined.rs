@@ -1163,7 +1163,9 @@ mod imp {
     }
 
     fn set_delete(file: &File) -> io::Result<()> {
-        let info = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
+        let info = FILE_DISPOSITION_INFORMATION {
+            DeleteFile: u8::from(true),
+        };
         let mut block = IO_STATUS_BLOCK::default();
         // SAFETY: a live handle with DELETE access and a correctly sized information structure.
         let status = unsafe {

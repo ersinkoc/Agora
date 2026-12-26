@@ -2147,9 +2147,9 @@ pub(crate) fn visit_dir(
                 buffer.as_mut_ptr().cast(),
                 size_of_val(buffer.as_slice()) as u32,
                 FileDirectoryInformation,
-                true,
+                u8::from(true),
                 null(),
-                first,
+                u8::from(first),
             )
         };
         first = false;

@@ -64,9 +64,15 @@ fn name(cn: &str) -> DistinguishedName {
     dn
 }
 
+/// A new key for the hub's CA, its certificate or a machine: P-256, named here because rcgen's own choice changed in a patch version
+/// (0.14.12 makes P-384), while the votes of a hub's standbys and the record of a machine's key read P-256 only (t-15579).
+fn new_key() -> Result<KeyPair, rcgen::Error> {
+    KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+}
+
 impl Ca {
     pub fn generate(common_name: &str) -> Result<Self, CaError> {
-        let key = KeyPair::generate()?;
+        let key = new_key()?;
         let mut p = CertificateParams::default();
         p.distinguished_name = name(common_name);
         p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -163,7 +169,7 @@ impl Ca {
                 "a server certificate needs at least one name".into(),
             ));
         }
-        let key = KeyPair::generate()?;
+        let key = new_key()?;
         let mut p = CertificateParams::new(dns_names.to_vec())?;
         p.distinguished_name = name(&dns_names[0]);
         p.is_ca = IsCa::ExplicitNoCa;
@@ -307,7 +313,7 @@ pub fn csr_key_hash(csr_pem: &str) -> Result<[u8; 32], CaError> {
 }
 
 pub fn new_device_request() -> Result<(String, String), CaError> {
-    let key = KeyPair::generate()?;
+    let key = new_key()?;
     let mut p = CertificateParams::default();
     p.distinguished_name = name("device");
     let csr = p.serialize_request(&key)?;
@@ -371,6 +377,17 @@ mod tests {
         let eku = cert.extended_key_usage().unwrap().unwrap().value;
         assert!(eku.client_auth && !eku.server_auth && !eku.any && !eku.code_signing);
         assert!(!cert.is_ca());
+    }
+
+    /// t-15579: what the votes read. rcgen's own default is not asked.
+    #[test]
+    fn the_keys_of_the_hub_and_of_a_machine_are_p256() {
+        let ca = Ca::generate("ca").unwrap();
+        let (machine, _) = new_device_request().unwrap();
+        for pem in [&ca.key_pem(), &machine] {
+            let key = KeyPair::from_pem(pem).unwrap();
+            assert_eq!(key.algorithm(), &rcgen::PKCS_ECDSA_P256_SHA256);
+        }
     }
 
     /// F850: a serial is unique per certificate, not derived from the key: one request signed twice gets two serials, and the
