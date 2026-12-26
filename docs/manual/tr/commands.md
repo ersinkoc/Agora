@@ -71,7 +71,9 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora remote tailscale [--serve] [--port N] | status | off [--hub-dir DIR]` — Çalışan Agora'ya Tailscale üzerinden erişimi açar, denetler veya kapatır.
 - `agora remote proxy --trust-header NAME --host NAME... [--proxy-addr IP]... [--hub-dir DIR]` — Çalışan Agora'ya erişim için güvenilen bir ters vekil sunucu yapılandırır. Vekil sunucu başlığına güvenmeden önce Agora'ya doğrudan erişimi sınırlandırın ve başlığı yalnız yönettiğiniz vekil sunucunun ayarlamasına izin verin.
 - `agora hub notify [--ntfy URL | --webhook URL | --test] [--hub-dir DIR]` — Bu Agora'nın bildirimleri nereye gönderdiğini gösterir veya değiştirir; deneme bildirimi de gönderebilir.
-- `agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]` — Bu Agora'nın kullanım görünümünde kullanılan kayıtlı model ücretlerini günceller, ayarlar veya kaldırır.
+- `agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]` — Maliyet raporunda kullanılan model fiyatlarını günceller, ayarlar veya kaldırır.
+  Ajan maliyeti ABD doları olarak bildirirse raporda bu tutar kullanılır. Aksi halde maliyet, model için belirlediğiniz fiyatla tahmin edilir.
+  Fiyat belirlemediyseniz indirilen listedeki fiyat önceliklidir. Listede bulunmayan modeller için uygulamayla gelen bir fiyat varsa o kullanılır.
 - `agora hub prices auto on [--url URL] | auto off | show [--hub-dir DIR]` — Bu Agora'daki otomatik model ücreti güncellemelerini gösterir veya değiştirir.
 - `agora hub themes on|off|status | update [--url URL] [--hub-dir DIR]` — Ortak tema kataloğunu açar, kapatır, denetler veya bu Agora'nın pencereleri için günceller.
 - `agora hub plugins on|off|status | update [--url URL] | key set FILE | install ID [--yes] | upgrade ID [--yes] [--hub-dir DIR]` — Ortak eklenti kataloğunu açar, kapatır, denetler veya günceller; anahtarlarını ve kurulu eklentilerini de yönetir.

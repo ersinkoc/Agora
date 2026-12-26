@@ -69,7 +69,10 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora remote tailscale [--serve] [--port N] | status | off [--hub-dir DIR]` — Opens, checks or closes access through Tailscale to the running Agora.
 - `agora remote proxy --trust-header NAME --host NAME... [--proxy-addr IP]... [--hub-dir DIR]` — Configures a trusted reverse proxy for access to the running Agora. Before trusting the proxy header, restrict direct access to Agora and allow only a proxy you control to set it.
 - `agora hub notify [--ntfy URL | --webhook URL | --test] [--hub-dir DIR]` — Shows or changes where this Agora sends notifications, and can send a test notification.
-- `agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]` — Updates, sets or removes saved model prices used by this Agora's usage display.
+- `agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]` — Updates, sets or removes model prices for the cost report.
+  If the agent gives a cost in US dollars, the report uses that amount. Otherwise it estimates the cost using the price you set for the model.
+  If you have not set a price, the downloaded price takes precedence. For a model missing from that list, the report uses
+  the price bundled with Agora if available.
 - `agora hub prices auto on [--url URL] | auto off | show [--hub-dir DIR]` — Shows or changes automatic model-price updates in this Agora.
 - `agora hub themes on|off|status | update [--url URL] [--hub-dir DIR]` — Turns the shared theme catalog on or off, checks it, or updates it for this Agora's windows.
 - `agora hub plugins on|off|status | update [--url URL] | key set FILE | install ID [--yes] | upgrade ID [--yes] [--hub-dir DIR]` — Turns the shared plugin catalog on or off, checks or updates it, or manages its keys and installed plugins.

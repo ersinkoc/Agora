@@ -9,7 +9,7 @@ Web penceresi ve terminal istemcisi aynı dosyayı okuyup yazabildiğinden birin
   Dosya adı gizli olmamalı, 60 karakteri geçmemeli ve `/ \ : * ? " < > |` karakterlerini içermemelidir. En fazla 50 yerleşim listelenir.
   `agora tui` içinde komutları açın (Alt+K veya ajan listesinde Ctrl K) ve **“NAME” yerleşimini kullan** seçeneğini seçin.
   Geçerli yerleşim aynı yerdeki `tui-layout.json` dosyasında saklanır. Bu dosyayı istemci yazar. Elle değiştirmeyin.
-- **Web penceresinde** başlık çubuğunun **Yerleşim** menüsünde **İçe aktar…** seçeneğiyle dosyanın içeriğini yapıştırın veya dosyayı seçin.
+- **Web penceresinde** üst çubukta **Diğer → Yerleşim → İçe aktar…** yolunu izleyin. Dosyanın içeriğini yapıştırın veya dosyayı seçin.
   Aynı menüdeki **Dışa aktar** aynı biçimdeki `layout.json` dosyasını indirir.
 
 İçe aktarılan dosya yerleşim değilse pencere ilk hatalı alanı veya dosyanın fazla derin iç içe olduğunu belirtir.
@@ -70,8 +70,9 @@ notu kopyalayabilirsiniz. Yeni seçim boş bir notla başlar. Saklanan metni sil
 geçmiş bir isteği gösterir. **Sizi bekliyor**, önceki isteğini yanıtlamış olsanız bile ajanın şu anda yanıt beklediği
 anlamına gelir.
 
-Soldaki çubukta **Harita** bölümünü seçin. Başlık çubuğunda harita simgesi varsa simgeyi seçerek haritayı pencerenin tamamında açabilirsiniz.
-**Pencereye dön** veya Esc ile geri dönün. Bir bölmede harita açıp **3B** görünümünü de seçebilirsiniz.
+3B kampüsü açmak için soldaki **Harita** seçeneğini kullanın. Haritayı bir bölmede açmak için üst çubukta
+**Diğer → Araçlar → Harita** yolunu izleyip bölmede **3B**’yi seçin. Bazı sayfaların başlık çubuğundaki harita simgesi
+haritayı pencerenin tamamında açar. Geri dönmek için **Pencereye dön** düğmesini kullanın veya Esc tuşuna basın.
 Makineler binalarla, projeler katlarla gösterilir. Çalışan her ajanın bir masası vardır.
 Sahneden veya rehberden bir bina, kat ya da ajan seçin. Tek katlı bina doğrudan o katta açılır. Konum çubuğunda bina görünür.
 Çok katlı bina görünümü doldurur. Listede her katta sizi bekleyen, çalışan ve bu iki durumda olmayan ajanları, süren görevleri ve harita açıkken gerçekleşen son değişikliği görürsünüz.

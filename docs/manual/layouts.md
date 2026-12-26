@@ -9,8 +9,8 @@ file, so a layout made in one opens in the other.
   a file name: not hidden, at most 60 characters, none of `/ \ : * ? " < > |`. At most 50 are listed. In `agora tui`, open the
   commands (Alt+K, or Ctrl K in the agent list) and choose **Use layout “NAME”**. The arrangement in use is kept in `tui-layout.json` there;
   the client writes it, so leave it alone.
-- **Web window:** the person chooses **Import…** in the **Layout** menu of the title bar and pastes the file or picks it. **Export**
-  there downloads `layout.json`, the same format.
+- **Web window:** in the top bar, choose **More → Layout → Import…** and paste the contents or select the file.
+  **Export** in the same menu downloads `layout.json` in the same format.
 
 If an imported file is not a layout, the window names the first invalid field or says when the file is nested too deeply.
 
@@ -71,8 +71,9 @@ the same session. A new selection starts with an empty note. **Forget note** cle
 In **Map**, look under **Just now** for requests. A history icon and **Asked earlier** mark a past request.
 **Needs you** means the agent is waiting now, even if you already answered an earlier request from it.
 
-Select **Map** on the bar on the left. If your window has a map icon in the title bar, select it to open the map over the whole
-window (**Back to the window** or Esc returns). You can also open a map in a pane and choose **3D**.
+Choose **Map** on the left to open the 3D campus. To open a map in a pane, choose **More → Tools → Map** in the top bar,
+then select **3D** in the pane. On pages with a map icon in the title bar, choose it to fill the window with the map.
+Choose **Back to the window** or press Esc to return.
 Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory. A building of one floor opens on that
 floor, with the building in the location bar. A building of several floors fills the view, and its list shows each floor's agents

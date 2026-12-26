@@ -43,10 +43,13 @@ You can start Agora by hand without systemd.
    loads it once); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
    set it prints the address to open instead. On a machine that joined a hub elsewhere, `agora web` is `agora panel`: it opens the hub's
    window through this machine's node and runs until Ctrl+C; plain `agora` does the same there when its interface is the browser.
-   `agora desktop` opens the installed desktop app instead (ADR-0048 Amendment F), on this machine's hub or the one it joined: the app's
-   connect screen comes filled in with the hub's address and certificate, and `agora desktop` prints the fingerprint the screen must
-   show before you press Connect (it passes no sign-in code; the window signs in as the browser does). Without the app it says where
-   to get it (the installers beside each release) and opens the browser. `agora doctor` says whether the app is installed.
+   `agora desktop` opens the desktop app and prints the address and certificate fingerprint for this machine's hub or the one it joined.
+   The app tries its saved connection first. If that fails, it shows the saved address and the reason. If the command requested
+   a different address or certificate, you can choose to use it instead. With no saved connection, the app fills in the address
+   and certificate from the command. Before connecting to the requested hub, check its address and compare the entire fingerprint
+   with the one the command printed. Choose **Connect** only if they match. The command passes no sign-in code.
+   Sign in as you would in the browser. If the app is missing or cannot start, the browser opens instead.
+   If the app is missing, the command also tells you where to get it. `agora doctor` says whether the app is installed.
    `agora --ui web|tui|desktop|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
 
 ## Start your first agent

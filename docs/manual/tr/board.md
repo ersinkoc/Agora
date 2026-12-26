@@ -181,7 +181,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
 | İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. Kutular ve **N görevi kabul et…** birkaçını birlikte kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
 | Kayıtlı bilgileri açma | **Konuşma**, **Dosyalar**, **Geçmiş** simgelerini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
-| Panoyu kapatma | Esc veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
+| Panoyu kapatma | **Görevler** sayfasından çıkmak için başka bir sekmeye veya sayfaya geçin. Görev listesi iletişim kutusunda açıksa Esc tuşuna basın veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
 
 Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Gruplama ve süzgeçler aynı görevlerin görünümünü değiştirir.
 

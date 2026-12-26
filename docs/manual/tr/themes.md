@@ -19,9 +19,10 @@ Kapanan ajanların çıkış kodunu ve çalışma süresini görmek için **Çal
   Seçiminiz `tui-theme` dosyasında tek satırda tutulur. Değer `terminal`, `built-in ID`, `file dark NAME.json` veya `file light NAME.json` olabilir.
   Kullanılan dosya değiştiğinde yeniden okunur.
 - **Web penceresinde** komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp **İçe aktar…** seçeneğini kullanın.
-  Pencere temaları tarayıcıda saklar. Ayarlar → Görünüm altında **Temalarım tüm cihazlarımda aynı olsun** seçeneği varsayılan olarak açıktır.
-  Bu seçenek açıkken Agora temalarınızı, paketlerinizi, tema seçiminizi ve makineler ve projeler için seçtiğiniz çerçeve renklerini diğer cihazlarınızda da aynı tutar.
-  Klasördeki tema dosyaları bu kapsama girmez. Çerçeve renkleri tema dosyasına yazılmaz.
+  Pencere temaları tarayıcıda saklar. **Ayarlar → Görünüm** bölümünde **Daha fazla** seçeneğini açın.
+  **Temalarım tüm cihazlarımda aynı olsun** varsayılan olarak açıktır. Bu seçenek temalarınızı, paketlerinizi, seçili temayı ve
+  makinelere ve projelere verdiğiniz çerçeve renklerini cihazlarınız arasında eşitler. Klasördeki tema dosyaları eşitlenmez.
+  Çerçeve renkleri tema dosyasına yazılmaz.
 
 ## Biçim 2
 

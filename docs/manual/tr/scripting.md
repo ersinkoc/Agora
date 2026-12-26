@@ -173,8 +173,6 @@ Okuyanın kapandığını bir sonraki satırda fark eder: çıktısı `head -1` 
 
 Başka bir ajanın başlattığı yardımcı, Agora hemen ardından yeniden başlasa da hesabını korur.
 
-**Kullanım** bölümünde indirilen listedeki fiyatlar önceliklidir. Listede bulunmayan bir model için varsa uygulamayla gelen tahmin kullanılır.
-
 ## Diğer komutlar
 
 ```sh

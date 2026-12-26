@@ -19,9 +19,9 @@ Apply saves your changes on this device. You can also choose a design from an ag
   `built-in ID` or `file dark NAME.json` / `file light NAME.json`). The file in use is read again when it changes.
 - **Web window:** the person opens **Edit theme** (command palette, Ctrl K) and chooses **Import…**. The window keeps its themes in
   the browser, not in a folder.
-  With **Keep my themes the same on my devices** on (Settings > This device > Appearance, the default) the themes, packs and theme
-  choice, and the frame colours a person chose for machines and projects, are kept on the person's other devices through their
-  Agora. A theme file in a folder is never part of it, and the frame colours are not part of a theme file.
+  In **Settings → Appearance**, expand **More** to find **Keep my themes the same on my devices**. It is on by default.
+  This keeps your themes, packs, theme choice and the frame colours you choose for machines and projects in sync across your devices.
+  This setting does not sync theme files in folders. Frame colours are separate from theme files.
 
 ## Format 2
 

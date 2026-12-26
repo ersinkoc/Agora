@@ -179,7 +179,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
-| Close the board | Esc or the close button. | `q` or Esc. |
+| Close the board | On the **Tasks** page, switch tabs or open another page. If the board is in a dialog, press Esc or use its close button. | `q` or Esc. |
 
 Machine grouping appears only when the project spans at least two machines. Grouping and filters change your view of the same tasks.
 

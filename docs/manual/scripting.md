@@ -175,8 +175,6 @@ with 0 when its reader went away, which it notices at its next line: piped into 
 
 A helper launched by another agent keeps its account if Agora restarts immediately after launch.
 
-In **Usage**, prices from a downloaded list take precedence. For a model missing from that list, the bundled estimate still applies if available.
-
 ## Other commands
 
 ```sh
