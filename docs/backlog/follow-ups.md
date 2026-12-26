@@ -549,9 +549,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The quiet time and the wakes an hour are fixed** (2026-12-25). `QUIET` (2 minutes) and `STANDBY_BUDGET` (20 wakes in an hour) in
   `crates/agora-node/src/mesh_notice.rs` are constants: a busy team reaches the budget and then waits, and nobody can raise it on their own
   machine. A way: two policy lines with a least and a most value, and the numbers in force in `agora doctor`.
-- **Claude Code may ask before each of Agora's own message tools** (2026-12-25). An agent that asks its person before `inbox` or
-  `send_message` stands still until somebody answers. Agora sets no permission for them and must not do so by itself. A way: an offer the
-  person accepts once, for the tools that only read and send messages, never for one that starts an agent.
 
 ## Windows (**win**)
 
