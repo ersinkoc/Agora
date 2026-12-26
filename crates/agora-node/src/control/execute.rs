@@ -2057,8 +2057,9 @@ fn resume_agent_who(
         .ok_or_else(|| capability_missing("agent.resume"))?;
     let not_interrupted = || Error::new(ErrorCode::AgentNotInterrupted).with("agent_id", agent_id);
     // t-6322: for mail, a run that ended by itself is resumed as an interrupted one is.
+    // t-14149: nor one the node's own resume waited for (its folder gave no answer) while a person stopped it.
     let resumable = |e: &crate::ledger::Entry| {
-        e.interrupted()
+        (e.interrupted() && !(by == ResumeBy::Auto && e.stop_asked))
             || (for_mail && e.ended && e.end == crate::ledger::END_SELF)
             || (by == ResumeBy::Person
                 && e.ended
@@ -2248,6 +2249,14 @@ fn resume_agent_who(
     } else {
         None
     };
+    // The questions above may have waited long for a folder that gave no answer: the owner may have turned this off since the start.
+    if by == ResumeBy::Auto
+        && resume_policy
+            .as_ref()
+            .is_some_and(|p| p.resume.set && !p.resume.auto)
+    {
+        return Err(not_interrupted());
+    }
     let restore = crate::supervisor::Restore {
         account: entry.account.clone(),
         // ADR-0154: a picked conversation stays one; a resume on a new conversation is not.

@@ -110,13 +110,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
+- **A folder the system itself does not answer for can still hold up a node's start** (t-13820, by reading). Git's answers have a limit now,
+  but with a `resume` line in the policy the start resolves the folder of each interrupted agent (`covers_or_default` in
+  `daemon/policy.rs`) before it announces them, and a hard network mount that is gone answers no such question.
 - **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
   agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
   refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by
   the project, what they see by the path.
-- **A Git that does not answer for a node's own project holds up its start** (t-13820, by reading). `daemon/node.rs` `checkouts_of` asks for the
-  projects of `node run --project` four at a time, before the control socket and with no time limit. The window needs their ids at once; a
-  limit would have to say what a project is called until Git answers.
 
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same

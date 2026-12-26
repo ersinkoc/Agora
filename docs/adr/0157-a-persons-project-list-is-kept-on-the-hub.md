@@ -89,7 +89,7 @@ Status of this amendment: **Accepted** (the maintainer, 2026-12-06, to agent-191
 
 Since c330942d4 (agent-191's decision on the t-3228 follow-up), a node no longer stops when one of its own project folders
 (`--project`, `node_projects` in `machine.toml`) is not a git checkout it can open. Such a folder may have been moved or deleted, lost
-its `.git`, or have no commit yet. The node runs without that project and refuses agents in it (`project.not_found`). It says so in
+its `.git`, or have no commit yet; since 2026-12-26 also when Git gives no answer within 40 seconds. The node runs without that project and refuses agents in it (`project.not_found`). It says so in
 its log, at `agora node run` and in `agora doctor` (`node-project-missing`).
 
 The window does not show it. A machine's own folders reach the window only as `CheckoutDiscovered`, for the folders the node did open

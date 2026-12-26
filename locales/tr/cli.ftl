@@ -108,7 +108,7 @@ cli-usage =
 cli-node-listening = Yerel hizmet çalışıyor. Denetim soketi: { $socket }
 cli-node-link-custom-data = Yerel hizmet Agora'nızın bağlantı ayarlarını { $dir } konumundan okuyor.
 cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ $old_id } adıyla) kaydedilen olaylar bir kenara ayrıldı ve Agora'ya gönderilmeyecek: { $path }
-cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya onu proje olarak göstermeyi bırakın: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
+cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil ya da git onun için yanıt vermedi; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya onu proje olarak göstermeyi bırakın: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
 cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
 cli-pause-covers = { $count } ajan duraklatılacak:
@@ -514,7 +514,7 @@ doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
 doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. Bilerek değiştirmediyseniz `agora manifests set-aside { $detail }` çalıştırın: { $file } dosyasının adı değişir ve yerleşik tanım kullanılır.
 doctor-manifest-passed-over = Manifestler klasöründe { $file } var: { $detail } için daha eski bir yerleşik tanımın değiştirilmemiş kopyası; daha yeni yerleşik tanım kullanılıyor. Dosya olduğu yerde bırakıldı.
 doctor-manifest-invalid = { $detail } ajan tanımı okunamadı.
-doctor-node-project-missing = Bu makinenin { $detail } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya bu makinenin machine.toml dosyasındaki `node_projects` listesinden çıkarın.
+doctor-node-project-missing = Bu makinenin { $detail } proje klasörü commit'i olan bir git çalışma kopyası değil ya da git onun için yanıt vermiyor; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya bu makinenin machine.toml dosyasındaki `node_projects` listesinden çıkarın.
 doctor-worktrees-open = Bu bilgisayarda oturum açan başka kişiler, ajanların projelerinizin kopyalarını tuttuğu { $detail } klasörünü açabiliyor. Agora orada bir sonraki ajanı başlattığında klasörü kapatır. Bu not kalırsa { $os ->
         [windows] klasör başka bir hesaba aittir: klasörün Özellikler'indeki Güvenlik sekmesinden sahipliğini alın ya da Agora'yı bunlar için başka bir klasörle başlatın (bkz. `agora wing run --help`).
        *[other] klasör başka bir hesaba aittir: `chmod 700` ile (gerekirse `chown` ile de) kendinize ait yapın ya da Agora'yı bunlar için başka bir klasörle başlatın (bkz. `agora wing run --help`).
@@ -1294,6 +1294,7 @@ frontdoor-role-standby = yedek kopya
 frontdoor-starting = { $role } başlatılıyor…
 frontdoor-in-job = { $role } kendisini başlatan terminalin iş nesnesinden (job) ayrılamadı; bu yüzden o terminal kapanınca o da kapanır. Çalışmaya devam etmesi için `agora` komutunu o işin dışındaki bir terminalden (ya da bir hizmetten) başlatın.
 frontdoor-not-ready = { $role } { $seconds } sn içinde başlamadı. Yazdıkları: { $log }
+frontdoor-node-still-starting = Hâlâ açılıyor. Yanıt vermeyen bir proje klasörünü bekliyor olabilir (örneğin artık bağlı olmayan bir ağ sürücüsünde); öyleyse en geç bir dakika içinde o klasör olmadan devam eder. Ne zaman çalıştığını `agora status` söyler.
 frontdoor-not-linked = Bu makine { $seconds } saniye içinde Agora'ya bağlanamadı. Yazdıkları: { $log }
 frontdoor-running = Agora bu makinede çalışıyor. Bu pencereyi kapatsanız da çalışmaya devam eder; `agora status` durumu gösterir, `agora down` durdurur.
 frontdoor-web-failed = Tarayıcıda oturum açılamadı: { $reason }. `agora web` komutunu yeniden çalıştırın; `agora status` Agora'nın çalışıp çalışmadığını gösterir.

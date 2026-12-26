@@ -3,30 +3,6 @@
 use super::*;
 use crate::ledger::NotBroughtBack;
 
-/// The checkouts of a node's own projects, in their order: four at a time (t-13820), since Git reads each one's whole history for it and
-/// the node's control socket waits for them all. A thread that cannot be started is no error: that one is asked here.
-fn checkouts_of(projects: &[PathBuf]) -> Vec<Result<git::CheckoutInfo, git::GitError>> {
-    let mut found = Vec::with_capacity(projects.len());
-    for four in projects.chunks(4) {
-        std::thread::scope(|s| {
-            let asked: Vec<_> = four
-                .iter()
-                .map(|p| {
-                    let thread = std::thread::Builder::new()
-                        .spawn_scoped(s, move || git::discover_checkout(p))
-                        .ok();
-                    (p, thread)
-                })
-                .collect();
-            for (p, thread) in asked {
-                let answer = thread.and_then(|t| t.join().ok());
-                found.push(answer.unwrap_or_else(|| git::discover_checkout(p)));
-            }
-        });
-    }
-    found
-}
-
 impl Node {
     /// The hub of this node's terminal holders, when it may use one.
     pub fn holder_hub(&self) -> Option<Arc<crate::holder::HolderHub>> {
@@ -337,17 +313,25 @@ impl Node {
 
         let mut projects = Vec::new();
         let mut missing_projects = Vec::new();
-        for (p, found) in cfg.projects.iter().zip(checkouts_of(&cfg.projects)) {
-            // A project folder that is not a checkout the node can open any more (moved, deleted, its `.git` gone, or no commit yet)
-            // does not stop the node: the others keep working, and the node says which one is missing (t-3228 follow-up, agent-191's
-            // decision). It is left out of the node's projects, so no agent starts in it (`project.not_found`).
-            let Ok(info) = found else {
-                crate::log_line!(
-                    "project {}: not a git checkout this node can open; the node runs without it",
-                    p.display()
-                );
-                missing_projects.push(p.clone());
-                continue;
+        for (p, found) in cfg
+            .projects
+            .iter()
+            .zip(git::discover_checkouts(&cfg.projects))
+        {
+            // A project folder that is not a checkout the node can open any more (moved, deleted, its `.git` gone, or no commit yet),
+            // or one Git does not answer for, does not stop the node: the others keep working, and the node says which one is missing
+            // (t-3228 follow-up, agent-191's decision). It is left out of the node's projects, so no agent starts in it (`project.not_found`).
+            let info = match found {
+                Ok(info) => info,
+                Err(e) => {
+                    let why = match e {
+                        git::GitError::TimedOut => "git did not answer in time",
+                        _ => "not a git checkout this node can open",
+                    };
+                    crate::log_line!("project {}: {why}; the node runs without it", p.display());
+                    missing_projects.push(p.clone());
+                    continue;
+                }
             };
             let name = info.root.file_name().map_or_else(
                 || "project".to_string(),
@@ -649,7 +633,7 @@ impl Node {
         let carry_on = !resume.no_carry_on;
         let interrupted = ledger.interrupted();
         let super::workers::BringBack {
-            mut waiting,
+            waiting,
             left,
             late,
             session,
@@ -1663,7 +1647,13 @@ impl Node {
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
         // The interrupted agents chosen at the announcement above, eight at a time: the first round here, before the socket answers.
-        resume_round(&ctx, &ledger, &mut waiting, carry_on);
+        let waiting = Arc::new(Mutex::new(waiting));
+        let none_waits = |waiting: &super::workers::Waiting| {
+            waiting.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        };
+        if !none_waits(&waiting) {
+            resume_round_within(&ctx, &ledger, &waiting, carry_on, FIRST_ROUND_WAIT, &stop);
+        }
         let resume_ctx = Arc::clone(&ctx);
         let mail_ctx = Arc::clone(&ctx);
         let commands = Arc::clone(&ctx);
@@ -2922,7 +2912,7 @@ impl Node {
         };
         // Started last, after every step that can fail: a node that did not start leaves nothing resuming behind it.
         // t-13898: it also stays while a helper refused for its parent waits for it (at most `parked_helpers::WAIT` after the start).
-        let resume_wait = if waiting.is_empty() && !parked_helpers.any() {
+        let resume_wait = if none_waits(&waiting) && !parked_helpers.any() {
             None
         } else {
             let (ledger, stop, parked) = (
@@ -2938,7 +2928,7 @@ impl Node {
                     .spawn(move || {
                         let mut carry_on = carry_on;
                         loop {
-                            while !waiting.is_empty() {
+                            while !none_waits(&waiting) {
                                 let until = Instant::now() + AUTO_RESUME_GAP;
                                 while Instant::now() < until {
                                     if stop.load(Ordering::Acquire) {
@@ -2946,7 +2936,14 @@ impl Node {
                                     }
                                     std::thread::sleep(TICK);
                                 }
-                                resume_round(&resume_ctx, &ledger, &mut waiting, carry_on);
+                                resume_round_within(
+                                    &resume_ctx,
+                                    &ledger,
+                                    &waiting,
+                                    carry_on,
+                                    LATER_ROUND_WAIT,
+                                    &stop,
+                                );
                             }
                             // t-13898: then the helpers whose parent was put back, at the next round, under the owner's resume
                             // setting as it reads now. Nothing is looked at meanwhile: a put-back wakes this.
@@ -2955,14 +2952,18 @@ impl Node {
                             };
                             let resume = read_policy(&policy_file).resume;
                             carry_on = !resume.no_carry_on;
-                            waiting.extend(super::workers::still_wanted(
+                            let wanted = super::workers::still_wanted(
                                 &ledger,
                                 ready,
                                 &resume,
                                 resume_all,
                                 &structured,
                                 now_ms(),
-                            ));
+                            );
+                            waiting
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .extend(wanted);
                         }
                     })?,
             )

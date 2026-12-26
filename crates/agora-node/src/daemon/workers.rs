@@ -579,17 +579,78 @@ pub(super) fn watch_git(
     }
 }
 
+/// The agents a node still brings back by itself, in order. Shared: a round that outlives its time goes on with it.
+pub(super) type Waiting = Mutex<std::collections::VecDeque<String>>;
+
+/// [`resume_round`] on a thread of its own, waited for at most `limit`. A resume asks for the agent's folder and Git there, which may never
+/// answer (a network drive that is gone): that one round is left behind, holds up neither the node's start or stop nor the agents after it,
+/// and goes on by itself once the folder answers. Once `stop` is set it is waited for [`STOP_ROUND_WAIT`] more. A thread that cannot be started is no error: the round is run here.
+pub(super) fn resume_round_within(
+    ctx: &Arc<ControlContext>,
+    ledger: &Arc<crate::ledger::Ledger>,
+    waiting: &Arc<Waiting>,
+    carry_on: bool,
+    limit: Duration,
+    stop: &AtomicBool,
+) {
+    let (its_ctx, its_ledger, its_waiting) =
+        (Arc::clone(ctx), Arc::clone(ledger), Arc::clone(waiting));
+    let (tell, told) = std::sync::mpsc::channel::<()>();
+    let round = std::thread::Builder::new()
+        .name("agora-resumes".into())
+        .spawn(move || {
+            // Dropped when the round ends, however it ends.
+            let _tell = tell;
+            resume_round(&its_ctx, &its_ledger, &its_waiting, carry_on);
+        });
+    if round.is_err() {
+        resume_round(ctx, ledger, waiting, carry_on);
+        return;
+    }
+    if !ended_within(&told, limit, stop) {
+        // Operational log, not UI text.
+        crate::log_line!(
+            "resume: a round that takes long is not waited for ({} s, less at a stop)",
+            limit.as_secs()
+        );
+    }
+}
+
+/// Whether the other end of `round` was dropped within `limit`, or within [`STOP_ROUND_WAIT`] of `stop` being set.
+pub(super) fn ended_within(
+    round: &std::sync::mpsc::Receiver<()>,
+    limit: Duration,
+    stop: &AtomicBool,
+) -> bool {
+    let mut until = Instant::now() + limit;
+    let mut stopping = false;
+    while round.recv_timeout(TICK) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+        if !stopping && stop.load(Ordering::Acquire) {
+            stopping = true;
+            until = until.min(Instant::now() + STOP_ROUND_WAIT);
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+    }
+    true
+}
+
 /// ADR-0062 item 4: resumes waiting agents, in order, until AUTO_RESUME_MAX came back or none wait. A refusal (the agent was resumed or
 /// started again by hand meanwhile, or its folder is gone) skips it and leaves it offered.
 pub(super) fn resume_round(
     ctx: &ControlContext,
     ledger: &crate::ledger::Ledger,
-    waiting: &mut std::collections::VecDeque<String>,
+    waiting: &Waiting,
     carry_on: bool,
 ) {
     let mut brought = 0;
     while brought < AUTO_RESUME_MAX {
-        let Some(id) = waiting.pop_front() else {
+        let next = waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        let Some(id) = next else {
             return;
         };
         // t-14149: stopped by a person while it waited for its turn here.
@@ -614,7 +675,9 @@ pub(super) fn resume_round(
                 if e.code == agora_protocol::ErrorCode::AgentParentNotRunning {
                     park_helper(ctx, ledger, &id);
                 }
-                if let Some(events) = &ctx.events {
+                // Not one that went on, was stopped or removed, or is not to come back by itself any more: nothing failed there.
+                let failed = e.code != agora_protocol::ErrorCode::AgentNotInterrupted;
+                if let Some(events) = ctx.events.as_ref().filter(|_| failed) {
                     say_refused(&ctx.supervisor, events, ledger, &id, &e.code);
                 }
                 // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).

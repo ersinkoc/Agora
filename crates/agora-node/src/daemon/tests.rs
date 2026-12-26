@@ -5044,3 +5044,29 @@ mod rest_tests {
         assert!(took < Duration::from_millis(1500), "{took:?}");
     }
 }
+
+/// t-13820: a round of resumes that hangs in a folder is waited for its time, and for less once the node stops; one that ends is not waited
+/// for any longer.
+#[cfg(test)]
+#[test]
+fn a_round_that_hangs_is_waited_for_less_at_a_stop() {
+    use super::workers::ended_within;
+    let stop = AtomicBool::new(false);
+    let (round, told) = std::sync::mpsc::channel::<()>();
+    let began = Instant::now();
+    assert!(!ended_within(&told, Duration::from_millis(300), &stop));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            stop.store(true, Ordering::Release);
+        });
+        assert!(!ended_within(&told, Duration::from_secs(60), &stop));
+    });
+    let took = began.elapsed();
+    assert!(
+        took >= STOP_ROUND_WAIT && took < Duration::from_secs(30),
+        "{took:?}"
+    );
+    drop(round);
+    assert!(ended_within(&told, Duration::from_secs(60), &stop));
+}

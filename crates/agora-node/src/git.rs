@@ -1337,6 +1337,64 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
     with_links(path, || compute_checkout(path)).map_err(unanswered)
 }
 
+/// How long a node's start waits for Git's answers about its own projects, all of them together. Git reads a project's whole history for
+/// it, so a large one on a slow disk takes seconds; what takes this long does not answer (a network drive that is gone). A new release
+/// that does not say it is up within `UPDATE_START_WAIT` (60 s, `crates/agora/src/supervise.rs`) is put back, so this and
+/// the first round of resumes (`FIRST_ROUND_WAIT` in [`crate::daemon`]) together stay well below that.
+pub(crate) const CHECKOUTS_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// [`discover_checkout`] of a node's own projects, in their order: four at a time (t-13820), since the node's control socket waits for them
+/// all. One without an answer after [`CHECKOUTS_WAIT`] is [`GitError::TimedOut`].
+pub(crate) fn discover_checkouts(projects: &[PathBuf]) -> Vec<Result<CheckoutInfo, GitError>> {
+    asked_within(projects, CHECKOUTS_WAIT, discover_checkout)
+}
+
+/// `ask` about each of `paths`, for at most `limit` altogether: four at a time, and every one still in the queue at once when no answer came
+/// for a quarter of it (the four hang, and the others may well answer). A thread past the limit is left behind and not waited for: it hangs
+/// in the system (as the Git it started may), where nothing can end it. A thread that cannot be started is no error: that one is asked here.
+fn asked_within<T: Send + 'static>(
+    paths: &[PathBuf],
+    limit: std::time::Duration,
+    ask: impl Fn(&Path) -> Result<T, GitError> + Clone + Send + 'static,
+) -> Vec<Result<T, GitError>> {
+    let until = std::time::Instant::now() + limit;
+    let mut answers: Vec<Option<Result<T, GitError>>> = paths.iter().map(|_| None).collect();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (mut next, mut running, mut together) = (0, 0, 4);
+    loop {
+        while next < paths.len() && running < together {
+            let (at, path) = (next, paths[next].clone());
+            let (its_ask, its_tell) = (ask.clone(), tell.clone());
+            let begun = std::thread::Builder::new()
+                .name("checkout".into())
+                .spawn(move || {
+                    let _ = its_tell.send((at, its_ask(&path)));
+                });
+            match begun {
+                Ok(_) => running += 1,
+                Err(_) => answers[at] = Some(ask(&paths[at])),
+            }
+            next += 1;
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if running == 0 {
+            break;
+        }
+        match told.recv_timeout(left.min(limit / 4)) {
+            Ok((at, answer)) => {
+                answers[at] = Some(answer);
+                running -= 1;
+            }
+            Err(_) if std::time::Instant::now() >= until => break,
+            Err(_) => together = usize::MAX,
+        }
+    }
+    answers
+        .into_iter()
+        .map(|a| a.unwrap_or(Err(GitError::TimedOut)))
+        .collect()
+}
+
 /// Explain a refused separate worktree only after discovery failed. Ask on the node, whose PATH
 /// can differ from the calling terminal's. Keep the same pin checks as discovery for every ref read.
 pub(crate) fn worktree_failure(dir: &Path) -> &'static str {
@@ -4293,6 +4351,43 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(diff(&r.dir, None).expect("diff").contains("+staged\n"));
         let st = status(&r.dir).expect("status");
         assert_eq!((st.files_changed, st.insertions), (1, 1));
+    }
+
+    /// t-13820: folders Git never answers for, more of them than are asked at a time, hold up neither the others nor the start: all
+    /// together take one limit, the others have their answers, and the order stays.
+    #[test]
+    fn projects_git_does_not_answer_for_are_left_after_one_limit() {
+        let paths: Vec<PathBuf> = [
+            "hangs", "a", "hangs", "hangs", "hangs", "hangs", "gone", "b", "hangs", "c",
+        ]
+        .map(PathBuf::from)
+        .into();
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Arc::new(std::sync::Mutex::new(held));
+        let started = std::time::Instant::now();
+        let limit = std::time::Duration::from_secs(4);
+        let answers = asked_within(&paths, limit, move |p| {
+            match p.to_str() {
+                // Until the test ends.
+                Some("hangs") => {
+                    let _ = held.lock().map(|h| h.recv());
+                }
+                Some("gone") => return Err(GitError::NotARepository(p.into())),
+                _ => {}
+            }
+            Ok(p.to_path_buf())
+        });
+        let took = started.elapsed();
+        drop(hold);
+        assert!(took >= limit && took < limit * 2, "{took:?}");
+        assert_eq!(answers.len(), paths.len());
+        for (p, answer) in paths.iter().zip(answers) {
+            match p.to_str() {
+                Some("hangs") => assert!(matches!(answer, Err(GitError::TimedOut))),
+                Some("gone") => assert!(matches!(answer, Err(GitError::NotARepository(_)))),
+                _ => assert_eq!(answer.expect("an answer"), *p),
+            }
+        }
     }
 
     #[test]

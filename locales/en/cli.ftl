@@ -108,7 +108,7 @@ cli-usage =
 cli-node-listening = The local service is running. Control socket: { $socket }
 cli-node-link-custom-data = The local service reads the connection settings for your Agora from { $dir }.
 cli-node-events-set-aside = Events recorded before this machine was linked as { $node_id } (under { $old_id }) were set aside and will not be sent to your Agora: { $path }
-cli-node-project-missing = The project folder { $path } is not a git checkout with a commit, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or stop naming it as a project: `node_projects` in this machine's machine.toml, or `--project`. `agora doctor` says the same.
+cli-node-project-missing = The project folder { $path } is not a git checkout with a commit, or git did not answer for it, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or stop naming it as a project: `node_projects` in this machine's machine.toml, or `--project`. `agora doctor` says the same.
 cli-agent-started = Started agent { $agent_id } in { $worktree }
 cli-agent-stopped = Stopped agent { $agent_id }
 cli-pause-covers = { $count ->
@@ -577,7 +577,7 @@ doctor-rules-list-refused = The signed update of how Agora reads agents' screens
 doctor-rules-list-record = The signed update of how Agora reads agents' screens is not used ({ $detail }): the record of the newest one this machine accepted, { $path }, is ahead of it or cannot be read. If you did not expect this, find out what changed that file first. To start again, remove { $path } and run `agora update`.
 doctor-rules-list-entry = The signed update of how Agora reads agents' screens has rules for { $detail } that this program cannot use ({ $code }), so { $detail } keeps its built-in rules.
 doctor-manifest-invalid = The agent description { $detail } could not be read.
-doctor-node-project-missing = This machine’s project folder { $detail } is not a git checkout with a commit, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or remove it from `node_projects` in this machine's machine.toml.
+doctor-node-project-missing = This machine’s project folder { $detail } is not a git checkout with a commit, or git does not answer for it, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or remove it from `node_projects` in this machine's machine.toml.
 doctor-worktrees-open = Other people who sign in to this computer can open { $detail }, where agents keep their copies of your projects. Agora closes it the next time it starts an agent there. If this note stays, { $os ->
         [windows] the folder belongs to another account: take it over in its Properties, on the Security tab, or start Agora with another folder for them (see `agora wing run --help`).
        *[other] the folder belongs to another account: make it yours with `chmod 700` (and `chown` if needed), or start Agora with another folder for them (see `agora wing run --help`).
@@ -1380,6 +1380,7 @@ frontdoor-role-standby = standby copy
 frontdoor-starting = Starting the { $role }…
 frontdoor-in-job = The { $role } could not leave the job of the terminal that started it, so it ends when that terminal closes. Start `agora` from a terminal outside that job (or a service) to keep it running.
 frontdoor-not-ready = The { $role } did not start within { $seconds } s. What it wrote is in { $log }
+frontdoor-node-still-starting = It is still starting. It may be waiting for a project folder that gives no answer, such as one on a network drive that is gone; then it goes on without that folder within a minute. `agora status` says when it runs.
 frontdoor-not-linked = This machine did not connect to its Agora service within { $seconds } s. What it wrote is in { $log }
 frontdoor-running = Agora is running on this machine. It keeps running when you close this window; `agora status` shows it, `agora down` stops it.
 frontdoor-web-failed = Could not sign the browser in: { $reason }. Run `agora web` again; `agora status` shows whether Agora is running.

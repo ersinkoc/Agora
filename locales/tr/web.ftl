@@ -3620,7 +3620,7 @@ empty-board-title = Henüz proje yok
 empty-board-hint = Makinelerinizdeki proje klasörleri burada görünür.
 # ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.
 projects-missing-machine = { $machine } üzerinde kullanılamıyor
-projects-missing-why = Kullanılamıyor: bu klasör bu makinede artık commit'i olan bir git deposu değil.
+projects-missing-why = Kullanılamıyor: bu klasör bu makinede artık commit'i olan bir git deposu değil ya da git onun için yanıt vermedi.
 projects-missing-fix = Klasörü geri koyun ya da ilk commit'ini yapın, sonra o makinede Agora'yı yeniden başlatın. Ya da klasörü o makinenin projelerinden çıkarın (machine.toml dosyasındaki node_projects).
 empty-usage-hint = Bir ajan çalıştıktan sonra token, bağlam, süre ve plan limitleri burada görünür.
 loading-label = Yükleniyor

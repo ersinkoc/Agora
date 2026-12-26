@@ -1804,6 +1804,10 @@ fn bring_up(
                     ("log", log.display().to_string().into()),
                 ],
             );
+            // Still running: it can be waiting for a folder that gives no answer, up to 50 s.
+            if !ended && role == Role::Node {
+                say.err(key!("frontdoor-node-still-starting"), &[]);
+            }
             return Err(ExitCode::from(1).into());
         }
         std::thread::sleep(Duration::from_millis(100));

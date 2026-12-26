@@ -861,6 +861,14 @@ pub const AUTO_RESUME_TOTAL: usize = 16;
 pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
 pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
+/// How long the node's control socket waits at most for the first of those rounds. It and [`crate::git::CHECKOUTS_WAIT`] come one after the
+/// other, and together they stay well below the time a new release has to say it is up.
+const FIRST_ROUND_WAIT: Duration = Duration::from_secs(10);
+/// How long a later round is waited for before the next one goes ahead of it.
+const LATER_ROUND_WAIT: Duration = Duration::from_secs(30);
+/// How long a stop waits for a resume under way: one that starts an agent ends well within it, one that hangs in its folder never does.
+/// Only a node dropped in-process waits at all ([`Node::stop_keeping_agents`]).
+const STOP_ROUND_WAIT: Duration = Duration::from_secs(5);
 /// t-6322 (ADR-0167 Amendment B): how often the resume for mail looks at what came for dormant agents.
 const MAIL_RESUME_EVERY: Duration = Duration::from_secs(1);
 
