@@ -652,6 +652,9 @@ impl Copy {
         self.epoch = epoch;
         self.feed_seq = 0;
         self.save_position()?;
+        if let Some(node) = self.node.clone() {
+            self.watch_grants(&node)?;
+        }
         Ok(Ok(true))
     }
 

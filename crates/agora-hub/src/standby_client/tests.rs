@@ -1584,6 +1584,60 @@ fn the_grant_floor_survives_a_snapshot_without_the_grants() {
     assert_eq!(grant_floor(&c, &g), 5, "not lowered by the deletion");
 }
 
+#[test]
+fn a_snapshot_raises_the_grant_floor_for_watched_grants() {
+    use crate::standby_copy::grant_floor;
+    let dir = Scratch::new("floor-snapshot-raise");
+    let g = "a".repeat(32);
+    let made = dir.0.join("made");
+    std::fs::create_dir_all(&made).unwrap();
+    let file = {
+        let store = crate::store::SqliteStore::open(&made.join("hub.db")).unwrap();
+        crate::store::EventStore::set_setting(&store, crate::hub_record::GROUP_KEY, g.as_bytes())
+            .unwrap();
+        let ev = v1::Event {
+            producer_id: "hub".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(Body::StandbyGrantChanged(v1::StandbyGrantChanged {
+                grant: Some(v1::StandbyGrant {
+                    group_id: g.clone(),
+                    node_id: "laptop".into(),
+                    allowed: true,
+                    serial: 5,
+                    ..Default::default()
+                }),
+            })),
+        };
+        crate::store::EventStore::append(&store, "hub", 1, 1, &ev.encode_to_vec()).unwrap();
+        let out = made.join("snapshot.db");
+        store.backup_to(&out).unwrap();
+        std::fs::read(&out).unwrap()
+    };
+    let c = dir.0.join("cold");
+    std::fs::create_dir_all(&c).unwrap();
+    let mut copy = Copy::open(&c, plain_rename()).unwrap();
+    copy.watch_grants("laptop").unwrap();
+    assert_eq!(grant_floor(&c, &g), 0);
+    copy.welcome(&v1::ReplicaWelcome {
+        group_id: g.clone(),
+        epoch: 1,
+        snapshot: true,
+        ..Default::default()
+    })
+    .unwrap()
+    .unwrap();
+    let chunk = v1::ReplicaSnapshotChunk {
+        offset: 0,
+        bytes: file.clone(),
+        size: file.len() as u64,
+        last: true,
+        sha256: <sha2::Sha256 as sha2::Digest>::digest(&file).to_vec(),
+    };
+    assert_eq!(copy.snapshot_chunk(&chunk).unwrap(), Ok(true));
+    assert_eq!(grant_floor(&c, &g), 5);
+}
+
 /// F517899: a standby goes on copying while the floor cannot be read, takes no withdrawal meanwhile, and raises the floor to what it
 /// saw then once it can be read.
 #[cfg(unix)]
