@@ -556,8 +556,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
   (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a
   revoked server must not stay), and it runs inside the supervisor's lock (the restart hook, `supervisor/lifecycle.rs` and the kept launch
-  in `supervisor/config.rs`), so it may not wait there for `agora_platform::write_private_patient`. The mend: prune before the supervisor's
-  lock is taken, then write with patience. The standby answer, the update's put-back, its record and a withdrawn item are mended.
+  in `supervisor/config.rs`), so it may not wait there for `agora_platform::write_private_patient`. The standby answer, the update's
+  put-back, its record and a withdrawn item are mended. Planned and not built (agent-305, 2026-12-26: too rare for its machinery): the
+  prune rides the folder look's road (`restart_when_its_folder_answers`, a thread whose answer a later tick takes; silent past
+  `LOOK_WAIT` is a failed attempt); at the restart, under the lock, given is checked against the scope again without waiting (more
+  revoked since: one try, else the file goes, as now); every writer of the file takes a per-agent sequence, and the prune renames only
+  while it is unchanged, one try at a time inside a small mutex, so a stop or a new launch is never overwritten.
 - **Two `front_door` restart tests can miss their 20 s on a busy Windows machine** (2026-12-24, round5 on WHITE).
   `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` and its `…_node_stops_…` twin failed
   once each with "timed out waiting for crash 1 of both on disk after 20.1 s" (`front_door.rs`, the wait after killing both
