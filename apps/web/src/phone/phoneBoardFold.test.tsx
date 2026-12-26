@@ -7,6 +7,7 @@ import { setLanguage } from '../i18n';
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 
 import { doingOf, PhoneDetails } from './Phone';
+import { BoardEditContext } from '../components/BoardTaskDetails';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
 
@@ -78,6 +79,19 @@ it('selects remembered PhoneBoard when stored projectId differs by case or .git 
     />,
   ));
   expect(host.textContent).toContain('Target task');
+});
+
+it('offers Add task where the board can be written, which no second area offers on a phone', () => {
+  const draw = (board: Partial<BoardModel>) => act(() => root.render(<BoardEditContext.Provider value={{ edit: async () => {} }}>
+    <PhoneDetails tab="board" agents={[]} boards={[{ ...boards[0]!, ...board }]} messages={[]} onBack={() => {}} onOpen={() => {}} />
+  </BoardEditContext.Provider>));
+  const add = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add task');
+  draw({ shared: true });
+  act(() => add()!.click());
+  expect(document.querySelector('[data-board-task-dialog] form')).not.toBeNull();
+  act(() => root.render(null));
+  draw({ shared: false });
+  expect(add()).toBeUndefined();
 });
 
 it('suppresses activity text in Phone doingOf when agent holds a claimed task on a board with differently-cased projectId', () => {

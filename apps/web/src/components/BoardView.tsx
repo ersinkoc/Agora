@@ -489,8 +489,8 @@ export function useBoardCards(board: BoardModel): readonly BoardCard[] {
 
 /** A board's columns. With `queryKey` the filter is the one the window's second area also shows (t-4304, `boardQuery.ts`): the agent,
  *  machine, role, label and priority filters, the order and the grouping are then there (t-4357), and so is Add task (the second area's
- *  head asks for its dialog here); this bar keeps the search. */
-export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; queryKey?: string; /** t-6005: opens the project's Flow page. */ onOpenFlow?: () => void }) {
+ *  head asks for its dialog here); this bar keeps the search. `ownAdd`: a phone has no second area, so Add task stays in this bar. */
+export function BoardColumns({ board, onNavigate, queryKey, ownAdd, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; queryKey?: string; ownAdd?: boolean; /** t-6005: opens the project's Flow page. */ onOpenFlow?: () => void }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [ownQuery, setOwnQuery] = useState<BoardQuery>(ALL_TASKS);
   const shared = useSharedBoardQuery(queryKey);
@@ -723,7 +723,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     const card = [...at.querySelectorAll<HTMLElement>('[data-task-select]')].find(button => button.dataset.taskSelect === task.id);
     setDialog({ task: task.id, trigger: card ?? at });
   }, [openAsk, opens, board.tasks]);
-  const add = !shared && adds && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
+  const add = (!shared || ownAdd) && adds && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
   </Button>;
   const lookup = api?.byId && api.read && <Button onClick={event => setDialog({ lookup: true, trigger: event.currentTarget })}>{t('board-task-find')}</Button>;
