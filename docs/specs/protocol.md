@@ -3253,7 +3253,10 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   error-codes.md. The node also checks `size <= 8 MiB`, `total <= 16` and that `total * 512 KiB >= size`.
 - The node gates uploads as typing under ADR-0041 Amendment A. It replays the last accepted chunk's reply for an exact retry
   and cancels an incomplete upload on an invalid continuation. Prompt ids belong to one live run and are consumed together on
-  submission. The files remain readable until the agent ends. A confined agent reads its own folder.
+  submission. The files remain readable until the agent ends, but for one case: an image whose bytes the agent's adapter took itself
+  (`prompt_images`) is removed, and its room freed, when the turn it went with ended with the agent's own answer. A turn that failed,
+  stopped, was cancelled or lost its adapter keeps its images, and so does every agent that was given paths. A late repeat of a removed
+  image's last chunk is answered as before and writes nothing. A confined agent reads its own folder.
   On startup the node removes folders of ended agents and counts files kept by surviving agents against their limit.
   Upload state lives in memory. The local `attachments.log` records time, outcome, agent id and byte count. It rotates at 1 MiB
   and retains one previous file. No prompt, path, image data or client MIME hint is logged.

@@ -1386,6 +1386,11 @@ impl EventSink {
                 }
             }
             match e {
+                SupervisorEvent::ImagesRead { agent, files } => {
+                    if let Some(store) = self.attachments.get() {
+                        store.free(agent.as_str(), files);
+                    }
+                }
                 SupervisorEvent::Started { agent } | SupervisorEvent::Resumed { agent, .. } => {
                     if let Some(view) = views.iter().find(|v| v.id == *agent) {
                         self.agent_up(view, None, true, false);

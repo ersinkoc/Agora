@@ -82,7 +82,8 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 3. **Where it lands.** `<data>/attachments/<agent>/<random>.<ext>` on the agent's node: the node picks the name (a client never gives a path
    or a name), mode `0600`, the folder `0700`, files written to a temp name and renamed, no links followed (the files.rs writer's rules,
    threat model T53). It is outside the worktree, so `git status` stays clean, and it joins the agent's **read set** (an ADR-0050
-   amendment) so a confined agent can open it. Removed when the agent ends, and at node start for ended agents. The path is returned only to the
+   amendment) so a confined agent can open it. Removed when the agent ends, and at node start for ended agents; an image a chat agent was
+   given as bytes goes sooner, when it answered that turn (t-15494, 2026-12-25; protocol.md, "Images for agents"). The path is returned only to the
    window that sent it and is typed into the pane as quoted text through the existing paste guard (file-drop "Quoting, as built").
 4. **The chat composer.** Paste, drop and a picker add images as thumbnails with a × (several per message), uploaded as above on Send (not before:
    an image the person removed is never sent). The prompt then names them: **`AgentPrompt` gains `repeated bytes attachment_ids = 3`** (an

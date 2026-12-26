@@ -212,10 +212,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Measure first; a
   byte budget is a new question.
-- **A chat agent releases an image it received inline** (ADR-0199, t-11700; accepted by the maintainer, 2026-12-25). A consumed image still
-  counts toward the agent's 32 MiB and 64 files until the agent ends. Remove it and free its
-  room once the adapter confirms delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
-  sent by path for the life of the agent.
+- **A long conversation can still fill the image room of a terminal agent** (ADR-0199, t-15494, 2026-12-25). An agent may hold 32 MiB and
+  64 images. A chat agent that was given an image's bytes frees it when it answered; an agent that opens images by their path (every
+  terminal agent, and a chat agent whose adapter takes no image bytes or does not report its turns) keeps them until it ends, because
+  Agora cannot know when it has read one, or reads it again. Files are not aged out for that reason.
 - **An image from the menu's Paste in the Linux desktop app** (ADR-0204, t-15490; a choice for later). Only Alt+V brings an image. For the
   menu a left click would have to count as a press too, and a hub that was taken over could then take a copied image at any click.
 - **WrongStack Desktop leaves a services host behind at each of its updates** (t-11462's second finding, 2026-12-19; cause named by

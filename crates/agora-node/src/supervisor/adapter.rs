@@ -210,10 +210,17 @@ impl Supervisor {
             let refusing = refused.is_some();
             for ev in polled {
                 match ev {
-                    AdapterEvent::State { state, .. } => {
+                    AdapterEvent::State { state, message, .. } => {
                         // ADR-0090: an adapter that reports its turns (`turns`) tells when one is open; the next queued prompt goes
                         // out when it ends, one per end.
                         if e.capabilities.iter().any(|c| c == "turns") {
+                            let files = e.rich.read_images(state, &message);
+                            if !files.is_empty() {
+                                events.push(SupervisorEvent::ImagesRead {
+                                    agent: id.clone(),
+                                    files,
+                                });
+                            }
                             if let Some(next) = e.rich.observe(state, now).filter(|_| !letting_go) {
                                 // P2-16: held for TURN_SETTLE, so what the agent reports in the same burst is judged first.
                                 if let Some((earlier, _)) =
@@ -348,6 +355,9 @@ impl Supervisor {
                             cuts,
                             cuts_ignored,
                         );
+                        if let agora_adapters::host::ChatItem::Notice { code, .. } = &item {
+                            e.rich.noticed(code);
+                        }
                         events.push(SupervisorEvent::Adapter {
                             agent: id.clone(),
                             event: AdapterEvent::Chat {
@@ -874,9 +884,9 @@ impl Supervisor {
     /// ADR-0090: ends an adapter agent's current turn (the adapter's `session/cancel`); the agent and its process live on. Only an
     /// adapter that declared `cancel` has this; a terminal agent has no turn to cancel. Run the call outside the lock, then
     /// [`adapter_turn_cancelled`](Self::adapter_turn_cancelled).
-    pub fn prepare_cancel_turn(&self, id: &AgentId) -> Result<AdapterCall, SupervisorError> {
+    pub fn prepare_cancel_turn(&mut self, id: &AgentId) -> Result<AdapterCall, SupervisorError> {
         const CAPABILITY: &str = "agent.cancel_turn";
-        let Some(e) = self.adapters.get(id) else {
+        let Some(e) = self.adapters.get_mut(id) else {
             return Err(if self.agents.contains_key(id) {
                 SupervisorError::OptionUnsupported(CAPABILITY)
             } else {
@@ -889,6 +899,8 @@ impl Supervisor {
         if !e.capabilities.iter().any(|c| c == "cancel") {
             return Err(SupervisorError::OptionUnsupported(CAPABILITY));
         }
+        // t-15494: from here on the turn's end may be the cancel's, and that can be reported before the cancel's own answer is.
+        e.rich.images.clear();
         self.call_of(id, CallOp::Cancel)
     }
 

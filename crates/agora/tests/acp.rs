@@ -342,6 +342,71 @@ fn a_silent_turn_reaches_the_conversation_as_a_notice() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// t-15494 (ADR-0199): an image the bridge sent as bytes is removed once the agent answered that turn, and a late repeat of its upload is
+/// answered as done with no new file; the image of a turn that failed stays.
+#[test]
+fn an_answered_image_is_removed_and_a_failed_turns_image_stays() {
+    let Some((home, node)) = node_with_acp_before("img", None, |home| {
+        std::fs::write(
+            home.join("manifests/acp-image.toml"),
+            format!("kind = \"acp-image\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = {{ argv = [{:?}, \"--acp\"], env = {{ AGORA_FAKE_ACP_IMAGE = \"1\" }} }}\n", fake_agent()),
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    let id = started_agent_of(&home, "acp-image");
+    let upload = |n: u8| {
+        let ok = command(
+            &home,
+            Cmd::AgentAttach(v1::AgentAttach {
+                agent_id: id.clone(),
+                attachment_id: vec![n; 16],
+                mime: "image/gif".into(),
+                index: 0,
+                total: 1,
+                size: 6,
+                data: b"GIF89a".to_vec(),
+            }),
+        )
+        .unwrap();
+        match ok.result {
+            Some(v1::command_ok::Result::AgentAttach(r)) => r,
+            other => panic!("not an upload's answer: {other:?}"),
+        }
+    };
+    let send = |n: u8, text: &str| {
+        command(
+            &home,
+            Cmd::AgentPrompt(v1::AgentPrompt {
+                agent_id: id.clone(),
+                text: text.into(),
+                attachment_ids: vec![vec![n; 16]],
+            }),
+        )
+        .unwrap();
+    };
+    let failed = upload(1);
+    send(1, "fail");
+    let mut chat = Chat::open(&home, &id);
+    chat.wait("the failed turn", |c| {
+        c.latest().iter().any(|e| e.code == "adapter.turn_failed")
+    });
+    let read = upload(2);
+    assert!(Path::new(&read.path).exists());
+    send(2, "image-check");
+    chat.wait("the image reach the agent", |c| says(c, "image-ok"));
+    chat.wait("the answered image go", |_| !Path::new(&read.path).exists());
+    assert_eq!(upload(2), read, "a late repeat is answered as done");
+    assert!(!Path::new(&read.path).exists());
+    assert!(
+        Path::new(&failed.path).exists(),
+        "a failed turn keeps its image"
+    );
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ADR-0058: the user switches the agent's mode and model among what it offered; anything else is refused before it reaches the
 /// agent.
 #[test]

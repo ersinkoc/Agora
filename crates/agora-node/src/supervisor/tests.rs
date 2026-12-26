@@ -1615,6 +1615,74 @@ mod adapter_option_tests {
         assert!(r.finish(now).unwrap().0.images.is_empty());
     }
 
+    /// t-15494: only a turn that ended with the agent's own answer gives its images, and only its own: not one that failed, stopped, was
+    /// cancelled, was never seen working or ended with the process, and never a waiting prompt's.
+    #[test]
+    fn only_an_answered_turn_gives_its_own_images() {
+        let now = Instant::now();
+        let image = |id: u8| crate::attachments::Image {
+            path: PathBuf::from(format!("{id}.gif")),
+            size: 6,
+            mime: "image/gif".into(),
+            digest: [id; 32],
+        };
+        let sent = || {
+            let mut r = AdapterRich::default();
+            r.route(true, "a", &[image(1)], now, |_| 1).unwrap();
+            r.route(true, "b", &[image(2)], now, |_| 2).unwrap();
+            r
+        };
+        let idle = |r: &mut AdapterRich| r.read_images(AgentState::Idle, "");
+        let none: Vec<PathBuf> = Vec::new();
+
+        let mut r = sent();
+        assert_eq!(idle(&mut r), none, "a stray idle, before it worked");
+        r.observe(AgentState::Working, now);
+        for state in [
+            AgentState::Working,
+            AgentState::Blocked,
+            AgentState::Done,
+            AgentState::Unknown,
+        ] {
+            assert_eq!(r.read_images(state, ""), none);
+        }
+        assert_eq!(idle(&mut r), [PathBuf::from("1.gif")]);
+        assert_eq!(tag(r.observe(AgentState::Idle, now)), Some(2));
+        r.observe(AgentState::Working, now);
+        assert_eq!(idle(&mut r), [PathBuf::from("2.gif")]);
+        assert_eq!(idle(&mut r), none, "given once");
+
+        // The turn's end says why it is no answer; the next turn's images are still its own.
+        let mut r = sent();
+        r.observe(AgentState::Working, now);
+        assert_eq!(r.read_images(AgentState::Idle, "adapter.turn_failed"), none);
+        r.observe(AgentState::Idle, now);
+        r.observe(AgentState::Working, now);
+        assert_eq!(idle(&mut r), [PathBuf::from("2.gif")]);
+
+        // Two prompts in one turn, one of them failed: which one is not known, so nothing goes.
+        let mut r = sent();
+        r.observe(AgentState::Working, now);
+        r.noticed("adapter.turn_failed");
+        assert_eq!(idle(&mut r), none);
+
+        let mut r = sent();
+        r.observe(AgentState::Working, now);
+        r.cancelled(gen(&r), now, false);
+        assert_eq!(idle(&mut r), none, "cancelled");
+
+        let mut r = sent();
+        r.observe(AgentState::Working, now);
+        r.send_result(false, gen(&r), now);
+        assert_eq!(idle(&mut r), none, "its send was not confirmed");
+
+        let mut r = sent();
+        r.observe(AgentState::Working, now);
+        r.forget();
+        r.busy(now, true);
+        assert_eq!(idle(&mut r), none, "the process ended");
+    }
+
     /// The first prompt goes at once; later ones wait in order, at most eight, each of at most 64 KiB; an adapter that does not
     /// report its turns is never queued for.
     #[test]

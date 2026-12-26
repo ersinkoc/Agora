@@ -370,6 +370,11 @@ pub enum SupervisorEvent {
     Started {
         agent: AgentId,
     },
+    /// t-15494: a chat agent answered the turn in which it was given the bytes of these images: their files are of no more use.
+    ImagesRead {
+        agent: AgentId,
+        files: Vec<PathBuf>,
+    },
     /// Review of #1103 (B1): the chat items a resumed session replayed before it answered its start (ACP `session/load`), in order.
     /// The node keeps them only for an agent whose transcript is empty (it holds the conversation already otherwise).
     ReplayedChat {
@@ -1551,6 +1556,10 @@ enum Route {
 /// A prompt that became the turn, with the generation of that turn.
 type Next = (Queued, u64);
 
+fn image_files(images: &[crate::attachments::Image]) -> Vec<PathBuf> {
+    images.iter().map(|i| i.path.clone()).collect()
+}
+
 #[derive(Default)]
 struct AdapterRich {
     config: Vec<ConfigOption>,
@@ -1566,6 +1575,8 @@ struct AdapterRich {
     /// Audit F2020: a waiting prompt that became the turn when a prompt sent at once failed ([`Supervisor::adapter_send_failed`],
     /// outside the tick); the next poll sends it.
     due: Option<Next>,
+    /// t-15494: the files of the images the running turn was given as bytes ([`Self::read_images`]).
+    images: Vec<PathBuf>,
     /// ADR-0147 Amendment C point 3: a turn began in this run (cleared by a restart or a resume).
     turned: bool,
     /// ADR-0190 Amendment E: the turn the last mesh notice was sent as, and whether the adapter said `working` in it.
@@ -1583,6 +1594,7 @@ impl AdapterRich {
     fn busy(&mut self, now: Instant, seen_working: bool) {
         self.generation += 1;
         self.turned = true;
+        self.images.clear();
         self.turn = Turn::Busy {
             since: now,
             seen_working,
@@ -1618,8 +1630,38 @@ impl AdapterRich {
         }
         if turns {
             self.busy(now, false);
+            self.images = image_files(images);
         }
         Ok(Route::Send(self.generation))
+    }
+
+    /// t-15494 (ADR-0199): the adapter reported `state` with its `reason`. When that ends the running turn with the agent's own answer,
+    /// the images of that turn, whose bytes it had: a turn that failed, stopped, was cancelled or says nothing of how it ended
+    /// gives none. Asked before [`Self::observe`].
+    fn read_images(&mut self, state: AgentState, reason: &str) -> Vec<PathBuf> {
+        let answered = state == AgentState::Idle
+            && reason.is_empty()
+            && matches!(
+                self.turn,
+                Turn::Busy {
+                    seen_working: true,
+                    cancel_by: None,
+                    ..
+                }
+            );
+        if answered {
+            std::mem::take(&mut self.images)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A notice of the adapter's. One about how a prompt ended (`adapter.turn_…`) leaves the turn's images where they are: with two
+    /// prompts in one turn it cannot be told whose it is.
+    fn noticed(&mut self, code: &str) {
+        if code.starts_with("adapter.turn_") {
+            self.images.clear();
+        }
     }
 
     /// The adapter reported a state. Returns the prompt to send next when this ended the turn. `working` or `blocked` marks the
@@ -1664,6 +1706,7 @@ impl AdapterRich {
         self.turn = Turn::Idle;
         let next = self.queue.pop_front()?;
         self.busy(now, false);
+        self.images = image_files(&next.images);
         Some((next, self.generation))
     }
 
@@ -1677,6 +1720,7 @@ impl AdapterRich {
         if generation != self.generation {
             return (false, None);
         }
+        self.images.clear();
         let next = match self.turn {
             Turn::Busy {
                 seen_working: false,
@@ -1736,6 +1780,7 @@ impl AdapterRich {
         self.config.clear();
         self.commands.clear();
         self.turn = Turn::Idle;
+        self.images.clear();
         self.generation += 1;
         self.epoch += 1;
         self.turned = false;

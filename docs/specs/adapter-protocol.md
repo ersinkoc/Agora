@@ -277,6 +277,9 @@ Under ADR-0199 the bridge advertises `prompt_images` to the node only when ACP i
 32-byte SHA-256 digest (`digest` as a byte array). The bridge checks all files again before accepting the prompt.
 It sends the text block followed by one ACP image block per file, with `mimeType` and base64 `data`. Only the
 agent-facing line grows with the image bytes, bounded by six images of at most 8 MiB each and 32 MiB in total.
+The node removes those files when the turn ended with the agent's own answer: a `state/update` of `AGENT_STATE_IDLE` after a
+`working` or `blocked`, with no `message`, and no `adapter.turn_…` notice in that turn. An adapter whose turn failed or stopped says so
+in one of the two (the bridge says both), and the files stay.
 Without the capability the node sends the paths as text. Ordinary prompts and an empty image list have one text block.
 The dispatcher reads and encodes the files before acknowledging delivery to the writer queue. Allow roughly three
 times the image bytes for the read buffer, encoded blocks and serialized line. A pending line delays an image prompt

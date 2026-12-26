@@ -112,6 +112,8 @@ struct Complete {
     last: [u8; 32],
     consumed: bool,
 }
+/// The most uploads remembered after their file was freed ([`Images::free`]), for a late repeat.
+const REMEMBERED: usize = 256;
 fn agent_folder(agent: &str) -> bool {
     agent
         .strip_prefix("agent-")
@@ -246,6 +248,22 @@ impl Store {
         }
     }
 
+    /// t-15494: the agent has the bytes of these files (its turn with them ended with its own answer): they go, and free their room.
+    pub(crate) fn free(&self, agent: &str, files: &[PathBuf]) {
+        let slot = {
+            let slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            slots.get(agent).cloned()
+        };
+        let Some(slot) = slot else { return };
+        let freed = slot.with(|s| {
+            s.free(files);
+            Ok(())
+        });
+        if freed.is_ok() {
+            slot.audit("freed", 0);
+        }
+    }
+
     pub(crate) fn sweep(&self, keep: impl Fn(&str) -> bool) {
         let Ok(dir) = root(&self.data) else { return };
         let mut stale = Vec::new();
@@ -274,6 +292,8 @@ struct Partial {
 pub(crate) struct Images {
     dir: ConfinedDir,
     complete: HashMap<Id, Complete>,
+    /// The completed uploads whose file is gone, oldest first. They stay in `complete`, so a repeat is answered and writes nothing.
+    freed: std::collections::VecDeque<Id>,
     held: usize,
     files: usize,
     pending: HashMap<Id, Partial>,
@@ -301,6 +321,7 @@ impl Images {
         Ok(Self {
             dir,
             complete: HashMap::new(),
+            freed: std::collections::VecDeque::new(),
             held: held as usize,
             files,
             pending: HashMap::new(),
@@ -341,6 +362,36 @@ impl Images {
         for id in ids {
             if let Some(done) = self.complete.get_mut(id) {
                 done.consumed = consumed;
+            }
+        }
+    }
+
+    /// Removes the files of `files` that a prompt was given, and gives their room back. One that cannot be removed keeps its room.
+    fn free(&mut self, files: &[PathBuf]) {
+        for (id, done) in &self.complete {
+            if !done.consumed || self.freed.contains(id) || !files.contains(&done.image.path) {
+                continue;
+            }
+            let Some(name) = done.image.path.file_name() else {
+                continue;
+            };
+            match self.dir.remove_file(name) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    crate::log_line!("attachment cleanup: {:?}", e.kind());
+                    continue;
+                }
+            }
+            self.files = self.files.saturating_sub(1);
+            self.held = self
+                .held
+                .saturating_sub(usize::try_from(done.image.size).unwrap_or(usize::MAX));
+            self.freed.push_back(*id);
+        }
+        while self.freed.len() > REMEMBERED {
+            if let Some(oldest) = self.freed.pop_front() {
+                self.complete.remove(&oldest);
             }
         }
     }
@@ -594,6 +645,64 @@ mod tests {
         drop(images);
         Images::remove(&p, "agent-1").unwrap();
         assert!(!image.path.exists());
+        fs::remove_dir_all(p).unwrap();
+    }
+
+    /// t-15494: an image the agent has had goes and frees its room; one no prompt was given, or another turn's, stays; a late repeat of
+    /// the freed one's upload is answered as done and writes nothing, and its id sends nothing again.
+    #[test]
+    fn a_read_image_frees_its_room_and_a_late_repeat_writes_nothing() {
+        let p = data("freed");
+        let mut images = Images::open(&p, "agent-1").unwrap();
+        let whole = |id| Chunk {
+            id,
+            total: 1,
+            ..part(0, PNG)
+        };
+        let [read, waiting, other] =
+            [[1; 16], [2; 16], [3; 16]].map(|id| images.chunk(whole(id)).unwrap().unwrap());
+        images.consume(&[[1; 16], [3; 16]], true);
+        images.free(&[read.path.clone(), waiting.path.clone()]);
+        assert!(!read.path.exists() && waiting.path.exists() && other.path.exists());
+        assert_eq!((images.files, images.held), (2, 2 * PNG.len()));
+        assert_eq!(images.chunk(whole([1; 16])).unwrap(), Some(read.clone()));
+        assert!(!read.path.exists());
+        assert!(images.resolve(&[[1; 16]]).is_err());
+        images.free(std::slice::from_ref(&read.path));
+        assert_eq!((images.files, images.held), (2, 2 * PNG.len()));
+        // At the 64 files an agent may hold, a new one is refused until a read one went; after a restart, what cannot be told stays.
+        let at = |n: u128| (n + 100).to_le_bytes();
+        let full: Vec<_> = (0..62)
+            .map(|n| images.chunk(whole(at(n))).unwrap().unwrap())
+            .collect();
+        assert!(matches!(
+            images.chunk(whole(at(62))),
+            Err(Error::TooMany(64))
+        ));
+        images.consume(&[at(0)], true);
+        images.free(std::slice::from_ref(&full[0].path));
+        let last = images.chunk(whole(at(62))).unwrap().unwrap();
+        drop(images);
+        let mut images = Images::open(&p, "agent-1").unwrap();
+        images.free(std::slice::from_ref(&last.path));
+        assert!(last.path.exists());
+        assert_eq!(images.files, 64);
+        for path in full[1..].iter().map(|i| &i.path).chain([&last.path]) {
+            fs::remove_file(path).unwrap();
+        }
+        drop(images);
+        let mut images = Images::open(&p, "agent-1").unwrap();
+        // Far more than those 64 go through one after another; what is remembered of them stays bounded.
+        for n in 0..=REMEMBERED as u128 {
+            let id = (n + 1000).to_le_bytes();
+            let image = images.chunk(whole(id)).unwrap().unwrap();
+            images.consume(&[id], true);
+            images.free(&[image.path]);
+        }
+        assert_eq!((images.files, images.held), (2, 2 * PNG.len()));
+        assert_eq!(images.freed.len(), REMEMBERED);
+        assert_eq!(images.complete.len(), REMEMBERED);
+        drop(images);
         fs::remove_dir_all(p).unwrap();
     }
 
