@@ -534,10 +534,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again waits while the agent's kind has a plan window at `critical` or `exhausted`; the first wake for a new item does not, as before
   (`Notices::plan_limit` is read only by the resume for mail and the tellings again). Holding the first wake too would change what an
   enrolled agent does today; decide before building it.
-- **An SSH tunnel over a shared connection is shown as down** (2026-12-25, seen with 0.3.101 and OpenSSH 10.2). When the person's settings share
-  one connection (`ControlMaster`) and it is open, the hub's `ssh -N -R` hands the forward to it and ends at once with status 0. `agora hub
-  ssh` then says "down: ssh ended" and the hub dials again up to once a minute. Not checked: whether the forward the shared connection
-  now holds carries the machine's traffic all the same. A way: ask the shared connection (`ssh -O check`, `-O forward`) instead of a process.
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).

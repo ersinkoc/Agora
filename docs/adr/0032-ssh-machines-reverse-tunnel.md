@@ -102,6 +102,13 @@ Where the account may run a command, the tunnel runs one small `sh` script on th
   The same when the settings have a command or an input of their own (`RemoteCommand`, `StdinNull`, `SessionType`), which leave the
   script no place, and when `ssh -G` fails or takes more than 10 seconds. With the guard the dial itself says `ControlPath=none`, so a
   change of the settings in between cannot put it on a shared connection.
+- **What a dial on an open shared connection does** (measured 2026-12-26 with OpenSSH 10.5): `ssh -N -R` hands the forward to that
+  connection and ends at once with status 0, and the forward works. So the tunnel is up when the dial ended with status 0 and
+  `ssh -O check` answers; one of the two is not enough. The same dial is made again every 15 seconds, which shows whether the forward is
+  still there. It also keeps a connection with `ControlPersist` open for as long as the tunnel is wanted. When the tunnel is no longer
+  wanted, `ssh -O cancel` takes away this one forward, asked by the connection's path without the person's settings, since `ssh` would
+  otherwise end their own forwards with it. The connection itself is never ended. Windows' OpenSSH shares no connections: nothing changes
+  there.
 - When its input ends, the script ends at once and touches nothing: a clean close is not a cut. No process of it is left behind.
 - An account without a shell, with a forced command, or on Windows falls back to `-N` as today. The hub remembers this until it
   starts again, so it does not try at every dial. "The account needs no shell

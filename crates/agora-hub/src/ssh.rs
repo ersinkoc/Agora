@@ -7,7 +7,7 @@
 
 use std::io::{Read, Write};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -155,17 +155,21 @@ impl NoGuard {
 /// How long `ssh -G` may take: a `Match exec` of the person's settings runs a program of theirs.
 const SETTINGS_WAIT: Duration = Duration::from_secs(10);
 
-/// Whether the connection that `args` make is a session of its own that runs our command, asked of `ssh` itself (`-G` prints the settings
-/// in force and connects to nothing).
-fn own_session(program: &str, args: &[String], stop: &AtomicBool) -> Result<(), NoGuard> {
+/// Runs `program` with closed input and returns what it printed, once it ended well. `None` when it failed, took more than `limit` (it is
+/// then ended), or `stop` was set meanwhile.
+fn asked(
+    program: &str,
+    args: &[String],
+    limit: Duration,
+    stop: Option<&AtomicBool>,
+) -> Option<Vec<u8>> {
     let mut child = Command::new(program)
-        .arg("-G")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| NoGuard::Unknown)?;
+        .ok()?;
     let (tell, said) = std::sync::mpsc::channel();
     if let Some(mut out) = child.stdout.take() {
         std::thread::spawn(move || {
@@ -175,34 +179,90 @@ fn own_session(program: &str, args: &[String], stop: &AtomicBool) -> Result<(), 
         });
     }
     let started = Instant::now();
-    let ok = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if started.elapsed() < SETTINGS_WAIT && !stop.load(Ordering::SeqCst) => {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None)
+                if started.elapsed() < limit && !stop.is_some_and(|s| s.load(Ordering::SeqCst)) =>
+            {
                 std::thread::sleep(Duration::from_millis(10));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break false;
+                return None;
             }
         }
-    };
-    if !ok {
-        return Err(NoGuard::Unknown);
     }
-    let said = said.recv_timeout(SAID_WAIT).map_err(|_| NoGuard::Unknown)?;
-    settings_leave_it_ours(&String::from_utf8_lossy(&said))
+    said.recv_timeout(SAID_WAIT).ok()
 }
 
-/// Reads what `ssh -G` printed: one setting a line, its name in small letters first. A setting that is not there has its default.
-fn settings_leave_it_ours(said: &str) -> Result<(), NoGuard> {
-    let value = |name: &str| {
-        said.lines().find_map(|l| {
-            let (n, v) = l.trim().split_once(' ')?;
-            n.eq_ignore_ascii_case(name).then(|| v.trim())
-        })
+/// Whether the connection that `args` make is a session of its own that runs our command, asked of `ssh` itself (`-G` prints the settings
+/// in force and connects to nothing). With it the `ControlPath` in force, where there is one.
+fn own_session(
+    program: &str,
+    args: &[String],
+    stop: &AtomicBool,
+) -> (Result<(), NoGuard>, Option<String>) {
+    let mut ask = vec!["-G".to_string()];
+    ask.extend_from_slice(args);
+    let Some(said) = asked(program, &ask, SETTINGS_WAIT, Some(stop)) else {
+        return (Err(NoGuard::Unknown), None);
     };
+    let said = String::from_utf8_lossy(&said);
+    let path = setting(&said, "controlpath").filter(|p| !p.eq_ignore_ascii_case("none"));
+    (settings_leave_it_ours(&said), path.map(str::to_string))
+}
+
+/// One setting of what `ssh -G` printed: one a line, its name in small letters first. One that is not there has its default.
+fn setting<'a>(said: &'a str, name: &str) -> Option<&'a str> {
+    said.lines().find_map(|l| {
+        let (n, v) = l.trim().split_once(' ')?;
+        n.eq_ignore_ascii_case(name).then(|| v.trim())
+    })
+}
+
+/// How long a question to the shared connection may take: it is answered on this machine, by the `ssh` that holds it.
+const SHARED_WAIT: Duration = Duration::from_secs(2);
+
+/// The arguments that ask the shared connection at `path` to do `what` (`check`, `cancel`) about this tunnel's forward: the dial's own, on
+/// that connection. The person's settings are not read (`-F none`): a `cancel` takes away every forward its command line AND the
+/// settings name, so with them it would end the person's own too. `None` for a path `ssh` would read as something else.
+fn shared_args(m: &Machine, hub: &str, path: &str, what: &str) -> Option<Vec<String>> {
+    if path.contains(['"', '\\', '\n']) || path.contains("${") {
+        return None;
+    }
+    let mut a: Vec<String> = ["-F", "none", "-o"].map(str::to_string).into();
+    a.push(format!("ControlPath=\"{}\"", path.replace('%', "%%")));
+    a.extend(["-O".to_string(), what.to_string()]);
+    a.extend(ssh_args(m, hub, None));
+    Some(a)
+}
+
+/// A forward of ours on a connection the person's settings share: a dial that asked for it ended well, which leaves it with the shared
+/// connection. Counted, so a [`Dialer`] that goes waits until it is taken away.
+struct Held<'a> {
+    path: String,
+    m: &'a Machine,
+    program: &'a str,
+    hub: &'a str,
+    count: &'a AtomicUsize,
+}
+
+impl Drop for Held<'_> {
+    /// Takes away this one forward. The connection is the person's and stays.
+    fn drop(&mut self) {
+        if let Some(args) = shared_args(self.m, self.hub, &self.path, "cancel") {
+            let _ = asked(self.program, &args, SHARED_WAIT, None);
+        }
+        self.count.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Reads what `ssh -G` printed.
+fn settings_leave_it_ours(said: &str) -> Result<(), NoGuard> {
+    let value = |name: &str| setting(said, name);
     // Every `ssh -G` prints the host's name; without it this was not its answer.
     if value("hostname").is_none() {
         return Err(NoGuard::Unknown);
@@ -360,11 +420,18 @@ pub type OnChild = Arc<dyn Fn(&str, Option<u32>) + Send + Sync>;
 /// Runs one supervised tunnel per machine until dropped.
 pub struct Dialer {
     stop: Arc<AtomicBool>,
+    /// How many tunnels are held by a connection the person's settings share.
+    held: Arc<AtomicUsize>,
 }
 
 impl Drop for Dialer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // An own `ssh` ends with its tunnel; a forward on a shared connection stays unless it is taken away, so that is waited for.
+        let started = Instant::now();
+        while self.held.load(Ordering::SeqCst) > 0 && started.elapsed() < SHARED_WAIT + SAID_WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -397,18 +464,22 @@ impl Dialer {
         on_child: OnChild,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let held = Arc::new(AtomicUsize::new(0));
         for m in machines {
-            let (stop, on_state, on_child) = (
+            let (stop, held, on_state, on_child) = (
                 Arc::clone(&stop),
+                Arc::clone(&held),
                 Arc::clone(&on_state),
                 Arc::clone(&on_child),
             );
             let (hub, program) = (hub.to_string(), program.to_string());
             std::thread::spawn(move || {
-                supervise(&m, &program, &hub, backoff, &stop, &*on_state, &*on_child)
+                supervise(
+                    &m, &program, &hub, backoff, &stop, &held, &*on_state, &*on_child,
+                )
             });
         }
-        Self { stop }
+        Self { stop, held }
     }
 }
 
@@ -462,27 +533,38 @@ fn keep_guard(
     (tunnel, guarding)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn supervise(
     m: &Machine,
     program: &str,
     hub: &str,
     b: Backoff,
     stop: &AtomicBool,
+    count: &AtomicUsize,
     on_state: &(dyn Fn(&str, &State) + Send + Sync),
     on_child: &(dyn Fn(&str, Option<u32>) + Send + Sync),
 ) {
     let mut wait = b.initial;
     let (mut runs_commands, mut told) = (true, None);
+    let mut held: Option<Held> = None;
     'dial: while !stop.load(Ordering::SeqCst) {
         let mut args = ssh_args(m, hub, Some(b.look.as_secs()));
         // Asked before every dial: the settings are a file the person may change while the hub runs.
-        let no_guard = if runs_commands {
-            own_session(program, &args, stop).err()
+        let (no_guard, shared) = if runs_commands {
+            let (ours, path) = own_session(program, &args, stop);
+            (ours.err(), path)
         } else {
-            Some(NoGuard::Account)
+            (Some(NoGuard::Account), None)
         };
         if stop.load(Ordering::SeqCst) {
             return;
+        }
+        // The settings name another connection now: the forward on the old one would keep the port from the new one.
+        if held
+            .as_ref()
+            .is_some_and(|h| shared.as_ref() != Some(&h.path))
+        {
+            held = None;
         }
         let guarded = no_guard.is_none();
         if guarded {
@@ -500,7 +582,10 @@ fn supervise(
         } else {
             (Stdio::null(), Stdio::null())
         };
-        on_state(&m.name, &State::Connecting);
+        // While a shared connection holds the forward, the dial only asks for it again: nothing changed until it says so.
+        if held.is_none() {
+            on_state(&m.name, &State::Connecting);
+        }
         let started = Instant::now();
         let (cause, reason) = match Command::new(program)
             .args(&args)
@@ -521,7 +606,7 @@ fn supervise(
                     .take()
                     .zip(child.stdout.take())
                     .map(|(to, from)| keep_guard(to, from, b.look));
-                let mut up = false;
+                let mut up = held.is_some();
                 loop {
                     if stop.load(Ordering::SeqCst) {
                         let _ = child.kill();
@@ -543,6 +628,31 @@ fn supervise(
                             {
                                 runs_commands = false;
                                 continue 'dial;
+                            }
+                            // On a shared connection `ssh` hands the forward over and ends well at once (ADR-0032 Amendment A). Up rests on
+                            // both: the dial that asked for the forward ended well, and that connection answers.
+                            if let Some(path) = shared.filter(|_| status.success() && !guarded) {
+                                let there = shared_args(m, hub, &path, "check")
+                                    .and_then(|a| asked(program, &a, SHARED_WAIT, None))
+                                    .is_some();
+                                if there {
+                                    if held.is_none() {
+                                        count.fetch_add(1, Ordering::SeqCst);
+                                        held = Some(Held {
+                                            path,
+                                            m,
+                                            program,
+                                            hub,
+                                            count,
+                                        });
+                                        if !up {
+                                            on_state(&m.name, &State::Up);
+                                        }
+                                    }
+                                    wait = b.initial;
+                                    nap(b.look, stop);
+                                    continue 'dial;
+                                }
                             }
                             // A program `ssh` left behind (a `ProxyCommand`, a shared connection) may keep the pipe open: only its
                             // last words are then missing.
@@ -568,6 +678,8 @@ fn supervise(
                 }
             }
         };
+        // Refused, or the shared connection is gone: what it held for us is not there any more, or is asked for anew.
+        held = None;
         if started.elapsed() >= b.healthy {
             wait = b.initial;
         }
@@ -669,6 +781,28 @@ mod tests {
             );
         }
         assert_eq!(settings_leave_it_ours(""), Err(NoGuard::Unknown));
+    }
+
+    /// `-O cancel` takes away the settings' forwards too, so they are not read; a path `ssh` would read otherwise is not asked at all.
+    #[test]
+    fn a_shared_connection_is_asked_by_its_path_alone() {
+        let m = Machine::new("box", "u@h", 17443).unwrap();
+        let a = shared_args(&m, "127.0.0.1:7443", "/home/a b/cm-u@h%22", "check").unwrap();
+        assert_eq!(
+            a[..5],
+            [
+                "-F",
+                "none",
+                "-o",
+                "ControlPath=\"/home/a b/cm-u@h%%22\"",
+                "-O"
+            ]
+        );
+        assert_eq!(a[5], "check");
+        assert_eq!(a[6..], ssh_args(&m, "127.0.0.1:7443", None));
+        for odd in ["/a\"b", "/a\\b", "/${HOME}/cm"] {
+            assert_eq!(shared_args(&m, "127.0.0.1:7443", odd, "cancel"), None);
+        }
     }
 
     /// t-15502: the messages are those of OpenSSH 9 and 10.
@@ -889,6 +1023,277 @@ mod tests {
             );
             let unguarded = |s: &&State| matches!(s, State::Unguarded(_));
             assert_eq!(seen.iter().filter(unguarded).count(), 1);
+        }
+
+        /// What the tunnels of a hub said and what their `ssh` was asked, on a connection the settings share. `dial` and `check` are what a
+        /// dial and `-O check` do in the fake.
+        fn on_a_shared_connection(
+            dir: &std::path::Path,
+            dial: &str,
+            check: &str,
+        ) -> (Dialer, Arc<Mutex<Vec<State>>>, std::path::PathBuf) {
+            let log = dir.join("log");
+            let program = fake_with(
+                dir,
+                "echo hostname h; echo 'controlpath /home/u/.ssh/cm-u%1'",
+                &format!(
+                    "echo \"$*\" >> {}\ncase \"$*\" in\n*'-O check'*) {check};;\n*'-O '*) exit 0;;\n*) {dial};;\nesac",
+                    log.display()
+                ),
+            );
+            let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            let d = Dialer::start(
+                vec![Machine::new("box", "u@h", 17443).unwrap()],
+                "127.0.0.1:7443",
+                &program,
+                Backoff {
+                    look: Duration::from_millis(50),
+                    ..quick()
+                },
+                Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+            );
+            (d, seen, log)
+        }
+
+        fn until(what: &str, mut there: impl FnMut() -> bool) {
+            let t0 = Instant::now();
+            while !there() {
+                assert!(t0.elapsed() < Duration::from_secs(20), "never: {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn dials(log: &std::path::Path) -> usize {
+            let said = std::fs::read_to_string(log).unwrap_or_default();
+            said.lines().filter(|l| !l.contains("-O ")).count()
+        }
+
+        /// Up once, and nothing more is said while the same dial is made again; the stop takes away this one forward and never ends the
+        /// person's connection.
+        #[test]
+        fn a_forward_the_shared_connection_holds_is_up_and_only_it_is_taken_away() {
+            let dir = tmp("held");
+            let (d, seen, log) = on_a_shared_connection(&dir, "exit 0", "exit 0");
+            until("four dials", || dials(&log) >= 4);
+            drop(d);
+            // The drop waited for it.
+            let said = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [
+                    State::Unguarded(NoGuard::Settings),
+                    State::Connecting,
+                    State::Up
+                ]
+            );
+            let cancels: Vec<&str> = said.lines().filter(|l| l.contains("-O cancel")).collect();
+            assert_eq!(cancels.len(), 1, "{said}");
+            assert!(
+                cancels[0]
+                    .starts_with("-F none -o ControlPath=\"/home/u/.ssh/cm-u%%1\" -O cancel ")
+                    && cancels[0].ends_with("-R 127.0.0.1:17443:127.0.0.1:7443 -N -- u@h"),
+                "{said}"
+            );
+            assert!(
+                !said.contains("-O exit") && !said.contains("-O stop"),
+                "{said}"
+            );
+        }
+
+        /// A dial that ends well is not enough: `ssh` without shared connections (Windows) stays down as before, and nothing is taken away.
+        #[test]
+        fn without_an_answer_of_the_shared_connection_it_stays_down() {
+            let dir = tmp("nocheck");
+            let (d, seen, log) = on_a_shared_connection(&dir, "exit 0", "exit 255");
+            until("two dials", || dials(&log) >= 2);
+            drop(d);
+            assert!(!seen.lock().unwrap().contains(&State::Up));
+            let said = std::fs::read_to_string(&log).unwrap();
+            assert!(!said.contains("-O cancel"), "{said}");
+        }
+
+        /// The answer of the connection is not enough either: a port somebody else holds is said, and nothing is taken away.
+        #[test]
+        fn a_port_held_by_another_is_said_on_a_shared_connection_too() {
+            let dir = tmp("other");
+            let (d, seen, log) = on_a_shared_connection(
+                &dir,
+                "echo 'Error: remote port forwarding failed for listen port 17443' >&2; exit 255",
+                "exit 0",
+            );
+            until("two dials", || dials(&log) >= 2);
+            drop(d);
+            let seen = seen.lock().unwrap();
+            assert!(!seen.contains(&State::Up));
+            assert!(seen.iter().any(|s| matches!(
+                s,
+                State::Down {
+                    cause: Cause::PortHeld,
+                    ..
+                }
+            )));
+            let said = std::fs::read_to_string(&log).unwrap();
+            assert!(!said.contains("-O "), "{said}");
+        }
+
+        /// The shared connection goes away: down with its cause, and up again once it is back.
+        #[test]
+        fn a_shared_connection_that_goes_away_and_comes_back_is_said() {
+            let dir = tmp("gone");
+            let gone = dir.join("gone");
+            let (d, seen, _) = on_a_shared_connection(
+                &dir,
+                &format!(
+                    "if [ -e {} ]; then echo 'connect to host h port 22: Connection refused' >&2; exit 255; fi; exit 0",
+                    gone.display()
+                ),
+                "exit 0",
+            );
+            until("up", || seen.lock().unwrap().contains(&State::Up));
+            std::fs::write(&gone, "").unwrap();
+            until("down", || {
+                seen.lock().unwrap().iter().any(|s| {
+                    matches!(
+                        s,
+                        State::Down {
+                            cause: Cause::Unreachable,
+                            ..
+                        }
+                    )
+                })
+            });
+            std::fs::remove_file(&gone).unwrap();
+            until("up again", || {
+                let seen = seen.lock().unwrap();
+                seen.iter().filter(|s| **s == State::Up).count() == 2
+            });
+            drop(d);
+        }
+
+        /// The same with OpenSSH itself: an `sshd` on loopback with keys of its own, and a person's connection that has a forward of its own.
+        /// Run by hand: `cargo test -p agora-hub --lib ssh:: -- --ignored`.
+        #[test]
+        #[ignore = "runs a real sshd on loopback"]
+        fn with_openssh_the_forward_works_and_the_persons_own_stays() {
+            use std::io::{Read as _, Write as _};
+            use std::net::{TcpListener, TcpStream};
+            struct Ended(std::process::Child);
+            impl Drop for Ended {
+                fn drop(&mut self) {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                }
+            }
+            let run = |program: &str, args: &[&str]| {
+                std::process::Command::new(program)
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap()
+                    .success()
+            };
+            // A socket's path has little room: the temporary folder's is too long on macOS.
+            let dir = Tmp(std::path::PathBuf::from(format!(
+                "/tmp/agssh-{}",
+                std::process::id()
+            )));
+            std::fs::create_dir(&*dir).unwrap();
+            let at = |name: &str| dir.join(name).display().to_string();
+            // The hub's stand-in answers each connection with one letter.
+            let hub = TcpListener::bind("127.0.0.1:0").unwrap();
+            let hub_at = hub.local_addr().unwrap();
+            std::thread::spawn(move || {
+                for c in hub.incoming().flatten() {
+                    let _ = (&c).write_all(b"a");
+                }
+            });
+            let free = || {
+                let l = TcpListener::bind("127.0.0.1:0").unwrap();
+                l.local_addr().unwrap().port()
+            };
+            let (sshd, ours, theirs) = (free(), free(), free());
+            for key in ["k", "h"] {
+                assert!(run(
+                    "ssh-keygen",
+                    &["-q", "-t", "ed25519", "-N", "", "-f", &at(key)]
+                ));
+            }
+            let user = std::process::Command::new("id")
+                .arg("-un")
+                .output()
+                .unwrap();
+            let user = String::from_utf8(user.stdout).unwrap();
+            let host_key = std::fs::read_to_string(at("h.pub")).unwrap();
+            std::fs::write(at("known"), format!("[127.0.0.1]:{sshd} {host_key}")).unwrap();
+            std::fs::write(
+                at("sshd.conf"),
+                format!(
+                    "Port {sshd}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPidFile none\n",
+                    at("h"),
+                    at("k.pub")
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                at("conf"),
+                format!(
+                    "Host t\nHostName 127.0.0.1\nPort {sshd}\nUser {}\nIdentityFile {}\nIdentitiesOnly yes\nUserKnownHostsFile {}\nControlPath {}\nLocalForward 127.0.0.1:{theirs} {hub_at}\n",
+                    user.trim(),
+                    at("k"),
+                    at("known"),
+                    at("cm-%r%%x")
+                ),
+            )
+            .unwrap();
+            let _sshd = Ended(
+                std::process::Command::new("/usr/sbin/sshd")
+                    .args(["-D", "-f", &at("sshd.conf"), "-E", &at("sshd.log")])
+                    .spawn()
+                    .unwrap(),
+            );
+            let answers = |port: u16| {
+                TcpStream::connect(("127.0.0.1", port)).is_ok_and(|mut c| {
+                    let _ = c.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut b = [0u8; 1];
+                    c.read_exact(&mut b).is_ok()
+                })
+            };
+            until("sshd", || TcpStream::connect(("127.0.0.1", sshd)).is_ok());
+            let _person = Ended(
+                std::process::Command::new("ssh")
+                    .args(["-F", &at("conf"), "-M", "-N", "t"])
+                    .stdin(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            until("the person's own forward", || answers(theirs));
+            // The hub's `ssh` with the person's settings.
+            let program = fake_with(
+                &dir,
+                &format!("exec ssh -F {} \"$@\"", at("conf")),
+                &format!("exec ssh -F {} \"$@\"", at("conf")),
+            );
+            let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            let d = Dialer::start(
+                vec![Machine::new("box", "t", ours).unwrap()],
+                &hub_at.to_string(),
+                &program,
+                quick(),
+                Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+            );
+            until("up", || seen.lock().unwrap().contains(&State::Up));
+            assert!(answers(ours));
+            // Asked for again meanwhile, and nothing is said about it.
+            std::thread::sleep(Duration::from_millis(2500));
+            assert!(answers(ours));
+            assert_eq!(seen.lock().unwrap().last(), Some(&State::Up));
+            drop(d);
+            assert!(!answers(ours), "our forward was left there");
+            assert!(answers(theirs), "the person's own forward was ended");
         }
 
         /// agent-305's review: on a connection the person's settings share, the far `sshd` carries their other sessions too, so no guard
