@@ -8,9 +8,15 @@ Drawn with today's tokens and made-up data (5 machines, 30 agents, 70 tasks), En
 
 ## Seeing it
 
-Copy the two `inter-latin*.woff2` files of a web build beside `index.html` (without them the system font draws), then open
+Copy `apps/web/src/design/tokens.css` and the two `inter-latin*.woff2` files of a web build beside `index.html`, then open
 `index.html?page=<page>&theme=dark|light&lang=en|tr`. Pages: `kit`, `settings`, `board`, `agents`, `agentsfold`, `machines`, `home`,
 `homecalm`, `homenew`, `focus`, `connect`, `start`, `menus`, `chat`, `usage`. Below 700 px each shows its phone form.
+
+The second round (2026-12-26, after the pages had been read against today's code row by row) adds: the other twelve sections of Settings
+(`snotifications`, `sterminal`, `skeyboard`, `ssignin`, `sdevices`, `sagents`, `shelpers`, `sshared`, `splugins`, `sactivity`, `sabout`,
+`sadvanced`), the colour editor (`stheme`), `boardreport` (filters in force, several reports, a report opened; on a phone the Show sheet),
+`message` (a message with its replies; on a phone a room), `everyone`, `beside`, `menus2`, and for a phone `slist` (Settings' list),
+`more` and `usage2` (Usage to its end).
 
 ## The hand
 
@@ -27,22 +33,28 @@ Nothing goes. "Moves" names the new place.
 
 | Today | Now |
 | --- | --- |
-| Icon bar without names; "Show names" in Settings | The named bar; folding it replaces the setting (a stored choice "no names" opens it folded) |
+| Icon bar without names; "Show names" in Settings | The named bar; folding it replaces the setting. A stored "no names" opens it folded; the row in Settings stays and folds the same bar |
 | The project list beside Projects | In the bar: pinned first, scrolls by itself, the rest behind All projects, "+" adds one; the project's menu (Pin, Colour, Plan limits, Remove) on its row |
-| Right panel with six tabs | Closed by default; "Beside" in the page's ⋯ opens the same six by name, same keys |
+| Right panel with six tabs | The panel button in the page's head opens it (`beside`); it stays open from page to page until it is closed, and then each of its six tabs is one press, as today. Closed, a tab is two presses, or its key |
+| Free panes: Terminal, Changes, Files, File manager, Overview, Needs you, Projects, Team chat, Usage, Map, Theme | Not the panel's tabs: panes of the layout. The bar's ⋯, Tools; and "… pane" in the search, all eight as today |
 | Bottom bar: machines online | The bar's foot |
 | Bottom bar: working, needs you, unread | Counts on Agents, Needs you and Team chat in the bar |
 | Bottom bar: plan warning | Home's "Worth knowing", a warning mark on Usage in the bar, and the Start dialog's agent card |
 | Top bar: Search | The bar's second line, ⌘K as today |
-| Top bar: ⋯ (Tools, theme, Preview, Layout), Lock | The page's ⋯; Lock at the bar's foot |
+| Top bar: ⋯ (Tools, theme, Preview, Layout), Lock | The bar's ⋯, on every page, with the same lines; Lock also at the bar's foot |
 | Top bar: where you are | The chosen row in the bar and the page's head |
 | Settings: "Applies to" lines | One chip at the section's title. A section with two scopes says the second one on the row it belongs to |
 | Settings: rows and "More" | Pictures first; the remaining rows of a section stay under "More" on the same page |
-| Settings: theme gallery, theme editor, 40 card designs | "All 27", "Change colours", "40 designs" |
+| Settings: theme gallery, theme editor, 40 card designs | "All 27", "Change colours" (Colours, Places, Code and terminal, Shape and text), "40 designs" |
+| Settings: the other twelve sections | The same choices, each beside a picture of what it does: a notice, terminal lines, the keyboard with the keys in use, the devices, the agents of a machine |
+| Board: a report's Accept and Return | Only with the report open, as today; the card says "Read the report" |
+| Board: Blocked | A column of its own, as today, folded at the edge and shown only while it holds a card |
 | Board: Details, Give, Offer on every card | Press the card; Give is the button in To do; Offer in the card's ⋯ |
-| Board: five columns, the fifth cut off | Four open, Done folded to a strip with its count; any column folds |
-| Board: order and grouping, two unnamed switches | "Order" and "Columns by" |
-| Board: filters (roles, machines, priority) | "Anyone", "All labels", and the rest in ⋯ |
+| Board: five columns, the fifth cut off | Four open, Done folded to a strip with its count; any column folds by the button in its head, its edge still sets its width |
+| Board: accepting several reports, Archive, "Show more", the Flow line, find by number, messages above the columns, a board one may only read | All stay: the box on a Review card and in the column's head, with the bar at the foot; Archive in Done's head; the rest where they are |
+| Board: "+" | Only where a task can start: To do |
+| Board: order and grouping, two unnamed switches | "Order" (first "As on the board", so dragging works; another order says that places are kept but not changed there) and "Columns by" |
+| Board: filters (roles, machines, priority) | "Anyone", "All labels", and the rest in ⋯; whatever is in force stands on the bar as a chip with ×, with "5 of 70" and Clear |
 | Agents: Machine, Project, Agent, State tabs | "Group" |
 | Agents: card design icon, lock icon | "View": Line, Card, Detailed, Tiles, Table (t-15603), "Working agents in detail", Card designs, Keep this order. A saved design draws as it is |
 | Agents: list width by dragging, group titles and colours | The same |
@@ -54,7 +66,10 @@ Nothing goes. "Moves" names the new place.
 | Machines: a machine's page | An opened row holds what uses the most, its version and its actions; the whole page (permissions, settings, services) is one press further, as today |
 | Machines: Hub, Standby | Badges beside the name; a version is named in the row only where it differs |
 | Start: folder first, in three steps | One page. Known, Browse and Clone behind "Another folder"; all other fields in "More choices" |
-| Team chat: three columns | Two: rooms and people, then one conversation. Needs a reply, Mark all read, Archive in the ⋯ |
+| Team chat: three columns | Two: rooms and people, then one conversation; a message opened stands beside it with its replies, files and task |
+| Team chat: Everyone across projects | Its own row above the rooms, with projects, machines, kinds, wake and how long it is kept |
+| Team chat: waiting for a reply, activity, from me, mark all read, archive | The room's ⋯ |
+| Team chat: a post that broke off | A line above the rooms: "Sent to 11 of 23", See, dismiss |
 | Usage: plans, tokens, context | The same facts; the fullest limit of a plan is a ring, the others bars |
 | Phone bar: Home, Agents, Projects, Team chat, Machines | The same; More stays behind the ⋯ at the top |
 
@@ -79,7 +94,7 @@ Read in the code of 0.3.104. "Same" means the same menu, with an icon and its na
 | | Text size, Row height, Lines of history kept, Readable colours, Copy what I select, Sharper drawing | The pane's ⋯, group "Terminal"; also Settings, Terminal |
 | | Close other tabs, Close tabs to the right, Close all tabs here | A tab's own menu, same |
 | | What needs you next, The agent selected in the list | The empty pane's choices, same |
-| Layout (`LayoutMenu.tsx`) | Save layout as…, Saved layouts…, Export, Import…, Reset layout | "Split", last group "Layouts" |
+| Layout (`LayoutMenu.tsx`) | The six shapes, Maximize, Save layout as…, Saved layouts…, Export, Import…, Reset layout | One place on every page: the bar's ⋯, Layout. "Split" only splits |
 | A task (`BoardView.tsx`) | Details, Open its agent, Give to an agent, Move to, Move up, Move down, Copy task id | Same; "Offer to an idle agent" joins them |
 | A project (`SidebarProjects.tsx`) | Pin or Unpin, Colour, Plan limits…, Remove from list, its start and pause lines | Same, on its row in the bar |
 | A machine (`NetworkView.tsx`) | Start an agent here, New terminal, Agent settings, Clean up workspaces, Update to…, Pause all agents…, Restart Agora…, Rename…, Copy machine ID | The common ones as buttons in the opened row, all of them in its ⋯ |
@@ -126,6 +141,12 @@ chosen.
 - `visual-language.md`: in light, an amber **fill** is the bright amber with dark ink; amber text stays the dark one.
 - ADR-0024 Amendment C, "at most six places": Usage and Office are places today and stay so here, and Needs you is a row again. It is
   a way into Home's queue with its count, not a second list. This needs the maintainer's yes with the pictures.
+
+## New in the drawing, not in today's window
+
+Each may be left out without losing anything: "Start with one colour" in the colour editor; the keyboard picture (a key pressed shows what
+it does); "Show me one" for a notice; a small picture made from a device's fingerprint. That picture only helps to tell devices apart: trust
+is still given by comparing the whole fingerprint, and the drawing says so.
 
 ## What the data does not hold
 

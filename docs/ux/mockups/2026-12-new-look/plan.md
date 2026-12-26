@@ -6,9 +6,8 @@ S is one file or two, M a page, L a page with its own state.
 ## Rules that keep two agents out of one file
 
 1. **A page owns its files.** The table names them. Another page's file is changed only by its owner, on a request.
-2. **`design/app.css` (2,317 lines) and `phone/phone.css` belong to nobody's page.** Every slice writes its styles in a file of its own
-   beside the page (as `usage.css` and `settings.css` do today) and takes its old rules out of `app.css` in its last commit, after a
-   lease on it.
+2. **Styles:** `design/app.css` is cut into `design/parts/`, a file a page (t-15612), and a slice changes its own part. `shared.css`,
+   `kit.css`, `base.css` and `phone/phone.css` belong to nobody's page: change them after a lease. The order of the parts counts.
 3. **Four files everybody needs have one owner, slice 1:** `App.tsx`, `shell/places.tsx`, `components/Console.tsx`, `phone/Phone.tsx`.
    Slice 2 cuts the last three into a module a page, so that the later slices need none of them.
 4. **Words:** a slice adds its lines to both `web.ftl` files in one block under its own heading. Words cost the entry its room, and
@@ -49,3 +48,11 @@ share no file. If the hands are few, the order that answers the maintainer's wor
 - The bundles: the drawing's cost is not measured. Slice 1 measures the kit first, before any page uses it.
 - `components/StartAgent.tsx` and `SettingsScreens.tsx` are also used by the gallery and by `DevicePage.tsx`; their owners keep the
   exported names.
+
+## Check lists
+
+Read against today's code by subject; the owner of a slice walks its list before landing and adds a reachable row for each line that has
+none. Board: agent-5 (20 points, all given a place in the drawing's second round). Team chat and Usage, Settings with the menus and the
+search, the agents list with the agent's own page: agent-38 (t-15616, t-15619, t-15622). Of the last one these stay as decided: stopping a
+turn is not stopping the agent; processor and memory are a figure of their own; the session's warning and the mail line keep a place in the
+narrow row and on the phone; the first view goes by the agent's kind; a press on a card opens the agent, right press and ⋯ open its menu.
