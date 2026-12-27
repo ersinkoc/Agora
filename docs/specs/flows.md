@@ -89,7 +89,9 @@ The window's visual editor (ADR-0169 phase (b), t-6175) writes a flow back as TO
 `format`, `name` and `slots` (left out when empty), then each step's `id` and `kind`, its own keys in the order of the tables above, then its
 edges. A default the reading fills in is left out: a take's `todo` column, a check's `.` folder and 600-second limit. A loop's `max` is
 written only when the flow gave one. An edge with nothing but its target is written as the target's id; any other is an inline table. Strings
-are basic strings with every control character escaped. Writing a flow and reading it back gives the same flow, and so does writing it again.
+are basic strings with every control character escaped. Within the 64 KiB limit,
+writing a flow and reading it back gives the same flow, and so does writing it again. A compact document can grow beyond that limit in
+canonical form. In that case the window warns before a visual edit and keeps Edit as text available with the original text.
 Comments (`#`) are not part of the reading, so a visual edit drops them; Edit as text keeps the person's own text byte for byte. The
 signature is over the bytes, so a rewritten text is a new version of the flow.
 

@@ -35,6 +35,8 @@ export interface FlowChangedV {
   state: FlowState;
   teamVersion: string;
   atMs: number;
+  /** Highest team version seen before promotion. The promoted flow keeps its own earlier version. */
+  seenVersion?: string;
   /** ADR-0176: its writer's count, kept only for this flow while it is in force (`applyFlowUse`). */
   use?: { tasks: number; checksThisHour: number };
   pins?: SpecialistPin[];
@@ -119,9 +121,20 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
   const sha = hex(c.flowSha256);
   const beside = last?.beside ?? [];
   const at = beside.findIndex((f) => f.sha === sha);
+  // Enables advance the board's team version. A stop or pause still names the original enable,
+  // even after a newer neighbor ended. At the same version only forward state changes are new.
+  const current = last?.sha === sha ? last : beside[at];
+  const seen = last?.seenVersion ?? last?.teamVersion;
+  // REPLACED can share the successor's version, in either delivery order.
+  const successor = last?.state === 'replaced' && last.sha !== sha && state === 'enabled' && version === BigInt(last.teamVersion);
+  if (last && !current && inForce(last) && state !== 'enabled' && state !== 'budget_spent') return false;
+  if (!successor && seen !== undefined && version <= BigInt(seen)) {
+    if (!current || version < BigInt(current.teamVersion) || state === 'enabled') return false;
+    if (version === BigInt(current.teamVersion) && state === current.state) return false;
+    if (state === 'budget_spent' && !inForce(current)) return false;
+  }
   if (last && at >= 0 && last.sha !== sha) {
     const kept = beside[at]!;
-    if (BigInt(kept.teamVersion) > version) return false;
     const others = beside.filter((_, i) => i !== at);
     if (state === 'enabled') {
       // The same flow enabled again: it becomes the last, and the one that was the last goes beside it while in force.
@@ -135,7 +148,6 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
     return true;
   }
   const held = last;
-  if (held && BigInt(held.teamVersion) > version) return false;
   if (held && state === 'replaced' && held.sha !== sha) return false;
   if (held && held.sha !== sha && (state === 'enabled' || state === 'budget_spent')) {
     // Another flow: the last one, while in force, goes beside the new one (a replacement tells it replaced, before or after). A
@@ -146,10 +158,11 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
   }
   if (held && held.sha === sha && state !== 'enabled' && state !== 'budget_spent' && beside.length) {
     // The last one ended: the newest beside takes its place.
-    flows.set(key, withBeside(beside[beside.length - 1]!, beside.slice(0, -1)));
+    flows.set(key, withBeside({ ...beside[beside.length - 1]!, seenVersion: seen ?? held.teamVersion }, beside.slice(0, -1)));
     return true;
   }
   const next = changed(held?.sha === sha ? held : undefined, c, state, version, sha, writer, atMs);
+  if (seen && BigInt(seen) > version) next.seenVersion = seen;
   flows.set(key, withBeside(next, beside));
   return true;
 }

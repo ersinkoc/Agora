@@ -5,7 +5,7 @@
 //       version and state;
 //   (ii) the cards' `TaskSnapshot.flow_run`: a flow is running, by its name and version, and nothing more.
 import type { agora } from '../gen/agora.js';
-import type { Flow, FlowBinding, TaskFlowRun } from '../flows/flow';
+import { blockedByFlow, type Flow, type FlowBinding, type TaskFlowRun } from '../flows/flow';
 import { readFlow } from '../flows/flowRead';
 import { DEFAULT_LIMITS, flowKey, flowKeyParts, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from '../flows/flowSource';
 import type { FlowChangedV } from './flowRun';
@@ -102,7 +102,7 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
       flowRun?: TaskFlowRun;
       status?: 'open' | 'claimed' | 'review' | 'done';
       waitsOnArchived?: boolean;
-      fields?: { archived?: boolean | null; waits?: boolean | null; waitsOnArchived?: boolean | null; releaseReason?: string | null; labels?: readonly string[] | null } | null;
+      fields?: { archived?: boolean | null; waits?: boolean | null; waitsOnArchived?: boolean | null; releasedBy?: string | null; releaseReason?: string | null; labels?: readonly string[] | null } | null;
     }[] }[];
   hubCapabilities: readonly string[];
   machines: readonly { id: string; name: string; online: boolean; os?: string; capabilities?: readonly string[] }[];
@@ -195,7 +195,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
       const want = label?.trim().toLowerCase();
       const wantBlocked = column === 'blocked';
       return tasks.filter((task) => {
-        if (task.status !== 'open') return false;
+        if (task.status !== 'open' || blockedByFlow(task)) return false;
         if (task.fields?.archived || task.fields?.waits || task.fields?.waitsOnArchived || task.waitsOnArchived) return false;
         if (!!task.fields?.releaseReason !== wantBlocked) return false;
         if (!want) return true;

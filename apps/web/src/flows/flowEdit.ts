@@ -4,7 +4,7 @@
 // that would turn a forward edge into a loop, or a loop into a forward edge, is refused (`edge`): moving a step never changes what a flow
 // does. Pure: no I/O.
 import type { Flow, FlowEdge, FlowStep } from './flow';
-import { DEFAULT_TIMEOUT_S, readFlow, type FlowError } from './flowRead';
+import { DEFAULT_TIMEOUT_S, MAX_BYTES, readFlow, type FlowError } from './flowRead';
 import { writeFlow } from './flowWrite';
 
 /** An edge of a step: `next`, a branch's two ways, a wait's or ask's other ways, or the way out of one of those loops. */
@@ -14,6 +14,11 @@ export type EdgePath = EdgeKey | `${EdgeKey}.exhausted`;
 export type Edited = { ok: true; flow: Flow; text: string } | { ok: false; error: FlowError };
 
 const enc = new TextEncoder();
+
+/** A valid compact document may exceed the byte limit in the visual editor's canonical form. */
+export function needsTextEdit(flow: Flow): boolean {
+  return enc.encode(writeFlow(flow)).length > MAX_BYTES;
+}
 
 /** Writes `flow` and reads it again: the edited flow as the node will read it, or why it would be refused. */
 export function settle(flow: Flow): Edited {

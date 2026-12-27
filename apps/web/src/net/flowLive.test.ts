@@ -486,6 +486,16 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c1)', () => {
     expect(flowsOf(P, flows).map((f) => f.name)).toEqual([3, 4, 5, 6, 7, 8, 9, 10].map((n) => `flow-${n}`));
   });
 
+  it('keeps the newest flow when the older one stops after a two-flow snapshot', () => {
+    const view = fromSnapshot({ pos: 9, flows: [
+      { change: flow(1, S.FLOW_STATE_ENABLED, 1) },
+      { change: flow(2, S.FLOW_STATE_ENABLED, 2) },
+    ] });
+    applyEvent(view, 10, { producerId: 'hub', atMs: 700, body: 'flowChanged', flowChanged: flow(1, S.FLOW_STATE_STOPPED, 1) });
+    expect(list(view.flows!)).toEqual(['flow-2:enabled']);
+    expect(flowOf(P, view.flows, [])?.name).toBe('flow-2');
+  });
+
   it('reads every flow of a board from a snapshot, in the order enabled, one paused among them with its count', () => {
     const v = fromSnapshot({ pos: 1, flows: [
       { change: flow(1, S.FLOW_STATE_ENABLED, 3) },
@@ -515,4 +525,34 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c1)', () => {
     expect(flowOfRun(all, flowOf(P, flows, []), { sha: hexOf(2) })?.name).toBe('flow-2');
     expect(flowOfRun(all, flowOf(P, flows, []), { sha: hexOf(7) })).toBeUndefined();
   });
+});
+
+it('keeps the promoted flow through a repeated stop or delayed enable, without losing a later re-enable', () => {
+  const flows = new Map<string, FlowChangedV>();
+  const send = (state: agora.v1.FlowState, version: number, flowSha256 = SHA) =>
+    applyFlowChanged(flows, 'hub', changed(state, version, { flowSha256 }), 500);
+  send(S.FLOW_STATE_ENABLED, 1);
+  send(S.FLOW_STATE_ENABLED, 2, SHA2);
+  send(S.FLOW_STATE_STOPPED, 2, SHA2);
+  const promoted = flows.get(P);
+  expect(send(S.FLOW_STATE_STOPPED, 2, SHA2)).toBe(false);
+  expect(send(S.FLOW_STATE_ENABLED, 2, SHA2)).toBe(false);
+  expect(flows.get(P)).toBe(promoted);
+  expect(send(S.FLOW_STATE_BUDGET_SPENT, 1)).toBe(true);
+  expect(send(S.FLOW_STATE_ENABLED, 1)).toBe(false);
+  expect(send(S.FLOW_STATE_ENABLED, 2, SHA2)).toBe(false);
+  expect(send(S.FLOW_STATE_ENABLED, 3, SHA2)).toBe(true);
+  expect(send(S.FLOW_STATE_ENABLED, 1)).toBe(false);
+  expect(flowsOf(P, flows).map(f => f.state)).toEqual(['budget_spent', 'enabled']);
+  expect(send(S.FLOW_STATE_STOPPED, 1)).toBe(true);
+  expect(send(S.FLOW_STATE_STOPPED, 3, SHA2)).toBe(true);
+  expect(send(S.FLOW_STATE_ENABLED, 3, SHA2)).toBe(false);
+});
+
+it('counts agent returns but leaves cards blocked by a flow to the person', () => {
+  const tasks = ['flow', 'agent-3'].map(releasedBy => ({
+    status: 'open' as const, fields: { releasedBy, releaseReason: 'blocked', labels: ['docs'] },
+  }));
+  const src = liveFlowSource(inputs({ boards: [{ projectId: P, folders: [], tasks }] }));
+  expect(src.matchingTasks?.(P, 'blocked', 'docs')).toBe(1);
 });

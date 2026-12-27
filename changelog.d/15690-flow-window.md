@@ -1,0 +1,1 @@
+- Stopping one flow no longer hides another when a notification arrives twice. Set up a flow leaves cards blocked by a flow out of the count until you return them to the board.

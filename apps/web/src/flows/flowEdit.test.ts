@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Flow } from './flow';
-import { connect, edgeAt, freeId, insert, moveStep, remove, setEdge, setSlots, setStep, settle, type Edited } from './flowEdit';
+import { needsTextEdit, connect, edgeAt, freeId, insert, moveStep, remove, setEdge, setSlots, setStep, settle, type Edited } from './flowEdit';
 import { readFlow } from './flowRead';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 
@@ -204,4 +204,16 @@ given_back = { to = "give", max = 2, exhausted = "take" }
     const wait1 = removed.steps.find((s) => s.id === 'wait1');
     expect(wait1?.kind === 'wait' && wait1.givenBack).toEqual({ to: 0 });
   });
+});
+
+it('recognizes compact text whose visual rewrite would exceed 64 KiB before the first edit', () => {
+  const compact = (count: number) => [
+    'format=1', 'name="a"', '[[steps]]', 'id="t"', 'kind="take"', 'next="m0"',
+    ...Array.from({ length: count }, (_, i) => [
+      '[[steps]]', 'id="m' + i + '"', 'kind="message"', 'to="person"',
+      'text="' + 'é'.repeat(512) + '"', 'next="' + (i + 1 === count ? 't' : 'm' + (i + 1)) + '"',
+    ]).flat(), '',
+  ].join('\n');
+  expect(needsTextEdit(read(compact(60)))).toBe(true);
+  expect(needsTextEdit(read(compact(59)))).toBe(false);
 });
