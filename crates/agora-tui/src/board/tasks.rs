@@ -274,7 +274,26 @@ fn flow_state_key(state: TaskFlowRunState) -> &'static str {
     }
 }
 
-/// The card's Flow block: the flow's name and state, the step, how many times it went back, and the last note. All of it is the
+/// ADR-0169 E: an older writer can omit the word and a newer one can add words.
+/// Only known reasons select a translation. Never show the wire value.
+fn flow_pause_key(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "tasks" => key!("tui-task-flow-pause-tasks"),
+        "steps" => key!("tui-task-flow-pause-steps"),
+        "checks" => key!("tui-task-flow-pause-checks"),
+        "expired" => key!("tui-task-flow-pause-expired"),
+        "lost" => key!("tui-task-flow-pause-lost"),
+        "stopped" => key!("tui-task-flow-pause-stopped"),
+        "inconsistent" => key!("tui-task-flow-pause-inconsistent"),
+        "refused" => key!("tui-task-flow-pause-refused"),
+        "confinement" => key!("tui-task-flow-pause-confinement"),
+        "checkout" => key!("tui-task-flow-pause-checkout"),
+        "start" => key!("tui-task-flow-pause-start"),
+        _ => return None,
+    })
+}
+
+/// The card's Flow block: the flow's name and state, why it paused, the step, how many times it went back, and the last note. All of it is the
 /// flow's own text, so it is shown as plain text, bounded, never interpreted. A card in no flow has no block.
 pub(super) fn flow_lines(run: Option<&TaskFlowRun>, t: Text<'_>) -> Vec<String> {
     let Some(run) = run else {
@@ -287,6 +306,11 @@ pub(super) fn flow_lines(run: Option<&TaskFlowRun>, t: Text<'_>) -> Vec<String> 
             ("state", Arg::Str(t(flow_state_key(run.state()), &[]))),
         ],
     )];
+    if run.state() == TaskFlowRunState::Paused {
+        if let Some(key) = flow_pause_key(&run.paused_why) {
+            out.push(format!("  {}", t(key, &[])));
+        }
+    }
     if !run.step_id.is_empty() {
         out.push(format!(
             "  {}",
@@ -594,6 +618,86 @@ mod tests {
                 "  Went back 1 time"
             ]
         );
+    }
+
+    #[test]
+    fn a_paused_flow_explains_only_known_reasons_in_the_readers_language() {
+        for catalog in [
+            agora_i18n::Catalog::english(),
+            agora_i18n::Catalog::turkish(),
+        ] {
+            let text =
+                |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+            let lines = |state: TaskFlowRunState, word: &str| {
+                let run = TaskFlowRun {
+                    name: "triage".into(),
+                    state: state.into(),
+                    paused_why: word.into(),
+                    ..Default::default()
+                };
+                flow_lines(Some(&run), &text)
+            };
+            let paused = TaskFlowRunState::Paused;
+            let plain = lines(paused, "");
+            assert_eq!(plain.len(), 1);
+            assert_eq!(lines(paused, "tui-task-flow-state-running"), plain);
+            assert_eq!(lines(paused, "future\nreason"), plain);
+            for state in [
+                TaskFlowRunState::Running,
+                TaskFlowRunState::Waiting,
+                TaskFlowRunState::Ended,
+            ] {
+                assert_eq!(lines(state, "lost"), lines(state, ""));
+            }
+            for word in [
+                "tasks",
+                "steps",
+                "checks",
+                "expired",
+                "lost",
+                "stopped",
+                "inconsistent",
+                "refused",
+                "confinement",
+                "checkout",
+                "start",
+            ] {
+                let shown = lines(paused, word);
+                assert_eq!(shown.len(), 2, "{word}");
+                let reason = text(&format!("tui-task-flow-pause-{word}"), &[]);
+                assert!(!reason.is_empty());
+                assert_eq!(shown[1].trim(), reason);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_turkish_pause_reason_wraps_in_the_task_details_without_losing_words() {
+        use crate::app::{text_page, text_width, Area};
+
+        let catalog = agora_i18n::Catalog::turkish();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let run = TaskFlowRun {
+            name: "triage".into(),
+            state: TaskFlowRunState::Paused.into(),
+            paused_why: "start".into(),
+            ..Default::default()
+        };
+        let body = flow_lines(Some(&run), &text);
+        let reason = text(key!("tui-task-flow-pause-start"), &[]);
+        assert!(text_width(&reason) > 80);
+        for width in [40, 80] {
+            let (page, _, _) = text_page(Area::new(0, 0, width, 24), &[], &body, 0, &[]);
+            assert!(page
+                .iter()
+                .all(|line| text_width(line) <= usize::from(width) - 8));
+            let shown = page
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(shown.ends_with(&reason), "{width}: {shown}");
+        }
     }
 
     #[test]

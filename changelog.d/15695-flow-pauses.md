@@ -1,0 +1,1 @@
+- In the terminal, a paused flow’s task details now explain why it paused and what the owner can do next when the reason is known.
