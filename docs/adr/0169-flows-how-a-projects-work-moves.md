@@ -783,3 +783,113 @@ Review.
 **Question for the maintainer.** When a flow's own check has failed, or the reviewer the flow asked has given the review back with a reason,
 may the flow take back the report of the work it gave itself and send it to the developer again, as long as no person has accepted or
 returned it (recommended)?
+
+## Amendment G (Proposed): one flow carries several cards at once
+
+Status: Proposed (2026-12-26, t-15679). No code before the maintainer's yes.
+
+**Why.** A flow has one card in hand (decision 2, phase a). A card that waits an hour for its reviewer stops every card behind it, whatever
+hands are free. Our own team has ten to fourteen cards in work; Amendment D's eight flows with eight labels are at most eight, and need a
+label per pair of hands.
+
+### Decisions
+
+1. **The owner signs the number.** The flow's TOML gets one optional key at its top, `at_once`, 1 to 16; without it 1, which is today's
+   behaviour byte for byte. It stands in the file the owner signs, so it needs no field in `FlowStatement` and no new signature. A machine
+   or hub that does not know the key refuses the file (`unknown_key`, as every unknown key), so an older one never runs such a flow as
+   if it said 1.
+2. **A run a card.** The flow keeps a list of runs, each with what one run has now: its card, step, phase, loops, notes, the agent it was
+   given to, its review card. "One card, one run" stays, across all flows of the project. `next_take`, the budget and the owner's list of
+   stopped cards belong to the flow.
+3. **It takes a card only for a free hand.** The flow takes the next card when fewer than `at_once` runs are open AND an agent of the slot of
+   the first `give` after that `take` runs, holds no card and is not in a turn.
+   The look promises nothing: between it and the give the agent may take a card by itself, from this board or on a person's word. That
+   card stays its own, the flow takes nothing away. The run then waits with its card and goes to the next free agent of the slot; after
+   10 minutes without one the leader and the owner are told once (t-15681). A card taken in vain is not put back by itself: it would be
+   taken again at the next look. While fewer hands than cards are free the flow takes nothing new, so an agent's own `task_claim` from To do
+   always finds the cards the flow has not taken. Otherwise the card stays in To do, where a person sees it and
+   another agent may take it. With no `give` before the next `wait` or `check`, the number alone decides.
+4. **An agent has one card of the project's flows at a time**, as developer or as reviewer. A run whose slot has only busy agents waits; it
+   is not given to a busy one. The oldest waiting run is served first, so a card is not overtaken for ever.
+5. **The budget is counted over all runs.** `tasks` and `checks_per_hour` are the flow's, `steps_per_task` each run's own. Gives keep the
+   project's limits (one a second, 30 a minute). Checks of several runs may go at once on several machines; on one machine they run one
+   after the other, as the machine allows today, and a waiting check does not use up its run's time.
+   `RunState::check_not_begun` takes back the last counted check, because a flow has one check out at a time; with several cards it must
+   know which one.
+6. **A pause belongs to a run, unless its cause is the flow's.** Refused, lost check, used-up steps: that run stands still, the others go on.
+   Stop of the flow, expiry, a spent budget, the policy off: all runs. A paused run counts as open: otherwise a flow whose every card
+   is refused would take the whole board. Three paused of three allowed, and the flow stands still although it is
+   enabled. So with the last open run that pauses, the leader and the owner get ONE notice that names each card, why it stands, and the
+   one press that frees it: Return on the card, Stop for this task, or Enable again. The Flow page shows the same list, never "Running".
+7. **Stop for this task** ends that card's run only (`FlowStop.task_id`, as today). Stop ends them all, and takes back the gives not typed.
+   Enabling the same file again goes on with every run; a lower `at_once` is another file, so another flow: it replaces this one, whose
+   cards stay with their agents.
+8. **A step is still one commit.** The writer goes through the runs in turn, one step each, so one run never starves another; after a restart
+   or a hub takeover each run goes on from what the board holds. A give on its way is waited on per run, no longer per flow.
+
+### The stored form, and an older version
+
+The oldest open run stays where the run is stored now; the others go into a list beside it. **A store changes its version only while there is a
+second run**: with one run, or none, it is written at the version it had, `at_once` or not, and it goes back to that by itself with the
+commit that ends the last run but one. So most of the time an older version reads it as ever.
+
+*A node put back to an older version while two cards or more are in hand* does with that store what it does with every newer one: it sets
+the file aside whole (`json.corrupt`) and writes no board in its place. **What the person sees meanwhile:** on that machine's own projects the
+board cannot be reached (`refusal-board-unavailable`), agents get no cards from it, and the flow does nothing. Agents go on with what they
+have, but cannot report it. **What is lost:** nothing that was on the board; back on the newer version the file is taken up again as it was.
+What an agent wanted to report meanwhile has to be reported again, and the runs find their cards as they were left. To avoid it: stop the
+flow, or let it come down to one card, before going back. The manual says so.
+
+*A hub put back* reads its board without the list, as it does with Amendment D's `flow_runs`: the board and all cards stay in reach, the
+one stored run cannot go on since the older hub does not take the signed file (`unknown_key`), and it is told stopped. The other cards stay
+with their agents and are the person's to move; back on the newer version the flow is enabled again.
+
+Both are proved with the last release's program on a store with one, two and sixteen runs, not by reasoning; if one of them shows
+something else than written here, this record is corrected first.
+
+### What a person sees
+
+The card's Flow line needs no change: it is per card. The Flow page and `agora wing flow` say "3 of 5 cards at once" and list the cards with
+step and reason. Setting up a flow gets one number, "Cards at once", 1 at first, with the line: "It takes a new card only when somebody
+is free."
+
+### Schema
+
+None that I found: the number is in the signed file, the run's place is told per card (`TaskFlowRun`), Stop names a card already. If the build
+meets a need, it stops and asks. **For the maintainer: yes or no to the behaviour, and the ceiling of 16.**
+
+### Security
+
+Nothing new is allowed: every give and check is checked on its machine against the same signed file and the same policy. More happens at
+once, within the same signed budget. The node keeps no count of its own of cards at once, so a hostile hub could give more cards at a time
+than signed, never more than the give limits allow, and only to agents of the bound slots. A node that counts its own open gives of a flow and
+refuses the one above `at_once` closes that on its machine; it is part of the build.
+
+### Alternatives considered
+
+- *More flows with more labels* (today): eight at most, a label a pair of hands, one signature a day for each. Good enough for the first trial.
+- *A number in `FlowBudget`*: a schema field and a new signature domain for what the signed file can say itself.
+- *No number, as many cards as free agents*: the owner would sign something they cannot see.
+
+### Build order
+
+(a) The runner over a list, with `at_once` 1 only: nothing changes, every test of today stays green. (b) The stored form and the last release's
+reader against it. (c) The key, the take rule, the busy rule; a test with three developers, two reviewers and ten cards in random order of
+reports, refusals, restarts: no card in two runs, no agent with two cards, none forgotten. (d) The node's own count. (e) Window, terminal,
+manual. Not before faults 1 to 4 (t-15674 to t-15676) are on main: a fault that stops one card today would stop sixteen.
+
+### Three neighbours, weighed
+
+**A check looks at the agent's folder, not at the tree that was tested.** Recommended: no change of the check. The flow asks for the work where
+the check looks: the developer works in the registered folder, or in the agent's own worktree if the project uses them. For our own
+way (a patch in a private copy) a flow's check is then only good for cheap things such as the documents check; the tests on three systems
+stay a card each. A check of a tree named by an agent would let an agent choose what the owner's signed command runs on: that needs a
+record of its own.
+
+**The reviewer's words travel to the developer.** Recommended and small: the reason of the give-back, at most 512 bytes, goes into the next
+prompt as untrusted data. Written in t-15676, without schema (the claim's answer carries it).
+
+**A life over 24 hours.** Recommended: keep the 24 hours. A signature that lasts a week is a week in which a stolen or forgotten flow gives
+work. What hurts is not the signing but the silence after it: the flow stops at night and nobody is told. So: one notice two hours before
+the end, to the owner, with the button that signs the same file again; runs go on where they stood. A longer life can be asked for once
+that is not enough.
