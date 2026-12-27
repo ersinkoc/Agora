@@ -801,6 +801,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `/src/windowMain.tsx`, once the first page was not ready within 30 s, at load 11 with a second script beside it. All file watchers of
   the machine were in use the second time (`ENOSPC` 1838 times in the log, though the script asks for none), but in the green runs too.
   Next step: say in the log which request the page waits for, or serve the built files.
+  Again on 2026-12-27 (round 36's tree, four scripts at a time, load 12): the page of `paneCase` was not ready within its 30 s (line 144);
+  green 2 of 2 alone.
 - **One click of `e2e-board-view.mjs` got no answer for 12 s in CI, cause unknown** (run 51499857285, 2026-12-24, line 190: "Projects" in
   the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
   that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38
