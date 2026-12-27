@@ -356,10 +356,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Counting them once on the sign-in side gives 220,436 and 749,251 bytes. The proposed 220,000 and 767,000 split
   would miss by 436 bytes at sign-in. The session still fits at 969,687 of 987,000 bytes. Keep the current check
   until the maintainer decides how to count shared files and divide the same total.
-- **Keep the draft store out of the sign-in screen's first load** (2026-12-25, agreed, deferred). Move `clearReloadDrafts`
-  and the two storage names out of `apps/web/src/net/reloadDrafts.ts`, then measure again. The earlier split added
-  2,325 gzip bytes to the window and exceeded its limit. After a21deed25 the window has 4,792 bytes to spare
-  (771,208 of 776,000, [measurements](../design/performance.md), t-15541).
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
   `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and

@@ -1,7 +1,7 @@
 // The open composers' drafts outlive the page, in this tab only: over a deliberate Reload from the update notice, and (F518531) over a page
 // that goes away by itself. A phone throws the page away once the person is in another app, and the words they had typed with it.
-const KEY = 'agora.reloadDrafts.v1';
-const OWNER = KEY + '.owner';
+import { clearReloadDrafts, KEY, OWNER, registerDraftReset } from './clearReloadDrafts';
+export { clearReloadDrafts };
 
 // t-13424: this tab can sign in as another person (or to another hub) between two visits: their drafts are forgotten then. Never put a
 // session token in a draft.
@@ -317,7 +317,7 @@ export function draftMoved(): void {
   for (const listener of [...movedListeners]) listener();
 }
 
-export function clearReloadDrafts(): void {
+registerDraftReset(() => {
   open.clear();
   if (before) before = { was: null };
   kept.clear();
@@ -325,9 +325,8 @@ export function clearReloadDrafts(): void {
   adopted = false;
   cleared++;
   storedWrites++;
-  try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(OWNER); } catch { /* Storage is unavailable. */ }
-  for (const listener of [...movedListeners]) listener();
-}
+  return () => { for (const listener of [...movedListeners]) listener(); };
+});
 
 // F518903: drafts of composers that are not drawn now (Team chat's, by place and room), in memory only: a person who only looked at another
 // tab finds theirs again. Forgotten with the rest above (sign-out, Lock, a refused sign-in, another owner), and by their composer once sent.

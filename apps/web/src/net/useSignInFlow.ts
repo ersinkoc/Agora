@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SignInApprovalModel } from '../components/pairChoice';
 import { signInWithPasskey } from './passkey';
-import { clearReloadDrafts } from './reloadDrafts';
+import { clearReloadDrafts } from './clearReloadDrafts';
 import { askToSignIn, browserName, cancelApproval, NO_PASSWORD, pollApproval, readCode, rememberToken, signIn, signInFromLink, type Approval, type HubConnection, type SignInInfo } from './session';
 import { useSignInInfo } from './useSignInInfo';
 

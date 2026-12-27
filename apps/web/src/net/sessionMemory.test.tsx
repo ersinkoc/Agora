@@ -177,6 +177,7 @@ const STORES: Record<string, string> = {
   'net/quotaView.ts:current': 'access set and unset by App per connection',
   'net/readMarks.ts:marks': 'kept: synced per hub (readMarksSync)',
   'net/registryCatalog.ts:byKind': 'constant',
+  'net/clearReloadDrafts.ts:reset': 'the window’s reset function, holding no draft or session of its own',
   'net/reloadDrafts.ts:kept': 'kept: clearReloadDrafts() on Lock, refused sign-in or a different owner + draftsCleared guard (F518903)',
   'net/reloadDrafts.ts:left': 'kept: clearReloadDrafts() on Lock, refused sign-in or a different owner + draftsCleared guard (t-13750, t-13424)',
   'net/reloadDrafts.ts:storedWrites': 'kept: counter',
