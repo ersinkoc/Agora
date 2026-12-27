@@ -365,6 +365,8 @@ pub(crate) struct FlowGives {
     spaced: Mutex<agora_mesh::flow_stand::Spaced>,
     /// t-15829: the flows whose check's machine does not have them yet.
     untaken: Mutex<agora_mesh::flow_stand::Untaken>,
+    /// How long the machine of the reviewer a run waits for could not be reached (t-15895).
+    review_away: Mutex<agora_mesh::flow_stand::Away>,
     /// t-15681: the flows in force as [`Hub::flow_read`] read them.
     read: Mutex<ReadFlows>,
     /// t-15681: the last thing a flow could not do, so a full disk is said once, not each second; forgotten when it takes a step.
@@ -1358,6 +1360,11 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+        self.flow_gives
+            .review_away
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         let owed = lock().take_owed(now_ms);
         for owed in owed {
@@ -1829,6 +1836,7 @@ impl Hub {
                 reach: Reach::Anywhere,
                 now_ms,
                 held_elsewhere: &held_elsewhere,
+                away_ms: self.reviewer_away(project, kept.sha256, &before.run, now_ms),
             };
             self.boards
                 .flow_step(&g.view, project, &step, &before, &mut log)
@@ -3128,6 +3136,27 @@ impl Hub {
             self.boards.restore(project, checkpoint);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
         }
+    }
+
+    /// t-15895: how long the machine of the reviewer that `run` waits for was not connected, since it got the review.
+    fn reviewer_away(
+        &self,
+        project: &str,
+        sha256: [u8; 32],
+        run: &FlowRuntime,
+        now_ms: u64,
+    ) -> u64 {
+        let (Some(review), Some(agent)) = (&run.review_task, &run.given_agent) else {
+            return 0;
+        };
+        let here = agent
+            .split_once('/')
+            .is_none_or(|(node, _)| self.router.is_connected(node));
+        self.flow_gives
+            .review_away
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .count(project, sha256, review, here, now_ms)
     }
 
     /// t-6269 S3b-3: whether `project`'s shared flow is about to give card `task`: enabled, its run unpaused and standing at a `give` step

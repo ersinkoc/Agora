@@ -1171,6 +1171,7 @@ mod tests {
             reach: Reach::Anywhere,
             now_ms: 1000,
             held_elsewhere: &[],
+            away_ms: 0,
         };
         let mut rid = || Some([7u8; 16]);
         let mut decided = |mesh: &Mesh| {

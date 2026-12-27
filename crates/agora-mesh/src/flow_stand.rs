@@ -44,6 +44,44 @@ impl Awake {
     }
 }
 
+/// t-15895: how long the machine of the agent a run waits for could not be reached. In memory: after a restart the count starts again.
+#[derive(Debug, Default)]
+pub struct Away {
+    cards: BTreeMap<Key, (String, u64, u64)>,
+}
+
+impl Away {
+    /// How long, at `now_ms`, the machine of the agent that has `card` was away since the run of `project`'s flow began to wait for it;
+    /// `here`: whether it can be reached now.
+    pub fn count(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        card: &str,
+        here: bool,
+        now_ms: u64,
+    ) -> u64 {
+        let seen = self
+            .cards
+            .entry((project.to_string(), sha256))
+            .or_insert_with(|| (card.to_string(), now_ms, 0));
+        if seen.0 != card {
+            *seen = (card.to_string(), now_ms, 0);
+        }
+        let went = now_ms.saturating_sub(std::mem::replace(&mut seen.1, now_ms));
+        if !here {
+            seen.2 = seen.2.saturating_add(went);
+        }
+        seen.2
+    }
+
+    /// Keeps only the flows in force.
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+        self.cards
+            .retain(|(project, sha256), _| in_force(project, sha256));
+    }
+}
+
 /// The first wait of [`Spaced`]; twice as long each time.
 pub const AGAIN_MS: u64 = 5_000;
 
@@ -604,6 +642,20 @@ mod tests {
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 1000 + night), None);
         let waited = 1000 + night + UNGIVEN_MS;
         assert!(s.due(P, SHA, &flow, &by(1), &rt, waited).is_some());
+    }
+
+    #[test]
+    fn the_time_a_reviewers_machine_is_away_is_counted_for_each_review_on_its_own() {
+        let mut a = Away::default();
+        assert_eq!(a.count(P, SHA, "t-2", true, 1000), 0);
+        assert_eq!(a.count(P, SHA, "t-2", false, 3000), 2000);
+        assert_eq!(a.count(P, SHA, "t-2", true, 9000), 2000);
+        assert_eq!(a.count(P, SHA, "t-2", false, 9500), 2500);
+        // A clock set back counts nothing; the next review starts from none.
+        assert_eq!(a.count(P, SHA, "t-2", false, 100), 2500);
+        assert_eq!(a.count(P, SHA, "t-3", false, 9900), 0);
+        a.retain_flows(|_, _| false);
+        assert_eq!(a.count(P, SHA, "t-3", false, 99_000), 0);
     }
 
     #[test]

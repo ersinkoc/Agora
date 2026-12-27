@@ -667,6 +667,8 @@ impl MeshServer {
             reach: Reach::Machine(&node),
             now_ms,
             held_elsewhere: &held_elsewhere,
+            // This machine's own agents: its sleep is left out of the wait already.
+            away_ms: 0,
         };
         let mut new_run_id = || {
             let mut id = [0u8; 16];

@@ -275,6 +275,11 @@ note.
   task's report. On a machine's board without Review, a back edge can reopen the reported task and give it again if that
   task was last assigned by this run (t-6674). The board commits the reopen, claim and run together and records a REOPENED line
   for the flow. A card in Review stays with the person and the run pauses at the give.
+- A review that stays with its agent for two hours without a report is told to the project's leader once, with the reviewer and both tasks
+  (t-15895). Nothing is taken away and the run waits on. The time this machine sleeps does not count, nor, on a shared board, the time the
+  hub's own machine sleeps or the reviewer's machine is not connected (that last count starts again with the hub). That it was told is
+  kept in the run, as a loop count on the `wait` under a key no `wait` has an edge for, so a restart does not tell it again and an
+  earlier release reads the run.
 - Stop, another flow in its place and the expiry take back the gives not typed yet (a prompt held for its agent or still queued), and
   give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7). The same flow started again
   (t-15866): a give that waits goes by the statement in force now, its end, nearer or later, and whether it includes agents that act

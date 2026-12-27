@@ -4340,7 +4340,10 @@ next = "take"
             flow.into(),
             vec![role("developer", v1::TeamRole::Developer), reviewer],
             2,
-            |s| s.name = "reviewed".into(),
+            |s| {
+                s.name = "reviewed".into();
+                s.expires_at_ms = s.issued_at_ms + 8 * 60 * 60 * 1000;
+            },
         );
         info(&n, enable).unwrap();
         let gives = Arc::new(ClaimFirst::default());
@@ -4611,6 +4614,50 @@ next = "take"
             }
             assert_eq!(n.mesh.flow_gives_next_for_test(P, &task), !stopped);
         }
+    }
+
+    /// t-15895: a review that stays with its agent for two hours is told to the leader once; the card stays, the run waits, and the mark
+    /// that it was told is in the store, in words an earlier release reads.
+    #[test]
+    fn a_review_nobody_reports_for_two_hours_is_told_to_the_leader_once() {
+        const TWO_HOURS: u64 = agora_core::flow_run::LATE_REVIEW_MS;
+        let (n, _gives) = reviewing("flow-review-late", reviewer_a());
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        let given = now + 1000;
+        n.mesh.drive_flows(given, &mut cache);
+        let flow = |n: &Node| -> serde_json::Value {
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            stored["flows"][0].clone()
+        };
+        let review = flow(&n)["review_task"].as_str().unwrap().to_string();
+        n.mesh.drive_flows(given + TWO_HOURS - 1, &mut cache);
+        assert_eq!(flow_notices(&n, "a"), Vec::<String>::new(), "not yet");
+        assert!(flow(&n)["run"]["loops"].is_null(), "no mark yet");
+        n.mesh.drive_flows(given + TWO_HOURS, &mut cache);
+        let told = flow_notices(&n, "a");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(&format!(
+                "[flow reviewed] The review of a task has been with a for two hours and is not reported (review task {review})."
+            )) && told[0].ends_with(&format!(": {task}")),
+            "{told:?}"
+        );
+        // Whatever the writer had in memory is gone, as after a restart: the run itself says that it was told.
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(given + 3 * TWO_HOURS, &mut cache);
+        assert_eq!(flow_notices(&n, "a"), told, "once");
+        assert_eq!(
+            holder(&n, &review).as_deref(),
+            Some("a"),
+            "nothing is taken away"
+        );
+        let run = flow(&n)["run"].clone();
+        assert_eq!(run["phase"]["kind"], "waiting", "{run}");
+        assert_eq!(
+            run["loops"],
+            serde_json::json!([[run["step"], "returned", 1]])
+        );
     }
 
     /// t-15675 (E2), the action, the board and the notice together: a review its agent left goes to a reviewer again at most three

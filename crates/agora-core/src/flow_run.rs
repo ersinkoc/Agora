@@ -282,7 +282,32 @@ pub struct RunState {
     pub task_claim_revision: Option<u64>,
 }
 
+/// t-15895: how long a review may be with its agent before the leader is told that nobody reported it.
+pub const LATE_REVIEW_MS: u64 = 2 * 60 * 60 * 1000;
+/// The mark that it was told, kept with the run's loops under a key no wait has an edge for, so that a restart does not tell it again and
+/// an earlier release reads the run.
+const LATE_REVIEW: EdgeKey = EdgeKey::Returned;
+
 impl RunState {
+    /// t-15895: whether the review the run waits for, still with its agent, is out for [`LATE_REVIEW_MS`] at `now_ms`, the `away_ms` that
+    /// agent's machine could not be reached left out. `true` once for each time the run waits for a review.
+    pub fn tell_late_review(&mut self, flow: &Flow, now_ms: u64, away_ms: u64) -> bool {
+        let Phase::Waiting { since_ms } = self.phase else {
+            return false;
+        };
+        let waits_for_report = matches!(
+            flow.steps.get(self.step).map(|s| &s.kind),
+            Some(Kind::Wait { on, .. }) if *on != WaitFor::ReviewDecided
+        );
+        let late = since_ms
+            .saturating_add(LATE_REVIEW_MS)
+            .saturating_add(away_ms);
+        self.given_to == Holder::Review
+            && waits_for_report
+            && now_ms >= late
+            && self.loops.insert((self.step, LATE_REVIEW), 1).is_none()
+    }
+
     /// Identify the writer's committed claim, retaining the original task's assignment across later steps.
     pub fn record_claim_revision(&mut self, revision: u64) {
         if let Phase::Given { claim_revision } = &mut self.phase {
@@ -911,6 +936,9 @@ impl Runner<'_> {
                     self.follow(run, used, at, EdgeKey::Next, next);
                 }
                 (Kind::Wait { .. } | Kind::Ask { .. }, Phase::At) => {
+                    if matches!(step.kind, Kind::Wait { .. }) {
+                        run.loops.remove(&(at, LATE_REVIEW));
+                    }
                     run.phase = Phase::Waiting { since_ms: now_ms };
                 }
                 (

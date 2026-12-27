@@ -44,6 +44,16 @@ const SPENT_NOTICE: &str =
     "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used. It goes on by itself when \
      one of them has room again: ";
 
+/// t-15895: what the leader hears of a review of `task` that `reviewer` has for [`agora_core::flow_run::LATE_REVIEW_MS`].
+fn late_review_notice(task: &str, review: &str, reviewer: &AgentId) -> String {
+    let reviewer = reviewer.as_str();
+    format!(
+        "The review of a task has been with {reviewer} for two hours and is not reported (review task {review}). The flow goes on waiting, \
+         and this is said once. Ask {reviewer} whether it can finish the review. If it cannot, the person can decide \
+         about the work without it: {task}"
+    )
+}
+
 /// The posts to `project`'s leader about a `task` whose run ended [`StepWord::AgentNotConfirmed`].
 pub fn not_confirmed_notices(
     team: &TeamState,
@@ -569,6 +579,8 @@ pub struct StepIn<'a> {
     /// ADR-0169 Amendment D (t-11088): the cards the runs of the project's other flows hold, which this flow's `take` passes over (one
     /// task, one run). Empty where the writer keeps one flow a project.
     pub held_elsewhere: &'a [String],
+    /// t-15895: how long the machine of the agent the run waits for could not be reached since the wait began, as far as the writer knows.
+    pub away_ms: u64,
 }
 
 /// A step the run took on its task, for the task's history (ADR-0169 Amendment A decision 5, `FLOW_STEP`): the step it left by a
@@ -1284,7 +1296,19 @@ fn decide_step(
                         taken,
                     })));
                 }
-                Action::Wait { .. } => rt.run = Some(run),
+                Action::Wait { .. } => {
+                    // t-15895: nothing is taken away and the card does not move; the leader hears once that the review is still out.
+                    if let (Some(TaskFact::Held), Some(holder)) = (facts.review, &held_by) {
+                        if run.tell_late_review(flow, now_ms, s.away_ms) {
+                            log.push(format!(
+                                "flow: {project} {name}: task {task}: its review is not reported"
+                            ));
+                            let review = rt.review_task.as_deref().unwrap_or_default();
+                            notices = leader_notices(s, late_review_notice(&task, review, holder));
+                        }
+                    }
+                    rt.run = Some(run);
+                }
                 Action::Move { column } => {
                     let reason = match column {
                         MoveColumn::Blocked => Some(BLOCKED_REASON),
@@ -1739,6 +1763,7 @@ mod stop_tests {
                 reach: Reach::Machine("n"),
                 now_ms: 1000,
                 held_elsewhere: &[],
+                away_ms: 0,
             };
             if goes_on {
                 // The claim's number is not known yet: the run neither follows without it nor ends; it looks again.
@@ -1880,6 +1905,7 @@ mod stop_tests {
                         reach: Reach::Machine("n"),
                         now_ms: 1000,
                         held_elsewhere: &[],
+                        away_ms: 0,
                     };
                     // The step before the check is written first; what follows from it is the check, or the end.
                     let mut asked = None;
@@ -1964,6 +1990,7 @@ mod stop_tests {
             reach: Reach::Machine("n"),
             now_ms: 1000,
             held_elsewhere: &[],
+            away_ms: 0,
         };
         let mut run = run_paused(None);
         run.step = 3;
@@ -2028,6 +2055,7 @@ mod stop_tests {
                 reach: Reach::Anywhere,
                 now_ms: 1000,
                 held_elsewhere: &[],
+                away_ms: 0,
             };
             let decided = decide(&step, &rt, &mesh, &mut || Some([7; 16]), &mut Vec::new());
             let Decision::Write(w) = decided else {

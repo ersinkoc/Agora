@@ -4694,7 +4694,7 @@ pub(super) mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
-        let (_link, mut rx) = hub.router().register_with_capabilities(
+        let (link, mut rx) = hub.router().register_with_capabilities(
             "n2",
             vec![
                 "task.dispatch".to_string(),
@@ -4810,7 +4810,7 @@ pub(super) mod hub_tests {
             ],
             team_version: 3,
             issued_at_ms: real,
-            expires_at_ms: real + 30 * 60 * 1000,
+            expires_at_ms: real + 12 * 60 * 60 * 1000,
             nonce: "0".repeat(32),
             signer_device_id: "d1".into(),
             ..Default::default()
@@ -4935,6 +4935,37 @@ pub(super) mod hub_tests {
         let (second, answer) = give("lead", 2);
         assert!(second != first && second != work);
         assert!(answer["flow_review_task"].is_null(), "{answer}");
+        // t-15895: two hours after the wait began the leader hears that nobody reported this review, once; an hour in which the reviewer's
+        // machine was not connected is not counted.
+        const HOUR: u64 = 60 * 60 * 1000;
+        let began = at + 1000;
+        let told = |after: u64| {
+            hub.drive_shared_flows(began + after);
+            let run = hub.boards.flow("p").unwrap().1.run.run.unwrap();
+            run.loops.values().map(|n| u32::from(*n)).sum::<u32>()
+        };
+        let before = told(0);
+        assert_eq!(told(HOUR), before);
+        drop(link);
+        assert_eq!(told(2 * HOUR), before, "away for the second hour");
+        let (_link, mut rx) = hub.router().register("n2");
+        assert_eq!(told(3 * HOUR - 1), before);
+        assert_eq!(told(3 * HOUR), before + 1);
+        assert_eq!(told(5 * HOUR), before + 1, "once");
+        let mut said = Vec::new();
+        while let Ok(sent) = rx.try_recv() {
+            if let crate::router::ToNode::Command { request, .. } = sent {
+                said.push(format!("{:?}", request.command));
+            }
+        }
+        let late = |s: &&String| s.contains("with n2/lead for two hours and is not reported");
+        assert_eq!(said.iter().filter(late).count(), 1, "{said:?}");
+        let held = hub.boards.board_task("p", &second).unwrap();
+        assert_eq!(
+            held.owner.unwrap().as_str(),
+            "n2/lead",
+            "nothing is taken away"
+        );
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
     }
