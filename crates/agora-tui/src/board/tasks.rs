@@ -387,7 +387,7 @@ fn flow_state_key(state: TaskFlowRunState) -> &'static str {
         TaskFlowRunState::Waiting => key!("tui-task-flow-state-waiting"),
         TaskFlowRunState::Paused => key!("tui-task-flow-state-paused"),
         TaskFlowRunState::Ended => key!("tui-task-flow-state-ended"),
-        TaskFlowRunState::Unspecified => key!("tui-task-flow-state-running"),
+        TaskFlowRunState::Unspecified => key!("tui-task-flow-state-unknown"),
     }
 }
 
@@ -838,6 +838,10 @@ mod tests {
             assert_eq!(plain.len(), 1);
             assert_eq!(lines(paused, "tui-task-flow-state-running"), plain);
             assert_eq!(lines(paused, "future\nreason"), plain);
+            assert_eq!(
+                flow_state_key(TaskFlowRunState::Unspecified),
+                key!("tui-task-flow-state-unknown")
+            );
             for state in [
                 TaskFlowRunState::Running,
                 TaskFlowRunState::Waiting,

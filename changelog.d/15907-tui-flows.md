@@ -1,0 +1,1 @@
+- The terminal client now shows and lets the owner stop every active flow on a board (using a picker when two or more run), omits hourly checks once a flow stops or expires, displays default flow limits instead of `0`, and shows unknown run states as Unknown (t-15907).

@@ -317,8 +317,8 @@ pub struct Board {
     held_total: usize,
     /// ADR-0169 decision 7: the flow in force on this board and what is left of its budget, as one plain line; `None` when none is.
     pub flow: Option<String>,
-    /// ADR-0169 decision 7: the flow the owner can stop on this board (enabled or paused on its budget): its name and hash.
-    pub flow_stop: Option<FlowStopTarget>,
+    /// ADR-0169 Amendment D (t-15907): every flow in force on this board (enabled or paused on its budget), so the owner can stop any of them.
+    pub flow_stop_targets: Vec<FlowStopTarget>,
     /// t-10875: the person may accept several reports here (the console decides: the owner, a board that is not frozen); the keys line
     /// then offers it while two or more reports wait.
     pub may_choose: bool,
@@ -898,7 +898,7 @@ pub fn board_for_writer(
         held,
         held_total,
         flow: flow_line(s, project_id, writer, t),
-        flow_stop: flow_stop_target(s, project_id, writer),
+        flow_stop_targets: flow_stop_targets(s, project_id, writer),
         may_choose: false,
         choosing: None,
     }
@@ -914,33 +914,36 @@ impl Board {
     }
 }
 
-/// The flow in force on the board of `project_id` written by `writer` (`None`: the hub's shared board).
-fn flow_in_force<'a>(
+/// Every flow on the board of `project_id` written by `writer` (`None`: the hub's shared board).
+fn flows_in_force<'a>(
     s: &'a Snapshot,
     project_id: &str,
     writer: Option<&str>,
-) -> Option<&'a agora_protocol::v1::FlowInForce> {
-    s.flows.iter().find(|f| {
-        f.local_board_node_id == writer.unwrap_or_default()
-            && f.change
-                .as_ref()
-                .is_some_and(|c| agora_core::same_project(&c.project_id, project_id))
-    })
+) -> Vec<&'a agora_protocol::v1::FlowInForce> {
+    s.flows
+        .iter()
+        .filter(|f| {
+            f.local_board_node_id == writer.unwrap_or_default()
+                && f.change
+                    .as_ref()
+                    .is_some_and(|c| agora_core::same_project(&c.project_id, project_id))
+        })
+        .collect()
 }
 
-/// What the owner's stop key stops: the flow in force while it is running or paused on its budget; nothing once it ended.
-fn flow_stop_target(
-    s: &Snapshot,
-    project_id: &str,
-    writer: Option<&str>,
-) -> Option<FlowStopTarget> {
+/// Every flow in force on the board that the owner can stop (enabled or paused on its budget), carrying `spent` per flow for refusals.
+fn flow_stop_targets(s: &Snapshot, project_id: &str, writer: Option<&str>) -> Vec<FlowStopTarget> {
     use agora_protocol::v1::FlowState;
-    let change = flow_in_force(s, project_id, writer)?.change.as_ref()?;
-    matches!(change.state(), FlowState::Enabled | FlowState::BudgetSpent).then(|| FlowStopTarget {
-        name: one_line(&change.name, NAME_MAX),
-        sha256: change.flow_sha256.clone(),
-        spent: change.state() == FlowState::BudgetSpent,
-    })
+    flows_in_force(s, project_id, writer)
+        .into_iter()
+        .filter_map(|f| f.change.as_ref())
+        .filter(|c| matches!(c.state(), FlowState::Enabled | FlowState::BudgetSpent))
+        .map(|change| FlowStopTarget {
+            name: one_line(&change.name, NAME_MAX),
+            sha256: change.flow_sha256.clone(),
+            spent: change.state() == FlowState::BudgetSpent,
+        })
+        .collect()
 }
 
 /// The run on `card` the owner's stop key can stop: one still going (running, waiting or paused), not one that ended.
@@ -960,21 +963,59 @@ pub fn flow_stop(project_id: &str, sha256: &[u8], task_id: &str) -> Command {
     })
 }
 
-/// The board's flow line (ADR-0169 decision 7, the web board's `BoardFlowLine`): the flow in force on this board, its state, and the
-/// tasks it has taken and the checks it has run this hour against the budget it was enabled with. A limit is named only when the
-/// statement is in the snapshot (the owner's window); a use is named only when the writer said it (`FlowUse`). A flow another one
-/// replaced, or none, has no line.
+/// At most this many characters of the multi-flow names list before cutting at the end (keeping the count visible).
+const FLOW_MANY_MAX: usize = 96;
+
+/// The board's flow line (ADR-0169 decision 7 and Amendment D, the web board's `BoardFlowLine`): with two or more active flows it lists
+/// their count and names (cut at the end when long so the count stays visible); with one flow it shows its state and budget use (hourly
+/// checks only while enabled or out of budget, and unset budget values resolved to the engine defaults).
 fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) -> Option<String> {
     use agora_protocol::v1::FlowState;
-    let in_force = flow_in_force(s, project_id, writer)?;
-    let change = in_force.change.as_ref()?;
-    let state = match change.state() {
-        FlowState::Enabled => key!("tui-board-flow-running"),
-        FlowState::BudgetSpent => key!("tui-board-flow-budget-spent"),
-        FlowState::Stopped => key!("tui-board-flow-stopped"),
-        FlowState::Expired => key!("tui-board-flow-expired"),
-        FlowState::Replaced | FlowState::Unspecified => return None,
+    let all = flows_in_force(s, project_id, writer);
+    let state_key = |state: FlowState| match state {
+        FlowState::Enabled => Some(key!("tui-board-flow-running")),
+        FlowState::BudgetSpent => Some(key!("tui-board-flow-budget-spent")),
+        FlowState::Stopped => Some(key!("tui-board-flow-stopped")),
+        FlowState::Expired => Some(key!("tui-board-flow-expired")),
+        FlowState::Replaced | FlowState::Unspecified => None,
     };
+    let active: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|f| {
+            f.change
+                .as_ref()
+                .is_some_and(|c| matches!(c.state(), FlowState::Enabled | FlowState::BudgetSpent))
+        })
+        .collect();
+    if active.len() > 1 {
+        let mut names = active
+            .iter()
+            .filter_map(|f| {
+                let c = f.change.as_ref()?;
+                let st = state_key(c.state())?;
+                Some(format!("{} ({})", one_line(&c.name, NAME_MAX), t(st, &[])))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.chars().count() > FLOW_MANY_MAX {
+            names = names
+                .chars()
+                .take(FLOW_MANY_MAX.saturating_sub(1))
+                .collect::<String>();
+            names.push('…');
+        }
+        return Some(t(
+            key!("tui-board-flow-many"),
+            &[
+                ("count", Arg::Num(i64::try_from(active.len()).unwrap_or(0))),
+                ("flows", Arg::Str(names)),
+            ],
+        ));
+    }
+    let in_force = active.first().copied().or_else(|| all.first().copied())?;
+    let change = in_force.change.as_ref()?;
+    let state = state_key(change.state())?;
     let mut line = t(
         key!("tui-board-flow"),
         &[
@@ -983,21 +1024,27 @@ fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) 
         ],
     );
     let budget = change.statement.as_ref().and_then(|st| st.budget.as_ref());
+    let in_force_now = matches!(change.state(), FlowState::Enabled | FlowState::BudgetSpent);
     let count = |n: u32| Arg::Num(i64::from(n));
-    for (used, limit, once, of) in [
-        (
-            in_force.r#use.as_ref().map(|u| u.tasks_taken),
-            budget.map(|b| b.tasks),
-            key!("tui-board-flow-tasks"),
-            key!("tui-board-flow-tasks-of"),
-        ),
-        (
-            in_force.r#use.as_ref().map(|u| u.checks_this_hour),
-            budget.map(|b| b.checks_per_hour),
-            key!("tui-board-flow-checks"),
-            key!("tui-board-flow-checks-of"),
-        ),
-    ] {
+    let resolve = |n: u32, default: u32| if n == 0 { default } else { n };
+    let tasks_part = (
+        in_force.r#use.as_ref().map(|u| u.tasks_taken),
+        budget.map(|b| resolve(b.tasks, agora_core::flow_run::DEFAULT_TASKS)),
+        key!("tui-board-flow-tasks"),
+        key!("tui-board-flow-tasks-of"),
+    );
+    let checks_part = in_force_now.then_some((
+        in_force.r#use.as_ref().map(|u| u.checks_this_hour),
+        budget.map(|b| {
+            resolve(
+                b.checks_per_hour,
+                agora_core::flow_run::DEFAULT_CHECKS_PER_HOUR,
+            )
+        }),
+        key!("tui-board-flow-checks"),
+        key!("tui-board-flow-checks-of"),
+    ));
+    for (used, limit, once, of) in std::iter::once(tasks_part).chain(checks_part) {
         let part = match (used, limit) {
             (Some(used), Some(limit)) => t(of, &[("used", count(used)), ("limit", count(limit))]),
             (None, Some(limit)) => t(once, &[("limit", count(limit))]),
@@ -1522,8 +1569,15 @@ pub fn draw_board(
     if b.task_actions.read {
         keys.push(t(key!("tui-task-detail-key"), &[]));
     }
-    if b.task_actions.stop_flow && b.flow_stop.is_some() {
-        keys.push(t(key!("tui-board-flow-stop-keys"), &[]));
+    if b.task_actions.stop_flow && !b.flow_stop_targets.is_empty() {
+        keys.push(t(
+            if b.flow_stop_targets.len() > 1 {
+                key!("tui-board-flow-stop-keys-many")
+            } else {
+                key!("tui-board-flow-stop-keys")
+            },
+            &[],
+        ));
     }
     keys.push(t(
         if b.writer.is_some() && !b.local_give {
@@ -1668,6 +1722,39 @@ pub fn choice_line(
         line.push_str(&format!("  [{}]", t(key!("tui-badge-no-ask"), &[])));
     }
     line
+}
+
+/// Draws the flow picker when two or more flows are in force on a board (t-15907), reusing the same layout as [`draw_picker`].
+pub fn draw_flow_picker(
+    f: &mut Frame<'_>,
+    flows: &[FlowStopTarget],
+    selected: usize,
+    banner: &str,
+    t: Text<'_>,
+) {
+    let strong = Style::default().add_modifier(Modifier::BOLD);
+    let chosen = Style::default().add_modifier(Modifier::REVERSED);
+    let mut body = vec![Line::raw(String::new())];
+    let room = usize::from(f.area().height.saturating_sub(2))
+        .saturating_sub(body.len())
+        .max(1);
+    let top = top_for(selected, selected.saturating_sub(room - 1), room);
+    for (i, flow) in flows.iter().enumerate().skip(top).take(room) {
+        if i == selected {
+            body.push(Line::styled(format!(" ▸ {}", flow.name), chosen));
+        } else {
+            body.push(Line::raw(format!("   {}", flow.name)));
+        }
+    }
+    parts(
+        f,
+        &[Line::styled(
+            t(key!("tui-board-flow-stop-pick-title"), &[]),
+            strong,
+        )],
+        body,
+        footer(banner, "", t(key!("tui-give-pick-keys"), &[])),
+    );
 }
 
 /// Draws the picker: the task, which agents are listed, the agents (`choices`: id and line) with `selected` chosen, and the keys.
@@ -2113,7 +2200,9 @@ mod tests {
             }],
             ..Default::default()
         };
-        let target = |s: &Snapshot, writer: Option<&str>| flow_stop_target(s, "p", writer);
+        let target = |s: &Snapshot, writer: Option<&str>| {
+            flow_stop_targets(s, "p", writer).into_iter().next()
+        };
         let on = target(&snapshot("", FlowState::Enabled), None).unwrap();
         assert_eq!(
             (on.sha256.as_slice(), on.name.as_str()),
@@ -2165,6 +2254,119 @@ mod tests {
             Command::FlowStop(f) => assert_eq!(f.task_id, "t1"),
             other => panic!("{other:?}"),
         }
+        // t-15907: stopped/expired lines omit hourly checks; unset budget (0) uses engine defaults (10 / 20).
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let with_budget = |state: FlowState, tasks: u32, checks_per_hour: u32| Snapshot {
+            flows: vec![FlowInForce {
+                local_board_node_id: String::new(),
+                change: Some(FlowChanged {
+                    project_id: "p".into(),
+                    name: "f".into(),
+                    flow_sha256: sha.clone(),
+                    state: state.into(),
+                    statement: Some(agora_protocol::v1::FlowStatement {
+                        budget: Some(agora_protocol::v1::FlowBudget {
+                            tasks,
+                            checks_per_hour,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                r#use: Some(agora_protocol::v1::FlowUse {
+                    tasks_taken: 1,
+                    checks_this_hour: 2,
+                }),
+            }],
+            ..Default::default()
+        };
+        let running = flow_line(&with_budget(FlowState::Enabled, 0, 0), "p", None, &text).unwrap();
+        assert!(running.contains("1 of 10 tasks"), "{running}");
+        assert!(running.contains("2 of 20 checks"), "{running}");
+        let stopped = flow_line(&with_budget(FlowState::Stopped, 0, 0), "p", None, &text).unwrap();
+        assert!(stopped.contains("1 of 10 tasks"), "{stopped}");
+        assert!(!stopped.contains("checks"), "{stopped}");
+        // t-15907: two active flows are both listed and both stoppable by their own hashes, each keeping its own `spent`.
+        let sha2 = vec![8; 32];
+        let two = Snapshot {
+            flows: vec![
+                FlowInForce {
+                    local_board_node_id: String::new(),
+                    change: Some(FlowChanged {
+                        project_id: "p".into(),
+                        name: "alpha".into(),
+                        flow_sha256: sha.clone(),
+                        state: FlowState::Enabled.into(),
+                        ..Default::default()
+                    }),
+                    r#use: None,
+                },
+                FlowInForce {
+                    local_board_node_id: String::new(),
+                    change: Some(FlowChanged {
+                        project_id: "p".into(),
+                        name: "beta".into(),
+                        flow_sha256: sha2.clone(),
+                        state: FlowState::BudgetSpent.into(),
+                        ..Default::default()
+                    }),
+                    r#use: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let targets = flow_stop_targets(&two, "p", None);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(
+            (targets[0].sha256.as_slice(), targets[0].spent),
+            (sha.as_slice(), false)
+        );
+        assert_eq!(
+            (targets[1].sha256.as_slice(), targets[1].spent),
+            (sha2.as_slice(), true)
+        );
+        // Selecting the second row stops with the second flow's hash and reports a refused stop using its `spent`.
+        match flow_stop("p", &targets[1].sha256, "") {
+            Command::FlowStop(f) => assert_eq!(f.flow_sha256, sha2),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            said("flow.not_enabled", &targets[1], true),
+            "tui-flow-stop-refused"
+        );
+        // The picker draws both flow names whole and marks the selected row.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|f| draw_flow_picker(f, &targets, 1, "", &text))
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("alpha"), "{screen}");
+        assert!(screen.contains("▸ beta"), "{screen}");
+        // Stopping a card's own run (`x`) reads the card's `flow_run`, even when no board-level flow is in force.
+        let stopped_board = Snapshot {
+            flows: vec![FlowInForce {
+                local_board_node_id: String::new(),
+                change: Some(FlowChanged {
+                    project_id: "p".into(),
+                    name: "alpha".into(),
+                    flow_sha256: sha.clone(),
+                    state: FlowState::Stopped.into(),
+                    ..Default::default()
+                }),
+                r#use: None,
+            }],
+            ..Default::default()
+        };
+        assert!(flow_stop_targets(&stopped_board, "p", None).is_empty());
         let card_in = |state: Option<TaskFlowRunState>| {
             let s = Snapshot {
                 tasks: vec![TaskSnapshot {
@@ -2178,15 +2380,24 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            let catalog = agora_i18n::Catalog::english();
-            let say = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
-            board(&s, "p1", &[], &say)
+            board(&s, "p1", &[], &text)
                 .columns
                 .iter()
                 .flat_map(|c| c.cards.clone())
                 .next()
                 .unwrap()
         };
+        let card_still_going = card_in(Some(TaskFlowRunState::Running));
+        assert_eq!(
+            stoppable_run(&card_still_going).map(|r| r.flow_sha256.as_slice()),
+            Some(sha.as_slice())
+        );
+        let many_line = flow_line(&two, "p", None, &text).unwrap();
+        assert!(many_line.contains('2'), "{many_line}");
+        assert!(
+            many_line.contains("alpha") && many_line.contains("beta"),
+            "{many_line}"
+        );
         for live in [
             TaskFlowRunState::Running,
             TaskFlowRunState::Waiting,

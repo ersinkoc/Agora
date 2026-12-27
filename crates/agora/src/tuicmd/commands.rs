@@ -795,7 +795,7 @@ pub(super) fn board_view(
             // ADR-0169 decision 7: the owner stops the flow's run of this task (x) or the whole flow (X).
             Wake::Key(action @ (b'x' | b'X')) if b.task_actions.stop_flow => {
                 let card = cards.get(at).map(|(_, card)| *card);
-                notice = stop_flow(say, session, ask, &b, card, action == b'X');
+                notice = stop_flow(say, session, ask, &mut view, &b, card, action == b'X');
                 let _ = ask.c.window.invalidate();
             }
             Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
@@ -811,17 +811,38 @@ fn stop_flow(
     say: &Say,
     session: &mut Session,
     ask: &mut Over<'_>,
+    view: &mut ViewWait,
     b: &agora_tui::board::Board,
     card: Option<&agora_tui::board::Card>,
     whole: bool,
 ) -> String {
     use agora_tui::board;
-    let Some(flow) = &b.flow_stop else {
-        return say.text(key!("tui-board-flow-none"), &[]);
-    };
-    let (sha, task, lines) = if whole {
+    let (flow, task, lines) = if whole {
+        if b.flow_stop_targets.is_empty() {
+            return say.text(key!("tui-board-flow-none"), &[]);
+        }
+        let flow = if b.flow_stop_targets.len() == 1 {
+            &b.flow_stop_targets[0]
+        } else {
+            let mut at = 0usize;
+            let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+            loop {
+                let banner = view.banner.clone();
+                let _ = ask.c.window.draw(|f| {
+                    board::draw_flow_picker(f, &b.flow_stop_targets, at, &banner, &text);
+                });
+                match view.wait(say, ask, session) {
+                    Wake::Key(b'j') => at = (at + 1).min(b.flow_stop_targets.len() - 1),
+                    Wake::Key(b'k') => at = at.saturating_sub(1),
+                    Wake::Key(b'\r' | b'\n') => break &b.flow_stop_targets[at],
+                    Wake::Redraw => {}
+                    Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
+                    Wake::Key(_) => {}
+                }
+            }
+        };
         (
-            flow.sha256.clone(),
+            flow.clone(),
             "",
             [
                 say.text(
@@ -839,8 +860,18 @@ fn stop_flow(
         let Some(run) = board::stoppable_run(card) else {
             return say.text(key!("tui-board-flow-no-run"), &[]);
         };
+        let target = b
+            .flow_stop_targets
+            .iter()
+            .find(|t| t.sha256 == run.flow_sha256)
+            .cloned()
+            .unwrap_or_else(|| board::FlowStopTarget {
+                name: run.name.clone(),
+                sha256: run.flow_sha256.clone(),
+                spent: false,
+            });
         (
-            run.flow_sha256.clone(),
+            target,
             card.task_id.as_str(),
             [
                 say.text(
@@ -850,7 +881,7 @@ fn stop_flow(
                 String::new(),
                 say.text(
                     key!("tui-board-flow-stop-run-body"),
-                    &[("name", Arg::Str(flow.name.clone()))],
+                    &[("name", Arg::Str(run.name.clone()))],
                 ),
             ],
         )
@@ -864,7 +895,7 @@ fn stop_flow(
     let writer = b.writer.as_deref().unwrap_or_default();
     match session.command_info(
         writer,
-        board::flow_stop(&b.project_id, &sha, task),
+        board::flow_stop(&b.project_id, &flow.sha256, task),
         Duration::from_secs(15),
     ) {
         Ok(_) => {
@@ -878,7 +909,7 @@ fn stop_flow(
                 &[],
             )
         }
-        Err(e) => board::stop_refusal_text(&e, flow, whole, &|id: &str, args: &[(&str, Arg)]| {
+        Err(e) => board::stop_refusal_text(&e, &flow, whole, &|id: &str, args: &[(&str, Arg)]| {
             say.text(id, args)
         }),
     }

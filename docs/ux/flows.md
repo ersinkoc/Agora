@@ -248,6 +248,11 @@ With only the second source, or a change without its statement, the window says 
 before this window opened", with no limits and no "until". The Flow page has no meters and does not say who does each part. Set up's
 "This replaces …" names the flow only. Stop works, because it needs only the version.
 
+In the terminal client (`agora tui`), a board with two or more active flows shows their count and names (cut at the end when long so the
+count stays visible), and `X` opens a picker showing every active flow's full name to choose which one to stop. `x` stops the selected
+card's own flow run (even if the board's flow is already stopped; the hub or node refuses if the run is over). Hourly checks are shown
+only while a flow is running or out of budget, and unset budgets display the engine defaults (`10` tasks, `20` checks an hour).
+
 ## Build order
 
 1. **S5a, on demo data** (`?demo-flow` on the vite dev server): the Flow row and page, the board's flow line, the cards' run lines and
