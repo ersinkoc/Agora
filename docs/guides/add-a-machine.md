@@ -112,13 +112,13 @@ agora
 ```
 On a new setup, it may ask `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes). It starts the local service.
 On a computer with a desktop, it opens your Agora's window through the new machine. In an SSH session or on Linux without a display, it starts the
-local service and prints `Agora is running on this machine.` Run `agora web` there if you need the browser address.
+local service and tells you whether closing the terminal will stop it. Run `agora web` there if you need the browser address.
 Use `agora --ui none` from any terminal to start it without opening an interface.
 
 To sign in to that browser window, run `agora hub login` on **your Agora's machine** and enter the code in the browser. Keep the
-terminal that opened the window running. Ctrl+C closes the browser connection while the local service keeps running.
+terminal that opened the window running. Ctrl+C ends the browser connection. If Windows warned that the service depends on this terminal, keep the terminal open.
 
-The first time, it also asks `Start Agora when you log in? [Y/n]`. Enter (yes) brings this machine back after a restart of the
+On systems with login services, it may ask `Start Agora when you log in? [Y/n]`. Enter (yes) brings this machine back after a restart of the
 computer. After `n` it runs until you restart the computer. Then run `agora` there to bring it back online.
 It asks only once. `agora service install` sets it up later, and
 `agora service remove` undoes it. It does not ask when a login service is there already. Run by a script, where no one can answer, it
