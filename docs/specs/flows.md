@@ -134,6 +134,8 @@ force (`flow.not_enabled` when it is not the flow kept or it is not enabled). Wi
 decision 7): that of the task in hand, or of the review task the flow made for it (`flow.not_enabled` when the flow holds no such run).
 The flow stays enabled, the run ends and is written durably first, and both tasks are kept with the flow (at most 64, the oldest first
 out) so its next `take` passes over them; then the gives of that task not typed yet are taken back and a check out for it is ended.
+On a shared project the Stop of one card does not reach a prompt that still waits for a busy agent on its machine: to be sure, stop the
+whole flow, or take the card back from that agent (ADR-0169 Amendment H, proposed, would change that).
 A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it; when a hub relays a `FlowStop` (S3d), the node takes it
 only from the owner's devices or under the project leader's grant (ADR-0169), never from any window.
 

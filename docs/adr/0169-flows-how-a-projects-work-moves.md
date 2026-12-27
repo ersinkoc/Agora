@@ -893,3 +893,71 @@ prompt as untrusted data. Written in t-15676, without schema (the claim's answer
 work. What hurts is not the signing but the silence after it: the flow stops at night and nobody is told. So: one notice two hours before
 the end, to the owner, with the button that signs the same file again; runs go on where they stood. A longer life can be asked for once
 that is not enough.
+
+## Amendment H (Proposed 2026-12-26): the Stop of one card reaches the machine that still holds its prompt
+
+Proposed by aero/agent-5 for the project leader (agent-305), for the maintainer's decision. Nothing is built on it before that.
+
+### What happens today
+
+The owner stops one card of a flow (`FlowStop.task_id`, decision 7). On a machine's own board the run ends and a prompt that still waits
+for its agent (held, or in a structured agent's queue) is taken back. On a shared project the hub ends the run and tells no machine. An
+agent that was in a turn then gets the prompt after the Stop, up to 15 minutes later, and works on a card the owner stopped.
+
+The hub cannot mend this alone. It does not know whether the prompt was typed, and a card whose agent already works on it stays with that
+agent (decision 7).
+
+### Decisions
+
+1. **The hub relays the owner's one-card Stop** to the machine of the agent the run gave the card to (and, when the flow made a review
+   task for it, to that one's machine): the same `FlowStop`, with its `flow_sha256` and `task_id`. The message says so already: "One
+   task's run only; empty stops the whole flow".
+2. **Only to a machine that agreed on `flow.stop_task.v1`.** A node of an older release does not look at `task_id` on a shared project
+   and would end the whole flow. It is sent nothing, as today.
+3. **The machine takes back that card's prompts that were not typed**, for that flow only, and keeps the flow. For each it answers with
+   the release that exists (`task_dispatch_release`, at the claim's revision, reason `FLOW_STOPPED`), and the hub opens the card. A
+   prompt that was typed is left alone, and the claim with it. No prompt here: nothing happens, answered alike.
+4. **The hub never releases the claim by itself** at such a Stop.
+5. **A Stop the machine did not hear is said again.** Nothing new is kept for it: the flow's stored state already lists the tasks the
+   owner stopped (bounded, and kept over a hub restart). When a machine connects, after the team's statement and the flows, the hub says
+   again each listed task whose card is still claimed by the agent the flow gave it to, at that claim. Hearing it twice changes nothing.
+   A machine that never answers holds nothing up: the hub stops saying it when that claim ends (released, taken back, handed on,
+   reported) or when the flow's end passes, since by then the machine drops the flow's untyped prompts by its own clock. A task taken off
+   that list (the same flow may take it again) is not said, so an old Stop never takes a new give.
+   One moment stays open: a machine without its link goes on by itself, so it does not wait for the hub before it types. A prompt whose
+   agent becomes free before the machine has heard the Stop is typed.
+6. **A give on its way.** The machine looks again right before it types (t-15678). A one-card Stop that comes between the claim and the
+   prompt being held is remembered for that claim, so the look finds it.
+
+### Schema
+
+No new message and no new field. One capability name, `flow.stop_task.v1`, offered by a node that does decision 3 and agreed by a hub that
+does 1 and 5. It narrows only, so it is not signed, as `FlowStop` is today.
+
+### Until then
+
+`docs/specs/flows.md` says: on a shared project the Stop of one card does not reach a prompt that still waits for a busy agent; stop the
+whole flow, or take the card back from that agent, to be sure.
+
+### Tests, red first
+
+- Hub: a one-card Stop goes to the holder's machine only, and only to one that agreed; the claim stands until the machine's release; with
+  the link away it goes out at the next connection, once.
+- Node: a held give of that card goes back and another card's stays; the flow stays in force; a typed one is left alone; a second Stop
+  does nothing; one that comes while the give is being made is found by the look before typing.
+- Old node and new hub: nothing is sent, and the flow goes on there.
+
+### Alternatives considered
+
+- **[ADR-0191](0191-a-paused-flow-run-ends-its-running-check.md) option B turned down relaying a one-card `FlowStop`**, and this is not
+  that. There the message would have stood for a pause, which must take no give back, so its meaning would have changed; and it would
+  have gone to nodes that read it as the whole flow's Stop. Here it is what the message says, the owner's Stop of one card, and it goes
+  only to a machine that said it reads it so.
+- **The notice of a card handed on.** It drops an untyped prompt but releases nothing, and it tells the agent that it no longer holds the
+  card, which is untrue when the prompt was typed.
+- **The hub releases the claim at the Stop.** Then a card an agent already works on opens and can be given to a second one.
+- **Relay it with no capability.** An older node would end the whole flow.
+- **Leave it.** With gives going only to a free agent it is rare on a shared project too, but the hub chooses by what it last heard, so
+  an agent can be in a turn when the give arrives.
+
+**Question for the maintainer.** May the hub relay the Stop of one card under the new capability `flow.stop_task.v1` (recommended)?
