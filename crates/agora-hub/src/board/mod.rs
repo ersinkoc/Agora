@@ -2142,6 +2142,7 @@ impl Boards {
         } else if let Some(error) = matches!(tool, "task_create" | SUBTASK_TOOL)
             .then(|| {
                 self.make_room_and_check_growth(mesh, project, 1, &named_tasks(&args))
+                    .and_then(|()| Self::skip_logged_numbers(mesh, view, project))
                     .err()
             })
             .flatten()
@@ -2480,21 +2481,34 @@ impl Boards {
             return Err(self.legacy_join_full(mesh, project));
         }
         if matches!(edit, Edit::Create(_)) {
-            let next = (mesh.next_id()..u64::MAX)
-                .find(|id| {
-                    let key = format!("{project}/t-{id}");
-                    !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
-                })
-                .ok_or_else(|| Error::board_full_cause(project, agora_protocol::board_limit::ID))?;
-            mesh.import_tasks(next, &[]);
+            Self::skip_logged_numbers(mesh, view, project)?;
         }
         let id = mesh.edit_board(project, actor, edit, now_ms)?;
         mesh.pin_shared_board();
         Ok((id.as_str().to_owned(), mesh.take_events()))
     }
 
+    /// Moves the board's counter past every number the hub's log already gave a card of `project`, before a card is made: a shared
+    /// number must not take the projection key of another card, be it a machine's own, a Done one, or (t-15811) one made just before a
+    /// takeover, which the log knows and the copied board does not. Every way to make a card on a shared board calls it.
+    pub(super) fn skip_logged_numbers(
+        mesh: &mut Mesh,
+        view: &View,
+        project: &str,
+    ) -> Result<(), Error> {
+        let next = (mesh.next_id()..u64::MAX)
+            .find(|id| {
+                let key = format!("{project}/t-{id}");
+                !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
+            })
+            .ok_or_else(|| Error::board_full_cause(project, agora_protocol::board_limit::ID))?;
+        mesh.import_tasks(next, &[]);
+        Ok(())
+    }
+
     pub(crate) fn github_investigation(
         &self,
+        view: &View,
         project: &str,
         reference: &str,
         url: &str,
@@ -2504,6 +2518,7 @@ impl Boards {
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
         self.make_room_and_check_growth(mesh, project, 1, &[])?;
+        Self::skip_logged_numbers(mesh, view, project)?;
         Self::board_agent(mesh, project);
         let task = mesh
             .task_create(&AgentId::new(BOARD_AGENT), reference, url, &[])
@@ -2669,14 +2684,9 @@ impl Boards {
                 Self::board_agent(mesh, project);
                 AgentId::new(BOARD_AGENT)
             };
-            // A shared id must not take the projection key of another local card, including a Done card.
-            let Some(next) = (mesh.next_id()..=u64::MAX).find(|id| {
-                let key = format!("{project}/t-{id}");
-                !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
-            }) else {
+            if Self::skip_logged_numbers(mesh, view, project).is_err() {
                 continue;
-            };
-            mesh.import_tasks(next, &[]);
+            }
             let Ok(id) = mesh.task_create(&creator, title, detail, &[]) else {
                 continue;
             };

@@ -920,7 +920,9 @@ impl Hub {
             "https://github.com/{}/{suffix}/{}",
             summary.repository, req.number
         );
-        let task = self.boards.github_investigation(&project, &reference, &url);
+        let task = self
+            .boards
+            .github_investigation(&guard.view, &project, &reference, &url);
         let (id, events) = match task {
             Ok(task) => task,
             Err(e) => {

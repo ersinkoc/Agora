@@ -1803,7 +1803,8 @@ impl Hub {
                 now_ms,
                 held_elsewhere: &held_elsewhere,
             };
-            self.boards.flow_step(project, &step, &before, &mut log)
+            self.boards
+                .flow_step(&g.view, project, &step, &before, &mut log)
         };
         let said = log.join("\n");
         if stepped.is_some() || (!said.is_empty() && self.unwritten(project, &kept.sha256, &said)) {

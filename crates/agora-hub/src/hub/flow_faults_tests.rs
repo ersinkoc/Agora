@@ -1413,6 +1413,79 @@ fn again(s: &mut Stand, rows: Option<Vec<(String, Vec<u8>)>>) {
     s.connect();
 }
 
+/// t-15811: a card made in the seconds between the copy of the board and the hub's end is in the log alone. Whoever makes the next card
+/// (an agent, a person, a GitHub investigation, a flow's review), it never takes that card's number, row and history.
+#[test]
+fn a_new_card_after_a_takeover_never_takes_a_number_the_log_gave_out() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    for way in ["agent", "person", "github", "flow"] {
+        let mut s = Stand::new(&format!("number-{way}"), &rest, both, false);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let task = s.claimed();
+        s.drive(1_000);
+        let author = s.run().given_agent.unwrap();
+        let (node, agent) = author.split_once('/').unwrap();
+        let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        assert!(done(&s.call(node, agent, "task_complete", &report)));
+        let rows = board_rows(&s);
+        assert!(done(&s.call(
+            "n1",
+            "d1",
+            "task_create",
+            r#"{"title":"Lost"}"#
+        )));
+        let titled = |s: &Stand, title: &str| -> Vec<String> {
+            let view = s.hub.view().0;
+            let of = view.tasks.iter().filter(|(_, t)| t.title == title);
+            of.map(|(key, _)| key.clone()).collect()
+        };
+        let lost = titled(&s, "Lost");
+        assert_eq!(lost.len(), 1);
+        again(&mut s, Some(rows));
+        let before = s.hub.view().0.tasks.len();
+        match way {
+            "agent" => {
+                let made = s.call("n1", "d1", "task_create", r#"{"title":"Next"}"#);
+                assert!(done(&made), "{:?}", made.verdict);
+            }
+            "person" => {
+                s.add("Next", v::TaskStage::Todo);
+            }
+            "github" => {
+                let view = s.hub.view().0;
+                let (id, _) = s
+                    .hub
+                    .boards
+                    .github_investigation(&view, "p", "owner/repo#7", "https://github.com/x")
+                    .unwrap();
+                assert_ne!(vec![format!("p/{id}")], lost);
+                s.end();
+                continue;
+            }
+            _ => {
+                s.enable().unwrap();
+                for at in 5..40 {
+                    s.drive(at * 1_000);
+                }
+                assert!(s.run().review_task.is_some(), "the flow made its review");
+            }
+        }
+        assert_eq!(
+            titled(&s, "Lost"),
+            lost,
+            "{way}: the lost card keeps its row"
+        );
+        assert_eq!(s.hub.view().0.tasks.len(), before + 1, "{way}");
+        s.end();
+    }
+}
+
 /// A takeover from a copy whose events know of a claim and whose board does not: the flow does not give the card a second time.
 #[test]
 fn a_copy_whose_board_is_behind_its_events_gives_no_card_twice() {

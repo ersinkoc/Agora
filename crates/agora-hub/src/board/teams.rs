@@ -855,6 +855,7 @@ impl super::Boards {
     /// `None` when the flow waits.
     pub(crate) fn flow_step(
         &self,
+        view: &crate::projection::View,
         project: &str,
         step: &agora_mesh::flow_drive::StepIn<'_>,
         before: &HubFlow,
@@ -909,7 +910,9 @@ impl super::Boards {
                 mut made,
                 task,
                 step_id,
-            } => match mesh.flow_create_review(project, &task, step.now_ms) {
+            } => match Self::skip_logged_numbers(mesh, view, project)
+                .and_then(|()| mesh.flow_create_review(project, &task, step.now_ms))
+            {
                 Ok(review) => {
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: review task {} made",
