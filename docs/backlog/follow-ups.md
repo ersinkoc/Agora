@@ -199,9 +199,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   replacement before rename. The mode decision has unit coverage, with no run on a real FAT volume.
 - **Some missing activity log rows are not in the hub's status count** (t-13611 follow-up). The CLI has its own store connection, so its warning about a missing row is local to that command and does not enter the running hub's status count. `plugin_catalog.rs` writes its rows only for that CLI; the running hub reads the catalog and writes none.
 
-- **Some window work still waits on the hub store on a runtime worker** (t-15856, parts B and C). The rows of commands the hub answers itself, GitHub grant verification
-  (`crates/agora-hub/src/server/github_prepare.rs`) and the takeover check (`crates/agora-hub/src/server/accept.rs`). The rows of routed
-  commands no longer do while the store is in use; a free store on a slow disk still holds the worker for as long as the disk takes. See the [window access wait report](../reviews/2026-12-23-window-access-wait.md).
+- **Some window work still waits on the hub store on a runtime worker** (t-15856). What a command the hub answers itself reads or changes
+  in the store (settings, clipboard, notices, boards); GitHub grant verification (`crates/agora-hub/src/server/github_prepare.rs`), for the
+  owner's own GitHub steps; and the takeover check (`crates/agora-hub/src/server/accept.rs`), once after a start and while a hub steps down.
+  The activity log rows of commands no longer do while the store is in use; a free store on a slow disk still holds the worker for as long
+  as the disk takes. See the [window access wait report](../reviews/2026-12-23-window-access-wait.md).
 - **Window access queue under 64 competing windows** (t-13504 follow-up). The fair queue kept a second window's heartbeat live during a 500 ms store hold, but raised route p95 by roughly 50–75 ms under a repeated 20/25 ms hold on Linux; remeasure and tune if this load becomes typical.
 - **An audit first write can be lost when the hub crashes before a routed command answers** (t-13600 follow-up, T108). The same holds for a row still in the queue behind a store in use (t-15856): the command has gone out, the row is written when the store is free. Answer-time retry and the local `agora status` loss count cover completed replies; they cannot recover a command whose process died before its answer. Counts reset at hub restart; a full disk can also refuse the count file, leaving stale counts for that run until a later write succeeds and the hub log as the remaining signal. The hub writers covered in t-13612 count and log a failed row without retry; whether any of those rows should get a retry remains open. CLI catalog commands log a failed row or show a local warning, and do not enter the running hub's count.
 - **Check a slow send and draft recovery on real phones** (t-13424, **human**). On an iPhone and an Android phone, hold back the

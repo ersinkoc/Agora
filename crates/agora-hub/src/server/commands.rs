@@ -108,6 +108,23 @@ pub(super) fn record_sent(
     )
 }
 
+/// Sends an answer the hub gave itself, after the rows that wait for a store in use: its own may be among them, and no answer goes out
+/// before its row. Only this window waits.
+async fn say<S>(
+    conn: &mut Conn<S>,
+    hub: &Hub,
+    resp: &v1::CommandResponse,
+) -> Result<(), TransportError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if hub.ended_rows().waits() {
+        hub.ended_rows().settled().await;
+    }
+    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+        .await
+}
+
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
 /// answer as soon as the node gives it. Before, answers waited for the loop's next tick ([`PUSH`]): every command's round trip was
 /// at least 20 ms (architecture review R5 measurement, `tests/flood_latency.rs`).
@@ -248,8 +265,7 @@ where
         }
         _ => resp,
     };
-    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-        .await?;
+    say(conn, hub, &resp).await?;
     Ok(())
 }
 
@@ -283,8 +299,7 @@ where
     } = caller;
     // ADR-0065: the owner's pairing commands are the hub's own; a machine's pairing messages are not a window's to send.
     if let Some(resp) = crate::pairing_net::owner_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0061: a person's own devices, answered (or carried) by the hub; a node decides for itself what it trusts.
@@ -329,8 +344,7 @@ where
             &outcome,
             &crate::audit::Target::default(),
         );
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0019 Amendment C, C3 step 3 (t-5509): the owner restarts the hub into its machine's new release. Answered (and audited)
@@ -348,17 +362,14 @@ where
         };
         audit_target_immediate(hub, who, action, &outcome, &crate::audit::Target::default());
         // t-6439 F2660: a ready restart goes ahead whether or not its answer could be sent (`go` is let go either way).
-        let sent = conn
-            .send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await;
+        let sent = say(conn, hub, &resp).await;
         drop(go);
         sent?;
         return Ok(());
     }
     // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.
     if let Some(resp) = release_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0086 Amendment C: the hub CLI's direct writers wait for a standby; the hub answers it itself, once a standby holds the write.
@@ -376,8 +387,7 @@ where
                 refuse(Error::new(ErrorCode::Internal).with("incident_id", "standby-flush"))
             }),
         };
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0039 Amendment E: the owner recovers one damaged board; the hub answers it itself, a RESET once a standby holds it.
@@ -390,14 +400,12 @@ where
     }
     // ADR-0086 step 2 (M3.9): the hub record, the owner's to draft and publish; a window never offers one to a machine.
     if let Some(resp) = hub_record_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0113 decision 6 (step 4): each person's own settings value, answered by the hub for owner, member and viewer alike.
     if let Some(resp) = settings_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     if let Some(command_request::Command::Clipboard(request)) = &req.command {
@@ -417,49 +425,37 @@ where
             Ok(None) => ok_result(req.request_id, command_ok::Result::Empty(v1::Empty {})),
             Err(error) => error_response(&req.request_id, &error),
         };
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // ADR-0130 Amendment B: each person's own notices, answered by the hub for everyone, each page with their access now.
     if let Some(resp) = personal_notices_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     if let Some(command_request::Command::ProjectGithubActionPrepare(request)) = &req.command {
         match super::github_prepare::command(hub, who, &req, request, inflight.len()) {
             Ok(pending) => inflight.push(pending),
-            Err(error) => {
-                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-                    .await?
-            }
+            Err(error) => say(conn, hub, &refuse(error)).await?,
         }
         return Ok(());
     }
     if let Some(command_request::Command::GithubActionExecute(request)) = &req.command {
         match super::github_prepare::execute(hub, who, &req, request, inflight.len()) {
             Ok(pending) => inflight.push(pending),
-            Err(error) => {
-                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-                    .await?
-            }
+            Err(error) => say(conn, hub, &refuse(error)).await?,
         }
         return Ok(());
     }
     if let Some(command_request::Command::GithubActionStatuses(request)) = &req.command {
         match super::github_prepare::statuses(hub, who, &req, request, inflight.len()) {
             Ok(pending) => inflight.push(pending),
-            Err(error) => {
-                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-                    .await?
-            }
+            Err(error) => say(conn, hub, &refuse(error)).await?,
         }
         return Ok(());
     }
     if let Some(resp) = github_project_command(hub, who, &req).await {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
+        say(conn, hub, &resp).await?;
         return Ok(());
     }
     // Who may do what is decided apart from the transport (R9, `dispatch.rs`); here only what the answer says is done.
@@ -1025,8 +1021,7 @@ where
         } else if asker.is_none_or(|a| a.is_empty() || a != who.user) {
             audit_command(hub, who, &req, "RepoCloneCancel", "auth.forbidden");
             let error = Error::new(ErrorCode::AuthForbidden).with("action", "RepoCloneCancel");
-            conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-                .await?;
+            say(conn, hub, &refuse(error)).await?;
             return Ok(());
         }
     }
@@ -1037,16 +1032,14 @@ where
         |project| hub.view().0.local_board_writers(project),
     ) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     let bound = match super::bound_feedback::check(hub, who, &req, now_ms()) {
         Ok(bound) => bound,
         Err(error) => {
             audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-            conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-                .await?;
+            say(conn, hub, &refuse(error)).await?;
             return Ok(());
         }
     };
@@ -1067,8 +1060,7 @@ where
         hub.router().has_capability(node, capability)
     }) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // ADR-0156 slice 3 (t-3205 S5, S6): the owner's transfer or Take back of a node board's card goes to that node, only one that
@@ -1079,15 +1071,13 @@ where
         |project| hub.view().0.local_board_writers(project),
     ) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // ADR-0067 Amendment A3 (t-6760 step 3): a signed turn on or off of a way in goes only to the node on the hub's own machine.
     if let Some(error) = crate::dispatch::remote_access_target(&req, hub.local_node().as_deref()) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // ADR-0163 (t-6381, #1279): a read of a card on a machine's own board goes only to that board's writer, one that agreed on
@@ -1098,8 +1088,7 @@ where
         |project| hub.view().0.local_board_writers(project),
     ) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // ADR-0156 slice 1 (t-2809): a quota group goes only to a machine that agreed on `usage.quota_routes.v1` (it offers it while its
@@ -1118,8 +1107,7 @@ where
         let error = Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::QUOTA_ROUTES_V1);
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // ADR-0095: a dispatch names the person who asks, and a person gives at most a few a minute.
@@ -1130,8 +1118,7 @@ where
         std::time::Instant::now(),
     ) {
         audit_command(hub, who, &req, &audit_action(&req), e.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(e)).await?;
         return Ok(());
     }
     // ADR-0130 Amendment B: a dispatch to a node that carries references gets one, settled when the node answers.
@@ -1145,8 +1132,7 @@ where
         let error = Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::BOARD_HISTORY_V1);
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     let dispatch_ref = hub.issue_dispatch_ref(&who.user, &mut req);
@@ -1158,8 +1144,7 @@ where
                 _ => "",
             },
         );
-        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
-            .await?;
+        say(conn, hub, &refuse(error)).await?;
         return Ok(());
     }
     // Shared terminal size: the node gets the smallest size of the windows watching the terminal, and only when it changes.
@@ -1182,8 +1167,7 @@ where
                             result: Some(command_ok::Result::Empty(v1::Empty {})),
                         })),
                     };
-                    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-                        .await?;
+                    say(conn, hub, &resp).await?;
                     return Ok(());
                 }
                 Resize::PassThrough => {}
@@ -1341,14 +1325,13 @@ where
             inflight.push(i);
         }
         Err(e) => {
-            if let Some(reference) = &dispatch_ref {
-                hub.dispatch_answered(reference, false);
+            if let Some(reference) = dispatch_ref {
+                hub.dispatch_answered_later(reference, false);
             }
             audit_target_immediate(hub, who, &action, e.code.as_str(), &audit_target);
             // Refused before anything was handed to the node.
             let e = relayed(e, false);
-            conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
-                .await?;
+            say(conn, hub, &refuse(e)).await?;
         }
     }
     Ok(())
@@ -1412,11 +1395,9 @@ where
                     result: Some(command_ok::Result::TaskDispatch(_))
                 }))
             );
-            if handed {
-                hub.dispatch_answered_later(reference, dispatched);
-            } else {
-                hub.dispatch_answered(&reference, dispatched);
-            }
+            // Behind the rows, off this worker, also when nothing competes: it is a write of its own.
+            hub.dispatch_answered_later(reference, dispatched);
+            handed = true;
         }
         // A subscription the node refused (or never answered) leaves no relay behind.
         if let (Some(stream), true) = (

@@ -1058,21 +1058,19 @@ fn write_immediate_audit(
     outcome: &str,
     target: &crate::audit::Target<'_>,
 ) -> Option<i64> {
-    let result = crate::audit::Audit::new(hub.store()).record_target_immediate(
-        &who.session,
-        now_ms(),
-        &who.user,
+    let at_ms = now_ms();
+    hub.ended_rows().whole(
         action,
+        target.approval_decision.is_some(),
+        |audit| {
+            audit.record_target_immediate(&who.session, at_ms, &who.user, action, outcome, target)
+        },
+        || {
+            let (who, session) = (&who.user, &who.session);
+            crate::audit::MissingRow::new(at_ms, who, session, action, action, target)
+        },
         outcome,
-        target,
-    );
-    if result.delayed {
-        hub.note_delayed_audit(action);
-    }
-    if let Some(part) = result.missing {
-        hub.note_lost_audit(action, part);
-    }
-    result.id
+    )
 }
 
 /// The audit row's action: the command's schema name, with the launch options a start chose (ADR-0059: `AgentLaunch[skip-permissions]`).

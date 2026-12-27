@@ -1842,7 +1842,7 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
                 Err(_) => Err(ErrorCode::NodeTimeout),
             },
         };
-        if let Some(reference) = &item.dispatch_ref {
+        if let Some(reference) = item.dispatch_ref {
             let dispatched = matches!(
                 &outcome,
                 Ok(v1::CommandResponse {
@@ -1852,7 +1852,7 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
                     ..
                 })
             );
-            hub.dispatch_answered(reference, dispatched);
+            hub.dispatch_answered_later(reference, dispatched);
         }
         if let Ok(r) = &outcome {
             if let (Some(user), Some(v1::command_response::Result::Ok(ok))) =

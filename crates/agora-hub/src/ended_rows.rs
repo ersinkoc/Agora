@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use agora_protocol::v1::{self, command_ok, command_response, CommandResponse};
 use agora_protocol::ErrorCode;
 
-use crate::audit::{ApprovalDecision, Audit, MissingAnswer, MissingRow, RollupKey};
+use crate::audit::{
+    ApprovalDecision, Audit, ImmediateAuditWrite, MissingAnswer, MissingRow, RollupKey,
+};
 use crate::hub::AuditLoss;
 use crate::store::{SqliteStore, StoreError};
 
@@ -92,6 +94,11 @@ pub(crate) enum Row {
     First(Arc<First>),
     /// The end of a command whose `sent` row was queued before it.
     Queued { first: Arc<First>, end: End },
+    /// The one row of a command the hub answered itself.
+    Whole {
+        row: Box<MissingRow>,
+        outcome: String,
+    },
     /// Whatever else of an answer needs the store, in its place among the rows.
     Then(Box<dyn FnOnce() + Send>),
     /// Terminal input that does not count into its minute.
@@ -128,7 +135,8 @@ impl EndedRows {
         })
     }
 
-    /// Takes `row` in and sees that it is written. Called on the runtime.
+    /// Takes `row` in and sees that it is written: by a job of its own on the runtime, else before this returns, since a thread outside it
+    /// holds up no window.
     pub(crate) fn push(self: &Arc<Self>, row: Row) {
         let first = {
             let mut queue = locked(&self.queue);
@@ -138,7 +146,10 @@ impl EndedRows {
         // With rows in front of it, the job that writes those has not looked for the last time yet.
         if first {
             let rows = Arc::clone(self);
-            drop(tokio::task::spawn_blocking(move || rows.write_queued()));
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn_blocking(move || rows.write_queued())),
+                Err(_) => rows.write_queued(),
+            }
         }
     }
 
@@ -168,7 +179,7 @@ impl EndedRows {
         }
         let audit = Audit::at_once(&self.store);
         let wrote = write(&audit);
-        (!audit.missed()).then_some(wrote)
+        (wrote.is_ok() || !audit.missed()).then_some(wrote)
     }
 
     /// The row that a command of `who` is on its way. `row` makes the one to hand over or keep; its `held` id stands for it meanwhile.
@@ -194,6 +205,44 @@ impl EndedRows {
         });
         self.push(Row::First(Arc::clone(&first)));
         Record::Queued(first)
+    }
+
+    /// Whether rows wait or are being written.
+    pub(crate) fn waits(&self) -> bool {
+        !locked(&self.queue).is_empty()
+            || matches!(self.writing.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// The one row of a command the hub answered itself, with its id when it was written on the spot. A person's `decision` is always
+    /// handed over: a machine's report can come with it, a second row.
+    pub(crate) fn whole(
+        self: &Arc<Self>,
+        action: &str,
+        decision: bool,
+        write: impl FnOnce(&Audit<'_>) -> ImmediateAuditWrite,
+        row: impl FnOnce() -> MissingRow,
+        outcome: &str,
+    ) -> Option<i64> {
+        if !decision {
+            let wrote = self.at_once(|audit| {
+                let wrote = write(audit);
+                match wrote.id {
+                    Some(id) => Ok((id, wrote.delayed)),
+                    None => Err(StoreError("not written yet".into())),
+                }
+            });
+            if let Some(Ok((id, delayed))) = wrote {
+                if delayed {
+                    self.loss.note_delayed(action);
+                }
+                return Some(id);
+            }
+        }
+        self.push(Row::Whole {
+            row: Box::new(row()),
+            outcome: outcome.to_owned(),
+        });
+        None
     }
 
     /// How a live window's command ended. `true`: handed over, so the answer waits for [`Self::settled`]. A person's decision always is:
@@ -299,6 +348,15 @@ impl EndedRows {
                 }
                 let _ = first.id.set(id);
             }
+            Row::Whole { row, outcome } => {
+                let wrote = row.record_whole(&self.store, &outcome);
+                if wrote.delayed {
+                    self.loss.note_delayed(row.log_action());
+                }
+                if let Some(part) = wrote.missing {
+                    self.loss.note(row.log_action(), part);
+                }
+            }
             // Turned into one of the two others above.
             Row::Queued { .. } => {}
             Row::Then(then) => then(),
@@ -356,7 +414,7 @@ impl EndedRows {
 impl Row {
     fn log_action(&self) -> &str {
         match self {
-            Self::Missing { row, .. } => row.log_action(),
+            Self::Missing { row, .. } | Self::Whole { row, .. } => row.log_action(),
             Self::First(first) | Self::Queued { first, .. } => first.row.log_action(),
             Self::Unrolled { .. } => "TerminalInput",
             _ => "routed",

@@ -127,6 +127,7 @@ pub(crate) struct MissingRow {
     port: u16,
     approval_key: Option<String>,
     pending_decision: Option<i64>,
+    decision: Option<ApprovalDecision>,
 }
 
 pub(crate) enum MissingRecorded {
@@ -184,6 +185,7 @@ impl MissingRow {
                 .filter(|_| !target.approval_key.is_empty())
                 .map(|_| target.approval_key.clone()),
             pending_decision: None,
+            decision: target.approval_decision,
         }
     }
 
@@ -246,6 +248,35 @@ impl MissingRow {
         })
     }
 
+    /// The one row of a command the hub answered itself, with the time it did.
+    pub(crate) fn record_whole(&self, store: &SqliteStore, outcome: &str) -> ImmediateAuditWrite {
+        let target = Target {
+            approval_decision: self.decision,
+            approval_key: self.approval_key.clone().unwrap_or_default(),
+            ..self.target()
+        };
+        Audit::new(store).record_target_immediate(
+            &self.session,
+            self.at_ms,
+            &self.who,
+            &self.action,
+            outcome,
+            &target,
+        )
+    }
+
+    fn target(&self) -> Target<'_> {
+        Target {
+            node: &self.node,
+            project_id: self.project_id.clone(),
+            agent_id: self.agent_id.clone(),
+            requested_device_id: self.requested_device_id.clone(),
+            forward_id: self.forward_id.clone(),
+            port: self.port,
+            ..Target::default()
+        }
+    }
+
     /// The row that says `sent`, with the time the command was sent.
     pub(crate) fn record_sent(&self, store: &SqliteStore) -> Result<i64, StoreError> {
         let id = Audit::new(store).record_target(
@@ -254,15 +285,7 @@ impl MissingRow {
             &self.who,
             &self.action,
             "sent",
-            &Target {
-                node: &self.node,
-                project_id: self.project_id.clone(),
-                agent_id: self.agent_id.clone(),
-                requested_device_id: self.requested_device_id.clone(),
-                forward_id: self.forward_id.clone(),
-                port: self.port,
-                ..Target::default()
-            },
+            &self.target(),
         )?;
         if let Some(key) = &self.approval_key {
             let mut decisions = store.late_decisions();

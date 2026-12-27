@@ -299,9 +299,13 @@ impl Drop for Stand {
 
 /// Keys typed into a terminal the hub knows no agent of, so they do not roll up and get a row of their own.
 async fn type_into(window: &mut Window, request_id: &str) {
+    type_at(window, "machine", request_id).await;
+}
+
+async fn type_at(window: &mut Window, node: &str, request_id: &str) {
     let ask = v1::CommandRequest {
         request_id: request_id.into(),
-        target_node: "machine".into(),
+        target_node: node.into(),
         command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
             terminal_id: "t".into(),
             data: vec![b'x'],
@@ -397,6 +401,33 @@ async fn a_command_goes_out_while_its_first_row_waits() {
         (stand.hub.audit_rows_lost(), stand.hub.audit_rows_delayed()),
         (0, 0)
     );
+    holder.join().unwrap();
+}
+
+/// A command the hub answers itself (the machine is not there), with the store taken: another window goes on, and the answer comes after
+/// its one row.
+#[tokio::test(flavor = "current_thread")]
+async fn the_hubs_own_answer_waits_for_its_row_and_no_other_window_does() {
+    let mut stand = Stand::new(hub());
+    let (mut window, mut other) = (stand.window().await, stand.window().await);
+    let (release, holder) = hold(&stand.hub, HELD);
+    type_at(&mut window, "nobody", "k").await;
+    heartbeat_goes_on(&mut other).await;
+    heartbeat_goes_on(&mut other).await;
+    let early = tokio::time::timeout(Duration::from_millis(50), answer(&mut window)).await;
+    assert!(early.is_err(), "the answer came before its row");
+    drop(release);
+    let got = answer(&mut window).await;
+    let Some(command_response::Result::Err(refused)) = got.result else {
+        panic!("a machine that is not there took the command");
+    };
+    let rows = stand.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&*rows[0].node, &rows[0].outcome),
+        ("nobody", &refused.code)
+    );
+    assert_eq!(stand.hub.audit_rows_lost(), 0);
     holder.join().unwrap();
 }
 
@@ -687,4 +718,45 @@ async fn heartbeats_while_answers_wait_for_a_held_store() {
         }
     }
     say("free store: round trip", took);
+}
+
+/// A row written from a thread outside the runtime while the store is in use: there is no job to hand it to, so that thread waits.
+#[test]
+fn a_row_from_a_thread_outside_the_runtime_is_written_before_it_goes_on() {
+    let hub = hub();
+    let who = crate::users::Access {
+        role: crate::users::Role::Owner,
+        user: "owner".into(),
+        projects: None,
+        session: "fixture".into(),
+        session_key: None,
+    };
+    let (_release, holder) = hold(&hub, Duration::from_millis(100));
+    let target = crate::audit::Target::default();
+    super::settings::audit_target_immediate(&hub, &who, "TerminalInput", "ok", &target);
+    let rows = crate::audit::Audit::new(hub.store()).list(0, None, 100);
+    let rows = rows.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "ok");
+    assert_eq!(hub.audit_rows_lost(), 0);
+    holder.join().unwrap();
+}
+
+/// Access given over HTTP (a sign-in, a device paired) does not go through a window's answers, so nothing there would wait for the queue:
+/// its row is in the log when the call returns, also with the store in use.
+#[tokio::test(flavor = "current_thread")]
+async fn a_row_of_access_given_is_written_before_its_caller_goes_on() {
+    let hub = hub();
+    let (_release, holder) = hold(&hub, Duration::from_millis(100));
+    let asked = Arc::clone(&hub);
+    let rows = tokio::task::spawn_blocking(move || {
+        let ok = crate::hub::AuditDisposition::Retry("ok");
+        let target = crate::audit::Target::default();
+        asked.record_access_audit("s", 1, "owner", "sign_in", ok, &target);
+        crate::audit::Audit::new(asked.store()).list(0, None, 100)
+    });
+    let rows = rows.await.unwrap().unwrap();
+    assert_eq!((rows.len(), &*rows[0].outcome), (1, "ok"));
+    assert_eq!(hub.audit_rows_lost(), 0);
+    holder.join().unwrap();
 }
