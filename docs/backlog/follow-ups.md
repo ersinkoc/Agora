@@ -900,6 +900,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card open again after a restart does not say why** (t-15701, 2026-12-27). On a machine's own board the leader gets a line in its inbox
   and the node's log names the card, but the card's history holds only flows' lines. A leader whose session is not running at that moment
   misses the line.
+- **A card a flow moves to Blocked gets the line "blocked" twice in its history** (t-15740, 2026-12-27): once for the step and once for the
+  end of the run (`flow_drive.rs`, `Action::BlockAndTell` and `Action::End`), on both boards. It harms nothing.
 - **`restart_adapter_in` drops the agent's waiting turns without a word** (from reading, t-15678, 2026-12-26). Every restart today passes the
   exit first, which empties them; one that did not would leave a flow's card claimed with nothing sent.
 - **A flow's message to the leader is lost when the node ends right after the step's commit** (from reading, t-15677, 2026-12-27). A message

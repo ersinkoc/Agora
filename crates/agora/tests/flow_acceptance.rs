@@ -3,6 +3,8 @@
 //! what was given, claimed and typed is one number, every check asked for ran once and no other did, nobody holds a card without a
 //! prompt of it, and no run is said to go on with nothing under way.
 //!
+//! Rows named `own-…` are the same on a machine's own board: their project has a folder on alpha only.
+//!
 //! What was typed and which checks ran is read from what the stand-ins themselves wrote down (`agora-fake-agent`'s `--record-input`
 //! and `--stand-in-check`), never from the hub's or a node's word.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -134,8 +136,8 @@ struct World {
     served: Held<Served>,
     /// What the hub agrees on.
     agreed: Vec<&'static str>,
-    alpha: Machine,
-    beta: Machine,
+    alpha: Held<Machine>,
+    beta: Held<Machine>,
     /// Each row's project, by the row's name.
     projects: BTreeMap<&'static str, String>,
     /// The hub's events read so far and the last one's place: every row looks often, and only at what is new.
@@ -158,6 +160,9 @@ impl World {
             agora_protocol::handshake::FLOW_CHECK_END_V1,
             agora_protocol::handshake::FLOW_MANY_V1,
             agora_protocol::handshake::BOARD_EDIT_V1,
+            // Without it a node that starts again does not send the give-backs its last run left.
+            agora_protocol::handshake::BOARD_HISTORY_V1,
+            agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1,
             agora_protocol::handshake::TEAM_SPECIALISTS_V1,
             agora_protocol::handshake::FLOW_SPECIALISTS_V1,
         ]);
@@ -181,10 +186,15 @@ impl World {
             projects.insert(*row, format!("{remote}#{}", root.trim()));
             origins.push((origin, remote));
         }
-        let of: Vec<(&Path, &str)> = origins
+        let all = || origins.iter().map(|(o, r)| (o.as_path(), r.as_str()));
+        // A project only one machine has a folder of stays on that machine's own board.
+        let shared: Vec<(&Path, &str)> = all().filter(|(_, r)| !r.contains("/flow-own-")).collect();
+        let reviewed: Vec<String> = projects
             .iter()
-            .map(|(o, r)| (o.as_path(), r.as_str()))
+            .filter(|(row, _)| OWN_WITH_REVIEW.contains(row))
+            .map(|(_, project)| format!("\"{project}\""))
             .collect();
+        let review = format!("board.local_review = {}\n", reviewed.join(","));
         let machine = |name: &str| {
             let typed = home.join(format!("typed-{name}"));
             std::fs::create_dir_all(&typed).unwrap();
@@ -192,15 +202,24 @@ impl World {
                 "--record-input".into(),
                 typed.to_string_lossy().into_owned(),
             ];
-            ground.machine_with(&served, name, "flow = give_and_check\n", &of, &record)
+            let mut policy = "flow = give_and_check\n".to_string();
+            if name == OWN && !reviewed.is_empty() {
+                policy.push_str(&review);
+            }
+            let of = if name == OWN {
+                all().collect()
+            } else {
+                shared.clone()
+            };
+            ground.machine_with(&served, name, &policy, &of, &record)
         };
         let (alpha, beta) = (machine("alpha"), machine("beta"));
         World {
             ground,
             served: Held::new(served),
             agreed,
-            alpha,
-            beta,
+            alpha: Held::new(alpha),
+            beta: Held::new(beta),
             projects,
             log: Mutex::new((0, Vec::new())),
         }
@@ -221,11 +240,15 @@ impl World {
         });
     }
 
-    fn machine(&self, name: &str) -> &Machine {
+    fn held(&self, name: &str) -> &Held<Machine> {
         match name {
             "alpha" => &self.alpha,
             _ => &self.beta,
         }
+    }
+
+    fn machine(&self, name: &str) -> Got<'_, Machine> {
+        self.held(name).get()
     }
 
     /// The hub's events, oldest first, that `of` keeps.
@@ -240,11 +263,10 @@ impl World {
         log.1.iter().filter(|e| of(e)).cloned().collect()
     }
 
-    fn command(&self, c: Cmd) -> v1::command_ok::Result {
-        ok(&self
-            .served
-            .get()
-            .command(self.ground.addr, &self.ground.ca.0, c))
+    /// The owner's command to the hub (`to` empty) or, through it, to the machine `to`.
+    fn command(&self, to: &str, c: Cmd) -> v1::command_ok::Result {
+        let (served, ca) = (self.served.get(), &self.ground.ca.0);
+        ok(&served.command_to(to, self.ground.addr, ca, c))
     }
 }
 
@@ -324,6 +346,8 @@ struct Row<'a> {
     world: &'a World,
     name: &'static str,
     project: &'a str,
+    /// The machine that keeps the row's board; empty: the hub does.
+    writer: &'static str,
     hands: BTreeMap<&'static str, Hand>,
     version: u64,
     checks: PathBuf,
@@ -353,6 +377,7 @@ impl<'a> Row<'a> {
             world,
             name,
             project,
+            writer: if name.starts_with("own-") { OWN } else { "" },
             hands: BTreeMap::new(),
             version: 0,
             checks: world.ground.home.join(format!("checks-{name}")),
@@ -366,6 +391,11 @@ impl<'a> Row<'a> {
         for (hand, machine, role) in agents {
             // `alpha chat`: a structured agent there.
             let (machine, kind) = machine.split_once(' ').unwrap_or((machine, "probe"));
+            let machine = if row.writer.is_empty() {
+                machine
+            } else {
+                row.writer
+            };
             let on = world.machine(machine);
             let id = on.start_agent_of(kind, project);
             let socket = on
@@ -392,9 +422,14 @@ impl<'a> Row<'a> {
         wait("both checkouts", || {
             let s = world.served.get().snapshot();
             let here = s.checkouts.iter().filter(|c| c.project_id == project);
-            here.count() == 2
+            here.count() == if row.writer.is_empty() { 2 } else { 1 }
         });
         row
+    }
+
+    /// The owner's command to who keeps the row's board.
+    fn command(&self, c: Cmd) -> v1::command_ok::Result {
+        self.world.command(self.writer, c)
     }
 
     fn set_role(&mut self, key: &str, role: TeamRole) {
@@ -406,7 +441,7 @@ impl<'a> Row<'a> {
         let live = live.unwrap();
         assert_eq!(live.project_id, self.project);
         let (node, agent) = key.split_once('/').unwrap();
-        let set = self.world.command(Cmd::TeamRoleSet(v1::TeamRoleSet {
+        let set = self.command(Cmd::TeamRoleSet(v1::TeamRoleSet {
             project_id: self.project.into(),
             expected_team_version: self.version,
             agent: Some(v1::TeamAgentIdentity {
@@ -431,8 +466,12 @@ impl<'a> Row<'a> {
         &self.hands[name].key
     }
 
+    /// Whether the board has Review; a machine's own board has it by the machine's policy ([`OWN_WITH_REVIEW`]).
     fn review(&self, enabled: bool) {
-        self.world.command(Cmd::TaskReviewSet(v1::TaskReviewSet {
+        if !self.writer.is_empty() {
+            return assert_eq!(OWN_WITH_REVIEW.contains(&self.name), enabled);
+        }
+        self.command(Cmd::TaskReviewSet(v1::TaskReviewSet {
             project_id: self.project.into(),
             enabled,
         }));
@@ -459,7 +498,7 @@ impl<'a> Row<'a> {
             agora_protocol::flow::message_of(&statement)
         };
         statement.signature = self.world.ground.owner.sign(&message);
-        self.world.command(Cmd::FlowEnable(v1::FlowEnable {
+        self.command(Cmd::FlowEnable(v1::FlowEnable {
             expected_team_version: self.version,
             statement: Some(statement),
         }));
@@ -554,19 +593,17 @@ impl<'a> Row<'a> {
         };
         let message = agora_protocol::flow::specialist_message(&enable, server::now_ms()).unwrap();
         enable.statement.as_mut().unwrap().signature = self.world.ground.owner.sign(&message);
-        self.world.command(Cmd::SpecialistFlowEnable(enable));
+        self.command(Cmd::SpecialistFlowEnable(enable));
         self.version += 1;
     }
 
     /// The owner's word about the project's specialists, and the catalogue after it.
     fn specialists(&mut self, action: v1::specialist_request::Action) -> v1::SpecialistCatalogue {
-        let said = self
-            .world
-            .command(Cmd::SpecialistRequest(v1::SpecialistRequest {
-                project_id: self.project.into(),
-                expected_team_version: self.version,
-                action: Some(action),
-            }));
+        let said = self.command(Cmd::SpecialistRequest(v1::SpecialistRequest {
+            project_id: self.project.into(),
+            expected_team_version: self.version,
+            action: Some(action),
+        }));
         let v1::command_ok::Result::SpecialistCatalogue(catalogue) = said else {
             panic!("not a catalogue: {said:?}");
         };
@@ -599,6 +636,19 @@ impl<'a> Row<'a> {
         });
     }
 
+    /// The node of `name` stops and starts again; its agents run on in its holder and find their way back to it.
+    fn restart(&mut self, name: &str) {
+        self.world.held(name).change(Machine::restart);
+        let on = self.world.machine(name);
+        for hand in self.hands.values_mut() {
+            let (machine, agent) = hand.key.split_once('/').unwrap();
+            if machine == name {
+                let id = agora_core::AgentId::new(agent);
+                hand.tools = Tools::open(&on.node.mesh.socket_path(&id));
+            }
+        }
+    }
+
     /// The newest word of the hub about the row's flow: its state and hash.
     fn flow_now(&self) -> Option<(v1::FlowState, Vec<u8>)> {
         self.world
@@ -624,7 +674,7 @@ impl<'a> Row<'a> {
     /// The owner stops the flow.
     fn stop_flow(&self) {
         let flow_sha256 = self.flow_now().unwrap().1;
-        self.world.command(Cmd::FlowStop(v1::FlowStop {
+        self.command(Cmd::FlowStop(v1::FlowStop {
             project_id: self.project.into(),
             flow_sha256,
             task_id: String::new(),
@@ -634,7 +684,7 @@ impl<'a> Row<'a> {
     /// The owner stops the flow for one card.
     fn stop_for(&self, task: &str) {
         let flow_sha256 = self.flow_now().unwrap().1;
-        self.world.command(Cmd::FlowStop(v1::FlowStop {
+        self.command(Cmd::FlowStop(v1::FlowStop {
             project_id: self.project.into(),
             flow_sha256,
             task_id: task.into(),
@@ -643,7 +693,7 @@ impl<'a> Row<'a> {
 
     /// The owner puts a done card back in To do.
     fn reopen(&self, task: &str) {
-        self.world.command(Cmd::BoardEdit(v1::BoardEdit {
+        self.command(Cmd::BoardEdit(v1::BoardEdit {
             project_id: self.project.into(),
             edit: Some(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
                 task_id: task.into(),
@@ -655,7 +705,8 @@ impl<'a> Row<'a> {
     /// The folder agent `name` works in.
     fn folder(&self, name: &str) -> PathBuf {
         let (machine, agent) = self.key(name).split_once('/').unwrap();
-        let node = &self.world.machine(machine).node;
+        let on = self.world.machine(machine);
+        let node = &on.node;
         let list = node.supervisor.lock().unwrap().list();
         let agent = list.into_iter().find(|v| v.id.as_str() == agent);
         agent.unwrap().worktree
@@ -668,6 +719,7 @@ impl<'a> Row<'a> {
     }
 
     fn task(&self, id: &str) -> v1::TaskSnapshot {
+        self.hub_knows(|| self.tasks().iter().any(|t| t.task_id == id));
         let mut tasks = self.tasks().into_iter();
         tasks.find(|t| t.task_id == id).unwrap()
     }
@@ -677,16 +729,16 @@ impl<'a> Row<'a> {
         self.hand("lead")
             .call("task_create", serde_json::json!({ "title": title }));
         let mut id = None;
-        wait("the card on the shared board", || {
+        wait("the card on the row's board", || {
             id = self
                 .tasks()
                 .into_iter()
-                .find(|t| t.title == title && t.local_board_node_id.is_empty())
+                .find(|t| t.title == title && t.local_board_node_id == self.writer)
                 .map(|t| t.task_id);
             id.is_some()
         });
         let id = id.unwrap();
-        self.world.command(to_do(self.project, id.clone()));
+        self.command(to_do(self.project, id.clone()));
         id
     }
 
@@ -748,13 +800,21 @@ impl<'a> Row<'a> {
                     "{}; held by {:?}, steps {:?}, typed {:?}",
                     self.where_a_prompt_stays(hand),
                     self.task(task).claimed_by_agent_id,
-                    flow_steps_in(self.events(), task),
+                    self.steps(task),
                     String::from_utf8_lossy(&text)
                 )
             },
         );
+        self.hub_knows(|| self.task(task).claimed_by_agent_id == hand.key);
         assert_eq!(self.task(task).claimed_by_agent_id, hand.key);
         hand.prompts(task).remove(nth - 1)
+    }
+
+    /// On the hub's board what is claimed is claimed before it is typed. A machine's own board is ahead of the hub, which hears it after.
+    fn hub_knows(&self, there: impl FnMut() -> bool) {
+        if !self.writer.is_empty() {
+            wait("the hub told by the board's machine", there);
+        }
     }
 
     /// The review card of `task` that is not archived, once the leader's machine has it.
@@ -778,13 +838,33 @@ impl<'a> Row<'a> {
 
     fn decide(&self, task: &str, decision: v1::TaskReviewDecision) {
         let report_revision = self.task(task).review.unwrap().report_revision;
-        self.world
-            .command(Cmd::TaskReviewDecide(v1::TaskReviewDecide {
-                project_id: self.project.into(),
-                task_id: task.into(),
+        let (project_id, task_id) = (self.project.to_string(), task.to_string());
+        let decision = decision as i32;
+        if self.writer.is_empty() {
+            self.command(Cmd::TaskReviewDecide(v1::TaskReviewDecide {
+                project_id,
+                task_id,
                 report_revision,
-                decision: decision as i32,
+                decision,
             }));
+            return;
+        }
+        // On a machine's own board the owner's device signs it.
+        let mut decide = v1::LocalTaskReviewDecide {
+            project_id,
+            task_id,
+            report_revision,
+            decision,
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "dev-1".into(),
+                nonce: format!("{:032x}", server::now_ms()),
+                expires_at_ms: server::now_ms() + 60_000,
+                signature: Vec::new(),
+            }),
+        };
+        let message = agora_protocol::local_review::signed_message(self.writer, &decide).unwrap();
+        decide.authorization.as_mut().unwrap().signature = self.world.ground.owner.sign(&message);
+        self.command(Cmd::LocalTaskReviewDecide(decide));
     }
 
     /// The hub's events of this project's cards: a card's id says nothing about its project.
@@ -801,8 +881,58 @@ impl<'a> Row<'a> {
         })
     }
 
+    /// The flow's steps in the card's history. A machine's own board keeps that history to itself and says it when asked.
+    fn steps(&self, task: &str) -> Vec<String> {
+        if self.writer.is_empty() {
+            return flow_steps_in(self.events(), task);
+        }
+        let socket = &self.world.machine(self.writer).again.cfg.socket.clone();
+        let read = agora_node::control::Client::connect(socket)
+            .unwrap()
+            .call(Cmd::TaskRead(v1::TaskRead {
+                project_id: self.project.into(),
+                task_id: task.into(),
+            }))
+            .unwrap()
+            .unwrap();
+        let Some(v1::command_ok::Result::TaskRead(read)) = read.result else {
+            panic!("{}: {read:?}", self.name);
+        };
+        // It keeps the newest 32 lines: a row that came near it would no longer be counted whole.
+        assert!(read.history.len() < 32, "{}: {task}", self.name);
+        let steps = read.history.into_iter();
+        steps
+            .filter(|e| e.kind() == v1::TaskHistoryKind::FlowStep)
+            .map(|e| e.text)
+            .collect()
+    }
+
+    /// Every card the project ever had, by its title: one in the archive is not on the board any more.
+    fn cards(&self) -> BTreeMap<String, String> {
+        use v1::event::Body;
+        use v1::local_task_board_changed::Task;
+        let of_project = |e: &v1::Event| match &e.body {
+            Some(Body::TaskChanged(c)) => c.project_id == self.project,
+            Some(Body::LocalTaskBoardChanged(c)) => c.project_id == self.project,
+            _ => false,
+        };
+        let events = self.world.events(of_project).into_iter();
+        let cards: BTreeMap<String, String> = events
+            .filter_map(|e| match e.body {
+                Some(Body::TaskChanged(c)) => Some((c.task_id, c.title)),
+                Some(Body::LocalTaskBoardChanged(c)) => match c.task {
+                    Some(Task::Upsert(row)) => Some((row.task_id, row.title)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert!(!cards.is_empty(), "{}: no card seen", self.name);
+        cards
+    }
+
     fn step(&self, task: &str, step: &str) -> bool {
-        let steps = flow_steps_in(self.events(), task);
+        let steps = self.steps(task);
         steps.iter().any(|s| s.starts_with(step))
     }
 
@@ -817,6 +947,7 @@ impl<'a> Row<'a> {
         wait(&format!("{}: prompt {nth} of {task}", self.name), || {
             names.iter().map(typed).sum::<usize>() == nth
         });
+        self.hub_knows(|| !self.task(task).claimed_by_agent_id.is_empty());
         let holder = self.task(task).claimed_by_agent_id;
         let held = names.iter().find(|n| self.hands[**n].key == holder);
         held.unwrap_or_else(|| panic!("{}: {task} is with {holder:?}", self.name))
@@ -873,12 +1004,12 @@ impl<'a> Row<'a> {
 
     /// Whether the last step in the history of `task` ended its run, as it does for a card that is gone.
     fn task_is_out_of_the_flow(&self, task: &str) -> bool {
-        let steps = flow_steps_in(self.events(), task);
+        let steps = self.steps(task);
         steps.last().is_some_and(|s| s.contains("· task_gone"))
     }
 
     fn archive(&self, task: &str) {
-        self.world.command(Cmd::BoardEdit(v1::BoardEdit {
+        self.command(Cmd::BoardEdit(v1::BoardEdit {
             project_id: self.project.into(),
             edit: Some(v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
                 task_id: task.into(),
@@ -904,6 +1035,29 @@ impl<'a> Row<'a> {
         ran.lines().count()
     }
 
+    /// Puts `name`, a structured agent on `alpha`, into a turn that lasts until [`Self::turn_over`].
+    fn keep_busy(&self, name: &str) {
+        let agent = self.key(name).split_once('/').unwrap().1.to_string();
+        let socket = &self.world.alpha.get().again.cfg.socket.clone();
+        agora_node::control::Client::connect(socket)
+            .unwrap()
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                agent_id: agent,
+                text: "hold:busy".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+    }
+
+    fn turn_over(&self, name: &str) {
+        let folder = self.folder(name);
+        std::fs::write(folder.join("go.txt"), "").unwrap();
+        wait("the agent's turn over", || {
+            folder.join("later.txt").exists()
+        });
+    }
+
     /// Checks that start from now on run until this file is gone.
     fn hold_checks(&self) -> PathBuf {
         let hold = PathBuf::from(format!("{}.hold", self.checks.display()));
@@ -914,7 +1068,7 @@ impl<'a> Row<'a> {
     /// Waits for the `nth` review of `task` to be typed to the reviewer, and says its card.
     fn asked(&mut self, task: &str, nth: usize) -> String {
         wait("the review", || {
-            let steps = flow_steps_in(self.events(), task);
+            let steps = self.steps(task);
             let looks = steps.iter().filter(|s| s.starts_with("look · given ·"));
             looks.count() == nth
         });
@@ -965,28 +1119,29 @@ impl<'a> Row<'a> {
             assert_eq!(before, heard, "{}: a word after the end", self.name);
         }
         let (mut checks, mut gives, mut given) = (0, 0, 0);
-        // Every card the project ever had: one in the archive is not on the board any more.
-        let mut cards = BTreeMap::new();
-        for e in self.events() {
-            if let Some(v1::event::Body::TaskChanged(c)) = e.body {
-                cards.insert(c.task_id, c.title);
-            }
-        }
+        let cards = self.cards();
         for (id, title) in &cards {
             let what = format!("{}: {title} ({id})", self.name);
-            let steps = flow_steps_in(self.events(), id);
+            let steps = self.steps(id);
             let counted = |text: &str| steps.iter().filter(|s| s.contains(text)).count();
             // The give of a review stands in the work's history.
             gives += counted(" · given ·");
             checks += counted("tests · passed ·") + counted("tests · failed ·");
-            let claims = claims_in(self.events(), id);
-            given += claims.len();
             let typed: BTreeMap<&str, usize> = self
                 .hands
                 .values()
                 .map(|h| (h.key.as_str(), h.prompts(id).len()))
                 .filter(|(_, n)| *n > 0)
                 .collect();
+            if !self.writer.is_empty() {
+                // A machine's own board tells the hub how its cards stand now, not each claim: there what was typed is counted against
+                // the flow's gives.
+                assert!(self.taken_back.is_empty(), "{what}");
+                given += typed.values().sum::<usize>();
+                continue;
+            }
+            let claims = claims_in(self.events(), id);
+            given += claims.len();
             let mut claimed: BTreeMap<&str, usize> = BTreeMap::new();
             for c in &claims {
                 *claimed.entry(c.as_str()).or_default() += 1;
@@ -1018,6 +1173,11 @@ impl<'a> Row<'a> {
     }
 }
 
+/// The machine whose own board the rows `own-…` are on; all their agents run there.
+const OWN: &str = "alpha";
+/// The rows on that board with Review on.
+const OWN_WITH_REVIEW: &[&str] = &["own-plain"];
+
 const AGENTS: &[(&str, &str, TeamRole)] = &[
     ("lead", "beta", TeamRole::Leader),
     ("dev", "alpha", TeamRole::Developer),
@@ -1026,7 +1186,11 @@ const AGENTS: &[(&str, &str, TeamRole)] = &[
 
 /// Row 1: two cards one after the other, all the way, the reviewer on the other machine.
 fn the_plain_way(world: &World) -> Row<'_> {
-    let mut row = Row::new(world, "plain", AGENTS);
+    the_plain_way_on(world, "plain")
+}
+
+fn the_plain_way_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
+    let mut row = Row::new(world, name, AGENTS);
     row.review(true);
     row.enable(PLAIN);
     let cards = [row.add("One"), row.add("Two")];
@@ -1058,7 +1222,11 @@ fn the_plain_way(world: &World) -> Row<'_> {
 
 /// Row 2: the reviewer gives the work back with a reason; the developer gets that reason, works on, and a new review passes.
 fn the_reviewer_gives_it_back(world: &World) -> Row<'_> {
-    let mut row = Row::new(world, "back", AGENTS);
+    the_reviewer_gives_it_back_on(world, "back")
+}
+
+fn the_reviewer_gives_it_back_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
+    let mut row = Row::new(world, name, AGENTS);
     row.enable(&without_review());
     let card = row.add("One");
     let first = row.work_and_ask(&card, 1);
@@ -1116,12 +1284,60 @@ fn the_check_fails_with_review_on(world: &World) -> Row<'_> {
 
 /// Row 10: the only agent that may review did the work itself: the run waits for the owner, and the leader hears it once.
 fn nobody_else_may_review(world: &World) -> Row<'_> {
-    let mut row = Row::new(world, "author", AGENTS);
+    nobody_else_may_review_on(world, "author")
+}
+
+fn nobody_else_may_review_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
+    let mut row = Row::new(world, name, AGENTS);
     row.enable_with(&without_review(), TeamRole::Developer, None);
     let card = row.add("One");
     row.typed("dev", &card, 1);
     row.hand("dev").report(&card);
     row.pauses_once(&card, REFUSED);
+    row.closing_look();
+    row
+}
+
+/// Row 11: the person accepts the work while its review is still out: their word counts, the flow asks for no other and goes on to what
+/// follows it. The review reported after that moves nothing.
+fn the_person_accepts_early(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "accepts", AGENTS);
+    row.review(true);
+    row.enable(PLAIN);
+    let card = row.add("One");
+    let review = row.work_and_ask(&card, 1);
+    row.decide(&card, v1::TaskReviewDecision::Accept);
+    row.leader_hears(&[ALL_THE_WAY]);
+    assert!(row.task(&card).done);
+    row.hand("rev").report(&review);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    row.leader_hears(&[ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
+/// Row 11: the person returns the work while its review is still out: the flow gives the card anew at once and does not wait for that
+/// review, which reported later stands for nothing: the new work gets a review of its own.
+fn the_person_returns_early(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "returns", AGENTS);
+    row.review(true);
+    row.enable(PLAIN);
+    let card = row.add("One");
+    let first = row.work_and_ask(&card, 1);
+    row.decide(&card, v1::TaskReviewDecision::Return);
+    row.typed("dev", &card, 2);
+    row.hand("rev").report(&first);
+    row.hand("dev").report(&card);
+    wait("a review of the new work", || row.review_of(&card) != first);
+    let second = row.asked(&card, 2);
+    row.hand("rev").report(&second);
+    wait("the person asked", || {
+        row.task(&card)
+            .flow_run
+            .is_some_and(|r| r.step_id == "decide")
+    });
+    row.decide(&card, v1::TaskReviewDecision::Accept);
+    row.leader_hears(&[ALL_THE_WAY]);
     row.closing_look();
     row
 }
@@ -1139,7 +1355,7 @@ fn the_card_is_archived(world: &World) -> Row<'_> {
     let review = row.asked(&next, 1);
     row.hand("rev").report(&review);
     row.leader_hears(&[ALL_THE_WAY]);
-    let steps = flow_steps_in(row.events(), &gone);
+    let steps = row.steps(&gone);
     assert!(!steps.iter().any(|s| s.starts_with("tell")), "{steps:?}");
     row.closing_look();
     row
@@ -1297,9 +1513,13 @@ fn handed_on_to_somebody_else(world: &World) -> Row<'_> {
 /// Row 5: the developer's session ends with the card in its hands: the card goes to Blocked and the leader hears why, once; it is not
 /// given again by itself, and the next card goes to the other developer.
 fn the_developer_ends(world: &World) -> Row<'_> {
+    the_developer_ends_on(world, "ended")
+}
+
+fn the_developer_ends_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
     let mut agents = AGENTS.to_vec();
     agents.push(("dev2", "beta", TeamRole::Developer));
-    let mut row = Row::new(world, "ended", &agents);
+    let mut row = Row::new(world, name, &agents);
     row.enable(&without_review());
     let (left, next) = (row.add("Left"), row.add("Next"));
     let first = row.given_to(&left, &["dev", "dev2"]);
@@ -1421,7 +1641,7 @@ fn the_checks_machine_is_paused(world: &World) -> Row<'_> {
     row.enable(&without_review());
     let card = row.add("One");
     row.typed("dev", &card, 1);
-    let node = &world.alpha.again.cfg.socket;
+    let node = &world.alpha.get().again.cfg.socket.clone();
     let tell = |c: Cmd| {
         let answer = agora_node::control::Client::connect(node).unwrap().call(c);
         answer.unwrap().unwrap()
@@ -1519,6 +1739,10 @@ enum LetGo {
     Stop,
     PolicyOff,
     Expiry,
+    /// Its machine stops and starts again (row 6).
+    Restart,
+    /// Not at all: the hub ends and starts again (row 7).
+    HubRestart,
     /// Not at all: the owner confirms the flow in force unchanged.
     Confirmed,
 }
@@ -1529,18 +1753,8 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
     let mut agents = AGENTS.to_vec();
     agents[1].1 = "alpha chat";
     let mut row = Row::new(world, name, &agents);
-    let agent = row.key("dev").split_once('/').unwrap().1.to_string();
-    let socket = &world.alpha.again.cfg.socket;
-    agora_node::control::Client::connect(socket)
-        .unwrap()
-        .call(Cmd::AgentPrompt(v1::AgentPrompt {
-            agent_id: agent,
-            text: "hold:busy".into(),
-            ..Default::default()
-        }))
-        .unwrap()
-        .unwrap();
-    let policy = world.alpha.again.cfg.data_dir.clone();
+    row.keep_busy("dev");
+    let policy = world.alpha.get().again.cfg.data_dir.clone();
     let policy = policy.join(agora_node::daemon::POLICY_FILE);
     let flow = without_review();
     if how == LetGo::Expiry {
@@ -1556,9 +1770,11 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
         LetGo::Stop => row.stop_flow(),
         LetGo::PolicyOff => std::fs::write(&policy, "flow = off\n").unwrap(),
         LetGo::Expiry => {}
+        LetGo::Restart => row.restart("alpha"),
+        LetGo::HubRestart => world.hub_away(|| {}),
         LetGo::Confirmed => row.enable(&flow),
     }
-    if how == LetGo::Confirmed {
+    if matches!(how, LetGo::Confirmed | LetGo::HubRestart) {
         // Long enough for a give the machine took back to reach the board.
         std::thread::sleep(std::time::Duration::from_secs(3));
         assert_eq!(row.task(&card).claimed_by_agent_id, row.key("dev"));
@@ -1568,24 +1784,22 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
         });
         row.taken_back.insert(card.clone(), 1);
     }
-    let folder = row.folder("dev");
-    std::fs::write(folder.join("go.txt"), "").unwrap();
-    wait("the agent's turn over", || {
-        folder.join("later.txt").exists()
-    });
-    if how != LetGo::Confirmed {
+    row.turn_over("dev");
+    let goes_on = matches!(how, LetGo::Confirmed | LetGo::HubRestart);
+    if !goes_on {
         std::thread::sleep(std::time::Duration::from_secs(1));
         assert!(row.hands["dev"].prompts(&card).is_empty());
     }
-    if how == LetGo::PolicyOff {
+    if matches!(how, LetGo::PolicyOff | LetGo::Restart) {
         // The machine's word alone: the flow goes on, and the card it could not give waits for a person, who gives it back to the flow.
+        // After a restart the flow could give it once more by itself (ADR-0169 Amendment I, Proposed); today it does not.
         wait("the leader told", || {
             row.hand("lead").flow_notices() == [format!("{BLOCKED}{card}")]
         });
         std::fs::write(&policy, "flow = give_and_check\n").unwrap();
         std::thread::sleep(std::time::Duration::from_secs(1));
-        world.command(to_do(row.project, card.clone()));
-    } else if how != LetGo::Confirmed {
+        row.command(to_do(row.project, card.clone()));
+    } else if !goes_on {
         if how == LetGo::Expiry {
             row.hears_of_the_end();
         }
@@ -1617,6 +1831,17 @@ fn confirmed_with_a_give_queued(world: &World) -> Row<'_> {
     a_queued_give(world, "queue-again", LetGo::Confirmed)
 }
 
+/// Row 6: the machine stops with a give nobody has read, and gives the card back when it starts again: it goes to Blocked and the leader
+/// hears of it once; put back by a person, it is given once more.
+fn restarted_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-restart", LetGo::Restart)
+}
+
+/// Row 7: the hub ends with a give nobody has read and starts again: the card stays with its agent, which reads it once.
+fn the_hub_restarts_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-hub", LetGo::HubRestart)
+}
+
 fn policy_off_with_a_give_queued(world: &World) -> Row<'_> {
     a_queued_give(world, "queue-off", LetGo::PolicyOff)
 }
@@ -1628,6 +1853,12 @@ const ROWS: &[(&str, Body)] = &[
     ("fails", the_check_fails),
     ("fails-review", the_check_fails_with_review_on),
     ("author", nobody_else_may_review),
+    ("own-plain", |w| the_plain_way_on(w, "own-plain")),
+    ("own-back", |w| the_reviewer_gives_it_back_on(w, "own-back")),
+    ("own-author", |w| nobody_else_may_review_on(w, "own-author")),
+    ("own-ended", |w| the_developer_ends_on(w, "own-ended")),
+    ("accepts", the_person_accepts_early),
+    ("returns", the_person_returns_early),
     ("archived", the_card_is_archived),
     ("budget", the_budget_is_spent),
     ("inside", handed_on_then_todo),
@@ -1644,6 +1875,8 @@ const ROWS: &[(&str, Body)] = &[
 /// Rows that take the hub or a machine away from everybody: in a world of their own, one after the other.
 const ALONE: &[(&str, Body)] = &[
     ("queue-off", policy_off_with_a_give_queued),
+    ("queue-restart", restarted_with_a_give_queued),
+    ("queue-hub", the_hub_restarts_with_a_give_queued),
     ("hub", the_hub_is_away),
     // These take nothing away. All leaders above are on one machine, which takes at most 30 messages of flows a minute (t-15842).
     ("checks", the_checks_are_spent),

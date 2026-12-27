@@ -350,6 +350,18 @@ impl Served {
         ca_pem: &str,
         command: Cmd,
     ) -> v1::CommandResponse {
+        self.command_to("", addr, ca_pem, command)
+    }
+
+    /// [`Self::command`] for the board of the machine `node`, as the window sends it.
+    #[allow(dead_code)]
+    pub fn command_to(
+        &self,
+        node: &str,
+        addr: std::net::SocketAddr,
+        ca_pem: &str,
+        command: Cmd,
+    ) -> v1::CommandResponse {
         self.rt.block_on(async {
             use rustls::pki_types::pem::PemObject;
             use rustls::pki_types::{CertificateDer, ServerName};
@@ -393,7 +405,7 @@ impl Served {
             let req = v1::CommandRequest {
                 request_id: "owner".into(),
                 idempotency_key: String::new(),
-                target_node: String::new(),
+                target_node: node.into(),
                 command: Some(command),
             };
             client
