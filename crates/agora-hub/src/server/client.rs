@@ -1823,8 +1823,8 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
     for item in inflight {
         // F2783: the live path applies what an answer means beyond the window's reply (the dispatch settled, the agent's starter, the clone
         // followed, the owner's group word taken); a window that left must not lose them, so they are applied here from the answer.
-        let needs_wait = item.audit.is_some()
-            || item.audit_missing.is_some()
+        let recorded = !matches!(item.audit, Record::None);
+        let needs_wait = recorded
             || item.rollup.is_some()
             || item.dispatch_ref.is_some()
             || item.starter.is_some()
@@ -1882,7 +1882,7 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
         }
         // The rows go to a queue: this worker serves other windows too, and the store may be held. Nothing below awaits, so an ending known
         // here is written also when this task is dropped.
-        if item.audit_missing.is_none() && item.audit.is_none() {
+        if !recorded {
             // K14: terminal input that may roll up has no row yet; how it ended counts it or writes it.
             if let Some(key) = item.rollup {
                 let answer = outcome.as_ref().map_err(|code| code.as_str());
@@ -1897,17 +1897,10 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
             continue;
         }
         let end = match outcome {
-            Ok(r) => End::answer(r, item.fresh_command, item.approval_decision, now_ms()),
+            Ok(r) => End::answer(&r, item.fresh_command, item.approval_decision, now_ms()),
             Err(code) => End::Without(code),
         };
-        if let Some(row) = item.audit_missing {
-            hub.ended_rows().push(Row::Missing {
-                row: Box::new(row),
-                end,
-            });
-        } else if let Some(id) = item.audit {
-            hub.ended_rows().push(Row::Sent { id, end });
-        }
+        hub.ended_rows().ended(item.audit, end);
     }
     hub.ended_rows().settled().await;
 }

@@ -611,9 +611,36 @@ pub(crate) enum AuditDisposition<'a> {
 pub(crate) struct AuditLoss {
     count: std::sync::atomic::AtomicU64,
     logged_ms: std::sync::atomic::AtomicU64,
+    /// Rows that needed a second write.
+    delayed: std::sync::atomic::AtomicU64,
+    delayed_logged_ms: std::sync::atomic::AtomicU64,
 }
 
 impl AuditLoss {
+    pub(crate) fn note_delayed(&self, action: &str) {
+        let count = self
+            .delayed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(1);
+        let now = crate::server::now_ms();
+        let last = self
+            .delayed_logged_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= 60_000)
+            && self
+                .delayed_logged_ms
+                .compare_exchange(
+                    last,
+                    now,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+        {
+            crate::log_line!("audit.row_delayed[action={action},count={count}]");
+        }
+    }
+
     pub(crate) fn note(&self, action: &str, part: &str) {
         self.note_many(action, part, 1);
     }
@@ -764,12 +791,10 @@ pub struct Hub {
     store: Arc<SqliteStore>,
     /// Audit rows or outcomes still missing after their permitted write attempts.
     audit_loss: Arc<AuditLoss>,
-    /// The rows of commands whose window has left, written off the runtime's workers.
+    /// The audit rows of routed commands that a runtime worker does not write itself.
     ended_rows: Arc<crate::ended_rows::EndedRows>,
     audit_started_ms: u64,
     audit_process_start: u64,
-    audit_rows_delayed: std::sync::atomic::AtomicU64,
-    audit_delayed_logged_ms: std::sync::atomic::AtomicU64,
     /// Negative in-memory ids hold machine reports while a sent-row retry waits.
     missing_audit_id: std::sync::atomic::AtomicI64,
     /// At most one node event job is scheduled on the blocking pool per hub.
@@ -1188,8 +1213,6 @@ impl Hub {
             audit_started_ms: crate::server::now_ms(),
             audit_process_start: agora_platform::process_start_time(std::process::id())
                 .unwrap_or(0),
-            audit_rows_delayed: std::sync::atomic::AtomicU64::new(0),
-            audit_delayed_logged_ms: std::sync::atomic::AtomicU64::new(0),
             missing_audit_id: std::sync::atomic::AtomicI64::new(-1),
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
             recording_later: std::sync::atomic::AtomicBool::new(false),
@@ -1406,6 +1429,15 @@ impl Hub {
         crate::dispatch_ref::settle_answer(&self.dispatch_refs, self.store(), reference, done);
     }
 
+    /// The same behind the audit rows, off the runtime's workers: the store is in use.
+    pub(crate) fn dispatch_answered_later(&self, reference: Vec<u8>, done: bool) {
+        let (refs, store) = (Arc::clone(&self.dispatch_refs), self.shared_store());
+        self.ended_rows
+            .push(crate::ended_rows::Row::Then(Box::new(move || {
+                crate::dispatch_ref::settle_answer(&refs, &store, &reference, done);
+            })));
+    }
+
     /// ADR-0130 Amendment B: how many times `user`'s own notices changed (0 before any), for their windows to compare.
     pub fn personal_hint(&self, user: &str) -> u64 {
         self.personal_hints
@@ -1620,32 +1652,13 @@ impl Hub {
 
     /// Command audit writes that needed a retry.
     pub fn audit_rows_delayed(&self) -> u64 {
-        self.audit_rows_delayed
+        self.audit_loss
+            .delayed
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn note_delayed_audit(&self, action: &str) {
-        let count = self
-            .audit_rows_delayed
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .saturating_add(1);
-        let now = crate::server::now_ms();
-        let last = self
-            .audit_delayed_logged_ms
-            .load(std::sync::atomic::Ordering::Relaxed);
-        if (last == 0 || now.saturating_sub(last) >= 60_000)
-            && self
-                .audit_delayed_logged_ms
-                .compare_exchange(
-                    last,
-                    now,
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                )
-                .is_ok()
-        {
-            crate::log_line!("audit.row_delayed[action={action},count={count}]");
-        }
+        self.audit_loss.note_delayed(action);
     }
 
     pub(crate) fn note_lost_audit(&self, action: &str, part: &str) {
@@ -1741,14 +1754,6 @@ impl Hub {
 
     pub(crate) fn ended_rows(&self) -> &Arc<crate::ended_rows::EndedRows> {
         &self.ended_rows
-    }
-
-    pub(crate) fn record_missing_audit(
-        &self,
-        row: &crate::audit::MissingRow,
-        answer: crate::audit::MissingAnswer<'_>,
-    ) {
-        row.record_or_note(&self.store, answer, &self.audit_loss);
     }
 
     /// ADR-0108: the forgets owed to each node.
@@ -2435,9 +2440,8 @@ impl Hub {
         }
     }
 
-    /// K14: how an input that may roll up ended: an `ok` answer, with the agent still in the state it was in at the send, counts it in its
-    /// minute; anything else (a refusal, an error, the machine gone or late, an answer without a result, the agent's state changed
-    /// meanwhile) is its own row, written now with how it ended.
+    /// Tests: [`Self::audit_rollup_counted`], and the row of an input that is not counted written now.
+    #[cfg(test)]
     pub(crate) fn audit_rollup_answered(
         &self,
         candidate: crate::audit::RollupCandidate,
@@ -2455,8 +2459,9 @@ impl Hub {
         }
     }
 
-    /// The part of [`Self::audit_rollup_answered`] without the store: counts the input into its minute, or gives back what its own row
-    /// says.
+    /// K14: how an input that may roll up ended: an `ok` answer, with the agent still in the state it was in at the send, counts it in its
+    /// minute; anything else (a refusal, an error, the machine gone or late, an answer without a result, the agent's state changed
+    /// meanwhile) gives back what its own row says.
     pub(crate) fn audit_rollup_counted(
         &self,
         candidate: crate::audit::RollupCandidate,

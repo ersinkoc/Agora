@@ -27,6 +27,7 @@ use prost::Message;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::ca::Ca;
+use crate::ended_rows::Record;
 use crate::enroll::{EnrollError, Enrollment, Lockout};
 use crate::hub::Hub;
 use crate::projection::View;

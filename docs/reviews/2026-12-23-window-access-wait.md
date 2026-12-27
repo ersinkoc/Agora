@@ -16,4 +16,18 @@ With the fair queue, three isolated 64-window runs under that 20/25 ms hold gave
 
 The benefit gate measured a second window's 50 heartbeat replies while the first window sent commands and waited on the store, all on one hub runtime worker. With a steady 20/25 ms hold, the old path's heartbeat p95/max were 218 µs/121.2 ms and the queue's were 303 µs/76.9 ms. With a one-time 500 ms hold, old was 182 µs/519.0 ms and queued was 161 µs/0.233 ms. The low p95 reflects one large stall among 50 replies; the max captures the blocked window. This was one isolated run per path and scenario.
 
-The reply audit, GitHub grant verification, unanswered audit completion and takeover check still call the store synchronously on the window path. They are listed in [follow-ups](../backlog/follow-ups.md). This candidate changes only session access and the waiting behavior at the window's six entry points.
+The candidate left four other waits on the window path: the reply audit, GitHub grant verification, unanswered audit completion and the takeover check. It changed only session access and the waiting behavior at the window's six entry points.
+
+## The rows of answers (t-15856, 27 December 2026)
+
+A routed command has a `sent` row when it goes out and its end when the machine answers. Both were written on the runtime worker. They are still written there when nothing competes: the write then uses no busy timeout, so it never waits. When the store is in use, here or by another process, the row goes to the hub's one queue of rows (`crates/agora-hub/src/ended_rows.rs`), written in order off the workers. A command goes out at once in both cases. An answer still never leaves before its row: the window that asked waits for it, with everything else that window gets, and no other window does. An answer the machine has given is not turned into a timeout by that wait. A person's approval decision always goes through the queue.
+
+Release build, macOS arm64, one runtime worker, an in-memory store, ten alternating runs. One window has 100 commands on their way, the store is taken, and the 100 answers come; the other window sends 50 heartbeats. The numbers are medians of the ten runs, with the range of the longest wait.
+
+| | Before p50 / p95 / longest | After p50 / p95 / longest |
+|---|---|---|
+| Heartbeat, store held 20 of every 25 ms | 25 / 33 µs / 30.0 ms (22.6 to 30.7 ms) | 25 / 31 µs / 0.04 ms (0.03 to 1.7 ms) |
+| Heartbeat, store held once for 500 ms | 32 / 46 µs / 512 ms (502 to 512 ms) | 30 / 44 µs / 0.06 ms (0.05 to 0.32 ms) |
+| Command and answer, store free, 2,000 a run | 45 / 78 µs / 0.27 ms | 45 / 77 µs / 0.25 ms |
+
+With a free store the p50 was 45 to 46 µs before and 45 µs after in nine runs, 51 µs in one. `heartbeats_while_answers_wait_for_a_held_store` measures it. A free store on a slow disk is not mended: its rows are still written on the worker and hold up the other windows for as long as the disk takes. Rows of commands the hub answers itself are still written on the worker, and so are GitHub grant verification and the takeover check ([follow-ups](../backlog/follow-ups.md)).

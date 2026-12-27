@@ -217,6 +217,31 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
+/// How long a write of the hub waits for another process that writes.
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The hub's connection with no busy timeout; [`BUSY_WAIT`] is put back when this goes, by a return, an error or a panic.
+pub(crate) struct AtOnce<'a>(std::sync::MutexGuard<'a, Connection>);
+
+impl std::ops::Deref for AtOnce<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for AtOnce<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.0
+    }
+}
+
+impl Drop for AtOnce<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.busy_timeout(BUSY_WAIT);
+    }
+}
+
 pub struct SqliteStore {
     #[cfg(test)]
     audit_insert_fail_once: std::sync::atomic::AtomicBool,
@@ -340,6 +365,7 @@ impl SqliteStore {
     }
 
     fn init(mut conn: Connection) -> Result<Self, StoreError> {
+        conn.busy_timeout(BUSY_WAIT)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(StoreError(format!(
@@ -1544,6 +1570,17 @@ impl SqliteStore {
         self.conn
             .lock()
             .map_err(|_| StoreError("store lock poisoned".into()))
+    }
+
+    /// The connection for a write that waits for nobody, this process or another one; `None` while it is in use here.
+    pub(crate) fn at_once(&self) -> Result<Option<AtOnce<'_>>, StoreError> {
+        let Some(conn) = self.try_lock()? else {
+            return Ok(None);
+        };
+        // The guard first: from here on every way out puts the wait back.
+        let held = AtOnce(conn);
+        held.0.busy_timeout(std::time::Duration::ZERO)?;
+        Ok(Some(held))
     }
 
     #[cfg(test)]
@@ -2940,6 +2977,29 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// t-15856: a write that waits for nobody gives the connection its wait back, also when it panics.
+    #[test]
+    fn a_panic_in_a_direct_write_gives_the_wait_back() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let waits = |conn: &Connection| -> u32 {
+            conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = waits(&store.conn.lock().unwrap());
+        assert!(before > 0);
+        let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let conn = store.at_once().unwrap().unwrap();
+            assert_eq!(waits(&conn), 0);
+            panic!("a write that panics");
+        }));
+        assert!(wrote.is_err());
+        let conn = store
+            .conn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(waits(&conn), before);
     }
 
     fn tmpdir(name: &str) -> TmpDir {

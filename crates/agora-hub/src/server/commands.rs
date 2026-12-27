@@ -14,8 +14,7 @@ pub(super) struct Inflight {
         Option<Result<v1::CommandResponse, tokio::sync::oneshot::error::RecvError>>,
     pub(super) deadline: tokio::time::Instant,
     /// The audit row that says this command is on its way (ADR-0049); finished when the answer comes.
-    pub(super) audit: Option<i64>,
-    pub(super) audit_missing: Option<crate::audit::MissingRow>,
+    pub(super) audit: Record,
     /// A cached reply to a caller-supplied idempotency key cannot vouch for the current request's signer.
     pub(super) fresh_command: bool,
     pub(super) approval_decision: Option<crate::audit::ApprovalDecision>,
@@ -32,7 +31,7 @@ pub(super) struct Inflight {
     pub(super) quota_word: Option<crate::quota_words::Word>,
     pub(super) github_prepare: Option<Box<super::github_prepare::Pending>>,
     /// K14: terminal input that may roll up into its minute's audit row: no `sent` row was written for it (`audit` is `None`); its
-    /// answer counts it ([`Hub::audit_rollup_answered`]).
+    /// answer counts it ([`Hub::audit_rollup_counted`]).
     pub(super) rollup: Option<crate::audit::RollupCandidate>,
     /// t-3777: a member's `GrantList` or `GrantRevoke`, judged by the devices that are theirs. A list shows only the grants those
     /// devices signed (`Scope::confine_answer`). An end is held while the machine's own grant list is read and is sent only when
@@ -82,6 +81,31 @@ fn own_devices(hub: &Hub, user: &str) -> std::collections::BTreeSet<String> {
         .list_for(user)
         .map(|devices| devices.into_iter().map(|d| d.device_id).collect())
         .unwrap_or_default()
+}
+
+/// Writes the row that says a routed command is on its way, or hands it over while the store is in use.
+pub(super) fn record_sent(
+    hub: &Hub,
+    who: &crate::users::Access,
+    action: &str,
+    log_action: &str,
+    target: &crate::audit::Target<'_>,
+) -> Record {
+    let at_ms = now_ms();
+    hub.ended_rows().sent(
+        |audit| audit.record_target(&who.session, at_ms, &who.user, action, "sent", target),
+        || {
+            crate::audit::MissingRow::new(
+                at_ms,
+                &who.user,
+                &who.session,
+                action,
+                log_action,
+                target,
+            )
+        },
+        || hub.next_missing_audit_id(),
+    )
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -185,7 +209,7 @@ fn held_answer(
         deadline: tokio::time::Instant::now()
             + super::replica::COMPLETION_WAIT
             + Duration::from_secs(5),
-        audit: None,
+        audit: Record::None,
         fresh_command: false,
         approval_decision: None,
         confined: None,
@@ -196,7 +220,6 @@ fn held_answer(
         github_prepare: None,
         rollup: None,
         grant_check: None,
-        audit_missing: None,
     }
 }
 
@@ -284,27 +307,13 @@ where
                 held.deadline = tokio::time::Instant::now()
                     + crate::releases::KEEP_WAIT
                     + Duration::from_secs(30);
-                let at_ms = now_ms();
-                match crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    at_ms,
-                    &who.user,
+                held.audit = record_sent(
+                    hub,
+                    who,
                     "ReleaseKeep",
-                    "sent",
+                    "ReleaseKeep",
                     &crate::audit::Target::default(),
-                ) {
-                    Ok(id) => held.audit = Some(id),
-                    Err(_) => {
-                        hub.note_delayed_audit("ReleaseKeep");
-                        held.audit_missing = Some(crate::audit::MissingRow::basic(
-                            at_ms,
-                            &who.user,
-                            &who.session,
-                            "ReleaseKeep",
-                            "",
-                        ));
-                    }
-                }
+                );
                 inflight.push(held);
                 return Ok(());
             }
@@ -751,28 +760,8 @@ where
                     let mut held = held_answer(client_request_id.clone(), reply);
                     held.deadline = tokio::time::Instant::now() + super::task_transfer::ANSWER_WAIT;
                     held.fresh_command = true;
-                    let at_ms = now_ms();
-                    match crate::audit::Audit::new(hub.store()).record_target(
-                        &who.session,
-                        at_ms,
-                        &who.user,
-                        "TaskTransfer",
-                        "sent",
-                        &audit_target,
-                    ) {
-                        Ok(id) => held.audit = Some(id),
-                        Err(_) => {
-                            hub.note_delayed_audit("TaskTransfer");
-                            held.audit_missing = Some(crate::audit::MissingRow::new(
-                                at_ms,
-                                &who.user,
-                                &who.session,
-                                "TaskTransfer",
-                                "TaskTransfer",
-                                &audit_target,
-                            ));
-                        }
-                    }
+                    held.audit =
+                        record_sent(hub, who, "TaskTransfer", "TaskTransfer", &audit_target);
                     inflight.push(held);
                     return Ok(());
                 }
@@ -1314,8 +1303,7 @@ where
             reply,
             answered: None,
             deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
-            audit: None,
-            audit_missing: None,
+            audit: Record::None,
             fresh_command: req.idempotency_key.is_empty(),
             approval_decision: audit_target.approval_decision,
             confined: scope
@@ -1348,30 +1336,7 @@ where
             // K14: terminal input that may roll up is counted when it is answered, not written now.
             i.rollup = hub.audit_rollup_key(&req, &audit_target, &who.user, &who.session, now_ms());
             if i.rollup.is_none() {
-                let at_ms = now_ms();
-                match crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    at_ms,
-                    &who.user,
-                    &action,
-                    "sent",
-                    &audit_target,
-                ) {
-                    Ok(id) => i.audit = Some(id),
-                    Err(_) => {
-                        let mut missing = crate::audit::MissingRow::new(
-                            at_ms,
-                            &who.user,
-                            &who.session,
-                            &action,
-                            &command_name(&req),
-                            &audit_target,
-                        );
-                        hub.note_delayed_audit(missing.log_action());
-                        missing.hold_report(hub.store(), hub.next_missing_audit_id());
-                        i.audit_missing = Some(missing);
-                    }
-                }
+                i.audit = record_sent(hub, who, &action, &command_name(&req), &audit_target);
             }
             inflight.push(i);
         }
@@ -1424,36 +1389,34 @@ where
             continue;
         };
         let decided = done.approval_decision.is_some();
-        if let Some(id) = done.audit {
-            if crate::audit::Audit::new(hub.store())
-                .finish_response(id, &r, done.fresh_command, done.approval_decision, now_ms())
-                .is_err()
-            {
-                hub.note_lost_audit("routed", "finish_or_report_missing");
-            }
-        } else if let Some(missing) = &done.audit_missing {
-            hub.record_missing_audit(
-                missing,
-                crate::audit::MissingAnswer::Response {
-                    response: &r,
-                    fresh: done.fresh_command,
-                    decision: done.approval_decision,
-                    at_ms: now_ms(),
-                },
-            );
-        } else if let Some(key) = done.rollup.clone() {
-            hub.audit_rollup_answered(key, Ok(&r), now_ms());
+        let mut handed = hub.ended_rows().answered(
+            std::mem::replace(&mut done.audit, Record::None),
+            &r,
+            done.fresh_command,
+            done.approval_decision,
+            now_ms(),
+        );
+        if let Some((key, outcome)) = done
+            .rollup
+            .take()
+            .and_then(|key| hub.audit_rollup_counted(key, Ok(&r)))
+        {
+            handed = hub.ended_rows().unrolled(key, now_ms(), outcome);
         }
         // ADR-0130 Amendment B: the dispatch happened only when the node says so with its result (a refusal, a lost node or a
         // timeout is not one).
-        if let Some(reference) = &done.dispatch_ref {
+        if let Some(reference) = done.dispatch_ref.take() {
             let dispatched = matches!(
                 &r.result,
                 Some(command_response::Result::Ok(v1::CommandOk {
                     result: Some(command_ok::Result::TaskDispatch(_))
                 }))
             );
-            hub.dispatch_answered(reference, dispatched);
+            if handed {
+                hub.dispatch_answered_later(reference, dispatched);
+            } else {
+                hub.dispatch_answered(&reference, dispatched);
+            }
         }
         // A subscription the node refused (or never answered) leaves no relay behind.
         if let (Some(stream), true) = (
@@ -1461,6 +1424,10 @@ where
             !matches!(r.result, Some(command_response::Result::Ok(_))),
         ) {
             hub.router().drop_relay(&done.node, stream);
+        }
+        if handed {
+            // This window alone waits for its row, and the queue has it: a window that leaves meanwhile loses nothing.
+            hub.ended_rows().settled().await;
         }
         // ADR-0086 section 2 (t-947 4d-3): a person's approval decision, its audit row written just above, is confirmed once a
         // standby holds it (a refusal, or no standby, goes now).

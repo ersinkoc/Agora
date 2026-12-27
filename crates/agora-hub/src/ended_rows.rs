@@ -1,18 +1,44 @@
-//! The activity log rows of commands whose window has left (`server::client::finish_unanswered`), written off the runtime's workers: a
-//! store held by another writer must not hold up the other windows of the same worker.
+//! The activity log rows of routed commands, written off the runtime's workers: a store held by another writer must not hold up the other
+//! windows of the same worker. A window that left (`server::client::finish_unanswered`) hands every row over; a live one
+//! (`server::commands::answer_ready`) only when the store is in use, and its answer waits for its row ([`EndedRows::settled`]).
+//! Nothing is ever left out for want of room: a waiting command counts among its window's `MAX_INFLIGHT`, which bounds the queue.
 //!
 //! One queue for the whole hub, written in order by one blocking job at a time. Taking a row in is not an `await`: a task dropped in the
 //! middle of a clean-up leaves no row behind that it already knew the end of. A stop writes what is queued
 //! (`server::flush_audit_rollups_at_stop`); a row the process still ends without writing is counted as lost, like any other.
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 
 use agora_protocol::v1::{self, command_ok, command_response, CommandResponse};
 use agora_protocol::ErrorCode;
 
 use crate::audit::{ApprovalDecision, Audit, MissingAnswer, MissingRow, RollupKey};
 use crate::hub::AuditLoss;
-use crate::store::SqliteStore;
+use crate::store::{SqliteStore, StoreError};
+
+/// Where a routed command's row stands (ADR-0049).
+pub(crate) enum Record {
+    /// It has none: not written down, or terminal input that may roll up.
+    None,
+    /// The row that says `sent`.
+    Sent(i64),
+    /// That row could not be written; the whole one is written with the answer.
+    Missing(Box<MissingRow>),
+    /// That row is in the queue. The command's end goes there too, behind it.
+    Queued(Arc<First>),
+}
+
+/// A `sent` row in the queue and, once its turn came, its id (`None`: it could not be written).
+pub(crate) struct First {
+    row: MissingRow,
+    id: OnceLock<Option<i64>>,
+}
+
+impl First {
+    fn id(&self) -> Option<i64> {
+        self.id.get().copied().flatten()
+    }
+}
 
 /// How a command ended, for its row.
 pub(crate) enum End {
@@ -29,21 +55,21 @@ pub(crate) enum End {
 impl End {
     /// `response` without the parts no row reads (a file's content can be megabytes, and the store can be held for seconds).
     pub(crate) fn answer(
-        response: CommandResponse,
+        response: &CommandResponse,
         fresh: bool,
         decision: Option<ApprovalDecision>,
         at_ms: u64,
     ) -> Self {
-        let result = response.result.map(|result| match result {
+        let result = response.result.as_ref().map(|result| match result {
             command_response::Result::Ok(v1::CommandOk {
                 result: Some(command_ok::Result::AgentPromptBound(receipt)),
             }) => command_response::Result::Ok(v1::CommandOk {
-                result: Some(command_ok::Result::AgentPromptBound(receipt)),
+                result: Some(command_ok::Result::AgentPromptBound(receipt.clone())),
             }),
             command_response::Result::Ok(_) => {
                 command_response::Result::Ok(v1::CommandOk::default())
             }
-            refused => refused,
+            refused => refused.clone(),
         });
         Self::Answer {
             response: Box::new(CommandResponse {
@@ -62,6 +88,12 @@ pub(crate) enum Row {
     Sent { id: i64, end: End },
     /// The row that could not be written when the command was sent.
     Missing { row: Box<MissingRow>, end: End },
+    /// A row that says `sent`.
+    First(Arc<First>),
+    /// The end of a command whose `sent` row was queued before it.
+    Queued { first: Arc<First>, end: End },
+    /// Whatever else of an answer needs the store, in its place among the rows.
+    Then(Box<dyn FnOnce() + Send>),
     /// Terminal input that does not count into its minute.
     Unrolled {
         key: RollupKey,
@@ -110,11 +142,109 @@ impl EndedRows {
         }
     }
 
-    /// Everything pushed so far is written, or counted as lost.
+    /// Resolves once everything pushed so far is written, or counted as lost.
     pub(crate) async fn settled(self: &Arc<Self>) {
         let (done, wait) = tokio::sync::oneshot::channel();
         self.push(Row::Settled(done));
         let _ = wait.await;
+    }
+
+    /// Writes with `write` on this worker when nothing competes: no row waits and the store is free. `None`: the store is in use.
+    ///
+    /// An error is no loss yet, whatever it says: with no wait, SQLite can answer "busy" to any statement (a read, the commit), not only
+    /// to the first lock. `write` is one transaction, rolled back by its drop when it fails, so nothing of it is in the store and the
+    /// row is handed over (or kept for its answer): the queue writes it with the usual wait, and counts it when that fails too.
+    fn at_once<T>(
+        &self,
+        write: impl FnOnce(&Audit<'_>) -> Result<T, StoreError>,
+    ) -> Option<Result<T, StoreError>> {
+        let _one = match self.writing.try_lock() {
+            Ok(one) => one,
+            Err(TryLockError::Poisoned(one)) => one.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        if !locked(&self.queue).is_empty() {
+            return None;
+        }
+        let audit = Audit::at_once(&self.store);
+        let wrote = write(&audit);
+        (!audit.missed()).then_some(wrote)
+    }
+
+    /// The row that a command of `who` is on its way. `row` makes the one to hand over or keep; its `held` id stands for it meanwhile.
+    pub(crate) fn sent(
+        self: &Arc<Self>,
+        write: impl FnOnce(&Audit<'_>) -> Result<i64, StoreError>,
+        row: impl FnOnce() -> MissingRow,
+        held: impl FnOnce() -> i64,
+    ) -> Record {
+        let wrote = self.at_once(write);
+        if let Some(Ok(id)) = wrote {
+            return Record::Sent(id);
+        }
+        let mut row = row();
+        row.hold_report(&self.store, held());
+        if wrote.is_some() {
+            self.loss.note_delayed(row.log_action());
+            return Record::Missing(Box::new(row));
+        }
+        let first = Arc::new(First {
+            row,
+            id: OnceLock::new(),
+        });
+        self.push(Row::First(Arc::clone(&first)));
+        Record::Queued(first)
+    }
+
+    /// How a live window's command ended. `true`: handed over, so the answer waits for [`Self::settled`]. A person's decision always is:
+    /// its end can bring a machine's report with it, a second row.
+    pub(crate) fn answered(
+        self: &Arc<Self>,
+        record: Record,
+        response: &CommandResponse,
+        fresh: bool,
+        decision: Option<ApprovalDecision>,
+        at_ms: u64,
+    ) -> bool {
+        let id = match &record {
+            Record::None => return false,
+            Record::Sent(id) => Some(*id),
+            Record::Queued(first) => first.id(),
+            Record::Missing(_) => None,
+        };
+        if let Some(id) = id.filter(|_| decision.is_none()) {
+            let wrote =
+                self.at_once(|audit| audit.finish_response(id, response, fresh, None, at_ms));
+            if matches!(wrote, Some(Ok(()))) {
+                return false;
+            }
+        }
+        self.ended(record, End::answer(response, fresh, decision, at_ms));
+        true
+    }
+
+    /// Hands over how a command ended.
+    pub(crate) fn ended(self: &Arc<Self>, record: Record, end: End) {
+        self.push(match record {
+            Record::None => return,
+            Record::Sent(id) => Row::Sent { id, end },
+            Record::Missing(row) => Row::Missing { row, end },
+            Record::Queued(first) => Row::Queued { first, end },
+        });
+    }
+
+    /// Terminal input that does not count into its minute, from a live window. `true`: handed over.
+    pub(crate) fn unrolled(self: &Arc<Self>, key: RollupKey, at_ms: u64, outcome: String) -> bool {
+        let wrote = self.at_once(|audit| audit.record_unrolled(&key, at_ms, &outcome));
+        if matches!(wrote, Some(Ok(_))) {
+            return false;
+        }
+        self.push(Row::Unrolled {
+            key,
+            at_ms,
+            outcome,
+        });
+        true
     }
 
     /// Writes what is queued, in order. Blocks on the store.
@@ -140,16 +270,38 @@ impl EndedRows {
 
     fn lost(&self, left: VecDeque<Row>) {
         for row in left {
-            // Its sender goes with it, so whoever waited goes on.
-            if !matches!(row, Row::Settled(_)) {
-                self.loss.note(row.log_action(), "finish_or_report_missing");
+            match &row {
+                // Its sender goes with it, so whoever waited goes on.
+                Row::Settled(_) | Row::Then(_) => continue,
+                // One command is one loss, by its `sent` row.
+                Row::First(first) => drop(first.id.set(None)),
+                Row::Queued { first, .. } if first.id.get() == Some(&None) => continue,
+                _ => {}
             }
+            self.loss.note(row.log_action(), "finish_or_report_missing");
         }
     }
 
     fn write(&self, row: Row) {
         let audit = Audit::new(&self.store);
+        let row = match row {
+            Row::Queued { first, end } => match first.id() {
+                Some(id) => Row::Sent { id, end },
+                None => return self.write_missing(&first.row, &end),
+            },
+            row => row,
+        };
         match row {
+            Row::First(first) => {
+                let id = first.row.record_sent(&self.store).ok();
+                if id.is_none() {
+                    self.loss.note_delayed(first.row.log_action());
+                }
+                let _ = first.id.set(id);
+            }
+            // Turned into one of the two others above.
+            Row::Queued { .. } => {}
+            Row::Then(then) => then(),
             Row::Sent { id, end } => {
                 let finished = match &end {
                     End::Answer {
@@ -164,23 +316,7 @@ impl EndedRows {
                     self.loss.note("routed", "finish_or_report_missing");
                 }
             }
-            Row::Missing { row, end } => {
-                let answer = match &end {
-                    End::Answer {
-                        response,
-                        fresh,
-                        decision,
-                        at_ms,
-                    } => MissingAnswer::Response {
-                        response,
-                        fresh: *fresh,
-                        decision: *decision,
-                        at_ms: *at_ms,
-                    },
-                    End::Without(code) => MissingAnswer::Error(code.as_str()),
-                };
-                row.record_or_note(&self.store, answer, &self.loss);
-            }
+            Row::Missing { row, end } => self.write_missing(&row, &end),
             Row::Unrolled {
                 key,
                 at_ms,
@@ -197,12 +333,31 @@ impl EndedRows {
             Row::Panics => std::panic::resume_unwind(Box::new("a row that panics")),
         }
     }
+
+    fn write_missing(&self, row: &MissingRow, end: &End) {
+        let answer = match end {
+            End::Answer {
+                response,
+                fresh,
+                decision,
+                at_ms,
+            } => MissingAnswer::Response {
+                response,
+                fresh: *fresh,
+                decision: *decision,
+                at_ms: *at_ms,
+            },
+            End::Without(code) => MissingAnswer::Error(code.as_str()),
+        };
+        row.record_or_note(&self.store, answer, &self.loss);
+    }
 }
 
 impl Row {
     fn log_action(&self) -> &str {
         match self {
             Self::Missing { row, .. } => row.log_action(),
+            Self::First(first) | Self::Queued { first, .. } => first.row.log_action(),
             Self::Unrolled { .. } => "TerminalInput",
             _ => "routed",
         }

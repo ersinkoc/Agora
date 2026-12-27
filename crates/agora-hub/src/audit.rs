@@ -159,20 +159,6 @@ impl MissingAnswer<'_> {
 }
 
 impl MissingRow {
-    pub(crate) fn basic(at_ms: u64, who: &str, session: &str, action: &str, node: &str) -> Self {
-        Self::new(
-            at_ms,
-            who,
-            session,
-            action,
-            action,
-            &Target {
-                node,
-                ..Target::default()
-            },
-        )
-    }
-
     pub(crate) fn new(
         at_ms: u64,
         who: &str,
@@ -239,11 +225,30 @@ impl MissingRow {
         store: &SqliteStore,
         answer: MissingAnswer<'_>,
     ) -> Result<MissingRecorded, StoreError> {
-        let audit = Audit::new(store);
         // Replay the normal sent and finish steps. The first one keeps the
         // original send time; the second preserves signer_verified and the
         // separate approval-decision row on a fresh accepted command.
-        let id = audit.record_target(
+        let id = self.record_sent(store)?;
+        let audit = Audit::new(store);
+        let finished = match answer {
+            MissingAnswer::Response {
+                response,
+                fresh,
+                decision,
+                at_ms,
+            } => audit.finish_response(id, response, fresh, decision, at_ms),
+            MissingAnswer::Error(code) => audit.finish(id, code),
+        };
+        Ok(if finished.is_ok() {
+            MissingRecorded::Complete
+        } else {
+            MissingRecorded::FinishFailed
+        })
+    }
+
+    /// The row that says `sent`, with the time the command was sent.
+    pub(crate) fn record_sent(&self, store: &SqliteStore) -> Result<i64, StoreError> {
+        let id = Audit::new(store).record_target(
             &self.session,
             self.at_ms,
             &self.who,
@@ -267,20 +272,7 @@ impl MissingRow {
                 decisions.sent(key, id);
             }
         }
-        let finished = match answer {
-            MissingAnswer::Response {
-                response,
-                fresh,
-                decision,
-                at_ms,
-            } => audit.finish_response(id, response, fresh, decision, at_ms),
-            MissingAnswer::Error(code) => audit.finish(id, code),
-        };
-        Ok(if finished.is_ok() {
-            MissingRecorded::Complete
-        } else {
-            MissingRecorded::FinishFailed
-        })
+        Ok(id)
     }
 
     /// If even the final row cannot be kept, free the pending decision. A
@@ -673,6 +665,33 @@ pub fn rollup_count(action: &str) -> Option<u64> {
 
 pub struct Audit<'a> {
     store: &'a SqliteStore,
+    /// Set for a writer that waits for nobody ([`Audit::at_once`]): whether the store was in use, so that nothing was written.
+    missed: Option<std::cell::Cell<bool>>,
+}
+
+/// The connection of one write: with the store's usual wait, or with none.
+enum Held<'a> {
+    Waits(std::sync::MutexGuard<'a, rusqlite::Connection>),
+    AtOnce(crate::store::AtOnce<'a>),
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = rusqlite::Connection;
+    fn deref(&self) -> &rusqlite::Connection {
+        match self {
+            Self::Waits(conn) => conn,
+            Self::AtOnce(conn) => conn,
+        }
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut rusqlite::Connection {
+        match self {
+            Self::Waits(conn) => conn,
+            Self::AtOnce(conn) => conn,
+        }
+    }
 }
 
 struct AuditWriteError {
@@ -749,7 +768,47 @@ fn to_i64(v: u64) -> i64 {
 
 impl<'a> Audit<'a> {
     pub fn new(store: &'a SqliteStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            missed: None,
+        }
+    }
+
+    /// For a write on a runtime worker: it waits for nobody. While the store is in use, here or by another process, it writes nothing
+    /// and [`Self::missed`] says so; the caller then hands the row over ([`crate::ended_rows`]).
+    pub(crate) fn at_once(store: &'a SqliteStore) -> Self {
+        Self {
+            store,
+            missed: Some(std::cell::Cell::new(false)),
+        }
+    }
+
+    pub(crate) fn missed(&self) -> bool {
+        self.missed.as_ref().is_some_and(std::cell::Cell::get)
+    }
+
+    fn held(&self) -> Result<Held<'a>, StoreError> {
+        let Some(missed) = &self.missed else {
+            return self.store.lock().map(Held::Waits);
+        };
+        match self.store.at_once()? {
+            Some(conn) => Ok(Held::AtOnce(conn)),
+            None => {
+                missed.set(true);
+                Err(StoreError("the store is in use".into()))
+            }
+        }
+    }
+
+    /// The write transaction, its lock first. Another process that writes now is a miss too.
+    fn begin<'c>(&self, conn: &'c mut Held<'_>) -> rusqlite::Result<rusqlite::Transaction<'c>> {
+        crate::store::write_tx(conn).inspect_err(|e| {
+            if let (Some(missed), Some(rusqlite::ErrorCode::DatabaseBusy)) =
+                (&self.missed, e.sqlite_error_code())
+            {
+                missed.set(true);
+            }
+        })
     }
 
     /// Appends a row that no session made (the hub itself, the command line) and returns its id. `outcome` is `sent` for a command
@@ -1003,8 +1062,8 @@ impl<'a> Audit<'a> {
             )));
         }
         // The row and its link in one write transaction (ADR-0086 Amendment B): the lock first, as the chain's head is read.
-        let mut conn = self.store.lock().map_err(AuditWriteError::store)?;
-        let tx = crate::store::write_tx(&mut conn).map_err(AuditWriteError::sqlite)?;
+        let mut conn = self.held().map_err(AuditWriteError::store)?;
+        let tx = self.begin(&mut conn).map_err(AuditWriteError::sqlite)?;
         let id = insert_linked(&tx, session, at_ms, who, action, outcome, target)
             .map_err(AuditWriteError::sqlite)?;
         tx.commit().map_err(AuditWriteError::sqlite)?;
@@ -1206,7 +1265,7 @@ impl<'a> Audit<'a> {
     }
 
     fn settle(&self, id: i64, outcome: &str, accepted: bool) -> Result<(), StoreError> {
-        let mut conn = self.store.lock()?;
+        let mut conn = self.held()?;
         // A row no longer `sent` (answered already) is left as it is, without taking the write lock.
         let open: Option<String> = conn
             .prepare_cached("SELECT outcome FROM audit WHERE id = ?1")
@@ -1215,7 +1274,7 @@ impl<'a> Audit<'a> {
         if open.as_deref() != Some("sent") {
             return Ok(());
         }
-        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        let tx = self.begin(&mut conn).map_err(db)?;
         Self::settle_on(&tx, id, outcome, accepted)?;
         tx.commit().map_err(db)
     }
@@ -1624,6 +1683,58 @@ mod tests {
             assert_eq!(rows.len(), 1, "report before={report_before_answer}");
             assert_eq!(rows[0].outcome, "allowed_once:late");
         }
+    }
+
+    /// t-15856: a decision's first row waits in the queue, and the machine's own report of it comes in between: one row for the decision.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_report_between_a_decisions_send_and_its_row_makes_no_second_row() {
+        use crate::ended_rows::Record;
+        let hub = crate::hub::Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let resolve = v1::ApprovalResolve {
+            approved: true,
+            scope: ApprovalScope::Once as i32,
+            ..Default::default()
+        };
+        let decision = ApprovalDecision::new("run_command", &resolve).unwrap();
+        let target = Target {
+            node: "machine",
+            approval_decision: Some(decision),
+            approval_key: "machine/approval".into(),
+            agent_id: "agent".into(),
+            requested_device_id: "phone".into(),
+            ..Default::default()
+        };
+        let action = "ApprovalResolve";
+        let held = hub.store().lock().unwrap();
+        let row = hub.ended_rows().sent(
+            |audit| audit.record_target("session", 10, "eda", action, "sent", &target),
+            || MissingRow::new(10, "eda", "session", action, action, &target),
+            || hub.next_missing_audit_id(),
+        );
+        assert!(matches!(row, Record::Queued(_)));
+        let report = ReportedDecision {
+            at_ms: 11,
+            node: "machine".into(),
+            decision,
+            project_id: "project".into(),
+            agent_id: "agent".into(),
+            signer_device_id: "phone".into(),
+        };
+        let audit = Audit::new(hub.store());
+        audit.reported_at("machine/approval", report, 12).unwrap();
+        drop(held);
+        let ok = CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        let handed = hub
+            .ended_rows()
+            .answered(row, &ok, true, Some(decision), 30);
+        assert!(handed);
+        hub.ended_rows().settled().await;
+        let rows = audit.list(0, None, 10).unwrap();
+        let said: Vec<_> = rows.iter().map(|r| (&*r.action, &*r.outcome)).collect();
+        assert_eq!(said, [(action, "ok"), (decision.action, "allowed_once")]);
     }
 
     /// K18: a decision the machine reports gets one marked row: late after the routed command failed (whichever came first), from

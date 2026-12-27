@@ -5284,7 +5284,7 @@ mod audit_cleanup_tests {
                 client_request_id: String::new(),
                 node: "machine".into(),
                 relay: None,
-                audit: Some(id),
+                audit: Record::Sent(id),
                 fresh_command: true,
                 approval_decision: target.approval_decision,
                 reply,
@@ -5298,7 +5298,6 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
-                audit_missing: None,
             }],
         )
         .await;
@@ -5354,7 +5353,7 @@ mod audit_cleanup_tests {
             client_request_id: "decided".into(),
             node: "machine".into(),
             relay: None,
-            audit: Some(id),
+            audit: Record::Sent(id),
             fresh_command: true,
             approval_decision: target.approval_decision,
             reply,
@@ -5368,7 +5367,6 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
-            audit_missing: None,
         }];
         let (client, server) = tokio::io::duplex(64 * 1024);
         let accepting = tokio::spawn(async move {
@@ -5458,7 +5456,7 @@ mod audit_cleanup_tests {
                 client_request_id: "read".into(),
                 node: "n1".into(),
                 relay: None,
-                audit: None,
+                audit: Record::None,
                 fresh_command: true,
                 approval_decision: None,
                 reply,
@@ -5472,7 +5470,6 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
-                audit_missing: None,
             }];
             answer_ready(&mut conn, &mut inflight, &hub, Some(scope), &access)
                 .await
@@ -5536,7 +5533,7 @@ mod audit_cleanup_tests {
                 client_request_id: "pause".into(),
                 node: "n1".into(),
                 relay: None,
-                audit: None,
+                audit: Record::None,
                 fresh_command: true,
                 approval_decision: None,
                 reply,
@@ -5550,7 +5547,6 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
-                audit_missing: None,
             }];
             answer_ready(&mut conn, &mut inflight, &hub, scope, &|| None)
                 .await
@@ -5584,7 +5580,7 @@ mod audit_cleanup_tests {
             client_request_id: String::new(),
             node: "n".into(),
             relay: None,
-            audit: Some(audit),
+            audit: Record::Sent(audit),
             fresh_command: true,
             approval_decision: None,
             reply,
@@ -5598,7 +5594,6 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
-            audit_missing: None,
         };
         // The newer request listed in front of an older pending one (as answer_ready's swap_remove once left them, and as a held answer
         // with a later deadline can still be).
@@ -5643,7 +5638,7 @@ mod audit_cleanup_tests {
                 client_request_id: id.into(),
                 node: "n".into(),
                 relay: None,
-                audit: None,
+                audit: Record::None,
                 fresh_command: false,
                 approval_decision: None,
                 reply,
@@ -5657,7 +5652,6 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
-                audit_missing: None,
             });
         }
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -5827,7 +5821,7 @@ mod opening_tests {
             reply: rx,
             answered: Some(polled),
             deadline: tokio::time::Instant::now() + Duration::from_secs(5),
-            audit: Some(audit_id),
+            audit: Record::Sent(audit_id),
             fresh_command: false,
             approval_decision: None,
             confined: None,
@@ -5838,7 +5832,6 @@ mod opening_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
-            audit_missing: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -8637,7 +8630,7 @@ mod clone_progress_tests {
             client_request_id: id.into(),
             node: "laptop".into(),
             relay: None,
-            audit: None,
+            audit: Record::None,
             fresh_command: true,
             approval_decision: None,
             reply,
@@ -8651,7 +8644,6 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
-            audit_missing: None,
         };
         finish_unanswered(
             &hub,
@@ -8679,7 +8671,7 @@ mod clone_progress_tests {
             client_request_id: "clone".into(),
             node: "laptop".into(),
             relay: None,
-            audit: None,
+            audit: Record::None,
             fresh_command: true,
             approval_decision: None,
             reply,
@@ -8693,7 +8685,6 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
-            audit_missing: None,
         }];
         let (_window, mut conn) = pair().await;
         let access = || None;

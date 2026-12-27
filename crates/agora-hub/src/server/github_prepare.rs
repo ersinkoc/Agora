@@ -6,36 +6,14 @@ use crate::{
     users::{Access, Role},
 };
 
-fn record_routed(
-    hub: &Hub,
-    who: &Access,
-    action: &str,
-    node: &str,
-) -> (Option<i64>, Option<crate::audit::MissingRow>) {
-    let at_ms = now_ms();
-    match crate::audit::Audit::new(hub.store()).record_in(
-        &who.session,
-        at_ms,
-        &who.user,
+fn record_routed(hub: &Hub, who: &Access, action: &str, node: &str) -> Record {
+    commands::record_sent(
+        hub,
+        who,
         action,
-        node,
-        "sent",
-    ) {
-        Ok(id) => (Some(id), None),
-        Err(_) => {
-            hub.note_delayed_audit(action);
-            (
-                None,
-                Some(crate::audit::MissingRow::basic(
-                    at_ms,
-                    &who.user,
-                    &who.session,
-                    action,
-                    node,
-                )),
-            )
-        }
-    }
+        action,
+        &crate::audit::Target::of_node(node),
+    )
 }
 
 pub(super) fn command(
@@ -64,7 +42,7 @@ pub(super) fn command(
     };
     match result {
         Ok(mut pending) => {
-            (pending.audit, pending.audit_missing) = record_routed(hub, who, action, &pending.node);
+            pending.audit = record_routed(hub, who, action, &pending.node);
             Ok(pending)
         }
         Err(error) => {
@@ -196,7 +174,7 @@ fn prepare(
         reply,
         answered: None,
         deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
-        audit: None,
+        audit: Record::None,
         fresh_command: true,
         approval_decision: None,
         confined: None,
@@ -206,7 +184,6 @@ fn prepare(
         quota_word: None,
         rollup: None,
         grant_check: None,
-        audit_missing: None,
         github_prepare: Some(Box::new(Pending::Preview {
             scope,
             draft_id: request.draft_id.clone(),
@@ -284,7 +261,7 @@ pub(super) fn execute(
             ..Default::default()
         };
         let reply = hub.router().send(&scope.binding_node_id, command)?;
-        let (audit, audit_missing) = record_routed(hub, who, action, &scope.binding_node_id);
+        let audit = record_routed(hub, who, action, &scope.binding_node_id);
         Ok(commands::Inflight {
             client_request_id: envelope.request_id.clone(),
             node: scope.binding_node_id.clone(),
@@ -302,7 +279,6 @@ pub(super) fn execute(
             quota_word: None,
             rollup: None,
             grant_check: None,
-            audit_missing,
             github_prepare: Some(Box::new(Pending::Delivery {
                 scope,
                 action_id: decision.action_id.clone(),
@@ -359,10 +335,10 @@ pub(super) fn statuses(
         ..Default::default()
     };
     let reply = hub.router().send(&scope.binding_node_id, command)?;
-    let (audit, audit_missing) = if checking {
+    let audit = if checking {
         record_routed(hub, who, "github.action_check", &scope.binding_node_id)
     } else {
-        (None, None)
+        Record::None
     };
     Ok(commands::Inflight {
         client_request_id: envelope.request_id.clone(),
@@ -381,7 +357,6 @@ pub(super) fn statuses(
         quota_word: None,
         rollup: None,
         grant_check: None,
-        audit_missing,
         github_prepare: Some(Box::new(Pending::Status { scope })),
     })
 }
