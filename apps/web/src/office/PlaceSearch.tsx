@@ -1,4 +1,4 @@
-import { OfficeName } from './OfficeName';
+import { MiddleEllipsis } from '../components/MiddleEllipsis';
 import { Menu } from '../layout/Menu';
 import { useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
@@ -72,11 +72,11 @@ export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, child
             <button type="button" className="office-row office-result" title={[visible(place.name || t('office-workspace')), visible(context)].filter(Boolean).join(' · ')}
               onClick={() => visit(place.location)}>
               {place.state ? <span className="office-dot" data-state={place.state} /> : <Icon name={place.kind === 'machine' ? 'machine' : 'folder'} />}
-              <OfficeName name={place.name || t('office-workspace')} />
+              <MiddleEllipsis name={place.name || t('office-workspace')} />
               {place.state && <StateBadge state={place.state} />}
               <small>{label}
-                {place.kind === 'agent' && place.floor && <OfficeName name={place.floor} />}
-                {place.kind !== 'machine' && <OfficeName name={place.machine} />}
+                {place.kind === 'agent' && place.floor && <MiddleEllipsis name={place.floor} />}
+                {place.kind !== 'machine' && <MiddleEllipsis name={place.machine} />}
               </small>
             </button>
           </li>;

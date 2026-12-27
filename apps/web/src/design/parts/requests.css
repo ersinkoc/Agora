@@ -23,7 +23,7 @@
   .approval-req__times { @apply m-0 text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
   .approval-req__open { @apply -my-0.5 size-6 flex-none; }
   /* t-5391 (UI round 9, C): the side panel's card in two lines: the agent's name, then what it wants with its machine and the time (muted),
-     each one line cut at its end (whole in its tooltip). */
+     names shortened in the middle (whole in their tooltips). */
   .approval-req--split .approval-req__text { @apply flex-nowrap overflow-hidden; }
   .approval-req--split .approval-req__ask { @apply truncate; }
   /* t-10478: the line wraps where the ask and its time do not fit (the time and the machine whole on the next line), and the machine
@@ -36,8 +36,9 @@
   .approval-req__wants-what { @apply min-w-0 overflow-hidden; flex: 0 1 auto; margin-inline-start: var(--wants-sep); max-width: calc(100% - var(--wants-sep)); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .approval-req__wants-where { @apply text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
   .approval-req__wants-when { @apply flex-none whitespace-nowrap; }
-  .approval-req__wants-machine { @apply min-w-0 truncate; flex: 1 1 3rem; }
-  .approval-req__wants-sep { @apply inline-block text-center; width: var(--wants-sep); white-space: pre; }
+  /* When the time leaves only 3rem, the number can use all the space after the separator. */
+  .approval-req__wants-machine { @apply flex min-w-0 items-baseline; flex: 1 1 3rem; --name-end-max: 100%; }
+  .approval-req__wants-sep { @apply inline-block flex-none text-center; width: var(--wants-sep); white-space: pre; }
   .approval-req__what { @apply m-0 min-w-0 break-words text-ink; }
   .approval-req__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
   /* F518952: what the ask's short form leaves out, named under it. */

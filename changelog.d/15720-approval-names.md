@@ -1,0 +1,1 @@
+- In the Needs you panel, long agent and machine names now keep their ending visible so you can tell similar names apart before choosing Allow or Deny.

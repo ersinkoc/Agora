@@ -1,4 +1,4 @@
-import { OfficeName } from './OfficeName';
+import { MiddleEllipsis } from '../components/MiddleEllipsis';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { machineColourVar, type MachineColour } from '../net/machineColour';
@@ -23,7 +23,7 @@ export function MachineDirectory({ buildings, colours, plan, onEnter, onVisit }:
           <button className="office-machine" type="button" onClick={() => onEnter(entry)}>
             <span className="office-machine-mark" style={colour ? { color: machineColourVar(colour) } : undefined}><Icon name="machine" /></span>
             <span className="office-machine-info">
-              <strong><OfficeName name={entry.name} /></strong>
+              <strong><MiddleEllipsis name={entry.name} /></strong>
               <small>{t(entry.online ? 'machine-online' : 'machine-offline')}
                 {entry.online && <> · {t('office-campus-working', { count: working })}</>}
               </small>
@@ -36,7 +36,7 @@ export function MachineDirectory({ buildings, colours, plan, onEnter, onVisit }:
           {plan && entry.floors.length > 0 && <div className="office-machine-projects">
             {entry.floors.map((level) => <button key={level.id} type="button"
               onClick={() => onVisit({ machine: entry.id, floor: level.id })}>
-              <Icon name="folder" /><OfficeName name={level.name || t('office-workspace')} />
+              <Icon name="folder" /><MiddleEllipsis name={level.name || t('office-workspace')} />
               <span className="office-numeric">{t('office-agents', { count: level.agents.length })}</span>
             </button>)}
           </div>}

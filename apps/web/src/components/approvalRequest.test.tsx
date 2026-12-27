@@ -358,12 +358,28 @@ describe('one copy of each request', () => {
   const details = (approvals: ApprovalModel[], attention: AgentTileModel[], onOpen = vi.fn()) => (
     <Details tab="needs" fleet={attention} attention={attention} approvals={approvals} changed={[]} boards={[]} messages={[]} onOpen={onOpen} onResolve={() => {}} />);
 
+  it('keeps the distinguishing numbers on the waiting row and both names beside each decision', () => {
+    const agents = ['27', '28', '29'].map((n) => ({
+      ...agent, id: 'n/' + n, name: 'Entegrasyon ve Doğrulama Ekibi · ' + n, machine: 'İstanbul Geliştirme Merkezi · ' + n,
+    }));
+    const requests = agents.slice(0, 2).map((a) => ask({ id: 'ask-' + a.id, agentId: a.id, agentName: a.name, machineName: a.machine }));
+    act(() => root.render(details(requests, agents)));
+    const check = (selector: string, names: string[]) => {
+      const shown = [...host.querySelectorAll(selector)];
+      expect(shown.map((n) => n.textContent)).toEqual(names);
+      expect(shown.map((n) => n.lastElementChild?.getAttribute('data-text'))).toEqual(names.map((s) => s.slice(-5)));
+    };
+    check('.ide-row bdi', [agents[2]!.name]);
+    check('.approval-req__ask bdi', requests.map((r) => r.agentName));
+    check('.approval-req__wants-machine bdi', requests.map((r) => r.machineName!));
+  });
+
   it('the panel lists an agent once: by its request\'s card, which opens the agent; one that waits in its terminal keeps its row', () => {
     const onOpen = vi.fn();
     act(() => root.render(details([ask()], [agent, waiting], onOpen)));
     // Counted as it is seen: the card's title is the agent's name, and its whole ask is there for a screen reader only (t-5391).
     const seen = host.cloneNode(true) as HTMLElement;
-    seen.querySelectorAll('.sr-only').forEach((n) => n.remove());
+    seen.querySelectorAll('.approval-req__ask > .sr-only').forEach((n) => n.remove());
     expect(seen.textContent!.split('codex · teal').length - 1).toBe(1);
     expect([...host.querySelectorAll('.ide-row')].map((r) => r.textContent)).toEqual([expect.stringContaining('claude · plum')]);
     act(() => (host.querySelector('.approval-req__open') as HTMLButtonElement).click());

@@ -11,6 +11,7 @@ import { AlwaysNote, AlwaysOnly, alwaysNoteId, type AlwaysSurface } from './Allo
 import { ApprovalRequest, AnswerButtons, ASK_ICON, askKind, askTitle, askWants, type ApprovalDensity, PINNED_ANSWERS_REM, useBelowRem, useNarrowPane, usePinnedRow } from './ApprovalRequest';
 import { plain } from './boardColumns';
 import { Icon } from './Icon';
+import { MiddleEllipsis } from './MiddleEllipsis';
 import { AgentAvatar, Button } from './kit';
 import { ReviewableRequest } from './ReviewRequest';
 import type { StartChoice } from './StartApproval';
@@ -191,7 +192,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
       <ApprovalRequest density={under ? 'row' : density} stacked={under} alert={alert} icon={ASK_ICON[askKind(x)]}
         avatar={avatar}
         className={split ? 'approval-req--split' : undefined}
-        title={split ? <><span aria-hidden title={name}>{name}</span><span className="sr-only">{askTitle(x, name)}</span></> : askTitle(x, name)}
+        title={split ? <><span className="sr-only">{askTitle(x, name)}</span><span aria-hidden><MiddleEllipsis name={name} /></span></> : askTitle(x, name)}
         where={split ? undefined : where}
         titleEnd={onOpen && <button type="button" className="ide-iconbtn approval-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}><Icon name="chevron" className="rtl:rotate-180" /></button>}
         actions={onAnswer && (readFirst
@@ -225,7 +226,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
  *  start of a flex item is dropped ("8 min ago· Laptop"). */
 const SEP = '\u00a0· ';
 // t-5391: the side panel card's second line: what the agent wants, the time left (else how long ago it asked), then its machine. The
-// time comes before the machine, so a narrow card cuts the machine's name (whole in the tooltip), never the time left; the time is
+// time comes before the machine, so a narrow card shortens the machine's name in the middle (whole in the tooltip), never the time left; the time is
 // AskTimes' own, its last minute in the needs colour.
 function WantsLine({ approval: x }: { approval: ApprovalModel }) {
   const times = useAskTimes(x);
@@ -236,7 +237,7 @@ function WantsLine({ approval: x }: { approval: ApprovalModel }) {
   const whole = [wants, time, machine].filter(Boolean).join(' · ');
   // t-10478: where the ask and its time do not fit one line (a Turkish ask in a 300 px card), the time and the machine go to the next
   // line whole, the ask keeps the first; a separator that starts a line is clipped (the line sits one separator to the left, the
-  // ask one separator to the right). Where they fit, the machine takes what is left, cut at its end, or goes to the next line whole
+  // ask one separator to the right). Where they fit, the machine takes what is left, shortened in the middle, or goes to the next line whole
   // where less than 3rem is left; the time is never cut.
   return (
     <p className="approval-req__wants" title={whole}>
@@ -248,7 +249,7 @@ function WantsLine({ approval: x }: { approval: ApprovalModel }) {
             {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} /> : time}
           </span>
         )}
-        {machine && <span className="approval-req__wants-where approval-req__wants-machine"><span className="approval-req__wants-sep">{SEP}</span><bdi>{machine}</bdi></span>}
+        {machine && <span className="approval-req__wants-where approval-req__wants-machine"><span className="approval-req__wants-sep">{SEP}</span><MiddleEllipsis name={machine} /></span>}
       </span>
     </p>
   );

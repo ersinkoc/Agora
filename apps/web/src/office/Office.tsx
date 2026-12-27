@@ -1,7 +1,7 @@
 import { assignMachineColours, knownMachineIds, useMachineColours, machineColourVar } from '../net/machineColour';
 import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import './officeWords';
-import { OfficeName } from './OfficeName';
+import { MiddleEllipsis } from '../components/MiddleEllipsis';
 import { MachineDirectory } from './MachineDirectory';
 import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
 import { SidebarNeeds } from './sidebarNeeds';
@@ -110,7 +110,7 @@ function NeedsYouChip({ point, count, machine, short, onFocus }: { point: string
   const words = t('office-tally-needs-you', { count });
   return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden={machine === undefined}
     title={machine ?? t('state-needs-you')} aria-label={machine ? `${machine} · ${words}` : words} onClick={onFocus}>
-    {short && machine && <OfficeName name={machine} />}
+    {short && machine && <MiddleEllipsis name={machine} />}
     <Mark state="needs-you" />
     <span className="office-wide-only" aria-hidden="true">{words}</span><span className="office-narrow-only" aria-hidden="true">{count}</span>
   </button>;
@@ -738,7 +738,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                       onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" style={colour ? { background: machineColourVar(colour) } : undefined} />
                       <span className="office-building-body">
-                        <span className="office-tag-name"><OfficeName name={entry.name} /></span>
+                        <span className="office-tag-name"><MiddleEllipsis name={entry.name} /></span>
                         {chips.shown.length > 0 && <span className="office-project-chips">
                           {chips.shown.map((project) => <span key={project.id} className="office-project-chip" title={visible(project.name)}>
                             <span dir="auto">{visible(project.name)}</span><span className="office-project-agents">{project.agents}</span>
@@ -898,7 +898,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
           <button className="office-summary-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             <Icon name="machine" />
             <span>{t('office-machine-count', { count: sceneBuildings.length })}
-              {waiting && <> · {t('office-waiting', { count: campus.needsYou.length })}<OfficeName name={waiting.name} /></>}
+              {waiting && <> · {t('office-waiting', { count: campus.needsYou.length })}<MiddleEllipsis name={waiting.name} /></>}
             </span>
             <Icon name="chevronDown" />
           </button>

@@ -218,3 +218,9 @@
 .phone [data-role='user'] ~ [data-user-foot] > .ide-iconbtn::before {
   content: ''; position: absolute; inset-inline: calc((var(--tap) - 1.5rem) / -2); inset-block-start: -0.25rem; inset-block-end: calc((var(--tap) - 1.75rem) * -1);
 }
+
+/* Keep the end of a long name visible in the window and Office. */
+.middle-ellipsis { display: flex; min-width: 0; max-width: 100%; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+.middle-ellipsis > [data-text]::before { content: attr(data-text); }
+.middle-ellipsis > [data-text] { user-select: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.middle-ellipsis > span:last-child { flex: none; max-width: var(--name-end-max, 65%); }

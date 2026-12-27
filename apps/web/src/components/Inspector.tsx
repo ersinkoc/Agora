@@ -18,6 +18,7 @@ import { requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuar
 import type { StartChoice } from './StartApproval';
 import { EmptyState } from './EmptyState';
 import { Icon } from './Icon';
+import { MiddleEllipsis } from './MiddleEllipsis';
 import { SharedBoards } from './SharedBoards';
 import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { StateBadge } from './StateBadge';
@@ -233,7 +234,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   return <>
     {showingNeeds && <div className="grid gap-2" data-plugin-notice-needs="">
         {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
-        {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="truncate font-medium">{visible(a.name)}</span><StateBadge state={a.state} /></button>)}
+        {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="min-w-0 font-medium"><MiddleEllipsis name={a.name} /></span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
         {pairing && <PairCards ui={pairing} />}
         {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
