@@ -605,10 +605,20 @@ class Hub {
       const marks = (r) => JSON.parse(Buffer.from(r.value, 'hex').toString()), had = marks(row), has = marks(later);
       return ['seen', 'cleared'].every((k) => Object.entries(had[k] ?? {}).every(([id, at]) => has[k]?.[id] >= at));
     };
+    // A hub after 0.3.105 writes into a shared board's head the number of its own last event (`hub_seq`, t-15684), and nothing else of it
+    // may differ.
+    const headNumbered = (x, now) => {
+      const row = JSON.parse(x); if (!/^board\.id:/.test(row.key ?? '') || !newer(NEW, '0.3.105')) return false;
+      const later = [...now ?? []].map((y) => JSON.parse(y)).find((y) => y.key === row.key);
+      const head = (r) => /^(\0agora-board-by-card-v1\0)(\{.*\})$/s.exec(Buffer.from(r?.value ?? '', 'hex').toString()), had = head(row), has = head(later);
+      if (!had || !has) return false;
+      const { hub_seq: number, ...rest } = JSON.parse(has[2]), was = JSON.parse(had[2]);
+      return Number.isInteger(number) && number > 0 && !('hub_seq' in was) && JSON.stringify(rest) === JSON.stringify(was);
+    };
     // What is in `then` and not, as it was, in `now`: how many rows, and one of them.
     const lost = (then, now) => {
       if (then.sha) return now?.sha === then.sha && now.size === then.size ? [] : [`${then.size} rows up to ${then.upto}, now ${now?.size}, ${now?.sha === then.sha ? 'the same' : 'another'} hash`];
-      return [...then].filter((x) => !now?.has?.(x) && !marksWentOn(x, now));
+      return [...then].filter((x) => !now?.has?.(x) && !marksWentOn(x, now) && !headNumbered(x, now));
     };
     // The nodes' own files: the ledger of agents by its agents, and the conversations, which only grow.
     const files = () => Object.fromEntries([desk, lin].map((m) => { const d = `${m.home}/data`; return [m.id, { ledger: read(`${d}/sessions/ledger.json`), talks: Object.fromEntries(fs.readdirSync(`${d}/transcripts`).map((f) => [f, read(`${d}/transcripts/${f}`)])), inboxes: Object.fromEntries(fs.readdirSync(`${d}/inboxes`).filter((f) => !f.includes('.')).map((f) => [f, read(`${d}/inboxes/${f}`)])) }]; }));
