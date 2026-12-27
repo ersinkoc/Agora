@@ -1202,7 +1202,7 @@ fn route_inner(
         if let Some(boards) = boards.as_mut() {
             // t-15677: a card a flow is about to give is claimed only by that give, read under the lock the claim is written in.
             if let Some((task, ..)) = assignment.as_ref().filter(|_| !handoff) {
-                if let Err(error) = boards.free_of_a_flows_give(&project, task) {
+                if let Err(error) = boards.free_of_a_flows_give(mesh, &project, task) {
                     return Step::Reply(tool_reply(
                         &id,
                         agora_mesh::mcp::protocol_error_result(&error),

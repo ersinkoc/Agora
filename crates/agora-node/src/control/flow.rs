@@ -4586,6 +4586,33 @@ next = "take"
         }
     }
 
+    /// t-15921: a card given back is the flow's until its next pass: nobody else claims it in the gap. A stopped flow holds nothing.
+    #[test]
+    fn a_card_given_back_is_not_claimed_before_its_flow_moves_it() {
+        for stopped in [false, true] {
+            let (n, _gives) = reviewing("flow-back-kept", reviewer_a());
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+            assert!(!n.mesh.flow_gives_next_for_test(P, &task), "held");
+            n.mesh
+                .board_change_for_test(P, |m| Ok(m.task_release(&AgentId::new("b"), &task)))
+                .unwrap();
+            if stopped {
+                let stored: serde_json::Value =
+                    serde_json::from_slice(&n.store().unwrap()).unwrap();
+                let sha = stored["flows"][0]["sha256"].as_str().unwrap();
+                let sha: Vec<u8> = (0..sha.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&sha[i..i + 2], 16).unwrap())
+                    .collect();
+                assert!(n.mesh.set_flow_state_for_test(P, &sha, FlowState::Stopped));
+            }
+            assert_eq!(n.mesh.flow_gives_next_for_test(P, &task), !stopped);
+        }
+    }
+
     /// t-15675 (E2), the action, the board and the notice together: a review its agent left goes to a reviewer again at most three
     /// times, one given back with a reason does not; then the leader is told once, the reported work stays in Review and the flow holds
     /// it no more. Before, the board refused to move the reported card, the run paused for good and nobody was told.

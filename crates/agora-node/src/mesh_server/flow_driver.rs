@@ -1528,7 +1528,7 @@ impl MeshServer {
         let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         boards
             .as_ref()
-            .is_some_and(|b| b.flow_gives_next(project, task))
+            .is_some_and(|b| b.flow_gives_next(&self.mesh, project, task))
     }
 
     /// Moves an enabled flow of the machine's own board to `state`, as its runner would (a spent budget); `false` if none moved.

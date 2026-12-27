@@ -796,6 +796,48 @@ pub fn asks_review(flow: &Flow, run: &RunState) -> bool {
     )
 }
 
+/// Whether the flow, enabled and with its run not paused, is the only one that may give card `task` now, so that no other claim of the
+/// card is taken: its run stands at a `give` not made yet with that card (or its review task) in hand (t-15677), or, t-15921, the card it
+/// gave is `open` again (given back, returned, its agent ended) at a step that the run's next pass leaves for that. Where the run would
+/// stay (a wait for a card the flow never gave, or one that also waits for its time), anybody may claim the card. A flow that is stopped,
+/// paused or over holds nothing.
+pub fn keeps_for_its_give(
+    flow: &Flow,
+    rt: &FlowRuntime,
+    task: &str,
+    open: impl FnOnce() -> bool,
+) -> bool {
+    let Some(run) = rt.run.as_ref().filter(|r| r.paused.is_none()) else {
+        return false;
+    };
+    if rt.state != FlowState::Enabled
+        || (rt.task.as_deref() != Some(task) && rt.review_task.as_deref() != Some(task))
+    {
+        return false;
+    }
+    let given = match run.given_to {
+        Holder::Task => rt.task.as_deref(),
+        Holder::Review => rt.review_task.as_deref(),
+    };
+    let came_back = || rt.given_agent.is_some() && given == Some(task) && open();
+    match (&run.phase, flow.steps.get(run.step).map(|s| &s.kind)) {
+        (Phase::At, Some(Kind::Give { .. })) => true,
+        (Phase::Given { .. }, Some(Kind::Give { .. })) => came_back(),
+        (Phase::Waiting { .. }, Some(Kind::Wait { on, seconds, .. })) => match on {
+            WaitFor::Reported => came_back(),
+            WaitFor::GivenBack => seconds.is_none() && came_back(),
+            WaitFor::ReviewDecided => false,
+        },
+        (
+            Phase::Waiting { .. },
+            Some(Kind::Ask {
+                on: AskFor::Review, ..
+            }),
+        ) => came_back(),
+        _ => false,
+    }
+}
+
 /// The agent that holds the card `task` now, if one does.
 fn holder_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
     let entry = mesh.board_task(project, task).ok()?;

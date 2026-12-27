@@ -3520,7 +3520,7 @@ impl MeshServer {
             return Err(board_unavailable(project));
         }
         // t-15677: nor by a person's or a leader's give, as on the hub's board.
-        boards.free_of_a_flows_give(project, task_id)?;
+        boards.free_of_a_flows_give(&self.mesh, project, task_id)?;
         let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
         let edit = local_board::AnchorEdit::Assign {
             task: task_id.to_owned(),

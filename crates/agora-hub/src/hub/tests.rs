@@ -4828,7 +4828,6 @@ pub(super) mod hub_tests {
             .unwrap();
         // The next give the machine is sent, claimed as the machine claims it: the card and the hub's answer.
         let mut at = now;
-        let others_try = std::cell::Cell::new(true);
         let mut give = |to: &str, run: u8| {
             at += 1000;
             hub.drive_shared_flows(at);
@@ -4839,32 +4838,30 @@ pub(super) mod hub_tests {
                 if let Some(Cmd::TaskDispatch(d)) = request.command {
                     assert_eq!(d.agent_id, to);
                     let id = serde_json::json!({ "task_id": d.task_id });
-                    if others_try.get() {
-                        // The other agent claims it first and is refused: the card and a refused review stand as they were.
-                        let (other, other_run) = if to == "dev" { ("lead", 2) } else { ("dev", 4) };
-                        let before = hub.boards.snapshot("p", 0);
-                        let refused = hub.board_call(
-                            "n2",
-                            &v::BoardCall {
-                                from_agent: other.into(),
-                                project_id: "p".into(),
-                                tool: "task_claim".into(),
-                                arguments_json: id.to_string(),
-                                dispatch_ref: d.dispatch_ref.clone(),
-                                from_run_id: vec![other_run; 16],
-                                ..Default::default()
-                            },
-                            now,
-                        );
-                        assert!(!matches!(
-                            refused.verdict,
-                            crate::board::Verdict::Done {
-                                is_error: false,
-                                ..
-                            }
-                        ));
-                        assert_eq!(hub.boards.snapshot("p", 0), before);
-                    }
+                    // The other agent claims it first and is refused: the card and a refused review stand as they were.
+                    let (other, other_run) = if to == "dev" { ("lead", 2) } else { ("dev", 4) };
+                    let before = hub.boards.snapshot("p", 0);
+                    let refused = hub.board_call(
+                        "n2",
+                        &v::BoardCall {
+                            from_agent: other.into(),
+                            project_id: "p".into(),
+                            tool: "task_claim".into(),
+                            arguments_json: id.to_string(),
+                            dispatch_ref: d.dispatch_ref.clone(),
+                            from_run_id: vec![other_run; 16],
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    assert!(!matches!(
+                        refused.verdict,
+                        crate::board::Verdict::Done {
+                            is_error: false,
+                            ..
+                        }
+                    ));
+                    assert_eq!(hub.boards.snapshot("p", 0), before);
                     return (
                         d.task_id.clone(),
                         call(to, run, "task_claim", id, &d.dispatch_ref),
@@ -4882,10 +4879,8 @@ pub(super) mod hub_tests {
         // t-15894: why its agent gave the card back goes along with the next give, once, and is no longer on the card.
         let no = serde_json::json!({ "task_id": work, "reason": "no access to the server" });
         call("dev", 4, "task_release", no, &[]);
-        // Another agent's claim of a card on its way back is not looked at here.
-        others_try.set(false);
+        // t-15921: the claims `give` tries first are refused here too, though the run still waits for the card given back.
         let (same, answer) = give("dev", 4);
-        others_try.set(true);
         assert_eq!(same, work);
         assert_eq!(
             answer["flow_given_back"].as_str(),

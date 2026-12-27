@@ -3137,31 +3137,28 @@ impl Hub {
         self.boards
             .flows(project)
             .iter()
-            .any(|(kept, flow)| Self::gives_next(kept, flow, task))
+            .any(|(kept, flow)| self.gives_next(project, kept, flow, task))
     }
 
-    fn gives_next(kept: &KeptFlow, flow: &crate::board::teams::HubFlow, task: &str) -> bool {
+    fn gives_next(
+        &self,
+        project: &str,
+        kept: &KeptFlow,
+        flow: &crate::board::teams::HubFlow,
+        task: &str,
+    ) -> bool {
         let rt = &flow.run;
-        let Some(run) = rt
-            .run
-            .as_ref()
-            .filter(|r| r.paused.is_none() && matches!(r.phase, agora_core::flow_run::Phase::At))
-        else {
-            return false;
-        };
-        if rt.state != FlowState::Enabled
-            || (rt.task.as_deref() != Some(task) && rt.review_task.as_deref() != Some(task))
-        {
+        if rt.task.as_deref() != Some(task) && rt.review_task.as_deref() != Some(task) {
             return false;
         }
+        let open = || {
+            self.boards
+                .board_task(project, task)
+                .is_ok_and(|t| t.status == agora_mesh::broker::TaskStatus::Open)
+        };
         stored_statement(&kept.statement)
             .and_then(|s| agora_core::flow::parse(&s.flow).ok())
-            .is_some_and(|f| {
-                matches!(
-                    f.steps.get(run.step).map(|s| &s.kind),
-                    Some(agora_core::flow::Kind::Give { .. })
-                )
-            })
+            .is_some_and(|f| agora_mesh::flow_drive::keeps_for_its_give(&f, rt, task, open))
     }
 
     /// Reopen only a report that came from the task assignment recorded by this flow run.

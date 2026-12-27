@@ -317,35 +317,36 @@ impl LocalBoards {
             .collect()
     }
 
-    /// t-15677: whether a flow of `project` is about to give card `task`: enabled, its run not paused and at a `give` step not made yet,
-    /// with that card (or its review task) in hand. Such a card is claimed only by that give, as on the hub's board.
-    pub(in crate::mesh_server) fn flow_gives_next(&self, project: &str, task: &str) -> bool {
+    /// t-15677, t-15921: whether a flow of `project` is the only one that may give card `task` now, as on the hub's board
+    /// ([`agora_mesh::flow_drive::keeps_for_its_give`]).
+    pub(in crate::mesh_server) fn flow_gives_next(
+        &self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        task: &str,
+    ) -> bool {
+        let open = || {
+            mesh.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .board_task(project, task)
+                .is_ok_and(|t| t.status == agora_mesh::broker::TaskStatus::Open)
+        };
         self.flows_of(project).iter().any(|(kept, rt)| {
-            let Some(run) = rt.run.as_ref().filter(|r| {
-                r.paused.is_none() && matches!(r.phase, agora_core::flow_run::Phase::At)
-            }) else {
-                return false;
-            };
-            rt.state == FlowState::Enabled
-                && (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
+            (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
                 && agora_protocol::flow::record_parts(&kept.statement)
                     .and_then(|(s, _)| agora_core::flow::parse(&s.flow).ok())
-                    .is_some_and(|f| {
-                        matches!(
-                            f.steps.get(run.step).map(|s| &s.kind),
-                            Some(agora_core::flow::Kind::Give { .. })
-                        )
-                    })
+                    .is_some_and(|f| agora_mesh::flow_drive::keeps_for_its_give(&f, rt, task, open))
         })
     }
 
     /// [`Self::flow_gives_next`] as the refusal of any other claim of the card.
     pub(in crate::mesh_server) fn free_of_a_flows_give(
         &self,
+        mesh: &Mutex<Mesh>,
         project: &str,
         task: &str,
     ) -> Result<(), agora_protocol::Error> {
-        if self.flow_gives_next(project, task) {
+        if self.flow_gives_next(mesh, project, task) {
             return Err(
                 agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled)
                     .with("reason", "giving"),

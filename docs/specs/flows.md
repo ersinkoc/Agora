@@ -349,7 +349,9 @@ over while another agent of the slot has not refused; once every one that runs h
 machine cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer), the agent of the slot asked
 least often is asked at once, and the same one again after 5 s, then after 10 s, 20 s, 40 s and each minute. The hub keeps this in memory: after a restart each is asked afresh. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
-automatic pickup leaves it out, t-6451), so the runner gives it again. The note of the edge that led to the give (and the check's tail, where
+automatic pickup leaves it out, t-6451), so the runner gives it again. The same holds, on a machine's own board too, for a card the flow gave that is open again (given back, returned, its agent ended),
+until the run's next pass moves it (t-15921). A card a run waits for without having given it, one at a `wait` for a give-back that has a
+time as well, and any card of a stopped or paused flow stay free to claim. The note of the edge that led to the give (and the check's tail, where
 that edge keeps it) comes back in the hub's answer to the machine's claim, for every give (t-10570, as a reopened card's did since
 t-6674): the machine puts the note into the prompt only if it is one of the owner's signed edge notes of the flow in force, and the tail only
 if such an edge asks for one, as untrusted output; `TaskDispatch` itself carries neither.
