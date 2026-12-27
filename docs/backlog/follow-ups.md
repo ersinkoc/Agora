@@ -12,6 +12,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
   message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
   again and given anew. A real mark needs a field in `schema/`.
+- **A flow's give held in a queue ends as Blocked when the machine's policy no longer allows it** (t-15740, 2026-12-27). The card is given
+  back and the flow parks it, so a person has to move it to To do again. The other end is to pause the run as refused, at the step, so
+  enabling the flow again gives it again. That changes how the run reads a give-back. Seen beside it: the card's history says
+  "work · blocked" twice.
 - **A flow stopped in the moment between its give and its wait does not give a once returned card again** (t-15681, from reading,
   2026-12-27). Nothing stored says when that give was made, so a card the person ever returned could be this round's return or an older one. It
   reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.

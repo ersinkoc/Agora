@@ -3157,6 +3157,44 @@ mod tests {
         );
     }
 
+    /// t-15815: on a machine's own board too, the person's move to To do gives a card the flow parked back to it, also after a restart.
+    #[test]
+    fn a_card_the_flow_parked_is_the_flows_again_after_the_persons_to_do() {
+        use agora_protocol::v1;
+        let dir = fresh_dir("parked-to-do");
+        let (mut board, mesh) = reopen(&dir);
+        let a = AgentId::new("a");
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        let to_do = |task_id: &str| {
+            v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: task_id.into(),
+                stage: Some(v1::TaskStage::Todo as i32),
+                ..Default::default()
+            })
+        };
+        let id = board
+            .mutate(&mesh, "p", |m| {
+                let limits = m.limits();
+                let id = m
+                    .task_create(&a, "work", "", &[])
+                    .map_err(|e| e.to_error(&limits))?;
+                m.edit_board("p", "", to_do(id.as_str()), 1)?;
+                m.flow_set_aside("p", id.as_str(), Some("blocked"))?;
+                Ok(id)
+            })
+            .unwrap();
+        drop(board);
+        let (mut board, mesh) = reopen(&dir);
+        let next = |mesh: &Mutex<Mesh>| mesh.lock().unwrap().flow_next_task("p", false, None);
+        assert_eq!(next(&mesh), None);
+        board
+            .mutate(&mesh, "p", |m| m.edit_board("p", "", to_do(id.as_str()), 2))
+            .unwrap();
+        drop(board);
+        let (_board, mesh) = reopen(&dir);
+        assert_eq!(next(&mesh), Some(id));
+    }
+
     /// t-6675: the review of work the person sent back is done, with their decision on it, also after a restart.
     #[test]
     fn a_review_of_returned_work_is_still_done_after_a_restart() {

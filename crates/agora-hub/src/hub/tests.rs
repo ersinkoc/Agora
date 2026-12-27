@@ -19,20 +19,26 @@ pub(super) mod hub_tests {
             .map(|(key, _)| key["p/".len()..].to_string())
             .collect();
         for task_id in open {
-            hub.board_edit(
-                "owner",
-                v1::BoardEdit {
-                    project_id: "p".into(),
-                    edit: Some(v1::board_edit::Edit::Change(v1::BoardTaskChange {
-                        task_id,
-                        stage: Some(v1::TaskStage::Todo as i32),
-                        ..Default::default()
-                    })),
-                },
-                now_ms,
-            )
-            .unwrap();
+            to_do(hub, &task_id, now_ms);
         }
+    }
+
+    /// One card of project `p` put into To do by a person.
+    pub(in crate::hub) fn to_do(hub: &Hub, task_id: &str, now_ms: u64) {
+        use agora_protocol::v1;
+        hub.board_edit(
+            "owner",
+            v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                    task_id: task_id.to_owned(),
+                    stage: Some(v1::TaskStage::Todo as i32),
+                    ..Default::default()
+                })),
+            },
+            now_ms,
+        )
+        .unwrap();
     }
 
     /// K18: the machine's report of a signed decision is taken only for a request the view holds undecided for that machine.
@@ -3407,7 +3413,8 @@ pub(super) mod hub_tests {
         // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
         // expires.
         let _ = hub.board_call("n2", &call("task_create", r#"{"title":"Third"}"#), now);
-        all_to_do(&hub, now);
+        // Only the new card: the two parked ones would be the flow's again too (t-15815).
+        to_do(&hub, "t-3", now);
         let expires = now + 20_000;
         hub.shared_flow_command(&signed(3, expires), "owner", now)
             .unwrap()

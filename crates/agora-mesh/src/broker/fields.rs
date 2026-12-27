@@ -611,6 +611,12 @@ impl Mesh {
                     }
                     if let Some(stage) = stage {
                         fields.stage = stage;
+                        // t-15815: a person who puts the card in To do gives it back to work: why it was given back, by an agent or by
+                        // a flow (its Blocked), no longer keeps a flow from taking it. A review keeps its reviewer's no.
+                        if stage == TaskStage::Todo as i32 && row.reviews.is_none() {
+                            fields.release_reason.clear();
+                            fields.released_by.clear();
+                        }
                     }
                 }
                 self.task_changed(&id);
@@ -1177,6 +1183,69 @@ mod tests {
         mesh.flow_set_aside("p", id.as_str(), Some("blocked"))
             .unwrap();
         assert!(!decided(&mesh), "the flow's own park is not retaken");
+    }
+
+    /// t-15815: a card a flow parked, or an agent gave back, goes back to work by the person's own move to To do, also from To do; no
+    /// other edit does it, and none takes a reviewer's reason away.
+    #[test]
+    fn a_persons_to_do_gives_a_parked_card_back_to_the_flow() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let id = mesh
+            .edit_board("p", "owner", new_task("card", &[]), 0)
+            .unwrap();
+        let reason = |mesh: &Mesh, id: &TaskId| {
+            let fields = mesh.tasks[id].fields.clone().unwrap();
+            (fields.release_reason, fields.released_by)
+        };
+        let change = |id: &TaskId, stage: Option<TaskStage>| {
+            Edit::Change(BoardTaskChange {
+                task_id: id.as_str().to_owned(),
+                title: Some("another".into()),
+                priority: Some(2),
+                set_labels: true,
+                stage: stage.map(|s| s as i32),
+                ..Default::default()
+            })
+        };
+        let next = |mesh: &Mesh| mesh.flow_next_task("p", false, None);
+        mesh.edit_board("p", "owner", change(&id, Some(TaskStage::Todo)), 0)
+            .unwrap();
+        assert_eq!(next(&mesh), Some(id.clone()));
+        for by_flow in [true, false] {
+            if by_flow {
+                mesh.flow_set_aside("p", id.as_str(), Some("blocked"))
+                    .unwrap();
+            } else {
+                mesh.task_claim(&holder, id.as_str()).unwrap();
+                mesh.give_back(&holder, id.as_str(), "stuck").unwrap();
+            }
+            let why = reason(&mesh, &id);
+            for stays in [None, Some(TaskStage::Unspecified)] {
+                mesh.edit_board("p", "owner", change(&id, stays), 1)
+                    .unwrap();
+                assert_eq!((reason(&mesh, &id), next(&mesh)), (why.clone(), None));
+            }
+            for _ in 0..2 {
+                mesh.edit_board("p", "owner", change(&id, Some(TaskStage::Todo)), 2)
+                    .unwrap();
+                assert_eq!(reason(&mesh, &id), (String::new(), String::new()));
+                assert_eq!(next(&mesh), Some(id.clone()));
+            }
+        }
+        let reviewer = agent(&mut mesh, "node/b");
+        mesh.task_claim(&holder, id.as_str()).unwrap();
+        mesh.task_complete(&holder, id.as_str(), "done").unwrap();
+        let review = mesh.flow_create_review("p", id.as_str(), 3).unwrap();
+        mesh.task_claim(&reviewer, review.as_str()).unwrap();
+        mesh.give_back(&reviewer, review.as_str(), "no test")
+            .unwrap();
+        mesh.edit_board("p", "owner", change(&review, Some(TaskStage::Todo)), 4)
+            .unwrap();
+        assert_eq!(
+            mesh.flow_refused_review("p", review.as_str(), id.as_str()),
+            Some("no test".into())
+        );
     }
 
     fn archive(task: &TaskId, archived: bool) -> Edit {

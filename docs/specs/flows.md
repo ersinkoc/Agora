@@ -173,7 +173,7 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   board's order (its place, then higher priority, then older); `take` from `blocked` picks an open card an agent gave back (with a reason, not the flow's own park). A review task is never taken.
 - `move` to `todo` gives the card back open with no reason, in To do; `move` to `blocked`, and the Blocked of a used-up loop or of a card given
   back with nowhere set to go, give it back with the reason `blocked` (by `flow`) and tell the leader. A card the flow blocked is
-  therefore not taken again by `take todo`, nor by `take blocked` (that takes the cards an agent gave back, never the flow's own park: t-7128, a flow that took from Blocked looped on a card the agent kept giving back); the person returns it. A person's take-back clears the reason.
+  therefore not taken again by `take todo`, nor by `take blocked` (that takes the cards an agent gave back, never the flow's own park: t-7128, a flow that took from Blocked looped on a card the agent kept giving back); the person returns it, by moving it to To do, also when it stands there already (t-15815): that clears the reason, and the flow takes the card as a new one. A review card keeps its reviewer's reason. A person's take-back clears the reason too.
 - `move` to `doing` is refused at enable: a card is Doing there only by a give.
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
   finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
