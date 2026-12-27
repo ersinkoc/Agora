@@ -184,6 +184,10 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   agent that gives a review back says why, and that takes the `given_back` way at once.
 - **A card handed on** (an agent's handover, the leader's or the owner's transfer) to an agent the flow could have given it to at that step
   stays with its run, which now waits for the new one. Handed to anybody else it leaves the run: the run ends and the flow sends the leader a notice if reachable (t-15681).
+  It is the same when the new agent reported the card before the flow looked (t-15843): a check never runs in the folder of an agent that
+  neither holds nor reported the card. On a board two machines share, a card handed on is known to no machine as given by the flow, so its check
+  is refused (`checkout`, ADR-0169 Amendment A decision 4) and the run pauses. Starting the flow again alone gives the same answer: the person accepts or returns the
+  card and starts the flow again, or stops the flow for that card and moves it to To do.
 
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the

@@ -596,6 +596,44 @@ fn person_finish_claimed_card_checks_claim_revision_and_releases_atomically() {
     );
 }
 
+/// t-15843: a card reported on a board without Review keeps the number of the claim it was reported under, so a flow whose card was handed on
+/// and reported before it looked can take it up; an open card and one the person finished have none.
+#[test]
+fn a_reported_card_keeps_the_number_of_its_claim() {
+    let d = dir("reported-claim");
+    let s = server(&d.0);
+    let id = s
+        .edit_own_board("q", create("work", TaskStage::Todo), 1)
+        .unwrap();
+    let a = AgentId::new("a");
+    let number = || {
+        let boards = s.local_boards.lock().unwrap();
+        boards.as_ref().unwrap().claim_revision("q", &id)
+    };
+    let change =
+        |edit: Option<&super::local_board::AnchorEdit>,
+         act: &dyn Fn(&mut Mesh) -> Result<(), agora_mesh::broker::MeshError>| {
+            let mut boards = s.local_boards.lock().unwrap();
+            let act = |m: &mut Mesh| act(m).map_err(|e| e.to_error(&m.limits()));
+            boards
+                .as_mut()
+                .unwrap()
+                .mutate_with_anchor(&s.mesh, "q", edit, act)
+                .unwrap();
+        };
+    assert_eq!(number(), None);
+    let assign = super::local_board::AnchorEdit::Assign {
+        task: id.clone(),
+        owner: a.clone(),
+        anchor: None,
+    };
+    change(Some(&assign), &|m| m.task_claim(&a, &id));
+    let held = number();
+    assert!(held.is_some());
+    change(None, &|m| m.task_complete(&a, &id, "done"));
+    assert_eq!(number(), held);
+}
+
 /// t-6381 (#1279): a window's read of a card on this node's own board answers its detail (as plain text) and its dependencies, and
 /// while it is claimed the claim's revision, the one Take back names; a done card's is 0. A card the board does not hold is
 /// `task.not_found`, a project it does not hold `board.unavailable`.

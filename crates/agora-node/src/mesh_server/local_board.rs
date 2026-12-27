@@ -1642,11 +1642,11 @@ impl LocalBoards {
         })
     }
 
-    /// t-15681: the number of the claim that holds `task` now, if one does.
+    /// t-15681: the number of the claim that holds `task` now, or that it was reported under, if there is one.
     pub(super) fn claim_revision(&self, project: &str, task: &str) -> Option<u64> {
         self.committed_rows
             .get(task)
-            .filter(|row| row.project == project && row.state == State::Claimed)
+            .filter(|row| row.project == project && row.state != State::Open && row.owner.is_some())
             .and_then(|row| row.assignment_revision)
     }
 

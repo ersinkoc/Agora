@@ -6501,6 +6501,43 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(gives.prompts.lock().unwrap().len(), 2);
     }
 
+    /// t-15843: on a machine's own board the developer hands its card to another one of the slot, which reports it before the flow looks:
+    /// the check runs for that one and the card goes on. Handed to the leader, who reports it, no check runs and the run ends.
+    #[test]
+    fn a_card_handed_on_and_reported_at_once_is_checked_for_its_new_agent() {
+        for inside in [true, false] {
+            let tag = format!("flow-handed-{inside}");
+            let (n, _gives, _checks, _, _) = checking(&tag, "echo ran > ran");
+            if inside {
+                n.run(set(3, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+                    .unwrap();
+            }
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let flow = drive_until(&n, &mut cache, |f| f["given_agent"].is_string());
+            let first = flow["given_agent"].as_str().unwrap().to_owned();
+            let to = if first == "a" { "b" } else { "a" };
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    let now = crate::grants::now_ms();
+                    m.handoff(&AgentId::new(&first), to, Some(&task), "yours", &[], now)
+                        .map_err(|_| invalid("task"))?;
+                    m.task_complete(&AgentId::new(to), &task, "done")
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            // A check asked for the first agent would be refused here, and the run paused with the card still in hand.
+            drive_until(&n, &mut cache, |f| f["task"].is_null());
+            let ran = n.dir.join("checkout").join("ran").exists();
+            assert_eq!(ran, inside, "handed to {to}");
+            if !inside {
+                let told = flow_notices(&n, "a");
+                assert_eq!(told.len(), 1, "{told:?}");
+                assert!(told[0].contains("handed to an agent outside the flow"));
+            }
+        }
+    }
+
     // docs/specs/flows.md: a refused check pauses its run. A failed board write
     // must not lose the answer and leave the run waiting for a second one.
     #[test]

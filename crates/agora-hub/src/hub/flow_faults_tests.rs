@@ -526,6 +526,67 @@ fn checking_with(tag: &str, rest: &str) -> (Stand, String, [u8; 16]) {
     (s, task, id)
 }
 
+/// t-15843: a card handed on across machines and reported before the hub looked: the check goes to the agent that reported it, never to the
+/// one that handed it on, and work that fails it goes back to an agent of the slot. Reported by one outside the slot, no check goes
+/// out and the run ends.
+#[test]
+fn a_card_handed_on_and_reported_at_once_is_checked_for_its_new_agent() {
+    use agora_mesh::flow_drive::Checked;
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let back = format!("{HOLD}{CHECK}").replace(
+        "if_false = \"take\"",
+        "if_false = { to = \"give\", max = 1 }",
+    );
+    assert!(back.contains("max = 1"));
+    for (tag, inside) in [("handed-inside", true), ("handed-outside", false)] {
+        let mut s = Stand::new(tag, &back, both, false);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let first = s.run().given_agent.unwrap();
+        let to = match (inside, first.as_str()) {
+            (false, _) => "n2/lead",
+            (true, "n1/d1") => "n2/d2",
+            (true, _) => "n1/d1",
+        };
+        let hand = format!(r#"{{"to":"{to}","task_id":"{task}","summary":"half"}}"#);
+        let (node, agent) = first.split_once('/').unwrap();
+        assert!(done(&s.call(node, agent, "handoff", &hand)));
+        let (node, agent) = to.split_once('/').unwrap();
+        let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        assert!(done(&s.call(node, agent, "task_complete", &report)));
+        s.drive(2_000);
+        s.drive(3_000);
+        let (_, checks) = s.sent();
+        if !inside {
+            assert!(checks.is_empty(), "{checks:?}");
+            assert_eq!((s.run().task, s.run().run), (None, None));
+            s.end();
+            continue;
+        }
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].agent_id, agent, "for the agent that reported it");
+        let id = checks[0].run_id.clone().try_into().unwrap();
+        s.hub.check_came_back(&id);
+        let failed = Checked::Ran {
+            outcome: false,
+            tail: None,
+        };
+        s.hub.flow_check_answered("p", id, failed, s.now + 4_000);
+        s.drive(5_000);
+        let (gives, _) = s.sent();
+        assert_eq!(
+            gives.len(),
+            1,
+            "back to an agent of the slot: {:?}",
+            s.run()
+        );
+        s.end();
+    }
+}
+
 /// t-15712: a machine that is being paused, or runs another check of that agent, does not begin the check: the run is not paused, the
 /// check does not count against the hour, and it is asked again half a minute later.
 #[test]

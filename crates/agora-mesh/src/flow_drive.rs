@@ -555,8 +555,8 @@ pub struct StepIn<'a> {
     pub review_on: bool,
     /// The writer matched the completed card to this run's original assignment.
     pub reopen_reported: bool,
-    /// t-15681: the board's number for the claim that holds the task in hand now, so a run follows its card to an agent of the same
-    /// slot; `None` when nobody holds it.
+    /// t-15681: the board's number for the claim that holds the task in hand now, or that it was reported under (t-15843), so a run
+    /// follows its card to an agent of the same slot; `None` when nobody holds or reported it.
     pub claim_revision: Option<u64>,
     pub reach: Reach<'a>,
     pub now_ms: u64,
@@ -798,6 +798,14 @@ fn holder_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
     })
 }
 
+/// t-15843: the agent that holds the card `task`, or that reported it: the one whose folder has the work.
+fn worker_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
+    let entry = mesh.board_task(project, task).ok()?;
+    entry
+        .owner
+        .filter(|_| entry.status != TaskStatus::Open && !entry.fields.is_some_and(|f| f.archived))
+}
+
 /// t-15681: whether `holder` has the card in the place of `given`, whom the flow gave it to: both are bound to one and the same slot of a
 /// give that leads to the run's wait. A pinned flow (ADR-0185) needs no look at its pins here: a pinned slot names exactly one agent, so nobody else is of it
 /// unless pinned to a slot of its own, and every pin is looked at before each step; a slot bound to a role is one the owner left unpinned.
@@ -973,12 +981,14 @@ fn decide_step(
         Some(mut run) => {
             let task = rt.task.clone()?;
             // t-15681: the card the run waits for went from its agent to another one of the same slot (a handover, a transfer): the run
-            // goes on with it. The claim the board holds now is the run's, so a check or a no still finds its report.
+            // goes on with it. The claim the board holds now is the run's, so a check or a no still finds its report. t-15843: also when the
+            // new agent reported it before the run looked.
             let card = match run.given_to {
                 Holder::Task => Some(task.as_str()),
                 Holder::Review => rt.review_task.as_deref(),
             };
-            let held_by = card.and_then(|c| holder_of(mesh, project, c));
+            let held_by = card.and_then(|c| worker_of(mesh, project, c));
+            let reported = card.is_some_and(|c| holder_of(mesh, project, c).is_none());
             if let (Phase::Waiting { .. } | Phase::Given { .. }, Some(given), Some(holder)) =
                 (&run.phase, rt.given_agent.as_deref(), &held_by)
             {
@@ -987,8 +997,9 @@ fn decide_step(
                     && same_slot(s, &run, given, holder)
                 {
                     // The claim's number is not there yet (a hub's board and its log may differ for a moment): without it the agent's
-                    // report would never count as this run's, so the run looks again at the next pass.
-                    if run.given_to == Holder::Task && s.claim_revision.is_none() {
+                    // report would never count as this run's, so the run looks again at the next pass. A card reported already may have
+                    // none for good (in Review on a machine's own board): the run goes on, and nothing reopens that report by itself.
+                    if run.given_to == Holder::Task && s.claim_revision.is_none() && !reported {
                         return None;
                     }
                     log.push(format!(
@@ -1006,6 +1017,11 @@ fn decide_step(
                     }
                 }
             }
+            // t-15843: reported by an agent the run does not follow: that card left the run, as one such an agent holds has.
+            let elsewhere = held_by
+                .as_ref()
+                .zip(rt.given_agent.as_deref())
+                .is_some_and(|(by, given)| by.as_str() != given);
             let facts = {
                 let asking = asks_review(flow, &run);
                 let given = rt.given_agent.as_deref();
@@ -1020,10 +1036,16 @@ fn decide_step(
                         work = TaskFact::ReviewReturned;
                     }
                 }
+                if elsewhere && run.given_to == Holder::Task {
+                    work = TaskFact::Gone;
+                }
                 Facts {
                     task: work,
                     // A review card that is done was reported, also when the person's decision on the work ended it (t-6675).
                     review: rt.review_task.as_deref().map(|r| {
+                        if elsewhere && run.given_to == Holder::Review {
+                            return TaskFact::Gone;
+                        }
                         match fact_of(mesh, project, r, given, false, false) {
                             TaskFact::GivenBack if left_without_a_word(mesh, project, r) => {
                                 TaskFact::Left
@@ -1706,6 +1728,137 @@ mod stop_tests {
                 }
             } else {
                 assert_eq!((after.task, after.run), (None, None));
+            }
+        }
+    }
+
+    /// t-15843: the card was handed on and reported before the flow looked. Reported by another agent of the slot, the run goes on with
+    /// that agent, so the check is asked of its machine; by one outside the slot the card left the run. Never a check in the folder of the
+    /// agent that handed the card on. The same for a review card, whose reviewer may hand it on.
+    #[test]
+    fn a_check_runs_only_for_the_agent_that_reported_the_card() {
+        use crate::broker::{AgentInfo, Limits};
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskCreate};
+        let flow = agora_core::flow::parse(
+            b"format = 1\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"wait\"\n[[steps]]\nid = \"wait\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n[[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\nnext = \"result\"\n[[steps]]\nid = \"result\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = { to = \"give\", max = 1 }\n",
+        )
+        .unwrap();
+        let statement = v1::FlowStatement {
+            name: "f".into(),
+            bindings: vec![v1::FlowRoleBinding {
+                slot: "d".into(),
+                to: Some(To::Role(v1::TeamRole::Developer as i32)),
+            }],
+            ..Default::default()
+        };
+        let mut team = TeamState::default();
+        for (at, name) in ["a", "b"].into_iter().enumerate() {
+            let identity = AgentIdentity {
+                node: NodeId::new("n"),
+                agent: AgentId::new(name),
+                first_run: RunId::new([at as u8 + 1; 16]),
+            };
+            let role = Some(Role::Developer);
+            crate::broker::team::set_role(&mut team, at as u64, &identity, role, None).unwrap();
+        }
+        for review_on in [false, true] {
+            for given_to in [Holder::Task, Holder::Review] {
+                for (to, goes_on) in [("a", true), ("b", true), ("x", false)] {
+                    let case = format!("review {review_on}, {given_to:?}, reported by {to}");
+                    let mut mesh = Mesh::new(Limits::default());
+                    if review_on {
+                        mesh.enable_review("p");
+                    }
+                    for name in ["a", "b", "x", "w"] {
+                        mesh.register(AgentInfo {
+                            id: AgentId::new(name),
+                            kind: "fixture".into(),
+                            node: "n".into(),
+                            project: "p".into(),
+                            label: name.into(),
+                            worktree: String::new(),
+                            state: "idle".into(),
+                        });
+                    }
+                    let mut card = || {
+                        let create = Edit::Create(BoardTaskCreate {
+                            title: "work".into(),
+                            ..Default::default()
+                        });
+                        mesh.edit_board("p", "owner", create, 0).unwrap()
+                    };
+                    let (work, review) = (card(), card());
+                    let given = match given_to {
+                        Holder::Task => &work,
+                        Holder::Review => {
+                            let worker = AgentId::new("w");
+                            mesh.task_claim(&worker, work.as_str()).unwrap();
+                            mesh.task_complete(&worker, work.as_str(), "done").unwrap();
+                            &review
+                        }
+                    };
+                    let first = AgentId::new("a");
+                    mesh.task_claim(&first, given.as_str()).unwrap();
+                    if to != "a" {
+                        mesh.handoff(&first, to, Some(given.as_str()), "s", &[], 0)
+                            .unwrap();
+                    }
+                    mesh.task_complete(&AgentId::new(to), given.as_str(), "done")
+                        .unwrap();
+                    let mut run = run_paused(None);
+                    run.step = 2;
+                    run.phase = Phase::Waiting { since_ms: 1 };
+                    run.task_claim_revision = Some(4);
+                    run.given_to = given_to;
+                    let mut rt = FlowRuntime::enabled([1; 32]);
+                    rt.task = Some(work.as_str().into());
+                    rt.review_task = (given_to == Holder::Review).then(|| review.as_str().into());
+                    rt.given_agent = Some("a".into());
+                    rt.run = Some(run);
+                    let step = StepIn {
+                        project: "p",
+                        flow: &flow,
+                        statement: &statement,
+                        sha256: [1; 32],
+                        expires_at_ms: u64::MAX,
+                        team: &team,
+                        review_on,
+                        reopen_reported: false,
+                        // A machine's own board numbers no claim of a card in Review.
+                        claim_revision: (!review_on).then_some(7),
+                        reach: Reach::Machine("n"),
+                        now_ms: 1000,
+                        held_elsewhere: &[],
+                    };
+                    // The step before the check is written first; what follows from it is the check, or the end.
+                    let mut asked = None;
+                    for _ in 0..4 {
+                        match decide(&step, &rt, &mesh, &mut || Some([5; 16]), &mut Vec::new()) {
+                            Decision::Write(w) => rt = w.runtime,
+                            Decision::Check(c) => {
+                                asked = Some(*c);
+                                break;
+                            }
+                            _ => break,
+                        }
+                    }
+                    match (goes_on, asked) {
+                        (true, Some(c)) => {
+                            assert_eq!(c.request.agent_id, to, "{case}");
+                            assert_eq!(c.request.task_id, given.as_str(), "{case}");
+                            let run = c.after.run.unwrap();
+                            let moved = to == "b" && given_to == Holder::Task;
+                            let claim = match (moved, review_on) {
+                                (true, true) => None,
+                                (true, false) => Some(7),
+                                _ => Some(4),
+                            };
+                            assert_eq!(run.task_claim_revision, claim, "{case}");
+                        }
+                        (false, None) => assert_eq!((rt.task, rt.run), (None, None), "{case}"),
+                        (_, asked) => panic!("{case}: {asked:?}"),
+                    }
+                }
             }
         }
     }

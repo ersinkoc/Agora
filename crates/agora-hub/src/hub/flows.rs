@@ -1824,8 +1824,7 @@ impl Hub {
                 }),
                 claim_revision: before.run.task.as_deref().and_then(|task| {
                     let row = g.view.tasks.get(&format!("{project}/{task}"))?;
-                    row.assignment_revision
-                        .filter(|_| !row.done && !row.owner.is_empty())
+                    row.assignment_revision.filter(|_| !row.owner.is_empty())
                 }),
                 reach: Reach::Anywhere,
                 now_ms,

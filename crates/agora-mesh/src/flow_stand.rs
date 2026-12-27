@@ -272,12 +272,20 @@ fn text(cause: &Cause) -> String {
                  starts it again, but only once an hour has passed since those checks; before that it pauses again: {task}"
             )
         }
+        // t-15843: a card handed on to an agent on another machine is refused there each time the flow asks.
+        "checkout" => {
+            return format!(
+                "The flow has paused at a task, because the machine could not tell which folder a check belongs to. If the task was handed \
+                 on to another agent, starting the flow again does not help by itself: the person first accepts or returns the task in \
+                 Review and then starts the flow again, or stops the flow for this task and then moves the task to To do. Otherwise it \
+                 goes on when the person who started it starts it again: {task}"
+            )
+        }
         "tasks" => "it has used up the tasks its owner allowed",
         "steps" => "this task has used up the steps its owner allowed",
         "expired" => "the time its owner allowed is over",
         "lost" => "the result of a check was lost",
         "confinement" => "the machine cannot run a check with this agent's restrictions",
-        "checkout" => "the machine could not tell which folder a check belongs to",
         "start" => "a check could not be started",
         "inconsistent" => "its state does not fit its steps",
         UNTAKEN => {
