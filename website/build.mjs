@@ -1,0 +1,164 @@
+import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { diagram } from "./diagram.mjs";
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+const read = (p) => readFileSync(p, "utf8").trim();
+const t = Object.fromEntries(
+  read("locales/en/site.ftl")
+    .split(/\r?\n/)
+    .map((line) => line.split(" = ")),
+);
+const repo = "https://github.com/ersinkoc/Agora",
+  home = "https://" + read("public/CNAME");
+const release = repo + "/releases",
+  guide = repo + "/blob/main/docs/guides/";
+const history = read("../CHANGELOG.md")
+  .replaceAll("\r", "")
+  .split(/^## (?=\d)/m)
+  .slice(1, 7);
+const version = "v" + history[0].split("\n")[0];
+const sample = "0.3.101";
+cpSync("public", "dist", { recursive: true });
+cpSync("../docs/screenshots/" + sample, "dist/screens", { recursive: true });
+cpSync("../apps/web/public/icon.svg", "dist/icon.svg");
+const all = (s, f) => s.split("|").map(f).join("");
+const link = (url, label, cls = "") =>
+  `<a class="${cls}" href="${url}">${label}</a>`;
+const logo = link(
+  "/",
+  `<img src="/icon.svg" width="36" height="36" alt="">${t.name}`,
+  "brand",
+);
+const icons = {
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  theme: "M21 12a9 9 0 1 1-9-9 7 7 0 0 0 9 9Z",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  arrow: "M3 12h18m-7-7 7 7-7 7",
+  play: "M6 4v16l13-8Z",
+  terminal: "M3 5l7 7-7 7m10 0h8",
+  team: "M9 5a3 3 0 1 0 0 .1M3 20v-3a6 6 0 0 1 12 0v3M16 4q6 3 0 6m2 3q4 1 4 7",
+  git: "M5 3v13m0 5a2.5 2.5 0 1 1 .1 0M18 8a2.5 2.5 0 1 1 .1 0M18 8q0 8-11 9",
+  shield: "M12 2l9 4q0 12-9 16Q3 18 3 6zM8 11l3 3 5-5",
+  sync: "M21 10A9 9 0 0 0 4 8M4 3v5h5m-6 6a9 9 0 0 0 17 2m0 5v-5h-5",
+  screen: "M2 4h20v13H2zM12 17v4m-5 0h10",
+};
+const icon = (k) =>
+  `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[k]}"/></svg>`;
+const nav =
+  link("/#features", t.features) +
+  link("/#screenshots", t.screenshots) +
+  link("/docs/", t.docs) +
+  link("/changelog/", t.changelog);
+const header = `<a class="skip" href="#main">${t.skip}</a><header><div class="wrap bar">${logo}<nav id="nav">${nav}</nav>
+<div class="tools"><button aria-label="${t.appearance}" aria-expanded="false" aria-controls="prefs">${icon("theme")}</button>
+<div id="prefs" hidden><strong>${t.appearance}</strong><div>${all(t.themes, (s) => `<button data-theme="${s.toLowerCase()}">${s}</button>`)}</div><label><input id="motion" type="checkbox"> ${t.motion}</label></div>
+${link(repo, '<img src="/github.svg" width="19" height="19" alt=""><span>GitHub</span>', "github")}
+${link("/download/", t.download + icon("download"), "btn primary small")}
+<button class="menu" aria-label="${t.menu}" aria-expanded="false" aria-controls="nav">${icon("menu")}</button></div></div></header>`;
+const footer = `<footer><div class="wrap"><div class="columns"><div>${logo}<p>${t.intro}</p><small>${t.tag}</small></div>
+<div><b>${t.product}</b>${nav}${link("/download/", t.download)}</div>
+<div><b>${t.resources}</b>${link("/docs/", t.start)}${link("/brand/", t.brand)}${link("/privacy/", t.privacy)}${link(release, t.release)}</div>
+<div><b>${t.source}</b>${link(repo, "GitHub ↗")}${link(repo + "/blob/main/CONTRIBUTING.md", t.contribute)}${link(repo + "/blob/main/LICENSE", t.license)}</div></div>
+<a class="promo" href="https://oxog.net">${read("oxog.svg")}<div><small>${t.studio}</small><h2>${t.slogan}</h2>${t.promo}</div><b>${t.meet} ↗</b></a>
+<div class="bottom"><span>© ${new Date().getUTCFullYear()} oxog.net. ${t.rights}</span>${link(release, version)}</div></div></footer>`;
+const tools = [
+  ["claude-acp", "Claude Code"],
+  ["codex-acp", "Codex"],
+  ["opencode", "OpenCode"],
+  ["wrongstack", "WrongStack"],
+  ["gemini", "Gemini CLI"],
+];
+const agents = tools
+  .map(([id, label]) => {
+    cpSync(
+      "../manifests/agents/" +
+        (id === "wrongstack" ? "" : "registry/") +
+        "icons/" +
+        id +
+        ".svg",
+      "dist/" + id + ".svg",
+    );
+    return `<span><img src="/${id}.svg" alt="" width="26" height="26">${label}</span>`;
+  })
+  .join("");
+function cards(text, icons) {
+  const items = text.split("|");
+  const level = icons ? "h3" : "h2";
+  return `<div class="cards">${items.map((s, i) => (i % 2 ? "" : `<article>${icons ? icon(icons[i / 2]) : `<small>0${1 + i / 2}</small>`}<${level}>${s}</${level}><p>${items[i + 1]}</p></article>`)).join("")}</div>`;
+}
+const landing = `<div class="hero"><div><a class="badge" href="/changelog/"><i></i> ${version} · ${t.stage} ›</a>
+<h1>${t.intro}</h1><p>${t.description}</p>
+<div class="actions">${link("/download/", t.start + icon("arrow"), "btn primary")}${link("#screenshots", icon("play") + t.tour, "btn")}</div>
+<small class="systems">macOS &nbsp; / &nbsp; Linux &nbsp; / &nbsp; Windows</small></div>${diagram(t)}</div>
+<div class="agents"><small>${t.agents}</small>${agents}</div>
+<section id="features"><small>${t.features}</small><h2>${t.overview}</h2>${cards(t.cards, ["terminal", "team", "git", "shield", "sync", "screen"])}</section>
+<section id="screenshots"><small>${t.screenshots}</small><h2>${t.inside}</h2>
+<div class="tabs">${all(t.views, (s, i) => `<button data-view="${["home", "agents", "board", "team-chat", "office", "phone"][i]}" data-caption="${t.captions.split("|")[i]}">${s}</button>`)}</div>
+<button class="shot" aria-label="${t.zoom}"><img loading="lazy" src="/screens/home-dark.png" alt="${t.views.split("|")[0]}"></button>
+<p aria-live="polite" id="caption"></p><span>${t.sample} · v${sample}</span>
+<dialog><button aria-label="${t.close}">×</button><img alt=""></dialog></section>`;
+const docs = `${cards(t.steps)}<h2>${t.guides}</h2><div class="guides">${all(t.topics, (s, i) => link(guide + ["install", "add-an-agent", "add-a-machine", "board", "team", "remote-hub", "hub-operations", "usage-plan-limits"][i] + ".md", s + " ↗", "btn"))}</div>`;
+const escape = (s) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const log = history
+  .map((entry) => {
+    const v = "v" + entry.split("\n")[0],
+      summary = entry.split("### In short\n")[1]?.split("\n###")[0] || "";
+    return `<article><h2>${escape(v)}</h2><ul>${summary
+      .split("\n")
+      .filter((s) => s.startsWith("- "))
+      .map(
+        (s) =>
+          `<li>${escape(s.slice(2)).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")}</li>`,
+      )
+      .join(
+        "",
+      )}</ul>${link(release + "/tag/" + encodeURIComponent(v), t.notes + " ↗")}</article>`;
+  })
+  .join("");
+const download = `<p>${version} · ${t.stage}</p><div class="tabs">${all(t.platforms, (s, i) => `<button data-platform="${i}">${s}</button>`)}</div>
+<div class="command"><code></code><button class="btn" data-copied="${t.copied}" data-error="${t.manual}">${t.copy}</button></div><p>${t.after}</p>
+${link("/docs/", t.start + " →")}<h2>${t.desktop}</h2><div class="guides">${["macos-arm64.dmg", "linux-amd64.deb", "linux-x86_64.AppImage", "windows-x64.setup.exe"].map((s) => link(release + "/latest/download/agora-desktop-" + s, s + icon("download"), "btn")).join("")}</div>${link(release + "/latest", t.binaries + " ↗")}`;
+const pages = [
+  ["", t.name, landing],
+  ["docs", t.quick, docs],
+  ["download", t.install, download],
+  ["changelog", t.history, log],
+  [
+    "brand",
+    t.brand,
+    `<img width="180" alt="" src="/icon.svg"><p><a download href="/icon.svg">${t.mark} ↓</a></p>`,
+  ],
+  [
+    "privacy",
+    t.privacy,
+    `<p>${t.policy}</p><p>${t.trust}</p>${link(repo + "/blob/main/docs/security/threat-model.md", t.model + " ↗")}`,
+  ],
+  ["404", t.missing, link("/", t.back)],
+];
+const urls = [];
+for (const [slug, heading, body] of pages) {
+  const path = slug && slug !== "404" ? slug + "/" : "";
+  mkdirSync("dist/" + path, { recursive: true });
+  const title = slug
+    ? heading + " · " + t.name
+    : t.name + " — " + t.intro.replace(/<br>/, " ").replace(/<[^>]+>/g, "");
+  if (slug !== "404") urls.push(home + "/" + path);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<meta name="description" content="${t.description}"><meta property="og:title" content="${title}"><meta property="og:image" content="${home}/screens/home-dark.png">
+<link rel="canonical" href="${home}/${path}"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/site.css"><script src="/site.js"></script></head>
+<body>${header}<main class="wrap" id="main">${slug ? `<section class="page"><small>${t[slug] || "404"}</small><h1>${heading}</h1>${body}</section>` : body}</main>${footer}</body></html>`;
+  if (html.includes("undefined")) throw Error("Missing content: " + slug);
+  writeFileSync(
+    "dist/" + path + (slug === "404" ? "404" : "index") + ".html",
+    html,
+  );
+}
+writeFileSync(
+  "dist/sitemap.xml",
+  `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((url) => `<url><loc>${url}</loc></url>`).join("")}</urlset>`,
+);
+writeFileSync(
+  "dist/robots.txt",
+  "User-agent: *\nAllow: /\nSitemap: " + home + "/sitemap.xml\n",
+);

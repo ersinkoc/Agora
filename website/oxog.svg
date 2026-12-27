@@ -1,0 +1,31 @@
+<svg viewBox="0 0 200 130" fill="none" class="oxog-mark">
+          <g class="oxog-orbits">
+            <ellipse cx="100" cy="65" rx="96" ry="55" />
+            <ellipse cx="100" cy="65" rx="82" ry="63" transform="rotate(-18 100 65)" />
+          </g>
+          <g class="oxog-glyph">
+            <path
+              class="oxog-pink"
+              d="M93 56 72 35C49 13 14 24 9 53 3 84 23 104 46 103"
+              stroke-width="12"
+            />
+            <path
+              class="oxog-pink"
+              d="M146 25c24-7 45 10 47 34 3 26-16 46-39 44-14-1-24-11-41-27"
+              stroke-width="12"
+            />
+            <path
+              class="oxog-purple"
+              d="M76 18c30-20 75 1 77 40 1 12-1 24-6 33M53 36c-19 41 14 84 50 79 9-1 16-3 22-7"
+              stroke-width="15"
+              stroke-linecap="round"
+            />
+            <path
+              class="oxog-pink oxog-slash"
+              d="m74 87 54-51"
+              stroke-width="12"
+              stroke-linecap="square"
+            />
+          </g>
+          <circle class="oxog-satellite" cx="193" cy="63" r="3" />
+        </svg>
