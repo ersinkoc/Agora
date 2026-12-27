@@ -170,6 +170,88 @@ pub(super) fn provenance(fields: Option<&TaskFields>, t: Text<'_>) -> Vec<String
     lines
 }
 
+// Taken::history_text is already on older cards. Parse only the complete stored
+// shape. A person's Reopened note can look just like it.
+#[derive(Clone, Copy)]
+struct FlowHistory<'a> {
+    step: &'a str,
+    word: &'a str,
+    count: u32,
+}
+
+fn flow_history(body: &str) -> Option<FlowHistory<'_>> {
+    let (step, rest) = body.split_once(" · ")?;
+    let (word, count) = rest.split_once(" · went back ")?;
+    if !agora_protocol::flow::name_ok(step)
+        || !word.starts_with(|c: char| c.is_ascii_lowercase())
+        || !word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        || !count.as_bytes().first()?.is_ascii_digit()
+        || (count.len() > 1 && count.starts_with('0'))
+    {
+        return None;
+    }
+    Some(FlowHistory {
+        step,
+        word,
+        count: count.parse().ok()?,
+    })
+}
+
+// Only show a step when it helps explain the event. Use its recorded id even
+// if the project has since replaced the flow.
+fn flow_word(word: &str) -> (&'static str, bool) {
+    match word {
+        "taken" => (key!("tui-flow-word-taken"), false),
+        "given" => (key!("tui-flow-word-given"), true),
+        "reopened" => (key!("tui-flow-word-reopened"), false),
+        "messaged" => (key!("tui-flow-word-messaged"), true),
+        "moved" => (key!("tui-flow-word-moved"), true),
+        "passed" => (key!("tui-flow-word-passed"), true),
+        "failed" => (key!("tui-flow-word-failed"), true),
+        "decided_before" => (key!("tui-flow-word-decided_before"), true),
+        "handed_on" => (key!("tui-flow-word-handed_on"), false),
+        "agent_not_confirmed" => (key!("tui-flow-word-agent_not_confirmed"), false),
+        "not_delivered" => (key!("tui-flow-word-not_delivered"), true),
+        "open" => (key!("tui-flow-word-open"), true),
+        "held" => (key!("tui-flow-word-held"), true),
+        "reported" => (key!("tui-flow-word-reported"), true),
+        "given_back" => (key!("tui-flow-word-given_back"), true),
+        "left" => (key!("tui-flow-word-left"), true),
+        "review_accepted" => (key!("tui-flow-word-review_accepted"), true),
+        "review_returned" => (key!("tui-flow-word-review_returned"), true),
+        "gone" => (key!("tui-flow-word-gone"), true),
+        "next" => (key!("tui-flow-word-next"), false),
+        "returned" => (key!("tui-flow-word-returned"), false),
+        "blocked" => (key!("tui-flow-word-blocked"), true),
+        "task_gone" => (key!("tui-flow-word-task_gone"), false),
+        "stopped" => (key!("tui-flow-word-stopped"), false),
+        _ => (key!("tui-flow-word-unknown"), false),
+    }
+}
+
+fn flow_history_lines(out: &mut Vec<String>, row: Option<FlowHistory<'_>>, t: Text<'_>) {
+    let Some(row) = row else {
+        out.push(format!("  {}", t(key!("tui-flow-word-unknown"), &[])));
+        return;
+    };
+    let (key, show_step) = flow_word(row.word);
+    out.push(format!("  {}", t(key, &[])));
+    if show_step {
+        let step = t(
+            key!("tui-flow-word-step"),
+            &[("step", Arg::Str(plain(row.step)))],
+        );
+        out.push(format!("    {step}"));
+    }
+    if row.count > 0 {
+        let count = t(
+            key!("tui-flow-word-went-back"),
+            &[("n", Arg::Num(i64::from(row.count)))],
+        );
+        out.push(format!("  {count}"));
+    }
+}
+
 fn history_key(kind: TaskHistoryKind, reason: DispatchFailureReason) -> &'static str {
     if matches!(
         kind,
@@ -411,7 +493,26 @@ pub fn detail_lines(
     if result.history.is_empty() {
         out.push(t(key!("tui-task-history-empty"), &[]));
     }
+    let mut previous_block = None;
     for entry in result.history.iter().take(100) {
+        let by_flow = entry
+            .actor_agent_id
+            .strip_prefix("flow:")
+            .is_some_and(agora_protocol::flow::name_ok);
+        let row = match entry.kind() {
+            TaskHistoryKind::FlowStep => flow_history(&entry.text),
+            TaskHistoryKind::Reopened if by_flow => flow_history(&entry.text),
+            _ => None,
+        };
+        // One blocked step may also be recorded as the end of the run.
+        let block = row
+            .filter(|r| by_flow && entry.kind() == TaskHistoryKind::FlowStep && r.word == "blocked")
+            .map(|r| (entry.actor_agent_id.as_str(), r.step, r.count));
+        let duplicate = block.is_some() && previous_block == block;
+        previous_block = block;
+        if duplicate {
+            continue;
+        }
         let mut line = t(history_key(entry.kind(), entry.reason()), &[]);
         let actor = if entry.actor_agent_id.is_empty() {
             one_line(&entry.actor_user_id, NAME_MAX)
@@ -435,6 +536,10 @@ pub fn detail_lines(
             line.push_str(&history_age(entry.at_ms, now, t));
         }
         out.push(line);
+        if entry.kind() == TaskHistoryKind::FlowStep || row.is_some() {
+            flow_history_lines(&mut out, row, t);
+            continue;
+        }
         // A leader's hand-on or give names the leader in its text (`leader:machine/agent`). Compare with the team in the snapshot.
         let leader = match entry.kind() {
             TaskHistoryKind::Transferred | TaskHistoryKind::Dispatched => {
@@ -698,6 +803,131 @@ mod tests {
                 .join(" ");
             assert!(shown.ends_with(&reason), "{width}: {shown}");
         }
+    }
+
+    fn flow_row(kind: TaskHistoryKind, actor: &str, body: &str) -> TaskHistoryEntry {
+        TaskHistoryEntry {
+            kind: kind.into(),
+            actor_agent_id: actor.into(),
+            text: body.into(),
+            ..Default::default()
+        }
+    }
+
+    fn history_rows(history: Vec<TaskHistoryEntry>, t: Text<'_>) -> Vec<String> {
+        let result = TaskReadResult {
+            history,
+            ..Default::default()
+        };
+        detail_lines(None, &result, None, 0, &|id| id.into(), t)
+    }
+
+    #[test]
+    fn flow_history_covers_every_word_written_by_the_board_in_both_languages() {
+        let words = include_str!("../../../agora-mesh/src/flow-words.txt");
+        for catalog in [
+            agora_i18n::Catalog::english(),
+            agora_i18n::Catalog::turkish(),
+        ] {
+            let text =
+                |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+            for word in words.lines() {
+                let kind = if word == "reopened" {
+                    TaskHistoryKind::Reopened
+                } else {
+                    TaskHistoryKind::FlowStep
+                };
+                let body = format!("wait-review · {word} · went back 0");
+                let lines = history_rows(vec![flow_row(kind, "flow:triage", &body)], &text);
+                let message = text(&format!("tui-flow-word-{word}"), &[]);
+                assert!(!message.is_empty(), "{word}");
+                assert_ne!(message, text("tui-flow-word-unknown", &[]), "{word}");
+                assert!(
+                    lines.iter().any(|line| line.trim() == message),
+                    "{word}: {lines:?}"
+                );
+                assert!(!lines.join(" ").contains("went back"));
+            }
+        }
+    }
+
+    #[test]
+    fn flow_history_never_rewrites_a_persons_note_or_prints_an_internal_word() {
+        let catalog = agora_i18n::Catalog::turkish();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let note = "triage · reopened · went back 0";
+        let other = "triage · reopened · went back 2 trailing";
+        let lines = history_rows(
+            vec![
+                flow_row(TaskHistoryKind::Reopened, "", note),
+                flow_row(TaskHistoryKind::Reopened, "flow:triage", other),
+                flow_row(
+                    TaskHistoryKind::FlowStep,
+                    "flow:triage",
+                    "start · future_word · went back 0",
+                ),
+                flow_row(
+                    TaskHistoryKind::FlowStep,
+                    "flow:triage",
+                    "bad step · moved · went back 1",
+                ),
+                flow_row(
+                    TaskHistoryKind::FlowStep,
+                    "flow:triage",
+                    "start · moved · went back +1",
+                ),
+            ],
+            &text,
+        );
+        let neutral = text("tui-flow-word-unknown", &[]);
+        assert_eq!(lines.iter().filter(|s| s.trim() == neutral).count(), 3);
+        assert!(lines.iter().any(|s| s.trim() == note));
+        assert!(lines.iter().any(|s| s.trim() == other));
+        assert!(!lines.join(" ").contains("future_word"));
+    }
+
+    #[test]
+    fn flow_history_keeps_the_whole_step_and_the_positive_count_on_a_narrow_screen() {
+        use crate::app::{text_page, Area};
+        let catalog = agora_i18n::Catalog::turkish();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let step = format!("{}-42", "a".repeat(61));
+        let body = format!("{step} · blocked · went back 2");
+        let entry = flow_row(TaskHistoryKind::FlowStep, "flow:triage", &body);
+        let lines = history_rows(vec![entry.clone(), entry], &text);
+        let message = text("tui-flow-word-blocked", &[]);
+        assert_eq!(lines.iter().filter(|s| s.trim() == message).count(), 1);
+        let count = text("tui-flow-word-went-back", &[("n", Arg::Num(2))]);
+        assert!(!count.is_empty() && lines.iter().any(|s| s.trim() == count));
+        let (page, _, _) = text_page(Area::new(0, 0, 40, 30), &[], &lines, 0, &[]);
+        assert!(
+            page.join("")
+                .split_whitespace()
+                .collect::<String>()
+                .contains(&step),
+            "{page:?}"
+        );
+    }
+
+    #[test]
+    fn flow_history_keeps_distinct_blocked_steps_and_separated_repeats() {
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let row = |actor, body| flow_row(TaskHistoryKind::FlowStep, actor, body);
+        let first = "check · blocked · went back 0";
+        let lines = history_rows(
+            vec![
+                row("flow:one", first),
+                row("flow:two", first),
+                row("flow:two", "wait · blocked · went back 0"),
+                row("flow:two", "wait · blocked · went back 1"),
+                row("flow:two", "wait · future_word · went back 0"),
+                row("flow:two", "wait · blocked · went back 1"),
+            ],
+            &text,
+        );
+        let message = text("tui-flow-word-blocked", &[]);
+        assert_eq!(lines.iter().filter(|s| s.trim() == message).count(), 5);
     }
 
     #[test]

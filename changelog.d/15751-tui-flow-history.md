@@ -1,0 +1,1 @@
+- Task history in the terminal now describes flow steps in English or Turkish and shows how often a flow went back.

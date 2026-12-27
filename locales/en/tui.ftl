@@ -1273,6 +1273,36 @@ tui-task-history-reopened = Reopened
 tui-task-history-marked-done = Marked done
 tui-task-history-sent-to-review = Sent to review
 tui-task-history-flow-step = Flow step
+tui-flow-word-taken = The flow took this task.
+tui-flow-word-given = Given to an agent.
+tui-flow-word-reopened = Opened again for another round.
+tui-flow-word-messaged = Message sent.
+tui-flow-word-moved = Moved by the flow.
+tui-flow-word-passed = The check passed.
+tui-flow-word-failed = The check failed.
+tui-flow-word-decided_before = Left out: this work had already been decided on.
+tui-flow-word-handed_on = Handed on; the flow goes on with the new agent.
+tui-flow-word-agent_not_confirmed = The flow was confirmed without this task's agent, so it stopped working on this task.
+tui-flow-word-not_delivered = Did not reach the agent. Open again.
+tui-flow-word-open = The task was open.
+tui-flow-word-held = An agent has the task.
+tui-flow-word-reported = Reported complete.
+tui-flow-word-given_back = Given back by its agent.
+tui-flow-word-left = The review was left without an answer.
+tui-flow-word-review_accepted = Accepted.
+tui-flow-word-review_returned = Returned for changes.
+tui-flow-word-gone = The task is gone.
+tui-flow-word-next = The flow is done with this task.
+tui-flow-word-returned = Returned for changes; the flow stopped working on this task.
+tui-flow-word-blocked = The flow could not go on.
+tui-flow-word-task_gone = The flow no longer has this task.
+tui-flow-word-stopped = The flow was stopped for this task.
+tui-flow-word-unknown = The flow took a step.
+tui-flow-word-went-back = { $n ->
+    [one] It went back once.
+   *[other] It went back { $n } times.
+    }
+tui-flow-word-step = Step: { $step }
 tui-task-history-assignee = To { $name }
 tui-task-history-by-leader = { $former ->
     [yes] By { $leader } (former leader), with your permission
