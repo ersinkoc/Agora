@@ -167,7 +167,7 @@ export class OfficeScene {
   private frame = new Box3();
   private campusFrames: Box3[] = [];
   private atHome = true;
-  private insets = { top: 0, bottom: 0 };
+  private insets = { top: 0, bottom: 0, labelTop: 0 };
   private plan = false;
   private labels = new Map<string, Vector3>();
   // t-5495: each building's frame on the campus, by its tag's point: its tags are placed off the building's rect on the stage, never on it.
@@ -1163,10 +1163,12 @@ export class OfficeScene {
 
   /** t-3145: how far the title card reaches down over the canvas, and the controls up, in CSS px (0 where they leave the campus alone,
    *  as on a wide stage). The campus is framed between them the next time the camera is at home. */
-  setInsets(top: number, bottom: number) {
-    if (Math.abs(top - this.insets.top) < 1 && Math.abs(bottom - this.insets.bottom) < 1) return;
-    this.insets = { top, bottom };
-    if (this.atHome) this.reset();
+  setInsets(top: number, bottom: number, labelTop = top) {
+    const frameChanged = Math.abs(top - this.insets.top) >= 1 || Math.abs(bottom - this.insets.bottom) >= 1;
+    if (!frameChanged && Math.abs(labelTop - this.insets.labelTop) < 1) return;
+    this.insets = { top, bottom, labelTop };
+    if (frameChanged && this.atHome) this.reset();
+    else this.invalidate(); // A wider title can move the labels without moving the camera.
   }
 
   setPlan(plan: boolean) {
@@ -1749,7 +1751,7 @@ export class OfficeScene {
     // moves up just past it (a few steps at most), so every name stays readable.
     shown.sort((a, b) => b.y - a.y);
     const placed: typeof shown = [];
-    const room = { top: this.insets.top, bottom: this.height - this.insets.bottom, left: 0, right: this.width };
+    const room = { top: this.insets.labelTop, bottom: this.height - this.insets.bottom, left: 0, right: this.width };
     for (const label of shown) {
       if (label.element === more) {
         // Under the lowest name, centred on it; hidden when no name shows.

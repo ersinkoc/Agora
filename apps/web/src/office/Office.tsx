@@ -104,12 +104,13 @@ function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; w
 }
 
 // "N need you" on a machine or a floor tag: its own button, so a click flies to the first such desk instead of opening the place.
-function NeedsYouChip({ point, count, onFocus }: { point: string; count: number; onFocus: () => void }) {
+function NeedsYouChip({ point, count, machine, short, onFocus }: { point: string; machine?: string; short?: boolean; count: number; onFocus: () => void }) {
   if (count === 0) return null;
   // t-3145: a narrow stage shows the mark and the count only (office.css); the words stay the button's name.
   const words = t('office-tally-needs-you', { count });
-  return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden
-    title={t('state-needs-you')} aria-label={words} onClick={onFocus}>
+  return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden={machine === undefined}
+    title={machine ?? t('state-needs-you')} aria-label={machine ? `${machine} · ${words}` : words} onClick={onFocus}>
+    {short && machine && <OfficeName name={machine} />}
     <Mark state="needs-you" />
     <span className="office-wide-only" aria-hidden="true">{words}</span><span className="office-narrow-only" aria-hidden="true">{count}</span>
   </button>;
@@ -598,9 +599,9 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
       const box = stage.getBoundingClientRect();
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       const narrow = box.width <= 28 * rem;
-      const top = narrow && topBar.current ? Math.max(0, topBar.current.getBoundingClientRect().bottom - box.top) : 0;
+      const top = topBar.current ? Math.max(0, topBar.current.getBoundingClientRect().bottom - box.top) : 0;
       const bottom = narrow && hud.current ? Math.max(0, box.bottom - hud.current.getBoundingClientRect().top) : 0;
-      engine.current?.setInsets(top, bottom);
+      engine.current?.setInsets(narrow ? top : 0, bottom, top);
       setNarrowStage(narrow);
     };
     const observer = new ResizeObserver(measure);
@@ -727,15 +728,17 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                   const changed = lastChanges.get(entry.id);
                   const words = mapLabels === 'full' && sceneBuildings.length <= TALLY_WORDS_LIMIT;
                   const unread = buildingUnread(entry, (id) => tiles.get(id));
-                  return <Fragment key={entry.id}>
-                    {mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id)) && <button type="button" className="office-tag office-building-tag" title={visible(entry.name)} data-point={officeKey(entry.id)} hidden
+                  const tag = mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id));
+                  if (!tag && !(entry.online && counts.needsYou)) return null;
+                  return <div key={entry.id} className="office-building-group" data-point={officeKey(entry.id)} hidden
+                    data-sig={JSON.stringify([entry.name, tag, entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}>
+                    {tag && <button type="button" className="office-tag office-building-tag" title={visible(entry.name)} data-point={officeKey(entry.id)}
                       data-office-colour={colour}
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
-                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}
                       onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" style={colour ? { background: machineColourVar(colour) } : undefined} />
                       <span className="office-building-body">
-                        <span className="office-tag-name">{visible(entry.name)}</span>
+                        <span className="office-tag-name"><OfficeName name={entry.name} /></span>
                         {chips.shown.length > 0 && <span className="office-project-chips">
                           {chips.shown.map((project) => <span key={project.id} className="office-project-chip" title={visible(project.name)}>
                             <span dir="auto">{visible(project.name)}</span><span className="office-project-agents">{project.agents}</span>
@@ -751,8 +754,9 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                       <UnreadAgents count={unread} />
                       {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} words={words} />}
                     </button>}
-                    {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
-                  </Fragment>;
+                    {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou}
+                      machine={visible(entry.name)} short={!tag && mapLabels !== 'none'} onFocus={() => focusNeedsYou(entry)} />}
+                  </div>;
                 })}
               </>}
               {!unavailable && !walking && !route && building && !floor && shownFloors(building).map((entry) => {

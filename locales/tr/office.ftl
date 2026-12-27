@@ -215,3 +215,5 @@ office-search-short = Ara
 office-filter-state = Durum
 office-clear-filter = Filtreyi kaldır
 office-machine-count = { $count } makine
+office-machine-list = Makine listesi
+office-show-remaining = { $count } tane daha göster

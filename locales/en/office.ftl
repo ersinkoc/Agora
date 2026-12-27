@@ -240,3 +240,5 @@ office-machine-count = { $count ->
     [one] One machine
    *[other] { $count } machines
 }
+office-machine-list = Machine list
+office-show-remaining = Show { $count } more

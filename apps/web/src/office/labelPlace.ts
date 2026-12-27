@@ -54,5 +54,19 @@ export function placeOffBody(size: { w: number; h: number }, body: Rect, anchorX
       by = o.y + (o.h + size.h) / 2 + LABEL_GAP;
     }
   }
-  return { x, y: Math.max(body.t - hh - LABEL_GAP, room.top + hh + EDGE), near: false };
+  // The title can leave no strip of sky above a wide, close building. At the top edge
+  // try the gaps beside the other labels before stacking down over the roof.
+  y = Math.max(body.t - hh - LABEL_GAP, room.top + hh + EDGE);
+  for (let step = 0; step < 8; step++) {
+    const o = hit(x, y);
+    if (!o) break;
+    for (const side of SIDES) {
+      const next = o.x + side * ((o.w + size.w) / 2 + LABEL_GAP);
+      if (next >= low && next + hw <= room.right - EDGE && !hit(next, y)) return { x: next, y, near: false };
+    }
+    const below = o.y + (o.h + size.h) / 2 + LABEL_GAP;
+    if (below + hh > room.bottom - EDGE) break;
+    y = below;
+  }
+  return { x, y, near: false };
 }

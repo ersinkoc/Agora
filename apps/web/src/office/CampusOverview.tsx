@@ -123,25 +123,37 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
     if (focused && focused !== document.body && !needsList.current?.contains(focused)) return;
     (needsList.current?.querySelector<HTMLElement>('[data-office-answer]') ?? top.current)?.focus();
   }, [answering, openCard, onAnswering]);
+  const count = online < machines ? t('office-campus-buildings-some', { online, count: machines }) : t('office-campus-buildings', { count: machines });
+  const jump = directory && machines > 0 && <button type="button" className="office-link office-jump" onClick={() => {
+    const first = top.current?.querySelector<HTMLButtonElement>('.office-machine');
+    first?.focus({ preventScroll: true });
+    // Scroll the rail (or its stacked stage), never the outer window with its view switch.
+    const list = first?.closest<HTMLElement>('.office-machines');
+    const rail = list?.closest<HTMLElement>('.office-inspector');
+    if (!list || !rail) return;
+    const scroller = getComputedStyle(rail).overflowY === 'visible' ? rail.parentElement : rail;
+    if (scroller) scroller.scrollTop += list.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }}>{hasNeeds ? t('office-machine-list') : count} <Icon name="chevronDown" /></button>;
+  const queueTitle = <div className="office-queue-title"><h3>{t('office-waiting', { count: needsYou.length })}</h3>{jump}</div>;
   return <div className="office-overview" ref={top} tabIndex={-1}>
     <section className="office-section office-status-line">
       {/* Audit round 3 Gap 11: the counts in one line (the scene draws the buildings, the list below counts who needs you). */}
       <p className="office-campus-summary">
-        <span><Icon name="machine" />{online < machines ? t('office-campus-buildings-some', { online, count: machines }) : t('office-campus-buildings', { count: machines })}</span>
+        <span><Icon name="machine" />{!hasNeeds && jump ? jump : count}</span>
         <span><Icon name="play" />{t('office-campus-working', { count: working })}</span>
         <span><Icon name="sun" />{t('office-campus-idle', { count: idle })}</span>
       </p>
     </section>
 
     {needsYou.length > 0 && inSidebar && <section className="office-section" data-office-needs-sidebar="">
-      <h3>{t('state-needs-you')}</h3>
+      {queueTitle}
       <button type="button" className="office-row" onClick={inSidebar} title={t('office-needs-open-sidebar')}>
         <span className="office-dot" aria-hidden="true" data-state="needs-you" />
         <SidebarNeeds needsYou={needsYou} asks={asks} /><Icon name="chevron" />
       </button>
     </section>}
     {needsYou.length > 0 && !inSidebar && <section className="office-section" ref={needsList}>
-      <h3>{t('state-needs-you')}</h3>
+      {queueTitle}
       <OverviewRows rows={needsYou} expanded={needsExpanded} onExpand={() => setNeedsExpanded(true)} item={({ name, machine, floor, location }) => {
         const id = location.agent ?? '';
         const card = id ? ask?.(id) : undefined;
@@ -296,7 +308,7 @@ function OverviewRows<T>({ rows, item, expanded: shown, onExpand }: { rows: read
   return <>
     <ul className="office-list">{(expanded ? rows : rows.slice(0, NEEDS_ROWS)).map(item)}</ul>
     {!expanded && rows.length > NEEDS_ROWS && <button type="button" className="office-link office-campus-more" onClick={() => (onExpand ?? (() => setOwn(true)))()}>
-      {t('office-show-more')}
+      {onExpand ? t('office-show-remaining', { count: rows.length - NEEDS_ROWS }) : t('office-show-more')}
     </button>}
   </>;
 }

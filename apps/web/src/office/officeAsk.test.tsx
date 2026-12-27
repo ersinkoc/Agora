@@ -368,7 +368,7 @@ describe('the Campus pane', () => {
     const change = { key: 'state:n1/a2:idle:1', kind: 'state' as const, atMs: 1, agentId: 'n1/a2', state: 'idle' as const };
     act(() => root.render(<CampusOverview overview={counts} projects={[]} changes={[change]} names={new Map([['n1/a2', 'claude · plum']])}
       locations={new Map()} now={1} footer={<p data-footer="">GitHub</p>} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
-    expect([...host.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Needs you', 'Just now', 'Project work', 'Between buildings']);
+    expect([...host.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Needs you (1)', 'Just now', 'Project work', 'Between buildings']);
     expect(host.querySelector('.office-campus-summary')?.textContent).toBe('3 of 4 buildings online2 working1 idle');
     expect(host.querySelector('.office-overview')?.lastElementChild?.hasAttribute('data-footer')).toBe(true);
     // All online: the count alone.
@@ -387,7 +387,7 @@ describe('work that stopped, on Campus (audit round 4 Gap 17)', () => {
     const onVisit = vi.fn();
     act(() => root.render(<CampusOverview overview={stuck} projects={[]} changes={[]} names={new Map()} locations={new Map()} now={now}
       sinceOf={(id) => (id === 'n1/a2' ? now - 12 * 60_000 : undefined)} onProject={() => {}} onVisit={onVisit} onBoard={() => {}} />));
-    expect([...host.querySelectorAll('h3')].map((h) => h.textContent).slice(0, 2)).toEqual(['Needs you', 'Stalled']);
+    expect([...host.querySelectorAll('h3')].map((h) => h.textContent).slice(0, 2)).toEqual(['Needs you (1)', 'Stalled']);
     const stalledRow = host.querySelector('.office-stalled .office-row') as HTMLButtonElement;
     expect(stalledRow.textContent).toBe('board-keeper · slateAdd the usage chart · laptop · proj · idle 12 min');
     act(() => stalledRow.click());

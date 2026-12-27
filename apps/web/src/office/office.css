@@ -935,3 +935,23 @@
   .office-label-mode select { field-sizing: content; max-inline-size: 7rem; }
   .office-actions { gap: var(--space-1); }
 }
+
+.office-queue-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1); }
+.office-queue-title h3 { margin: 0; }
+.office-jump { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--tap); }
+.office-jump svg { width: 1rem; height: 1rem; }
+.office-campus-summary .office-jump { font-size: inherit; }
+.office-building-group:not([hidden]) {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - var(--space-2));
+}
+.office-building-group > .office-tag { position: relative; }
+.office-building-group .office-needs-chip { flex: none; }
+.office-building-group .office-needs-chip .office-name { max-width: 6rem; }
+.office-building-group .office-wide-only { display: none; }
+.office-building-group .office-narrow-only { display: inline; }

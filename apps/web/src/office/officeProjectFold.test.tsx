@@ -180,6 +180,15 @@ it('keeps the directory when the 3D part is missing', async () => {
   }
 });
 
+it('places the waiting count and the machine in one group with two independent actions', () => {
+  const state = makeState('repo');
+  const fleet = [{ id: 'a', name: 'agent', machineId: 'node-1', machine: 'Laptop', state: 'needs-you', workspace: 'proj', project: 'proj', workspaceRef: { node: 'node-1', id: 'proj' } }] as unknown as OfficeState['fleet'];
+  act(() => root.render(<Office Renderer={Renderer} state={{ ...state, fleet }} onOpen={() => {}} />));
+  const group = host.querySelector('.office-building-group');
+  expect(group?.querySelector('button.office-building-tag')?.textContent).toContain('Laptop');
+  expect(group?.querySelector('button.office-needs-chip')?.getAttribute('aria-label')).toContain('Laptop');
+});
+
 it('returns to the directory when the browser cannot create WebGL', () => {
   createScene.mockImplementationOnce(() => { throw new Error('WebGL'); });
   act(() => root.render(<Office Renderer={Renderer} state={makeState('repo')} onOpen={() => {}} />));

@@ -50,11 +50,35 @@ const overview = (ids: string[]): Overview => ({
   online: 1, machines: 1, working: 0, idle: 0, needsYou: ids.map(row), attentionByMachine: new Map(), tasks: { open: 0, claimed: 0, review: 0 }, work: [], connections: [],
 } as unknown as Overview);
 const requests = new Map([['n1/a1', ['n1/r1', 'n1/r2']], ['n1/a5', ['n1/r5']]]);
-const draw = (ids: string[]) => act(() => root.render(<CampusOverview overview={overview(ids)} projects={[]} changes={[]} names={new Map()}
+const draw = (ids: string[], model = overview(ids)) => act(() => root.render(<CampusOverview overview={model} projects={[]} changes={[]} names={new Map()}
+  directory={<section className="office-machines"><button className="office-machine">Laptop</button></section>}
   locations={new Map()} now={0} ask={(id) => requests.has(id) ? <p>ask</p> : undefined} requestIds={(id) => requests.get(id) ?? []}
   onAnswering={() => {}} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
 
 describe('the Office\'s Needs you list and the window\'s banner', () => {
+  it.each(['en', 'tr'] as const)('shows the queue total and jumps to a machine without opening it in %s', (lang) => {
+    setLanguage(lang);
+    draw(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(host.querySelector('.office-queue-title h3')?.textContent).toContain('6');
+    expect(host.querySelector('.office-campus-more')?.textContent).toContain('2');
+    act(() => host.querySelector<HTMLButtonElement>('.office-jump')!.click());
+    expect(document.activeElement).toBe(host.querySelector('.office-machine'));
+  });
+
+  it('keeps the third project floor distinct from the hidden rows of the queue', () => {
+    const model = overview([]);
+    model.tasks.open = 1;
+    const floors = ['a', 'b', 'c'].map((machine) => ({
+      machine, machineName: machine, floor: 'project', floorName: 'Project', agents: 1, online: true,
+    }));
+    model.work = [{ id: 'proj', name: 'Project', count: 1, review: 0, floors }];
+    draw([], model);
+    expect(host.querySelectorAll('button.office-project-floor')).toHaveLength(2);
+    const more = host.querySelector('.office-project-more');
+    expect(more?.textContent).toBe('+1');
+    expect(more?.getAttribute('title')).toBe('Show more');
+  });
+
   it('counts only while on screen: the drawn rows\' agents and their requests', () => {
     draw(['n1/a1', 'n1/a2']);
     expect(needsPanel.covers('n1/a1')).toBe(false); // not seen yet
@@ -72,7 +96,7 @@ describe('the Office\'s Needs you list and the window\'s banner', () => {
     expect(needsPanel.covers('n1/a4')).toBe(true);
     expect(needsPanel.covers('n1/a5')).toBe(false);
     expect(needsPanel.covers('n1/r5')).toBe(false);
-    const more = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show more');
+    const more = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show 1 more');
     act(() => more!.click());
     expect(needsPanel.covers('n1/a5')).toBe(true);
     expect(needsPanel.covers('n1/r5')).toBe(true);

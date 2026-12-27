@@ -226,6 +226,7 @@
     {"id": "phone.agent.queue", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"fill": "form textarea", "text": "slow"}, {"click": "form [data-send]"}, {"fill": "form:has([data-stop-turn]) textarea", "text": "hold"}, {"click": "form [data-send]"}, {"tapTarget": "[data-queue] button"}], "expect": "[data-queue] [role=alertdialog]"},
     {"id": "phone.usage", "steps": [{"hash": "#/usage"}], "expect": ".phone"},
     {"id": "phone.map", "steps": [{"hash": "#/office"}], "expect": ".phone-office .office[data-plan] .office-machine", "wait": 20000},
+    {"id": "phone.map.machine-list", "steps": [{"hash": "#/office"}, {"click": ".office-jump"}], "expect": ".office-machine:focus", "wait": 20000},
     {"id": "phone.map.find", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('Plan')"}], "expect": ".phone-office .office-find .office-filter", "wait": 20000, "minHeight": 44},
     {"id": "phone.map.3d", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('3D')"}], "expect": ".phone-office .office-viewport canvas", "wait": 20000},
     {"id": "phone.map.back-to-plan", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('3D')"}, {"click": "[data-office-views] [role=radio]:has-text('Plan')"}], "expect": ".phone-office .office[data-plan]:not(:has(canvas)) .office-machine", "wait": 20000},

@@ -52,6 +52,17 @@ describe('a tag beside its building (t-5495)', () => {
     expect(placed.x - name.w / 2).toBeGreaterThan(phone.left);
   });
 
+  it('separates three machine groups under a tall title even if the roof fills the stage', () => {
+    const frame = { top: 113, left: 0, right: 900, bottom: 700 };
+    const roof = { l: 0, r: 900, t: 120, b: 600 };
+    const size = { w: 310, h: 44 };
+    const first = { ...size, ...placeOffBody(size, roof, 350, frame, []) };
+    const second = { ...size, ...placeOffBody(size, roof, 420, frame, [first]) };
+    const third = { ...size, ...placeOffBody(size, roof, 510, frame, [first, second]) };
+    expect(meets(first, second) || meets(first, third) || meets(second, third)).toBe(false);
+    expect(third.y - size.h / 2).toBeGreaterThan(frame.top);
+  });
+
   it('stays inside the stage, and off the building even when nothing else fits', () => {
     const body = { l: 0, t: 0, r: 1000, b: 860 };
     const p = placeOffBody(tag, body, 500, room, []);
