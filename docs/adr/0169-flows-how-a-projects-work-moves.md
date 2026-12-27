@@ -997,3 +997,82 @@ or the machine refused it, and nothing else.
 - A hub without the capability, and a node without it: as today.
 
 **Question for the maintainer.** May the protocol get this one word?
+
+## Amendment K (Proposed): a machine knows a card handed on to its agent by that agent's own report
+
+Asked in t-15843 (2026-12-27).
+
+### Today
+
+On a board several machines share, a check runs only for the agent this machine itself gave the card to under the flow (Amendment A
+decision 4). An agent may hand its card on to another agent of the same slot, and the run follows it. The new agent's machine never gave
+that card, so it refuses the check (`checkout`) and the run pauses. It is the same with both agents on one machine: its record names the
+first one. A person has to accept or return the card, or stop the flow for it. On a machine's own board this does not happen: the node
+asks its own board who has the card.
+
+The new agent accepts nothing. The hub's board moves the card at the hand-on, and the machine hears of it only in a message from the hub.
+The first thing the new agent does itself, on its own socket and through its own node, is to report the card.
+
+### Decision
+
+1. **The agent's own report is a record too.** When an agent of this node calls `task_complete` for a card of a shared project, the node
+   notes the card, the agent and its first run before it passes the call on. If the board refuses the call, the note goes. Without an
+   answer it stays: the agent did say it.
+2. **When it counts.** A check asks the give records first. Without one for that card and that agent, a note counts if a flow this node
+   keeps, the one the check names, binds that agent by that first run, in the statement the owner signed and the team kept with it, to
+   one of its slots. Every other rule of a check stays: the owner's signed step, the machine's policy, the budget, the confinement.
+3. **Never for a pinned flow** (ADR-0185). A pinned slot names one agent, so a card handed on leaves the run.
+4. **A review card** is a card like any other here: the reviewer that reports it is noted.
+5. **The first machine forgets.** Once the board has answered an agent's own `handoff` of a card well, the node drops its give record and
+   its note of that card for that agent. This comes only together with decision 1: a card handed back to the first agent has no other
+   record.
+6. **Bounds.** The notes are a list of their own, on disk beside the give records, 64 a project, the oldest forgotten first, so that
+   ordinary reports never push a give record out. None is written in a project that keeps no ordinary flow binding that agent. They end
+   with the last such flow. The file's form must keep an older node from reading it as something else; that is settled with the code.
+7. **No schema and no capability.** A node without this refuses the check as today, and the run pauses as today.
+
+### What it changes in the Accepted text
+
+Amendment A decision 4 says: "the holder is its own record of the flow give it delivered for that task to that agent under that flow
+(decision 2), never the hub's word. A hub cannot aim a check at an agent the flow did not give the task to."
+
+It would say: "the holder is its own record of the flow give it delivered for that task to that agent under that flow (decision 2), or its
+own record that this agent, bound to a slot of that flow, reported the task (Amendment K), never the hub's word. A hub cannot aim a check
+at an agent that neither got the task from the flow nor reported it itself."
+
+Decision 2's last sentence, "that record is the holder of decision 4", would add: "or the agent's own report is (Amendment K)".
+
+### Security
+
+- **What a lying hub gains.** It can have a check the owner signed run in the folder of an agent the owner bound to the flow, for a card
+  that agent itself reported, although the flow never gave it that card. It gains no other program, no other folder, no more checks and
+  no way round the machine's policy. Without the agent's own call it gains nothing.
+- **What a lying agent gains.** Nothing with an honest hub: the board refuses a report of a card the agent does not hold, and the note
+  goes. Together with a lying hub: a check in its own folder.
+- **Several flows (Amendment D), an open point.** The report does not say which flow the card is in, so the note counts for each kept flow
+  that binds the agent. A hub could ask for the check of another of them. The owner signed that one too, for that agent.
+- **Threat model, with the code.** T136, "Where", would add after "the agent this node recorded giving the task to under the flow it
+  keeps": "or that is bound to a slot of that flow and reported the task itself through this node". T143, "A check", would say: "A check
+  runs only for the agent that record names, or for one of the flow's agents that reported the task itself through this node; the word of the hub
+  that a card was handed on starts nothing."
+
+### Not chosen
+
+- **The hub gives the card again, only for the record.** Amendment A decision 2 refuses a flow's give that replaces a claim, so it
+  needs a change of the schema and a capability. The record would rest on the hub's word alone, with no act of the agent.
+- **Take the hub's message of the hand-on.** It is the hub's word, which decision 4 excludes.
+- **A card handed on leaves the run.** Then every hand-on stops the flow for its card, also where the two agents share a slot so that one
+  can take over from the other.
+- **Leave it.** The run pauses honestly and a person takes it on, each time.
+
+### Tests, red first
+
+- Two machines, one hub: handed on to the other machine and reported: one check, in the new agent's folder, and the card goes all the way.
+  The same with both agents on one machine, and for a review card.
+- Handed on and back: the check is in the first agent's folder.
+- A check asked for an agent that reported nothing, that is bound to no slot, whose first run is another, or under a pinned flow: refused.
+- A report the board refuses leaves no note. After the hand-on a check asked for the first agent is refused.
+- The node starts again between the report and the check: the check runs. 65 reports push out no give record.
+
+**Question for the maintainer.** May an agent's own report of a card, on its own machine, stand for the flow's give when a check asks who has
+the card (recommended)?
