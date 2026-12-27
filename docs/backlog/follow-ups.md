@@ -713,8 +713,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Two waits of the node's tests are too short for WHITE inside a whole run** (Windows, 2026-12-25). `tests/resume_fork.rs`
   `restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable` saw 2 of its 4 starts in the 10 seconds of `wait_for`; alone it
   passed 5 of 5, about 3 s each. `tests/host_updated.rs` `the_first_start_after_the_tool_updated_itself_is_in_host_mode` gave up after
-  16.5 s. Both passed on AERO in a whole run of the same code. WHITE's processor is slowed by a tool of another maker, so a time measured
+  16.5 s, and again after 8.14 s on 2026-12-27, green alone. Both passed on AERO in a whole run of the same code. WHITE's processor is slowed by a tool of another maker, so a time measured
   there proves nothing about Agora.
+- **Two time limits red once under load on 2026-12-27**, each green when run again alone. `scripts/e2e-changes-large.mjs` on blackview,
+  beside two other browser scripts: "side by side" took 107 ms of its 100, alone 60 and 63 ms (red once in the round before as well).
+  `flow_checks::tests::a_noisy_check_keeps_only_its_last_output_and_never_blocks` on WHITE, 61 % busy with other programs: over its 30 s.
 - **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
   the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
   tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)
