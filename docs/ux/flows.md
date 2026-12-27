@@ -217,7 +217,9 @@ and reads it again, as the machine will.
 ## Phone (frame 6)
 
 The board's flow line (name, state, tasks, **Stop**) over the column tabs, the cards' run lines, and the Flow page with its meters, its
-steps and a wide **Stop flow**. Setting a flow up or changing it says to use a wider window, in phase (a).
+steps and a wide **Stop flow**. With several flows, select one in the list to see its **Stop flow** button below.
+If no matching task is in To do, **Open board** returns to the same project’s tasks. Long flow names wrap on the phone.
+The Flow page points to a wider window for setup and changes. On the board, **Set up again…** still opens the editor on the phone.
 
 ## Reading a flow in the window
 

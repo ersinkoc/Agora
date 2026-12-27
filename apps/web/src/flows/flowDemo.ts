@@ -25,14 +25,16 @@ export const LEAD_DEV_REVIEW_BINDINGS: FlowBinding[] = [{ slot: 'developer', rol
 
 // ---- The demo window's flow (`?demo-flow`): login-fix runs lead-dev-review; Stop and × act on this copy only. ----
 
-export function demoFlowOn(): boolean {
-  try { return new URLSearchParams(location.search).has('demo-flow'); } catch { return false; }
+function demoFlowMode(): string | null {
+  try { return new URLSearchParams(location.search).get('demo-flow'); } catch { return null; }
 }
 
-/** `?demo-flow=runs`: the flow as a window that opened after it was set up knows it, from the cards' runs only (S5b). */
-function demoFlowRunsOnly(): boolean {
-  try { return new URLSearchParams(location.search).get('demo-flow') === 'runs'; } catch { return false; }
+export function demoFlowOn(): boolean {
+  return demoFlowMode() !== null;
 }
+
+// The phone walk uses a maximum-length name and an empty To do for the flow's label.
+const demoFlowName = () => demoFlowMode() === 'phone' ? 'release-'.repeat(7) + 'approval' : LEAD_DEV_REVIEW.name;
 const demoProject = (key: string): boolean => flowKeyParts(key).projectId === DEMO_FLOW_PROJECT;
 
 export const DEMO_FLOW_PROJECT = 'demo-login';
@@ -41,7 +43,7 @@ const HOUR = 3_600_000;
 
 function demoFlow(now: number, projectId = DEMO_FLOW_PROJECT): ProjectFlow {
   return {
-    key: projectId, projectId, name: LEAD_DEV_REVIEW.name, sha: DEMO_FLOW_SHA, state: 'enabled', flow: LEAD_DEV_REVIEW, bindings: LEAD_DEV_REVIEW_BINDINGS,
+    key: projectId, projectId, name: demoFlowName(), sha: DEMO_FLOW_SHA, state: 'enabled', flow: LEAD_DEV_REVIEW, bindings: LEAD_DEV_REVIEW_BINDINGS,
     limits: DEFAULT_LIMITS, issuedAtMs: now - HOUR, expiresAtMs: now + 3 * HOUR, changedAtMs: now - HOUR,
     setBy: { you: true, device: 'this Mac' }, includeSkipPermissions: false,
   };
@@ -77,7 +79,7 @@ export function fixedFlowSource(projectId: string, now: number, over: Partial<Pr
 
 /** The demo board's runs, by task number. */
 export function demoFlowRuns(): Map<number, TaskFlowRun> {
-  const run = (stepId: string, state: TaskFlowRun['state'], loopCount = 0, lastNote?: string): TaskFlowRun => ({ name: LEAD_DEV_REVIEW.name, sha: DEMO_FLOW_SHA, stepId, loopCount, state, lastNote });
+  const run = (stepId: string, state: TaskFlowRun['state'], loopCount = 0, lastNote?: string): TaskFlowRun => ({ name: demoFlowName(), sha: DEMO_FLOW_SHA, stepId, loopCount, state, lastNote });
   return new Map([
     [1, run('give-developer', 'waiting', 2, 'The tests failed. Their output is below.\n\ntest auth::cookie_kept_on_restart ... FAILED\nfailures:\n    auth::cookie_kept_on_restart: assertion `left == right` failed\ntest result: FAILED. 41 passed; 1 failed; 0 ignored')],
     [2, run('tests', 'running')],
@@ -99,11 +101,13 @@ export function useDemoFlowSource(on: boolean): FlowSource | undefined {
   const v = useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => version, () => 0);
   return useMemo(() => {
     if (!on) return undefined;
-    current ??= demoFlowRunsOnly()
+    // runs: the window opened after setup and only knows the flow from its runs.
+    current ??= demoFlowMode() === 'runs'
       ? { ...demoFlow(Date.now()), known: 'runs', flow: undefined, bindings: [], issuedAtMs: 0, expiresAtMs: 0, changedAtMs: 0, setBy: undefined }
       : demoFlow(Date.now());
     return {
       version: v,
+      ...(demoFlowMode() === 'phone' ? { matchingTasks: () => 0, backlogTasks: () => 0 } : {}),
       offered: () => true,
       flow: (key) => (demoProject(key) && !dismissed && current ? { ...current, key } : undefined),
       machines: (key) => (demoProject(key) ? DEMO_MACHINES : []),

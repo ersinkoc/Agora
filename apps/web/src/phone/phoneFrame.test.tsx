@@ -343,6 +343,21 @@ describe("the phone's Board", () => {
     expect(page()).toBeNull();
   });
 
+  it('opens the same project’s tasks from a flow with no matching work in To do', () => {
+    const name = 'w'.repeat(64);
+    const source = { ...fixedFlowSource('demo-login', Date.now(), { name }), matchingTasks: () => 0, backlogTasks: () => 1 };
+    act(() => root.render(
+      <FlowContext.Provider value={source}>
+        <PhoneDetails tab="board" project="demo-login" page="flow" agents={fleet} machines={machines} boards={demoBoards}
+          messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />
+      </FlowContext.Provider>,
+    ));
+    expect(host.querySelector('[data-phone-flow] [data-flow-chosen] b')?.textContent).toBe(name);
+    act(() => host.querySelector<HTMLButtonElement>('[data-flow-no-todo] button')!.click());
+    expect(host.querySelector('[data-phone-flow]')).toBeNull();
+    expect(host.querySelector('[data-board-frame] .flow-line__name')?.textContent).toContain(name);
+  });
+
   it('offers Flow among the views on PhoneBoard even when no flow is running yet (t-6971, t-10507)', () => {
     const emptySource = { ...fixedFlowSource('other', Date.now()), enable: async () => {} };
     act(() => root.render(

@@ -1016,7 +1016,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
         {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}
           onNeeds={() => { go('#/'); }} onOpen={(next) => { go(phoneProjectHash(board.projectId, next)); }} />
           : page === 'changes' ? <Details tab="changes" fleet={agents} machines={machines} attention={[]} approvals={[]} changed={changed} boards={[board]} messages={[]} onOpen={onOpen} />
-          : <BoardProjectPage board={board} page={page} machines={machines} phone />}
+          : <BoardProjectPage board={board} page={page} machines={machines} phone onTasks={() => open('columns')} />}
       </div>}
   </div>;
 }

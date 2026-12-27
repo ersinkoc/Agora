@@ -40,6 +40,10 @@
   .flow-line__facts { flex-basis: 100%; }
 }
 
+.phone .flow-line__main { flex-basis: 16rem; }
+.phone .flow-line__name, .phone [data-flow-line-flow] > .truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.phone .flow-line__dismiss, .phone [data-flow-open] { min-width: var(--tap); }
+
 /* A card's run line: the phrase wraps to two lines (agent-224's review); its whole sentence is the title. */
 .flow-run { display: flex; align-items: flex-start; gap: 0.3125rem; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
 .flow-run > svg { margin-top: 0.125rem; }
@@ -55,6 +59,7 @@
 .flow-kv dd { margin: 0; min-width: 0; }
 .flow-note { min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
 .flow-note__head { cursor: pointer; width: fit-content; border-radius: var(--radius-xs); }
+.phone .flow-note__head { min-height: var(--tap); align-content: center; }
 .flow-note[open] > .flow-note__head { margin-bottom: 0.25rem; color: var(--text); }
 .flow-output { margin-top: 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
 .flow-output__head { display: flex; align-items: center; gap: 0.375rem; padding: 0.3125rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--text-caption); color: var(--text-muted); }

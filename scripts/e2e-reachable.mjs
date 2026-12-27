@@ -195,6 +195,7 @@ try {
       });
       await page.reload();
     }
+    else if (s.phoneFlowDemo) await page.goto(`${origin}/?demo-flow=phone#/demo`);
     else if (s.back) await page.goBack();
     else if (s.reload) await page.reload();
     else if (s.updateNotice) await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));

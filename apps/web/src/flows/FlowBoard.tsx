@@ -168,7 +168,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} fallbackFocus={() => flowControl.current} />
       {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} fallbackFocus={() => flowControl.current} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
-      {!flowInForce(flow) && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
+      {!flowInForce(flow) && source.dismiss && <Button size="sm" variant="ghost" className="flow-line__dismiss" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   </>;
 }
