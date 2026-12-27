@@ -240,6 +240,8 @@ struct Row<'a> {
     checks: PathBuf,
     /// How often the owner enabled a flow, for the next statement's nonce.
     enabled: u32,
+    /// What the leader had heard at the closing look.
+    heard: Option<Vec<String>>,
 }
 
 impl<'a> Row<'a> {
@@ -258,6 +260,7 @@ impl<'a> Row<'a> {
             version: 0,
             checks: world.ground.home.join(format!("checks-{name}")),
             enabled: 0,
+            heard: None,
         };
         for (hand, machine, role) in agents {
             let on = match *machine {
@@ -458,9 +461,9 @@ impl<'a> Row<'a> {
                 .filter(|r| r["reviews"] == task)
                 .map(|r| r["task_id"].as_str().unwrap().to_string())
                 .collect();
-            found.len() == 1
+            !found.is_empty()
         });
-        found.remove(0)
+        found.pop().unwrap()
     }
 
     fn decide(&self, task: &str, decision: v1::TaskReviewDecision) {
@@ -491,6 +494,60 @@ impl<'a> Row<'a> {
     fn step(&self, task: &str, step: &str) -> bool {
         let steps = flow_steps_in(self.events(), task);
         steps.iter().any(|s| s.starts_with(step))
+    }
+
+    /// Which of `names` got the first prompt of `task`.
+    fn given_to(&self, task: &str, names: &[&'static str]) -> &'static str {
+        self.given_again(task, names, 1)
+    }
+
+    /// Which of `names` got the prompt that makes `nth` of `task` among them, and holds the card.
+    fn given_again(&self, task: &str, names: &[&'static str], nth: usize) -> &'static str {
+        let typed = |name: &&str| self.hands[*name].prompts(task).len();
+        wait(&format!("{}: prompt {nth} of {task}", self.name), || {
+            names.iter().map(typed).sum::<usize>() == nth
+        });
+        let holder = self.task(task).claimed_by_agent_id;
+        let held = names.iter().find(|n| self.hands[**n].key == holder);
+        held.unwrap_or_else(|| panic!("{}: {task} is with {holder:?}", self.name))
+    }
+
+    /// `from` hands `task` on to `to`, which has it then.
+    fn hand_on(&mut self, from: &str, to: &str, task: &str) {
+        let to = self.key(to).to_string();
+        self.hand(from).call(
+            "handoff",
+            serde_json::json!({"to": to, "task_id": task, "summary": "half done"}),
+        );
+        wait("the card with its new holder", || {
+            self.task(task).claimed_by_agent_id == to
+        });
+    }
+
+    /// Whether the last step in the history of `task` ended its run, as it does for a card that is gone.
+    fn task_is_out_of_the_flow(&self, task: &str) -> bool {
+        let steps = flow_steps_in(self.events(), task);
+        steps.last().is_some_and(|s| s.contains("· task_gone"))
+    }
+
+    fn archive(&self, task: &str) {
+        self.world.command(Cmd::BoardEdit(v1::BoardEdit {
+            project_id: self.project.into(),
+            edit: Some(v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                task_id: task.into(),
+                archived: true,
+            })),
+        }));
+    }
+
+    /// Ends the session of `name`, on its machine.
+    fn stop(&self, name: &str) {
+        let (machine, agent) = self.key(name).split_once('/').unwrap();
+        let on = match machine {
+            "alpha" => &self.world.alpha,
+            _ => &self.world.beta,
+        };
+        on.stop_agent(agent);
     }
 
     /// The next checks end with these numbers.
@@ -546,8 +603,12 @@ impl<'a> Row<'a> {
         self.leader_hears(&[&text]);
     }
 
-    /// The look every row ends with, once the flow has nothing left to do.
+    /// The look every row ends with, once the flow has nothing left to do; taken again when all rows are through.
     fn closing_look(&mut self) {
+        let heard = self.hand("lead").flow_notices();
+        if let Some(before) = self.heard.replace(heard.clone()) {
+            assert_eq!(before, heard, "{}: a word after the end", self.name);
+        }
         let (mut checks, mut gives, mut given) = (0, 0, 0);
         // Every card the project ever had: one in the archive is not on the board any more.
         let mut cards = BTreeMap::new();
@@ -597,7 +658,7 @@ const AGENTS: &[(&str, &str, TeamRole)] = &[
 ];
 
 /// Row 1: two cards one after the other, all the way, the reviewer on the other machine.
-fn the_plain_way(world: &World) {
+fn the_plain_way(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "plain", AGENTS);
     row.review(true);
     row.enable(PLAIN);
@@ -625,10 +686,11 @@ fn the_plain_way(world: &World) {
     }
     row.leader_hears(&[ALL_THE_WAY; 2]);
     row.closing_look();
+    row
 }
 
 /// Row 2: the reviewer gives the work back with a reason; the developer gets that reason, works on, and a new review passes.
-fn the_reviewer_gives_it_back(world: &World) {
+fn the_reviewer_gives_it_back(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "back", AGENTS);
     row.enable(&without_review());
     let card = row.add("One");
@@ -648,10 +710,11 @@ fn the_reviewer_gives_it_back(world: &World) {
     row.leader_hears(&[ALL_THE_WAY]);
     assert!(row.task(&card).done && row.task(&second).done);
     row.closing_look();
+    row
 }
 
 /// Row 3: the check fails; the developer gets the note and the check's output, works on, and the next check passes.
-fn the_check_fails(world: &World) {
+fn the_check_fails(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "fails", AGENTS);
     row.checks_end(&[1, 0]);
     row.enable(&without_review());
@@ -666,11 +729,12 @@ fn the_check_fails(world: &World) {
     row.hand("rev").report(&review);
     row.leader_hears(&[ALL_THE_WAY]);
     row.closing_look();
+    row
 }
 
 /// Row 3 on a board with Review: work in Review is the person's, so after a failed check the run waits for the owner and the leader hears
 /// it once. ADR-0169 Amendment F (proposed) would change this row.
-fn the_check_fails_with_review_on(world: &World) {
+fn the_check_fails_with_review_on(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "fails-review", AGENTS);
     row.review(true);
     row.checks_end(&[1]);
@@ -680,10 +744,11 @@ fn the_check_fails_with_review_on(world: &World) {
     row.hand("dev").report(&card);
     row.pauses_once(&card);
     row.closing_look();
+    row
 }
 
 /// Row 10: the only agent that may review did the work itself: the run waits for the owner, and the leader hears it once.
-fn nobody_else_may_review(world: &World) {
+fn nobody_else_may_review(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "author", AGENTS);
     row.enable_with(&without_review(), TeamRole::Developer, None);
     let card = row.add("One");
@@ -691,21 +756,16 @@ fn nobody_else_may_review(world: &World) {
     row.hand("dev").report(&card);
     row.pauses_once(&card);
     row.closing_look();
+    row
 }
 
 /// Row 12: the card is archived while its review is out: the flow does nothing more with it and takes the next one.
-fn the_card_is_archived(world: &World) {
+fn the_card_is_archived(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "archived", AGENTS);
     row.enable(&without_review());
     let (gone, next) = (row.add("Gone"), row.add("Next"));
     let left = row.work_and_ask(&gone, 1);
-    world.command(Cmd::BoardEdit(v1::BoardEdit {
-        project_id: row.project.into(),
-        edit: Some(v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
-            task_id: gone.clone(),
-            archived: true,
-        })),
-    }));
+    row.archive(&gone);
     row.typed("dev", &next, 1);
     row.hand("rev").report(&left);
     row.hand("dev").report(&next);
@@ -715,10 +775,11 @@ fn the_card_is_archived(world: &World) {
     let steps = flow_steps_in(row.events(), &gone);
     assert!(!steps.iter().any(|s| s.starts_with("tell")), "{steps:?}");
     row.closing_look();
+    row
 }
 
 /// Row 14: the owner allowed one card: the second stays open and the leader hears it once; enabled again, the flow goes on with it.
-fn the_budget_is_spent(world: &World) {
+fn the_budget_is_spent(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "budget", AGENTS);
     let flow = without_review();
     row.enable_with(&flow, TeamRole::Reviewer, Some(1));
@@ -734,42 +795,30 @@ fn the_budget_is_spent(world: &World) {
     row.hand("rev").report(&review);
     row.leader_hears(&[ALL_THE_WAY, spent, ALL_THE_WAY, spent]);
     row.closing_look();
+    row
 }
 
 /// Row 13, inside the slot: the developer hands the card to the other developer, on the other machine: the run follows it.
-fn handed_on_to_a_developer(world: &World) {
+fn handed_on_to_a_developer(world: &World) -> Row<'_> {
     let mut agents = AGENTS.to_vec();
     agents.push(("dev2", "beta", TeamRole::Developer));
     let mut row = Row::new(world, "inside", &agents);
     row.enable(&without_review());
     let card = row.add("One");
-    let mut first = "";
-    wait("the card given", || {
-        let held = ["dev", "dev2"]
-            .into_iter()
-            .find(|n| row.hands[n].prompts(&card).len() == 1);
-        first = held.unwrap_or_default();
-        held.is_some()
-    });
+    let first = row.given_to(&card, &["dev", "dev2"]);
     let other = if first == "dev" { "dev2" } else { "dev" };
-    let to = row.key(other).to_string();
-    row.hand(first).call(
-        "handoff",
-        serde_json::json!({"to": to, "task_id": card, "summary": "half done"}),
-    );
-    wait("the card with the other developer", || {
-        row.task(&card).claimed_by_agent_id == to
-    });
+    row.hand_on(first, other, &card);
     row.hand(other).report(&card);
     let review = row.asked(&card, 1);
     row.hand("rev").report(&review);
     row.leader_hears(&[ALL_THE_WAY]);
     row.closing_look();
+    row
 }
 
 /// Row 13, outside the slot: the developer hands the card to the leader: the run ends, the leader hears it once, the card goes on with
 /// its new holder without the flow, and the flow takes the next one.
-fn handed_on_to_somebody_else(world: &World) {
+fn handed_on_to_somebody_else(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "outside", AGENTS);
     row.enable(&without_review());
     let (away, next) = (row.add("Away"), row.add("Next"));
@@ -795,9 +844,101 @@ fn handed_on_to_somebody_else(world: &World) {
     wait("the card done without the flow", || row.task(&away).done);
     assert!(!row.step(&away, "tests"));
     row.closing_look();
+    row
 }
 
-type Body = fn(&World);
+/// Row 5: the developer's session ends with the card in its hands: the card goes to Blocked and the leader hears why, once; it is not
+/// given again by itself, and the next card goes to the other developer.
+fn the_developer_ends(world: &World) -> Row<'_> {
+    let mut agents = AGENTS.to_vec();
+    agents.push(("dev2", "beta", TeamRole::Developer));
+    let mut row = Row::new(world, "ended", &agents);
+    row.enable(&without_review());
+    let (left, next) = (row.add("Left"), row.add("Next"));
+    let first = row.given_to(&left, &["dev", "dev2"]);
+    let other = if first == "dev" { "dev2" } else { "dev" };
+    wait("the prompt delivered", || row.step(&left, "give · held"));
+    row.stop(first);
+    wait("the leader told of the card left", || {
+        row.hand("lead").flow_notices().len() == 1
+    });
+    assert_eq!(row.given_to(&next, &["dev", "dev2"]), other);
+    row.hand(other).report(&next);
+    let review = row.asked(&next, 1);
+    row.hand("rev").report(&review);
+    wait("the leader told of the next card", || {
+        row.hand("lead").flow_notices().len() == 2
+    });
+    assert_eq!(row.hand("lead").flow_notices()[1], ALL_THE_WAY);
+    assert_eq!(row.task(&left).claimed_by_agent_id, "");
+    row.closing_look();
+    row
+}
+
+/// The long row: five cards in one project, one after the other: one plain, one its review gives back, one that fails its check, one
+/// handed on to the other developer, one archived while its review is out.
+fn five_cards(world: &World) -> Row<'_> {
+    const DEVS: &[&str] = &["dev", "dev2"];
+    let mut agents = AGENTS.to_vec();
+    agents.push(("dev2", "beta", TeamRole::Developer));
+    let mut row = Row::new(world, "five", &agents);
+    row.checks_end(&[0, 0, 0, 1, 0, 0, 0]);
+    row.enable(&without_review());
+    let cards: Vec<String> = ["Plain", "Back", "Fails", "Handed", "Archived"]
+        .iter()
+        .map(|t| row.add(t))
+        .collect();
+    let all = |row: &mut Row, n: usize| row.leader_hears(&vec![ALL_THE_WAY; n]);
+
+    let who = row.given_to(&cards[0], DEVS);
+    row.hand(who).report(&cards[0]);
+    let review = row.asked(&cards[0], 1);
+    row.hand("rev").report(&review);
+    all(&mut row, 1);
+
+    let who = row.given_to(&cards[1], DEVS);
+    row.hand(who).report(&cards[1]);
+    let review = row.asked(&cards[1], 1);
+    row.hand("rev").call(
+        "task_release",
+        serde_json::json!({"task_id": review, "reason": "once more"}),
+    );
+    let who = row.given_again(&cards[1], DEVS, 2);
+    row.hand(who).report(&cards[1]);
+    let review = row.asked(&cards[1], 2);
+    row.hand("rev").report(&review);
+    all(&mut row, 2);
+
+    let who = row.given_to(&cards[2], DEVS);
+    row.hand(who).report(&cards[2]);
+    let who = row.given_again(&cards[2], DEVS, 2);
+    row.hand(who).report(&cards[2]);
+    let review = row.asked(&cards[2], 1);
+    row.hand("rev").report(&review);
+    all(&mut row, 3);
+
+    let who = row.given_to(&cards[3], DEVS);
+    let other = if who == "dev" { "dev2" } else { "dev" };
+    row.hand_on(who, other, &cards[3]);
+    row.hand(other).report(&cards[3]);
+    let review = row.asked(&cards[3], 1);
+    row.hand("rev").report(&review);
+    all(&mut row, 4);
+
+    let who = row.given_to(&cards[4], DEVS);
+    row.hand(who).report(&cards[4]);
+    let review = row.asked(&cards[4], 1);
+    row.archive(&cards[4]);
+    wait("the run of the archived card ended", || {
+        row.task_is_out_of_the_flow(&cards[4])
+    });
+    row.hand("rev").report(&review);
+    all(&mut row, 4);
+    row.closing_look();
+    row
+}
+
+type Body = for<'a> fn(&'a World) -> Row<'a>;
 const ROWS: &[(&str, Body)] = &[
     ("plain", the_plain_way),
     ("back", the_reviewer_gives_it_back),
@@ -808,6 +949,8 @@ const ROWS: &[(&str, Body)] = &[
     ("budget", the_budget_is_spent),
     ("inside", handed_on_to_a_developer),
     ("outside", handed_on_to_somebody_else),
+    ("ended", the_developer_ends),
+    ("five", five_cards),
 ];
 
 #[test]
@@ -820,14 +963,30 @@ fn a_flow_does_what_each_row_says() {
     let holders = Holders(vec![home.join("alpha"), home.join("beta")]);
     let names: Vec<&'static str> = ROWS.iter().map(|(n, _)| *n).collect();
     let world = World::new(&home, &names);
-    let red: Vec<&str> = std::thread::scope(|s| {
+    let red = std::thread::scope(|s| {
         let runs: Vec<_> = ROWS
             .iter()
             .map(|(name, body)| (*name, s.spawn(|| body(&world))))
             .collect();
-        runs.into_iter()
-            .filter_map(|(name, run)| run.join().is_err().then_some(name))
-            .collect()
+        let (mut red, mut through) = (Vec::new(), Vec::new());
+        for (name, run) in runs {
+            match run.join() {
+                Ok(row) => through.push(row),
+                Err(_) => red.push(name),
+            }
+        }
+        // Once more for every row now that all are through: nothing came after its end, and nobody heard a second word.
+        let again = through.into_iter().map(|mut row| {
+            let name = row.name;
+            (name, s.spawn(move || row.closing_look()))
+        });
+        let again: Vec<_> = again.collect();
+        red.extend(
+            again
+                .into_iter()
+                .filter_map(|(name, look)| look.join().is_err().then_some(name)),
+        );
+        red
     });
     let World {
         served,

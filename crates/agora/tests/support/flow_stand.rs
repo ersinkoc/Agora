@@ -517,6 +517,18 @@ impl Machine {
         started.agent_id
     }
 
+    /// Ends the session of `agent`.
+    pub fn stop_agent(&self, agent: &str) {
+        Client::connect(&self.again.cfg.socket)
+            .unwrap()
+            .call(Cmd::AgentStop(v1::AgentStop {
+                agent_id: agent.into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+    }
+
     /// The node stops and starts again; its agent runs on in the holder.
     pub fn restart(self) -> Self {
         let Self {
