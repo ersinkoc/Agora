@@ -5560,12 +5560,12 @@ flow-line-expired = Süresi { $time } saatinde doldu.
 flow-line-stopped = { $time } saatinde durduruldu.
 flow-line-dismiss = Bu satırı gizle
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.
-flow-end-soon = { $name } akışı bitiyor: { $time }
+flow-end-soon = Akış bitiyor ({ $time }): { $name }
 flow-end-soon-line = { $count ->
-    [0] Şu an elinde görev yok.
-   *[other] Elinde { $count } görev var.
+    [0] Şu an akışta görev yok.
+   *[other] Akışta { $count } görev var.
 }
-flow-end-over = { $name } akışı bitti
+flow-end-over = Akış bitti: { $name }
 flow-end-over-line = { $count ->
     [0] İçinde bekleyen görev yok.
    *[other] İçinde { $count } görev bekliyor.
