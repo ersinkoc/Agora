@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Long Cargo target paths break three CLI tests on macOS** (**mac**). With a five-digit PID and the default
+  macOS temporary directory, all three failed with a 54-byte `CARGO_TARGET_TMPDIR` and passed five times each
+  with a 36-byte one. In `agent_start_options` the node never answers. In `node_start_step` the control socket
+  opens, but the node logs `path must be shorter than SUN_LEN`, starts the agent outside the mesh and fails the
+  ledger check. The holder path (`run/hold.sock`) is 104 bytes there; the limit is 103. In `self_report` the
+  short socket helper falls back to `~/.tmp-test-*`, which the fake agent rejects. Give the fixtures a short
+  test-owned temporary root while keeping the fake agent's directory checks intact.
+
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
   The hub asks the new holder’s machine even if the agent has already reported. That machine has no record of assigning the card,
   so it refuses the check (`checkout`). No check runs in the previous holder’s folder. The open question is whether the new
