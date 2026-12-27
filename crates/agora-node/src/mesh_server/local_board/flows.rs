@@ -6,6 +6,7 @@
 use super::*;
 use agora_core::flow_run::FlowUse;
 use agora_core::team::{KeptFlow, TeamChange, TeamError};
+use agora_mesh::flow_word::StepWord;
 use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, FlowState, LocalTaskBoardRow};
 
@@ -566,7 +567,7 @@ impl LocalBoards {
         if before.state != FlowState::Enabled {
             return Err(not_enabled());
         }
-        self.end_flow_run(mesh, project, &kept, before, task, "stopped")
+        self.end_flow_run(mesh, project, &kept, before, task, StepWord::Stopped)
     }
 
     /// t-15713 (ADR-0185): before the pinned `flow` takes the place of the same flow with other pins at version `expected` + 1: its run
@@ -605,7 +606,7 @@ impl LocalBoards {
         if goes_on {
             return Ok(None);
         }
-        let why = agora_mesh::flow_drive::NOT_CONFIRMED;
+        let why = StepWord::AgentNotConfirmed;
         self.end_flow_run(mesh, project, &kept, before, &task, why)
             .map(Some)
     }
@@ -618,7 +619,7 @@ impl LocalBoards {
         kept: &KeptFlow,
         before: FlowRuntime,
         task: &str,
-        why: &'static str,
+        why: StepWord,
     ) -> Result<agora_mesh::flow_drive::StoppedRun, agora_protocol::Error> {
         let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
         let mut next = before;

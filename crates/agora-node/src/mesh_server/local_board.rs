@@ -2736,7 +2736,7 @@ mod tests {
             [agora_mesh::flow_drive::Taken {
                 task: task.as_str().to_owned(),
                 step_id: "take".into(),
-                why: "taken",
+                why: agora_mesh::flow_word::StepWord::Taken,
                 went_back: 0,
             }]
         };

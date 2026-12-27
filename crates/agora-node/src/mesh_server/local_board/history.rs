@@ -219,7 +219,7 @@ impl LocalBoards {
                 at_ms: steps.now_ms,
                 flow: steps.flow.to_string(),
                 text,
-                reopened: taken.why == "reopened",
+                reopened: taken.why == agora_mesh::flow_word::StepWord::Reopened,
             });
             if lines.len() > MAX_LINES {
                 lines.drain(..lines.len() - MAX_LINES);
@@ -275,7 +275,7 @@ mod tests {
         Taken {
             task: task.to_string(),
             step_id: step.to_string(),
-            why: "taken",
+            why: agora_mesh::flow_word::StepWord::Taken,
             went_back: back,
         }
     }

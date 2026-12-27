@@ -17,6 +17,7 @@ use agora_core::{AgentId, NodeId, RunId};
 use agora_protocol::v1::{self, flow_role_binding::To, FlowState, TaskFlowRunState};
 
 use crate::broker::{Mesh, TaskStatus};
+use crate::flow_word::StepWord;
 
 /// The reason a flow's Blocked carries (fixed text: the window shows it as the flow's, ADR-0169).
 pub const BLOCKED_REASON: &str = "blocked";
@@ -33,13 +34,11 @@ const HANDED_ON_NOTICE: &str =
 /// t-15713: the owner confirmed the flow with fresh pins that do not name the agent of this task.
 const NOT_CONFIRMED_NOTICE: &str =
     "The flow was confirmed without the agent that has this task, so the flow stopped working on it. It stays with its agent: ";
-/// The history word of a run that ended so.
-pub const NOT_CONFIRMED: &str = "agent_not_confirmed";
 /// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
 const SPENT_NOTICE: &str =
     "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
 
-/// The posts to `project`'s leader about a `task` whose run ended [`NOT_CONFIRMED`].
+/// The posts to `project`'s leader about a `task` whose run ended [`StepWord::AgentNotConfirmed`].
 pub fn not_confirmed_notices(
     team: &TeamState,
     statement: &v1::FlowStatement,
@@ -446,7 +445,11 @@ pub fn check_answered(
             let entry = Taken {
                 task,
                 step_id: flow.steps.get(run.step)?.id.clone(),
-                why: if outcome { "passed" } else { "failed" },
+                why: if outcome {
+                    StepWord::Passed
+                } else {
+                    StepWord::Failed
+                },
                 went_back: run.loop_count,
             };
             runner
@@ -546,7 +549,7 @@ pub struct StepIn<'a> {
 pub struct Taken {
     pub task: String,
     pub step_id: String,
-    pub why: &'static str,
+    pub why: StepWord,
     pub went_back: u32,
 }
 
@@ -556,22 +559,10 @@ impl Taken {
     pub fn history_text(&self) -> String {
         format!(
             "{} · {} · went back {}",
-            self.step_id, self.why, self.went_back
+            self.step_id,
+            self.why.as_str(),
+            self.went_back
         )
-    }
-}
-
-/// The word a history entry says for a fact the run read.
-fn fact_word(fact: TaskFact) -> &'static str {
-    match fact {
-        TaskFact::Open => "open",
-        TaskFact::Held => "held",
-        TaskFact::Reported => "reported",
-        TaskFact::GivenBack => "given_back",
-        TaskFact::Left => "left",
-        TaskFact::ReviewAccepted => "review_accepted",
-        TaskFact::ReviewReturned => "review_returned",
-        TaskFact::Gone => "gone",
     }
 }
 
@@ -948,7 +939,7 @@ fn decide_step(
                 taken.push(Taken {
                     task: found.as_str().to_string(),
                     step_id: id_of(rt.used.next_take),
-                    why: "taken",
+                    why: StepWord::Taken,
                     went_back: 0,
                 });
                 rt.run = Some(runner.start(&mut rt.used));
@@ -984,7 +975,7 @@ fn decide_step(
                     taken.push(Taken {
                         task: task.clone(),
                         step_id: id_of(run.step),
-                        why: "handed_on",
+                        why: StepWord::HandedOn,
                         went_back: run.loop_count,
                     });
                     rt.given_agent = Some(holder.as_str().to_string());
@@ -1036,7 +1027,11 @@ fn decide_step(
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: step_id.clone(),
-                    why: fact_word(facts.review.filter(|_| reviewed).unwrap_or(facts.task)),
+                    why: facts
+                        .review
+                        .filter(|_| reviewed)
+                        .unwrap_or(facts.task)
+                        .into(),
                     went_back: run.loop_count,
                 });
             }
@@ -1045,11 +1040,11 @@ fn decide_step(
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: id_of(step),
-                    why: "decided_before",
+                    why: StepWord::DecidedBefore,
                     went_back: run.loop_count,
                 });
             }
-            let acted = |why: &'static str, run: &RunState| Taken {
+            let acted = |why: StepWord, run: &RunState| Taken {
                 task: task.clone(),
                 step_id: id_of(run.step),
                 why,
@@ -1078,9 +1073,9 @@ fn decide_step(
                     candidates.sort_by_key(|i| mesh.claimed_task(&s.reach.board_id(i)).is_some());
                     // Recorded with the claim that makes the give (the hub's and a machine's own board's history, t-6661).
                     if reopen {
-                        taken.push(acted("reopened", &run));
+                        taken.push(acted(StepWord::Reopened, &run));
                     }
-                    taken.push(acted("given", &run));
+                    taken.push(acted(StepWord::Given, &run));
                     return Some(Decision::Give(Box::new(Give {
                         stood: Stood::here(mesh, project, &task),
                         task,
@@ -1135,7 +1130,7 @@ fn decide_step(
                             mesh.claimed_task(&id).is_some(),
                         )
                     });
-                    taken.push(acted("given", &run));
+                    taken.push(acted(StepWord::Given, &run));
                     return Some(Decision::Give(Box::new(Give {
                         stood: Stood::here(mesh, project, &task),
                         task: review,
@@ -1190,7 +1185,7 @@ fn decide_step(
                     if column != MoveColumn::Doing {
                         set_aside = Some((task.clone(), reason));
                     }
-                    taken.push(acted("moved", &run));
+                    taken.push(acted(StepWord::Moved, &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: moved to {column:?}"
                     ));
@@ -1220,7 +1215,7 @@ fn decide_step(
                             text: text.clone(),
                         });
                     }
-                    taken.push(acted("messaged", &run));
+                    taken.push(acted(StepWord::Messaged, &run));
                     runner.complete(&mut run, Done::Messaged, &mut rt.used, now_ms);
                     rt.run = Some(run);
                 }
@@ -1237,7 +1232,7 @@ fn decide_step(
                         NO_WAY_ON_NOTICE
                     };
                     notices = leader_notices(s, format!("{told}{task}"));
-                    taken.push(acted("blocked", &run));
+                    taken.push(acted(StepWord::Blocked, &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: blocked"
                     ));
@@ -1245,7 +1240,7 @@ fn decide_step(
                     rt.run = Some(run);
                 }
                 Action::End(why) => {
-                    taken.push(acted(crate::flow_store::end_word(why), &run));
+                    taken.push(acted(why.into(), &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task}: run ended ({why:?})"
                     ));
@@ -1280,7 +1275,7 @@ fn decide_step(
             if let Some(Phase::Ended(why)) = rt.run.as_ref().map(|r| &r.phase) {
                 let why: EndWhy = *why;
                 if let Some(run) = rt.run.as_ref() {
-                    taken.push(acted(crate::flow_store::end_word(why), run));
+                    taken.push(acted(why.into(), run));
                 }
                 log.push(format!(
                     "flow: {project} {name}: task {task}: run ended ({why:?})"
@@ -1650,7 +1645,7 @@ mod stop_tests {
                 assert_eq!(after.given_agent.as_deref(), Some("b"));
                 assert_eq!(after.run.as_ref().unwrap().task_claim_revision, Some(7));
                 assert_eq!(after.run.as_ref().unwrap().step, 2);
-                let said: Vec<_> = w.taken.iter().map(|t| t.why).collect();
+                let said: Vec<_> = w.taken.iter().map(|t| t.why.as_str()).collect();
                 assert_eq!(said, ["handed_on"]);
                 let again = decide(&step, &after, &mesh, &mut || None, &mut Vec::new());
                 assert!(matches!(again, Decision::Wait), "{again:?}");

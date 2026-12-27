@@ -11,5 +11,6 @@ pub mod dispatch;
 pub mod flow_drive;
 pub mod flow_stand;
 pub mod flow_store;
+pub mod flow_word;
 pub mod mcp;
 pub mod specialists;

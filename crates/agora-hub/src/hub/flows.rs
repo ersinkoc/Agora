@@ -23,6 +23,7 @@
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
 use agora_mesh::flow_drive::{FlowRuntime, Notice, Reach, StepIn};
+use agora_mesh::flow_word::StepWord;
 use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, command_request::Command as C, CommandRequest, FlowState};
 use agora_protocol::{Error, ErrorCode};
@@ -363,7 +364,7 @@ pub(crate) fn flow_step_bodies(
                 task_id: t.task.clone(),
                 entry: Some(v1::TaskHistoryEntry {
                     reason: 0,
-                    kind: if t.why == "reopened" {
+                    kind: if t.why == StepWord::Reopened {
                         v1::TaskHistoryKind::Reopened as i32
                     } else {
                         v1::TaskHistoryKind::FlowStep as i32
@@ -504,7 +505,7 @@ fn run_ended_bodies(
     kept: &KeptFlow,
     by: &str,
     ended: &agora_mesh::flow_drive::StoppedRun,
-    why: &'static str,
+    why: StepWord,
     now_ms: u64,
 ) -> Vec<Body> {
     let statement = stored_statement(&kept.statement).unwrap_or_default();
@@ -1020,7 +1021,7 @@ impl Hub {
             user,
         )));
         if let Some(ended) = &unconfirmed {
-            let why = agora_mesh::flow_drive::NOT_CONFIRMED;
+            let why = StepWord::AgentNotConfirmed;
             bodies.extend(run_ended_bodies(project, &kept, user, ended, why, now_ms));
         }
         if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {
@@ -1091,7 +1092,8 @@ impl Hub {
             let Some(ended) = flow.run.stop_task(&stop.task_id) else {
                 return Err(not_enabled());
             };
-            let bodies = run_ended_bodies(project, &kept, &flow.by, &ended, "stopped", now_ms);
+            let bodies =
+                run_ended_bodies(project, &kept, &flow.by, &ended, StepWord::Stopped, now_ms);
             let state = flow.run.state;
             self.boards.set_flow(project, Some(flow));
             if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {

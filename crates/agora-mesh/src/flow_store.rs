@@ -79,14 +79,9 @@ fn pause_of(word: &str) -> Option<Pause> {
     })
 }
 
-pub(crate) fn end_word(e: EndWhy) -> &'static str {
-    match e {
-        EndWhy::Next => "next",
-        EndWhy::Returned => "returned",
-        EndWhy::Blocked => "blocked",
-        EndWhy::TaskGone => "task_gone",
-        EndWhy::Stopped => "stopped",
-    }
+/// The word of a stored end: the one the history says ([`crate::flow_word`]).
+fn end_word(e: EndWhy) -> &'static str {
+    crate::flow_word::StepWord::from(e).as_str()
 }
 
 fn end_of(word: &str) -> Option<EndWhy> {
