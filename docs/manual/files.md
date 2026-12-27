@@ -202,6 +202,9 @@ Run `agora wing flow status` as the user that runs the node on that machine. Set
 The setting appears in the window when the node advertises it to the hub. The policy entries for other permissions are preserved.
 The guide `docs/guides/flow-permission.md` (Let a machine take part in a flow) walks through the window's **Flow permission** section.
 
+Turning off flows on this machine returns queued tasks and stops running checks. Switching to `give` also stops
+running checks. Both rules apply to local and shared boards.
+
 ## Confined agents on Windows
 
 Confinement on Windows is off unless the machine turns it on. A confined agent can read none of your account's registry (`HKCU`): your

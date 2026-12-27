@@ -155,11 +155,14 @@ and whether the run is running, waiting, paused or ended, the step, how many tim
 flow's own text, shown as plain text and cut short. The terminal client shows it read-only for now.
 
 If the flow pauses, look on the card for a reason and the owner's next step. A check can continue after an update
-under the agent's original restrictions. If those restrictions changed, the machine can refuse the check. If the
-machine lost the result, starting the same flow again repeats the check. Before retrying, verify which actions already took place.
+under the agent's original restrictions. If those restrictions changed, the machine can refuse the check.
+If Agora restarts on that machine during a check or the agent lets go of the card during the check,
+the flow treats the result as lost and pauses on that card. The same happens if no answer arrives within five minutes
+of the check’s deadline, excluding time the machine slept. Starting the same flow again repeats the check. Before retrying, verify which actions already took place.
 
-The terminal client's board also names the project's flow in force under the title: its name and state, and the tasks taken and the
-checks run this hour against the budget the owner set. It names a limit only where the window was told it (the owner's window), and a
+The terminal client's board also names the project's flow in force under the title: its name and state, the tasks taken since the owner
+last enabled it and the checks run in the last hour. Enabling the flow again resets the task and step counts but the checks
+of the last hour still count. It names a limit only where the window was told it (the owner's window), and a
 use only where the board's writer said it.
 
 The owner can stop a flow from the terminal client's board, with the same `FlowStop` the window sends. On a board that has a flow in
@@ -184,6 +187,18 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Close the board | On the **Tasks** page, switch tabs or open another page. If the board is in a dialog, press Esc or use its close button. | `q` or Esc. |
 
 Machine grouping appears only when the project spans at least two machines. Grouping and filters change your view of the same tasks.
+
+### How a flow behaves
+
+- By default a flow takes matching cards from **To do** in board order. Move cards created by agents there from **Backlog**.
+- A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
+- If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow notifies the project leader.
+- The leader also gets a notice when the flow pauses or reaches its task limit, but not when the owner stops it.
+- If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow and the leader gets a notice.
+- If a review reopens without a reason, the flow reassigns it up to three times per review step. If the reviewer gives it back with a reason, the flow takes the return path immediately.
+- If you accept or return the work early, your decision stands. The flow skips any checks and reviews still pending before that decision.
+- While an agent holds the task, reminders exclude time the machine hosting the board spent asleep. Time powered off counts.
+- Even after the task limit is reached, you can stop the flow to make room for another. Queued tasks go back, but agents keep work they started.
 
 ## Edit a shared board
 

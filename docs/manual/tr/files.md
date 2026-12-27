@@ -207,6 +207,9 @@ Son iki seçenek ajanların akış görevi almasını sağlar. `give_and_check` 
 Hizmet `--data DIR` ile başladıysa komutlarda aynı değeri kullanın. Hizmet ayarı Agora’ya bildirdiğinde pencerede görürsünüz.
 Diğer izinlerin ilke kayıtları korunur. `docs/guides/flow-permission.md` kılavuzu penceredeki **Akış izni** bölümünü açıklar.
 
+Akış iznini kapatırsanız bu makinede sırada bekleyen görevler geri döner ve çalışan denetimler durur.
+`give` seçeneğine geçmek de çalışan denetimleri durdurur. Bu kurallar hem yerel hem paylaşılan panolarda geçerlidir.
+
 ## Windows’ta kısıtlı ajanlar
 
 Windows’ta makine etkinleştirmedikçe sınırlama kapalıdır. Kısıtlı ajan hesabınızın kayıt defterini (`HKCU`) okuyamaz.

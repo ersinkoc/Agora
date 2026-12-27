@@ -156,11 +156,14 @@ Akışın adını, çalışmanın sürüp sürmediğini, beklediğini, duraklat�
 Akışın kendi notu kısaltılmış düz metin olarak gösterilir. Terminal istemcisinde bu bölüm şimdilik salt okunurdur.
 
 Akış duraklarsa nedenini ve sahibinin ne yapabileceğini karttan kontrol edin. Güncellemeden sonra denetim, ajanın
-başlatıldığı sıradaki kısıtlamalarla sürdürülebilir. Kısıtlamalar değiştiyse makine denetimi reddedebilir. Sonuç
-kaybolduysa aynı akışı yeniden başlatmak denetimi tekrarlar. Önce hangi işlemlerin gerçekleştiğine bakın.
+başlatıldığı sıradaki kısıtlamalarla sürdürülebilir. Kısıtlamalar değiştiyse makine denetimi reddedebilir.
+Denetim sırasında o makinede Agora yeniden başlarsa veya ajan kartı bırakırsa
+sonuç kayıp sayılır ve kartın akışı duraklar. Denetimin süresi dolduktan sonra makinenin uykuda geçirdiği süre hariç
+beş dakika içinde yanıt gelmezse de aynı şey olur. Aynı akışı yeniden başlatmak denetimi tekrarlar. Önce hangi işlemlerin gerçekleştiğine bakın.
 
 Terminal istemcisinin panosunda başlığın altında projenin geçerli akışının adı ve durumu da görünür.
-Bu saat içinde alınan görevleri ve yapılan kontrolleri sahibin belirlediği bütçeyle karşılaştırabilirsiniz.
+Son açılıştan beri akışın aldığı görev sayısını ve son bir saatte yapılan denetim sayısını görürsünüz.
+Akışı yeniden açınca görev ve adım hakları yenilenir. Son bir saatteki denetimler sayılmaya devam eder.
 Sınır yalnızca bildirildiği pencerede (sahibin penceresinde), kullanım ise yalnızca panoya yazan hizmet bildirdiğinde gösterilir.
 
 Sahip akışı terminal istemcisinin panosundan da durdurabilir. Bu, pencerenin kullandığı `FlowStop` isteğinin aynısıdır.
@@ -186,6 +189,18 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | Panoyu kapatma | **Görevler** sayfasından çıkmak için başka bir sekmeye veya sayfaya geçin. Görev listesi iletişim kutusunda açıksa Esc tuşuna basın veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
 
 Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Gruplama ve süzgeçler aynı görevlerin görünümünü değiştirir.
+
+### Bir akış nasıl davranır
+
+- Varsayılan olarak akış, eşleşen kartları **Sıradaki** sütunundan panodaki sırayla alır. Ajanın oluşturduğu kartı **Bekleyen** sütunundan oraya taşıyın.
+- **Engellenen** sütunundan kart alan bir adım, ajanların gerekçe belirterek geri verdiği kartları alır.
+- Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa proje liderine haber gider.
+- Akış durakladığında veya görev hakkı bittiğinde de lidere haber gider. Sahip akışı kendisi durdurursa bildirim gitmez.
+- Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar ve lidere haber gider.
+- İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyici gerekçe belirterek görevi geri verirse akış doğrudan geri verme adımına geçer.
+- İşe erken onay verir veya işi geri gönderirseniz akış kararınızı uygular. Karardan önceki yapılmamış denetim ve incelemeleri atlar.
+- Ajan görevdeyken hatırlatma süresine panoyu tutan makinenin uykuda geçirdiği süre katılmaz. Makinenin kapalı kaldığı süre sayılır.
+- Görev hakkı bitse de akışı durdurup başka bir akışa yer açabilirsiniz. Sırada bekleyen görevler geri döner, ajanlar başladıkları işleri sürdürür.
 
 ## Paylaşılan panoyu düzenleme
 
