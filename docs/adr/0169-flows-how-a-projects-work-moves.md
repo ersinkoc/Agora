@@ -677,3 +677,109 @@ says today. So no capability is needed.
 **Questions for the maintainer** (both answered yes, 2026-12-24).
 1. May a flow's check read the level from the session ledger, as a job does (recommended)?
 2. May `TaskFlowRun` get `paused_why`, so that the window says why a run is paused (recommended)?
+
+## Amendment F (Proposed): a failed check or a reviewer's no takes the flow's own report back
+
+Status: Proposed 2026-12-26 by agent-36 for board task t-15674, at the project leader's request. Nothing of it is built. It widens the
+maintainer's decision of 2026-12-13 for t-6674 (1 (c): "reopen and give again only work the flow gave in this run. Review stays with the
+person") by two cases, so it needs the maintainer's own word.
+
+### What happens today
+
+Three of the ready flows (`dev-tests`, `lead-dev-review`, `coverage-review`) say: the developer reports, the tests run, and when they fail
+the card goes back to the developer with the tests' output, at most three times. The same three flows end by asking the person for the
+Review, so they can be enabled only on a board with Review. There an agent's report puts the card in Review, and a flow may take nothing
+out of Review. So the first failed check stops the flow: its run is paused as refused, and with it the flow, which has one card in hand.
+Enabling it again stops it at the same place. It goes on only when the person returns a report the flow already knows is bad, and the owner
+then enables the flow again. That is needed for each failure. On a board without Review the same way back works (t-6674).
+
+A reviewer has the same wall in front of it. It says no by giving its review card back with a reason, and a flow may draw a `given_back` edge
+from there to the developer. On a board with Review that give is refused too, so the reviewer's no reaches nobody but the person.
+
+| | Today, with Review | With this amendment |
+|---|---|---|
+| The check fails | The card stays in Review, the run is paused, the flow stands still | The card goes back to the developer with the note and the output |
+| What the person is asked | To return work that failed its own check, then to enable the flow | Nothing, until the work passes or the loop is used up |
+| The reviewer gives the review back with a reason | The same: the flow stands still | The card goes back to the developer with the reviewer's reason, where the flow draws that way |
+| The check passes, or the reviewer reports | The person decides | The same |
+| Who can accept or return | A person only | A person only |
+
+### Decisions
+
+1. **What may be taken back.** At a `give` reached over a back edge, the board's writer may put the card in Review back to open and give it
+   again when all of these hold in the very commit that does it:
+   - the card is in Review and its report is still pending: no person has accepted or returned it;
+   - the card's assignment is the one this run made (its claim revision, as for t-6674), and the report came from that agent;
+   - the report is the one the flow last acted on. The run keeps the report's number when it goes on from the `wait`; a newer or another
+     report is not taken back;
+   - the report does not belong to something outside the card (a subtask's parent waiting on it, or a GitHub report).
+
+   If one does not hold, the run is paused as refused, as today, and the leader is told.
+2. **What "sent back" means.** Only these two take a report out of Review:
+   - a check of the flow that failed, along the edge the flow draws for it;
+   - a reviewer's no: the agent that holds the review card this very run made for this report gives it back itself, with a reason, along the
+     wait's `given_back` edge. The reviewer's session ending, or a prompt that never reached it, is no answer: the review goes to another
+     reviewer (t-15675). A review card somebody else made says nothing to the flow.
+
+   A reminder's loop is none (t-15675). A person's own Return opens the card anyway and needs none of this.
+3. **Nothing is accepted by it, and nothing is decided for a person.** The report gets no decision and no reviewer's name. A card the person
+   accepted, returned, marked done, sent to Review or gave to somebody else is never taken.
+4. **A person who presses at the same moment.** Both go through the one writer, one after the other. If the person's Accept or Return is
+   written first, it stands, and the flow reads it and does not take the card. If the flow's write is first, the person's press is refused as
+   out of date (`task.review_stale`, as today for a report that changed) and the window shows where the card is now. An Accept never
+   lands on work that was already sent back.
+5. **A review card already made** for the report that goes back is closed in the same commit, with a word in its history, so no agent takes
+   it and the next report gets its own. That is the refused one after a reviewer's no (t-15676). In the three flows above the check comes before
+   the reviewer, so there is none after a failed check.
+6. **It ends.** The edge's `max` (3 when unset, 10 at most), the steps and the tasks budget stay. When the loop is used up, the last report
+   stays in Review, the run ends, and the leader is told (t-15675).
+7. **It can be followed.** The card's history gets the REOPENED line of t-6674, by the flow and by the person who enabled it, with the
+   step and how many times it went back. The failed report's text stays in the history.
+8. **Cards that build on it.** An agent may already have started a card that depends on this one, since ADR-0195 lets it start on a report
+   in Review. It keeps its claim and its card shows again that it waits, as when a person reopens a done card.
+
+### Both boards, and older versions
+
+- **A shared board.** The hub writes the reopen, the receiving machine's claim and the run in one transaction, as built for t-6674. A node
+  only receives the give, with the note and the output it already accepts. No older node is asked to take a card out of Review.
+- **A machine's own board.** The node writes the same three in one commit, as for t-6674.
+- **An older window** sees a card go from Review to Doing.
+- **A stored run** needs the number of the report it acted on. A release that does not know the field refuses the whole store, so the build
+  keeps it beside the stored run, as Amendment E does for a refused check's reason. Where it is missing, the card is not taken back.
+- **Schema:** none is foreseen. If the build finds one is needed, it stops and asks.
+
+### Security
+
+A flow gets no power to accept. It gets the power to undo an agent's report that no person has decided, of work this run gave, after a check the
+owner signed has failed, or after the reviewer the flow chose said no.
+
+What is new for an agent: by giving its review card back, a reviewer sends another agent's work round again. It can do that at most `max` times
+in a run, only along an edge the owner drew and signed, and only for the report it was asked to review. It can accept nothing by it. What it
+writes picks no way: the act does, and its reason goes to the developer as another agent's words, untrusted. Nothing an agent writes in a
+message or a report starts it (decision 3 of this ADR). A
+machine that lies about a check's result can make its own agent's card go round, at most `max` times, as it can today on a board without
+Review.
+
+### Tests, red first
+
+- Each of the three flows, on both boards, with Review: failed, given back with note and output, reported, passed, the person asked once.
+- A flow with `given_back` to the developer, on both boards, with Review: the reviewer gives back with a reason, the work goes back with it, the
+  refused review card is closed, the next report gets a new one. Its session ending, a release without a reason, another agent's review card
+  given back: the work stays in Review.
+- Accept and Return written just before the flow's commit, and just after it, on both boards: one of the two stands, never both.
+- A newer report; a card given to another agent; one the person marked done or sent to Review: not taken.
+- The loop used up: the card in Review, the run ended, the leader told once.
+- A restart between the check's answer and the give, and a store that cannot be written: given once.
+- A dependent card already started keeps its claim.
+
+### Alternatives considered
+
+- **Leave the rule and change the flows' text.** Honest, but then a flow cannot do the thing it was drawn for on a board with Review.
+- **Run the check before the report counts.** The report would wait outside Review until the check passed. Cleaner to look at, but it
+  needs a new state for a card, so a schema change on every client.
+- **Allow the three flows on a board without Review.** Then the person's Review at the end is lost, which is the reason they ask for it.
+- **Let any back edge take any card out of Review.** Too wide: it would undo work a person sent to Review.
+
+**Question for the maintainer.** When a flow's own check has failed, or the reviewer the flow asked has given the review back with a reason,
+may the flow take back the report of the work it gave itself and send it to the developer again, as long as no person has accepted or
+returned it (recommended)?
