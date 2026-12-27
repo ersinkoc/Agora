@@ -112,6 +112,17 @@ pub(crate) struct FlowGiven {
     pub task: String,
     pub agent: String,
     pub flow: String,
+    /// t-15822: the agent's first run (hex), for a statement that takes the place of the one the give was made under. Empty in a record
+    /// written before it, which goes with that statement.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_run: String,
+    /// t-15822: the run (hex) the flow's statement pinned the agent to at the give, empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinned: String,
+    /// t-15822: the owner enabled the flow again since: the give counts only while the statement kept now still binds the agent, and to
+    /// the same pinned run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carried: bool,
 }
 
 /// What a give's record took the place of ([`HubTeams::note_flow_give`]).
@@ -156,6 +167,45 @@ pub(crate) fn pinned_run_of<'a>(
             _ => None,
         }
     })
+}
+
+/// Whether `agent` of node `node`, first run `first_run` (hex), is bound to `slot` in statement `s`: named there, or a member of the kept
+/// team in the slot's role. A slot the statement does not bind binds no one.
+pub(crate) fn bound_to_slot(
+    s: &v1::FlowStatement,
+    members: &[KeptMember],
+    slot: &str,
+    node: &str,
+    agent: &str,
+    first_run: &str,
+) -> bool {
+    use v1::flow_role_binding::To;
+    let member = |m: &&KeptMember| m.node == node && m.agent == agent && m.first_run == first_run;
+    match s
+        .bindings
+        .iter()
+        .find(|b| b.slot == slot)
+        .and_then(|b| b.to.as_ref())
+    {
+        Some(To::Role(role)) => {
+            *role != v1::TeamRole::Unspecified as i32
+                && members.iter().filter(member).any(|m| m.role == *role)
+        }
+        Some(To::Agent(named)) => {
+            named.node_id == node
+                && named.agent_id == agent
+                && hex(&named.first_run_id) == first_run
+                && members.iter().any(|m| member(&m))
+        }
+        None => false,
+    }
+}
+
+/// t-15822: the run (hex) the kept flow record `record` pins `agent` of `node` to; empty for none.
+fn pinned_in(record: &[u8], node: &str, agent: &str) -> String {
+    agora_protocol::flow::record_parts(record)
+        .and_then(|(_, enable)| Some(hex(pinned_run_of(&enable?, node, agent)?)))
+        .unwrap_or_default()
 }
 
 /// The most gives of one kept flow remembered.
@@ -576,7 +626,11 @@ impl HubTeams {
                     others()
                         .filter(|(_, k)| k.flow_sha256.as_slice() != replaced.as_slice())
                         .collect(),
-                    vec![replaced.to_vec()],
+                    // t-15822: the window starts a flow in force again as the replacement of itself: nothing ended.
+                    Some(replaced.to_vec())
+                        .filter(|r| *r != s.flow_sha256)
+                        .into_iter()
+                        .collect(),
                 )
             }
         };
@@ -600,10 +654,15 @@ impl HubTeams {
             .iter()
             .map(|(_, k)| hex(&k.flow_sha256))
             .collect();
-        // The gives of the flows kept stay; those of a flow that left, or of this one at its new version, go.
+        // The gives of the flows kept stay; those of a flow that left go. t-15822: those of this one stay too, since its run goes on where
+        // it stood and may ask for a check of a card given before: whether the agent is still bound is asked then
+        // ([`Self::flow_given_to`]), by the team kept at that moment.
         after
             .flow_given
-            .retain(|g| g.flow != sha && in_force.contains(&g.flow));
+            .retain(|g| in_force.contains(&g.flow) && (g.flow != sha || !g.first_run.is_empty()));
+        for g in after.flow_given.iter_mut().filter(|g| g.flow == sha) {
+            g.carried = true;
+        }
         set_records(&mut after, next_records);
         let mut next = projects.clone();
         next.insert(project, after);
@@ -746,19 +805,26 @@ impl HubTeams {
     }
 
     /// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the agent this node recorded giving card `task` of `project` to under the flow
-    /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word.
+    /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word. t-15822: a give made before
+    /// the owner enabled the flow again counts only while that newer statement and the team kept now bind the agent, on this node, to
+    /// a slot of the flow.
     pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
         let kept = self.kept(project)?;
         // The flows kept, ordinary or pinned (ADR-0185 step 09b; ADR-0169 Amendment D: any of them): the holder a check runs for is the
         // agent this node gave the card to.
-        let flows: Vec<String> = kept_records(&kept)
-            .iter()
-            .map(|(_, s)| hex(&s.flow_sha256))
-            .collect();
-        kept.flow_given
+        let flows = kept_records(&kept);
+        let g = kept
+            .flow_given
             .into_iter()
-            .find(|g| g.task == task && flows.contains(&g.flow))
-            .map(|g| g.agent)
+            .find(|g| g.task == task && flows.iter().any(|(_, s)| hex(&s.flow_sha256) == g.flow))?;
+        let (record, s) = flows.iter().find(|(_, s)| hex(&s.flow_sha256) == g.flow)?;
+        let node = self.grants.node_id();
+        let bound =
+            |slot: &str| bound_to_slot(s, &kept.members, slot, node, &g.agent, &g.first_run);
+        (!g.carried
+            || pinned_in(record, node, &g.agent) == g.pinned
+                && s.bindings.iter().any(|b| bound(&b.slot)))
+        .then_some(g.agent)
     }
 
     /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
@@ -771,6 +837,7 @@ impl HubTeams {
         sha256: &[u8],
         task: &str,
         agent: &str,
+        first_run: &str,
     ) -> Result<Option<Displaced>, Error> {
         let project = agora_core::fold_project_id(project).into_owned();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
@@ -781,16 +848,20 @@ impl HubTeams {
             return Ok(None);
         };
         // ADR-0169 Amendment D: one of the flows kept.
-        if !kept_records(&before)
+        let records = kept_records(&before);
+        let Some((record, _)) = records
             .iter()
-            .any(|(_, f)| f.flow_sha256.as_slice() == sha256)
-        {
+            .find(|(_, f)| f.flow_sha256.as_slice() == sha256)
+        else {
             return Ok(None);
-        }
+        };
         let given = FlowGiven {
             task: task.to_owned(),
             agent: agent.to_owned(),
             flow: hex(sha256),
+            first_run: first_run.to_owned(),
+            pinned: pinned_in(record, self.grants.node_id(), agent),
+            carried: false,
         };
         let mut after = before.clone();
         let mut displaced = Displaced::default();
@@ -833,7 +904,7 @@ impl HubTeams {
         task: &str,
         agent: &str,
     ) -> Result<bool, Error> {
-        self.note_flow_give(project, sha256, task, agent)
+        self.note_flow_give(project, sha256, task, agent, "")
             .map(|noted| noted.is_some())
     }
 
@@ -1425,9 +1496,14 @@ mod tests {
     }
 
     fn teams(dir: &Path) -> HubTeams {
-        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        teams_of(dir, "n")
+    }
+
+    /// [`teams`] of the machine `node`.
+    fn teams_of(dir: &Path, node: &str) -> HubTeams {
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new(node, Box::new(Nobody)));
         let grants =
-            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+            crate::grants::Grants::new(node, approvals, crate::grants::SignedCommands::default())
                 .with_owner_file(dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
         HubTeams::open(dir, Arc::new(grants), ["p"])
     }
@@ -2091,6 +2167,143 @@ if_false = { to = "give", tail = true, max = 1 }
         assert_eq!(given(&t).len(), 1, "a team statement keeps them");
         assert!(t.drop_flow("p", &two.flow_sha256).unwrap());
         assert!(given(&teams(&d.0)).is_empty(), "a stop forgets them");
+    }
+
+    /// t-15822: the owner enables the same flow again: its run goes on where it stood, so a check still finds the agent the card was given
+    /// to, while the team and the statement kept now bind that very agent on this machine, whichever of the two came
+    /// first. A stop, or a record that does not say which agent it was, ends it.
+    #[test]
+    fn a_flow_enabled_again_keeps_the_gives_of_agents_it_still_binds() {
+        let d = dir("given-again");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        let team = |version: u64, node: &str, first: u8, role: v1::TeamRole| {
+            let mut s = statement(version, None);
+            s.upserted.push(v1::TeamMember {
+                agent: Some(v1::TeamAgentIdentity {
+                    node_id: node.into(),
+                    agent_id: "dev".into(),
+                    first_run_id: vec![first; 16],
+                }),
+                role: role as i32,
+                ..Default::default()
+            });
+            t.take(&s, NOW).unwrap();
+        };
+        let dev = v1::TeamRole::Developer;
+        let holder = |t: &HubTeams, task: &str| t.flow_given_to("p", task);
+        team(2, "n", 7, dev);
+        let flow = |version: u64| flow_statement(&owner, "d1", version, b"one", hour);
+        let sha = flow(2).flow_sha256;
+        t.take_flow(&flow(2), NOW).unwrap();
+        t.note_flow_give("p", &sha, "t-1", "dev", &hex(&[7; 16]))
+            .unwrap()
+            .unwrap();
+        assert!(t.record_flow_give("p", &sha, "t-old", "dev").unwrap());
+        let is = Some("dev".to_string());
+        assert_eq!(
+            (holder(&t, "t-1"), holder(&t, "t-old")),
+            (is.clone(), is.clone())
+        );
+        // A change of the team alone ends no give, as before.
+        team(3, "n", 7, v1::TeamRole::Reviewer);
+        assert_eq!(holder(&t, "t-1"), is);
+        t.take_flow(&flow(3), NOW).unwrap();
+        assert_eq!(holder(&t, "t-1"), None, "in no slot of the flow");
+        // Bound again by a later statement of the team, also after a restart.
+        team(4, "n", 7, dev);
+        assert_eq!(holder(&t, "t-1"), is);
+        assert_eq!(holder(&teams(&d.0), "t-1"), is);
+        assert_eq!(holder(&t, "t-old"), None, "no word of which agent it was");
+        for (version, node, first) in [(5, "n2", 7), (6, "n", 8)] {
+            team(version, node, first, dev);
+            assert_eq!(holder(&t, "t-1"), None, "another agent of that name");
+        }
+        team(7, "n", 7, dev);
+        t.take_flow(&flow(7), NOW).unwrap();
+        assert_eq!(holder(&t, "t-1"), is, "enabled a third time");
+        // As the window does it: the flow in force replaced by itself. Nothing ended, and the statement may be relayed again.
+        team(8, "n", 7, dev);
+        let itself = flow_statement_v2(&owner, 8, b"one", hour, &sha);
+        for _ in 0..2 {
+            assert!(t.take_flow(&itself, NOW).unwrap().is_empty());
+            assert_eq!(holder(&t, "t-1"), is);
+        }
+        assert!(t.kept("p").unwrap().ended.is_empty());
+        // An older node reads the file and reads past what it does not know.
+        #[derive(Deserialize)]
+        struct OldGiven {
+            task: String,
+        }
+        #[derive(Deserialize)]
+        struct OldKept {
+            flow_given: Vec<OldGiven>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldSaved {
+            projects: BTreeMap<String, OldKept>,
+        }
+        let file = std::fs::read(d.0.join(FILE)).unwrap();
+        assert!(String::from_utf8_lossy(&file).contains("carried"));
+        let old: OldSaved = serde_json::from_slice(&file).unwrap();
+        assert_eq!(old.projects["p"].flow_given[0].task, "t-1");
+        // A stop, or the end (relayed as one), forgets it.
+        assert!(t.drop_flow("p", &sha).unwrap());
+        assert_eq!(holder(&t, "t-1"), None, "while it is stopped");
+        let refused = t.take_flow(&itself, NOW).unwrap_err().code;
+        assert_eq!(refused, ErrorCode::FlowStaleVersion);
+        team(9, "n", 7, dev);
+        t.take_flow(&flow(9), NOW).unwrap();
+        assert_eq!(holder(&t, "t-1"), None, "stopped, then started");
+    }
+
+    /// t-15822: a pinned flow enabled again keeps a give only for an agent it pins to the same run as before, and none across an ordinary
+    /// enable of the same flow.
+    #[test]
+    fn a_pinned_flow_enabled_again_keeps_the_gives_of_the_same_pinned_run_only() {
+        let hour = NOW + 60 * 60 * 1000;
+        let owner = key();
+        let held = |tag: &str, again: &dyn Fn(&HubTeams)| {
+            let d = dir(tag);
+            trust(&d.0, "d1", &owner);
+            let t = teams_of(&d.0, "n2");
+            let mut s = statement(3, None);
+            s.upserted.push(v1::TeamMember {
+                agent: Some(v1::TeamAgentIdentity {
+                    node_id: "n2".into(),
+                    agent_id: "dev".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                role: v1::TeamRole::Developer as i32,
+                ..Default::default()
+            });
+            t.take(&s, NOW).unwrap();
+            let first = pinned_enable(&owner, "d1", 2, b"one", hour, 7, false);
+            t.take_specialist_flow(&first, NOW).unwrap();
+            let sha = first.statement.unwrap().flow_sha256;
+            t.note_flow_give("p", &sha, "t-1", "dev", &hex(&[1; 16]))
+                .unwrap()
+                .unwrap();
+            again(&t);
+            t.flow_given_to("p", "t-1")
+        };
+        let pinned = |run: u8| {
+            let owner = &owner;
+            move |t: &HubTeams| {
+                let e = pinned_enable(owner, "d1", 3, b"one", hour, run, false);
+                t.take_specialist_flow(&e, NOW).unwrap();
+            }
+        };
+        assert_eq!(held("pins-same", &pinned(7)).as_deref(), Some("dev"));
+        assert_eq!(held("pins-moved", &pinned(8)), None);
+        let ordinary = |t: &HubTeams| {
+            t.take_flow(&flow_statement(&owner, "d1", 3, b"one", hour), NOW)
+                .unwrap();
+        };
+        assert_eq!(held("pins-gone", &ordinary), None);
     }
 
     /// t-2128 S7b (c1): the owner drops one project's kept numbers only while no node runs on the folder (its lock is free); the next

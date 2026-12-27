@@ -120,7 +120,14 @@ pub(crate) fn hub_flow_dispatch(
         if !live {
             return Err(Error::new(ErrorCode::FlowStaleVersion));
         }
-    } else if !bound_to_slot(s, &members, &give.slot, &ctx.node_id, &target, &first_run) {
+    } else if !crate::mesh_server::hub_team::bound_to_slot(
+        s,
+        &members,
+        &give.slot,
+        &ctx.node_id,
+        target.as_str(),
+        &first_run,
+    ) {
         return Err(invalid("agent_id"));
     }
     let skips =
@@ -155,7 +162,7 @@ pub(crate) fn hub_flow_dispatch(
         let reference = run
             .filter(|_| !d.dispatch_ref.is_empty())
             .map(|run| (d.dispatch_ref.as_slice(), run));
-        let displaced = note_give(teams, &tag, &d.task_id, agent)?;
+        let displaced = note_give(teams, &tag, &d.task_id, agent, &first_run)?;
         let claimed = mesh
             .dispatch_claim_at(project, agent, &d.task_id, reference, 0, Some(sha256))
             .inspect_err(|e| claim_failed(teams, &tag, &d.task_id, agent, displaced, e))?;
@@ -201,9 +208,10 @@ fn note_give(
     tag: &crate::task_dispatch::LeaderTag,
     task: &str,
     agent: &AgentId,
+    first_run: &str,
 ) -> Result<crate::mesh_server::hub_team::Displaced, Error> {
     let sha256 = tag.flow.ok_or_else(|| invalid("flow_give"))?;
-    match teams.note_flow_give(&tag.project, &sha256, task, agent.as_str()) {
+    match teams.note_flow_give(&tag.project, &sha256, task, agent.as_str(), first_run) {
         Ok(Some(displaced)) => Ok(displaced),
         Ok(None) => Err(Error::new(ErrorCode::FlowNotEnabled)),
         Err(_) => {
@@ -264,40 +272,6 @@ fn test_pause(at: &str) {
     hits.push('\n');
     let _ = std::fs::write(&hit, hits);
     std::thread::sleep(std::time::Duration::from_millis(ms.min(30_000)));
-}
-
-/// Whether `agent` of node `node`, first run `first_run` (hex), is bound to `slot` in statement `s`: named there, or a member of the kept
-/// team in the slot's role. A slot the statement does not bind binds no one.
-fn bound_to_slot(
-    s: &v1::FlowStatement,
-    members: &[crate::mesh_server::hub_team::KeptMember],
-    slot: &str,
-    node: &str,
-    agent: &AgentId,
-    first_run: &str,
-) -> bool {
-    use v1::flow_role_binding::To;
-    let member = |m: &&crate::mesh_server::hub_team::KeptMember| {
-        m.node == node && m.agent == agent.as_str() && m.first_run == first_run
-    };
-    match s
-        .bindings
-        .iter()
-        .find(|b| b.slot == slot)
-        .and_then(|b| b.to.as_ref())
-    {
-        Some(To::Role(role)) => {
-            *role != v1::TeamRole::Unspecified as i32
-                && members.iter().filter(member).any(|m| m.role == *role)
-        }
-        Some(To::Agent(named)) => {
-            named.node_id == node
-                && named.agent_id == agent.as_str()
-                && hex(&named.first_run_id) == first_run
-                && members.iter().any(|m| member(&m))
-        }
-        None => false,
-    }
 }
 
 fn invalid(field: &str) -> Error {
@@ -998,7 +972,7 @@ mod tests {
             run: None,
         };
         let note = || {
-            note_give(teams, &tag, "t-1", &AgentId::new("b"))
+            note_give(teams, &tag, "t-1", &AgentId::new("b"), "")
                 .map(|_| ())
                 .map_err(|e| e.code)
         };
@@ -1092,7 +1066,7 @@ mod tests {
         ] {
             let agent = AgentId::new("b");
             let e = Error::new(code);
-            let displaced = note_give(teams, &tag, "t-1", &agent).unwrap();
+            let displaced = note_give(teams, &tag, "t-1", &agent, "").unwrap();
             claim_failed(teams, &tag, "t-1", &agent, displaced, &e);
             assert_eq!(holder(), left, "{e:?}");
         }
@@ -1101,7 +1075,7 @@ mod tests {
             flow: Some([9; 32]),
             ..tag.clone()
         };
-        let refused = note_give(teams, &other, "t-1", &AgentId::new("b"));
+        let refused = note_give(teams, &other, "t-1", &AgentId::new("b"), "");
         assert_eq!(
             refused.map(|_| ()).map_err(|e| e.code),
             Err(ErrorCode::FlowNotEnabled)

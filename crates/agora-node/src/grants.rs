@@ -319,6 +319,11 @@ fn invalid(field: &str) -> Error {
 }
 
 impl Grants {
+    /// The node these grants are for.
+    pub(crate) fn node_id(&self) -> &str {
+        &self.node_id
+    }
+
     pub fn new(node_id: &str, approvals: Arc<NodeApprovals>, policy: SignedCommands) -> Self {
         Self {
             node_id: node_id.to_string(),

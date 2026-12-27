@@ -23,6 +23,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of it.
 - **A flow paused because a machine never took it says only "refused" on the card** (t-15829, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
+- **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started
+  again** (t-15822, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
+  check. Keeping the record aside changes ADR-0169 Amendment A decision 2, so it waits for the maintainer's word.
 - **A flow stopped in the moment between its give and its wait does not give a once returned card again** (t-15681, from reading,
   2026-12-27). Nothing stored says when that give was made, so a card the person ever returned could be this round's return or an older one. It
   reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.

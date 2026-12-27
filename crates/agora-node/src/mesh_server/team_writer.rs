@@ -283,8 +283,10 @@ impl MeshServer {
                         agora_protocol::board_limit::TEAM_STORAGE,
                     ))
                 }
-                Err(_) => {
-                    return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project))
+                Err(e) => {
+                    // The answer has no word of why.
+                    crate::log_line!("local board: project {project} could not be put on it: {e}");
+                    return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project));
                 }
             }
         }
