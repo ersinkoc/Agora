@@ -2319,6 +2319,8 @@ next = "take"
         missing: std::sync::atomic::AtomicBool,
         /// Run once, the next time the driver asks whether the pins hold (after it, a change of the team between the check and the commit).
         pins_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// Run once, between the decision of the next give or check and its write.
+        between: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
         refusal: std::sync::Mutex<Option<crate::mesh_server::flow_driver::FlowGiveRefusal>>,
         prompts: std::sync::Mutex<Vec<String>>,
         /// The board's store file, and what it held right after each claim.
@@ -2334,6 +2336,9 @@ next = "take"
             use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
             if let Some(refusal) = *self.refusal.lock().unwrap() {
                 return Err(refusal);
+            }
+            if let Some(between) = self.between.lock().unwrap().take() {
+                between();
             }
             let last = self.only_last.load(std::sync::atomic::Ordering::SeqCst);
             let free = if last {
@@ -2354,6 +2359,9 @@ next = "take"
         }
 
         fn pausing(&self, _: &str, _: &str) -> bool {
+            if let Some(between) = self.between.lock().unwrap().take() {
+                between();
+            }
             self.pausing.load(std::sync::atomic::Ordering::SeqCst)
         }
 
@@ -3702,6 +3710,48 @@ next = "take"
             at += wait + 1_000;
         }
         assert!(stored_flow(&n)["run"].get("paused").is_none());
+    }
+
+    /// t-15725: the person accepts or returns the work in the moment between the flow's decision and its write: nobody is given a review of
+    /// it and no check is made of it; the next step reads what the person decided.
+    #[test]
+    fn work_the_person_decides_while_a_review_or_a_check_is_on_its_way_gets_neither() {
+        for accept in [true, false] {
+            let decide = |n: &Node, task: &str| -> Box<dyn FnOnce() + Send> {
+                let (mesh, task) = (Arc::downgrade(&n.mesh), task.to_string());
+                Box::new(move || {
+                    let now = crate::grants::now_ms();
+                    mesh.upgrade()
+                        .unwrap()
+                        .board_change_for_test(P, |m| {
+                            m.review_decide(P, &task, 1, "dev-1", accept, now)
+                                .map_err(|_| invalid("task"))
+                        })
+                        .unwrap();
+                })
+            };
+            let (n, gives) = reviewing("flow-decided-give", reviewer_a());
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            *gives.between.lock().unwrap() = Some(decide(&n, &task));
+            for pass in 1..5 {
+                n.mesh.drive_flows(now + pass * 1000, &mut cache);
+            }
+            assert!(gives.between.lock().unwrap().is_none());
+            let asked = gives.prompts.lock().unwrap().len();
+            assert_eq!(asked, if accept { 1 } else { 2 }, "no review: {accept}");
+            let (n, gives, checks, _, _) = checking("flow-decided-check", "exit 0");
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            *gives.between.lock().unwrap() = Some(decide(&n, &task));
+            for _ in 0..3 {
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+                assert_eq!(checks.running(), 0, "no check: {accept}");
+            }
+            assert!(gives.between.lock().unwrap().is_none());
+        }
     }
 
     /// t-15681: a pause is told to the project's leader once, on a machine's own board as it is run: here the time the owner gave

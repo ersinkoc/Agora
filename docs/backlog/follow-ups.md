@@ -12,6 +12,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
   message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
   again and given anew. A real mark needs a field in `schema/`.
+- **A flow stopped in the moment between its give and its wait does not give a once returned card again** (t-15681, from reading,
+  2026-12-27). Nothing stored says when that give was made, so a card the person ever returned could be this round's return or an older one. It
+  reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.
+- **A check put off takes back the last one counted** (`RunState::check_not_begun`, t-15712). Right while a flow has one check out at a
+  time; with several cards a flow it must know which check was put off.
 - **A flow on a machine's own board does not know an agent's plan limit** (from reading, 2026-12-26). The hub passes over an agent whose
   plan is spent; the machine's own choice looks only at whether the agent is between turns, so one at its limit is given the card.
 - **rusqlite 0.44 with SQLite 3.55.0 is ready and waits** (t-15583, decided 2026-12-26): a first .0 release of 2026-12-07 under the store

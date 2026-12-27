@@ -791,6 +791,67 @@ fn stop(s: &Stand, sha256: &[u8]) {
         .unwrap();
 }
 
+/// t-15725: the person accepts the work while its review is on its way to an agent: the claim is refused and nobody holds the review.
+#[test]
+fn a_review_on_its_way_when_the_person_accepts_the_work_is_not_taken() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("decided", &rest, both, true);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let author = s.run().given_agent.unwrap();
+    let (node, agent) = author.split_once('/').unwrap();
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call(node, agent, "task_complete", &report)));
+    for at in 2..12 {
+        s.drive(at * 1_000);
+        let Some((node, d)) = s.sent().0.pop() else {
+            continue;
+        };
+        let before = s.run();
+        let to_author = format!("{node}/{}", d.agent_id) == author;
+        if !to_author {
+            s.hub
+                .task_review_decide(
+                    "owner",
+                    &v::TaskReviewDecide {
+                        project_id: "p".into(),
+                        task_id: task.clone(),
+                        report_revision: 1,
+                        decision: v::TaskReviewDecision::Accept as i32,
+                    },
+                    s.now + at * 1_000,
+                )
+                .unwrap();
+        }
+        let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+        let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+        assert!(!done(&a), "to its author or too late");
+        let (answer, now) = if to_author {
+            let no = GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new());
+            (no, s.now + at * 1_000)
+        } else {
+            (GiveAnswer::Wait, s.now + at * 1_000)
+        };
+        s.hub
+            .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+        if !to_author {
+            s.drive(at * 1_000 + 60_000);
+            assert!(s.sent().0.is_empty(), "nobody is asked again");
+            assert!(s.run().task.is_none(), "the run read the decision");
+            s.end();
+            return;
+        }
+    }
+    panic!("no review was given");
+}
+
 /// t-15712: the only agent that may review lets the review go without a word (its prompt did not reach it): it is asked again after 5, 10
 /// and 20 seconds, not at every pass.
 #[test]

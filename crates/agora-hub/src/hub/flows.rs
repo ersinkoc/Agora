@@ -2693,6 +2693,7 @@ impl Hub {
             after,
             taken: give.taken.clone(),
             reopen: give.reopen,
+            stood: give.stood,
             note: give.note,
         };
         let Some(reference) = self.dispatch_refs.issue_flow(
@@ -2975,7 +2976,8 @@ impl Hub {
 
     /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
     /// is still the one enabled on `project`, and its run is still the one it gave from (stopped, replaced or moved on: the claim is
-    /// refused, `flow.not_enabled`, and nothing moves).
+    /// refused, `flow.not_enabled`, and nothing moves). So is one whose work the person accepted or returned in between (t-15725): the
+    /// next pass reads the decision.
     ///
     /// ADR-0185 step 10: a pinned flow's give is claimed only while its pins hold now, as at the give: an assignment cleared while
     /// the give was in flight refuses the claim.
@@ -2986,19 +2988,23 @@ impl Hub {
         bound: &crate::dispatch_ref::FlowBound,
         now_ms: u64,
     ) -> bool {
-        self.boards
-            .flow_by(project, &bound.sha256)
-            .is_some_and(|(kept, flow)| {
-                kept.sha256 == bound.sha256
-                    && flow.run.state == FlowState::Enabled
-                    && flow.run == bound.before
-                    && pinned_of(&kept.statement).is_none_or(|enable| {
-                        stored_statement(&kept.statement).is_some_and(|statement| {
-                            self.pins_hold(g, project, &statement, &enable, now_ms)
-                                .is_ok()
+        let work = bound.after.task.as_deref().unwrap_or_default();
+        let work = self.boards.board_task(project, work).ok();
+        bound.stood == agora_mesh::flow_drive::Stood::of(work.as_ref())
+            && self
+                .boards
+                .flow_by(project, &bound.sha256)
+                .is_some_and(|(kept, flow)| {
+                    kept.sha256 == bound.sha256
+                        && flow.run.state == FlowState::Enabled
+                        && flow.run == bound.before
+                        && pinned_of(&kept.statement).is_none_or(|enable| {
+                            stored_statement(&kept.statement).is_some_and(|statement| {
+                                self.pins_hold(g, project, &statement, &enable, now_ms)
+                                    .is_ok()
+                            })
                         })
-                    })
-            })
+                })
     }
 
     /// S3d-3b: the claim of a flow's give is made (at `claim_revision`, when the board numbered it): the run with the give in it is set,

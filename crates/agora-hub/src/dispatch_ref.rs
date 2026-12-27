@@ -61,6 +61,8 @@ pub(crate) struct FlowBound {
     pub(crate) after: agora_mesh::flow_drive::FlowRuntime,
     pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,
     pub(crate) reopen: bool,
+    /// t-15725: where the work stood when the hub gave: the claim goes on only while it still stands so.
+    pub(crate) stood: agora_mesh::flow_drive::Stood,
     /// The note the edge that led to this give carries (with the check's tail, where that edge keeps it): the claim's answer names it,
     /// and the machine shows it only if it is one of the owner's signed edge notes (t-10570).
     pub(crate) note: Option<agora_core::flow_run::Note>,

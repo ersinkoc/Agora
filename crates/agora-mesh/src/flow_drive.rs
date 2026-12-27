@@ -551,6 +551,37 @@ pub struct Give {
     pub after: FlowRuntime,
     /// The steps the run passed on its way to the give.
     pub taken: Vec<Taken>,
+    /// Where the work stood when this was decided: written only while it still stands so.
+    pub stood: Stood,
+}
+
+/// t-15725: where the work of a run stands: open, held, reported or done, and what the person decided of which report. A give and a
+/// check are decided in one moment and written in another; the person may accept or return the work in between, and then neither the
+/// review nor the check has a purpose any more, so the writer compares and the next pass decides again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stood(Option<(TaskStatus, u64, i32)>);
+
+impl Stood {
+    /// Of the card `task` as the board has it (`None`: not there).
+    pub fn of(task: Option<&crate::broker::TaskEntry>) -> Self {
+        Self(task.map(|e| {
+            let review = e.review.as_ref().map(|r| &r.metadata);
+            (
+                e.status,
+                review.map_or(0, |r| r.report_revision),
+                review.map_or(0, |r| r.state),
+            )
+        }))
+    }
+
+    /// Whether the work of the run `rt` still stands so on `mesh`.
+    pub fn still(&self, mesh: &Mesh, project: &str, rt: &FlowRuntime) -> bool {
+        *self == Self::here(mesh, project, rt.task.as_deref().unwrap_or_default())
+    }
+
+    fn here(mesh: &Mesh, project: &str, task: &str) -> Self {
+        Self::of(mesh.board_task(project, task).ok().as_ref())
+    }
 }
 
 /// A check the step asks for: written as sent, then sent.
@@ -562,6 +593,8 @@ pub struct Check {
     pub after: FlowRuntime,
     /// The steps the run passed on its way to the check.
     pub taken: Vec<Taken>,
+    /// Where the work stood when this was decided: written only while it still stands so.
+    pub stood: Stood,
 }
 
 /// What a step of a flow comes to.
@@ -985,6 +1018,7 @@ fn decide_step(
                     }
                     taken.push(acted("given", &run));
                     return Some(Decision::Give(Box::new(Give {
+                        stood: Stood::here(mesh, project, &task),
                         task,
                         candidates,
                         slot,
@@ -1039,6 +1073,7 @@ fn decide_step(
                     });
                     taken.push(acted("given", &run));
                     return Some(Decision::Give(Box::new(Give {
+                        stood: Stood::here(mesh, project, &task),
                         task: review,
                         candidates,
                         slot,
@@ -1065,6 +1100,7 @@ fn decide_step(
                     );
                     after.run = Some(sent);
                     return Some(Decision::Check(Box::new(Check {
+                        stood: Stood::here(mesh, project, &task),
                         run_id,
                         request: v1::FlowCheckRun {
                             project_id: project.to_string(),

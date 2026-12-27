@@ -245,6 +245,8 @@ struct PendingCheck {
     /// The flow's runtime as it was read, and with the check recorded as sent.
     before: FlowRuntime,
     after: FlowRuntime,
+    /// t-15725: where the work stood when this was decided.
+    stood: flow_drive::Stood,
     /// The steps the run passed on its way to the check, for the cards' histories (t-6661), and when.
     taken: Vec<flow_drive::Taken>,
     now_ms: u64,
@@ -275,6 +277,8 @@ struct PendingGive {
     /// The flow's runtime as it was read, and as it is with the give recorded (its claim revision and agent filled in at the commit).
     before: FlowRuntime,
     after: FlowRuntime,
+    /// t-15725: where the work stood when this was decided.
+    stood: flow_drive::Stood,
     /// The steps the run passed on its way to the give, for the cards' histories (t-6661), and when.
     taken: Vec<flow_drive::Taken>,
     now_ms: u64,
@@ -686,6 +690,7 @@ impl MeshServer {
                 reopen: g.reopen,
                 before,
                 after: g.after,
+                stood: g.stood,
                 taken: g.taken,
                 now_ms,
             }))),
@@ -700,6 +705,7 @@ impl MeshServer {
                 request: c.request,
                 before,
                 after: c.after,
+                stood: c.stood,
                 taken: c.taken,
                 now_ms,
             }))),
@@ -875,7 +881,13 @@ impl MeshServer {
             if seal_stale(board, project, &sha256, c.pinned.is_some(), c.seal) {
                 return false;
             }
-            if board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before)
+            // The person decided the work since: the next pass reads that, and no check is made of it.
+            let stands = {
+                let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                c.stood.still(&mesh, project, &c.after)
+            };
+            if !stands
+                || board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before)
                 || board
                     .write_flow_taken(&self.mesh, project, c.after, None, Some(&steps))
                     .is_err()
@@ -1224,7 +1236,12 @@ impl MeshServer {
         }
         // ADR-0185 step 09c: a pinned give commits only while the board still stands as it did when the pins were checked (the team
         // and the flow record); otherwise the run reads the flow again at the next pass, which checks the pins afresh.
-        if seal_stale(boards, project, &g.sha256, g.pinned.is_some(), g.seal) {
+        let stands = {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            g.stood.still(&mesh, project, &g.after)
+        };
+        // t-15725: the same when the person decided the work since this give was: the next pass reads that, and nobody gets a card for it.
+        if !stands || seal_stale(boards, project, &g.sha256, g.pinned.is_some(), g.seal) {
             return Err(agora_protocol::Error::new(
                 agora_protocol::ErrorCode::FlowNotEnabled,
             ));
