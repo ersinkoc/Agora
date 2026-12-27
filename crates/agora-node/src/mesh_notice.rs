@@ -840,15 +840,15 @@ impl Notices {
                 s.plan_readings
                     .iter()
                     .filter(|((k, l, _), _)| k == kind && l.as_deref() == login)
-                    .any(|((_, _, window), (percent, resets, at))| {
+                    .any(|((_, _, window), (percent, resets, _))| {
                         let level = crate::quota_routes::level(*percent);
-                        plan_limit::spent(window, level, *at, *resets, now_ms)
+                        plan_limit::spent(window, level, *resets, now_ms)
                     })
             };
-            // The file names no window: the longest a reading stays fresh is the same for the two named ones.
-            let kept = s.plan_kept.iter().any(|(k, percent, resets, at)| {
+            // The file names no window; what it says holds until its reset all the same.
+            let kept = s.plan_kept.iter().any(|(k, percent, resets, _)| {
                 let level = crate::quota_routes::level(*percent);
-                k == kind && plan_limit::spent("five_hour", level, *at, *resets, now_ms)
+                k == kind && plan_limit::spent("five_hour", level, *resets, now_ms)
             });
             (account.is_some_and(|a| spent(Some(a))), kept || spent(None))
         };
@@ -3503,6 +3503,14 @@ mod tests {
         assert!(spent(Some("work"), now, true));
         note(Some("work"), 94.9, None, now + 1);
         assert!(!spent(Some("work"), now + 1, true));
+        // t-15867: 96 % read two hours ago holds until its reset, or until a newer reading of that window shows room.
+        let n = Notices::default();
+        let spent = |at| n.plan_spent_for("k", None, at, || false);
+        let old = reading(96.0, Some(now - 7_200_000));
+        n.note_plan_readings([("k", None, &old)], now);
+        assert!(spent(now) && spent(hour - 1) && !spent(hour));
+        n.note_plan_readings([("k", None, &reading(40.0, None))], now);
+        assert!(!spent(now));
         // As the node's round hands them in: a file names no login, a status line its run's.
         let full = reading(100.0, None);
         let line = |account: Option<&str>| crate::supervisor::QuotaReport {

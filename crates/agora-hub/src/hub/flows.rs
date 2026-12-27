@@ -2602,8 +2602,8 @@ impl Hub {
     }
 
     /// S3d-3b-2 (ADR-0169 Amendment A, decision 7's plan limits): whether `agent` (of `node`) runs on a route whose plan limit is
-    /// spent, as the project's plan-limit view decides it: the project shares its plan limits, the machine shares its readings, and the
-    /// route's deciding reading is exhausted, or fresh and critical. Nothing known is not spent.
+    /// spent, by the readings of the project's plan-limit view: the project shares its plan limits, the machine shares its readings, and
+    /// the newest reading of any of the route's windows is critical or exhausted and has not reset. Nothing known is not spent.
     fn route_spent(
         &self,
         g: &Inner,
@@ -2623,19 +2623,7 @@ impl Hub {
         let route = words(node)
             .group_of(&agent.kind, &agent.account_id)
             .map_or_else(|| format!("{node}/{}", agent.kind), str::to_string);
-        crate::quota_view::combine(&rows.rows)
-            .into_iter()
-            .find(|s| s.route == route && s.kind == agent.kind)
-            .is_some_and(|s| {
-                let r = &s.from;
-                agora_mesh::plan_limit::spent(
-                    &r.window,
-                    &r.level,
-                    r.observed_at_ms,
-                    r.resets_at_ms,
-                    now_ms,
-                )
-            })
+        crate::quota_view::spent(&rows.rows, &route, &agent.kind, now_ms)
     }
 
     /// ADR-0185 step 08: pauses the run in hand, refused, for the owner (`what` is said in the log); `None` when none is in hand or it

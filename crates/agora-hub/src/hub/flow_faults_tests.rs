@@ -2394,3 +2394,77 @@ fn a_flows_word_for_the_leader_goes_to_the_leader_of_that_moment() {
     assert_eq!(posts(&mut s), [word]);
     s.end();
 }
+
+/// t-15867: a five-hour window that was critical two hours ago holds the card back until its reset, and a quiet weekly window read as long
+/// ago does not hide it; a newer reading of that window with room ends it, and so does the reset.
+#[test]
+fn an_old_reading_of_one_window_hides_no_limit_of_another() {
+    let mut s = Stand::new(
+        "aged",
+        &format!("{HOLD}take\"\n"),
+        &[("n1", "d1", 3)],
+        false,
+    );
+    crate::project_quota::save(
+        s.hub.store(),
+        &v::ProjectQuotaSettings {
+            project_id: "p".into(),
+            share: true,
+            routes: vec!["n1/shell".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s.links[0] = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ],
+    );
+    let read = |s: &Stand, seq, window: &str, level: &str, at, resets| {
+        s.hub.lock().view.apply(&Event {
+            producer_id: "n1".into(),
+            seq,
+            at_ms: at,
+            body: Some(Body::QuotaRouteObserved(v::QuotaRouteObserved {
+                kind: "shell".into(),
+                window: window.into(),
+                level: level.into(),
+                resets_at_ms: resets,
+                observed_at_ms: at,
+                attribution: "default_login".into(),
+                source: "statusline".into(),
+                ..Default::default()
+            })),
+        });
+    };
+    let (long_ago, later) = (s.now - 2 * 3_600_000, s.now + 3_600_000);
+    read(&s, 50, "five_hour", "critical", long_ago, later);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.drive(1_000);
+    assert_eq!(s.sent().0.len(), 0, "the five-hour window alone holds it");
+    read(&s, 51, "seven_day", "ok", long_ago, later);
+    s.drive(2_000);
+    s.drive(3_000);
+    assert_eq!(s.sent().0.len(), 0, "and beside a weekly window with room");
+    // The five-hour window has room again, but now the weekly one is spent, until it resets.
+    read(&s, 52, "five_hour", "ok", s.now + 3_500, later);
+    read(
+        &s,
+        53,
+        "seven_day",
+        "exhausted",
+        s.now + 3_500,
+        s.now + 9_000,
+    );
+    s.drive(4_000);
+    s.drive(8_999);
+    assert_eq!(s.sent().0.len(), 0, "not before the reset");
+    s.drive(9_000);
+    assert_eq!(s.sent().0.len(), 1, "given once it has reset");
+    s.end();
+}

@@ -218,7 +218,7 @@ note.
   review whose free agent did the work itself while another reviewer is busy (t-15712). A review its agent let go without a word goes to
   that same agent again only after 5, 10 and 20 seconds, on both boards.
 - **An agent whose plan limit is nearly used is passed over** (t-15855), by the same rule as on a shared board (`agora_mesh::plan_limit::spent`):
-  a window of its plan that has not reset is exhausted, or critical and read within the last hour. The machine goes by its own readings and needs no
+  the newest reading of a window of its plan is critical or exhausted and that window has not reset. The machine goes by its own readings and needs no
   sharing turned on: ADR-0169 decision 7's "when the project shares its plan limits" rules what leaves a machine, and here nothing does. With one login of
   the agent's kind on the machine every reading of the kind counts; with several only what a status line of the agent's own account said, and
   an agent nothing is known of is given the card. When every other agent is at its limit the give waits, goes on by itself once a
@@ -332,8 +332,8 @@ team version) and a reference bound to the run as stored and to the run with the
 owner's statement it keeps (S3d-3a, `docs/specs/protocol.md` "A shared project's flow"), never against the hub's word, and claims the
 card with that reference: the claim goes on only while the flow is the one enabled and its run the one given from
 (`flow.not_enabled` otherwise, and nothing moves), and it stores the run with the give in it (`give · given`) in its own transaction.
-An agent whose route's plan limit is spent in the project's plan-limit view (its deciding reading exhausted, or fresh and critical) is
-passed over; when every agent the give could go to is, the give waits and the project's leader is told once in the flow's post.
+An agent whose route's plan limit is spent in the project's plan-limit view (the newest reading of any of its windows is critical or
+exhausted and that window has not reset, however long ago it was read, t-15867) is passed over; when every agent the give could go to is, the give waits and the project's leader is told once in the flow's post.
 Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A machine that refuses it is passed
 over while another agent of the slot has not refused; once every one that runs has, the run pauses, refused, written once. When a
 machine cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer), the agent of the slot asked

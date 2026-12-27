@@ -23,7 +23,7 @@ use crate::projection::View;
 use crate::quota_words::Machine;
 
 /// The longest a reading stays ready (note 6): one hour, or its window's length when that is shorter.
-pub(crate) const READY_CAP_MS: u64 = agora_mesh::plan_limit::FRESH_CAP_MS;
+pub(crate) const READY_CAP_MS: u64 = 3_600_000;
 
 /// Whether a machine lets its readings into project views now (its `quota.share_to_projects`, as its link agreed it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,8 +255,8 @@ fn badness(r: &Row) -> u8 {
     }
 }
 
-/// The routes of `rows`, each with its deciding reading, in (route, kind) order.
-pub(crate) fn combine(rows: &[Row]) -> Vec<RouteState> {
+/// The newest reading of each (route, kind, window) of `rows`, in that order.
+fn newest(rows: &[Row]) -> BTreeMap<(&str, &str, &str), &Row> {
     let mut newest: BTreeMap<(&str, &str, &str), &Row> = BTreeMap::new();
     for r in rows {
         let key = (r.route.as_str(), r.kind.as_str(), r.window.as_str());
@@ -267,8 +267,25 @@ pub(crate) fn combine(rows: &[Row]) -> Vec<RouteState> {
             newest.insert(key, r);
         }
     }
+    newest
+}
+
+/// Whether the plan of `kind` on `route` is spent for a flow's give (ADR-0169 decision 7, [`agora_mesh::plan_limit::spent`]): the newest
+/// reading of any of its windows says so, however old. Each window by itself, not the deciding one of [`combine`] (t-15867): that one is
+/// for the advice and ranks a reading too old to judge above a fresh `critical`, so a quiet weekly window would hide a five-hour one.
+pub(crate) fn spent(rows: &[Row], route: &str, kind: &str, now_ms: u64) -> bool {
+    newest(rows)
+        .into_iter()
+        .filter(|((r, k, _), _)| *r == route && *k == kind)
+        .any(|((_, _, window), r)| {
+            agora_mesh::plan_limit::spent(window, &r.level, r.resets_at_ms, now_ms)
+        })
+}
+
+/// The routes of `rows`, each with its deciding reading, in (route, kind) order.
+pub(crate) fn combine(rows: &[Row]) -> Vec<RouteState> {
     let mut worst: BTreeMap<(&str, &str), &Row> = BTreeMap::new();
-    for ((route, kind, _), r) in newest {
+    for ((route, kind, _), r) in newest(rows) {
         if worst
             .get(&(route, kind))
             .is_none_or(|held| badness(r) > badness(held))
