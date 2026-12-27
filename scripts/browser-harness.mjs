@@ -19,13 +19,35 @@ import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertScratchHome, scratchHomeEnv } from './scratch-home.mjs';
 import { guardInstalledAgentManifests } from './test-manifest-guard.mjs';
 import { nameNetworkDeath } from './e2e-network.mjs';
 import { tellTimeouts } from './e2e-timeout.mjs';
+
+// Some scripts make their Git fixtures before startStack creates its scratch home. Module imports run before those script bodies:
+// isolate Git here, once, so their first init/commit reads no personal config, signing choice, identity or template. A config-only
+// template writes the fixture's identity and signing setting into each new repository (also clones), without hooks or sample files.
+// A script may still deliberately choose settings afterward, e.g. e2e-start-clone selects OpenSSL for its local HTTPS stand-in.
+const gitTemplateRoot = resolve(tmpdir());
+const gitTemplate = mkdtempSync(join(gitTemplateRoot, 'agt-git-'));
+// Git for Windows accepts the DOS null device, but rejects Node's extended \\.\nul device path as a config filename.
+const gitNull = process.platform === 'win32' ? 'NUL' : devNull;
+writeFileSync(join(gitTemplate, 'config'), '[user]\nname = t\nemail = t@x\n[commit]\ngpgSign = false\n');
+for (const key of Object.keys(process.env)) {
+  if (/^GIT_(?:CONFIG(?:_|$)|(?:AUTHOR|COMMITTER)_)/.test(key.toUpperCase())) delete process.env[key];
+}
+Object.assign(process.env, {
+  GIT_CONFIG_GLOBAL: gitNull, GIT_CONFIG_SYSTEM: gitNull, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_COUNT: '0',
+  GIT_TEMPLATE_DIR: gitTemplate,
+});
+process.once('exit', () => {
+  // Only the fresh directory made above, directly under the selected temp folder, is eligible for recursive cleanup.
+  if (dirname(resolve(gitTemplate)) !== gitTemplateRoot) return;
+  try { rmSync(gitTemplate, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* best effort at exit */ }
+});
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
 export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));

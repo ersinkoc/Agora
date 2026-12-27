@@ -4,7 +4,7 @@
 // Uses only a throw-away project and two shells. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { devNull, hostname, tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -21,7 +21,7 @@ try {
   const machine = hostname();
   mkdirSync(proj, { recursive: true });
   // Before the stack, so not in its scratch home: none of the person's git settings, hooks or templates (`-b` needs git 2.28).
-  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_SYSTEM: devNull, GIT_TEMPLATE_DIR: '',
+  const gitEnv = { ...process.env,
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
   for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) {
     execFileSync('git', ['-C', proj, ...a], { env: gitEnv });

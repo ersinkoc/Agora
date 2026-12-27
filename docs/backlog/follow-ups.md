@@ -702,9 +702,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   passed 5 of 5, about 3 s each. `tests/host_updated.rs` `the_first_start_after_the_tool_updated_itself_is_in_host_mode` gave up after
   16.5 s, and again after 8.14 s on 2026-12-27, green alone. Both passed on AERO in a whole run of the same code. WHITE's processor is slowed by a tool of another maker, so a time measured
   there proves nothing about Agora.
-- **The browser scripts read the git settings of the person who runs them** (blackview, 2026-12-27). Their throwaway repositories sign commits
-  when the person's settings say so; with the key locked after a restart `git commit` waited for a passphrase and `e2e-board-identity` hung
-  until its limit. `scripts/browser-harness.mjs` should give git empty settings, as `check-test-agent-probes.sh` does.
 - **`flood_latency` `a_paced_window_is_sent_no_more_than_its_credit` red once under load** (WHITE, 2026-12-27, in a whole run: "352256 while
   paying as it reads"); 3 of 3 green alone on the same build.
 - **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the

@@ -2,9 +2,12 @@
 // and agent a scratch home with `scratch-home.mjs`; this check proves that helper isolates the home on this system (a child's
 // `os.homedir()` is the scratch folder, also on Windows, where it reads USERPROFILE), and that the check itself fails for an
 // environment copied as it is. No browser and no Agora binary: CI runs it on Linux, macOS and Windows.
+// It also imports the browser harness before real Git fixture commands: malformed personal settings must not be read, fixture
+// identities and unsigned commits must be repository-local, and a script's own later Git overrides must still work.
 //
 //   node scripts/check-scratch-home.mjs
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertScratchHome, childHome, scratchHomeEnv } from './scratch-home.mjs';
@@ -47,6 +50,70 @@ try {
       homeOnly = true;
     }
     check(homeOnly, 'on Windows, HOME alone leaves the real home visible (why USERPROFILE is set too)');
+  }
+  // Browser fixtures can run git before startStack makes a scratch home. Import the real harness in a child with deliberately bad
+  // global/system/command settings and a foreign template, then make real commits. No browser, binary, real key or account is used.
+  const harness = new URL('./browser-harness.mjs', import.meta.url).href;
+  const probe = String.raw`
+    import assert from 'node:assert/strict';
+    import { execFileSync } from 'node:child_process';
+    import { mkdirSync } from 'node:fs';
+    import { join } from 'node:path';
+    await import(process.argv[1]);
+    const root = process.argv[2], mode = process.argv[3], repo = join(root, 'repo');
+    const template = process.env.GIT_TEMPLATE_DIR;
+    if (mode === 'override') {
+      // e2e-start-clone deliberately chooses OpenSSL after importing the harness, so Git for Windows reads its fixture CA.
+      process.env.GIT_CONFIG_COUNT = '1';
+      process.env.GIT_CONFIG_KEY_0 = 'http.sslBackend';
+      process.env.GIT_CONFIG_VALUE_0 = 'openssl';
+      await import(process.argv[1]);
+    }
+    if (mode === 'author') {
+      process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = 'fixture writer';
+      process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = 'fixture@example.com';
+    }
+    mkdirSync(repo);
+    const git = (...args) => execFileSync('git', args, { encoding: 'utf8', timeout: 5000 }).trim();
+    git('init', '-q', '-b', 'main', repo);
+    const local = (dir, key) => git('-C', dir, 'config', '--local', '--get', key);
+    for (const [key, value] of [['user.name', 't'], ['user.email', 't@x'], ['commit.gpgSign', 'false']]) {
+      assert.equal(local(repo, key), value);
+    }
+    if (mode === 'override') assert.equal(git('-C', repo, 'config', '--get', 'http.sslBackend'), 'openssl');
+    git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'fixture');
+    assert.equal(git('-C', repo, 'log', '-1', '--format=%an|%ae'), mode === 'author' ? 'fixture writer|fixture@example.com' : 't|t@x');
+    const clone = join(root, 'clone');
+    git('clone', '-q', repo, clone);
+    assert.equal(local(clone, 'user.name'), 't');
+    assert.equal(local(clone, 'commit.gpgSign'), 'false');
+    process.stdout.write(JSON.stringify({ template }));
+  `;
+  for (const mode of ['global', 'system', 'command', 'template', 'override', 'author']) {
+    const dir = join(work, `git-${mode}`), global = join(dir, 'global'), system = join(dir, 'system');
+    const template = join(dir, 'foreign-template');
+    mkdirSync(template, { recursive: true });
+    writeFileSync(global, mode === 'global' ? '[broken\n' : '');
+    writeFileSync(system, mode === 'system' ? '[broken\n' : '');
+    writeFileSync(join(template, 'config'), '[user]\nname = foreign\nemail = foreign@example.com\n');
+    const env = { ...process.env, ...scratchHomeEnv(join(dir, 'home')),
+      GIT_CONFIG_GLOBAL: global, GIT_CONFIG_SYSTEM: system, GIT_CONFIG_NOSYSTEM: '0',
+      GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'commit.gpgSign', GIT_CONFIG_VALUE_0: 'true',
+      GIT_CONFIG_KEY_1: 'gpg.program', GIT_CONFIG_VALUE_1: 'must-not-exist-fixture-signing-tool',
+      GIT_TEMPLATE_DIR: template, GIT_AUTHOR_NAME: 'foreign', GIT_AUTHOR_EMAIL: 'foreign@example.com',
+      GIT_COMMITTER_NAME: 'foreign', GIT_COMMITTER_EMAIL: 'foreign@example.com' };
+    if (mode === 'command') env.GIT_CONFIG_PARAMETERS = "'unterminated";
+    else delete env.GIT_CONFIG_PARAMETERS;
+    // A caller's repository-routing variables must not route this negative control into a real checkout either.
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe, harness, dir, mode],
+      { env, encoding: 'utf8', timeout: 15000, windowsHide: true });
+    const ok = result.status === 0;
+    check(ok, `browser git ignores ${mode} settings and keeps identity/signing repository-local${ok ? '' : `: ${result.error ?? result.stderr}`}`);
+    if (ok) {
+      const { template: used } = JSON.parse(result.stdout);
+      check(used !== template && !existsSync(used), `the private git template is removed after the ${mode} child ends`);
+    }
   }
 } finally {
   rmSync(work, { recursive: true, force: true });
