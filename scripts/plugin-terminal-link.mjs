@@ -69,18 +69,28 @@ agora.onLink(function (text, id) {
           row, starts: rows[row]?.textContent.indexOf(text) ?? -1,
         };
       }, terminalText);
-      const fixture = await locate();
-      const cell = (offset) => [fixture.x + (fixture.starts + offset + 0.5) * fixture.w, fixture.y + (fixture.row + 0.5) * fixture.h];
-      check(fixture.row >= 0 && fixture.starts >= 0, `the fixture terminal text is drawn (${scheme})`);
-      await linkPage.mouse.move(...cell(terminalText.length + 4)); // A blank cell of the same row.
-      await linkPage.mouse.move(...cell(0));
+      // The terminal can resize between hovers. Use the row and cell dimensions drawn for this move.
+      let fixture;
+      const cell = async (offset) => {
+        fixture = await locate();
+        const { x, y, w, h, row, starts } = fixture;
+        check(row >= 0 && starts >= 0, `the fixture terminal text is drawn (${scheme})`);
+        return [x + (starts + offset + 0.5) * w, y + (row + 0.5) * h];
+      };
+      // The reachability walk keeps only the first line of the error and reports its own window.
+      const waitFor = async (target, step) => {
+        try {
+          await target.waitFor({ timeout: 5000 });
+        } catch (error) {
+          const notices = await linkPage.locator('.terminal-float').allTextContents().catch(() => []);
+          const context = JSON.stringify({ fixture, notices });
+          throw new Error(`${engine} ${scheme} ${step} ${context}: ${error.message}`, { cause: error });
+        }
+      };
+      await linkPage.mouse.move(...await cell(terminalText.length + 4)); // A blank cell of the same row.
+      await linkPage.mouse.move(...await cell(0));
       const hint = linkPage.locator('.terminal-link', { hasText: 'Open in Tickets: Ticket' });
-      try {
-        await hint.waitFor({ timeout: 5000 });
-      } catch (error) {
-        console.log('terminal hover fixture:', fixture, 'hints:', await linkPage.locator('.terminal-link').allTextContents());
-        throw error;
-      }
+      await waitFor(hint, 'AB-1 plugin hint');
       check(received.length === 0, `hover sends no terminal data (${scheme})`);
       check(await linkPage.locator('.terminal-plugin-underline:not([hidden])').count() === 1, `the matching text has a dotted underline (${scheme})`);
       const shots = process.env.PLUGIN_LINK_SHOTS;
@@ -89,9 +99,9 @@ agora.onLink(function (text, id) {
         await linkPage.screenshot({ path: join(shots, `plugin-terminal-link-${engine}-${scheme}.png`) });
       }
 
-      await linkPage.mouse.move(...cell(terminalText.lastIndexOf('AB-2')));
+      await linkPage.mouse.move(...await cell(terminalText.lastIndexOf('AB-2')));
       const webHint = linkPage.locator('.terminal-link', { hasText: 'https://example.test/AB-2' });
-      await webHint.waitFor({ timeout: 5000 });
+      await waitFor(webHint, 'AB-2 HTTP hint');
       check(await hint.count() === 0, `the HTTP link wins over the pattern on the same text (${scheme})`);
       const opened = linkPage.locator('iframe[data-plugin-frame="tickets"]');
       await linkPage.evaluate(() => {
@@ -101,18 +111,15 @@ agora.onLink(function (text, id) {
         card.style.cssText = 'position:fixed;bottom:0;left:0;width:200px;height:40px';
         document.body.append(card);
       });
-      await linkPage.mouse.move(...cell(0));
-      await linkPage.mouse.click(...cell(0));
-      await linkPage.getByText('Finish the open decision before opening this link.').waitFor({ timeout: 5000 });
+      const ticket = await cell(0);
+      await linkPage.mouse.move(...ticket);
+      await waitFor(hint, 'AB-1 plugin hint after leaving the HTTP link');
+      await linkPage.mouse.click(...ticket);
+      await waitFor(linkPage.getByText('Finish the open decision before opening this link.'), 'blocked click notice');
       check(await opened.count() === 0 && received.length === 0, `a visible decision keeps the plugin closed (${scheme})`);
       await linkPage.evaluate(() => document.getElementById('e2e-link-decision')?.remove());
-      await linkPage.mouse.click(...cell(0));
-      try {
-        await opened.waitFor({ timeout: 5000 });
-      } catch (error) {
-        console.log('terminal click fixture:', fixture, 'notices:', await linkPage.locator('.terminal-float').allTextContents());
-        throw error;
-      }
+      await linkPage.mouse.click(...await cell(0));
+      await waitFor(opened, 'Tickets panel');
       for (const end = Date.now() + 5000; (!received.length || !actions.length) && Date.now() < end;) await linkPage.waitForTimeout(50);
       check(JSON.stringify(received) === '[["AB-1","ticket"]]', `one click delivers only the matched text and pattern id (${scheme})`);
       check(actions[0] === 'no-gesture' && await opened.getAttribute('inert') !== null, `the destination frame remains inert without an action turn (${scheme})`);
