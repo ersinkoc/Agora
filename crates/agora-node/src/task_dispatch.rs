@@ -189,6 +189,8 @@ pub struct Dispatches {
     cut_off: std::sync::atomic::AtomicBool,
     /// Those that have not reached their agent, on disk (t-15701).
     pub(crate) kept: kept::Kept,
+    /// The dispatches between the start of their claim and their prompt held, queued or given back (t-15709): a hand-over waits for them.
+    claiming: Arc<()>,
 }
 
 pub(crate) mod kept;
@@ -415,9 +417,12 @@ impl Dispatches {
         self.take_untyped(|g| own_board_give(g, project))
     }
 
-    /// t-15709: whether any give of `project` on this node's own board has not reached its agent. A slot reserved and claimed but not
-    /// filled yet is not seen (follow-ups.md).
+    /// t-15709: whether any give of `project` on this node's own board has not reached its agent. A dispatch still between its claim and
+    /// its prompt counts too, of any project: until then it names no project here, and the hub asks again.
     pub(crate) fn has_project_gives(&self, project: &str) -> bool {
+        if Arc::strong_count(&self.claiming) > 1 {
+            return true;
+        }
         let st = self.st();
         let held = st.held.values().filter_map(|s| s.held.as_ref());
         held.map(|h| &h.given)
@@ -471,6 +476,11 @@ impl Dispatches {
         tags.iter()
             .filter_map(|t| st.queued.remove(&(agent.clone(), *t)))
             .collect()
+    }
+
+    /// A dispatch claims its task, and holds or queues its prompt, while the result lives (t-15709).
+    pub(crate) fn claiming(&self) -> Arc<()> {
+        Arc::clone(&self.claiming)
     }
 
     /// A paste that is on its way while the result lives.

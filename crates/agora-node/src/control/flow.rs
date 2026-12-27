@@ -2855,6 +2855,60 @@ next = "take"
         }
     }
 
+    /// t-15709 (round 35): a hand-over that comes while a give's claim is written but its prompt is neither held nor queued yet waits: it
+    /// is refused, the board stays this machine's, and the give goes on to its agent.
+    #[test]
+    fn a_hand_over_waits_for_a_give_between_its_claim_and_its_prompt() {
+        let w = with_agent("hand-over-mid-claim");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        takes_back(n);
+        n.mesh.set_remote_allowed(true);
+        n.mesh
+            .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+        let task = n
+            .mesh
+            .board_change_for_test(P, |m| {
+                m.task_create(&w.agent, "by hand", "", &[])
+                    .map(|t| t.as_str().to_string())
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let project = ctx.sup().list()[0].project.to_string();
+        let mut refused = None;
+        let r = {
+            let mut claim =
+                |_: &str, a: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    let claimed = n.mesh.dispatch_claim_bound(P, a, &task, "n")?;
+                    let hand_over = n.mesh.prepare_local_promotion(
+                        &v1::BoardJoinV2 {
+                            project_id: P.into(),
+                            transfer_id: vec![1; 16],
+                        },
+                        [9; 32],
+                        |_: &mut String, _: usize| {},
+                    );
+                    refused = Some(hand_over.is_err());
+                    Ok(claimed)
+                };
+            super::super::actions::task_dispatch_claiming(
+                ctx,
+                &v1::TaskDispatch {
+                    project_id: project,
+                    task_id: task.clone(),
+                    agent_id: w.agent.as_str().into(),
+                    by_user: "person".into(),
+                    ..Default::default()
+                },
+                None,
+                Some(&mut claim),
+            )
+        };
+        assert!(r.is_ok(), "{:?}", r.err());
+        assert_eq!(refused, Some(true), "the hand-over waits");
+        assert!(n.mesh.team_board_writable(P), "still this machine's");
+        assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
+    }
+
     /// t-15709: what the node's own leader gives do at a hand-over (`daemon::leader_give::ControlGives`), for a test node.
     struct TakesBack {
         mesh: std::sync::Weak<crate::mesh_server::MeshServer>,

@@ -191,6 +191,8 @@ pub(super) fn task_dispatch_claiming(
         return Err(Error::new(ErrorCode::AgentPausing));
     }
     let dispatches = mesh.dispatches();
+    // t-15709: from before the claim until the prompt is held, queued or given back, a hand-over of the board waits for this dispatch.
+    let _claiming = dispatches.claiming();
     // A terminal agent: its program must take a paste (its lines then arrive together, never as several submits), and its one slot is
     // reserved before anything is claimed.
     let token = if terminal {
