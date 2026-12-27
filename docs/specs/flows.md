@@ -227,6 +227,9 @@ note.
   The record goes only when the hub refused the claim or answered that it took the card back at that claim; no answer leaves it.
 - **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off
   then: the node's log says so, and its next start gives the card back (t-15701).
+- **A machine's board handed to the hub** (t-15709): before the board is frozen, every give on it that has not reached its agent is taken
+  back. A flow's give stands at that give again, uncounted; every other card goes open, and for a person's give the leader is told. While
+  any of them is still being claimed the hand-over waits. Once the hub has accepted the board, the flow's checks running here end.
 - **A prompt that waits for a terminal agent also waits while that agent is to wrap up for a pause** (ADR-0210), within the 15 minutes a
   held prompt has.
 - **A give that waits for its agent's turn is asked again right before it is typed** (t-15678), and once after its claim: the machine's

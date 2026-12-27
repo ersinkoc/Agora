@@ -371,6 +371,51 @@ pub(crate) fn withdraw_leader_gives(
     give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::LeaderChanged)
 }
 
+/// t-15709: before this node hands `project`'s board to the hub (the board still writable, no give starting): every give there that has
+/// not reached its agent, a flow's, a leader's or a person's, is taken out of its agent's queue and its card released on this board, so
+/// the card goes to the hub open, never claimed by an agent whose prompt would name a card that is no longer here. A prompt already
+/// being sent stays with its agent, as typed. A flow's run is put back at its give in the release's own write, not counted as a failed
+/// delivery; any other card is given back as an undelivered one (`Unspecified`: the hand-over may still be refused). Returns how many.
+pub(crate) fn take_back_project_gives(ctx: &ControlContext, project: &str) -> usize {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return 0;
+    };
+    take_back_project_gives_with(mesh, &ctx.supervisor, &ctx.chat, project)
+}
+
+/// [`take_back_project_gives`] with the parts of the control context it uses, each taken alone and let go at once.
+pub(crate) fn take_back_project_gives_with(
+    mesh: &crate::mesh_server::MeshServer,
+    supervisor: &std::sync::Mutex<crate::supervisor::Supervisor>,
+    chat: &crate::chat::ChatBoard,
+    project: &str,
+) -> usize {
+    let (held, queued) = mesh.dispatches().take_project_gives(project);
+    let now = crate::grants::now_ms();
+    let mut back = held;
+    for (tag, given) in queued {
+        // Out of the agent's queue first; one the queue is sending stays with the queue's own report.
+        let unqueued = supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .adapter_unqueue(&given.agent, tag);
+        if unqueued {
+            chat.drop_queued_on_purpose(&given.agent, &[tag], now);
+            back.extend(mesh.dispatches().dropped(&given.agent, &[tag]));
+        }
+    }
+    for given in &back {
+        mesh.give_back_at_hand_over(given);
+    }
+    if !back.is_empty() {
+        crate::log_line!(
+            "hand-over: {project}: {} card(s) given here and not typed taken back before the board goes to the hub",
+            back.len()
+        );
+    }
+    back.len()
+}
+
 /// The gives `taken` (held, and queued with their tags) given back: out of each agent's queue first, then their cards released. Returns
 /// how many. A grant that expired before withdrawal takes the expiry reason.
 pub(crate) fn give_back_untyped(

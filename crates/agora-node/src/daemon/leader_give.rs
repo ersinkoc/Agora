@@ -391,6 +391,12 @@ impl LeaderGives for ControlGives {
         }
     }
 
+    fn take_back_project(&self, project: &str) -> usize {
+        self.ctx.upgrade().map_or(0, |ctx| {
+            crate::control::take_back_project_gives(&ctx, project)
+        })
+    }
+
     /// t-15678: under this machine's policy as it is now, read only while a flow's give waits.
     fn lapsed_flows(&self) -> Vec<AgentId> {
         let Some(ctx) = self.ctx.upgrade() else {

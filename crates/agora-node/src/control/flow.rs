@@ -2667,6 +2667,229 @@ next = "take"
         assert_eq!(holder(&n, &task).as_deref(), Some("b"));
     }
 
+    /// t-15709 (H2): a hand-over of the board to the hub takes back what the flow gave here and has not typed, before the board freezes:
+    /// the card goes to the hub open, never claimed by an agent whose prompt names a card that is no longer here.
+    #[test]
+    fn a_hand_over_takes_back_a_flows_untyped_give_before_the_board_freezes() {
+        let (n, _) = giving("flow-hand-over");
+        takes_back(&n);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        assert!(hold_flow_give(&n, &task));
+        n.mesh.set_remote_allowed(true);
+        n.mesh
+            .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+        let snapshot = n
+            .mesh
+            .prepare_local_promotion(
+                &v1::BoardJoinV2 {
+                    project_id: P.into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            )
+            .unwrap();
+        assert!(n.mesh.dispatches().is_empty(), "nothing left to type");
+        let card = snapshot.tasks.iter().find(|t| t.task_id == task).unwrap();
+        assert!(card.owner_agent_id.is_empty(), "handed over open: {card:?}");
+    }
+
+    /// t-15709: a hand-over whose prepare is refused after the take-back (here: the hub does not take teams) leaves the flow this board's:
+    /// the mark is gone, the flow gives the card once more, and the card was never set aside as Blocked.
+    #[test]
+    fn a_refused_hand_over_leaves_the_flow_giving_again_and_never_blocks_the_card() {
+        let (n, _) = giving("flow-hand-over-refused");
+        takes_back(&n);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        assert!(hold_flow_give(&n, &task));
+        n.mesh.set_remote_allowed(true);
+        let refused = n.mesh.prepare_local_promotion(
+            &v1::BoardJoinV2 {
+                project_id: P.into(),
+                transfer_id: vec![1; 16],
+            },
+            [9; 32],
+            |_: &mut String, _: usize| {},
+        );
+        assert!(refused.is_err(), "a hub without teams takes no team");
+        assert!(n.mesh.dispatches().is_empty(), "taken back all the same");
+        assert!(
+            n.mesh.team_board_writable(P),
+            "the mark ended with the prepare"
+        );
+        assert_eq!(holder(&n, &task), None);
+        n.mesh.drive_flows(now + 1_000, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "given once more");
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert!(
+            stored["flows"][0]["run"].get("paused").is_none(),
+            "{stored}"
+        );
+        assert_eq!(reason(&n, &task), "", "never set aside");
+    }
+
+    /// t-15709: a person's give that waits for its agent is taken back by a hand-over too: its prompt would name a card that is no
+    /// longer here.
+    #[test]
+    fn a_hand_over_takes_back_a_persons_untyped_give() {
+        let (n, _) = giving("flow-hand-over-person");
+        takes_back(&n);
+        let task = n
+            .mesh
+            .board_change_for_test(P, |m| {
+                m.task_create(&AgentId::new("b"), "by hand", "", &[])
+                    .map(|t| t.as_str().to_string())
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let b = AgentId::new("b");
+        let claim = n.mesh.dispatch_claim_bound(P, &b, &task, "n").unwrap();
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        let d = n.mesh.dispatches();
+        let token = d.reserve(&b, std::time::Instant::now()).unwrap();
+        assert!(d.fill(
+            token,
+            crate::task_dispatch::Held {
+                prompt: claim.prompt.clone(),
+                given: crate::task_dispatch::Given {
+                    agent: b.clone(),
+                    task_id: task.clone(),
+                    shared: false,
+                    anchor: claim.anchor.clone(),
+                    leader: None,
+                },
+            }
+        ));
+        n.mesh.set_remote_allowed(true);
+        n.mesh
+            .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+        let snapshot = n
+            .mesh
+            .prepare_local_promotion(
+                &v1::BoardJoinV2 {
+                    project_id: P.into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            )
+            .unwrap();
+        assert!(n.mesh.dispatches().is_empty(), "nothing left to type");
+        let card = snapshot.tasks.iter().find(|t| t.task_id == task).unwrap();
+        assert!(card.owner_agent_id.is_empty(), "handed over open: {card:?}");
+        // Nobody else gives it again, so the leader hears of it, as at a start (t-15701).
+        let mesh = n.mesh.mesh();
+        let mesh = mesh.lock().unwrap();
+        let inbox = mesh.inbox(&AgentId::new("a"), None, 100).unwrap();
+        let words = format!("Task {task} is open again");
+        assert_eq!(
+            inbox.iter().filter(|m| m.body.starts_with(&words)).count(),
+            1
+        );
+    }
+
+    /// t-15709 with t-15701: a flow's give that waits in a structured agent's queue, with its claim and its row on disk, is put back at that
+    /// very give by a hand-over, uncounted: whether the hub takes the board or refuses it, the flow's run stands at the give again, nothing is
+    /// left in the queue or on disk, and the card is open, never set aside.
+    #[test]
+    fn a_hand_over_puts_a_flows_waiting_give_back_at_its_give() {
+        for accepted in [true, false] {
+            let w = with_agent(&format!("flow-hand-over-at-give-{accepted}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            takes_back(n);
+            // The node's start opens the file the waiting gives are kept in.
+            n.mesh
+                .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+            let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                "hold:busy",
+                Vec::new(),
+                Vec::new(),
+                |_| (),
+            );
+            assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            let (_, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+            assert!(n.mesh.dispatches().kept.step_of(&given).is_some());
+            assert!(!n.mesh.flow_gives_next_for_test(P, &task), "given");
+            n.mesh.set_remote_allowed(true);
+            if accepted {
+                n.mesh
+                    .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+            }
+            let prepared = n.mesh.prepare_local_promotion(
+                &v1::BoardJoinV2 {
+                    project_id: P.into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            );
+            assert_eq!(prepared.is_ok(), accepted, "{accepted}");
+            assert_eq!(
+                ctx.sup().adapter_queue(&w.agent),
+                0,
+                "{accepted}: out of its queue"
+            );
+            assert!(n.mesh.dispatches().is_empty(), "{accepted}");
+            assert!(
+                !n.mesh.dispatches().kept.has(&given),
+                "{accepted}: off the disk"
+            );
+            assert_eq!(holder(n, &task), None, "{accepted}");
+            assert!(
+                n.mesh.flow_gives_next_for_test(P, &task),
+                "{accepted}: at its give again"
+            );
+            assert_eq!(reason(n, &task), "", "{accepted}: never set aside");
+        }
+    }
+
+    /// t-15709: what the node's own leader gives do at a hand-over (`daemon::leader_give::ControlGives`), for a test node.
+    struct TakesBack {
+        mesh: std::sync::Weak<crate::mesh_server::MeshServer>,
+        supervisor: Arc<std::sync::Mutex<crate::supervisor::Supervisor>>,
+        chat: Arc<crate::chat::ChatBoard>,
+    }
+
+    impl crate::mesh_server::LeaderGives for TakesBack {
+        fn give(
+            &self,
+            _give: &crate::mesh_server::LeaderGive<'_>,
+        ) -> Result<serde_json::Value, agora_protocol::Error> {
+            Err(Error::new(ErrorCode::Internal))
+        }
+
+        fn take_back_project(&self, project: &str) -> usize {
+            self.mesh.upgrade().map_or(0, |mesh| {
+                super::super::team::take_back_project_gives_with(
+                    &mesh,
+                    &self.supervisor,
+                    &self.chat,
+                    project,
+                )
+            })
+        }
+    }
+
+    fn takes_back(n: &Node) {
+        n.mesh.set_leader_gives(Arc::new(TakesBack {
+            mesh: Arc::downgrade(&n.mesh),
+            supervisor: Arc::clone(&n.ctx.supervisor),
+            chat: Arc::clone(&n.ctx.chat),
+        }));
+    }
+
     /// The give of `task` to b as the dispatch holds it while b is in a turn; whether its slot was free.
     fn hold_flow_give(n: &Node, task: &str) -> bool {
         let sha = n.mesh.flow_info(P).unwrap().flow_sha256;
@@ -4707,6 +4930,82 @@ next = "take"
         let flow = drive_until(&n, &mut cache, |f| f["run"].get("paused").is_some());
         assert_ne!(flow["run"]["paused"], "refused", "{flow}");
         assert_eq!(checks.running(), 0);
+    }
+
+    /// t-15709 (H2): a check of the flow runs on through a hand-over that may still be refused, and is ended once the hub has accepted the
+    /// board: the flow is the hub's from then on, and the check's answer would name a card that is no longer here.
+    #[test]
+    fn a_hand_over_ends_the_flows_checks_only_once_it_is_accepted() {
+        use agora_protocol::v1::{
+            BoardJoinCommit, BoardJoinOutcome, BoardJoinTaskMapping, BoardJoinV2,
+        };
+        let line = if cfg!(windows) {
+            "ping -n 60 127.0.0.1 >NUL"
+        } else {
+            "sleep 60"
+        };
+        for outcome in [BoardJoinOutcome::Refused, BoardJoinOutcome::Accepted] {
+            let tag = format!("flow-hand-over-check-{}", outcome as i32);
+            let (n, _, checks, _, _) = checking_while(&tag, line, Box::new(|_, _, _| true));
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |f| {
+                f["run"]["phase"]["kind"] == "check_sent"
+            });
+            assert_eq!(checks.running(), 1);
+            n.mesh.set_remote_allowed(true);
+            n.mesh
+                .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+            let snapshot = n
+                .mesh
+                .prepare_local_promotion(
+                    &BoardJoinV2 {
+                        project_id: P.into(),
+                        transfer_id: vec![1; 16],
+                    },
+                    [9; 32],
+                    |_: &mut String, _: usize| {},
+                )
+                .unwrap();
+            assert_eq!(checks.running(), 1, "a prepare may still be refused");
+            let accepted = outcome == BoardJoinOutcome::Accepted;
+            let task_ids = snapshot
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(|_| accepted)
+                .map(|(k, t)| BoardJoinTaskMapping {
+                    source_task_id: t.task_id.clone(),
+                    shared_task_id: format!("t-{}", 900 + k),
+                })
+                .collect();
+            let commit = BoardJoinCommit {
+                project_id: P.into(),
+                transfer_id: vec![1; 16],
+                outcome: outcome as i32,
+                task_ids,
+                decided_at_ms: crate::grants::now_ms(),
+                ..Default::default()
+            };
+            n.mesh.commit_local_promotion(&commit, [9; 32]).unwrap();
+            if !accepted {
+                assert_eq!(
+                    checks.running(),
+                    1,
+                    "refused: the flow is still this board's"
+                );
+                continue;
+            }
+            for _ in 0..100 {
+                if checks.running() == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert_eq!(checks.running(), 0, "the check was ended");
+        }
     }
 
     /// t-15677: while another check of the same agent runs, the flow's own waits: not sent, nothing paused, and it goes on after.

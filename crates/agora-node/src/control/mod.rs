@@ -66,7 +66,7 @@ pub(crate) use flow::{
 pub(crate) use hub_flow_give::hub_flow_dispatch;
 pub(crate) use hub_give::hub_leader_dispatch;
 pub(crate) use hub_transfer::{hub_leader_transfer_dispatch, hub_leader_transfer_probe};
-pub(crate) use team::{leader_task_dispatch, withdraw_leader_gives};
+pub(crate) use team::{leader_task_dispatch, take_back_project_gives, withdraw_leader_gives};
 pub(crate) use transfer::{leader_task_transfer, ControlPrompts};
 // Only the supervisor's tests call it from outside.
 #[cfg(test)]

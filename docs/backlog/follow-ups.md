@@ -622,6 +622,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `board.rs`, `errors.ftl`) names the refusal only; the window's words say that Stop for this task comes first.
 - **The demo of a built window ends at the first tap on a phone** (2026-12-27, read in the code). Without a session only `#/demo` itself is let
   through (`apps/web/src/App.tsx`, `needsSignIn`), and the phone's bar changes the address, so Agents shows the sign-in screen.
+- **A hand-over gives back what it took back without saying it was never typed** (t-15709, 2026-12-27). A give taken back before the board
+  goes to the hub whose flow run moved on, and every leader's or person's give, is given back as unspecified. Should ADR-0169 Amendment I
+  (`DISPATCH_FAILURE_REASON_NOT_DELIVERED`) be accepted, these should carry it too, so the hub, which then runs the flow, never reads them as
+  refused.
 
 ## Windows (**win**)
 

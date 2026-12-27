@@ -113,6 +113,9 @@ pub(super) struct LocalBoards {
     transfer_bytes: usize,
     transfer_reserve: usize,
     transfer_states: BTreeMap<String, (LocalTaskBoardState, u64)>,
+    /// t-15709: projects whose hand-over to the hub is being prepared: no give is started for them while what was given and not typed
+    /// is taken back, until the board is frozen or the prepare ends. Memory only, and never longer than one prepare.
+    handing_over: BTreeSet<String>,
     /// ADR-0155 (t-2931 slice 3d-3; t-3669): when this node first found each refused transfer (by id), on its own clock, so a refused
     /// team's backoff never waits on a hub clock running ahead. Kept in memory only: after a restart it counts from the first look.
     refusals_seen: BTreeMap<[u8; 16], u64>,
@@ -754,6 +757,7 @@ impl LocalBoards {
             transfer_bytes: 0,
             transfer_reserve: 0,
             transfer_states: BTreeMap::new(),
+            handing_over: BTreeSet::new(),
             refusals_seen: BTreeMap::new(),
             dirty_projects: BTreeSet::new(),
             review_off: BTreeSet::new(),

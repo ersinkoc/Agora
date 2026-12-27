@@ -330,10 +330,44 @@ impl MeshServer {
         if !self.remote_allowed() {
             return Err(board_unavailable(project));
         }
+        // t-15709: while the board is still this node's to write, no give starts for the project (the mark) and every give there not
+        // yet typed is taken back, its card released, with no lock held (the take-back takes the supervisor's, the dispatches' and
+        // this board's own). The mark ends with this prepare, whatever its outcome: past it the frozen board keeps gives out.
+        let writable = {
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            boards.as_mut().is_some_and(|b| {
+                let writable = b.has_project(project)
+                    && b.board_state(project) == agora_protocol::v1::LocalTaskBoardState::Writable;
+                if writable {
+                    b.set_handing_over(project, true);
+                }
+                writable
+            })
+        };
+        if writable {
+            let gives = self
+                .leader_gives
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(gives) = gives {
+                gives.take_back_project(project);
+            }
+        }
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-        boards
-            .as_mut()
-            .ok_or_else(|| board_unavailable(project))?
+        let Some(board) = boards.as_mut() else {
+            return Err(board_unavailable(project));
+        };
+        board.set_handing_over(project, false);
+        // A give made in between (a person's, which the mark does not stop): the board is not frozen with its card claimed; the hub
+        // asks again.
+        if writable && self.dispatches().has_project_gives(project) {
+            crate::log_line!(
+                "hand-over: {project}: a give made while it was prepared; asked again later"
+            );
+            return Err(board_unavailable(project));
+        }
+        board
             .prepare_transfer(
                 command,
                 authority,
@@ -361,11 +395,19 @@ impl MeshServer {
             return Err(board_unavailable(project));
         }
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-        let completed = boards
-            .as_mut()
-            .ok_or_else(|| board_unavailable(project))?
+        let board = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
+        // t-15709: the flows the hand-over takes off this board, if the hub accepts it.
+        let flows = board.flow_hashes(project);
+        let completed = board
             .commit_transfer(commit, authority, &self.mesh)
             .map_err(|_| board_unavailable(project))?;
+        drop(boards);
+        if completed.is_some()
+            && commit.outcome() == BoardJoinOutcome::Accepted
+            && !flows.is_empty()
+        {
+            self.hand_over_ends_flows(project, &flows);
+        }
         if let Some(completed) =
             completed.filter(|_| commit.outcome() == BoardJoinOutcome::Accepted)
         {
@@ -406,6 +448,31 @@ impl MeshServer {
             }
         }
         Ok(())
+    }
+
+    /// t-15709 (ADR-0169 decision 7): the board went to the hub, and with it its flows: their checks running here are ended (their answers
+    /// dropped; the cards they would name are the hub's now) and any give of theirs still waiting is taken back, as at a Stop. Nothing
+    /// is ended while a hand-over may still be refused: a refused one leaves the flow this board's.
+    fn hand_over_ends_flows(&self, project: &str, flows: &[[u8; 32]]) {
+        if let Some(checks) = self.flow_checks() {
+            for sha256 in flows {
+                checks.end(project, sha256, None);
+            }
+        }
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(gives) = gives {
+            for sha256 in flows {
+                gives.flow_ended(project, sha256);
+            }
+        }
+        crate::log_line!(
+            "hand-over: {project}: its {} flow(s) here ended with the board, their checks and waiting gives with them",
+            flows.len()
+        );
     }
 
     /// ADR-0212: the ids of the finished cards and flows of the boards kept on this machine.
@@ -3255,6 +3322,28 @@ impl MeshServer {
         self.dispatches()
             .kept
             .forget_counts(|flow, task| in_hand.iter().any(|(f, t)| f == flow && t == task));
+    }
+
+    /// t-15709: `given`, a give on this node's own board of a project being handed to the hub, never reached its agent and was taken back.
+    /// A flow's give is put back at that very give on this board, not counted (the board leaving is no failed delivery), so the flow gives
+    /// it again once the hub has the board; any other card is given back, and for a person's give the leader hears of it, as at a start.
+    /// Its row on disk goes either way: there is nothing left to give back at the node's next start.
+    pub(crate) fn give_back_at_hand_over(&self, given: &crate::task_dispatch::Given) {
+        let undone = self
+            .dispatches()
+            .kept
+            .step_of(given)
+            .is_some_and(|at| self.undo_untyped_give(given, &at, false));
+        if !undone {
+            self.give_back_with_reason(
+                given,
+                agora_protocol::v1::DispatchFailureReason::Unspecified,
+            );
+            if given.leader.is_none() && !given.shared {
+                self.tell_leader_untyped(given);
+            }
+        }
+        self.dispatches().kept.settled(given);
     }
 
     fn tell_leader_untyped(&self, given: &crate::task_dispatch::Given) {

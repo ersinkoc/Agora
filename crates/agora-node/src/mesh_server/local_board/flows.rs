@@ -299,6 +299,14 @@ impl LocalBoards {
     }
 
     /// ADR-0169 Amendment D (t-11088 b4a): each flow in force for `project` and what it has done, in the order enabled (the last last).
+    /// t-15709: the hashes of the flows `project` keeps on this board.
+    pub(in crate::mesh_server) fn flow_hashes(&self, project: &str) -> Vec<[u8; 32]> {
+        self.flows_of(project)
+            .into_iter()
+            .map(|(kept, _)| kept.sha256)
+            .collect()
+    }
+
     pub(in crate::mesh_server) fn flows_of(&self, project: &str) -> Vec<(KeptFlow, FlowRuntime)> {
         let (Some(team), Some(runs)) = (self.teams.get(project), self.flows.get(project)) else {
             return Vec::new();

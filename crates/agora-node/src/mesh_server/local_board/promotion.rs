@@ -73,6 +73,20 @@ impl PreparedTransfer {
 }
 
 impl LocalBoards {
+    /// t-15709: marks `project` as being handed over (`on`), or ends that mark.
+    pub(in crate::mesh_server) fn set_handing_over(&mut self, project: &str, on: bool) {
+        if on {
+            self.handing_over.insert(project.to_owned());
+        } else {
+            self.handing_over.remove(project);
+        }
+    }
+
+    /// t-15709: whether a hand-over of `project` is being prepared (no give starts then).
+    pub(in crate::mesh_server) fn handing_over(&self, project: &str) -> bool {
+        self.handing_over.contains(project)
+    }
+
     pub(in crate::mesh_server) fn board_state(&self, project: &str) -> LocalTaskBoardState {
         self.transfer_states
             .get(project)

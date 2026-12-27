@@ -411,6 +411,21 @@ impl Dispatches {
 
     /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
     /// structured agent's queued prompt is only named, with its queue tag. A slot still claiming its task is left.
+    /// t-15709: the gives of `project` on this node's own board that have not reached their agents (a flow's, a leader's, a person's),
+    /// taken as [`Self::take_leader_gives`] takes them: the board is about to be handed over to the hub.
+    pub(crate) fn take_project_gives(&self, project: &str) -> (Vec<Given>, Vec<(u64, Given)>) {
+        self.take_untyped(|g| own_board_give(g, project))
+    }
+
+    /// t-15709: whether any give of `project` on this node's own board has not reached its agent.
+    pub(crate) fn has_project_gives(&self, project: &str) -> bool {
+        let st = self.st();
+        let held = st.held.values().filter_map(|s| s.held.as_ref());
+        held.map(|h| &h.given)
+            .chain(st.queued.values())
+            .any(|g| own_board_give(g, project))
+    }
+
     fn take_untyped(&self, matches: impl Fn(&Given) -> bool) -> (Vec<Given>, Vec<(u64, Given)>) {
         let mut st = self.st();
         let held: Vec<AgentId> = st
@@ -581,6 +596,15 @@ impl Dispatches {
         }
         back
     }
+}
+
+/// t-15709: a give of `project` (by its claim, or the grant it was made under) on this node's own board.
+fn own_board_give(g: &Given, project: &str) -> bool {
+    let project = agora_core::fold_project_id(project);
+    let of = |p: &str| agora_core::fold_project_id(p) == project;
+    !g.shared
+        && (g.anchor.as_ref().is_some_and(|a| of(&a.project))
+            || g.leader.as_ref().is_some_and(|t| of(&t.project)))
 }
 
 #[cfg(test)]

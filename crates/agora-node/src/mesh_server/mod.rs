@@ -1835,6 +1835,12 @@ pub trait LeaderGives: Send + Sync {
     /// their agents are dropped and their tasks given back.
     fn flow_ended(&self, _project: &str, _sha256: &[u8]) {}
 
+    /// t-15709: every give of `project` on this node's own board that has not reached its agent is taken back and its card released
+    /// there, before the board is handed over to the hub. Returns how many.
+    fn take_back_project(&self, _project: &str) -> usize {
+        0
+    }
+
     /// t-15678: the supervision round: the flows' gives that no longer stand and are not typed yet are dropped. The agents whose
     /// give must not be typed in this round: it was not asked, or the policy cannot be read for sure.
     fn lapsed_flows(&self) -> Vec<AgentId> {

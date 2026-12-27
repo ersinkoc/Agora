@@ -125,6 +125,7 @@ impl MeshServer {
                 .is_some_and(|b| {
                     b.has_project(project)
                         && b.board_state(project) == v1::LocalTaskBoardState::Writable
+                        && !b.handing_over(project)
                 })
     }
 

@@ -304,7 +304,6 @@ impl Kept {
     }
 
     /// Where a flow's run on this node's own board gave `given`, while its prompt waits.
-    #[cfg(test)]
     pub(crate) fn step_of(&self, given: &Given) -> Option<FlowStep> {
         let row = Row::of(given, None)?;
         let rows = self.rows();
