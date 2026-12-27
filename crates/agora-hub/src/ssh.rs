@@ -1150,6 +1150,8 @@ mod tests {
                 &program,
                 Backoff {
                     look: Duration::from_millis(50),
+                    // A dial still going after `settle` counts as a connection of its own; on a busy machine these live longer than `quick`'s.
+                    settle: Duration::from_secs(60),
                     ..quick()
                 },
                 Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),

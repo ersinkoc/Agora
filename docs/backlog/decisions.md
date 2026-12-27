@@ -35,6 +35,10 @@ this page's history at 3284eebb2).
 - [ADR-0215](../adr/0215-the-window-names-an-older-agent-description.md) (t-15526). A machine can still use an older description of a coding
   tool that somebody once changed, and the window does not say so. We recommend a sentence in Settings → Agents and one button that goes
   back to the built-in one. The smaller alternative is the sentence alone. Schema: one field, one signed request and one answer.
+- [ADR-0032](../adr/0032-ssh-machines-reverse-tunnel.md) (t-15935). When a hub stops while it is still connecting to a machine over an
+  `ssh` connection the person shares between sessions, it waits a second, ends that attempt, and may leave its port forwarding on the
+  shared connection; the same when the attempt has lasted over 3 seconds. We recommend that it also asks the shared connection to drop
+  this one forwarding, which can make a stop about two seconds longer. The alternative is the sentence in the ADR as it stands. No schema.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
