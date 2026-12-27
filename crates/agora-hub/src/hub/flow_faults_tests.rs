@@ -560,6 +560,99 @@ fn a_check_its_machine_cannot_begin_now_is_asked_again_later() {
     s.end();
 }
 
+/// t-15829: a check that comes to its machine before the flow the owner just started is not refused: it is asked again soon, counts
+/// nowhere, and runs once the machine has the flow. A machine that never takes it is asked for five minutes; then the run is paused and
+/// the leader told once, with the reason.
+#[test]
+fn a_check_whose_machine_does_not_have_the_flow_yet_is_asked_again_soon_and_not_for_ever() {
+    use agora_mesh::flow_drive::Checked;
+    let said = |code: ErrorCode| v::CommandResponse {
+        result: Some(v::command_response::Result::Err(Error::new(code).to_info())),
+        ..Default::default()
+    };
+    let code = |n: usize| match n % 2 {
+        0 => ErrorCode::FlowStaleVersion,
+        _ => ErrorCode::FlowNotEnabled,
+    };
+    for (tag, takes) in [("untaken-late", true), ("untaken-never", false)] {
+        let (mut s, task, mut id) = checking(tag);
+        let answer = |s: &Stand, id: &[u8; 16], code: ErrorCode, after: u64| {
+            s.hub.check_came_back(id);
+            let answer = crate::hub::checked_of(Some(&said(code)), id);
+            s.hub.flow_check_answered("p", *id, answer, s.now + after);
+        };
+        let paused = |s: &Stand| s.run().run.unwrap().paused;
+        let (start, mut at, mut asked) = (3_000, 3_000, Vec::new());
+        while asked.len() < 40 {
+            answer(&s, &id, code(asked.len()), at);
+            assert!(s.run().used.checks.is_empty(), "not counted");
+            if paused(&s).is_some() {
+                break;
+            }
+            let from = at;
+            let checks = loop {
+                at += 1_000;
+                assert!(at - from <= 31_000, "asked again within half a minute");
+                s.drive(at);
+                let (gives, checks) = s.sent();
+                assert!(gives.is_empty());
+                if !checks.is_empty() {
+                    break checks;
+                }
+            };
+            assert_eq!(checks.len(), 1);
+            asked.push(at - from);
+            id = checks[0].run_id.clone().try_into().unwrap();
+            if takes && asked.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(asked[..3], [1_000, 2_000, 4_000], "soon at first");
+        let mut told = Vec::new();
+        if takes {
+            let ran = Checked::Ran {
+                outcome: true,
+                tail: None,
+            };
+            s.hub.check_came_back(&id);
+            s.hub.flow_check_answered("p", id, ran, s.now + at);
+            s.drive(at + 1_000);
+            assert!(s.run().run.is_none(), "it went on to its end");
+        } else {
+            assert_eq!(paused(&s), Some(agora_core::flow_run::Pause::Refused));
+            assert!((300_000..=331_000).contains(&(at - start)), "{at}");
+            for after in 1..30 {
+                s.drive(at + after * 1_000);
+            }
+            for (_, rx) in &mut s.links {
+                while let Ok(item) = rx.try_recv() {
+                    if let crate::router::ToNode::Command { request, .. } = item {
+                        match request.command {
+                            Some(Cmd::MeshPost(p)) => told.push(p.body),
+                            Some(Cmd::FlowCheckRun(_)) => panic!("asked again"),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("did not take the flow") && told[0].contains(&task),
+                "{told:?}"
+            );
+            // Started again, the time starts again.
+            s.enable().unwrap();
+            s.drive(at + 40_000);
+            let (_, checks) = s.sent();
+            assert_eq!(checks.len(), 1);
+            id = checks[0].run_id.clone().try_into().unwrap();
+            answer(&s, &id, ErrorCode::FlowStaleVersion, at + 41_000);
+            assert_eq!(paused(&s), None);
+        }
+        s.end();
+    }
+}
+
 /// H2: a check's answer the hub could not store is not lost: once the store writes again, the run goes on with that very answer,
 /// however long it took.
 #[test]

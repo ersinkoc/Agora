@@ -220,6 +220,13 @@ pub(crate) fn checked_of(
         {
             Checked::NotNow
         }
+        // t-15829: the machine still keeps the statement before this one, or none; the flow is on its way to it.
+        Some(command_response::Result::Err(e))
+            if e.code == ErrorCode::FlowStaleVersion.as_str()
+                || e.code == ErrorCode::FlowNotEnabled.as_str() =>
+        {
+            Checked::NotTaken
+        }
         Some(command_response::Result::Err(e)) => Checked::refused(
             (e.code == agora_protocol::ErrorCode::FlowCheckRefused.as_str())
                 .then(|| match e.params.get("reason")?.value.as_ref()? {
@@ -342,6 +349,8 @@ pub(crate) struct FlowGives {
     standing: Mutex<agora_mesh::flow_stand::Standing>,
     /// t-15712: the reviews that wait before they go to the agent that left them again.
     spaced: Mutex<agora_mesh::flow_stand::Spaced>,
+    /// t-15829: the flows whose check's machine does not have them yet.
+    untaken: Mutex<agora_mesh::flow_stand::Untaken>,
     /// t-15681: the flows in force as [`Hub::flow_read`] read them.
     read: Mutex<ReadFlows>,
     /// t-15681: the last thing a flow could not do, so a full disk is said once, not each second; forgotten when it takes a step.
@@ -1335,6 +1344,11 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(p, sha), _| in_force.iter().any(|(q, s)| q == p && s == sha));
+        self.flow_gives
+            .untaken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         lock().pay(now_ms, |n| self.flow_notice(n));
     }
@@ -2249,16 +2263,35 @@ impl Hub {
         } else {
             answer
         };
+        let kept_answer = answer.clone();
+        let not_taken = answer == agora_mesh::flow_drive::Checked::NotTaken;
+        // How long until the machine is asked again; `None`: it is not.
+        let again_ms = match &answer {
+            agora_mesh::flow_drive::Checked::NotNow => Some(CHECK_AGAIN_MS),
+            agora_mesh::flow_drive::Checked::NotTaken => self
+                .flow_gives
+                .untaken
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .again(project, &statement, &before.run, now_ms),
+            _ => None,
+        };
+        // Asked long enough: the check still counts nowhere, and the run waits for the owner.
+        let never_taken = not_taken && again_ms.is_none();
         let what = match &answer {
             agora_mesh::flow_drive::Checked::Ran { outcome: true, .. } => "passed",
             agora_mesh::flow_drive::Checked::Ran { .. } => "failed",
             agora_mesh::flow_drive::Checked::Refused(_) => "refused there",
             agora_mesh::flow_drive::Checked::NotNow => "put off there",
+            agora_mesh::flow_drive::Checked::NotTaken if never_taken => {
+                "refused there: its machine never took the flow"
+            }
+            agora_mesh::flow_drive::Checked::NotTaken => {
+                "put off: its machine does not have the flow yet"
+            }
             agora_mesh::flow_drive::Checked::Lost => "lost",
         };
-        let not_now = answer == agora_mesh::flow_drive::Checked::NotNow;
         let mut run = before.run.clone();
-        let kept_answer = answer.clone();
         let keep = |hub: &Self| {
             hub.flow_gives
                 .answers
@@ -2277,6 +2310,9 @@ impl Hub {
             crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
             return;
         };
+        if let Some(run) = run.run.as_mut().filter(|_| never_taken) {
+            run.paused = Some(agora_core::flow_run::Pause::Refused);
+        }
         // t-15684: an answer the store does not take now is kept, not lost: nobody sends it again, and the run would wait for good.
         let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
             keep(self);
@@ -2292,11 +2328,23 @@ impl Hub {
         match self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
             Ok(()) => {
                 crate::log_line!("flow: {project} {name}: check {what}");
+                if never_taken || !not_taken {
+                    self.flow_gives
+                        .untaken
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clear(project, kept.sha256);
+                }
+                if never_taken {
+                    self.flow_gives
+                        .standing
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .untaken(project, kept.sha256);
+                }
                 // t-15712: asked again after a while, not at every pass: each time the check is written as sent.
-                if let Some((_, now)) = self
-                    .boards
-                    .flow_by(project, &kept.sha256)
-                    .filter(|_| not_now)
+                if let Some((again_ms, (_, now))) =
+                    again_ms.zip(self.boards.flow_by(project, &kept.sha256))
                 {
                     self.flow_gives
                         .pending
@@ -2308,7 +2356,7 @@ impl Hub {
                                 before: now.run,
                                 reference: None,
                                 at_ms: now_ms,
-                                until_ms: now_ms + CHECK_AGAIN_MS,
+                                until_ms: now_ms.saturating_add(again_ms),
                             },
                         );
                 }

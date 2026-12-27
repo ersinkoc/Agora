@@ -96,6 +96,9 @@ impl Spaced {
 /// The cause a flow stands still for: the task, the step and the word (a pause's [`FlowRuntime::paused_why`], or `ungiven`).
 type Cause = (String, usize, &'static str);
 
+/// A refused check whose machine never took the flow, in what the leader is told; the card says `refused`.
+const UNTAKEN: &str = "untaken";
+
 /// A project and a flow's hash.
 type Key = (String, [u8; 32]);
 
@@ -117,10 +120,79 @@ struct Owed {
     again_ms: u64,
 }
 
+/// How long a machine that answers that it does not have the flow is asked to run its check, how soon first, and at most how seldom.
+const TAKES_MS: u64 = 5 * 60 * 1000;
+const TAKES_FIRST_MS: u64 = 1_000;
+const TAKES_MAX_MS: u64 = 30_000;
+
+/// t-15829: a check can reach its machine before the flow its owner just started does. It is asked again, soon at first and twice as long
+/// each time, for [`TAKES_MS`]; a machine that never takes the flow pauses the run then. In memory: after a restart the time starts again.
+#[derive(Debug, Default)]
+pub struct Untaken {
+    waits: BTreeMap<Key, Waits>,
+}
+
+#[derive(Debug)]
+struct Waits {
+    task: Option<String>,
+    enable: String,
+    times: u32,
+    since_ms: u64,
+    last_ms: u64,
+}
+
+impl Untaken {
+    /// The machine of the check of `rt`'s run answered at `now_ms` that it does not have the flow: how long to wait before it is asked
+    /// again, or `None` when it was asked long enough.
+    pub fn again(
+        &mut self,
+        project: &str,
+        statement: &FlowStatement,
+        rt: &FlowRuntime,
+        now_ms: u64,
+    ) -> Option<u64> {
+        let key = (project.to_string(), rt.sha256);
+        let fresh = || Waits {
+            task: rt.task.clone(),
+            enable: statement.nonce.clone(),
+            times: 0,
+            since_ms: now_ms,
+            last_ms: now_ms,
+        };
+        let wait = self.waits.entry(key).or_insert_with(fresh);
+        // Not heard of for longer than it is ever left alone (its link was down, this computer slept): the time starts again. So it does
+        // for a clock set back.
+        let unheard = now_ms < wait.last_ms || now_ms - wait.last_ms > 3 * TAKES_MAX_MS;
+        if wait.task != rt.task || wait.enable != statement.nonce || unheard {
+            *wait = fresh();
+        }
+        if now_ms - wait.since_ms >= TAKES_MS {
+            return None;
+        }
+        let long = (TAKES_FIRST_MS << wait.times.min(8)).min(TAKES_MAX_MS);
+        wait.times = wait.times.saturating_add(1);
+        wait.last_ms = now_ms;
+        Some(long)
+    }
+
+    /// The machine has the flow, or nothing is asked of it any more.
+    pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
+        self.waits.remove(&(project.to_string(), sha256));
+    }
+
+    /// Keeps only the flows in force.
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+        self.waits
+            .retain(|(project, sha256), _| in_force(project, sha256));
+    }
+}
+
 /// What a board's writer last saw and told of its flows that stand still, and the notices it still owes.
 #[derive(Debug, Default)]
 pub struct Standing {
     seen: BTreeMap<Key, Seen>,
+    /// t-15829: the flows paused because the machine of a check never took them.
+    untaken: std::collections::BTreeSet<Key>,
     owed: Vec<Owed>,
 }
 
@@ -187,6 +259,9 @@ fn text(cause: &Cause) -> String {
         "checkout" => "the machine could not tell which folder a check belongs to",
         "start" => "a check could not be started",
         "inconsistent" => "its state does not fit its steps",
+        UNTAKEN => {
+            "the machine of a check did not take the flow as it was started; it may not trust the device the flow was started on"
+        }
         _ => "the machine or the board refused its next step",
     };
     format!(
@@ -207,10 +282,14 @@ impl Standing {
         now_ms: u64,
     ) -> Option<String> {
         let key = (project.to_string(), sha256);
-        let Some(cause) = cause(flow, rt) else {
+        let Some(mut cause) = cause(flow, rt) else {
             self.seen.remove(&key);
+            self.untaken.remove(&key);
             return None;
         };
+        if cause.2 == "refused" && self.untaken.contains(&key) {
+            cause.2 = UNTAKEN;
+        }
         let fresh = || Seen {
             cause: cause.clone(),
             enable: statement.nonce.clone(),
@@ -246,15 +325,24 @@ impl Standing {
         }
     }
 
+    /// t-15829: the run was paused as refused because its check's machine never took the flow: the leader is told that.
+    pub fn untaken(&mut self, project: &str, sha256: [u8; 32]) {
+        self.untaken.insert((project.to_string(), sha256));
+    }
+
     /// This flow holds no card, so it stands still for nothing.
     pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
-        self.seen.remove(&(project.to_string(), sha256));
+        let key = (project.to_string(), sha256);
+        self.seen.remove(&key);
+        self.untaken.remove(&key);
     }
 
     /// Keeps only the flows in force.
     pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
         self.seen
             .retain(|(project, sha256), _| in_force(project, sha256));
+        self.untaken
+            .retain(|(project, sha256)| in_force(project, sha256));
     }
 
     /// Keeps a notice that reached nobody.
@@ -338,6 +426,36 @@ mod tests {
             Some(-3_600_000),
             "set back an hour"
         );
+    }
+
+    /// t-15829: the time a machine without the flow is asked for starts again for another card, another start, a link that was away and a
+    /// clock set back.
+    #[test]
+    fn a_machine_without_the_flow_is_asked_for_a_while() {
+        let (_, mut rt) = standing_at_a_give();
+        let mut u = Untaken::default();
+        let mut now = 1_000_000;
+        let mut long = |u: &mut Untaken, rt: &FlowRuntime, enable: u8| {
+            let mut waits = Vec::new();
+            while let Some(ms) = u.again(P, &by(enable), rt, now) {
+                waits.push(ms);
+                now += ms;
+            }
+            waits
+        };
+        let first = long(&mut u, &rt, 1);
+        assert_eq!(first[..6], [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]);
+        assert!((TAKES_MS..TAKES_MS + TAKES_MAX_MS).contains(&first.iter().sum()));
+        assert_eq!(long(&mut u, &rt, 1), [0; 0], "asked long enough");
+        assert_eq!(long(&mut u, &rt, 2), first, "started again");
+        rt.task = Some("t-2".into());
+        assert_eq!(long(&mut u, &rt, 2), first, "another card");
+        let mut at = |ms| u.again(P, &by(2), &rt, ms);
+        assert_eq!(at(9_000_000), Some(1_000), "away for long");
+        assert_eq!(at(9_001_000), Some(2_000));
+        assert_eq!(at(5_000), Some(1_000), "a clock set back");
+        u.clear(P, SHA);
+        assert_eq!(u.again(P, &by(2), &rt, 6_000), Some(1_000));
     }
 
     #[test]

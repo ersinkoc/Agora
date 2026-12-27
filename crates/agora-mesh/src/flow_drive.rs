@@ -418,6 +418,8 @@ pub enum Checked {
     Refused(Option<CheckRefusal>),
     /// t-15712: the machine cannot run it now and may later: the run asks again after a while.
     NotNow,
+    /// t-15829: the machine does not have the flow yet as it was just started: the run asks again soon, for a while.
+    NotTaken,
     /// No answer will come (none in time, or the link to its machine went): as after a restart, the check is not sent again by itself.
     Lost,
 }
@@ -482,7 +484,7 @@ pub fn check_answered(
             rt.refused_why = why;
             Some(Vec::new())
         }
-        Checked::NotNow => {
+        Checked::NotNow | Checked::NotTaken => {
             run.check_not_begun(&mut rt.used);
             Some(Vec::new())
         }

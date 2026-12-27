@@ -261,7 +261,10 @@ check leaves, so a restart never sends it twice: a check out when the node stopp
 So does one that got no answer five minutes after its own time limit, the time its machine slept left out (t-15712). No check starts while
 its machine, project or agent is being paused (ADR-0210): the run waits. On a shared board the agent's machine answers the request with
 `agent.pausing`; that, and a check of that agent already running there (`busy`), is "not now": the request leaves the hour's count, and
-the hub asks again after 30 seconds (t-15712). The answer comes back on the
+the hub asks again after 30 seconds (t-15712). `flow.stale_version` and `flow.not_enabled` mean that the machine does not have the flow yet as
+its owner just started it (the hub sends the team first, then the flow): "not now" too, asked again after 1 second, then twice as long
+each time up to 30 seconds. A machine that still does not have it after five minutes (it may not trust the device the flow was started
+on) pauses the run (refused), and the leader is told that once (t-15829). The answer comes back on the
 check's own thread and the next step takes it, only for the check the run waits on, once: its outcome picks the `branch`'s way, and
 an edge with `tail = true` keeps the output tail for the next give's prompt. If the board write fails, the next pass tries the same
 answer again only if the run still waits for it, without running the check again. A check this machine refuses or that runs past its time
