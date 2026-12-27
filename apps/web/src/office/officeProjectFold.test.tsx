@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chooseMachineColour } from '../net/machineColour';
+import { OfficeName } from './OfficeName';
 import { setLanguage } from '../i18n';
 
 import { deferredPart } from '../components/deferredPart';
@@ -185,4 +186,20 @@ it('returns to the directory when the browser cannot create WebGL', () => {
   expect(host.querySelector('.office-stage')).toBeNull();
   expect(host.querySelector('.office-machine')?.textContent).toContain('Laptop');
   expect(host.querySelector('.office-inspector [role=status]')).not.toBeNull();
+});
+
+it.each(['tr', 'en'] as const)('keeps the distinguishing end of a shared machine name in %s', (lang) => {
+  setLanguage(lang);
+  const state = makeState('repo');
+  const prefix = 'İstanbul · Yazılım Geliştirme ve Entegrasyon Merkezi · ';
+  const machines = ['17', '18'].map((suffix, index) => ({ ...state.machines[0]!, id: 'node-' + (index + 1), name: prefix + suffix }));
+  act(() => root.render(<Office Renderer={Renderer} state={{ ...state, machines }} planOnly onOpen={() => {}} />));
+  const names = [...host.querySelectorAll('.office-machine strong .office-name')];
+  expect(names.map((name) => name.textContent)).toEqual(machines.map((m) => m.name));
+  expect(names.map((name) => name.lastElementChild?.getAttribute('data-text')?.trim().slice(-2))).toEqual(['17', '18']);
+});
+
+it('does not split a flag emoji in a long name', () => {
+  act(() => root.render(<OfficeName name="office-worker-🇹🇷1234567" />));
+  expect(host.querySelector('.office-name')?.lastElementChild?.getAttribute('data-text')).toBe('🇹🇷1234567');
 });

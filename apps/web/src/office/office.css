@@ -826,7 +826,18 @@
 .office-machine > svg, .office-machine-projects svg { color: var(--text-muted); }
 .office-machine-mark { flex: none; padding: var(--space-2); background: var(--surface-2); color: var(--text-muted); border-radius: var(--radius-xs); }
 .office-machine-info { min-width: 0; flex: 1; display: grid; }
-.office-machine-info strong, .office-machine-projects span[dir] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.office-machine-info strong { min-width: 0; }
+.office-name { display: flex; min-width: 0; max-width: 100%; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+.office-name > [data-text]::before { content: attr(data-text); }
+.office-name > [data-text] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.office-name > span:last-child { flex: none; max-width: 65%; }
+.office-result.office-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: var(--space-1); }
+.office-result > .office-name { align-items: end; }
+.office-result > .office-name > span:first-child { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.office-result > .office-name > span:last-child { max-width: 46%; }
+.office-result small { grid-column: 2 / -1; display: flex; gap: var(--space-1); min-width: 0; }
+.office-result small .office-name:first-child:not(:last-child) { max-width: 32%; flex-shrink: 0; }
+.office-result small .office-name::before { content: '·'; margin-inline-end: var(--space-1); }
 .office-machine-info small { color: var(--text-muted); font-size: var(--text-12); }
 .office-machine-wait { display: inline-flex; gap: var(--space-1); align-items: center; color: var(--state-needs-you); font-weight: 650; }
 .office-machine-projects { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2) var(--space-1) var(--space-1); }
@@ -872,7 +883,8 @@
   background: var(--surface-1);
   white-space: nowrap;
 }
-.office-summary-toggle > span { min-width: 0; color: var(--state-needs-you); overflow: hidden; text-overflow: ellipsis; }
+.office-summary-toggle > span { min-width: 0; overflow: hidden; text-align: start; font-size: var(--text-12); }
+.office-summary-toggle .office-name { color: var(--state-needs-you); font-size: var(--text-13); }
 .office-summary-toggle > svg:last-child { margin-inline-start: auto; }
 .office-summary-toggle[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 .office[data-phone-scene] { flex-direction: column; }

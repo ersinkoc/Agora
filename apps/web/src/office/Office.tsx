@@ -1,6 +1,7 @@
 import { assignMachineColours, knownMachineIds, useMachineColours, machineColourVar } from '../net/machineColour';
 import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import './officeWords';
+import { OfficeName } from './OfficeName';
 import { MachineDirectory } from './MachineDirectory';
 import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
 import { SidebarNeeds } from './sidebarNeeds';
@@ -891,8 +892,10 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
         </div>}
         {phoneScene && <div className="office-summary">
           <button className="office-summary-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            <Icon name="machine" />{t('office-machine-count', { count: sceneBuildings.length })}
-            {waiting && <span><bdi>{visible(waiting.name)}</bdi> · {t('office-waiting', { count: campus.needsYou.length })}</span>}
+            <Icon name="machine" />
+            <span>{t('office-machine-count', { count: sceneBuildings.length })}
+              {waiting && <> · {t('office-waiting', { count: campus.needsYou.length })}<OfficeName name={waiting.name} /></>}
+            </span>
             <Icon name="chevronDown" />
           </button>
           {collapsed && waiting && waitingId && asking.get(waitingId)?.length ? <button type="button"
