@@ -1504,6 +1504,23 @@ next = "take"
         on
     }
 
+    /// What the flow's own steps told `agent`: [`flow_notices`] without the lines that say the flow stands still (t-15681).
+    fn flow_steps_told(n: &Node, agent: &str) -> Vec<String> {
+        let mut told = flow_notices(n, agent);
+        told.retain(|line| !stands_still(line));
+        told
+    }
+
+    /// How often `agent` was told that a flow stands still until its owner starts it again (t-15681).
+    fn flow_stops_told(n: &Node, agent: &str) -> usize {
+        let told = flow_notices(n, agent);
+        told.iter().filter(|line| stands_still(line)).count()
+    }
+
+    fn stands_still(line: &str) -> bool {
+        line.contains("It goes on when the person who started it starts it again")
+    }
+
     fn flow_notices(n: &Node, agent: &str) -> Vec<String> {
         let mesh = n.mesh.mesh();
         let mesh = mesh.lock().unwrap();
@@ -1550,9 +1567,10 @@ next = "take"
         assert_eq!(reason(&n, &second), "blocked");
         assert_eq!(reason(&n, &third), "", "the budget took two tasks");
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             vec!["[flow triage] Look at this task.".to_string(); 2]
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1, "its spent budget, once");
         assert!(flow_notices(&n, "b").is_empty(), "the leader only");
         let paused = n.mesh.flow_info(P).unwrap();
         assert_eq!(paused.state, FlowState::BudgetSpent as i32);
@@ -1963,9 +1981,10 @@ next = "take"
         n.mesh.drive_flows(now + 2000, &mut cache);
         assert_eq!(reason(&n, &more), "blocked");
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             ["[flow triage] Look at this task.".to_string()]
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1, "its spent budget, once");
         let state_of = |n: &Node, sha: &[u8]| n.mesh.flow_info_by(P, sha).unwrap().state;
         assert_eq!(state_of(&n, &triage_sha), FlowState::BudgetSpent as i32);
         assert_eq!(
@@ -3481,6 +3500,215 @@ next = "take"
         }
     }
 
+    /// t-15681: a pause is told to the project's leader once, on a machine's own board as it is run: here the time the owner gave
+    /// ends while a card is out. Before, only the node's log said it.
+    #[test]
+    fn a_paused_run_is_told_to_the_leader_once() {
+        let (n, _gives) = reviewing("flow-pause-told", reviewer_a());
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        // Past the statement's end the flow expires, its card still out.
+        for pass in 0..3 {
+            n.mesh
+                .drive_flows(now + 25 * 60 * 60 * 1000 + pass * 60_000, &mut cache);
+        }
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec![format!(
+                "[flow reviewed] The flow has paused at a task, because the time its owner allowed is over. It goes on when the person who \
+                 started it starts it again: {task}"
+            )]
+        );
+    }
+
+    /// t-15681: a card nobody may take for ten minutes is told too, once, and goes on by itself when an agent is there.
+    #[test]
+    fn a_card_no_agent_can_take_is_told_to_the_leader_after_ten_minutes() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        let (n, gives) = reviewing("flow-ungiven", reviewer_a());
+        *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let minute = 60_000;
+        n.mesh.drive_flows(now, &mut cache);
+        n.mesh.drive_flows(now + 9 * minute, &mut cache);
+        assert!(flow_notices(&n, "a").is_empty());
+        for m in [10, 11, 30] {
+            n.mesh.drive_flows(now + m * minute, &mut cache);
+        }
+        let told = flow_notices(&n, "a");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("waited ten minutes") && told[0].ends_with(&task),
+            "{told:?}"
+        );
+        *gives.refusal.lock().unwrap() = None;
+        n.mesh.drive_flows(now + 31 * minute, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+    }
+
+    /// t-15681: the card's agent hands it to one the flow gives no work of that step to: the run ends, and the leader is told that the
+    /// check and the review it still had to do will not happen by themselves.
+    #[test]
+    fn a_card_handed_out_of_its_slot_ends_the_run_and_the_leader_is_told() {
+        let (n, _gives) = reviewing("flow-handed-out", reviewer_a());
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.handoff(
+                    &AgentId::new("b"),
+                    "a",
+                    Some(&task),
+                    "yours",
+                    &[],
+                    now + 500,
+                )
+                .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec![format!(
+                "[flow reviewed] This task was handed to an agent outside the flow, so the flow stopped working on it. Nothing it still \
+                 had to do will happen by itself: {task}"
+            )]
+        );
+        assert_eq!(
+            holder(&n, &task).as_deref(),
+            Some("a"),
+            "the card stays with its agent"
+        );
+    }
+
+    /// t-15681: the work card is archived while its reviewer has the review: the run ends, and nobody is told of a handover that never was.
+    #[test]
+    fn a_work_card_archived_under_its_review_is_no_handover() {
+        let (n, _gives) = reviewing("flow-archived-reviewed", reviewer_a());
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        for pass in 1..4 {
+            n.mesh.drive_flows(now + pass * 1000, &mut cache);
+        }
+        let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+        // Accepted, so that it may be archived, before the next pass of the flow.
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.review_decide(P, &task, 1, "dev-1", true, now + 3500)
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        n.mesh
+            .board_change_for_test(P, |m| {
+                let gone = v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                    task_id: task.clone(),
+                    archived: true,
+                });
+                m.edit_board(P, "owner", gone, now + 4000)
+            })
+            .unwrap();
+        for pass in 5..8 {
+            n.mesh.drive_flows(now + pass * 1000, &mut cache);
+        }
+        assert!(stored_flow(&n)["task"].is_null(), "the run ended");
+        let told = flow_notices(&n, "a");
+        assert!(
+            !told.iter().any(|t| t.contains("handed to an agent")),
+            "{told:?}"
+        );
+    }
+
+    /// t-15681: the checks of the last hour are used up, and the leader hears it. The owner enables the flow again at once: it pauses again
+    /// at once, and the leader hears that too.
+    #[test]
+    fn a_flow_out_of_checks_enabled_again_at_once_says_so_again() {
+        let (n, _gives, _checks, _, _) = checking("flow-checks-spent", "exit 0");
+        let enable = |expected: u64| {
+            let e = signed(
+                &n.owner,
+                "dev-1",
+                checked("exit 0"),
+                vec![role("developer", v1::TeamRole::Developer)],
+                expected,
+                |s| {
+                    s.name = "checked".into();
+                    s.nonce = format!("{expected:032}");
+                    s.budget = Some(v1::FlowBudget {
+                        checks_per_hour: 1,
+                        ..Default::default()
+                    });
+                },
+            );
+            info(&n, e).unwrap();
+        };
+        enable(3);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let first = agent_task(&n, "first");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &first);
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        let second = agent_task(&n, "second");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &second);
+        let spent = |f: &serde_json::Value| f["run"]["paused"] == "checks_spent";
+        let told = || {
+            let all = flow_notices(&n, "a");
+            all.iter()
+                .filter(|t| t.contains("used up its checks"))
+                .count()
+        };
+        drive_until(&n, &mut cache, spent);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(told(), 1);
+        enable(4);
+        drive_until(&n, &mut cache, spent);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(told(), 2);
+    }
+
+    /// t-15681: the owner stops the flow while a card it gave is out, the give is taken back with no reason, and the owner enables the
+    /// flow again: the card is given again. Before, it was read as refused by its agent and went to Blocked.
+    #[test]
+    fn a_card_taken_back_while_the_flow_stood_is_given_again_when_it_is_enabled_again() {
+        let (n, gives) = reviewing("flow-taken-back", reviewer_a());
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        let flow = n.mesh.flow_info(P).unwrap();
+        info(&n, stop(&flow.flow_sha256)).unwrap();
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_release(&AgentId::new("b"), &task);
+                Ok(())
+            })
+            .unwrap();
+        let again = signed(
+            &n.owner,
+            "dev-1",
+            REVIEWED.into(),
+            vec![role("developer", v1::TeamRole::Developer), reviewer_a()],
+            3,
+            |s| s.name = "reviewed".into(),
+        );
+        info(&n, again).unwrap();
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        assert!(reason(&n, &task).is_empty());
+        assert!(flow_notices(&n, "a").is_empty());
+        assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+    }
+
     /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a
     /// task to do; its run ends as returned and the card, open again, goes to the developer.
     #[test]
@@ -4163,9 +4391,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             "the queued answer was not taken for a run whose pins went stale: {flow}"
         );
         assert!(
-            flow_notices(&n, "a").is_empty(),
+            flow_steps_told(&n, "a").is_empty(),
             "no 'Passed.' told for a run whose pins went stale"
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1);
     }
 
     /// ADR-0185 step 10: an answer is never taken for a pinned run whose stale pins could not be dealt with this pass (the board moved
@@ -4461,10 +4690,11 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         );
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             vec!["[flow checked] Passed.".to_string()],
             "the check ran and passed, vouched in the specialist domain"
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
         // The pins go stale after the give (the agent was restarted): the check is not sent, the run waits for the owner.
         let second = agent_task(&n, "second");
         drive_until(&n, &mut cache, |f| {
@@ -4493,10 +4723,11 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         );
         assert_eq!(checks.running(), 0);
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             vec!["[flow checked] Passed.".to_string()],
             "no second pass"
         );
+        assert_eq!(flow_stops_told(&n, "a"), 2, "each card's pause, once");
         // A restart reads the pinned record back, and judges it by the same rules: it is the enable in force, in force for checks, vouched
         // in the specialist domain, and its pins hold against the team read back.
         {
@@ -5084,9 +5315,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         info(&n, again).unwrap();
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             vec!["[flow checked] Passed.".to_string()]
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
     }
 
     /// ADR-0169 Amendment E decision 6: the card of a paused run says why, also after the node started again. The reason is in a file of its
@@ -5241,9 +5473,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         info(&n, again).unwrap();
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
-            flow_notices(&n, "a"),
+            flow_steps_told(&n, "a"),
             vec!["[flow checked] Passed.".to_string()]
         );
+        assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
     }
 
     /// t-6003 S3b-3c (`LocalTaskBoardRow.flow_run`, ADR-0169 decision 7): a card in a flow shows its run to the hub: the flow, the step,

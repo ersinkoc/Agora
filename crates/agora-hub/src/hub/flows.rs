@@ -29,6 +29,7 @@ use agora_protocol::{Error, ErrorCode};
 
 use super::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// ADR-0185 step 14 (t-9230) turned this on, with the capability both writers advertise; `false` makes a pinned flow unreachable from
 /// the wire again (refused as `protocol.capability_missing`), the switch kept for that.
@@ -285,6 +286,16 @@ impl GiveAnswer {
     }
 }
 
+/// A kept flow, read: its record as it was, its statement and its steps.
+struct ReadFlow {
+    record: Vec<u8>,
+    statement: v1::FlowStatement,
+    flow: agora_core::flow::Flow,
+}
+
+/// The flows read, each by its project and hash.
+type ReadFlows = HashMap<(String, [u8; 32]), Arc<ReadFlow>>;
+
 /// The gives the runner has in flight, and the routed ones the serving loop has not taken yet.
 #[derive(Default)]
 pub(crate) struct FlowGives {
@@ -311,6 +322,12 @@ pub(crate) struct FlowGives {
     spent_told: Mutex<HashMap<(String, String), u64>>,
     /// ADR-0176: what the runner last told of each shared flow's use.
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
+    /// t-15681: which shared flows stand still, what each leader was told of it, and the notices still owed.
+    standing: Mutex<agora_mesh::flow_stand::Standing>,
+    /// t-15681: the flows in force as [`Hub::flow_read`] read them.
+    read: Mutex<ReadFlows>,
+    /// t-15681: the last thing a flow could not do, so a full disk is said once, not each second; forgotten when it takes a step.
+    unwritten: Mutex<HashMap<(String, [u8; 32]), String>>,
 }
 
 /// The `FLOW_STEP` history of the steps `taken` of `project`'s flow `name`, enabled by `by`, at `now_ms`.
@@ -903,10 +920,12 @@ impl Hub {
                 o.sha256 == kept.sha256 && pins_of(&o.statement) == pins_of(&kept.statement)
             })
             .map(|(_, f)| &f.run);
+        let mut run = FlowRuntime::enabled_again(kept.sha256, same);
+        self.boards.give_again(project, &flow, &mut run);
         self.boards.set_flow(
             project,
             Some(crate::board::teams::HubFlow {
-                run: FlowRuntime::enabled_again(kept.sha256, same),
+                run,
                 by: user.to_string(),
             }),
         );
@@ -1061,7 +1080,115 @@ impl Hub {
             }
         }
         self.tell_flow_uses(now_ms);
+        self.tell_standing(now_ms);
         stored
+    }
+
+    /// Whether `line`, about what flow `sha256` of `project` could not do, is new since its last step.
+    fn unwritten(&self, project: &str, sha256: &[u8; 32], line: &str) -> bool {
+        self.flow_gives
+            .unwritten
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((project.to_string(), *sha256), line.to_string())
+            .as_deref()
+            != Some(line)
+    }
+
+    /// t-15681: the hub's machine slept, or its clock was set, by `parted_ms` since the last pass: the seconds of the shared flows' waits
+    /// do not count it. In memory until the run's next step stores it: a hub that stops before that counts the sleep, as before.
+    pub(crate) fn flows_slept(&self, parted_ms: i64) {
+        self.flow_gives
+            .standing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .slept(parted_ms);
+        let _g = self.lock();
+        for (project, sha256) in self.boards.enabled_flows() {
+            self.boards.flow_slept(&project, &sha256, parted_ms);
+        }
+    }
+
+    /// t-15681: `kept` read, once for each time it is enabled: the runner asks each second.
+    fn flow_read(&self, project: &str, kept: &KeptFlow) -> Option<Arc<ReadFlow>> {
+        let mut read = self
+            .flow_gives
+            .read
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let key = (project.to_string(), kept.sha256);
+        if let Some(r) = read.get(&key).filter(|r| r.record == kept.statement) {
+            return Some(Arc::clone(r));
+        }
+        let statement = stored_statement(&kept.statement)?;
+        let flow = agora_core::flow::parse(&statement.flow).ok()?;
+        let new = Arc::new(ReadFlow {
+            record: kept.statement.clone(),
+            statement,
+            flow,
+        });
+        read.insert(key, Arc::clone(&new));
+        Some(new)
+    }
+
+    /// t-15681: a shared flow that stands still is told to its project's leader once for each cause, and a notice that reached nobody
+    /// before is tried again. Writes nothing, and holds no lock of the hub while it sends.
+    fn tell_standing(&self, now_ms: u64) {
+        if self.superseded().is_some() {
+            return;
+        }
+        let lock = || {
+            self.flow_gives
+                .standing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        };
+        let mut in_force = Vec::new();
+        for project in self.boards.flow_projects() {
+            for (kept, held) in self.boards.flows(&project) {
+                in_force.push((project.clone(), kept.sha256));
+                // Read only for a flow with a card in hand: a flow that waits for its next card stands for nothing.
+                if held.run.run.is_none() && held.run.state == FlowState::Enabled {
+                    lock().clear(&project, kept.sha256);
+                    continue;
+                }
+                let Some(read) = self.flow_read(&project, &kept) else {
+                    continue;
+                };
+                let (statement, flow) = (&read.statement, &read.flow);
+                let due = lock().due(&project, kept.sha256, flow, statement, &held.run, now_ms);
+                let Some(text) = due else {
+                    continue;
+                };
+                let leaders = agora_mesh::flow_drive::recipients(
+                    &self.boards.team(&project),
+                    statement,
+                    &agora_core::flow::MessageTo::Leader,
+                    Reach::Anywhere,
+                );
+                let sent = leaders
+                    .iter()
+                    .filter(|leader| {
+                        self.flow_notice(&Notice {
+                            to: leader.agent.clone(),
+                            node: leader.node.clone(),
+                            flow: statement.name.clone(),
+                            text: text.clone(),
+                        })
+                    })
+                    .count();
+                if sent > 0 || leaders.is_empty() {
+                    lock().told(&project, kept.sha256);
+                }
+            }
+        }
+        self.flow_gives
+            .read
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(p, sha), _| in_force.iter().any(|(q, s)| q == p && s == sha));
+        lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+        lock().pay(now_ms, |n| self.flow_notice(n));
     }
 
     /// t-6571 (t-6451's follow-up): the hub loads a shared board at its first use, and its runner walks only loaded boards, so after a
@@ -1519,14 +1646,22 @@ impl Hub {
                 reopen_reported: before.run.task.as_deref().is_some_and(|task| {
                     self.flow_report_is_current(&g.view, project, task, &before.run)
                 }),
+                claim_revision: before.run.task.as_deref().and_then(|task| {
+                    let row = g.view.tasks.get(&format!("{project}/{task}"))?;
+                    row.assignment_revision
+                        .filter(|_| !row.done && !row.owner.is_empty())
+                }),
                 reach: Reach::Anywhere,
                 now_ms,
                 held_elsewhere: &held_elsewhere,
             };
             self.boards.flow_step(project, &step, &before, &mut log)
         };
-        for line in &log {
-            crate::log_line!("{line}");
+        let said = log.join("\n");
+        if stepped.is_some() || (!said.is_empty() && self.unwritten(project, &kept.sha256, &said)) {
+            for line in &log {
+                crate::log_line!("{line}");
+            }
         }
         let Some(done) = stepped else {
             return false;
@@ -1629,9 +1764,17 @@ impl Hub {
             now_ms,
         ) {
             self.boards.restore(project, checkpoint);
-            crate::log_line!("flow: shared board {project} not stored: {e:?}");
+            let line = format!("flow: shared board {project} not stored: {e:?}");
+            if self.unwritten(project, &kept.sha256, &line) {
+                crate::log_line!("{line}");
+            }
             return false;
         }
+        self.flow_gives
+            .unwritten
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(project.to_string(), kept.sha256));
         if !person_rows.is_empty() {
             if let Err(e) = crate::project_notice::flow_messages_prune(
                 self.store(),
@@ -1648,7 +1791,13 @@ impl Hub {
         }
         drop(g);
         for n in &done.notices {
-            self.flow_notice(n);
+            if !self.flow_notice(n) {
+                self.flow_gives
+                    .standing
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .owe(n.clone(), now_ms);
+            }
         }
         if let Some(out) = out {
             self.send_check(project, name, out, now_ms);

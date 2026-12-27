@@ -362,8 +362,8 @@ impl LocalBoards {
     }
 
     /// ADR-0169 Amendment D (t-11088 b4b): the flows in force for `project` that a statement adding or replacing one (`meaning`) ends:
-    /// those whose run was stopped or expired, other than the one it replaces. One paused at its budget is not ended: it resumes by
-    /// itself the next hour. None for a statement that replaces them all.
+    /// those whose run was stopped or expired, other than the one it replaces. One paused at its budget is not ended: it
+    /// waits for the owner to enable it again (t-15681). None for a statement that replaces them all.
     pub(in crate::mesh_server) fn ended_flows(
         &self,
         project: &str,
@@ -403,7 +403,13 @@ impl LocalBoards {
         let same = in_force.iter().find(|(kept, _)| {
             kept.sha256 == flow.sha256 && agora_protocol::flow::record_pins(&kept.statement) == pins
         });
-        let runtime = FlowRuntime::enabled_again(flow.sha256, same.map(|(_, rt)| rt));
+        let mut runtime = FlowRuntime::enabled_again(flow.sha256, same.map(|(_, rt)| rt));
+        if let Some(read) = agora_protocol::flow::record_parts(&flow.statement)
+            .and_then(|(statement, _)| agora_core::flow::parse(&statement.flow).ok())
+        {
+            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            runtime.give_again(&read, &mesh, project);
+        }
         let ended = self.ended_flows(project, meaning);
         let leaves = |sha: &[u8; 32]| match meaning {
             Enables::ReplacesAll => true,
@@ -471,7 +477,7 @@ impl LocalBoards {
     }
 
     /// ADR-0169 Amendment D (t-11088 b4a, as the hub's b3a): the owner's Stop with no hash (an older window's) stops every flow in
-    /// force, one paused at its budget included (it would come back by itself the next hour: "stop" means it), in one durable write.
+    /// force, one paused at its budget included ("stop" means every one), in one durable write.
     /// Returns the flows stopped, in the order enabled (empty when none was in force).
     pub(in crate::mesh_server) fn stop_every_flow(
         &mut self,

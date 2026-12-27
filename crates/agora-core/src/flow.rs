@@ -829,7 +829,8 @@ impl EdgeReader<'_> {
 
 /// ADR-0169 Amendment D (t-11088): the first `take` step of `new` that could take a card a `take` step of one of `others` (each with
 /// the name it runs under) could take: the same column, and the same label or either without one. `None`: the two never compete for a
-/// card, so the board's order never decides silently which flow gets it. Every take step of each side is compared, not only the
+/// card, so the board's order never decides silently which flow gets it. Labels are compared as the board compares a card's with a take
+/// step's, without case or outer spaces (t-15681). Every take step of each side is compared, not only the
 /// first. The writer and each node refuse such a flow with `flow.overlap` (`flow`, the other's name; `step`, `new`'s step id); a flow
 /// it replaces is left out of `others`.
 pub fn overlap<'a>(
@@ -842,11 +843,13 @@ pub fn overlap<'a>(
             _ => None,
         })
     }
+    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
     let others: Vec<(&str, &Flow)> = others.into_iter().collect();
     for (step, column, label) in takes(new) {
         for (name, other) in &others {
-            let clash = takes(other)
-                .any(|(_, c, l)| c == column && (l.is_none() || label.is_none() || l == label));
+            let clash = takes(other).any(|(_, c, l)| {
+                c == column && l.zip(label).is_none_or(|(theirs, ours)| same(theirs, ours))
+            });
             if clash {
                 return Some(((*name).to_string(), step.to_string()));
             }
@@ -1621,6 +1624,10 @@ returned = "take"
             None,
             "one label in different columns"
         );
+        // t-15681: as the board reads labels, or both flows would take the same cards.
+        let shouted = takes_flow("shouted", &[("todo", Some(" BUG "))]);
+        assert!(clash(&bug, &shouted).is_some());
+        assert!(clash(&shouted, &bug).is_some());
         // A later take step counts: checking only the first would miss these.
         assert_eq!(clash(&late, &bug), Some(("bugs".into(), "take-1".into())));
         assert_eq!(clash(&bug, &late), Some(("late".into(), "take-0".into())));

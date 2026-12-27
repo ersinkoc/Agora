@@ -187,11 +187,23 @@ pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
     halted: HashMap<FlowKey, FlowHalt>,
     waiting: HashMap<FlowKey, &'static str>,
+    /// t-15681: the last thing a flow could not write, so a full disk is said once, not each second; forgotten when it writes again.
+    unwritten: HashMap<FlowKey, String>,
     /// ADR-0185 step 10: when a pinned run was first not seen running, by flow.
     missing: HashMap<FlowKey, (Option<PinSeal>, u64)>,
+    /// t-15681: which flows stand still, what the leader was told of it, and the notices still owed.
+    standing: agora_mesh::flow_stand::Standing,
 }
 
 impl FlowCache {
+    /// Whether `line` is new for this flow since it last wrote.
+    fn unwritten(&mut self, project: &str, sha256: &[u8; 32], line: &str) -> bool {
+        self.unwritten
+            .insert(key(project, sha256), line.to_string())
+            .as_deref()
+            != Some(line)
+    }
+
     fn get(&mut self, sha256: [u8; 32], bytes: &[u8]) -> Option<Arc<Flow>> {
         if self.flows.len() > 64 {
             self.flows.clear();
@@ -270,12 +282,18 @@ impl MeshServer {
             .name("agora-flows".into())
             .spawn(move || {
                 let mut cache = FlowCache::default();
+                let mut clock = agora_mesh::flow_stand::Awake::default();
                 while !stop.load(std::sync::atomic::Ordering::Acquire) {
                     std::thread::sleep(TICK);
                     let Some(me) = me.upgrade() else {
                         return;
                     };
-                    me.drive_flows(crate::grants::now_ms(), &mut cache);
+                    let now_ms = crate::grants::now_ms();
+                    if let Some(parted) = clock.parted(now_ms, agora_platform::awake()) {
+                        cache.standing.slept(parted);
+                        me.flows_slept(parted);
+                    }
+                    me.drive_flows(now_ms, &mut cache);
                 }
             })
             .map(|_| ())
@@ -294,6 +312,38 @@ impl MeshServer {
     /// Sets who makes a flow's gives (the daemon, once).
     pub(crate) fn set_flow_gives(&self, gives: Arc<dyn FlowGives>) {
         let _ = self.flow_gives.set(gives);
+    }
+
+    /// t-15681: this machine slept, or its clock was set, by `parted_ms` since the last pass: the seconds of its own flows' waits do not
+    /// count it.
+    pub(crate) fn flows_slept(&self, parted_ms: i64) {
+        let flows = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            boards.as_ref().map(|b| b.enabled_flows())
+        };
+        for (project, sha256) in flows.unwrap_or_default() {
+            if self.is_shared(&project) {
+                continue;
+            }
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_mut() else {
+                return;
+            };
+            let Some((_, before)) = board.flow_by(&project, &sha256) else {
+                continue;
+            };
+            let after = {
+                let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                before.slept(parted_ms, &mesh, &project)
+            };
+            if let Some(after) = after {
+                if board.write_flow(&self.mesh, &project, after, None).is_err() {
+                    crate::log_line!(
+                        "flow: {project}: the time asleep counts for a wait (not written)"
+                    );
+                }
+            }
+        }
     }
 
     /// One pass over the flows enabled on this node's board, at `now_ms`. Returns how many steps it wrote.
@@ -337,7 +387,9 @@ impl MeshServer {
                         written += 1;
                         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
                         for n in notices {
-                            mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms);
+                            if !mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms) {
+                                cache.standing.owe(n, now_ms);
+                            }
                         }
                     }
                     // Made with no lock of the mesh server held (the dispatch takes them).
@@ -372,8 +424,64 @@ impl MeshServer {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(board) = boards.as_mut() {
             board.tell_uses(now_ms, |project| shared.contains(project));
+            self.tell_standing(board, &shared, now_ms, cache);
         }
         written
+    }
+
+    /// t-15681: a flow of this machine's own boards that stands still is told to its project's leader once for each cause, and a notice
+    /// that reached nobody before is tried again. Writes nothing.
+    fn tell_standing(
+        &self,
+        board: &super::local_board::LocalBoards,
+        shared: &std::collections::BTreeSet<String>,
+        now_ms: u64,
+        cache: &mut FlowCache,
+    ) {
+        let node = board.writer().to_string();
+        let mut in_force = Vec::new();
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for project in board.flow_projects() {
+            if shared.contains(&project) {
+                continue;
+            }
+            for (kept, rt) in board.flows_of(&project) {
+                in_force.push((project.clone(), kept.sha256));
+                let Some((statement, _)) = agora_protocol::flow::record_parts(&kept.statement)
+                else {
+                    continue;
+                };
+                let Some(flow) = cache.get(kept.sha256, &statement.flow) else {
+                    continue;
+                };
+                let Some(text) =
+                    cache
+                        .standing
+                        .due(&project, kept.sha256, &flow, &statement, &rt, now_ms)
+                else {
+                    continue;
+                };
+                let leaders = flow_drive::recipients(
+                    &board.team(&project),
+                    &statement,
+                    &agora_core::flow::MessageTo::Leader,
+                    Reach::Machine(&node),
+                );
+                let sent = leaders
+                    .iter()
+                    .filter(|l| mesh.flow_notice(&l.agent, &statement.name, &text, now_ms))
+                    .count();
+                if sent > 0 || leaders.is_empty() {
+                    cache.standing.told(&project, kept.sha256);
+                }
+            }
+        }
+        cache
+            .standing
+            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+        cache.standing.pay(now_ms, |n| {
+            mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms)
+        });
     }
 
     /// ADR-0185 step 10: before any step of a pinned flow with a run in hand, the pins are looked at (they ask the supervisor, so with no
@@ -529,6 +637,10 @@ impl MeshServer {
                     .and_then(|run| run.task_claim_revision)
                     .is_some_and(|revision| board.flow_report_is_current(project, task, revision))
             }),
+            claim_revision: before
+                .task
+                .as_deref()
+                .and_then(|task| board.claim_revision(project, task)),
             reach: Reach::Machine(&node),
             now_ms,
             held_elsewhere: &held_elsewhere,
@@ -597,7 +709,14 @@ impl MeshServer {
                         Some(Step::Wrote(Vec::new()))
                     }
                     Err(error) => {
-                        self.give_refused_here(board, project, name, &task, before, &error)
+                        let line = format!(
+                            "flow: {project} {name}: task {task}: no review task made ({:?})",
+                            error.code
+                        );
+                        if cache.unwritten(project, &before.sha256, &line) {
+                            crate::log_line!("{line}");
+                        }
+                        self.give_refused_here(board, project, before, error.code)
                     }
                 }
             }
@@ -628,6 +747,7 @@ impl MeshServer {
                 };
                 match written {
                     Ok(()) => {
+                        cache.unwritten.remove(&key(project, sha256));
                         self.end_left_check(project, &before, &rt);
                         // ADR-0169 Amendment B: each message step to the person, told to the hub after the commit.
                         for m in &w.to_person {
@@ -642,10 +762,13 @@ impl MeshServer {
                             && error.code != agora_protocol::ErrorCode::BoardUnavailable
                             && error.code != agora_protocol::ErrorCode::BoardNotSaved
                             && error.code != agora_protocol::ErrorCode::BoardFull;
-                        crate::log_line!(
+                        let line = format!(
                             "flow: {project} {name}: step not written ({:?})",
                             error.code
                         );
+                        if cache.unwritten(project, sha256, &line) {
+                            crate::log_line!("{line}");
+                        }
                         if !refused {
                             return None;
                         }
@@ -897,18 +1020,12 @@ impl MeshServer {
         &self,
         board: &mut super::local_board::LocalBoards,
         project: &str,
-        name: &str,
-        task: &str,
         before: FlowRuntime,
-        error: &agora_protocol::Error,
+        code: agora_protocol::ErrorCode,
     ) -> Option<Step> {
         use agora_protocol::ErrorCode;
-        crate::log_line!(
-            "flow: {project} {name}: task {task}: no review task made ({:?})",
-            error.code
-        );
         if matches!(
-            error.code,
+            code,
             ErrorCode::BoardUnavailable
                 | ErrorCode::BoardNotSaved
                 | ErrorCode::BoardFull

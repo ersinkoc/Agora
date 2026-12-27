@@ -27,6 +27,9 @@ const REVIEW_LOST_NOTICE: &str =
     "No reviewer finished the review of this task, so the flow stopped working on it. Its card stays where it is: ";
 const NO_WAY_ON_NOTICE: &str =
     "The flow has no way on for this task, so it stopped working on it. Its card stays where it is: ";
+/// t-15681: the agent that held the flow's task handed it to one the flow would not have given it to: the flow is not its task's any more.
+const HANDED_ON_NOTICE: &str =
+    "This task was handed to an agent outside the flow, so the flow stopped working on it. Nothing it still had to do will happen by itself: ";
 /// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
 const SPENT_NOTICE: &str =
     "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
@@ -149,11 +152,13 @@ impl FlowRuntime {
 
 impl FlowRuntime {
     /// ADR-0169 decision 5: the run of a flow just enabled. The same flow enabled again (`same`, what it did before) keeps the task in
-    /// hand and where the next take starts, and its paused run goes on (t-6003 Q4); another one starts afresh, with a fresh budget.
+    /// hand and where the next take starts, and its paused run goes on (t-6003 Q4), with a fresh budget of tasks and steps; the checks of the
+    /// last hour still count, as "in an hour" says (t-15681). Another one starts afresh.
     pub fn enabled_again(sha256: [u8; 32], same: Option<&FlowRuntime>) -> Self {
         let mut runtime = Self::enabled(sha256);
         if let Some(old) = same {
             runtime.used.next_take = old.used.next_take;
+            runtime.used.checks = old.used.checks.clone();
             runtime.task = old.task.clone();
             runtime.run = old.run.clone().map(|mut run| {
                 run.resume();
@@ -164,6 +169,45 @@ impl FlowRuntime {
             runtime.stopped = old.stopped.clone();
         }
         runtime
+    }
+
+    /// t-15681: the same `flow` was enabled again, and the card its run waits for lies open on `mesh` with no reason: no agent said no to
+    /// it (the give never reached one, or was taken back when the flow could not go on). The run gives it again, as the owner asks by
+    /// enabling. A card the person returned meanwhile is a decision, read as one.
+    pub fn give_again(&mut self, flow: &Flow, mesh: &Mesh, project: &str) {
+        let (Some(task), Some(run)) = (self.task.as_deref(), self.run.as_mut()) else {
+            return;
+        };
+        let since_ms = match run.phase {
+            Phase::Waiting { since_ms } => since_ms,
+            // Stopped between the give and the wait: when the give was made is not known, so a card the person ever returned is not given
+            // again by itself; it reads as given back, and the leader hears of it.
+            Phase::Given { .. } => 0,
+            _ => return,
+        };
+        if !left_without_a_word(mesh, project, task)
+            || returned_since(mesh, project, task, since_ms)
+        {
+            return;
+        }
+        agora_core::flow_run::give_again(flow, run);
+    }
+
+    /// t-15681: the machine slept or its clock was set ([`crate::flow_stand::Awake::parted`]): a run that waits for a card its agent holds
+    /// waits that much longer. `None` when no wait counts now.
+    pub fn slept(&self, parted_ms: i64, mesh: &Mesh, project: &str) -> Option<Self> {
+        let card = match self.run.as_ref()?.given_to {
+            Holder::Task => self.task.as_deref()?,
+            Holder::Review => self.review_task.as_deref()?,
+        };
+        holder_of(mesh, project, card)?;
+        let mut after = self.clone();
+        let run = after.run.as_mut().filter(|r| r.paused.is_none())?;
+        let Phase::Waiting { since_ms } = &mut run.phase else {
+            return None;
+        };
+        *since_ms = since_ms.saturating_add_signed(parted_ms);
+        Some(after)
     }
 
     /// ADR-0169 decision 7: the flow's state moves (the owner's Stop, a spent budget, the expiry). Its run waits where it stands;
@@ -400,6 +444,9 @@ pub struct StepIn<'a> {
     pub review_on: bool,
     /// The writer matched the completed card to this run's original assignment.
     pub reopen_reported: bool,
+    /// t-15681: the board's number for the claim that holds the task in hand now, so a run follows its card to an agent of the same
+    /// slot; `None` when nobody holds it.
+    pub claim_revision: Option<u64>,
     pub reach: Reach<'a>,
     pub now_ms: u64,
     /// ADR-0169 Amendment D (t-11088): the cards the runs of the project's other flows hold, which this flow's `take` passes over (one
@@ -611,6 +658,34 @@ pub fn asks_review(flow: &Flow, run: &RunState) -> bool {
     )
 }
 
+/// The agent that holds the card `task` now, if one does.
+fn holder_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
+    let entry = mesh.board_task(project, task).ok()?;
+    entry.owner.filter(|_| {
+        entry.status == TaskStatus::Claimed && !entry.fields.is_some_and(|f| f.archived)
+    })
+}
+
+/// t-15681: whether `holder` has the card in the place of `given`, whom the flow gave it to: both are bound to one and the same slot of a
+/// give that leads to the run's wait. A pinned flow (ADR-0185) needs no look at its pins here: a pinned slot names exactly one agent, so nobody else is of it
+/// unless pinned to a slot of its own, and every pin is looked at before each step; a slot bound to a role is one the owner left unpinned.
+fn same_slot(s: &StepIn<'_>, run: &RunState, given: &str, holder: &AgentId) -> bool {
+    let gives = match run.phase {
+        Phase::Given { .. } => vec![run.step],
+        _ => agora_core::flow_run::gives_to(s.flow, run.step),
+    };
+    gives.into_iter().any(|at| {
+        let Some(Kind::Give { slot, .. }) = s.flow.steps.get(at).map(|step| &step.kind) else {
+            return false;
+        };
+        let of_slot: Vec<AgentId> = slot_agents(s.team, s.statement, slot, s.reach)
+            .iter()
+            .map(|i| s.reach.board_id(i))
+            .collect();
+        of_slot.iter().any(|i| i.as_str() == given) && of_slot.contains(holder)
+    })
+}
+
 /// The agents a flow's message reaches within `reach`: the project's leader, or the team's agents bound to a slot (a role's, or the one
 /// named).
 pub fn recipients(
@@ -628,6 +703,19 @@ pub fn recipients(
             .unwrap_or_default(),
         MessageTo::Slot(slot) => slot_agents(team, statement, slot, reach),
     }
+}
+
+/// The flow's own words `text` to the project's leader within reach.
+fn leader_notices(s: &StepIn<'_>, text: String) -> Vec<Notice> {
+    recipients(s.team, s.statement, &MessageTo::Leader, s.reach)
+        .into_iter()
+        .map(|i| Notice {
+            to: i.agent,
+            node: i.node,
+            flow: s.statement.name.clone(),
+            text: text.clone(),
+        })
+        .collect()
 }
 
 /// The team's agents within `reach` bound to `slot`: a role's members, in the team's order, or the one agent named.
@@ -752,10 +840,47 @@ fn decide_step(
         },
         Some(mut run) => {
             let task = rt.task.clone()?;
+            // t-15681: the card the run waits for went from its agent to another one of the same slot (a handover, a transfer): the run
+            // goes on with it. The claim the board holds now is the run's, so a check or a no still finds its report.
+            let card = match run.given_to {
+                Holder::Task => Some(task.as_str()),
+                Holder::Review => rt.review_task.as_deref(),
+            };
+            let held_by = card.and_then(|c| holder_of(mesh, project, c));
+            if let (Phase::Waiting { .. } | Phase::Given { .. }, Some(given), Some(holder)) =
+                (&run.phase, rt.given_agent.as_deref(), &held_by)
+            {
+                if holder.as_str() != given
+                    && run.paused.is_none()
+                    && same_slot(s, &run, given, holder)
+                {
+                    // The claim's number is not there yet (a hub's board and its log may differ for a moment): without it the agent's
+                    // report would never count as this run's, so the run looks again at the next pass.
+                    if run.given_to == Holder::Task && s.claim_revision.is_none() {
+                        return None;
+                    }
+                    log.push(format!(
+                        "flow: {project} {name}: task {task}: handed on inside its slot"
+                    ));
+                    taken.push(Taken {
+                        task: task.clone(),
+                        step_id: id_of(run.step),
+                        why: "handed_on",
+                        went_back: run.loop_count,
+                    });
+                    rt.given_agent = Some(holder.as_str().to_string());
+                    if run.given_to == Holder::Task {
+                        run.task_claim_revision = s.claim_revision;
+                    }
+                }
+            }
             let facts = {
                 let asking = asks_review(flow, &run);
                 let given = rt.given_agent.as_deref();
                 let mut work = fact_of(mesh, project, &task, given, asking, s.review_on);
+                // Only once the run waits. Right after the give (`Given`, one pass long unless the flow was stopped there) nothing says when
+                // that give was made: a card returned in an earlier round and left again without a word would read as returned now. It
+                // reads as given back, so the leader hears of it and nothing is decided for the person.
                 if let (TaskFact::GivenBack, Holder::Task, Phase::Waiting { since_ms }) =
                     (work, run.given_to, &run.phase)
                 {
@@ -778,6 +903,13 @@ fn decide_step(
             };
             let step_id = id_of(run.step);
             let at = run.step;
+            // The history names what moved the run: the review card's fact at a wait for the reviewer (t-15681).
+            let reviewed = run.given_to == Holder::Review
+                && matches!(run.phase, Phase::Waiting { .. })
+                && matches!(
+                    flow.steps.get(at).map(|s| &s.kind),
+                    Some(Kind::Wait { on, .. }) if *on != WaitFor::ReviewDecided
+                );
             let mut skipped = None;
             let action = runner.advance_noting(&mut run, facts, &mut rt.used, now_ms, &mut skipped);
             // The step the run left by a board fact on its way (one record for the edges it followed in this pass).
@@ -785,7 +917,7 @@ fn decide_step(
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: step_id.clone(),
-                    why: fact_word(facts.task),
+                    why: fact_word(facts.review.filter(|_| reviewed).unwrap_or(facts.task)),
                     went_back: run.loop_count,
                 });
             }
@@ -932,8 +1064,8 @@ fn decide_step(
                         // Refused at enable on a machine's own board (`runnable_on_node_board`); a give makes a card Doing.
                         MoveColumn::Todo | MoveColumn::Doing => None,
                     };
-                    // t-15675: a card its agent holds is Doing already; setting it aside would take it from the agent.
-                    if column != MoveColumn::Doing || facts.task != TaskFact::Held {
+                    // t-15675: Doing is where a give puts a card, so this move changes nothing: a held card stays with its agent.
+                    if column != MoveColumn::Doing {
                         set_aside = Some((task.clone(), reason));
                     }
                     taken.push(acted("moved", &run));
@@ -982,15 +1114,7 @@ fn decide_step(
                     } else {
                         NO_WAY_ON_NOTICE
                     };
-                    notices = recipients(s.team, statement, &MessageTo::Leader, s.reach)
-                        .into_iter()
-                        .map(|i| Notice {
-                            to: i.agent,
-                            node: i.node,
-                            flow: name.to_string(),
-                            text: format!("{told}{task}"),
-                        })
-                        .collect();
+                    notices = leader_notices(s, format!("{told}{task}"));
                     taken.push(acted("blocked", &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: blocked"
@@ -1003,6 +1127,17 @@ fn decide_step(
                     log.push(format!(
                         "flow: {project} {name}: task {task}: run ended ({why:?})"
                     ));
+                    // Handed to an agent outside the slot: the work goes on without the flow, and the leader hears it. Not when the
+                    // agent the flow gave the card to still has it (the work card is gone while its reviewer holds the review).
+                    if why == EndWhy::TaskGone
+                        && held_by.is_some_and(|holder| {
+                            rt.given_agent
+                                .as_deref()
+                                .is_some_and(|given| given != holder.as_str())
+                        })
+                    {
+                        notices = leader_notices(s, format!("{HANDED_ON_NOTICE}{task}"));
+                    }
                     rt.task = None;
                     rt.given_agent = None;
                     rt.review_task = None;
@@ -1298,6 +1433,172 @@ mod stop_tests {
         run
     }
 
+    /// t-15681: the card goes from its agent to another one of the slot while the run waits for the report: the run waits on, for the new
+    /// one, with the claim the board holds now. One outside the slot ends it.
+    #[test]
+    fn a_card_handed_on_inside_its_slot_stays_with_its_run() {
+        use crate::broker::{AgentInfo, Limits};
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskCreate};
+        let flow = agora_core::flow::parse(
+            b"format = 1\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"wait\"\n[[steps]]\nid = \"wait\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n",
+        )
+        .unwrap();
+        let statement = v1::FlowStatement {
+            name: "f".into(),
+            bindings: vec![v1::FlowRoleBinding {
+                slot: "d".into(),
+                to: Some(To::Role(v1::TeamRole::Developer as i32)),
+            }],
+            ..Default::default()
+        };
+        let mut team = TeamState::default();
+        for (at, name) in ["a", "b"].into_iter().enumerate() {
+            let identity = AgentIdentity {
+                node: NodeId::new("n"),
+                agent: AgentId::new(name),
+                first_run: RunId::new([at as u8 + 1; 16]),
+            };
+            crate::broker::team::set_role(&mut team, at as u64, &identity, Some(Role::Developer), None)
+                .unwrap();
+        }
+        for (to, goes_on) in [("b", true), ("x", false)] {
+            let mut mesh = Mesh::new(Limits::default());
+            for name in ["a", "b", "x"] {
+                mesh.register(AgentInfo {
+                    id: AgentId::new(name),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: name.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                });
+            }
+            let create = Edit::Create(BoardTaskCreate {
+                title: "work".into(),
+                ..Default::default()
+            });
+            let id = mesh.edit_board("p", "owner", create, 0).unwrap();
+            mesh.task_claim(&AgentId::new("a"), id.as_str()).unwrap();
+            mesh.handoff(&AgentId::new("a"), to, Some(id.as_str()), "s", &[], 0)
+                .unwrap();
+            let mut run = run_paused(None);
+            run.step = 2;
+            run.phase = Phase::Waiting { since_ms: 1 };
+            run.task_claim_revision = Some(4);
+            let mut rt = FlowRuntime::enabled([1; 32]);
+            rt.task = Some(id.as_str().into());
+            rt.given_agent = Some("a".into());
+            rt.run = Some(run);
+            let step = StepIn {
+                project: "p",
+                flow: &flow,
+                statement: &statement,
+                sha256: [1; 32],
+                expires_at_ms: u64::MAX,
+                team: &team,
+                review_on: false,
+                reopen_reported: false,
+                claim_revision: Some(7),
+                reach: Reach::Machine("n"),
+                now_ms: 1000,
+                held_elsewhere: &[],
+            };
+            if goes_on {
+                // The claim's number is not known yet: the run neither follows without it nor ends; it looks again.
+                let early = StepIn {
+                    claim_revision: None,
+                    ..step
+                };
+                let seen = decide(&early, &rt, &mesh, &mut || None, &mut Vec::new());
+                assert!(matches!(seen, Decision::Wait), "{seen:?}");
+            }
+            let decided = decide(&step, &rt, &mesh, &mut || None, &mut Vec::new());
+            let Decision::Write(w) = decided else {
+                panic!("{to}: {decided:?}");
+            };
+            let after = w.runtime;
+            if goes_on {
+                assert_eq!(after.given_agent.as_deref(), Some("b"));
+                assert_eq!(after.run.as_ref().unwrap().task_claim_revision, Some(7));
+                assert_eq!(after.run.as_ref().unwrap().step, 2);
+                let said: Vec<_> = w.taken.iter().map(|t| t.why).collect();
+                assert_eq!(said, ["handed_on"]);
+                let again = decide(&step, &after, &mesh, &mut || None, &mut Vec::new());
+                assert!(matches!(again, Decision::Wait), "{again:?}");
+            } else {
+                assert_eq!((after.task, after.run), (None, None));
+            }
+        }
+    }
+
+    /// t-15681: who has a card in another's place is judged by one and the same slot: two slots that meet at one wait never mix, and a
+    /// message on the way to the wait changes nothing.
+    #[test]
+    fn a_card_is_handed_on_only_inside_one_slot_of_a_give_that_leads_to_the_wait() {
+        let flow = agora_core::flow::parse(
+            b"format = 1\nname = \"f\"\nslots = [\"d\", \"e\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"tell\"\n[[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"given\"\nnext = \"wait\"\n[[steps]]\nid = \"wait\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\ngiven_back = \"second\"\n[[steps]]\nid = \"second\"\nkind = \"give\"\nslot = \"e\"\nnext = { to = \"wait\", max = 1 }\n",
+        )
+        .unwrap();
+        let bound = |slot: &str, role: v1::TeamRole| v1::FlowRoleBinding {
+            slot: slot.into(),
+            to: Some(To::Role(role as i32)),
+        };
+        let statement = v1::FlowStatement {
+            name: "f".into(),
+            bindings: vec![
+                bound("d", v1::TeamRole::Developer),
+                bound("e", v1::TeamRole::Reviewer),
+            ],
+            ..Default::default()
+        };
+        let mut team = TeamState::default();
+        for (at, (name, role)) in [
+            ("a", Role::Developer),
+            ("b", Role::Developer),
+            ("c", Role::Reviewer),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let identity = AgentIdentity {
+                node: NodeId::new("n"),
+                agent: AgentId::new(name),
+                first_run: RunId::new([at as u8 + 1; 16]),
+            };
+            crate::broker::team::set_role(&mut team, at as u64, &identity, Some(role), None)
+                .unwrap();
+        }
+        let step = StepIn {
+            project: "p",
+            flow: &flow,
+            statement: &statement,
+            sha256: [1; 32],
+            expires_at_ms: u64::MAX,
+            team: &team,
+            review_on: false,
+            reopen_reported: false,
+            claim_revision: Some(7),
+            reach: Reach::Machine("n"),
+            now_ms: 1000,
+            held_elsewhere: &[],
+        };
+        let mut run = run_paused(None);
+        run.step = 3;
+        run.phase = Phase::Waiting { since_ms: 1 };
+        let to = |run: &RunState, who: &str| same_slot(&step, run, "a", &AgentId::new(who));
+        assert!(
+            to(&run, "b"),
+            "a message stands between the give and the wait"
+        );
+        assert!(!to(&run, "c"), "of the other slot only");
+        // Stopped right after the give: the run stands at it.
+        run.step = 1;
+        run.phase = Phase::Given { claim_revision: 7 };
+        assert!(to(&run, "b"));
+        assert!(!to(&run, "c"));
+    }
+
     /// t-15675: a flow's move to Doing leaves a card its agent holds with that agent; a move to To do takes it back, as before.
     #[test]
     fn a_move_to_doing_never_takes_a_held_card_from_its_agent() {
@@ -1341,6 +1642,7 @@ mod stop_tests {
                 team: &TeamState::default(),
                 review_on: true,
                 reopen_reported: false,
+                claim_revision: None,
                 reach: Reach::Anywhere,
                 now_ms: 1000,
                 held_elsewhere: &[],
@@ -1380,6 +1682,14 @@ mod stop_tests {
             rt.stopped
         );
         assert!(FlowRuntime::enabled_again([4; 32], None).stopped.is_empty());
+        // t-15681: the checks of the last hour count on, so "in an hour" stays true; tasks start afresh.
+        rt.used = FlowUse {
+            tasks_taken: 4,
+            checks: vec![1, 2],
+            next_take: 0,
+        };
+        let again = FlowRuntime::enabled_again([3; 32], Some(&rt)).used;
+        assert_eq!((again.tasks_taken, again.checks), (0, vec![1, 2]));
         for n in 3..(3 + MAX_STOPPED) {
             rt.task = Some(format!("t-{n}"));
             rt.stop_task(&format!("t-{n}")).unwrap();

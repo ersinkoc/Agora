@@ -1088,6 +1088,7 @@ mod tests {
             team: &team,
             review_on: false,
             reopen_reported: false,
+            claim_revision: None,
             reach: Reach::Anywhere,
             now_ms: 1000,
             held_elsewhere: &[],

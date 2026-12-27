@@ -1638,6 +1638,14 @@ impl LocalBoards {
         })
     }
 
+    /// t-15681: the number of the claim that holds `task` now, if one does.
+    pub(super) fn claim_revision(&self, project: &str, task: &str) -> Option<u64> {
+        self.committed_rows
+            .get(task)
+            .filter(|row| row.project == project && row.state == State::Claimed)
+            .and_then(|row| row.assignment_revision)
+    }
+
     /// The same claim this run assigned produced the card's report, on a board without Review.
     pub(super) fn flow_report_is_current(&self, project: &str, task: &str, revision: u64) -> bool {
         self.without_review(project)

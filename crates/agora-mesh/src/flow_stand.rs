@@ -1,0 +1,421 @@
+//! t-15681: a flow that stands still says so. Every pause of a run that is not the owner's own Stop, and a card the flow could give to
+//! nobody for [`UNGIVEN_MS`], is told to the project's leader once for its cause; and a flow's notice whose agent could not be reached is
+//! kept and sent again for [`OWED_MS`]. Both boards' writers use it ([`Standing`]), so a machine's own flow and a shared one say the same.
+//!
+//! Kept in memory, never in the board: after a restart what still stands still is told once more, which is true then too.
+
+use std::collections::BTreeMap;
+
+use agora_core::flow::{Flow, Kind};
+use agora_core::flow_run::Phase;
+use agora_protocol::v1::{FlowState, FlowStatement};
+
+use crate::flow_drive::{FlowRuntime, Notice};
+
+/// How long a card waits for an agent before the leader is told.
+pub const UNGIVEN_MS: u64 = 10 * 60 * 1000;
+/// How long a notice that reached nobody is tried again, and how often.
+pub const OWED_MS: u64 = 60 * 60 * 1000;
+const RETRY_MS: u64 = 10 * 1000;
+/// The most notices kept; the oldest goes first.
+const MAX_OWED: usize = 64;
+
+/// The least the two clocks of [`Awake`] must part for it to count: passes are a second apart, and a busy machine is late by less.
+const SLEPT_MS: u64 = 5_000;
+
+/// t-15681: tells the time a machine slept, or its clock was set, between two passes of its flows, so that a wait's seconds count only
+/// while it is awake (as t-14364 for a check's limit).
+#[derive(Debug, Default)]
+pub struct Awake {
+    last: Option<(u64, std::time::Duration)>,
+}
+
+impl Awake {
+    /// How much further the wall clock went than the time awake since the last pass, in milliseconds: a sleep or a clock set forward is
+    /// positive, a clock set back negative; `None` for less than [`SLEPT_MS`] and at the first pass.
+    pub fn parted(&mut self, now_ms: u64, awake: std::time::Duration) -> Option<i64> {
+        let (wall, up) = self.last.replace((now_ms, awake))?;
+        let went = i64::try_from(now_ms)
+            .ok()?
+            .checked_sub(i64::try_from(wall).ok()?)?;
+        let ran = i64::try_from(awake.saturating_sub(up).as_millis()).ok()?;
+        let parted = went.checked_sub(ran)?;
+        (parted.unsigned_abs() >= SLEPT_MS).then_some(parted)
+    }
+}
+
+/// The cause a flow stands still for: the task, the step and the word (a pause's [`FlowRuntime::paused_why`], or `ungiven`).
+type Cause = (String, usize, &'static str);
+
+/// A project and a flow's hash.
+type Key = (String, [u8; 32]);
+
+#[derive(Debug)]
+struct Seen {
+    cause: Cause,
+    /// The statement's nonce: each time the owner enables the flow is told anew, also when it stands still at once for the same cause.
+    enable: String,
+    since_ms: u64,
+    told: bool,
+    /// Tried and not sent: not before this.
+    again_ms: u64,
+}
+
+#[derive(Debug)]
+struct Owed {
+    notice: Notice,
+    until_ms: u64,
+    again_ms: u64,
+}
+
+/// What a board's writer last saw and told of its flows that stand still, and the notices it still owes.
+#[derive(Debug, Default)]
+pub struct Standing {
+    seen: BTreeMap<Key, Seen>,
+    owed: Vec<Owed>,
+}
+
+fn cause(flow: &Flow, rt: &FlowRuntime) -> Option<Cause> {
+    // Between two cards, the tasks or the time its owner allowed used up: it takes no more.
+    if rt.task.is_none() {
+        let why = match rt.state {
+            FlowState::BudgetSpent => "tasks",
+            FlowState::Expired => "expired",
+            _ => return None,
+        };
+        return Some((String::new(), 0, why));
+    }
+    let task = rt.task.clone()?;
+    let run = rt.run.as_ref()?;
+    match rt.paused_why() {
+        "stopped" => None,
+        "" if rt.state == FlowState::Enabled
+            && matches!(run.phase, Phase::At)
+            && matches!(
+                flow.steps.get(run.step).map(|s| &s.kind),
+                Some(Kind::Give { .. })
+            ) =>
+        {
+            Some((task, run.step, "ungiven"))
+        }
+        "" => None,
+        why => Some((task, run.step, why)),
+    }
+}
+
+/// What the leader is told: why, and what goes on from there. The leader is an agent, so the words are fixed English, as every text a
+/// flow sends to agents is.
+fn text(cause: &Cause) -> String {
+    let (task, _, why) = cause;
+    if task.is_empty() && *why == "expired" {
+        return "The time the owner allowed the flow is over, and it takes no more tasks. It goes on when the person who started it starts \
+                it again."
+            .to_string();
+    }
+    if task.is_empty() {
+        return "The flow has done all the tasks its owner allowed and takes no more. It goes on when the person who started it starts it \
+                again."
+            .to_string();
+    }
+    let because = match *why {
+        "ungiven" => {
+            return format!(
+                "The flow has waited ten minutes to give a task, and no agent it may give it to is free or running. It goes on by itself \
+                 when one is: {task}"
+            )
+        }
+        "checks" => {
+            return format!(
+                "The flow has paused at a task, because it has used up its checks for this hour. It goes on when the person who started it \
+                 starts it again, but only once an hour has passed since those checks; before that it pauses again: {task}"
+            )
+        }
+        "tasks" => "it has used up the tasks its owner allowed",
+        "steps" => "this task has used up the steps its owner allowed",
+        "expired" => "the time its owner allowed is over",
+        "lost" => "the result of a check was lost",
+        "confinement" => "the machine cannot run a check with this agent's restrictions",
+        "checkout" => "the machine could not tell which folder a check belongs to",
+        "start" => "a check could not be started",
+        "inconsistent" => "its state does not fit its steps",
+        _ => "the machine or the board refused its next step",
+    };
+    format!(
+        "The flow has paused at a task, because {because}. It goes on when the person who started it starts it again: {task}"
+    )
+}
+
+impl Standing {
+    /// The text to tell the leader about `project`'s flow `sha256` now, if it stands still for a cause not told yet. The caller sends it
+    /// and says so with [`Self::told`]; one not sent is due again after a while.
+    pub fn due(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        flow: &Flow,
+        statement: &FlowStatement,
+        rt: &FlowRuntime,
+        now_ms: u64,
+    ) -> Option<String> {
+        let key = (project.to_string(), sha256);
+        let Some(cause) = cause(flow, rt) else {
+            self.seen.remove(&key);
+            return None;
+        };
+        let fresh = || Seen {
+            cause: cause.clone(),
+            enable: statement.nonce.clone(),
+            since_ms: now_ms,
+            told: false,
+            again_ms: 0,
+        };
+        let seen = self.seen.entry(key).or_insert_with(fresh);
+        if seen.cause != cause || seen.enable != statement.nonce {
+            *seen = fresh();
+        }
+        // A clock set back starts the wait again rather than making it longer.
+        seen.since_ms = seen.since_ms.min(now_ms);
+        let waited = cause.2 != "ungiven" || now_ms >= seen.since_ms.saturating_add(UNGIVEN_MS);
+        if seen.told || !waited || now_ms < seen.again_ms.min(now_ms.saturating_add(RETRY_MS)) {
+            return None;
+        }
+        seen.again_ms = now_ms.saturating_add(RETRY_MS);
+        Some(text(&cause))
+    }
+
+    /// What [`Self::due`] gave for this flow was sent (or there is no leader to send it to).
+    pub fn told(&mut self, project: &str, sha256: [u8; 32]) {
+        if let Some(seen) = self.seen.get_mut(&(project.to_string(), sha256)) {
+            seen.told = true;
+        }
+    }
+
+    /// The machine slept or its clock was set ([`Awake::parted`]): a card nobody takes waits its ten minutes awake.
+    pub fn slept(&mut self, parted_ms: i64) {
+        for seen in self.seen.values_mut() {
+            seen.since_ms = seen.since_ms.saturating_add_signed(parted_ms);
+        }
+    }
+
+    /// This flow holds no card, so it stands still for nothing.
+    pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
+        self.seen.remove(&(project.to_string(), sha256));
+    }
+
+    /// Keeps only the flows in force.
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+        self.seen
+            .retain(|(project, sha256), _| in_force(project, sha256));
+    }
+
+    /// Keeps a notice that reached nobody.
+    pub fn owe(&mut self, notice: Notice, now_ms: u64) {
+        if self.owed.len() == MAX_OWED {
+            self.owed.remove(0);
+        }
+        self.owed.push(Owed {
+            notice,
+            until_ms: now_ms.saturating_add(OWED_MS),
+            again_ms: now_ms.saturating_add(RETRY_MS),
+        });
+    }
+
+    /// Sends what is owed with `send`, which says whether it went; what did not is tried again until its time is over.
+    pub fn pay(&mut self, now_ms: u64, mut send: impl FnMut(&Notice) -> bool) {
+        self.owed.retain_mut(|o| {
+            if now_ms >= o.until_ms {
+                return false;
+            }
+            if now_ms < o.again_ms {
+                return true;
+            }
+            o.again_ms = now_ms.saturating_add(RETRY_MS);
+            !send(&o.notice)
+        });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use agora_core::flow_run::{Budget, FlowUse, Pause, Runner};
+    use agora_core::{AgentId, NodeId};
+
+    const P: &str = "p";
+    const SHA: [u8; 32] = [3; 32];
+
+    fn standing_at_a_give() -> (Flow, FlowRuntime) {
+        let flow = agora_core::flow::parse(
+            b"format = 1\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"take\"\n",
+        )
+        .unwrap();
+        let run = Runner {
+            flow: &flow,
+            budget: Budget::resolve(0, 0, 0).unwrap(),
+            expires_at_ms: u64::MAX,
+            sends_reported_back: false,
+        }
+        .start(&mut FlowUse::default());
+        let mut rt = FlowRuntime::enabled(SHA);
+        rt.task = Some("t-1".into());
+        rt.run = Some(run);
+        (flow, rt)
+    }
+
+    /// The owner's statement of the `n`th enable.
+    fn by(n: u8) -> FlowStatement {
+        FlowStatement {
+            nonce: n.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_sleep_and_a_clock_that_was_set_are_told_from_time_that_passed() {
+        let s = std::time::Duration::from_secs;
+        let mut a = Awake::default();
+        assert_eq!(a.parted(1_000_000, s(10)), None, "the first pass");
+        assert_eq!(a.parted(1_001_000, s(11)), None);
+        assert_eq!(a.parted(1_005_000, s(12)), None, "a late pass is no sleep");
+        assert_eq!(
+            a.parted(8_206_000, s(13)),
+            Some(7_200_000),
+            "two hours asleep"
+        );
+        assert_eq!(a.parted(8_207_000, s(14)), None, "counted once");
+        assert_eq!(
+            a.parted(4_608_000, s(15)),
+            Some(-3_600_000),
+            "set back an hour"
+        );
+    }
+
+    #[test]
+    fn a_pause_is_told_once_for_each_cause_and_never_the_owners_own_stop() {
+        let (flow, mut rt) = standing_at_a_give();
+        let mut s = Standing::default();
+        for (n, why) in [
+            Pause::StepsSpent,
+            Pause::ChecksSpent,
+            Pause::CheckLost,
+            Pause::Refused,
+            Pause::Inconsistent,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = 1_000_000 * (n as u64 + 1);
+            rt.run.as_mut().unwrap().paused = Some(why);
+            let text = s.due(P, SHA, &flow, &by(1), &rt, now).unwrap();
+            assert!(text.ends_with(": t-1"), "{text}");
+            assert_eq!(
+                s.due(P, SHA, &flow, &by(1), &rt, now + 1),
+                None,
+                "not in every pass"
+            );
+            assert!(
+                s.due(P, SHA, &flow, &by(1), &rt, now + RETRY_MS).is_some(),
+                "not sent: tried again"
+            );
+            s.told(P, SHA);
+            assert_eq!(
+                s.due(P, SHA, &flow, &by(1), &rt, now + 100_000),
+                None,
+                "{why:?}"
+            );
+        }
+        let mut done = FlowRuntime::enabled(SHA);
+        assert_eq!(
+            s.due(P, SHA, &flow, &by(1), &done, 8_000_000),
+            None,
+            "it waits for a card"
+        );
+        done.move_to(FlowState::BudgetSpent);
+        assert!(s.due(P, SHA, &flow, &by(1), &done, 8_000_001).is_some());
+        rt.move_to(FlowState::Stopped);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 9_000_000), None);
+    }
+
+    /// The checks of the last hour still count when the owner enables the flow again at once: it pauses again, and that is told again.
+    #[test]
+    fn a_flow_enabled_again_that_pauses_again_at_once_is_told_again() {
+        let (flow, mut rt) = standing_at_a_give();
+        let mut s = Standing::default();
+        rt.run.as_mut().unwrap().paused = Some(Pause::ChecksSpent);
+        let text = s.due(P, SHA, &flow, &by(1), &rt, 1000).unwrap();
+        assert!(text.contains("only once an hour has passed"), "{text}");
+        s.told(P, SHA);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_000), None);
+        assert!(s.due(P, SHA, &flow, &by(2), &rt, 900_001).is_some());
+    }
+
+    /// A flow whose time ends between two cards says so, once.
+    #[test]
+    fn a_flow_that_ends_with_no_card_in_hand_is_told_once() {
+        let (flow, _) = standing_at_a_give();
+        let mut rt = FlowRuntime::enabled(SHA);
+        let mut s = Standing::default();
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 1000), None);
+        rt.move_to(FlowState::Expired);
+        let text = s.due(P, SHA, &flow, &by(1), &rt, 2000).unwrap();
+        assert!(text.starts_with("The time the owner allowed"), "{text}");
+        s.told(P, SHA);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_000), None);
+        rt.move_to(FlowState::Stopped);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_001), None);
+    }
+
+    #[test]
+    fn a_night_asleep_is_not_ten_minutes_waited() {
+        let (flow, rt) = standing_at_a_give();
+        let mut s = Standing::default();
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 1000), None);
+        let night = 8 * 60 * 60 * 1000;
+        s.slept(night as i64);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 1000 + night), None);
+        let waited = 1000 + night + UNGIVEN_MS;
+        assert!(s.due(P, SHA, &flow, &by(1), &rt, waited).is_some());
+    }
+
+    #[test]
+    fn a_card_nobody_takes_is_told_after_ten_minutes_and_again_only_after_it_went_on() {
+        let (flow, mut rt) = standing_at_a_give();
+        let mut s = Standing::default();
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 1000), None);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 999 + UNGIVEN_MS), None);
+        assert!(s
+            .due(P, SHA, &flow, &by(1), &rt, 1000 + UNGIVEN_MS)
+            .is_some());
+        s.told(P, SHA);
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 9 * UNGIVEN_MS), None);
+        // Given, then the next card waits: its own ten minutes.
+        rt.task = Some("t-2".into());
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 9 * UNGIVEN_MS), None);
+        assert!(s.due(P, SHA, &flow, &by(1), &rt, 10 * UNGIVEN_MS).is_some());
+    }
+
+    #[test]
+    fn a_notice_that_reached_nobody_is_sent_once_when_its_agent_is_back_and_not_kept_for_ever() {
+        let notice = Notice {
+            to: AgentId::new("lead"),
+            node: NodeId::new("n"),
+            flow: "f".into(),
+            text: "t".into(),
+        };
+        let mut s = Standing::default();
+        s.owe(notice.clone(), 0);
+        let mut sent = Vec::new();
+        s.pay(1, |_| panic!("too soon"));
+        s.pay(RETRY_MS, |_| false);
+        s.pay(2 * RETRY_MS, |n| {
+            sent.push(n.clone());
+            true
+        });
+        s.pay(3 * RETRY_MS, |_| panic!("once"));
+        assert_eq!(sent, std::slice::from_ref(&notice));
+        s.owe(notice, 0);
+        s.pay(OWED_MS, |_| panic!("its time is over"));
+        assert!(s.owed.is_empty());
+    }
+}

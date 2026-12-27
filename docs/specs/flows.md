@@ -172,8 +172,21 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
   finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
 - **A review its agent left** (its session ended, or the give never reached it: the review card is open again with no reason) goes to an agent
-  of the slot again by itself, another one first, at most three times in a run; then its `given_back` way, by default the leader told. An
+  of the slot again by itself, another one first, at most three times at one review step of a run; then its `given_back` way, by default the leader told. An
   agent that gives a review back says why, and that takes the `given_back` way at once.
+- **A card handed on** (an agent's handover, the leader's or the owner's transfer) to an agent the flow could have given it to at that step
+  stays with its run, which now waits for the new one. Handed to anybody else it leaves the run: the run ends and the leader is told (t-15681).
+
+**A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
+owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the
+project's leader, once for each cause. What was told is kept in memory: after a restart what still stands still is told once more. A notice
+that reached nobody is tried again for an hour. The same line of the log is written once, not at each pass. The flow keeps no other promise
+to go on: a pause ends only when the owner enables the flow again. That gives a fresh number of tasks and steps, while the checks of the
+last hour still count: a flow that paused for its checks goes on only once an hour has passed since them, and before that it pauses, and says
+so, again. A card that lies open with no reason is given again.
+
+**Seconds count while the machine is awake.** A `wait`'s `seconds` leave out the time the machine that keeps the board slept, and a clock that
+was set (t-15681, `Awake`); the time it was off counts.
 
 **A give** (t-6003 S3b-3b) is a leader's give (ADR-0155) made by the flow: the node checks the machine's `flow` policy (`give` or
 `give_and_check`) and the owner's statement again, then gives the card to the first of the slot's agents of this machine (a role's
@@ -188,7 +201,8 @@ reason the card was given back with is cleared. The prompt is the task's, then t
 - The policy, or only agents that act without asking: the run pauses (refused), as does a claim the board refuses (the card not open,
   waiting on another).
 - A card open again with no reason after the flow gave it (its prompt did not reach the agent, or a person took it back) is read as
-  given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself. This
+  given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself; the owner enabling a flow
+  that stood still is the word for giving it again (t-15681). This
   is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
   the run nor gives the card again.
 - **A shared give is recorded before the card is claimed** (t-15678), since a check runs only for the agent recorded. When the record

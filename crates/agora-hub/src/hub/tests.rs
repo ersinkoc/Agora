@@ -3187,6 +3187,15 @@ pub(super) mod hub_tests {
             }
             got
         };
+        // How many of them say that the flow stands still until its owner starts it again.
+        let stops = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let told = posts(rx);
+            told.iter()
+                .filter(|(to, text, ..)| {
+                    to == "lead" && text.contains("when the person who started it starts it again")
+                })
+                .count()
+        };
         // ADR-0176 (t-6467 step 3): the shared flow's use as the hub's view keeps it from its runner's own `FlowUseChanged`.
         let used = |hub: &Hub| {
             hub.view()
@@ -3284,6 +3293,9 @@ pub(super) mod hub_tests {
             (f.run.state, f.run.task.as_deref(), f.by.as_str()),
             (v::FlowState::Enabled, Some("t-1"), "owner")
         );
+        // t-15681: a card nobody holds waits by the clock, also while the hub's machine sleeps.
+        hub.flows_slept(2000);
+        assert_eq!(hub.boards.flow("p").unwrap().1, f);
         let other = rusqlite::Connection::open(&path).unwrap();
         other
             .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
@@ -3334,6 +3346,10 @@ pub(super) mod hub_tests {
             hub.flow_relay("p")
         );
         assert_eq!(hub.drive_shared_flows(now + 13_000), 0, "spent");
+        // t-15681: the leader is told that the flow stands still, once.
+        assert_eq!(stops(&mut rx), 1);
+        hub.drive_shared_flows(now + 13_500);
+        assert_eq!(stops(&mut rx), 0);
         // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
         // expires.
         let _ = hub.board_call("n2", &call("task_create", r#"{"title":"Third"}"#), now);
@@ -3355,11 +3371,21 @@ pub(super) mod hub_tests {
             Some(&(v::FlowState::Expired as i32, String::new()))
         );
         assert_eq!(used(&hub), None, "gone with the flow");
+        assert_eq!(stops(&mut rx), 1, "its time is over: told, once");
         // Enabled again, its run goes on; with the signing device gone from this hub, it waits for the owner, refused, and takes
         // nothing more.
         hub.shared_flow_command(&signed(4, real + 30 * 60 * 1000), "owner", now)
             .unwrap()
             .unwrap();
+        // t-15681: with an agent at the card, the time asleep does not count into its wait.
+        let _ = hub.board_call("n2", &call("task_claim", r#"{"task_id":"t-3"}"#), now);
+        let since = || match hub.boards.flow("p").unwrap().1.run.run.unwrap().phase {
+            agora_core::flow_run::Phase::Waiting { since_ms } => since_ms,
+            other => panic!("{other:?}"),
+        };
+        let waits_since = since();
+        hub.flows_slept(2000);
+        assert_eq!(since(), waits_since + 2000);
         // Revoked (as `agora hub devices revoke` leaves it): no longer the owner's device here.
         other
             .execute_batch("UPDATE user_devices SET revoked_ms = 1 WHERE device_id = 'd1';")
@@ -3379,6 +3405,7 @@ pub(super) mod hub_tests {
             )
         );
         assert_eq!(hub.drive_shared_flows(now + 15_000), 0);
+        assert_eq!(stops(&mut rx), 1, "a paused task is told, once");
         assert_eq!(steps(&hub, "t-3").len(), before);
         drop(hub);
         let _ = std::fs::remove_dir_all(&dir);

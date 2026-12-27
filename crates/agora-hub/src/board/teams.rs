@@ -613,6 +613,41 @@ impl super::Boards {
         Some((team.grant()?.version, user))
     }
 
+    /// t-15681: a wait of `project`'s flow `sha256` starts `parted_ms` later, as the machine slept that long.
+    pub(crate) fn flow_slept(&self, project: &str, sha256: &[u8; 32], parted_ms: i64) {
+        let Some((_, before)) = self.flow_by(project, sha256) else {
+            return;
+        };
+        let after = {
+            let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+            boards
+                .get(project)
+                .and_then(|mesh| before.run.slept(parted_ms, mesh, project))
+        };
+        if let Some(run) = after {
+            self.set_flow(project, Some(HubFlow { run, by: before.by }));
+        }
+    }
+
+    /// The projects of the loaded boards that keep a flow.
+    pub(crate) fn flow_projects(&self) -> Vec<String> {
+        let flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        flows.keys().cloned().collect()
+    }
+
+    /// t-15681: `run`, enabled again by the owner, gives its card again when it lies open on `project`'s board with no reason.
+    pub(crate) fn give_again(
+        &self,
+        project: &str,
+        flow: &agora_core::flow::Flow,
+        run: &mut FlowRuntime,
+    ) {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mesh) = boards.get(project) {
+            run.give_again(flow, mesh, project);
+        }
+    }
+
     /// ADR-0169 Amendment A (t-6269 S3d-2b): what one of `project`'s flows has done and who enabled it, kept under its own hash
     /// (ADR-0169 Amendment D: the project's other flows keep theirs); `None` forgets every flow of the project.
     pub(crate) fn set_flow(&self, project: &str, flow: Option<HubFlow>) {

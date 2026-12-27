@@ -34,13 +34,14 @@ export type FlowStepKind = FlowStep['kind'];
 export interface Flow { name: string; slots: string[]; steps: FlowStep[] }
 
 /** ADR-0169 Amendment D (t-11088), as `agora_core::flow::overlap`: the first take step of `next` that could take a card a take step of one
- *  of `others` could take, the same column and the same label or either without one, with the other flow's name. The writer and each
+ *  of `others` could take, the same column and the same label (without case or outer spaces) or either without one, with the other flow's name. The writer and each
  *  node refuse such a flow (`flow.overlap`); the window says it before signing. A flow it replaces is left out of `others`. */
 export function flowOverlap(next: Flow, others: readonly { name: string; flow: Flow }[]): { flow: string; step: string } | undefined {
   const takes = (f: Flow) => f.steps.flatMap((s) => (s.kind === 'take' ? [s] : []));
+  const plain = (label: string) => label.trim().toLowerCase();
   for (const step of takes(next)) {
     for (const other of others) {
-      if (takes(other.flow).some((o) => o.column === step.column && (o.label === undefined || step.label === undefined || o.label === step.label))) {
+      if (takes(other.flow).some((o) => o.column === step.column && (o.label === undefined || step.label === undefined || plain(o.label) === plain(step.label)))) {
         return { flow: other.name, step: step.id };
       }
     }

@@ -699,10 +699,15 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
     let _ = tokio::task::spawn_blocking(move || loading.load_enabled_flow_boards(now_ms())).await;
     let mut tick = tokio::time::interval(crate::hub::FLOW_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut clock = agora_mesh::flow_stand::Awake::default();
     loop {
         tick.tick().await;
         let driven = Arc::clone(&hub);
+        let parted = clock.parted(now_ms(), agora_platform::awake());
         let _ = tokio::task::spawn_blocking(move || {
+            if let Some(parted) = parted {
+                driven.flows_slept(parted);
+            }
             driven.drive_shared_flows(now_ms());
             // ADR-0191 (t-11005): a check no run waits on any more is ended on its machine.
             driven.end_unwaited_checks(now_ms());

@@ -109,5 +109,8 @@ describe('flows that could take the same card (ADR-0169 Amendment D, t-11088 c3;
     expect(flowOverlap(any, [{ name: 'features', flow: feature }, { name: 'bugs', flow: bug }])).toEqual({ flow: 'features', step: 'take-0' });
     expect(flowOverlap(bug, [{ name: 'features', flow: feature }, { name: 'unblock', flow: blockedBug }])).toBeUndefined();
     expect(flowOverlap(bug, [])).toBeUndefined();
+    // As the board reads labels: without case or outer spaces.
+    const shouted: Flow = { ...bug, name: 'shouted', steps: bug.steps.map((s) => (s.kind === 'take' ? { ...s, label: ' BUG ' } : s)) };
+    expect(clash(bug, shouted)).toEqual({ flow: 'shouted', step: 'take-0' });
   });
 });

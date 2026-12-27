@@ -552,7 +552,7 @@ signature holds in (`flow::enables`): a v1 one replaces every flow in force, a v
 the flow it names (one not in force: `flow.stale_version`); a pinned enable replaces them all in its own domain, so a replaced hash beside it
 is refused. An addition or a replacement is taken only where every machine online running the project's agents agreed `flow.many.v1`,
 and at least one does (`protocol.capability_missing` otherwise; the hub does not offer it before b3c, so none is taken yet). The flows
-whose run ended (stopped or expired; not one paused at its budget, which resumes by itself) leave the team with it; the new flow is
+whose run ended (stopped or expired; not one paused at its budget, which waits for the owner to enable it again) leave the team with it; the new flow is
 compared with the flows staying in force (`flow.overlap`), and a ninth is refused (`flow.too_many`, limit 8). The flows that left are
 told replaced, then the new one enabled, so an older window's single flow ends on the new one; a give one of them had on its way is
 forgotten and a check it had out is ended. A machine that was offline at the enable and comes back without `flow.many.v1` knows only the
@@ -571,15 +571,15 @@ included, never with a task), as on the hub. The node's own board takes the owne
 same version, with `flow.overlap`, `flow.too_many` and `flow.stale_version` as on the hub; a node vouches for a kept statement in either
 domain, and a limited device is forbidden in both. It needs no agreement: the node is the only machine its own board runs on. A shared
 project's flows (b4c): the hub relays each flow in force to a node that agreed `flow.many.v1`, in the order enabled and each as the owner
-signed it (one stopped or expired as its `FlowStop`, one paused at its budget as its enable, so it resumes), and to an older node the
+signed it (one stopped or expired as its `FlowStop`, one paused at its budget as its enable, so it stays in force), and to an older node the
 flow enabled last only. The node keeps every one under `many_projects` in `hub-teams.json`, a key an older node refuses, so it never
 keeps one flow of several (agent-249's rules): a statement replacing a flow it never kept is taken as an addition only when newer than
 every flow kept (a node that came late), the same flow at the same or an older version changes nothing, a flow told stopped or replaced
 is remembered at its version (at most 32 such marks) so the hub cannot bring it back as it was, and a v1 statement replaces them all,
 nothing made before it coming back. A give or a check names its flow by hash and is judged against that flow; one naming a flow not
 kept, with others kept, is `flow.stale_version`. Each flow's checks have their own allowance. A node with a mesh offers `flow.many.v1`
-from this step, whatever its policy. A flow paused at its budget is relayed as its enable, never as a stop, since the pause lasts only
-until the budget's hour turns; a check already running on a node for it finishes, as a pause stops new steps, not the one in flight. A
+from this step, whatever its policy. A flow paused at its budget is relayed as its enable, never as a stop: it stays
+in force until the owner enables it again; a check already running on a node for it finishes, as a pause stops new steps, not the one in flight. A
 node downgraded and upgraded again forgets its marks, and one drops its oldest mark after 32 newer ends, so a hub could relay an ended
 flow back to it until the owner's next statement; both need a hostile hub as well. The window's model (c1): it asks for every flow
 (`Subscribe.many_flows`) and keeps a board's flows as the hub's view does, the one enabled last with the others in force beside it in the
