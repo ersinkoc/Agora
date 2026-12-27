@@ -43,12 +43,15 @@ try {
   // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen. And a chat agent whose kind
   // says `acp` (the fake ACP agent beside the agora the harness runs): its composer's Add images is reached on its screen (step 2b).
   const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  // Use the runtime running this walk. A missing sh hides the two terminal kinds on Windows
+  // and makes the seed jobs end before they can write any output.
+  const idle = [process.execPath, '-e', 'setTimeout(() => {}, 600000)'];
   // ADR-0197 (t-12005): the owner turned jobs on (uncapped: the rows are about the window, not this machine's memory caps), so a
   // machine's Jobs, a job's Output and an agent's jobs line can be reached.
   stack = await startStack({ groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
     // A scratch terminal kind that accepts a private system prompt. The draft check never starts it.
-    'prompt.toml': 'kind = "prompt-agent"\ndisplay_name = "Prompt agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[resume]\nargv = ["sh", "{session_id}"]\n[sessions]\nglob = "{home}/scratch/*.jsonl"\nid = "sessionId"\ncwd = "cwd"\nlaunch_args = true\nappend_system_prompt = true\n',
-    'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
+    'prompt.toml': `kind = "prompt-agent"\ndisplay_name = "Prompt agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify(idle)}\n[resume]\nargv = ${JSON.stringify([...idle, '{session_id}'])}\n[sessions]\nglob = "{home}/scratch/*.jsonl"\nid = "sessionId"\ncwd = "cwd"\nlaunch_args = true\nappend_system_prompt = true\n`,
+    'pasting.toml': `kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify(idle)}\n[paste]\nimage = "path"\n`,
     'last-output.toml': `kind = "last-output"\ndisplay_name = "Last output"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify([fake, '--script', join(root, 'crates/agora-fake-agent/fixtures/working-blocked-idle.toml')])}\n`,
     'session.toml': `kind = "session-agent"\ndisplay_name = "Session agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp', '--start-bypass'])} }\n`,
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n[[launch.setting]]\nid = "effort"\nlabel = "setting-effort"\nargs = ["--effort", "{value}"]\nvalues = ["low", "high"]\n`,
@@ -274,12 +277,12 @@ try {
         if (Array.isArray(tools)) listed++;
         if (Array.isArray(tools) && tools.some(t => t.name === 'job_submit')) {
           // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
-          const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
+          const quick = await jobs.tool('job_submit', { argv: [process.execPath, '-e', 'console.log("done")'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
           if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
           const endedJob = await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
           if (endedJob?.job_id !== quick.job_id || endedJob.state !== 'done') throw new Error('seed job_wait: ' + JSON.stringify(endedJob));
           // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
-          submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
+          submitted = await jobs.tool('job_submit', { argv: [process.execPath, '-e', 'console.log("started"); setTimeout(() => {}, 600000)'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
           if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
         }
       } finally { jobs.close(); }
