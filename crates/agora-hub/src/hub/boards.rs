@@ -1352,7 +1352,7 @@ impl Hub {
         settings.extend(draft);
         // t-15676: what the give's prompt says of a review: the task the card reviews, for a review a flow made, and the refused
         // review's task and its reviewer's reason, for work sent back.
-        let (mut flow_reviews, mut refused_review) = (None, None);
+        let (mut flow_reviews, mut refused_review, mut given_back) = (None, None, None);
         // S3d-3b: the claim a flow's give made stores the run with the give in it, and the steps it took, in its own transaction.
         if let (Some(bound), Some(task)) = (&flow_give, task) {
             let agent = crate::projection::qualified(node, &call.from_agent);
@@ -1375,6 +1375,9 @@ impl Hub {
                         .filter(|_| by_flow)
                         .map(|id| id.as_str().to_owned())
                 });
+                let (reason, mut cleared) = self.boards.flow_take_given_back(project, task);
+                given_back = reason;
+                events.append(&mut cleared);
                 refused_review = bound.before.review_task.as_deref().and_then(|review| {
                     let reason = self.boards.flow_refused_review(project, review, task)?;
                     Some((review.to_owned(), reason))
@@ -1459,6 +1462,9 @@ impl Hub {
                     if let Some((review, reason)) = &refused_review {
                         answer["flow_review_task"] = serde_json::json!(review);
                         answer["flow_review_note"] = serde_json::json!(reason);
+                    }
+                    if let Some(reason) = &given_back {
+                        answer["flow_given_back"] = serde_json::json!(reason);
                     }
                     if let Some(reviews) = &flow_reviews {
                         answer["flow_reviews"] = serde_json::json!(reviews);

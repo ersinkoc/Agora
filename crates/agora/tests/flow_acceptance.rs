@@ -98,7 +98,8 @@ fn without_review() -> String {
 const ALL_THE_WAY: &str = "[flow accept] A card went all the way.";
 const REFUSED: &str = "the machine or the board refused its next step";
 const BLOCKED: &str =
-    "[flow accept] The flow moved this task to Blocked and stopped working on it: ";
+    "[flow accept] The flow moved this task to Blocked and stopped working on it. If its agent gave it back, the reason is on the card. \
+     The flow takes it again only when the person moves it to To do: ";
 
 /// Something a row can take away and bring back. While it is away every other look at it waits, so only rows that run alone do that.
 struct Held<T>(RwLock<Option<T>>);
@@ -303,7 +304,17 @@ impl Hand {
             .iter()
             .filter_map(|m| m["body"].as_str())
             .filter(|b| b.starts_with("[flow "))
-            .map(str::to_string)
+            .map(|b| match b.strip_prefix(ALL_THE_WAY) {
+                // t-15894: a message step's text names its task after it; the rows compare the owner's words.
+                Some(task) => {
+                    let id = task
+                        .strip_prefix(" (task t-")
+                        .and_then(|t| t.strip_suffix(')'));
+                    assert!(id.is_some_and(|n| n.parse::<u64>().is_ok()), "{b}");
+                    ALL_THE_WAY.to_string()
+                }
+                None => b.to_string(),
+            })
             .collect()
     }
 }

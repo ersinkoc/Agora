@@ -22,12 +22,17 @@ use crate::flow_word::StepWord;
 /// The reason a flow's Blocked carries (fixed text: the window shows it as the flow's, ADR-0169).
 pub const BLOCKED_REASON: &str = "blocked";
 /// The leader's notice when the flow blocks a card (a loop used up, or a card given back with nowhere set to go).
-const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it: ";
+const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it. If its agent gave it back, the reason is on the card. The flow takes it \
+     again only when the person moves it to To do: ";
 /// t-15675: the same when the work was reported, so its card stays where it is: why the flow stopped, by what the run last met.
 const REVIEW_LOST_NOTICE: &str =
     "No reviewer finished the review of this task, so the flow stopped working on it. Its card stays where it is: ";
 const NO_WAY_ON_NOTICE: &str =
-    "The flow has no way on for this task, so it stopped working on it. Its card stays where it is: ";
+    "The flow has no way on for this task, so it stopped working on it. Its card stays where it is, for the person to decide: ";
+/// t-15894: the same when a reviewer did finish, and sent the work back.
+const REVIEW_BACK_NOTICE: &str =
+    "A reviewer sent the work on this task back, and the flow has no step for that, so it stopped working on it. The reason is on the \
+     review task. Its card stays where it is, for the person to decide: ";
 /// t-15681: the agent that held the flow's task handed it to one the flow would not have given it to: the flow is not its task's any more.
 const HANDED_ON_NOTICE: &str =
     "This task was handed to an agent outside the flow, so the flow stopped working on it. Nothing it still had to do will happen by itself: ";
@@ -36,7 +41,8 @@ const NOT_CONFIRMED_NOTICE: &str =
     "The flow was confirmed without the agent that has this task, so the flow stopped working on it. It stays with its agent: ";
 /// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
 const SPENT_NOTICE: &str =
-    "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
+    "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used. It goes on by itself when \
+     one of them has room again: ";
 
 /// The posts to `project`'s leader about a `task` whose run ended [`StepWord::AgentNotConfirmed`].
 pub fn not_confirmed_notices(
@@ -1261,7 +1267,8 @@ fn decide_step(
                             to: i.agent,
                             node: i.node,
                             flow: name.to_string(),
-                            text: text.clone(),
+                            // t-15894: the owner's words are fixed, so the task they are about is said after them.
+                            text: format!("{text} (task {task})"),
                         })
                         .collect();
                     if to == MessageTo::Person {
@@ -1288,7 +1295,9 @@ fn decide_step(
                     let told = if !reported {
                         set_aside = Some((task.clone(), Some(BLOCKED_REASON)));
                         BLOCKED_NOTICE
-                    } else if matches!(facts.review, Some(TaskFact::GivenBack | TaskFact::Left)) {
+                    } else if facts.review == Some(TaskFact::GivenBack) {
+                        REVIEW_BACK_NOTICE
+                    } else if facts.review == Some(TaskFact::Left) {
                         REVIEW_LOST_NOTICE
                     } else {
                         NO_WAY_ON_NOTICE

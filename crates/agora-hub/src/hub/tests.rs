@@ -3402,7 +3402,7 @@ pub(super) mod hub_tests {
                 posts(&mut rx),
                 [(
                     "lead".to_string(),
-                    "[flow triage] Look at it.".to_string(),
+                    "[flow triage] Look at it. (task t-1)".to_string(),
                     "hub".to_string(),
                     "flow".to_string()
                 )]
@@ -4683,7 +4683,8 @@ pub(super) mod hub_tests {
         let flow = b"format = 1\nname = \"work\"\nslots = [\"developer\", \"reader\"]\n\n\
             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
-            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"give-reader\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"give-reader\"\n\
+            given_back = { to = \"give\", max = 1 }\n\n\
             [[steps]]\nid = \"give-reader\"\nkind = \"give\"\nslot = \"reader\"\nnext = \"read\"\n\n\
             [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n\
             given_back = { to = \"give\", note = \"Changes asked.\", max = 2 }\n"
@@ -4827,6 +4828,7 @@ pub(super) mod hub_tests {
             .unwrap();
         // The next give the machine is sent, claimed as the machine claims it: the card and the hub's answer.
         let mut at = now;
+        let others_try = std::cell::Cell::new(true);
         let mut give = |to: &str, run: u8| {
             at += 1000;
             hub.drive_shared_flows(at);
@@ -4837,30 +4839,32 @@ pub(super) mod hub_tests {
                 if let Some(Cmd::TaskDispatch(d)) = request.command {
                     assert_eq!(d.agent_id, to);
                     let id = serde_json::json!({ "task_id": d.task_id });
-                    // The other agent claims it first and is refused: the card and a refused review stand as they were.
-                    let (other, other_run) = if to == "dev" { ("lead", 2) } else { ("dev", 4) };
-                    let before = hub.boards.snapshot("p", 0);
-                    let refused = hub.board_call(
-                        "n2",
-                        &v::BoardCall {
-                            from_agent: other.into(),
-                            project_id: "p".into(),
-                            tool: "task_claim".into(),
-                            arguments_json: id.to_string(),
-                            dispatch_ref: d.dispatch_ref.clone(),
-                            from_run_id: vec![other_run; 16],
-                            ..Default::default()
-                        },
-                        now,
-                    );
-                    assert!(!matches!(
-                        refused.verdict,
-                        crate::board::Verdict::Done {
-                            is_error: false,
-                            ..
-                        }
-                    ));
-                    assert_eq!(hub.boards.snapshot("p", 0), before);
+                    if others_try.get() {
+                        // The other agent claims it first and is refused: the card and a refused review stand as they were.
+                        let (other, other_run) = if to == "dev" { ("lead", 2) } else { ("dev", 4) };
+                        let before = hub.boards.snapshot("p", 0);
+                        let refused = hub.board_call(
+                            "n2",
+                            &v::BoardCall {
+                                from_agent: other.into(),
+                                project_id: "p".into(),
+                                tool: "task_claim".into(),
+                                arguments_json: id.to_string(),
+                                dispatch_ref: d.dispatch_ref.clone(),
+                                from_run_id: vec![other_run; 16],
+                                ..Default::default()
+                            },
+                            now,
+                        );
+                        assert!(!matches!(
+                            refused.verdict,
+                            crate::board::Verdict::Done {
+                                is_error: false,
+                                ..
+                            }
+                        ));
+                        assert_eq!(hub.boards.snapshot("p", 0), before);
+                    }
                     return (
                         d.task_id.clone(),
                         call(to, run, "task_claim", id, &d.dispatch_ref),
@@ -4874,6 +4878,21 @@ pub(super) mod hub_tests {
             call(agent, run, "task_complete", args, &[]);
         };
         let (work, answer) = give("dev", 4);
+        assert!(answer["flow_given_back"].is_null(), "{answer}");
+        // t-15894: why its agent gave the card back goes along with the next give, once, and is no longer on the card.
+        let no = serde_json::json!({ "task_id": work, "reason": "no access to the server" });
+        call("dev", 4, "task_release", no, &[]);
+        // Another agent's claim of a card on its way back is not looked at here.
+        others_try.set(false);
+        let (same, answer) = give("dev", 4);
+        others_try.set(true);
+        assert_eq!(same, work);
+        assert_eq!(
+            answer["flow_given_back"].as_str(),
+            Some("no access to the server")
+        );
+        let fields = hub.boards.board_task("p", &work).unwrap().fields.unwrap();
+        assert_eq!((&*fields.release_reason, &*fields.released_by), ("", ""));
         assert!(answer["flow_review_task"].is_null(), "{answer}");
         report("dev", 4, &work);
         let (first, answer) = give("lead", 2);
@@ -4884,6 +4903,7 @@ pub(super) mod hub_tests {
         call("lead", 2, "task_release", no, &[]);
         let (again, answer) = give("dev", 4);
         assert_eq!(again, work);
+        assert!(answer["flow_given_back"].is_null(), "{answer}");
         assert_eq!(
             (
                 answer["flow_note"].as_str(),

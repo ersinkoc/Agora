@@ -5651,6 +5651,7 @@ fn shared_checkpoint(v: &Value) -> Option<agora_core::task_transfer::TaskCheckpo
 /// when it is the very flow the give names), and the tail only if such an edge asks for one: a hub can choose among the owner's notes,
 /// never write its own words into the prompt. `flow_reviews` is the task this one reviews, for a review a flow made. A refused review's
 /// reason (`flow_review_note`, of `flow_review_task`) is another agent's text and goes in as untrusted data, as the check's output does.
+/// So does why the card itself was given back before (`flow_given_back`, t-15894).
 pub(crate) fn flow_give_prompt(
     project: &str,
     task_id: &str,
@@ -5683,6 +5684,7 @@ pub(crate) fn flow_give_prompt(
             reviews: named("flow_reviews"),
             note,
             refused,
+            given_back: named("flow_given_back"),
             tail,
         },
         max_bytes,

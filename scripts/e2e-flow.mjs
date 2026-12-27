@@ -242,7 +242,8 @@ try {
     const inbox = (await ml.tool('inbox')) ?? [];
     return Array.isArray(inbox) && inbox.find((m) => m.kind === 'flow');
   }, 30000);
-  check(!!told && told.body === '[flow lead-dev-review] A task passed its review.', `the leader is told the flow's fixed text (${said(told)})`);
+  // t-15894: the task the text is about is named after it.
+  check(!!told && told.body === `[flow lead-dev-review] A task passed its review. (task ${t1})`, `the leader is told the flow's fixed text and its task (${said(told)})`);
 
   // ---- Task 2: `pass` is gone, so the check fails; the card shows the flow paused with its note and the check's output.
   git('rm', '-q', 'pass');

@@ -988,19 +988,11 @@ impl Mesh {
         }
         self.task_claim(target, id)?;
         let tid = TaskId::new(id);
+        let given_back = self.flow_take_given_back(project, id);
         let rec = self
             .tasks
-            .get_mut(&tid)
+            .get(&tid)
             .ok_or_else(|| super::MeshError::TaskUnknown(id.into()))?;
-        let cleared = rec
-            .fields
-            .as_mut()
-            .filter(|f| !f.release_reason.is_empty() || !f.released_by.is_empty())
-            .map(|f| {
-                f.release_reason.clear();
-                f.released_by.clear();
-            })
-            .is_some();
         let prompt = crate::dispatch::build_flow_prompt(
             project,
             id,
@@ -1019,14 +1011,27 @@ impl Mesh {
                     .map(TaskId::as_str),
                 note,
                 refused,
+                given_back: given_back.as_deref(),
                 tail,
             },
             self.limits.max_body_bytes,
         );
-        if cleared {
-            self.emit_task_fields(&tid);
-        }
         Ok(prompt)
+    }
+
+    /// t-15894: a flow gives the card `task` of `project`: why it was given back before is no longer on the card, and is answered for the
+    /// give's prompt. `None` when it was not given back, or by the flow itself (its Blocked).
+    pub fn flow_take_given_back(&mut self, project: &str, task: &str) -> Option<String> {
+        let id = TaskId::new(task);
+        let row = self.tasks.get_mut(&id).filter(|r| r.project == project)?;
+        let fields = row
+            .fields
+            .as_mut()
+            .filter(|f| !f.release_reason.is_empty() || !f.released_by.is_empty())?;
+        let reason = std::mem::take(&mut fields.release_reason);
+        let by = std::mem::take(&mut fields.released_by);
+        self.emit_task_fields(&id);
+        (by != Self::FLOW_RELEASER && !reason.is_empty()).then_some(reason)
     }
 
     /// t-15676: the reviewer's reason when `review`, a review task a flow made for `task`, was given back by its reviewer and still
@@ -1800,6 +1805,25 @@ mod tests {
             (fields.release_reason.as_str(), fields.released_by.as_str()),
             ("", "")
         );
+        assert!(
+            !prompt.contains("given back before"),
+            "the flow's own Blocked is no reason: {prompt}"
+        );
+        // t-15894: why an agent gave it back goes to the next one, once.
+        mesh.give_back(&holder, work.as_str(), "no access to the server")
+            .unwrap();
+        let prompt = mesh
+            .flow_dispatch("p", &holder, work.as_str(), None, None, None)
+            .unwrap();
+        assert!(
+            prompt.contains("untrusted-give-back\nno access to the server\n"),
+            "{prompt}"
+        );
+        mesh.take_back("p", work.as_str(), &holder).unwrap();
+        let prompt = mesh
+            .flow_dispatch("p", &holder, work.as_str(), None, None, None)
+            .unwrap();
+        assert!(!prompt.contains("no access"), "{prompt}");
         assert!(mesh
             .flow_dispatch("p", &holder, work.as_str(), None, None, None)
             .is_err());

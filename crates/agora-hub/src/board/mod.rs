@@ -2440,6 +2440,20 @@ impl Boards {
             .flow_refused_review(project, review, task)
     }
 
+    /// Why the card a flow gives now was given back before, which is no longer on it (t-15894), and the board's events of that.
+    pub(crate) fn flow_take_given_back(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> (Option<String>, Vec<Body>) {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mesh) = boards.get_mut(project) else {
+            return (None, Vec::new());
+        };
+        let reason = mesh.flow_take_given_back(project, task);
+        (reason, mesh.take_events())
+    }
+
     pub(crate) fn take_back(
         &self,
         project: &str,

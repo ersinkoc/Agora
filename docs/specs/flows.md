@@ -186,7 +186,7 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
   finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
 - **A review its agent left** (its session ended, or the give never reached it: the review card is open again with no reason) goes to an agent
-  of the slot again by itself, another one first, at most three times at one review step of a run; then its `given_back` way, by default the leader told. An
+  of the slot again by itself, another one first, at most three times at one review step of a run; then its `given_back` way, by default the leader told (that nobody finished the review, or that a reviewer sent the work back: t-15894). An
   agent that gives a review back says why, and that takes the `given_back` way at once.
 - **A card handed on** (an agent's handover, the leader's or the owner's transfer) to an agent the flow could have given it to at that step
   stays with its run, which now waits for the new one. Handed to anybody else it leaves the run: the run ends and the flow sends the leader a notice if reachable (t-15681).
@@ -215,7 +215,9 @@ members in the team's order, those holding no card first, or the one agent bound
 an agent that acts without asking unless the statement names `include_skip_permissions`. It is counted against the give rates (one a
 second per giver in a project, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
 `TaskDispatched`; flows of one name in two projects are two givers (t-15758). The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
-reason the card was given back with is cleared. The prompt is the task's, then the note the last edge carried in a block of its own
+reason the card was given back with is cleared, and goes into the prompt as untrusted data (t-15894). The prompt is the task's, then Agora's own line on what the flow does with the answer
+(t-15894: after a report it goes on by itself; a review is passed with `task_complete` and sent back with `task_release`, so a reviewer that
+cannot do it uses neither and tells the leader), then the note the last edge carried in a block of its own
 (a check's output tail, from S3b-3c, in another, as untrusted data). Work a reviewer gave back carries the reviewer's reason too, in a
 block of untrusted data that names the review task (t-15676). When all does not fit, the check's output goes first, then the reason, then the
 note.
@@ -266,7 +268,7 @@ note.
   `wait`'s `given_back` edge, by default to Blocked. The give that returns the work closes (archives) the refused review task in the
   same commit, its reason kept on it, and the next report gets a review task of its own (t-15676). A shared board is the same: the
   hub's answer to the claim names the reviewed task (`flow_reviews`), the refused review (`flow_review_task`) and its reason
-  (`flow_review_note`); an older hub sends none, and the prompt then lacks only that. A refused claim closes no review. A review card a
+  (`flow_review_note`), and why the card itself was given back before (`flow_given_back`, t-15894); an older hub sends none, and the prompt then lacks only that. A refused claim closes no review. A review card a
   person or an agent made by hand is given with its own words only. An agent that held the task never takes it: the slot's other agents come first, and with only
   such agents bound the run pauses (refused), the review task left open. A restart gives the review task the run made, never a
   second; one still open and given back by no one is given again at the next give of that step. The `wait` after it reads the review
@@ -298,7 +300,7 @@ enabling the same flow again sends the check again (t-6269); the code is in the 
 answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
-(`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
+(`[flow <name>] <text> (task <id>)`, t-15894). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
 task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
 is paused. Each step it took on a card is also that card's history, as the hub records it below (t-6661): kind `FLOW_STEP`, the agent

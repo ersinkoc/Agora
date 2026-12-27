@@ -1670,7 +1670,7 @@ next = "take"
         assert_eq!(reason(&n, &third), "", "the budget took two tasks");
         assert_eq!(
             flow_steps_told(&n, "a"),
-            vec!["[flow triage] Look at this task.".to_string(); 2]
+            [&first, &second].map(|t| format!("[flow triage] Look at this task. (task {t})"))
         );
         assert_eq!(flow_stops_told(&n, "a"), 1, "its spent budget, once");
         assert!(flow_notices(&n, "b").is_empty(), "the leader only");
@@ -2120,7 +2120,7 @@ next = "take"
         assert_eq!(reason(&n, &more), "blocked");
         assert_eq!(
             flow_steps_told(&n, "a"),
-            ["[flow triage] Look at this task.".to_string()]
+            [format!("[flow triage] Look at this task. (task {more})")]
         );
         assert_eq!(flow_stops_told(&n, "a"), 1, "its spent budget, once");
         let state_of = |n: &Node, sha: &[u8]| n.mesh.flow_info_by(P, sha).unwrap().state;
@@ -2634,7 +2634,7 @@ next = "take"
         assert!(n.mesh.drive_flows(now + 4000, &mut cache) >= 1);
         assert_eq!(
             flow_notices(&n, "a"),
-            vec!["[flow give] Reported.".to_string()]
+            vec![format!("[flow give] Reported. (task {task})")]
         );
         assert!(stored(&n)["flows"][0].get("task").is_none());
     }
@@ -4464,7 +4464,7 @@ next = "take"
             n.mesh.drive_flows(now + 2000, &mut cache);
             assert_eq!(
                 flow_notices(&n, "a"),
-                vec!["[flow reviewed] Reviewed.".to_string()]
+                vec![format!("[flow reviewed] Reviewed. (task {task})")]
             );
         }
     }
@@ -4524,7 +4524,7 @@ next = "take"
         assert!(n.mesh.drive_flows(now + 2000, &mut cache) >= 1);
         assert_eq!(
             flow_notices(&n, "a"),
-            vec!["[flow reviewed] Reviewed.".to_string()]
+            vec![format!("[flow reviewed] Reviewed. (task {task})")]
         );
 
         let mut decision = v1::LocalTaskReviewDecide {
@@ -4627,12 +4627,16 @@ next = "take"
             }
             // The work's give, then each give of the review.
             assert_eq!(gives.prompts.lock().unwrap().len(), 1 + gives_made, "{tag}");
+            // t-15894: a reviewer who sent the work back did finish; only one who left without a word did not.
+            let told = if says_why {
+                "A reviewer sent the work on this task back, and the flow has no step for that, so it stopped working on it. The reason \
+                 is on the review task. Its card stays where it is, for the person to decide"
+            } else {
+                "No reviewer finished the review of this task, so the flow stopped working on it. Its card stays where it is"
+            };
             assert_eq!(
                 flow_notices(&n, "a"),
-                vec![format!(
-                    "[flow reviewed] No reviewer finished the review of this task, so the flow stopped working on it. Its card stays \
-                     where it is: {task}"
-                )],
+                vec![format!("[flow reviewed] {told}: {task}")],
                 "{tag}"
             );
             assert_eq!(
@@ -4668,7 +4672,10 @@ next = "take"
             .pausing
             .store(false, std::sync::atomic::Ordering::SeqCst);
         drive_until(&n, &mut cache, |f| f["task"].is_null());
-        assert_eq!(flow_notices(&n, "a"), ["[flow checked] Passed."]);
+        assert_eq!(
+            flow_notices(&n, "a"),
+            [format!("[flow checked] Passed. (task {task})")]
+        );
     }
 
     /// t-15712: of two reviewers one is busy and the other wrote the work. The give waits for the busy one; before, the board's no to the
@@ -6340,7 +6347,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
             flow_steps_told(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()],
+            vec![format!("[flow checked] Passed. (task {first})")],
             "the check ran and passed, vouched in the specialist domain"
         );
         assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
@@ -6373,7 +6380,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(checks.running(), 0);
         assert_eq!(
             flow_steps_told(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()],
+            vec![format!("[flow checked] Passed. (task {first})")],
             "no second pass"
         );
         assert_eq!(flow_stops_told(&n, "a"), 2, "each card's pause, once");
@@ -6882,7 +6889,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
             flow_notices(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()]
+            vec![format!("[flow checked] Passed. (task {first})")]
         );
         // The next task fails its check: the tail is kept, and the run waits for the owner at the give.
         std::fs::remove_file(n.dir.join("checkout").join("pass")).unwrap();
@@ -6993,7 +7000,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
             flow_notices(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()]
+            vec![format!("[flow checked] Passed. (task {task})")]
         );
         let runs = std::fs::read_to_string(n.dir.join("checkout").join("runs")).unwrap();
         assert_eq!(runs.lines().count(), 1);
@@ -7026,7 +7033,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
             flow_steps_told(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()]
+            vec![format!("[flow checked] Passed. (task {task})")]
         );
         assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
     }
@@ -7184,7 +7191,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         drive_until(&n, &mut cache, |f| f["task"].is_null());
         assert_eq!(
             flow_steps_told(&n, "a"),
-            vec!["[flow checked] Passed.".to_string()]
+            vec![format!("[flow checked] Passed. (task {task})")]
         );
         assert_eq!(flow_stops_told(&n, "a"), 1, "the pause, once");
     }

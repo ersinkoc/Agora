@@ -1913,6 +1913,20 @@ if_false = { to = "give", tail = true, max = 1 }
     }
 
     #[test]
+    fn shared_give_says_why_the_card_was_given_back_before() {
+        let prompt = shared_prompt(
+            "give-back",
+            false,
+            true,
+            serde_json::json!({"ok":true,"flow_given_back":"no access to the server"}),
+        );
+        assert!(
+            prompt.contains("untrusted-give-back\nno access to the server\n"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
     fn shared_give_omits_check_output_for_an_unknown_flow() {
         let prompt = shared_prompt(
             "give-unknown",
