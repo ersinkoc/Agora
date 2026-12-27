@@ -948,6 +948,15 @@ next = "take"
         n
     }
 
+    /// [`led`], on a board without Review.
+    fn without_review(tag: &str) -> Node {
+        let n = node_with(tag, &BTreeSet::new());
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        assert_eq!(n.mesh.flow_board_review(P), Some(false));
+        n
+    }
+
     const PINNED: &str = "format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n\
         [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n\
         [[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n\
@@ -5347,7 +5356,21 @@ next = "take"
         Arc<std::sync::atomic::AtomicBool>,
         Arc<std::sync::atomic::AtomicBool>,
     ) {
-        let n = led(tag);
+        checking_on(led(tag), line, holds)
+    }
+
+    /// [`checking_while`], on the board of `n`, which has its leader.
+    fn checking_on(
+        n: Node,
+        line: &str,
+        holds: crate::flow_checks::HoldsOf,
+    ) -> (
+        Node,
+        Arc<ClaimFirst>,
+        Arc<crate::flow_checks::FlowChecks>,
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let guard = guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
             .unwrap();
@@ -5537,6 +5560,132 @@ next = "take"
             }
             assert_eq!(checks.running(), 0, "the check was ended");
         }
+    }
+
+    /// t-15960: on a board without Review a report finishes the card at once: its flow's check still runs where that agent works, and
+    /// nobody is named for that card before the check and after it.
+    #[test]
+    fn a_check_runs_on_a_board_without_review() {
+        let n = without_review("flow-check-no-review");
+        let (n, _, checks, _, _) = checking_on(n, "exit 0", Box::new(|_, _, _| true));
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        let named = || n.mesh.flow_task_holder(P, &task);
+        assert_eq!(named(), Some(AgentId::new("b")), "it holds the card");
+        report(&n, &task);
+        assert_eq!(
+            task_of(&n, &task).status,
+            agora_mesh::broker::TaskStatus::Done
+        );
+        assert_eq!(named(), None, "no check is out yet");
+        let flow = drive_until(&n, &mut cache, |f| {
+            f["run"].get("paused").is_some() || !flow_notices(&n, "a").is_empty()
+        });
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        assert_eq!(checks.running(), 0);
+        assert_eq!(named(), None, "the run is over");
+    }
+
+    /// t-15960: while the check runs, the finished card names the agent whose report under the run's own claim finished it, and nobody once
+    /// the card left the run in any way: put away, opened again, claimed and reported again by that agent or by another, or its flow stopped.
+    #[test]
+    fn a_finished_card_names_its_agent_only_for_the_runs_own_report() {
+        use v1::board_edit::Edit;
+        let line = if cfg!(windows) {
+            "ping -n 60 127.0.0.1 >NUL"
+        } else {
+            "sleep 60"
+        };
+        for case in ["archived", "open", "again", "other", "stopped"] {
+            let n = without_review(&format!("flow-check-names-{case}"));
+            let (n, _, checks, _, _) = checking_on(n, line, Box::new(|_, _, _| true));
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |f| {
+                f["run"]["phase"]["kind"] == "check_sent"
+            });
+            let named = || n.mesh.flow_task_holder(P, &task);
+            assert_eq!(named(), Some(AgentId::new("b")), "{case}");
+            let edit = |edit: Edit| {
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.edit_board(P, "owner", edit, crate::grants::now_ms())
+                    })
+                    .unwrap();
+            };
+            let finished_again_by = |by: &str| {
+                let by = AgentId::new(by);
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.task_claim(&by, &task).map_err(|_| invalid("claim"))
+                    })
+                    .unwrap();
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.task_complete(&by, &task, "done")
+                            .map_err(|_| invalid("task"))
+                    })
+                    .unwrap();
+            };
+            match case {
+                "archived" => edit(Edit::Archive(v1::BoardTaskArchive {
+                    task_id: task.clone(),
+                    archived: true,
+                })),
+                "stopped" => {
+                    let flow = n.mesh.flow_info(P).unwrap();
+                    info(&n, stop(&flow.flow_sha256)).unwrap();
+                }
+                _ => edit(Edit::Reopen(v1::BoardTaskReopen {
+                    task_id: task.clone(),
+                    stage: v1::TaskStage::Todo as i32,
+                })),
+            }
+            match case {
+                "again" => finished_again_by("b"),
+                "other" => finished_again_by("a"),
+                _ => {}
+            }
+            assert_eq!(named(), None, "{case}");
+            checks.end_all();
+        }
+    }
+
+    /// t-15960: a run that waits for the owner at the check of a finished card, as every one did before, goes on once the owner starts the
+    /// flow again.
+    #[test]
+    fn a_run_paused_at_a_finished_cards_check_goes_on_when_enabled_again() {
+        let n = without_review("flow-check-paused-before");
+        let (n, _, _, on, _) = checking_on(n, "exit 0", Box::new(|_, _, _| true));
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        // The machine refuses the check, which leaves the run as the refusal for the folder did: at its check, refused.
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        report(&n, &task);
+        let flow = drive_until(&n, &mut cache, |f| f["run"].get("paused").is_some());
+        assert_eq!(flow["run"]["paused"], "refused", "{flow}");
+        assert_eq!(flow["run"]["phase"]["kind"], "at", "{flow}");
+        assert_eq!(flow["run"]["step"], 3, "{flow}");
+        on.store(true, std::sync::atomic::Ordering::SeqCst);
+        let passed = || flow_notices(&n, "a").iter().any(|t| t.contains("Passed."));
+        assert!(!passed());
+        info(
+            &n,
+            signed(
+                &n.owner,
+                "dev-1",
+                checked("exit 0"),
+                vec![role("developer", v1::TeamRole::Developer)],
+                3,
+                |s| s.name = "checked".into(),
+            ),
+        )
+        .unwrap();
+        drive_until(&n, &mut cache, |_| passed());
     }
 
     /// t-15677: while another check of the same agent runs, the flow's own waits: not sent, nothing paused, and it goes on after.

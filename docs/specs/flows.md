@@ -410,7 +410,9 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
   `checks_per_hour` (20 when unset, 120 at most) by this machine's own count (`flow.budget_spent` `limit` `checks`); and the `run_id`
   not taken before (`replayed`), spent only when all the rest passed. A refused request starts nothing and counts for nothing.
 - **Whose.** The task's holder as this machine's own board records it (the agent holding it, or that reported it with no decision
-  yet), a running agent of the project here. Its check gets the
+  yet), a running agent of the project here. On a board without Review the report finishes the task at once; while the run's check of it is
+  out, the holder is then the agent the run gave it to, when that agent's own report under the run's own claim finished it (t-15960). A
+  finished task opened or claimed again since, put away, or of a paused or stopped run has none. Its check gets the
   narrower of the confinement its current launch was recorded with and the machine's setting now, which must be the same level:
   unconfined only for an agent launched unconfined on a machine that does not confine now, the profile its kind gets in that checkout
   for a confined one (never wider than the agent's), and `confinement` when the launch's level is not known or is not the machine's

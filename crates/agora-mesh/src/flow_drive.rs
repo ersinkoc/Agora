@@ -142,6 +142,18 @@ pub struct StoppedRun {
     pub went_back: u32,
 }
 
+/// Whose work a run's check looks at ([`FlowRuntime::checks_work_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChecksWork<'a> {
+    /// The task, given under this claim (`None`: the board kept no number for it).
+    Task {
+        agent: &'a str,
+        claim_revision: Option<u64>,
+    },
+    /// Its review task, which only this run gives.
+    Review { agent: &'a str },
+}
+
 impl FlowRuntime {
     /// A flow just enabled: nothing used, no task in hand.
     pub fn enabled(sha256: [u8; 32]) -> Self {
@@ -268,6 +280,27 @@ impl FlowRuntime {
             .filter(|slot| has(old, slot))
             .peekable();
         had.peek().is_some() && had.all(|slot| has(new, slot))
+    }
+
+    /// t-15960: the agent the run gave `task` to, while the run's check of that work is out: the run is not paused and `task` is the card
+    /// (the task, or its review task) it last gave.
+    pub fn checks_work_of(&self, task: &str) -> Option<ChecksWork<'_>> {
+        let run = self.run.as_ref().filter(|r| {
+            self.state == FlowState::Enabled
+                && r.paused.is_none()
+                && matches!(r.phase, Phase::CheckSent { .. })
+        })?;
+        let agent = self.given_agent.as_deref()?;
+        match run.given_to {
+            Holder::Task if self.task.as_deref() == Some(task) => Some(ChecksWork::Task {
+                agent,
+                claim_revision: run.task_claim_revision,
+            }),
+            Holder::Review if self.review_task.as_deref() == Some(task) => {
+                Some(ChecksWork::Review { agent })
+            }
+            _ => None,
+        }
     }
 
     /// t-15681: the same `flow` was enabled again, and the card its run waits for lies open on `mesh` with no reason: no agent said no to

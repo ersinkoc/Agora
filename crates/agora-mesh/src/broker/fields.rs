@@ -1061,6 +1061,19 @@ impl Mesh {
         }
     }
 
+    /// t-15960: the agent that finished task `id` of `project`, on the board and not archived: on a board without Review its report does. The
+    /// caller says whether a flow's run still works on that task.
+    pub fn task_finisher(&self, project: &str, id: &str) -> Option<&AgentId> {
+        let rec = self.tasks.get(&TaskId::new(id))?;
+        if rec.project != project || rec.is_archived() {
+            return None;
+        }
+        match rec.task.state() {
+            TaskState::Done(agent) => Some(agent),
+            _ => None,
+        }
+    }
+
     /// ADR-0155 and t-6003 Q7(a): the review task a flow makes for task `reviews` of `project` (open, on the board, not archived), as
     /// the board's own create makes a card (its limits and rates, by [`Self::FLOW_RELEASER`] as its creator), titled as the task it
     /// reviews and linked to it: the reviewed task's holders so far may never take it.
@@ -2110,6 +2123,8 @@ mod tests {
         mesh.review_decide("p", work.as_str(), 1, "owner", true, 1)
             .unwrap();
         assert_eq!(mesh.flow_check_holder("p", work.as_str()), None, "done");
+        assert_eq!(mesh.task_finisher("p", work.as_str()), Some(&holder));
+        assert_eq!(mesh.task_finisher("q", work.as_str()), None);
     }
 
     #[test]

@@ -254,9 +254,10 @@ impl MeshServer {
     }
 
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
-    /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). `None` for
-    /// a project this node's board does not write. A shared project's holder is the agent this node recorded giving the task to under
-    /// the flow it keeps (ADR-0169 Amendment A decision 4, t-6269 S3d-4a), never the hub's board.
+    /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). On a board
+    /// without Review the report finishes the task: then it is the agent that reported it, while the check of the run that gave it the
+    /// task is out (t-15960). `None` for a project this node's board does not write. A shared project's holder is the agent this node
+    /// recorded giving the task to under the flow it keeps (ADR-0169 Amendment A decision 4, t-6269 S3d-4a), never the hub's board.
     pub(crate) fn flow_task_holder(
         &self,
         project: &str,
@@ -269,8 +270,34 @@ impl MeshServer {
                 .map(agora_core::AgentId::new);
         }
         self.flow_board_review(project)?;
+        {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(holder) = mesh.flow_check_holder(project, task_id) {
+                return Some(holder.clone());
+            }
+        }
+        let given: Vec<String> = {
+            use agora_mesh::flow_drive::ChecksWork;
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let board = boards.as_ref().filter(|b| b.without_review(project))?;
+            let flows = board.flows_of(project);
+            let given = flows
+                .iter()
+                .filter_map(|(_, rt)| match rt.checks_work_of(task_id)? {
+                    ChecksWork::Task {
+                        agent,
+                        claim_revision,
+                    } => board
+                        .flow_report_is_current(project, task_id, claim_revision?)
+                        .then(|| agent.to_string()),
+                    ChecksWork::Review { agent } => Some(agent.to_string()),
+                });
+            given.collect()
+        };
         let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        mesh.flow_check_holder(project, task_id).cloned()
+        mesh.task_finisher(project, task_id)
+            .filter(|by| given.iter().any(|g| g == by.as_str()))
+            .cloned()
     }
 
     /// The flow in force on this node's board for a project, as the team version it was enabled at and the owner's statement this
