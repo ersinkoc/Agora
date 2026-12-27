@@ -47,7 +47,7 @@ gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış i
    Testler geçerse akış inceleyiciye ayrı bir görev verir. Akışın **İncelemeni bekliyor** demesini bekleyin.
    Test sonucunu ve inceleyicinin raporunu okuyun. Her şey yolundaysa kartı kabul edin.
 10. **Durdurmak için:** Akış sayfasında **Akışı durdur** (ya da panonun üstündeki akış çubuğunda **Durdur**) → açılan pencerede onaylayın.
-    Yeni adım başlamaz, çalışan denetim sona erer; verilmiş işler ajanlarında kalır. Bir kart ters giderse yalnızca o kart için
+    Çalışan denetim durur. Henüz ajana ulaşmamış görevler geri alınır. Ajana ulaşmış işler onda kalır. Bir kart ters giderse yalnızca o kart için
     **Bu görev için durdur** da vardır. Şüphe ettiğiniz an durdurun: akış sonradan yeniden kurulabilir.
     Yalnızca bir kartı durdurduysanız akışın onu yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
 
@@ -58,3 +58,7 @@ gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış i
   içinde duyurulur, olmadıysa makineyi bildirin.
 - **Hiçbir şey olmuyor:** kartın gerçekten **Sıradaki** sütununda ve `flow` etiketli olduğunu, iki ajanın çalıştığını ve akışın
   "Çalışıyor" durumunda olduğunu kontrol edin.
+- **Ajan çalışıyor ama kartı almıyor:** Akış, plan sınırına ulaştığı bilinen ajanı atlar. Aynı işi yapabilecek başka bir ajan olup olmadığını kontrol edin.
+- **Akış durakladıysa** önce **Duraklama nedeni** satırını okuyun. Denetimin sonucu kaybolduysa aynı akışı yeniden başlatmak denetimi tekrar çalıştırır. Önce dosyaları kontrol edin.
+- **Akış kartı engellediyse** sorunu giderip kartta **Akışa geri ver**’e basın. Kart **Sıradaki**’ye döner. Yalnızca etiketi değiştirmek yetmez.
+- **Süreyi değiştirmek için** aynı akışı yeni bitiş saatiyle yeniden başlatın. Bekleyen görevler ve çalışan denetim de yeni bitiş saatine uyar. Durdurulmuş bir denetim kaldığı yerden sürmez.

@@ -144,6 +144,9 @@ The flow is kept with the team (in `local-task-boards.json`, whose version is th
 drop a flow it cannot read) with what it has done since it was enabled: its state, its budget use and the task in hand. The answer is
 `CommandOk.flow`, and the hub hears `FlowChanged` with the team's changes: `REPLACED` for a flow another one replaced, then `ENABLED`
 with the statement. Enabling the very same flow again (at the next version) goes on with its task in hand; another one starts afresh.
+A pending assignment and a running check follow the new statement’s end time, earlier or later. A check still has its own timeout.
+Stop cancels an assignment still being delivered and ends an active check. Starting the same flow again does not revive either.
+When choosing who gets a task, the flow skips agents whose plan limit is known to be spent.
 
 `FlowStop` names the flow in force by its `flow_sha256`; it is written durably before it is answered, and the flow is no longer in
 force (`flow.not_enabled` when it is not a flow in force). One that has spent its tasks is still in force and is stopped the same way:

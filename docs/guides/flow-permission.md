@@ -89,3 +89,9 @@ Agora goes by, and it stays when the machine is renamed:
 | The desktop app could not confirm the save | Check the last confirmed permission below the button. Your new choice stays selected so you can try again. If the file changed elsewhere, reopen the window first. |
 | The choice you saved is not shown | The window shows it when the machine reports it again; wait for it to reconnect, or check with `agora node flow status` on the machine. |
 | A flow is running and you need it to stop at once | Stop it from the board: in the terminal client, `x` stops the selected card's run and `X` the whole flow (each asks first); see [the board manual](../manual/board.md). |
+| An agent is running but gets no task | A flow skips an agent known to have reached a plan limit. Check whether another agent can do that part. Changing the machine’s permission does not reset a plan limit. |
+| The flow paused | Read **Why it paused**. If a check’s result was lost, inspect its effects before starting the same flow again: the check will run again. |
+| The flow blocked a card | Fix the cause, then choose **Give back to the flow** on the card. This puts it in **To do**. Editing the label alone does not return it. |
+
+Stopping a flow cancels pending assignments and ends running checks. Work already delivered stays with the agent.
+If the owner starts the same flow again with a different end time while work is still in progress, pending assignments and running checks follow the new end time. This does not revive work cancelled by Stop.
