@@ -206,9 +206,32 @@ describe('a flow on the board (t-6005)', () => {
   it('gives a card its run line, with the went-back count and the whole sentence on hover', () => {
     mount(fixedFlowSource('p', AT), <FlowRunLine flowKey="p" run={runs.get(1)!} />);
     const run = host.querySelector('[data-flow-run]')!;
-    expect(run.textContent).toBe('With Developer2');
+    expect(run.textContent).toBe('Waiting for Developer2');
     expect(run.getAttribute('title')).toBe('Flow lead-dev-review, step 2: Give it to Developer');
     expect(run.querySelector('[aria-label="Went back 2 times"]')).not.toBeNull();
+  });
+
+  it('says which plan limit a waiting give and a part wait for, on every place of the flow (t-15884)', () => {
+    vi.useFakeTimers({ now: AT });
+    try {
+      let left = 80;
+      const base = fixedFlowSource('p', AT);
+      const source: FlowSource = { ...base, planLimit: (_flow, slot) => (slot === 'developer' ? { window: 'five_hour', resetsAtMs: AT + left * 60_000 } : undefined) };
+      mount(source, <><FlowRunLine flowKey="p" run={runs.get(1)!} /><FlowRunLine flowKey="p" run={runs.get(5)!} />
+        <TaskFlowSection flowKey="p" task={board.tasks[0]!} /><BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} /><FlowPage board={board} /></>);
+      const lines = [...host.querySelectorAll('[data-flow-run]')].map((x) => x.textContent);
+      expect(lines.slice(0, 2)).toEqual(['Plan limit, resets in 1 h 20 min2', 'Waiting for your review']);
+      expect(host.querySelector('.flow-run')!.classList.contains('flow-run--plain')).toBe(true);
+      expect(host.querySelector('dd[data-flow-plan-limit]')!.textContent).toContain('Developer: five-hour plan limit reached.');
+      expect(host.querySelector('[data-flow-line] [data-flow-fact="0"]')!.textContent).toBe('Developer: plan limit, resets in 1 h 20 min');
+      expect(host.querySelector('p[data-flow-plan-limit="developer"]')!.textContent).toContain('resets in 1 h 20 min');
+      expect(host.querySelector('p[data-flow-plan-limit="reviewer"]')).toBeNull();
+      // One clock for all of them, once a minute.
+      expect(vi.getTimerCount()).toBe(1);
+      left = 79;
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(host.querySelector('[data-flow-run]')!.textContent).toBe('Plan limit, resets in 1 h 19 min2');
+    } finally { vi.useRealTimers(); }
   });
 
   it('words a card of a flow beside the last one by its own flow (ADR-0169 Amendment D, t-11088 c1)', () => {
@@ -273,6 +296,19 @@ describe('a flow on the board (t-6005)', () => {
   // t-15924: a machine's own board has no Details, so its card says the step in words and has Stop for this task.
   const step = (id: string) => host.querySelector(`[data-task-id="p/${id}"] [data-flow-card-step]`);
   const stopOf = (id: string) => host.querySelector<HTMLButtonElement>(`[data-task-id="p/${id}"] [data-flow-stop="task"]`);
+
+  it('says on a card without Details until when its give waits for a plan limit, and only there', () => {
+    const base = fixedFlowSource('p', AT);
+    const source: FlowSource = { ...base, planLimit: (_flow, slot) => (slot === 'developer' ? { window: 'five_hour', resetsAtMs: AT + 80 * 60_000 } : undefined) };
+    mount(source, <BoardColumns board={board} />);
+    const limits = [...host.querySelectorAll('[data-flow-plan-limit]')];
+    expect(limits.map((e) => e.closest('[data-task-id]')!.getAttribute('data-task-id'))).toEqual(['p/t1']);
+    expect(limits[0]!.textContent).toContain('Developer');
+    expect(step('t1')).not.toBeNull();
+    host.remove();
+    mount(base, <BoardColumns board={board} />);
+    expect(host.querySelector('[data-flow-plan-limit]')).toBeNull();
+  });
 
   it.each([['en', 'Step 2 · Give it to Developer'], ['tr', 'Adım 2 · ']])('says the step in words on a card without Details in %s', (language, words) => {
     setLanguage(language);

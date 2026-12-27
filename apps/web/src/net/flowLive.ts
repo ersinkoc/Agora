@@ -11,7 +11,9 @@ import { DEFAULT_LIMITS, flowKey, flowKeyParts, type FlowEnableRequest, type Flo
 import type { FlowChangedV } from './flowRun';
 import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_MANY_CAPABILITY, FLOW_SPECIALISTS_CAPABILITY, flowStop, type SpecialistEnableRequest, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
 import { actsFreely } from '../components/sessionChoice';
-import type { SessionModel } from '../model';
+import type { AgentTileModel, SessionModel } from '../model';
+import { planWait } from './flowPlan';
+import type { QuotaObs } from './quota';
 import { refusalKey } from './refusal';
 import { answerLost } from './requestKey';
 import { sameProject } from '../terminal/typingGrant';
@@ -116,7 +118,10 @@ export function flowRefused(error: unknown): unknown {
   return key === 'flow-setup-failed' && typeof error === 'object' && error !== null ? error : key;
 }
 
-export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }> {
+type FlowAgent = TeamAgentLike & Pick<AgentTileModel, 'kind' | 'account' | 'machineId' | 'workspaceRef'>
+  & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string };
+
+export interface LiveFlowInputs<A extends FlowAgent> {
   changes?: ReadonlyMap<string, FlowChangedV>;
   boards: readonly { projectId: string; project?: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
     reviewEnabled?: boolean;
@@ -134,6 +139,8 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
   owner: boolean;
   /** ADR-0125 Amendment C: turns a shared project's Review on or off (the owner's window, where the hub answers it). */
   setReview?: (projectId: string, enabled: boolean) => Promise<void>;
+  /** ADR-0091: the plan-limit readings the window holds. */
+  quota?: readonly QuotaObs[];
   /** This window's device: who set a flow up from here. */
   device?: { id: string; name: string };
   version: number;
@@ -156,7 +163,7 @@ export const machineFlowChoice = (caps: readonly string[] | undefined): MachineF
 /** ADR-0059 / ADR-0058: started with a launch option that skips permissions, or its current mode is one that does (the same test as the Give window). */
 const actsFreelyNow = (a: { skipsPermissions?: boolean; session?: SessionModel }): boolean => !!a.skipsPermissions || actsFreely(a.session);
 
-export function liveFlowSource<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }>(o: LiveFlowInputs<A>): FlowSource {
+export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowSource {
   const boardOf = (key: string) => o.boards.find((b) => flowKey(b) === key);
   const writerOf = (key: string) => flowKeyParts(key).writer;
   const staged = (key: string): boolean => {
@@ -248,6 +255,13 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
     },
+    // t-15884: the agents the flow may give the part to are those running now; with none of them there is no limit to wait for.
+    ...(o.quota ? { planLimit: (flow: ProjectFlow, slot: string, now: number) => {
+      const b = flow.bindings.find((x) => x.slot === slot);
+      const part = b && teamRows(team(flow.key), o.agents, online).flatMap(({ state, agent, member: { role, identity } }) =>
+        agent && state === 'live' && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent) ? [agent] : []);
+      return part && planWait(part, o.agents, o.quota ?? [], now);
+    } } : {}),
     ...(o.startRole ? { startRole: o.startRole } : {}),
     ...(send && o.owner ? {
       stop: async (key: string, sha: string, taskId?: string) => {

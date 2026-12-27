@@ -502,7 +502,12 @@ pub fn detail_lines(
             out.push(t(key!("tui-task-waits-on-review"), &[]));
         }
     }
-    out.extend(flow_lines(card.and_then(|card| card.flow_run.as_ref()), t));
+    let mut flow = flow_lines(card.and_then(|card| card.flow_run.as_ref()), t);
+    if let Some(waits) = card.and_then(|card| card.flow_waits.as_ref()) {
+        // Under the flow's name and state.
+        flow.insert(1.min(flow.len()), format!("  {waits}"));
+    }
+    out.extend(flow);
     if !result.detail.is_empty() {
         out.extend(
             plain_keeping_emoji(&result.detail)

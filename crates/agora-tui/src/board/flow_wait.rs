@@ -1,0 +1,433 @@
+//! What a flow's run waits for, where the client can tell (t-15884, t-15886; the web board's `runPhrase` and `net/flowPlan.ts`). The
+//! writer says only that a run waits. That every agent of a part is at its plan limit is this client's own reading of the numbers the
+//! writer goes by, with its rule (`agora_mesh::plan_limit::spent`; the table is `crates/agora-mesh/tests/fixtures/plan-spent.json`).
+
+use agora_core::flow::{Flow, Kind, WaitFor};
+use agora_i18n::{key, Arg};
+use agora_protocol::v1::{
+    flow_role_binding::To, AgentQuotaObserved, AgentSnapshot, FlowChanged, FlowState,
+    FlowStatement, ProjectTeam, Snapshot, TaskFlowRun, TaskFlowRunState, TeamRole,
+};
+
+use super::{flows_in_force, one_line, NAME_MAX};
+use crate::layout::view::{until, window_name};
+use crate::render::{role_word, Text};
+use crate::usage::{window_minutes, CRITICAL_PERCENT};
+
+/// The limit that decides when a part has an agent free again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Limit<'a> {
+    window: &'a str,
+    resets_at_ms: u64,
+}
+
+/// Whether the newest reading of a window holds a give: almost used up and not reset, however long ago it was read.
+fn holds(q: &AgentQuotaObserved, now_ms: u64) -> bool {
+    window_minutes(&q.window).is_some()
+        && q.used_percent >= CRITICAL_PERCENT
+        && now_ms < q.resets_at_ms
+}
+
+/// When the first agent of `part` is free again: of each the last reset among the windows that hold it, of these the earliest. `None`
+/// unless every one of them is held, and on a machine whose agents of that tool run on several accounts: a reading names none.
+fn limit<'a>(
+    part: &[&AgentSnapshot],
+    all: &[AgentSnapshot],
+    quotas: &'a [AgentQuotaObserved],
+    now_ms: u64,
+) -> Option<Limit<'a>> {
+    let each = part.iter().map(|a| {
+        let mut same = all
+            .iter()
+            .filter(|x| x.running && x.node_id == a.node_id && x.kind == a.kind);
+        if same.any(|x| x.account_id != a.account_id) {
+            return None;
+        }
+        quotas
+            .iter()
+            .filter(|q| q.node_id == a.node_id && q.tool == a.kind && holds(q, now_ms))
+            .max_by_key(|q| q.resets_at_ms)
+            .map(|q| Limit {
+                window: &q.window,
+                resets_at_ms: q.resets_at_ms,
+            })
+    });
+    let each: Option<Vec<Limit<'a>>> = each.collect();
+    each?.into_iter().min_by_key(|l| l.resets_at_ms)
+}
+
+/// The agents running now that `slot` of the flow is given to.
+fn part<'a>(
+    s: &'a Snapshot,
+    team: Option<&ProjectTeam>,
+    st: &FlowStatement,
+    slot: &str,
+) -> Vec<&'a AgentSnapshot> {
+    let Some(to) = st.bindings.iter().find(|b| b.slot == slot) else {
+        return Vec::new();
+    };
+    let members = team.into_iter().flat_map(|t| &t.members);
+    members
+        .filter(|m| match &to.to {
+            Some(To::Role(role)) => m.role == *role,
+            Some(To::Agent(agent)) => m.agent.as_ref() == Some(agent),
+            None => false,
+        })
+        .filter_map(|m| {
+            let id = m.agent.as_ref()?;
+            s.agents.iter().find(|a| {
+                a.running
+                    && a.node_id == id.node_id
+                    && a.agent_id.rsplit('/').next() == Some(id.agent_id.as_str())
+                    && !m.bound_run_id.is_empty()
+                    && a.run_id == m.bound_run_id
+            })
+        })
+        .collect()
+}
+
+/// The part in words: its role, the agent it names, else the slot's own name.
+fn part_word(s: &Snapshot, st: &FlowStatement, slot: &str, t: Text<'_>) -> String {
+    match st.bindings.iter().find(|b| b.slot == slot).map(|b| &b.to) {
+        Some(Some(To::Role(role))) => TeamRole::try_from(*role).ok().and_then(|r| role_word(r, t)),
+        Some(Some(To::Agent(id))) => s
+            .agents
+            .iter()
+            .find(|a| {
+                a.node_id == id.node_id
+                    && a.agent_id.rsplit('/').next() == Some(id.agent_id.as_str())
+            })
+            .map(|a| super::agent_name(s, a)),
+        _ => None,
+    }
+    .unwrap_or_else(|| one_line(slot, NAME_MAX))
+}
+
+fn team<'a>(s: &'a Snapshot, project_id: &str, writer: Option<&str>) -> Option<&'a ProjectTeam> {
+    s.team.iter().find(|x| {
+        x.local_board_node_id == writer.unwrap_or_default()
+            && agora_core::same_project(&x.project_id, project_id)
+    })
+}
+
+fn limit_line(who: String, l: Limit<'_>, now_ms: u64, t: Text<'_>) -> String {
+    t(
+        key!("tui-flow-plan-limit"),
+        &[
+            ("who", Arg::Str(who)),
+            ("window", Arg::Str(window_name(l.window, t))),
+            (
+                "time",
+                Arg::Str(until(l.resets_at_ms.saturating_sub(now_ms), t)),
+            ),
+        ],
+    )
+}
+
+/// A flow in force on a board, its text read: once for all cards and the flow line of one drawing.
+pub struct Read<'a> {
+    change: &'a FlowChanged,
+    st: &'a FlowStatement,
+    flow: Flow,
+}
+
+/// The flows in force on a board that this client was told whole and can read.
+pub fn read_flows<'a>(s: &'a Snapshot, project_id: &str, writer: Option<&str>) -> Vec<Read<'a>> {
+    flows_in_force(s, project_id, writer)
+        .into_iter()
+        .filter_map(|f| {
+            let change = f.change.as_ref()?;
+            let st = change.statement.as_ref()?;
+            let flow = agora_core::flow::parse(&st.flow).ok()?;
+            Some(Read { change, st, flow })
+        })
+        .collect()
+}
+
+/// What the waiting `run` of a card waits for: the person's decision on a report handed in (`in_review`), or the part its give is for,
+/// with the plan limit when every agent of it is at one. `None` where the client cannot tell.
+pub fn run_waits_for(
+    s: &Snapshot,
+    (project_id, writer, flows): (&str, Option<&str>, &[Read<'_>]),
+    (run, in_review): (&TaskFlowRun, bool),
+    quotas: &[AgentQuotaObserved],
+    now_ms: u64,
+    t: Text<'_>,
+) -> Option<String> {
+    if run.state() != TaskFlowRunState::Waiting {
+        return None;
+    }
+    // A board has several flows in force at once; the run names its own.
+    let Read { st, flow, .. } = flows
+        .iter()
+        .find(|f| f.change.flow_sha256 == run.flow_sha256)?;
+    let step = flow.steps.iter().find(|x| x.id == run.step_id)?;
+    match &step.kind {
+        Kind::Give { slot, .. } => {
+            let who = part_word(s, st, slot, t);
+            let team = team(s, project_id, writer);
+            Some(
+                match limit(&part(s, team, st, slot), &s.agents, quotas, now_ms) {
+                    Some(l) => limit_line(who, l, now_ms, t),
+                    None => t(key!("tui-task-flow-waits-for"), &[("who", Arg::Str(who))]),
+                },
+            )
+        }
+        Kind::Ask {
+            on: agora_core::flow::AskFor::Review,
+            ..
+        } => Some(t(key!("tui-task-flow-your-review"), &[])),
+        Kind::Wait {
+            on: WaitFor::ReviewDecided,
+            ..
+        } if in_review => Some(t(key!("tui-task-flow-your-review"), &[])),
+        _ => None,
+    }
+}
+
+/// The parts of a board's running flows with every agent at a plan limit, for the board's flow line. A part that two flows give the same
+/// agents is said once.
+pub fn parts_at_limit(
+    s: &Snapshot,
+    (project_id, writer, flows): (&str, Option<&str>, &[Read<'_>]),
+    quotas: &[AgentQuotaObserved],
+    now_ms: u64,
+    t: Text<'_>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if quotas.is_empty() {
+        return lines;
+    }
+    let team = team(s, project_id, writer);
+    let running = flows
+        .iter()
+        .filter(|f| f.change.state() == FlowState::Enabled);
+    for Read { st, flow, .. } in running {
+        for step in &flow.steps {
+            let Kind::Give { slot, .. } = &step.kind else {
+                continue;
+            };
+            let Some(l) = limit(&part(s, team, st, slot), &s.agents, quotas, now_ms) else {
+                continue;
+            };
+            let line = limit_line(part_word(s, st, slot, t), l, now_ms, t);
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use agora_protocol::v1::{FlowInForce, FlowRoleBinding, TeamAgentIdentity, TeamMember};
+
+    const NOW: u64 = 1_800_000_000_000;
+    const MIN: u64 = 60_000;
+    const TOML: &str = include_str!("../../../../manifests/flows/lead-dev-review.toml");
+
+    fn agent(id: &str, account: &str) -> AgentSnapshot {
+        AgentSnapshot {
+            agent_id: id.into(),
+            node_id: "alpha".into(),
+            kind: "codex".into(),
+            running: true,
+            run_id: id.as_bytes().to_vec(),
+            account_id: account.into(),
+            ..Default::default()
+        }
+    }
+
+    fn quota(node: &str, window: &str, percent: u32, resets: u64) -> AgentQuotaObserved {
+        AgentQuotaObserved {
+            node_id: node.into(),
+            tool: "codex".into(),
+            window: window.into(),
+            used_percent: percent,
+            resets_at_ms: resets,
+            ..Default::default()
+        }
+    }
+
+    /// A shared board's running flow whose Developer is every one of `agents`.
+    fn snapshot(agents: Vec<AgentSnapshot>, flow: &str) -> Snapshot {
+        let role = TeamRole::Developer as i32;
+        let members = agents.iter().map(|a| TeamMember {
+            agent: Some(TeamAgentIdentity {
+                node_id: a.node_id.clone(),
+                // The team names an agent without its machine.
+                agent_id: a.agent_id.rsplit('/').next().unwrap().into(),
+                ..Default::default()
+            }),
+            role,
+            bound_run_id: a.run_id.clone(),
+        });
+        let team = ProjectTeam {
+            project_id: "p".into(),
+            members: members.collect(),
+            ..Default::default()
+        };
+        let binding = FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(To::Role(role)),
+        };
+        let change = FlowChanged {
+            project_id: "p".into(),
+            name: "lead-dev-review".into(),
+            flow_sha256: vec![7; 32],
+            state: FlowState::Enabled.into(),
+            statement: Some(FlowStatement {
+                flow: flow.as_bytes().to_vec(),
+                bindings: vec![binding],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        Snapshot {
+            agents,
+            team: vec![team],
+            flows: vec![FlowInForce {
+                change: Some(change),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn run(step: &str, state: TaskFlowRunState) -> TaskFlowRun {
+        TaskFlowRun {
+            flow_sha256: vec![7; 32],
+            step_id: step.into(),
+            state: state.into(),
+            ..Default::default()
+        }
+    }
+
+    fn says(s: &Snapshot, r: &TaskFlowRun, review: bool, q: &[AgentQuotaObserved]) -> String {
+        let catalog = agora_i18n::Catalog::english();
+        let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let flows = read_flows(s, "p", None);
+        run_waits_for(s, ("p", None, &flows), (r, review), q, NOW, &t).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_reading_holds_by_the_table_the_node_and_the_hub_go_by() {
+        let table = include_str!("../../../agora-mesh/tests/fixtures/plan-spent.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        let rows = table["rows"].as_array().unwrap();
+        for row in rows {
+            let resets = row["resets"]
+                .as_i64()
+                .map_or(0, |ms| NOW.checked_add_signed(ms).unwrap());
+            let percent = u32::try_from(row["percent"].as_u64().unwrap()).unwrap();
+            let q = quota("alpha", row["window"].as_str().unwrap(), percent, resets);
+            assert_eq!(holds(&q, NOW), row["holds"].as_bool().unwrap(), "{row}");
+        }
+        assert!(rows.len() > 5);
+    }
+
+    #[test]
+    fn a_waiting_give_names_a_plan_limit_only_when_every_agent_of_the_part_is_at_one() {
+        let give = run("give-developer", TaskFlowRunState::Waiting);
+        let one = snapshot(vec![agent("alpha/agent-1", "")], TOML);
+        let both = [
+            quota("alpha", "five_hour", 96, NOW + 80 * MIN),
+            quota("alpha", "seven_day", 100, NOW + 180 * MIN),
+        ];
+        // Free only once every window has reset: the later one decides, and is named.
+        assert_eq!(
+            says(&one, &give, false, &both),
+            "Developer: plan limit (Seven days), resets in 3 h 0 min"
+        );
+        assert_eq!(says(&one, &give, false, &[]), "Waiting for Developer");
+        assert_eq!(
+            says(
+                &one,
+                &run("give-developer", TaskFlowRunState::Running),
+                false,
+                &both
+            ),
+            ""
+        );
+        // Of two agents the one free first decides; one with room means no plan limit at all.
+        let mut other = agent("beta/agent-1", "");
+        other.node_id = "beta".into();
+        let two = snapshot(vec![agent("alpha/agent-1", ""), other], TOML);
+        assert_eq!(says(&two, &give, false, &both), "Waiting for Developer");
+        let mut all = both.to_vec();
+        all.push(quota("beta", "five_hour", 95, NOW + 20 * MIN));
+        assert_eq!(
+            says(&two, &give, false, &all),
+            "Developer: plan limit (Five hours), resets in 20 min"
+        );
+        // Two accounts of the tool on one machine: a reading does not say whose it is.
+        let accounts = snapshot(
+            vec![agent("alpha/agent-1", "a"), agent("alpha/agent-2", "b")],
+            TOML,
+        );
+        assert_eq!(
+            says(&accounts, &give, false, &both),
+            "Waiting for Developer"
+        );
+    }
+
+    #[test]
+    fn a_report_handed_in_waits_for_the_person_where_the_flow_waits_for_the_decision() {
+        let decided = TOML.replace(
+            "kind = \"ask\"\nfor = \"review\"",
+            "kind = \"wait\"\nfor = \"review_decided\"",
+        );
+        assert_ne!(decided, TOML);
+        let r = run("review", TaskFlowRunState::Waiting);
+        let agents = vec![agent("alpha/agent-1", "")];
+        let s = snapshot(agents.clone(), &decided);
+        assert_eq!(says(&s, &r, true, &[]), "Waiting for your review");
+        assert_eq!(says(&s, &r, false, &[]), "");
+        assert_eq!(
+            says(&snapshot(agents, TOML), &r, true, &[]),
+            "Waiting for your review"
+        );
+    }
+
+    #[test]
+    fn the_boards_flow_line_names_each_part_at_its_limit() {
+        let s = snapshot(vec![agent("alpha/agent-1", "")], TOML);
+        let t = |id: &str, _: &[(&str, Arg)]| id.to_owned();
+        let at = |q: &[AgentQuotaObserved]| {
+            parts_at_limit(&s, ("p", None, &read_flows(&s, "p", None)), q, NOW, &t)
+        };
+        assert_eq!(
+            at(&[quota("alpha", "five_hour", 96, NOW + MIN)]),
+            ["tui-flow-plan-limit"]
+        );
+        assert!(at(&[quota("alpha", "five_hour", 90, NOW + MIN)]).is_empty());
+    }
+
+    /// Several flows run on one board: a run is read by its own flow wherever that stands in the list, and a limit of a part they share
+    /// is said once.
+    #[test]
+    fn with_several_flows_on_a_board_a_run_is_read_by_its_own() {
+        let mut s = snapshot(vec![agent("alpha/agent-1", "")], TOML);
+        let mut other = s.flows[0].clone();
+        other.change.as_mut().unwrap().flow_sha256 = vec![8; 32];
+        s.flows.insert(0, other);
+        let q = [quota("alpha", "five_hour", 96, NOW + 20 * MIN)];
+        let mut give = run("give-developer", TaskFlowRunState::Waiting);
+        let limited = "Developer: plan limit (Five hours), resets in 20 min";
+        assert_eq!(says(&s, &give, false, &q), limited);
+        give.flow_sha256 = vec![8; 32];
+        assert_eq!(says(&s, &give, false, &q), limited);
+        give.flow_sha256 = vec![9; 32];
+        assert_eq!(says(&s, &give, false, &q), "");
+        let t = |id: &str, _: &[(&str, Arg)]| id.to_owned();
+        let at =
+            |s: &Snapshot| parts_at_limit(s, ("p", None, &read_flows(s, "p", None)), &q, NOW, &t);
+        assert_eq!(at(&s).len(), 1);
+        s.flows[1].change.as_mut().unwrap().state = FlowState::Stopped.into();
+        s.flows[0].change.as_mut().unwrap().state = FlowState::Stopped.into();
+        assert!(at(&s).is_empty());
+    }
+}

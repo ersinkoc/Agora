@@ -2,6 +2,8 @@
 // the file's order, each edge naming its target by index. The window draws a flow's steps as sentences, a card's place in a run as a
 // short phrase, and never shows the TOML names of role slots outside Edit as text (agent-224's review): a slot reads as the role or
 // agent it is bound to, or as its own name in plain words. Pure: no I/O.
+import type { PlanWait } from '../net/flowPlan';
+import { resetAtText, resetShortText, untilText, windowLabel } from '../net/quota';
 import type { PauseReason } from './flowPause';
 import { holdersAt } from './flowPaths';
 import { t } from '../i18n';
@@ -170,10 +172,15 @@ export function pauseExplanation(run: TaskFlowRun): string | undefined {
   return run.state === 'paused' && run.pausedWhy ? t(`flow-pause-${run.pausedWhy}`) : undefined;
 }
 
+/** Which plan limit a part waits for, and when it resets. */
+export const planLimitSentence = (slot: string, bindings: readonly FlowBinding[], wait: PlanWait, now: number, zone = false): string =>
+  t('flow-plan-limit-line', { who: slotWord(slot, bindings), kind: wait.window, window: windowLabel(wait.window), time: untilText(wait.resetsAtMs - now), when: (zone ? resetAtText : resetShortText)(wait.resetsAtMs, now) });
+
 export type RunTone = 'plain' | 'working' | 'needs';
 
-/** A card's run line: a short phrase and its tone, and the full sentence for the tooltip. */
-export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = []): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
+/** A card's run line: a short phrase and its tone, and the full sentence for the tooltip. `seen`: what the window knows beside the run, the
+ *  plan limit its give waits for and whether the task is in Review. */
+export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = [], seen: { limit?: { wait: PlanWait; now: number }; inReview?: boolean } = {}): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
   const index = flow ? flow.steps.findIndex((s) => s.id === run.stepId) : -1;
   const step = index >= 0 && flow ? flow.steps[index] : undefined;
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
@@ -185,8 +192,16 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
   if (!step || !flow) return { text: t('flow-run-in', { flow: run.name }), tone: 'plain', icon: 'take', title };
   switch (step.kind) {
     case 'take': return { text: t('flow-run-next'), tone: 'plain', icon: 'take', title };
-    case 'give': return { text: t('flow-run-with', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'give', title };
+    // Nobody has the task while the give waits (t-15884); with the plan limit it waits for, where the window can tell.
+    case 'give': {
+      if (run.state === 'running') return { text: t('flow-run-with', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'give', title };
+      const { limit } = seen;
+      if (limit) return { text: t('flow-run-plan-limit', { time: untilText(limit.wait.resetsAtMs - limit.now) }), tone: 'plain', icon: 'wait', title: `${title}\n${planLimitSentence(step.slot, bindings, limit.wait, limit.now, true)}` };
+      return { text: t('flow-run-waiting-for', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'wait', title };
+    }
     case 'wait': {
+      // A report handed in waits for the person's decision here, not for the part that wrote it (t-15886).
+      if (step.on === 'review_decided' && seen.inReview) return { text: t('flow-run-your-review'), tone: 'needs', icon: 'ask', title };
       // The run does not carry its executed path: name a part only when every path agrees.
       const holders = holdersAt(flow)[index];
       const holder = holders?.size === 1 ? holders.values().next().value : undefined;

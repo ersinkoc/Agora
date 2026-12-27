@@ -193,7 +193,7 @@ export const GROUP_BYS: readonly GroupBy[] = ['machine', 'project', 'kind', 'sta
 
 // The kind of agent ("claude", "codex", "wrongstack"). The window names an agent `<kind> · <accent>` from the kind the node reported, so the
 // name carries it when the model does not; an agent without either has no kind.
-export function agentKindOf(a: AgentTileModel): string {
+export function agentKindOf(a: Pick<AgentTileModel, 'kind' | 'name'>): string {
   if (a.kind) return a.kind;
   const at = a.name.indexOf(' · ');
   return at > 0 ? a.name.slice(0, at) : '';

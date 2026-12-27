@@ -7,11 +7,13 @@ import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import type { DialogFocusTarget, DialogReturnFocus } from '../components/kit/dialogFocus';
 import { t } from '../i18n';
 import { sharedRefusal } from '../net/errorText';
-import { resetShortText } from '../net/quota';
+import { resetAtText, resetShortText, untilText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
-import { blockedByFlow, pauseExplanation, runPhrase, stepSentence, type TaskFlowRun } from './flow';
+import { useMinute } from '../net/minute';
+import type { PlanWait } from '../net/flowPlan';
+import { blockedByFlow, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -47,6 +49,28 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
   ];
   if (flow.state === 'enabled') parts.push(t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) }));
   return parts;
+}
+
+/** t-15884: the parts of a running flow with every agent at a plan limit, and the limit each waits for. */
+export function planWaits(source: FlowSource, flow: ProjectFlow, now: number): { slot: string; wait: PlanWait }[] {
+  if (flow.state !== 'enabled' || !source.planLimit) return [];
+  const slots = new Set(flow.flow?.steps.flatMap((s) => (s.kind === 'give' ? [s.slot] : [])));
+  return [...slots].flatMap((slot) => {
+    const wait = source.planLimit?.(flow, slot, now);
+    return wait ? [{ slot, wait }] : [];
+  });
+}
+
+/** Each of them as a fact of the flow's line. */
+export const planFacts = (flow: ProjectFlow, waits: readonly { slot: string; wait: PlanWait }[], now: number): string[] =>
+  waits.map(({ slot, wait }) => t('flow-facts-plan-limit', { who: slotWord(slot, flow.bindings), time: untilText(wait.resetsAtMs - now) }));
+
+/** What a waiting give of `run` waits for: undefined unless it stands at a give, waiting, with every agent of the part at a limit. */
+function limitOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefined, run: TaskFlowRun, now: number): { wait: PlanWait; now: number; slot: string } | undefined {
+  const step = run.state === 'waiting' ? flow?.flow?.steps.find((s) => s.id === run.stepId) : undefined;
+  if (!source || !flow || step?.kind !== 'give') return undefined;
+  const wait = source.planLimit?.(flow, step.slot, now);
+  return wait && { wait, now, slot: step.slot };
 }
 
 /** t-6579: which limits a running flow has reached: all its tasks taken, or all of this hour's checks used. */
@@ -137,23 +161,25 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const { source, flow, flows } = useProjectFlow(flowKey);
   const flowControl = useRef<HTMLButtonElement>(null);
   const many = flows.filter(flowInForce);
+  const now = source?.now ?? hubNow();
+  const waits = source ? many.map((f) => planFacts(f, planWaits(source, f, now), now)) : [];
+  useMinute(waits.some((w) => w.length > 0));
   if (source && many.length > 1) {
     const paused = many.some((f) => f.state === 'budget_spent');
     return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many">
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main flow-line__main--many">
         <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
-        {many.map((f) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha}>
+        {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
           <span className="truncate">{f.name}</span><FlowStatePill state={f.state} /></span>)}
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
     </div>;
   }
   if (!source || !flow || flow.state === 'replaced') return null;
-  const now = source.now ?? hubNow();
   const running = flow.state === 'enabled';
   const taken = tasksTaken(tasks, flow);
-  const parts = running ? flowFactParts(flow, now, taken) : [flowEndLine(flow, now)];
+  const parts = running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
   return <>
@@ -164,7 +190,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
         <FlowStatePill state={flow.state} />
-        <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
+        <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}${running && waits.flat().length ? ' flow-line__facts--waits' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} fallbackFocus={() => flowControl.current} />
@@ -178,10 +204,12 @@ const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle',
 
 /** A card's run line: where the task is in its flow, and how many times it went back. The phrase wraps to two lines; the whole sentence is
  *  in its title. */
-export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
-  const { flow, flows } = useProjectFlow(flowKey);
+export function FlowRunLine({ flowKey, run, inReview }: { flowKey: string | undefined; run: TaskFlowRun; inReview?: boolean }) {
+  const { source, flow, flows } = useProjectFlow(flowKey);
   const sameFlow = flowOfRun(flows, flow, run);
-  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings);
+  const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
+  useMinute(!!limit);
+  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview });
   return (
     <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
       <Icon name={RUN_ICON[p.icon] ?? 'flow'} className="size-3.5 flex-none" />
@@ -219,13 +247,18 @@ export function StopTaskFlow({ flowKey, task, fallbackFocus }: {
 }
 
 /** A card with no Details says its step in words under its run line, whose own whole sentence is only a tooltip (t-15924). Not
- *  while a check runs: the run line then names its command itself. */
+ *  while a check runs: the run line then names its command itself. While the give waits for a plan limit it says until when, too. */
 export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
-  const { flow, flows } = useProjectFlow(flowKey);
+  const { source, flow, flows } = useProjectFlow(flowKey);
   const sameFlow = flowOfRun(flows, flow, run);
+  const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
+  useMinute(!!limit);
   const checking = run.state === 'running' && sameFlow?.flow?.steps.find((s) => s.id === run.stepId)?.kind === 'check';
   const step = run.state === 'ended' || checking ? undefined : stepLine(sameFlow, run);
-  return step ? <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{t('flow-section-step')} {step}</p> : null;
+  return step ? <>
+    <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{t('flow-section-step')} {step}</p>
+    {limit && <p className="flow-note m-0 wrap-anywhere" data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</p>}
+  </> : null;
 }
 
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
@@ -235,9 +268,11 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
   flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
   review?: { state?: string } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
-  const { flow, flows } = useProjectFlow(flowKey);
+  const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const run = task.flowRun;
+  const limit = run && limitOfRun(source, flowOfRun(flows, flow, run), run, source?.now ?? hubNow());
+  useMinute(!!limit);
   const blocked = blockedByFlow(task);
   const giveBack = blocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} disabled={pending} />;
   // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
@@ -266,6 +301,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? run.stepId}</dd>
+        {limit && <><dt>{t('flow-section-waits')}</dt><dd data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</dd></>}
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">

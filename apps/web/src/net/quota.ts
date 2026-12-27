@@ -91,7 +91,7 @@ export interface QuotaMachine { machineId: string; machine: string; bars: QuotaB
 export interface QuotaTool { tool: string; machines: QuotaMachine[] }
 
 /** The machine an agent runs on, as the nodes name it in an observation. Never the display name (two machines can share one): an agent without an id is left out. */
-export const machineKeyOf = (a: AgentTileModel): string | undefined => a.machineId ?? a.workspaceRef?.node;
+export const machineKeyOf = (a: Pick<AgentTileModel, 'machineId' | 'workspaceRef'>): string | undefined => a.machineId ?? a.workspaceRef?.node;
 
 /** The kinds known to have plan limits a tool can report. Any other kind (an API key, a shell, a tool with no plan) is shown nothing about. */
 export const PLAN_TOOLS: readonly string[] = ['codex', 'claude-code', 'claude'];

@@ -272,7 +272,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
         {number && !onDetails && <TaskNumber id={number} className="mt-px" />}
       </div>
       <TaskChips task={task} colours={colours} />
-      {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
+      {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} inReview={task.status === 'review'} />}
       {task.flowRun && !onDetails && <FlowCardStep flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>

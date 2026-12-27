@@ -17,7 +17,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/cardThemes.css': { uses: 2, why: 'the state stripe and request on a card waiting for the person, and the same request on its back' },
   'office/office.css': { uses: 16, why: 'waiting agents and their timers, the machine and floor waiting badges, the request card, Answer and the phone waiting summary' },
   'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
-  'flows/flow.ts': { uses: 2, why: 'a card waiting in a flow for the person: its Review decision or a Go on? (t-6005, ADR-0169)' },
+  'flows/flow.ts': { uses: 3, why: 'a card waiting in a flow for the person: its Review decision (asked, or waited for with the report handed in) or a Go on? (t-6005, ADR-0169)' },
   'flows/FlowEditor.tsx': { uses: 1, why: 'a text with comments: the first change to its steps waits for the owner to say Change anyway (t-6175)' },
   'flows/FlowBoard.tsx': { uses: 3, why: 'a flow paused at its limits, which waits for the person to set it up again: its tone and its icon (t-6005), and the icon of the line that names several flows, one of them paused (t-11088)' },
   'flows/flows.css': { uses: 10, why: 'the flow step and run line that wait for the person, the line of a paused flow (its tint and hairline), and the notes of Set up a flow the person must act on (t-6005); a running flow at a limit, as the quota warning: its facts, its bar and "Limit reached" (t-6579)' },

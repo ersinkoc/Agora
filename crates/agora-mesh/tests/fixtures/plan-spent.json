@@ -1,0 +1,14 @@
+{
+  "about": "t-15884: when a plan limit holds a flow's give (agora_mesh::plan_limit::spent). The hub and the node go by that function; the window and the terminal client show the wait by the same table. Times are milliseconds from now.",
+  "rows": [
+    { "window": "five_hour", "percent": 94, "read": -60000, "resets": 3600000, "holds": false },
+    { "window": "five_hour", "percent": 95, "read": -60000, "resets": 3600000, "holds": true },
+    { "window": "seven_day", "percent": 100, "read": -60000, "resets": 259200000, "holds": true },
+    { "window": "five_hour", "percent": 96, "read": -7200000, "resets": 3600000, "holds": true },
+    { "window": "minutes:30", "percent": 96, "read": -7200000, "resets": 60000, "holds": true },
+    { "window": "five_hour", "percent": 100, "read": -60000, "resets": 0, "holds": false },
+    { "window": "five_hour", "percent": 100, "read": -60000, "resets": -1, "holds": false },
+    { "window": "five_hour", "percent": 100, "read": -60000, "resets": null, "holds": false },
+    { "window": "weekly", "percent": 100, "read": -60000, "resets": 3600000, "holds": false }
+  ]
+}

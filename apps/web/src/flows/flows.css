@@ -38,6 +38,12 @@
   .flow-line { flex-wrap: wrap; }
   .flow-line__main { flex-wrap: wrap; row-gap: 0.25rem; }
   .flow-line__facts { flex-basis: 100%; }
+  /* t-15884: when a plan limit resets is the end of its fact, so the fact takes a second line here instead of being cut. Each fact has a
+     line of its own, so none starts with the dot between two. */
+  .flow-line__facts--waits { height: auto; max-height: 2.5rem; }
+  .flow-line__facts--waits > .flow-line__fact { flex-basis: 100%; }
+  .flow-line__facts--waits > .flow-line__fact:first-child { white-space: normal; }
+  .flow-line__facts--waits .flow-line__dot { display: none; }
 }
 
 .phone .flow-line__main { flex-basis: 16rem; }

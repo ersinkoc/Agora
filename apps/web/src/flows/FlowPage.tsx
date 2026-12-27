@@ -7,14 +7,15 @@ import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { Button, EmptyState } from '../components/kit';
 import { t } from '../i18n';
-import { resetShortText } from '../net/quota';
+import { resetAtText, resetShortText } from '../net/quota';
 import { hubNow } from '../net/hubClock';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { pauseExplanation, slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, tasksTaken } from './FlowBoard';
+import { useMinute } from '../net/minute';
+import { pauseExplanation, planLimitSentence, slotWord, type FlowBinding } from './flow';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, planFacts, planWaits, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
@@ -56,7 +57,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
   const now = source.now ?? hubNow();
   return <Panel title={t('flow-list-title', { count: flows.length })}>
     <ul className="m-0 grid list-none p-0" data-flow-list="">{flows.map((f) => {
-      const facts = flowFactParts(f, now, tasksTaken(board.tasks, f));
+      const facts = [...planFacts(f, planWaits(source, f, now), now), ...flowFactParts(f, now, tasksTaken(board.tasks, f))];
       const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
@@ -101,6 +102,8 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
     } else if (chosen !== asked.sha) return;
     onLanded?.();
   }, [landing, asked, chosen, onLanded]);
+  const clock = source?.now ?? hubNow();
+  useMinute(!!source && flows.some((f) => planWaits(source, f, clock).length > 0));
   if (!source || key === undefined) return null;
   // ADR-0169 Amendment D: with several flows in force, the list over the page, and the page of the one chosen (the one enabled last first).
   const inForce = flows.filter(flowInForce);
@@ -121,7 +124,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
       {machineList}
     </div>;
   }
-  const now = source.now ?? hubNow();
+  const now = clock;
   const tasks = tasksInFlow(board, flow);
   const takes = new Map(flow.flow?.steps.flatMap((step) => step.kind === 'take' && step.column === 'todo' ? [[step.label?.trim().toLowerCase(), step] as const] : []) ?? []);
   const emptyTakes = flow.state === 'enabled' ? [...takes.values()].flatMap((step) => {
@@ -151,6 +154,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           </>}
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
+        {planWaits(source, flow, now).map(({ slot, wait }) => <p key={slot} className="m-0 text-caption text-muted" data-flow-plan-limit={slot} title={resetAtText(wait.resetsAtMs, now)}>{planLimitSentence(slot, flow.bindings, wait, now)}</p>)}
         {emptyTakes.map(({ step, count }) => <div key={step.id} className="grid gap-1" data-flow-no-todo={step.id}>
           <p className="m-0 text-caption text-muted">{t(step.label !== undefined ? 'flow-no-todo-label' : 'flow-no-todo', { label: visible(step.label ?? ''), count })}</p>
           {onOpenBoard && <Button size="sm" variant="ghost" className="w-fit" onClick={onOpenBoard}>{t('flow-open-board')}</Button>}
@@ -175,7 +179,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
                 return <li key={task.id} className="flow-task">
                   <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
                   <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
-                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} />}
+                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} inReview={task.status === 'review'} />}
                   {why && <span className="wrap-anywhere text-caption text-muted" data-flow-pause-reason="">{why}</span>}
                 </li>;
               })}

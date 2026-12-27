@@ -582,6 +582,7 @@ pub(super) fn board_view(
                 &snapshot, project, writer, &given, &options, &text,
             );
             board.partial |= session.board_overflow_truncated();
+            board.say_flow_waits(&snapshot, &ask.c.quotas, now_ms(), &text);
             use agora_protocol::handshake::{BOARD_EDIT_V1, BOARD_HISTORY_V1};
             board.task_actions = board.actions(
                 session.person_role(),

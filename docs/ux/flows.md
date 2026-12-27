@@ -36,9 +36,9 @@ each is stopped on the Flow page.
 ## A card's run line (frame 1)
 
 A card in a run has a line under its chips: the step as a short phrase with its kind's icon, wrapping to two lines at most, and,
-after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **With the developer** (a Give and the Wait after it;
-the slot's name), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
-(an Ask, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
+after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **Waiting for the developer** (a Give the flow has not made yet: no agent of that part is free;
+the slot's name), **Plan limit, resets in 1 h 20 min** (the same Give when every agent of the part is at a plan limit), **With the developer** (given, and the Wait after it), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
+(an Ask, and a Wait for the review's decision once the report is handed in, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
 **The flow is paused**. When the machine or the hub gives a known reason, the tooltip and the card’s Flow section explain why and
 what the owner can do. On a phone, the Flow page also shows that explanation below the task’s run line.
 Missing or unknown reasons keep the short wording. On a machine’s board without Details, the card shows the
@@ -46,6 +46,13 @@ explanation below the run line even when there is no note, with **Last note** an
 Such a card also says its step in words under the run line (**Step** n and the sentence of the details), as the run line's whole
 sentence is only a tooltip. While a check runs it does not: the run line then names the command itself. Its owner has **Stop for this
 task** among the card's buttons. Both appear only while the run goes on and this window knows the flow version the run is of.
+
+The plan limit (t-15884) is the window's own reading of the numbers it already has, by the rule the node and the hub give by
+(`agora_mesh::plan_limit::spent`; one table tests all of them, `crates/agora-mesh/tests/fixtures/plan-spent.json`). An agent is free when
+the last of its spent windows has reset, a part when the first of its agents is; that window is the one named, in the tooltip and the
+card's Flow section. Only when every agent of the part is at a limit, and never where a machine's agents of that tool run on several
+accounts (a reading names none): then the card says only whom it waits for. It is no needs-you colour, since the flow goes on by itself.
+The board's flow line and the Flow page name the part and the time too, and so does the terminal client. The times move once a minute.
 
 ## A card's Flow section (frame 2)
 

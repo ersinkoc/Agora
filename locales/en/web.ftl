@@ -5884,6 +5884,15 @@ flow-run-title = Flow { $flow }, step { $n }: { $step }
 flow-run-title-unknown = Flow { $flow }
 flow-run-next = Next for the flow
 flow-run-with = With { $who }
+flow-run-waiting-for = Waiting for { $who }
+flow-run-plan-limit = Plan limit, resets in { $time }
+flow-plan-limit-line = { $kind ->
+    [five_hour] { $who }: five-hour plan limit reached. It resets in { $time } ({ $when }); the flow goes on then.
+    [seven_day] { $who }: seven-day plan limit reached. It resets in { $time } ({ $when }); the flow goes on then.
+   *[other] { $who }: plan limit reached ({ $window }). It resets in { $time } ({ $when }); the flow goes on then.
+}
+flow-facts-plan-limit = { $who }: plan limit, resets in { $time }
+flow-section-waits = Waiting for
 flow-run-waiting = Waiting
 flow-run-checking = Checking: { $command }
 flow-run-your-review = Waiting for your review

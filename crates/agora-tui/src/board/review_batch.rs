@@ -380,6 +380,7 @@ mod tests {
             anchor: None,
             fields: None,
             flow_run: None,
+            flow_waits: None,
             chosen: false,
         }
     }

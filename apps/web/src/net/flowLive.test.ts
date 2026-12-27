@@ -8,7 +8,7 @@ import { flowOf, flowRefusal, flowsOf, liveFlowSource, type LiveFlowInputs } fro
 import { applyFlowChanged, applyFlowUse, type FlowChangedV } from './flowRun';
 import { applyEvent, fromSnapshot } from './view';
 import { teamKey } from './team';
-import { flowKey, flowOfRun } from '../flows/flowSource';
+import { flowKey, flowOfRun, type ProjectFlow } from '../flows/flowSource';
 import { LEAD_DEV_REVIEW_TOML } from '../flows/flowTemplate';
 import type { TaskFlowRun } from '../flows/flow';
 
@@ -113,6 +113,26 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(team.agents.find((a) => a.agent === 'rev')?.actsFreely).toBeUndefined();
     expect(team.roles.find((r) => r.role === 'developer')?.agent?.actsFreely).toBe(true);
     expect(team.roles.find((r) => r.role === 'reviewer')?.agent?.actsFreely).toBeUndefined();
+  });
+
+  it('says the plan limit a part waits for, from the live team and the readings (t-15884)', () => {
+    const now = 1_800_000_000_000;
+    const hex = '07'.repeat(16), other = '08'.repeat(16);
+    const member = (agent: string, role: 'developer' | 'reviewer', run: string) => ({ identity: { node: 'alpha', agent, firstRun: hex }, role, boundRun: run });
+    const tile = (local: string, kind: string) => ({ id: `alpha/${local}`, name: local, machine: 'Laptop', machineId: 'alpha', kind, runId: new Uint8Array(16).fill(7), firstRunId: hex });
+    const quota = [{ machineId: 'alpha', tool: 'codex', window: 'five_hour', usedPercent: 97, resetsAtMs: now + 60_000, observedAtMs: now }];
+    const source = (quotas: typeof quota | undefined, developerRun = hex) => liveFlowSource(inputs({ quota: quotas,
+      teams: new Map([[alpha, { projectId: P, writer: 'alpha', version: '3', members: [member('dev', 'developer', developerRun), member('rev', 'reviewer', hex)] }]]),
+      agents: [tile('dev', 'codex'), tile('rev', 'claude')] }));
+    const flow = { key: alpha, bindings: [{ slot: 'developer', role: 'developer' }, { slot: 'one', agent: { node: 'alpha', agent: 'dev', name: 'dev' } }, { slot: 'reviewer', role: 'reviewer' }] } as unknown as ProjectFlow;
+    const at = (slot: string, src = source(quota)) => src.planLimit?.(flow, slot, now);
+    expect(at('developer')).toEqual({ window: 'five_hour', resetsAtMs: now + 60_000 });
+    expect(at('one')).toEqual({ window: 'five_hour', resetsAtMs: now + 60_000 });
+    expect(at('reviewer')).toBeUndefined();
+    expect(at('gone')).toBeUndefined();
+    // Nobody of the part runs: that is what it waits for, not a limit. A window without readings says nothing.
+    expect(at('developer', source(quota, other))).toBeUndefined();
+    expect(at('developer', source(undefined))).toBeUndefined();
   });
 
   it('offers flows where the board\'s writer offers flow.v1, and says each machine\'s own choice', () => {

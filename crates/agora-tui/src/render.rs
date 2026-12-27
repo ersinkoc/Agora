@@ -121,7 +121,13 @@ pub(crate) fn badge_with_session(
 /// ADR-0155 (t-11227): the agent's role in its project's team, as the hub matched it (`AgentSnapshot.team_role`), written after its
 /// name: "★ Leader" for the leader, the role's word for the others; `None` without a role. The leader's mark is words, never a colour.
 pub fn role_mark(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
-    let id = match TeamRole::try_from(a.team_role).ok()? {
+    let role = TeamRole::try_from(a.team_role).ok()?;
+    Some(format!("[{}]", role_word(role, t)?))
+}
+
+/// A role's word; `None` for no role.
+pub(crate) fn role_word(role: TeamRole, t: Text<'_>) -> Option<String> {
+    let id = match role {
         TeamRole::Unspecified => return None,
         TeamRole::Leader => key!("tui-role-leader"),
         TeamRole::Developer => key!("tui-role-developer"),
@@ -129,7 +135,7 @@ pub fn role_mark(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
         TeamRole::Communications => key!("tui-role-communications"),
         TeamRole::BoardKeeper => key!("tui-role-board-keeper"),
     };
-    Some(format!("[{}]", t(id, &[])))
+    Some(t(id, &[]))
 }
 
 /// Whether `a` leads its project's team now: the leader whose run is live comes first in its group (a leader that is not running

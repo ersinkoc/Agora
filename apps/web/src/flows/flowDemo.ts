@@ -32,9 +32,17 @@ function demoFlowMode(): string | null {
 export function demoFlowOn(): boolean {
   return demoFlowMode() !== null;
 }
-
 // The phone walk uses a maximum-length name and an empty To do for the flow's label.
 const demoFlowName = () => demoFlowMode() === 'phone' ? 'release-'.repeat(7) + 'approval' : LEAD_DEV_REVIEW.name;
+/** `?demo-flow=limit`: the developer is at its plan limit, so the give of a card nobody has waits (t-15884). */
+function demoFlowLimit(): boolean {
+  return demoFlowMode() === 'limit';
+}
+function demoPlanLimit(): Pick<FlowSource, 'planLimit'> {
+  if (!demoFlowLimit()) return {};
+  const resetsAtMs = Date.now() + 80 * 60_000;
+  return { planLimit: (_flow, slot) => (slot === 'developer' ? { window: 'five_hour', resetsAtMs } : undefined) };
+}
 const demoProject = (key: string): boolean => flowKeyParts(key).projectId === DEMO_FLOW_PROJECT;
 
 export const DEMO_FLOW_PROJECT = 'demo-login';
@@ -80,7 +88,7 @@ export function fixedFlowSource(projectId: string, now: number, over: Partial<Pr
 /** The demo board's runs, by task number. */
 export function demoFlowRuns(): Map<number, TaskFlowRun> {
   const run = (stepId: string, state: TaskFlowRun['state'], loopCount = 0, lastNote?: string): TaskFlowRun => ({ name: demoFlowName(), sha: DEMO_FLOW_SHA, stepId, loopCount, state, lastNote });
-  return new Map([
+  const runs = new Map([
     [1, run('give-developer', 'waiting', 2, 'The tests failed. Their output is below.\n\ntest auth::cookie_kept_on_restart ... FAILED\nfailures:\n    auth::cookie_kept_on_restart: assertion `left == right` failed\ntest result: FAILED. 41 passed; 1 failed; 0 ignored')],
     [2, run('tests', 'running')],
     // As a writer of today says it: the note and the output apart (t-13522). Run 1 is as an older one does.
@@ -88,6 +96,8 @@ export function demoFlowRuns(): Map<number, TaskFlowRun> {
       note: 'The tests failed. Their output is below.', checkOutput: 'test result: FAILED. 40 passed; 2 failed' }],
     [5, run('review', 'waiting')],
   ]);
+  if (demoFlowLimit()) runs.set(1, run('wait-developer', 'waiting', 2)).set(4, run('give-developer', 'waiting'));
+  return runs;
 }
 
 let current: ProjectFlow | undefined;
@@ -108,6 +118,7 @@ export function useDemoFlowSource(on: boolean): FlowSource | undefined {
     return {
       version: v,
       ...(demoFlowMode() === 'phone' ? { matchingTasks: () => 0, backlogTasks: () => 0 } : {}),
+      ...demoPlanLimit(),
       offered: () => true,
       flow: (key) => (demoProject(key) && !dismissed && current ? { ...current, key } : undefined),
       machines: (key) => (demoProject(key) ? DEMO_MACHINES : []),

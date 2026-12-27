@@ -1235,6 +1235,9 @@ tui-task-archived-dependency = Waiting on an archived task
 tui-task-waits-on-review = Waits for a review
 tui-task-flow = Flow · { $name } · { $state }
 tui-task-flow-step = Step · { $step }
+tui-task-flow-waits-for = Waiting for { $who }
+tui-task-flow-your-review = Waiting for your review
+tui-flow-plan-limit = { $who }: plan limit ({ $window }), resets in { $time }
 tui-task-flow-went-back = Went back { $count } { $count ->
         [one] time
        *[other] times

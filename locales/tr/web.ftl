@@ -5516,6 +5516,15 @@ flow-run-title = Akış { $flow }, adım { $n }: { $step }
 flow-run-title-unknown = Akış { $flow }
 flow-run-next = Akışta sıradaki
 flow-run-with = Şurada: { $who }
+flow-run-waiting-for = { $who } bekleniyor
+flow-run-plan-limit = Plan sınırı, { $time } sonra sıfırlanır
+flow-plan-limit-line = { $kind ->
+    [five_hour] { $who }: 5 saatlik plan sınırına ulaşıldı. { $time } sonra ({ $when }) sıfırlanır; akış o zaman sürer.
+    [seven_day] { $who }: 7 günlük plan sınırına ulaşıldı. { $time } sonra ({ $when }) sıfırlanır; akış o zaman sürer.
+   *[other] { $who }: plan sınırına ulaşıldı ({ $window }). { $time } sonra ({ $when }) sıfırlanır; akış o zaman sürer.
+}
+flow-facts-plan-limit = { $who }: plan sınırı, { $time } sonra sıfırlanır
+flow-section-waits = Beklenen
 flow-run-waiting = Bekliyor
 flow-run-checking = Denetleniyor: { $command }
 flow-run-your-review = İncelemeni bekliyor

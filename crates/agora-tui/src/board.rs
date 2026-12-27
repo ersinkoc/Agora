@@ -21,6 +21,7 @@ use ratatui::Frame;
 use crate::client::Configs;
 use crate::render::{plain, Text};
 
+pub mod flow_wait;
 pub mod review_batch;
 pub mod tasks;
 
@@ -73,6 +74,8 @@ pub struct Card {
     pub fields: Option<agora_protocol::v1::TaskFields>,
     /// ADR-0169 decision 7: where the card is in its flow; `None` when it is in none.
     pub flow_run: Option<agora_protocol::v1::TaskFlowRun>,
+    /// What that run waits for ([`flow_wait::run_waits_for`]), set by the console, which has the plan-limit readings and the clock.
+    pub flow_waits: Option<String>,
     /// t-10875: chosen for Accept several (the console sets it from its [`review_batch::Batch`]).
     pub chosen: bool,
 }
@@ -336,6 +339,35 @@ pub struct FlowStopTarget {
 }
 
 impl Board {
+    /// Says what the flow's runs and parts wait for (t-15884), from the snapshot, the plan-limit readings and the clock.
+    pub fn say_flow_waits(
+        &mut self,
+        s: &Snapshot,
+        quotas: &[agora_protocol::v1::AgentQuotaObserved],
+        now_ms: u64,
+        t: Text<'_>,
+    ) {
+        let (project, writer) = (self.project_id.as_str(), self.writer.as_deref());
+        // Read once: this runs at every key press on the board.
+        let flows = flow_wait::read_flows(s, project, writer);
+        if flows.is_empty() {
+            return;
+        }
+        let board = (project, writer, flows.as_slice());
+        for card in self.columns.iter_mut().flat_map(|c| &mut c.cards) {
+            let in_review = card.column == Column::Review;
+            card.flow_waits = card.flow_run.as_ref().and_then(|run| {
+                flow_wait::run_waits_for(s, board, (run, in_review), quotas, now_ms, t)
+            });
+        }
+        if let Some(line) = &mut self.flow {
+            for part in flow_wait::parts_at_limit(s, board, quotas, now_ms, t) {
+                line.push_str(" · ");
+                line.push_str(&part);
+            }
+        }
+    }
+
     /// The cards drawn, in order, with their column: what the keyboard steps through.
     pub fn cards(&self) -> Vec<(Column, &Card)> {
         self.columns
@@ -803,6 +835,7 @@ pub fn board_for_writer(
             handoff_history,
             fields: task.fields.clone(),
             flow_run: task.flow_run.clone(),
+            flow_waits: None,
             chosen: false,
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),

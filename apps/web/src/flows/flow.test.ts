@@ -74,8 +74,23 @@ describe('a card’s run line (t-6005)', () => {
     const run = runPhrase(read.flow, { name: read.flow.name, sha: 'ab', stepId: 'tests', loopCount: 0, state: 'running' });
     expect(run.text).toBe('Checking: ' + code);
   });
+  it('says that a report handed in waits for the person where the flow waits for the decision (t-15886)', () => {
+    const read = readFlow(new TextEncoder().encode(LEAD_DEV_REVIEW_TOML.replace('kind = "ask"\nfor = "review"', 'kind = "wait"\nfor = "review_decided"')));
+    if (!read.ok) throw new Error(read.error.code);
+    const at = (inReview: boolean) => runPhrase(read.flow, { name: 'f', sha: 'ab', stepId: 'review', loopCount: 0, state: 'waiting' }, B, { inReview });
+    expect(at(true)).toMatchObject({ text: 'Waiting for your review', tone: 'needs', icon: 'ask' });
+    expect(at(false).tone).toBe('plain');
+  });
+  it('says who has the task only once it is given, and the plan limit a give waits for (t-15884)', () => {
+    const now = 1_800_000_000_000;
+    const limit = { wait: { window: 'five_hour', resetsAtMs: now + 80 * 60_000 }, now };
+    const at = (state: 'running' | 'waiting') => runPhrase(F, { name: F.name, sha: 'ab', stepId: 'give-developer', loopCount: 0, state }, B, { limit });
+    expect(at('running').text).toBe('With Developer');
+    expect(at('waiting')).toMatchObject({ text: 'Plan limit, resets in 1 h 20 min', tone: 'plain' });
+    expect(at('waiting').title).toMatch(/Developer: five-hour plan limit reached\. It resets in 1 h 20 min \(.+\); the flow goes on then\./);
+  });
   it('names the part that has the task, a running check and a wait for the person', () => {
-    expect(run('give-developer')).toMatchObject({ text: 'With Developer', tone: 'plain' });
+    expect(run('give-developer')).toMatchObject({ text: 'Waiting for Developer', tone: 'plain' });
     expect(run('wait-reviewer')).toMatchObject({ text: 'With Reviewer', icon: 'wait' });
     expect(run('tests', { state: 'running' })).toMatchObject({ text: 'Checking: cargo test', tone: 'working' });
     expect(run('review')).toMatchObject({ text: 'Waiting for your review', tone: 'needs' });

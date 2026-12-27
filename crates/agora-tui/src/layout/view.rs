@@ -1285,7 +1285,7 @@ fn num(n: impl TryInto<i64>) -> Arg {
 }
 
 /// "1 h 20 min", "3 d 4 h": the time until a reset, never seconds (the web's `untilText`).
-fn until(ms: u64, t: Text<'_>) -> String {
+pub(crate) fn until(ms: u64, t: Text<'_>) -> String {
     let min = ms.div_ceil(60_000).max(1);
     if min >= 2880 {
         t(
@@ -1303,7 +1303,7 @@ fn until(ms: u64, t: Text<'_>) -> String {
 }
 
 /// A window's name from its length: "Five hours", "Seven days", "45 minutes".
-fn window_name(window: &str, t: Text<'_>) -> String {
+pub(crate) fn window_name(window: &str, t: Text<'_>) -> String {
     match (window, crate::usage::window_minutes(window)) {
         ("five_hour", _) => t(key!("tui-quota-window-five-hour"), &[]),
         ("seven_day", _) => t(key!("tui-quota-window-seven-day"), &[]),

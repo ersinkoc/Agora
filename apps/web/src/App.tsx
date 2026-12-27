@@ -1483,7 +1483,7 @@ export function App() {
     const owner = !!api && role === 'owner' && !!device;
     return liveFlowSource({
       changes: live.flows, boards: boardList, hubCapabilities, machines: machines(live), teams: live.teams, agents, owner,
-      version: live.flows?.size ?? 0, dismissed: flowsHidden,
+      version: live.flows?.size ?? 0, dismissed: flowsHidden, quota: quotaList,
       dismiss: (key: string, which: string) => setFlowsHidden((held) => new Map(held).set(key, which)),
       ...(device ? { device: { id: device.id, name: browserName() } } : {}),
       ...(api && owner ? { send: (r: { node: string; body: CommandBody }) => api.command(r.node, r.body) } : {}),
@@ -1494,7 +1494,7 @@ export function App() {
       ...(api && owner && hubCapabilities.includes(REVIEW_SET_CAPABILITY)
         ? { setReview: (projectId: string, enabled: boolean) => setReview(api.command, projectId, enabled) } : {}),
     });
-  }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden]);
+  }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden, quotaList]);
   // F518993: over a dropped link the flows keep the last live source of this session, with nothing it may send (flows/flowSource.ts).
   const flowOverLink = useFlowSourceOverLink(liveFlowSourceValue, hub, link === 'live', !!live);
   const flowSource = demoFlowSource ?? flowOverLink;

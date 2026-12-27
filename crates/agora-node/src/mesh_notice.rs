@@ -3466,6 +3466,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The table the window and the terminal client show the wait by (t-15884), through the percent a tool says.
+    #[test]
+    fn a_plan_is_spent_by_the_shared_table() {
+        let table = include_str!("../../agora-mesh/tests/fixtures/plan-spent.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        let now = 1_800_000_000_000_u64;
+        let at = |v: &serde_json::Value| v.as_i64().map(|ms| now.checked_add_signed(ms).unwrap());
+        let rows = table["rows"].as_array().unwrap();
+        for row in rows {
+            let window = row["window"].as_str().unwrap();
+            let resets = at(&row["resets"]).unwrap_or(0);
+            let percent = u32::try_from(row["percent"].as_u64().unwrap()).unwrap();
+            let level = crate::quota_routes::level(percent);
+            let spent = agora_mesh::plan_limit::spent(window, level, resets, now);
+            assert_eq!(spent, row["holds"].as_bool().unwrap(), "{row}");
+        }
+        assert!(rows.len() > 5);
+    }
+
     /// t-15855: whose reading decides whether a flow passes over an agent: with several logins of a kind on the machine only the one of the
     /// agent's own account, else every reading of the kind.
     #[test]

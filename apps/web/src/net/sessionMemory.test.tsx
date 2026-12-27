@@ -155,6 +155,8 @@ const STORES: Record<string, string> = {
   'net/onScreen.ts:combined': 'this tab’s UI state',
   'net/openChanges.ts:open': 'kept: the folders of the views on the page; each leaves with its view',
   'net/openChanges.ts:send': 'kept: set with the api, taken away with it',
+  'net/minute.ts:minutes': 'kept: clock',
+  'net/minute.ts:timer': 'kept: timer, ends with the last line',
   'net/openChanges.ts:timer': 'kept: timer, ends with the last view',
   'net/pasteKinds.ts:byNode': 'kept: per machine capability (no person data)',
   'net/pasteKinds.ts:failedAt': 'kept: per machine',

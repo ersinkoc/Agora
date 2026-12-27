@@ -1,6 +1,7 @@
 // t-6005 (ADR-0169 decision 7): what the window knows of each project's flow, and what it may do with it. The wiring (S5b, after the
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
+import type { PlanWait } from '../net/flowPlan';
 import { createContext, useContext } from 'react';
 import { useHeldOverLink } from '../net/overLink';
 import type { SpecialistPin } from '../net/flowEnable';
@@ -123,6 +124,8 @@ export interface FlowSource {
   matchingTasks?: (key: string, column: 'todo' | 'blocked', label?: string) => number;
   /** Eligible cards left in Backlog, or unknown where this board does not keep a To do stage. */
   backlogTasks?: (key: string, label?: string) => number | undefined;
+  /** t-15884: the plan limit that keeps a part of the flow without a free agent at `now`, when the window can tell. */
+  planLimit?: (flow: ProjectFlow, slot: string, now: number) => PlanWait | undefined;
   /** Re-renders on a change. */
   version: number;
   /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch
