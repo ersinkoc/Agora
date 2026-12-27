@@ -439,3 +439,9 @@ that names a process is judged by it alone. One a stop was asked for, or one of 
 
 The proof stays the one Amendment A asks for, the very process; only where it is read from is new for this case. The log says of each agent
 a start ends why it was not taken up.
+
+**When a row goes (t-15661).** A row of the spawn record goes only once a second copy that was written names the same pid, start time
+and boot, never on what the ledger holds in memory: a full disk that refuses the copy keeps the row, and a later stop with a damaged
+list still finds it. The rows of agents a start took up stay as well, until such a copy names them. A copy that failed, or one that
+names an older process, proves nothing, and a failed copy never stops a start. The rule above is not widened: a row is read only for an
+entry that names no process.

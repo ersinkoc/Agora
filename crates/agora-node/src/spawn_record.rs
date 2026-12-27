@@ -4,11 +4,16 @@
 //! `daemon::workers::record_new_processes`), so a node killed (`kill -9`) between a terminal agent's spawn and that tick left the
 //! process running with no record. Every terminal spawn ([`crate::supervisor::ProcessHook`]) is noted here before it returns, and
 //! written down before any answer: t-10692, the record's own writer makes the write without the supervisor's lock, and the start's
-//! answer waits for it ([`flush_noted`]). A row goes once the ledger has its pid, start time and boot, or once the process is gone. At the
+//! answer waits for it ([`flush_noted`]). A row goes once a second copy of the ledger that was written names its pid, start time and boot
+//! (t-15661: never on what the ledger holds in memory only, which a full disk may keep off the disk), or once the process is gone. At the
 //! next start, [`reconcile`] looks at what is left: a process that still runs is the interrupted agent's (adopted into the ledger, listed
 //! as still running), or one whose agent was ended, forgotten or runs as another process, which is ended. A terminal sign-in's process
 //! is noted under the sign-in's own id (`signin-agent-N`, t-10842), never its agent's, and is ended (no node shows it any more). A start
 //! no one answers (a restart, a resume for mail) is written as soon, only not waited for.
+//!
+//! t-15661: the rows of agents a start took up stay too, until a written copy names their process. The limit of ADR-0079 Amendment C
+//! stands: a kept row is read only for a copy's entry that names no process; an agent the copy does not list at all, or lists with an
+//! older process, still ends (an entry that names a process is judged by it alone).
 //!
 //! t-10976: on Linux a node's own terminal start goes through the start step, and its process is written down (and on disk) before the
 //! step gets its plan, so before the agent's program runs ([`agora_platform::SpawnedHook`]): a node killed in between leaves a step that
@@ -266,12 +271,13 @@ impl SpawnRecord {
         self.state().rows.is_empty()
     }
 
-    /// The supervision tick's look, while anything is recorded: a row goes once the ledger holds the same pid, start time and boot
-    /// for the agent, or once its process is gone (`alive`); one the supervisor still runs and has not recorded yet (its
-    /// scope's helper not yet the agent's program) stays.
+    /// The supervision tick's look, while anything is recorded: a row goes once a second copy of the ledger that was WRITTEN names
+    /// the same pid, start time and boot for the agent (`copy_names`, t-15661: never what the ledger holds in memory only), or once
+    /// its process is gone (`alive`); one the supervisor still runs and no written copy names yet (its scope's helper not yet the
+    /// agent's program, or a copy that a full disk refused) stays.
     pub fn settle(
         &self,
-        recorded: &std::collections::HashMap<String, ProcessIdentity>,
+        copy_names: impl Fn(&str, &ProcessIdentity) -> bool,
         running: &[(AgentId, u32)],
         alive: impl Fn(&ProcessIdentity) -> bool,
     ) {
@@ -281,10 +287,7 @@ impl SpawnRecord {
         }
         let before = s.rows.len();
         s.rows.retain(|r| {
-            if recorded
-                .get(&r.agent)
-                .is_some_and(|process| same_process(&r.process, process))
-            {
+            if copy_names(&r.agent, &r.process) {
                 return false;
             }
             running
@@ -570,6 +573,13 @@ mod tests {
     use super::*;
     use agora_protocol::v1;
     use std::cell::RefCell;
+
+    /// What a written second copy names, as [`SpawnRecord::settle`] asks it (t-15661), from a map of agent to process.
+    fn named(
+        copy: &std::collections::HashMap<String, ProcessIdentity>,
+    ) -> impl Fn(&str, &ProcessIdentity) -> bool + '_ {
+        |agent, p| copy.get(agent).is_some_and(|q| same_process(p, q))
+    }
 
     fn proc(pid: u32, name: &str) -> ProcessIdentity {
         ProcessIdentity {
@@ -866,7 +876,7 @@ mod tests {
         record.keep(left);
         // The tick keeps it (it still runs), and the next start finds it and ends it.
         record.settle(
-            &std::collections::HashMap::new(),
+            |_: &str, _: &ProcessIdentity| false,
             &[],
             agora_platform::process_still_running,
         );
@@ -1106,9 +1116,9 @@ mod tests {
         let recorded = [(a.as_str().to_string(), proc(11, "fake"))]
             .into_iter()
             .collect();
-        r.settle(&recorded, &[], |p| p.pid == 10);
+        r.settle(named(&recorded), &[], |p| p.pid == 10);
         assert_eq!(pids(&r), [10]);
-        r.settle(&recorded, &[], |_| false);
+        r.settle(named(&recorded), &[], |_| false);
         assert!(r.is_empty());
     }
 
@@ -1127,11 +1137,11 @@ mod tests {
             .into_iter()
             .collect();
         // b runs under the supervisor, not recorded yet; c is no one's any more and still runs (a put-back's), then ends.
-        r.settle(&recorded, &[(b.clone(), 20)], |_| true);
+        r.settle(named(&recorded), &[(b.clone(), 20)], |_| true);
         let left: Vec<String> = r.take_all().into_iter().map(|s| s.agent).collect();
         assert_eq!(left, ["agent-2", "agent-3"]);
         r.note(&c, proc(30, "fake"), 1);
-        r.settle(&Default::default(), &[], |_| false);
+        r.settle(|_: &str, _: &ProcessIdentity| false, &[], |_| false);
         assert!(r.is_empty());
     }
 

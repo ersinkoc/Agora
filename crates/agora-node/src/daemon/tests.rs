@@ -3199,6 +3199,56 @@ mod process_record_tests {
         }
     }
 
+    /// t-15661 (ADR-0079 Amendments A and C): a full disk that refuses the second copy keeps the spawn's row, though the ledger holds
+    /// the process in memory: a stop then and a damaged list would otherwise end the agent at the next start. Once a copy that names the
+    /// process is written, the row goes.
+    #[test]
+    fn a_spawn_row_stays_until_a_written_copy_names_its_process() {
+        let dir = std::env::temp_dir().join(format!("agora-procrec-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        let agent = AgentId::new("agent-1");
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: agent.as_str().into(),
+                ..Default::default()
+            }),
+            1,
+        );
+        ledger.flush().unwrap();
+        // The disk refuses the copy from here (a folder in its place).
+        let copy = dir
+            .join(crate::ledger::LEDGER_DIR)
+            .join(crate::ledger::LEDGER_COPY_FILE);
+        let _ = std::fs::remove_file(&copy);
+        std::fs::create_dir(&copy).unwrap();
+        let pid = 4242;
+        let pids = [(agent.clone(), pid)];
+        let spawn = crate::spawn_record::SpawnRecord::in_memory();
+        spawn.note(&agent, identity(pid).unwrap(), 2);
+        let mut recorded = HashMap::new();
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            identity,
+            3,
+        );
+        assert_eq!(recorded.len(), 1, "the ledger holds the process in memory");
+        spawn.settle(|a, p| ledger.copy_names(a, p), &pids, |_| true);
+        let kept = spawn.rows_now();
+        // The copy is written again: now the row goes.
+        std::fs::remove_dir(&copy).unwrap();
+        ledger.flush().unwrap();
+        spawn.settle(|a, p| ledger.copy_names(a, p), &pids, |_| true);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kept.len(), 1, "kept while no written copy names it");
+        assert!(spawn.is_empty());
+    }
+
     #[test]
     fn the_spawn_tick_keeps_a_reused_pid_until_the_new_process_is_recorded() {
         let dir = std::env::temp_dir().join(format!("agora-procrec-reused-{}", std::process::id()));
@@ -3229,7 +3279,7 @@ mod process_record_tests {
         replacement.started += 1;
         let spawn = crate::spawn_record::SpawnRecord::in_memory();
         spawn.note(&agent, replacement.clone(), 3);
-        spawn.settle(&recorded, &pids, |_| true);
+        spawn.settle(|a, p| ledger.copy_names(a, p), &pids, |_| true);
         let kept = spawn.rows_now();
 
         recorded.clear();
@@ -3242,7 +3292,7 @@ mod process_record_tests {
             |_| Ok(replacement.clone()),
             4,
         );
-        spawn.settle(&recorded, &pids, |_| true);
+        spawn.settle(|a, p| ledger.copy_names(a, p), &pids, |_| true);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].process, replacement);

@@ -20,7 +20,7 @@
 //! ADR-0079 Amendment A: `ledger-last.json` beside it is a second copy, written right after the ledger. It is read only at a start whose
 //! ledger is missing or is not a ledger, and an entry read from it ([`Entry::from_copy`]) counts only for the very process it names.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -371,6 +371,17 @@ impl Copied {
     }
 }
 
+/// t-15661: each agent's process as `st` names it (pid, start time, boot), for [`State::copy_named`].
+fn named_processes(st: &State) -> HashMap<String, (u32, u64, String)> {
+    let named = st.entries.values().filter(|e| e.pid > 1);
+    named
+        .map(|e| {
+            let id = (e.pid, e.process_started, e.process_boot.clone());
+            (e.agent_id.clone(), id)
+        })
+        .collect()
+}
+
 /// What the second copy must not be behind in: which process each agent is and where, and whether its stop was asked for or done.
 fn who_runs(st: &State) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -384,6 +395,9 @@ fn who_runs(st: &State) -> u64 {
 
 #[derive(Default)]
 struct State {
+    /// t-15661 (ADR-0079 Amendments A and C): each agent's process as the last second copy that was WRITTEN names it (pid, start time,
+    /// boot): what lets a spawn record's row go ([`Ledger::copy_names`]). Not what the ledger holds in memory, nor a write that failed.
+    copy_named: HashMap<String, (u32, u64, String)>,
     /// ADR-0079 Amendment A: made from the second copy at some start, so an agent it does not list may still be one of this node's.
     partial: bool,
     copied: Copied,
@@ -3157,9 +3171,11 @@ impl Ledger {
         let Some(path) = &self.path else {
             let mut st = self.st();
             (st.dirty, st.state_waits) = (false, None);
+            // A ledger without a folder keeps nothing on disk: what it holds is all there is to name.
+            st.copy_named = named_processes(&st);
             return Ok(());
         };
-        let (bytes, who, changed) = {
+        let (bytes, who, changed, named) = {
             let mut st = self.st();
             let who = who_runs(&st);
             if !st.dirty && !st.copied.due(who, copy_now) {
@@ -3168,7 +3184,9 @@ impl Ledger {
             let bytes = ledger_bytes(&st)?;
             // Taken with the bytes: a write that fails is tried again as `unsaved_ms` says.
             st.state_waits = None;
-            (bytes, who, std::mem::take(&mut st.dirty))
+            // t-15661: the processes these very bytes name, kept as proof only once the copy that holds them is written.
+            let named = named_processes(&st);
+            (bytes, who, std::mem::take(&mut st.dirty), named)
         };
         if changed {
             let written = agora_platform::write_private(path, &bytes);
@@ -3198,7 +3216,8 @@ impl Ledger {
                         who: Some(who),
                         at: Some(now),
                         ..Copied::default()
-                    }
+                    };
+                    st.copy_named = named;
                 }
                 Err(e) => {
                     if st.copied.failed.replace(now).is_none() {
@@ -3208,6 +3227,21 @@ impl Ledger {
             }
         }
         Ok(())
+    }
+
+    /// t-15661 (ADR-0079 Amendments A and C): whether the last second copy that was WRITTEN names `process` as `agent`'s (pid, start
+    /// time and boot alike). A copy that failed, or one that names an older or another process of the agent, is no proof. Writes are
+    /// ordered by one lock, so a late write never stands for a newer one.
+    pub fn copy_names(&self, agent: &str, process: &agora_platform::ProcessIdentity) -> bool {
+        self.st()
+            .copy_named
+            .get(agent)
+            .is_some_and(|(pid, started, boot)| {
+                process.pid > 1
+                    && *pid == process.pid
+                    && *started == process.started
+                    && *boot == process.boot
+            })
     }
 
     /// [`Self::flush`], and the kept session files a report changed that are not written yet (their writer threads may not have run):
@@ -6912,6 +6946,38 @@ mod tests {
         }
         // A home without either file is a new one, whose ids start at 1.
         assert_eq!(Ledger::open(&temp("copy-none"), now).unwrap().next_id(), 1);
+    }
+
+    /// t-15661: what lets a spawn record's row go is a second copy that was WRITTEN and names that very process; a copy the disk
+    /// refused proves nothing, nor does one that names an older process of the agent.
+    #[test]
+    fn only_a_written_copy_names_a_process() {
+        let dir = temp("copy-names");
+        let me = agora_platform::process_identity(std::process::id()).unwrap();
+        let l = with_two_agents(&dir);
+        l.flush().unwrap();
+        assert!(l.copy_names("agent-1", &me));
+        // The copy cannot be written now (a folder in its place), and agent-1 runs as another process.
+        std::fs::remove_file(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        std::fs::create_dir(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        let mut next = me.clone();
+        next.started += 1;
+        assert!(l.set_process("agent-1", Some(next.clone()), 7, 8));
+        let _ = l.flush();
+        assert!(
+            !l.copy_names("agent-1", &next),
+            "in memory only, not in a written copy"
+        );
+        assert!(
+            l.copy_names("agent-1", &me),
+            "the copy on disk still names the older one"
+        );
+        // Once the copy is written again, it names the new process and no longer the old one.
+        std::fs::remove_dir(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+        l.flush().unwrap();
+        assert!(l.copy_names("agent-1", &next));
+        assert!(!l.copy_names("agent-1", &me));
+        assert!(!l.copy_names("agent-3", &next));
     }
 
     #[test]

@@ -1114,6 +1114,91 @@ fn ends_after_its_take_ups(name: &str, first: First) {
     assert!([pids[0], pids[1], third].iter().all(|p| running(*p)));
 }
 
+/// t-15661 (ADR-0079 Amendments A and C): a second copy of the agents' list that cannot be written (a folder where its file is, as a
+/// full disk leaves it) keeps the agent's row in the spawn record, also through a node that takes the agent up: that node keeps the
+/// rows of the agents it took up until a written copy names their process. With the list damaged and a copy whose entry names no
+/// process, the node after it still takes the agent up through that row, as the same process, and ends nothing.
+#[test]
+fn a_spawn_row_outlives_a_take_up_while_the_second_copy_cannot_be_written() {
+    if !held_supported() {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, _repo, _) = held_probe_home("copy-refused");
+    let sessions = home.join("data/sessions");
+    let (list, copy) = (
+        sessions.join("ledger.json"),
+        sessions.join("ledger-last.json"),
+    );
+    let spawned = home.join("data/spawned-processes.json");
+    let names_row = |pid: u32| {
+        std::fs::read(&spawned)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.as_array().cloned())
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|r| r["agent"] == "agent-1" && r["pid"] == pid)
+            })
+    };
+    let first = Service::start(&home, &dir);
+    // From here the copy cannot be written: a folder is where its file was.
+    let _ = std::fs::remove_file(&copy);
+    std::fs::create_dir_all(copy.join("in the way")).unwrap();
+    let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_eq!(code, 0, "start: {said}");
+    let entry = ledger_entry(&home, "agent-1", |e| {
+        e["pid"].as_u64().unwrap_or(0) > 1
+            && e["process_started"].as_u64() != Some(0)
+            && e["holder_pid"].as_u64().unwrap_or(0) != 0
+    });
+    let pid = u32::try_from(entry["pid"].as_u64().unwrap()).unwrap();
+    // A few supervision rounds: the ledger holds the process, no written copy names it, so its row stays.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(names_row(pid), "the first node kept the row");
+    first.down_keeping_agents();
+    assert!(running(pid), "the agent ended with its node");
+
+    // The next node takes the agent up from the holder; the copy still cannot be written.
+    let second = Service::start(&home, &dir);
+    ledger_entry(&home, "agent-1", |e| {
+        e["pid"] == pid && e["interrupted_at_ms"].as_u64().unwrap_or(0) == 0
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    second.down_keeping_agents();
+    assert!(
+        names_row(pid),
+        "the node that took the agent up kept its row"
+    );
+    assert!(running(pid));
+
+    // The list is damaged, and the copy names the agent and its holder but not its process.
+    let mut ledger: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    let entries = ledger["entries"].as_array_mut().unwrap();
+    let e = entries
+        .iter_mut()
+        .find(|e| e["agent_id"] == "agent-1")
+        .unwrap();
+    (e["pid"], e["process_started"], e["process_boot"]) = (0.into(), 0.into(), "".into());
+    std::fs::remove_dir_all(&copy).unwrap();
+    std::fs::write(&copy, ledger.to_string()).unwrap();
+    std::fs::write(&list, b"{not json").unwrap();
+
+    let _third = Service::start(&home, &dir);
+    let e = ledger_entry(&home, "agent-1", |e| e["pid"] == pid);
+    assert_eq!(e["interrupted_at_ms"].as_u64().unwrap_or(0), 0, "{e}");
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(running(pid), "the agent was ended: {}", logs_tail(&home));
+    let (_, listed) = cli(&home, &["agent", "list"]);
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.contains("agent-1") && l.contains("running")),
+        "{listed}"
+    );
+}
+
 /// ADR-0160 Amendment A (t-6584 step 5): the next node takes up the confined agent the holder kept, checks that it is still the
 /// confined process the ledger recorded (the holder's child, `NoNewPrivs`, the same process), keeps its level, takes over its Git
 /// file, and removes that file when the agent is stopped. Without the check's pass (`AGORA_TEST_TAKE_UP_UNCONFINED`, a debug build's

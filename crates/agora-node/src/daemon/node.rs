@@ -481,8 +481,14 @@ impl Node {
         // another process is ended. From here on every terminal spawn is written down before it returns.
         {
             let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
+            // t-15661: the rows of agents taken up here stay until a written second copy names their process (the next ticks), so a
+            // second stop and a damaged list before that do not end them; one whose process is gone goes at the first tick.
+            let (taken, rows): (Vec<_>, Vec<_>) = spawn_record
+                .take_all()
+                .into_iter()
+                .partition(|row| keep.contains(&row.agent.as_str()));
             let (done, left) = crate::spawn_record::reconcile(
-                spawn_record.take_all(),
+                rows,
                 &ledger,
                 &keep,
                 agora_platform::process_identity,
@@ -517,6 +523,7 @@ impl Node {
                 );
             }
             spawn_record.keep(left);
+            spawn_record.keep(taken);
             let record = Arc::clone(&spawn_record);
             sup.set_process_hook(Arc::new(move |id, pid, before_ms| {
                 if let Ok(p) = agora_platform::process_identity(pid) {
@@ -1998,10 +2005,12 @@ impl Node {
                         for (agent, pid, protocol) in &host_runs {
                             ledger_tick.set_run_host(agent.as_str(), *pid, *protocol, now_ms());
                         }
-                        // t-6465: a spawn's row goes once the ledger holds its process, or once the process is gone (nothing to do
-                        // but one look while none is recorded, which is nearly always).
+                        // t-6465: a spawn's row goes once a written second copy names its process (t-15661: not the ledger in
+                        // memory, which a full disk may never get onto disk), or once the process is gone (nothing to do but one look
+                        // while none is recorded, which is nearly always).
                         if !spawned_tick.is_empty() {
-                            spawned_tick.settle(&processes, &pids, |p| {
+                            let named = |agent: &str, p: &_| ledger_tick.copy_names(agent, p);
+                            spawned_tick.settle(named, &pids, |p| {
                                 agora_platform::process_identity(p.pid)
                                     .is_ok_and(|now| crate::spawn_record::same_process(p, &now))
                             });

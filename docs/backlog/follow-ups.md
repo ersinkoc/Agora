@@ -827,11 +827,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   | 40 agents at once, 500 cards | 0.7 / 2.0 | 729 / 1,556 |
 
   Writing first changes point 3 of the amendment, so it waits for the maintainer's word.
-- **A full disk can leave the second copy of the agents' list without a new agent's process** (ADR-0079 Amendments A and C). The spawn
-  record's row goes once the ledger has the process in memory, also when that write, or the copy's, failed. If the node then stops before a
-  write succeeds and the list itself is damaged, the agent is ended at the next start. Letting the row go only after the copy was written
-  would close it. Likewise between a start that took the agent up by its row, which empties the record, and that node's first turn: a second
-  stop and a second damaged list in that moment would end it.
+- **A spawn record's row proves only an entry of the second copy that names no process** (ADR-0079 Amendment C, t-15661). Since
+  t-15661 a row stays until a written copy names the process, so a full disk no longer ends a new agent. What stays: an agent the copy
+  does not list at all, or lists with an older process (a damaged list and a copy older than the agent's last restart), still ends:
+  an entry that names a process is judged by it alone. Widening that would be a decision of its own.
 - **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
   then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
   Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.
