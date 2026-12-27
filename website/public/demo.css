@@ -3,17 +3,7 @@
 }
 .trigger,
 [data-choice],
-.mini,
-.demoBar,
-.demoBar > span,
-#restart,
-.demoFoot,
-.rail > *,
-.byline,
-.roster button,
-.choices,
-.board p,
-#scene form {
+.mini {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -202,234 +192,6 @@
     transform: translateY(-35px) scaleY(1.16);
   }
 }
-#demo {
-  width: min(100%, 1080px);
-  margin: 0 auto 72px;
-  background: var(--bg);
-  border-radius: 18px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  box-shadow:
-    0 0 0 7px #8778ff0d,
-    0 18px 90px #6d64ff24;
-  overflow: hidden;
-  padding: 0;
-  scroll-margin-top: 99px;
-}
-.demoBar,
-.demoFoot {
-  justify-content: space-between;
-  font: 12px var(--mono);
-  padding: 16px 23px;
-  background: var(--plate);
-}
-#restart {
-  font-size: 12px;
-}
-#restart svg {
-  width: 15px;
-}
-.demoFoot {
-  color: var(--muted);
-  font-size: 11px;
-}
-.desk,
-.split,
-.board {
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-}
-.desk {
-  border-block: 1px solid var(--line);
-  min-height: 388px;
-}
-.rail {
-  padding: 21px 14px;
-  border-right: 1px solid var(--line);
-}
-.rail strong {
-  margin: 0 10px 24px;
-  font-size: 18px;
-}
-.rail button,
-.roster button {
-  border-radius: 9px;
-  padding: 10px;
-  width: 100%;
-  color: var(--muted);
-  text-align: left;
-  font-size: 15px;
-  font-weight: 600;
-}
-.rail button:hover,
-.roster button:hover {
-  background: var(--plate);
-  color: var(--ink);
-}
-.rail button[aria-pressed="true"],
-.roster button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
-.work {
-  padding: 26px 30px;
-}
-#scene h2 {
-  font-size: 27px;
-  margin: 0 0 22px;
-}
-#scene h3 {
-  margin: 15px 0 10px;
-}
-#scene p {
-  font-size: 15px;
-}
-.split {
-  gap: 24px;
-}
-.roster button {
-  margin-bottom: 5px;
-  padding: 12px;
-}
-.roster small,
-.board small {
-  display: block;
-  color: var(--muted);
-  font: 11px/1.8 var(--mono);
-  text-transform: none;
-  letter-spacing: 0;
-}
-[data-mode="dark"] #scene img {
-  filter: brightness(0) invert(1);
-}
-.byline {
-  font-size: 14px;
-  font-weight: 600;
-}
-.byline span {
-  margin-left: auto;
-  font: 11px var(--mono);
-  color: var(--muted);
-}
-.request,
-.board > div {
-  background: var(--plate);
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  padding: 22px;
-  min-width: 0;
-}
-#scene pre {
-  padding: 14px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  font: 13px/1.8 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.choices {
-  justify-content: end;
-  flex-wrap: wrap;
-}
-#scene .btn {
-  font-size: 14px;
-  padding: 8px 20px;
-}
-.board {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.board h3 {
-  min-height: 56px;
-}
-.board label {
-  display: block;
-  font-size: 13px;
-  margin-top: 30px;
-}
-.board select,
-#scene input {
-  background: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  padding: 10px;
-  font: 14px Space;
-  border-radius: 9px;
-  width: 100%;
-  margin-top: 5px;
-  min-width: 0;
-}
-#scene input {
-  margin: 0;
-}
-#scene :is(ins, del) {
-  display: block;
-  text-decoration: none;
-  padding: 6px;
-  background: #20e09919;
-}
-#scene del {
-  background: #fa546520;
-}
-#thread {
-  height: 200px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-#thread p {
-  border-bottom: 1px solid var(--line);
-  padding: 13px 0;
-}
-#thread b {
-  color: var(--ink);
-  margin-right: 12px;
-}
-#map {
-  text-align: center;
-}
-#map .network {
-  max-width: 430px;
-}
-.progress {
-  background: var(--accent);
-  height: 4px;
-  width: 100%;
-  transform-origin: left;
-}
-[data-animate="true"] .progress {
-  animation: progress 1.6s linear;
-}
-@keyframes progress {
-  from {
-    transform: scaleX(0);
-  }
-}
-[data-animate="true"]
-  :is(.request, .board, #map:not([hidden]), #prefs:not([hidden])) {
-  animation: enter 0.3s ease-out;
-}
-@keyframes enter {
-  from {
-    opacity: 0;
-    transform: translateY(7px);
-  }
-}
-[data-animate="true"] .demoBar i {
-  animation: beacon 2s infinite;
-}
-@keyframes beacon {
-  50% {
-    box-shadow: 0 0 0 5px #32dfac30;
-  }
-}
-[data-animate="true"] article {
-  transition:
-    transform 0.23s,
-    border-color 0.23s;
-}
-[data-animate="true"] article:hover {
-  transform: translateY(-4px);
-}
 @media (max-width: 1180px) {
   .github span {
     display: none;
@@ -448,110 +210,17 @@
   .trigger {
     min-width: 0;
   }
-  .desk {
-    grid-template-columns: 150px minmax(0, 1fr);
-  }
-  .work {
-    padding: 20px;
-  }
-  .split {
-    gap: 10px;
-    grid-template-columns: 165px minmax(0, 1fr);
-  }
-  .board > div {
-    padding: 13px;
-  }
 }
 @media (max-width: 940px) {
   #prefs {
     left: auto;
     right: 0;
   }
-  .desk {
-    display: block;
-  }
-  .rail {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    padding: 10px;
-  }
-  .rail strong {
-    display: none;
-  }
-  .rail button {
-    width: auto;
-  }
   .hero h1 {
     font-size: clamp(36px, 8vw, 64px);
   }
 }
 @media (max-width: 700px) {
-  .split,
-  .board {
-    display: block;
-  }
-  .board > div {
-    margin-bottom: 8px;
-  }
-  .board h3 {
-    min-height: 0;
-  }
-  .board label {
-    margin-top: 8px;
-  }
-  .roster {
-    display: flex;
-    gap: 4px;
-    margin-bottom: 12px;
-  }
-  .roster button {
-    flex: 1;
-    flex-direction: column;
-    text-align: center;
-    font-size: 12px;
-    padding: 8px 3px;
-  }
-  .roster small {
-    font-size: 10px;
-  }
-  .request {
-    padding: 14px;
-  }
-  .work {
-    padding: 16px;
-  }
-  .rail button {
-    font-size: 12px;
-    padding: 7px;
-    gap: 3px;
-  }
-  .rail svg {
-    display: none;
-  }
-  .rail {
-    justify-content: center;
-  }
-  .demoBar,
-  .demoFoot {
-    font-size: 10px;
-    padding: 12px;
-    gap: 10px;
-  }
-  .demoFoot span + span {
-    display: none;
-  }
-  #restart {
-    font-size: 10px;
-    gap: 4px;
-    white-space: nowrap;
-  }
-  #scene h2 {
-    font-size: 22px;
-    margin-bottom: 14px;
-  }
   .waves {
     height: 470px;
     opacity: 0.5;
@@ -596,12 +265,6 @@
   }
   .hero h1 {
     font-size: 8.7vw;
-  }
-  .byline span {
-    font-size: 10px;
-  }
-  .roster button {
-    font-size: 11px;
   }
   .actions .btn {
     font-size: 13px;

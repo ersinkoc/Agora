@@ -1,3 +1,4 @@
+import { documentation } from "./docs.mjs";
 import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { diagram } from "./diagram.mjs";
@@ -10,8 +11,7 @@ const t = Object.fromEntries(
 );
 const repo = "https://github.com/ersinkoc/Agora",
   home = "https://" + read("public/CNAME");
-const release = repo + "/releases",
-  guide = repo + "/blob/main/docs/guides/";
+const release = repo + "/releases";
 const history = read("../CHANGELOG.md")
   .replaceAll("\r", "")
   .split(/^## (?=\d)/m)
@@ -41,6 +41,9 @@ const icons = {
   menu: "M3 6h18M3 12h18M3 18h18",
   arrow: "M3 12h18m-7-7 7 7-7 7",
   play: "M6 4v16l13-8Z",
+  chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z",
+  tasks: "M4 4h16v16H4zM9 4v16m6-16v16",
+  bot: "M5 7h14a2 2 0 0 1 2 2v9H3V9a2 2 0 0 1 2-2ZM12 3v4M8 11v3m8-3v3M1 11v4m22-4v4",
   terminal: "M3 5l7 7-7 7m10 0h8",
   team: "M9 5a3 3 0 1 0 0 .1M3 20v-3a6 6 0 0 1 12 0v3M16 4q6 3 0 6m2 3q4 1 4 7",
   git: "M5 3v13m0 5a2.5 2.5 0 1 1 .1 0M18 8a2.5 2.5 0 1 1 .1 0M18 8q0 8-11 9",
@@ -74,18 +77,19 @@ const tools = [
   ["codex-acp", "Codex"],
   ["opencode", "OpenCode"],
   ["wrongstack", "WrongStack"],
-  ["gemini", "Gemini CLI"],
+  ["antigravity", "Antigravity"],
 ];
 const agents = tools
   .map(([id, label]) => {
-    cpSync(
-      "../manifests/agents/" +
-        (id === "wrongstack" ? "" : "registry/") +
-        "icons/" +
-        id +
-        ".svg",
-      "dist/" + id + ".svg",
-    );
+    if (id !== "antigravity")
+      cpSync(
+        "../manifests/agents/" +
+          (id === "wrongstack" ? "" : "registry/") +
+          "icons/" +
+          id +
+          ".svg",
+        "dist/" + id + ".svg",
+      );
     return `<span><img src="/${id}.svg" alt="" width="26" height="26">${label}</span>`;
   })
   .join("");
@@ -108,14 +112,19 @@ const landing = `<div class="waves" aria-hidden="true"><svg viewBox="0 0 1440 62
 <h1>${t.intro}</h1><p>${t.description}</p>
 <div class="actions">${link("/download/", t.start + icon("arrow"), "btn primary")}${link("#demo", icon("play") + t.tour, "btn")}</div>
 <small class="systems">macOS &nbsp; / &nbsp; Linux &nbsp; / &nbsp; Windows</small></div></div>
-<section id="demo" aria-label="${t.inside}"><div class="demoBar"><span><i></i>${t.sample}</span><button id="restart">${icon("sync")}${t.reset}</button></div>
-<div class="desk"><div class="rail"><strong><img src="/icon.svg" width="25" alt="">${t.demoProject}</strong>${all(t.views, (s, i) => '<button data-pane="' + i + '">' + icon(["terminal", "team", "git", "shield", "screen"][i]) + s + "</button>")}</div>
-<div class="work"><div id="scene"></div><div id="map" hidden>${diagram(t)}<p>${t.about}</p></div></div></div>
-<div class="demoFoot"><span>${t.offline}</span><span>main · 3 / 3</span></div></section>
+<section id="demo" aria-label="${t.inside}">
+<div class="demoBar"><img src="/icon.svg" width="25" alt=""><b id="crumb"></b><span> / ${t.demoProject}</span>
+<div class="demoControls"><span><i></i> ${t.sample}</span><button id="autoplay"></button><button id="step" title="${t.step}" aria-label="${t.step}">${icon("arrow")}</button><button id="restart" title="${t.reset}" aria-label="${t.reset}">${icon("sync")}</button></div></div>
+<div class="desk">
+<div class="rail">${all(t.views, (s, i) => '<button data-pane="' + i + '" title="' + s + '" aria-label="' + s + '">' + icon(["bot", "tasks", "git", "chat", "screen"][i]) + "<span>" + s + "</span></button>")}</div>
+<div class="people"><h2>${t.views.split("|")[0]}</h2><strong>⌄　${t.demoProject}</strong><div id="roster"></div>
+<button id="summary"></button></div>
+<div class="work"><div id="scene"></div><div id="map" hidden>${diagram(t)}<p>${t.about}</p></div></div>
+<div id="chat"><h2>${t.team}</h2><form><input maxlength="240" required aria-label="${t.message}" placeholder="${t.message}"><button aria-label="${t.send}">${icon("arrow")}</button></form><div id="typing"></div><div id="thread" tabindex="0"></div></div>
+</div><div class="demoFoot"><span id="counts"></span><span>${t.offline}</span></div></section>
 <script type="application/json" id="words">${JSON.stringify(Object.fromEntries(Object.entries(t).slice(Object.keys(t).indexOf("inside"), Object.keys(t).indexOf("quick"))))}</script><script defer src="/demo.js"></script>
 <div class="agents"><small>${t.agents}</small>${agents}</div>
 <section id="features"><small>${t.features}</small><h2>${t.overview}</h2>${cards(t.cards, ["terminal", "team", "git", "shield", "sync", "screen"])}</section>`;
-const docs = `${cards(t.steps)}<h2>${t.guides}</h2><div class="guides">${all(t.topics, (s, i) => link(guide + ["install", "add-an-agent", "add-a-machine", "board", "team", "remote-hub", "hub-operations", "usage-plan-limits"][i] + ".md", s + " ↗", "btn"))}</div>`;
 const escape = (s) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const log = history
@@ -139,7 +148,7 @@ const download = `<p>${version} · ${t.stage}</p><div class="tabs">${all(t.platf
 ${link("/docs/", t.start + " →")}<h2>${t.desktop}</h2><div class="guides">${["macos-arm64.dmg", "linux-amd64.deb", "linux-x86_64.AppImage", "windows-x64.setup.exe"].map((s) => link(release + "/latest/download/agora-desktop-" + s, s + icon("download"), "btn")).join("")}</div>${link(release + "/latest", t.binaries + " ↗")}`;
 const pages = [
   ["", t.name, landing],
-  ["docs", t.quick, docs],
+  ...documentation(t, repo),
   ["download", t.install, download],
   ["changelog", t.history, log],
   [
@@ -150,7 +159,7 @@ const pages = [
   [
     "privacy",
     t.privacy,
-    `<p>${t.policy}</p><p>${t.trust}</p>${link(repo + "/blob/main/docs/security/threat-model.md", t.model + " ↗")}`,
+    `<p>${t.policy}</p><p>${t.trust}</p>${link("/docs/security/threat-model/", t.model)}`,
   ],
   ["404", t.missing, link("/", t.back)],
 ];
@@ -164,9 +173,10 @@ for (const [slug, heading, body] of pages) {
   if (slug !== "404") urls.push(home + "/" + path);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
 <meta name="description" content="${t.description}"><meta property="og:title" content="${title}"><meta property="og:image" content="${home}/screens/home-dark.png">
-<link rel="canonical" href="${home}/${path}"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/oxog.css"><link rel="stylesheet" href="/demo.css"><script src="/site.js"></script></head>
-<body>${header}<main class="wrap" id="main">${slug ? `<section class="page"><small>${t[slug] || "404"}</small><h1>${heading}</h1>${body}</section>` : body}</main>${footer}</body></html>`;
-  if (html.includes("undefined")) throw Error("Missing content: " + slug);
+<link rel="canonical" href="${home}/${path}"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/oxog.css"><link rel="stylesheet" href="/demo.css"><link rel="stylesheet" href="/console.css"><link rel="stylesheet" href="/docs.css"><script src="/site.js"></script></head>
+<body>${header}<main class="wrap" id="main">${slug.startsWith("docs") ? body : slug ? `<section class="page"><small>${t[slug] || "404"}</small><h1>${heading}</h1>${body}</section>` : body}</main>${footer}</body></html>`;
+  if (!slug.startsWith("docs") && html.includes("undefined"))
+    throw Error("Missing content: " + slug);
   writeFileSync(
     "dist/" + path + (slug === "404" ? "404" : "index") + ".html",
     html,

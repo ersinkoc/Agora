@@ -36,7 +36,7 @@ apply();
 system.onchange = reduced.onchange = apply;
 document.addEventListener("DOMContentLoaded", () => {
   function close(focus = false) {
-    many('[aria-expanded="true"]').forEach((b) => {
+    many('header [aria-expanded="true"]').forEach((b) => {
       b.setAttribute("aria-expanded", false);
       if (focus) b.focus();
     });
