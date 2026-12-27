@@ -485,6 +485,18 @@ impl Boards {
         }
     }
 
+    /// t-15779: gives back what the board holds for agents that run no more, as the next board call would ([`Self::sync`]): the events
+    /// to store.
+    pub(crate) fn settle_ended(&self, view: &View, project: &str, now_ms: u64) -> Vec<Body> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mesh) = boards.get_mut(project) else {
+            return Vec::new();
+        };
+        self.sync(mesh, view, project, now_ms);
+        mesh.release_orphans();
+        mesh.take_events()
+    }
+
     /// `send_message` to `#channel`: the same limits as a local message, then one copy per other running agent.
     fn channel(view: &View, node: &str, agent: &str, project: &str, args: &Value) -> Answer {
         let limits = Limits::default();

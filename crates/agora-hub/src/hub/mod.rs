@@ -67,6 +67,16 @@ const EPOCH_CLAIM_EVERY_MS: u64 = 60_000;
 pub const MAX_REPLAY_EVENTS: u64 = 10_000;
 pub const MAX_REPLAY_BYTES: usize = 8 << 20;
 
+/// Whether the agent that holds `task` keeps it: its run made the claim and runs, or is to go on. A forgotten agent (or one of a forgotten
+/// machine) keeps nothing: its claims go back at the board's next look.
+fn claim_kept(view: &View, project: &str, task: &crate::projection::TaskView, hub_ms: u64) -> bool {
+    view.agents.get(&task.owner).is_some_and(|agent| {
+        agent.project_id == project
+            && agent.keeps_claims_from(task.board_position)
+            && agent.paused.as_ref().is_none_or(|p| p.holds_tasks(hub_ms))
+    })
+}
+
 #[derive(Default)]
 struct BoardRuns {
     retained: std::collections::BTreeMap<agora_core::TaskId, agora_core::AgentId>,
@@ -130,12 +140,7 @@ impl BoardRuns {
             {
                 continue;
             }
-            // A forgotten agent (or one of a forgotten machine) keeps nothing: its claims go back at the board's next look.
-            if g.view.agents.get(&task.owner).is_some_and(|agent| {
-                agent.project_id == project
-                    && agent.keeps_claims_from(task.board_position)
-                    && agent.paused.as_ref().is_none_or(|p| p.holds_tasks(hub_ms))
-            }) {
+            if claim_kept(&g.view, project, task, hub_ms) {
                 runs.retained.insert(
                     agora_core::TaskId::new(id),
                     agora_core::AgentId::new(task.owner.clone()),

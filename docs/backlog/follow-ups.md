@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A flow judges by the clock whether a machine that linked again has told the hub all it missed** (t-15779, 2026-12-27). A card whose agent
+  ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
+  message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
+  again and given anew. A real mark needs a field in `schema/`.
 - **A flow on a machine's own board does not know an agent's plan limit** (from reading, 2026-12-26). The hub passes over an agent whose
   plan is spent; the machine's own choice looks only at whether the agent is between turns, so one at its limit is given the card.
 - **rusqlite 0.44 with SQLite 3.55.0 is ready and waits** (t-15583, decided 2026-12-26): a first .0 release of 2026-12-07 under the store

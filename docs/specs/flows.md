@@ -203,6 +203,11 @@ note.
 - No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once). So does a
   review whose free agent did the work itself while another reviewer is busy (t-15712). A review its agent let go without a word goes to
   that same agent again only after 5, 10 and 20 seconds, on both boards.
+- **The agent that holds the run's card, or its review, ends its session** (t-15779): on a machine's own board the card is open again at
+  once. On a shared board the hub looks at each pass whether that agent still keeps its card, by what a board call reads, and settles the
+  whole board as a call does, so a flow does not wait for somebody to call. An agent that is paused, or that its machine kept over a restart
+  of its own, keeps its card. A machine that is not connected, or connected for less than 30 seconds, is not judged: it first sends what the hub
+  missed. A board with no run under way is settled at the next call, as before.
 - The policy, or only agents that act without asking: the run pauses (refused), as does a claim the board refuses (the card not open,
   waiting on another).
 - A card open again with no reason after the flow gave it (its prompt did not reach the agent, or a person took it back) is read as

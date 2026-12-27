@@ -67,6 +67,10 @@ const CHECK_AGAIN_MS: u64 = 30_000;
 /// t-15684: how long the runner waits before it loads a board of an enabled flow again that could not be loaded.
 const LOAD_RETRY_MS: u64 = 30_000;
 
+/// t-15779: how long a machine's link has been up here before what this hub knows of its agents says that one ended: a machine that links
+/// again (after a hub's start, a takeover or its own) first sends what the hub missed, and no word marks the end of that.
+const LINK_SETTLED_MS: u64 = 30_000;
+
 /// t-6571: how long after a leader's notice of a give waiting on plan limits that no post took it is tried again.
 const SPENT_RETRY_MS: u64 = 60_000;
 
@@ -310,6 +314,8 @@ type ReadFlows = HashMap<(String, [u8; 32]), Arc<ReadFlow>>;
 pub(crate) struct FlowGives {
     /// By project and flow (ADR-0169 Amendment D: one flow's give in flight never holds another flow back).
     pending: Mutex<HashMap<(String, [u8; 32]), PendingGive>>,
+    /// t-15779: by machine, its link of now (the generation) and when a pass first saw it up ([`Hub::note_links`]).
+    links: std::sync::Mutex<HashMap<String, (u64, u64)>>,
     asked: Mutex<HashMap<(String, [u8; 32]), Asked>>,
     sends: Mutex<Vec<FlowSend>>,
     /// S3d-4b: the checks routed since the drive last handed them on.
@@ -1082,6 +1088,10 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|flow, _| enabled.contains(flow));
+        self.note_links(now_ms);
+        for (project, sha256) in &enabled {
+            self.settle_ended_holder(project, sha256, now_ms);
+        }
         for (project, sha256) in enabled {
             for _ in 0..STEPS_PER_PASS {
                 if !self.shared_flow_step(&project, &sha256, now_ms) {
@@ -1093,6 +1103,83 @@ impl Hub {
         self.tell_flow_uses(now_ms);
         self.tell_standing(now_ms);
         stored
+    }
+
+    /// t-15779: since when each machine's link of now is up, as this hub's passes saw it: in memory only, so a hub that starts or takes over
+    /// begins again.
+    fn note_links(&self, now_ms: u64) {
+        let g = self.lock();
+        let mut links = self
+            .flow_gives
+            .links
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // A clock set back counts from now, never for as long as it went back.
+        links.retain(|node, (generation, since)| {
+            let n = g.view.nodes.get(node);
+            *since <= now_ms && n.is_some_and(|n| n.online && n.link_generation == *generation)
+        });
+        for (node, n) in g.view.nodes.iter().filter(|(_, n)| n.online) {
+            if !links.contains_key(node) {
+                links.insert(node.clone(), (n.link_generation, now_ms));
+            }
+        }
+    }
+
+    /// t-15779: the card in hand of a run (its task, or its review) whose agent runs no more is the board's again, also while nobody calls
+    /// the board: the agents may all be waiting for the flow, which waits for this. Who keeps a card is what a board call reads
+    /// ([`claim_kept`]), and a machine that is not here, or not yet for [`LINK_SETTLED_MS`], is not judged: it may still say more. The board then does what it
+    /// does at a call. A store that refuses leaves the board as it was; the next pass tries again.
+    fn settle_ended_holder(&self, project: &str, sha256: &[u8; 32], now_ms: u64) {
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return;
+        }
+        let Some((_, flow)) = self.boards.flow_by(project, sha256) else {
+            return;
+        };
+        if flow.run.run.as_ref().is_none_or(|run| run.paused.is_some()) {
+            return;
+        }
+        let ended = |id: &String| {
+            let Some(task) = g.view.tasks.get(&format!("{project}/{id}")) else {
+                return false;
+            };
+            let links = self.flow_gives.links.lock();
+            let links = links.unwrap_or_else(|e| e.into_inner());
+            let here = |node: &str| {
+                let since = links.get(node).map(|(_, since)| *since);
+                since.is_some_and(|since| now_ms.saturating_sub(since) >= LINK_SETTLED_MS)
+            };
+            !task.done
+                && task.owner.split_once('/').is_some_and(|(n, _)| here(n))
+                && !claim_kept(&g.view, project, task, crate::server::now_ms())
+        };
+        let cards = [&flow.run.task, &flow.run.review_task];
+        if !cards.into_iter().flatten().any(ended) {
+            return;
+        }
+        let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
+            return;
+        };
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        if self
+            .reconcile_board_runs(&mut g, project, &key, now_ms)
+            .is_err()
+        {
+            return;
+        }
+        let checkpoint = self.boards.checkpoint(project);
+        let bodies = self.boards.settle_ended(&g.view, project, now_ms);
+        if !bodies.is_empty()
+            && self
+                .store_board(&mut g, project, &key, bodies, (&[], None), now_ms)
+                .is_err()
+        {
+            self.boards.restore(project, checkpoint);
+        }
     }
 
     /// Whether `line`, about what flow `sha256` of `project` could not do, is new since its last step.

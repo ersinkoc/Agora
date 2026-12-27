@@ -846,6 +846,178 @@ fn a_review_left_without_a_word_goes_to_the_same_agent_after_a_while() {
     s.end();
 }
 
+/// A flow whose first card is with an agent of `n1` or `n2`, and a second card to give: the stand, both cards, and that agent's machine
+/// and id.
+fn held(tag: &str) -> (Stand, String, String, String, String) {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new(tag, &format!("{HOLD}take\"\n"), both, false);
+    let card = s.add("First", v::TaskStage::Todo);
+    let next = s.add("Second", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let holder = s.run().given_agent.unwrap();
+    let (node, agent) = holder.split_once('/').unwrap();
+    let (node, agent) = (node.to_string(), agent.to_string());
+    (s, card, next, node, agent)
+}
+
+/// `node` says `bodies`, on a new link of its own.
+fn say(s: &Stand, node: &str, bodies: Vec<Body>) {
+    let support = Support {
+        generations: vec![1],
+        capabilities: vec![],
+        required: vec![],
+    };
+    let mut link = crate::session::NodeSession::new(s.hub.store(), node, &support);
+    let hello = v::Hello {
+        role: v::Role::Node as i32,
+        protocol_generations: vec![1],
+        build: "t".into(),
+        ..Default::default()
+    };
+    link.hello(&hello, 0).unwrap();
+    link.resume(&v::Resume::default()).unwrap();
+    let seq = crate::store::EventStore::acked(s.hub.store(), node).unwrap() + 1;
+    for (i, body) in bodies.into_iter().enumerate() {
+        s.hub
+            .ingest(
+                &mut link,
+                &Event {
+                    producer_id: node.into(),
+                    seq: seq + i as u64,
+                    at_ms: s.real,
+                    body: Some(body),
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+    }
+}
+
+fn ended(agent: &str) -> Body {
+    Body::AgentExited(v::AgentExited {
+        agent_id: agent.into(),
+        ..Default::default()
+    })
+}
+
+fn online(node: &str, kept: &[(&str, u8)]) -> Body {
+    Body::NodeOnline(v::NodeOnline {
+        node_id: node.into(),
+        hostname: "h".into(),
+        os: "linux".into(),
+        build: "b".into(),
+        retained_agent_runs: kept
+            .iter()
+            .map(|(agent, first)| v::RetainedAgentRun {
+                agent_id: agent.to_string(),
+                run_id: vec![first + 100; 16],
+            })
+            .collect(),
+        ..Default::default()
+    })
+}
+
+/// t-15779: the developer's session ends with the card in its hands and nobody calls the board: the flow gives the card back itself, once,
+/// tells the leader once, and gives the next one to the other developer.
+#[test]
+fn an_agent_that_ends_leaves_its_card_without_a_call() {
+    let (mut s, card, next, node, agent) = held("ended");
+    say(&s, &node, vec![ended(&agent)]);
+    let said = |s: &Stand| {
+        let events = s.hub.store().events_after(0, 100_000).unwrap();
+        let about = |e: &&crate::store::StoredEvent| match Event::decode(e.payload.as_slice())
+            .unwrap()
+            .body
+        {
+            Some(Body::TaskChanged(c)) => c.task_id == card,
+            Some(Body::TaskHistoryRecorded(h)) => h.task_id == card,
+            _ => false,
+        };
+        events.iter().filter(about).count()
+    };
+    s.drive(2_000);
+    let not_yet = "the machine's link is new to this hub: it may still say more";
+    assert_eq!(s.status(&card), TaskStatus::Claimed, "{not_yet}");
+    s.drive(31_000);
+    assert_eq!(s.status(&card), TaskStatus::Open);
+    s.drive(32_000);
+    let (gives, _) = s.sent();
+    assert_eq!(gives.len(), 1);
+    assert_eq!(gives[0].1.task_id, next);
+    assert_ne!((&gives[0].0, &gives[0].1.agent_id), (&node, &agent));
+    let quiet = said(&s);
+    s.drive(33_000);
+    s.drive(34_000);
+    assert_eq!(said(&s), quiet, "said once");
+    s.end();
+}
+
+/// t-15779: an agent that is only gone for a while keeps its card: its machine is away (also when it had ended: the machine is heard
+/// first), its machine started again and kept it, or it is paused. One that ended by itself gives it back, also when mail resumes it.
+#[test]
+fn an_agent_that_comes_back_keeps_its_card_in_a_flow() {
+    let first = |agent: &str| if agent == "d1" { 3 } else { 5 };
+    let stays = |s: &Stand, card: &str, what: &str| {
+        for at in [2, 31, 62, 63] {
+            s.drive(at * 1_000);
+            assert_eq!(s.status(card), TaskStatus::Claimed, "{what}");
+        }
+    };
+    let away = |node: &str| {
+        Body::NodeOffline(v::NodeOffline {
+            node_id: node.into(),
+        })
+    };
+
+    let (s, card, _, node, agent) = held("away");
+    say(&s, &node, vec![away(&node)]);
+    stays(&s, &card, "the machine is away");
+    say(&s, &node, vec![ended(&agent)]);
+    stays(&s, &card, "ended, its machine away");
+    let _link = s.hub.node_link_opened(&node, Vec::new(), s.now + 63_500);
+    s.drive(64_000);
+    s.drive(93_000);
+    assert_eq!(s.status(&card), TaskStatus::Claimed, "back just now");
+    s.drive(94_000);
+    assert_eq!(s.status(&card), TaskStatus::Open, "heard");
+    s.end();
+
+    let (s, card, _, node, agent) = held("again");
+    say(&s, &node, vec![online(&node, &[(&agent, first(&agent))])]);
+    stays(&s, &card, "its machine started again");
+    say(&s, &node, vec![started(&node, &agent, first(&agent))]);
+    stays(&s, &card, "and it goes on");
+    s.end();
+
+    let (s, card, _, node, agent) = held("paused");
+    let paused = Body::AgentExited(v::AgentExited {
+        agent_id: agent.clone(),
+        restartable: true,
+        resumable: true,
+        paused: true,
+        pause_id: "pause-1".into(),
+        ..Default::default()
+    });
+    say(&s, &node, vec![paused]);
+    stays(&s, &card, "paused");
+    s.end();
+
+    let (s, card, _, node, agent) = held("mail");
+    let mail = Body::AgentReachChanged(v::AgentReachChanged {
+        agent_id: agent.clone(),
+        reach: "resume".into(),
+        ..Default::default()
+    });
+    say(&s, &node, vec![ended(&agent), mail]);
+    s.drive(31_000);
+    let given_back = "its run ended, as at a board call";
+    assert_eq!(s.status(&card), TaskStatus::Open, "{given_back}");
+    s.end();
+}
+
 /// While the agent that left the review waits for its next turn, it is no one to ask instead: the other one, which cannot take it yet, is
 /// asked again after its own pause, not at every pass.
 #[test]
