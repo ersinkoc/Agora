@@ -143,6 +143,11 @@ struct World {
 
 impl World {
     fn new(home: &Path, rows: &[&'static str]) -> Self {
+        Self::without(home, rows, &[])
+    }
+
+    /// [`Self::new`], with links that do not agree on these: as machines of an older release.
+    fn without(home: &Path, rows: &[&'static str], left_out: &[&str]) -> Self {
         let ground = Ground::new(home);
         // As the shipped hub, which agrees on everything a node offers (`the_hub_agrees_on_every_capability_a_node_offers`), what a
         // node offers under its policy for flows included.
@@ -158,6 +163,7 @@ impl World {
         agreed.extend_from_slice(agora_node::uplink_client::CAPABILITIES);
         agreed.sort_unstable();
         agreed.dedup();
+        agreed.retain(|c| !left_out.contains(c));
         let served = serve_with(&home.join("hub.db"), &ground.ca, ground.addr, &agreed);
         ground.register_owner(&served);
         let mut origins = Vec::new();
@@ -320,6 +326,8 @@ struct Row<'a> {
     taken_back: BTreeMap<String, usize>,
     /// How long the owner's next word for the flow holds.
     holds_for_ms: u64,
+    /// The checks an hour the owner allows; `None`: as many as the hub does.
+    checks_an_hour: Option<u32>,
 }
 
 impl<'a> Row<'a> {
@@ -342,6 +350,7 @@ impl<'a> Row<'a> {
             lost: 0,
             taken_back: BTreeMap::new(),
             holds_for_ms: 60 * 60 * 1000,
+            checks_an_hour: None,
         };
         for (hand, machine, role) in agents {
             // `alpha chat`: a structured agent there.
@@ -426,11 +435,18 @@ impl<'a> Row<'a> {
     /// [`Self::enable`] with the role that reviews and the number of cards the owner allows.
     fn enable_with(&mut self, flow: &str, reviewer: TeamRole, tasks: Option<u32>) {
         let mut statement = self.statement(flow, reviewer, tasks);
-        // As the window signs it: a flow in force is replaced by its own hash, any other is added.
-        if let Some((v1::FlowState::Enabled | v1::FlowState::BudgetSpent, sha)) = self.flow_now() {
-            statement.replaces_flow_sha256 = sha;
-        }
-        let message = agora_protocol::flow::message_v2_of(&statement);
+        // As the window signs it: a flow in force is replaced by its own hash, any other is added; with a machine that knows one flow only
+        // the statement takes the place of whatever there was.
+        let many = agora_protocol::handshake::FLOW_MANY_V1;
+        let message = if self.world.agreed.contains(&many) {
+            let in_force = [v1::FlowState::Enabled, v1::FlowState::BudgetSpent];
+            if let Some((_, sha)) = self.flow_now().filter(|(now, _)| in_force.contains(now)) {
+                statement.replaces_flow_sha256 = sha;
+            }
+            agora_protocol::flow::message_v2_of(&statement)
+        } else {
+            agora_protocol::flow::message_of(&statement)
+        };
         statement.signature = self.world.ground.owner.sign(&message);
         self.world.command(Cmd::FlowEnable(v1::FlowEnable {
             expected_team_version: self.version,
@@ -471,8 +487,9 @@ impl<'a> Row<'a> {
                 bind("developer", TeamRole::Developer),
                 bind("reviewer", reviewer),
             ],
-            budget: tasks.map(|tasks| v1::FlowBudget {
-                tasks,
+            budget: (tasks.is_some() || self.checks_an_hour.is_some()).then(|| v1::FlowBudget {
+                tasks: tasks.unwrap_or_default(),
+                checks_per_hour: self.checks_an_hour.unwrap_or_default(),
                 ..Default::default()
             }),
             team_version: self.version + 1,
@@ -1079,6 +1096,37 @@ fn the_budget_is_spent(world: &World) -> Row<'_> {
     row
 }
 
+/// Row 14 with a card in hand: the owner allowed one check an hour and it failed; the work reported again waits, the leader hears it once,
+/// and allowed more, the flow checks that work and goes on. The card stays its agent's all the while.
+fn the_checks_are_spent(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "checks", AGENTS);
+    row.checks_end(&[1, 0]);
+    row.checks_an_hour = Some(1);
+    let flow = without_review();
+    row.enable(&flow);
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    row.hand("dev").report(&card);
+    row.typed("dev", &card, 2);
+    row.hand("dev").report(&card);
+    let spent = format!(
+        "[flow accept] The flow has paused at a task, because it has used up its checks for this hour. It goes on when the person who \
+         started it starts it again, but only once an hour has passed since those checks; before that it pauses again: {card}"
+    );
+    row.leader_hears(&[&spent]);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    row.leader_hears(&[&spent]);
+    assert_eq!(row.checks_run(), 1);
+    row.checks_an_hour = None;
+    row.enable(&flow);
+    let review = row.asked(&card, 1);
+    assert_eq!(row.checks_run(), 2);
+    row.hand("rev").report(&review);
+    row.leader_hears(&[&spent, ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
 /// Row 13, inside the slot: the developer hands the card to the other developer, on the other machine: the run follows it.
 fn handed_on_to_a_developer(world: &World) -> Row<'_> {
     let mut agents = AGENTS.to_vec();
@@ -1324,6 +1372,29 @@ fn the_hub_is_away(world: &World) -> Row<'_> {
     row
 }
 
+/// The owner starts the flow again while its check runs and nothing is paused: the check goes on, its answer counts, and none is run
+/// twice.
+fn confirmed_with_a_check_out(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "check-again", AGENTS);
+    let flow = without_review();
+    row.enable(&flow);
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    let hold = row.hold_checks();
+    row.hand("dev").report(&card);
+    wait("the check running", || row.checks_run() == 1);
+    row.enable(&flow);
+    // Long enough for a check that was ended to be said lost, or sent again.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(row.checks_run(), 1);
+    std::fs::remove_file(&hold).unwrap();
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    row.leader_hears(&[ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
 /// How a flow lets go of a give that waits in a structured agent's queue.
 #[derive(Clone, Copy, PartialEq)]
 enum LetGo {
@@ -1441,6 +1512,7 @@ const ROWS: &[(&str, Body)] = &[
     ("author", nobody_else_may_review),
     ("archived", the_card_is_archived),
     ("budget", the_budget_is_spent),
+    ("checks", the_checks_are_spent),
     ("inside", handed_on_to_a_developer),
     ("outside", handed_on_to_somebody_else),
     ("ended", the_developer_ends),
@@ -1450,6 +1522,7 @@ const ROWS: &[(&str, Body)] = &[
     ("queue-stop", stopped_with_a_give_queued),
     ("queue-end", expired_with_a_give_queued),
     ("queue-again", confirmed_with_a_give_queued),
+    ("check-again", confirmed_with_a_check_out),
 ];
 /// Rows that take the hub or a machine away from everybody: in a world of their own, one after the other.
 const ALONE: &[(&str, Body)] = &[
@@ -1507,15 +1580,34 @@ fn a_flow_does_what_each_row_says() {
 
 #[test]
 fn a_flow_stands_what_goes_away() {
+    one_after_the_other("away", ALONE, &[]);
+}
+
+/// Row 14 once more, on machines without `flow.many.v1`: they are told a flow whose tasks are spent as one that was stopped, and take it
+/// again when the owner allows more.
+#[test]
+fn spent_tasks_mean_the_same_to_an_older_machine() {
+    let older = [agora_protocol::handshake::FLOW_MANY_V1];
+    one_after_the_other(
+        "older",
+        &[
+            ("budget", the_budget_is_spent),
+            ("checks", the_checks_are_spent),
+        ],
+        &older,
+    );
+}
+
+fn one_after_the_other(tag: &str, rows: &[(&'static str, Body)], left_out: &[&str]) {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let home = tmp("away");
+    let home = tmp(tag);
     std::fs::create_dir_all(&home).unwrap();
     let holders = Holders(vec![home.join("alpha"), home.join("beta")]);
-    let names: Vec<&'static str> = ALONE.iter().map(|(n, _)| *n).collect();
-    let world = World::new(&home, &names);
-    for (_, body) in ALONE {
+    let names: Vec<&'static str> = rows.iter().map(|(n, _)| *n).collect();
+    let world = World::without(&home, &names, left_out);
+    for (_, body) in rows {
         body(&world).closing_look();
     }
     let World {
