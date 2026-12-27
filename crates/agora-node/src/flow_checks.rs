@@ -7,8 +7,9 @@
 //!   on Windows the few variables programs find their own files by ([`agora_platform::check_env`]) and the flow's own variables.
 //!   No input.
 //! - The agent's own confinement when the agent is confined; where that cannot be enforced, the check does not run.
-//! - A time limit: past it the output is dropped. Exit, timeout and Stop end the check's group or job. On macOS the node
-//!   also ends descendants it observed and can still identify. A child reparented before observation may be missed.
+//! - A time limit: past it the output is dropped. Exit, timeout and Stop end the check's group or job, and on Linux all in the scope
+//!   it runs in. On macOS, and on Linux without a scope, the node also ends descendants it observed and can still identify. A child
+//!   reparented before observation may be missed.
 //! - All output is read (a full pipe never stops the check), and the last [`KEPT_OUTPUT`] bytes are kept: the declared metric is
 //!   read from them, and their last [`MAX_TAIL`] bytes, with the node's known secret values replaced first, are the untrusted tail.
 
@@ -249,7 +250,8 @@ fn start(check: &Check, place: &Place, dir: &Path) -> Result<agora_platform::Pip
         // starting thread, so it must live as long as the check does.
         end_with_parent: true,
         background: false,
-        scope: None,
+        // t-15710: a scope of its own where the user's manager gives one, so what leaves its process group is found at its end.
+        scope: agora_platform::flow_check_scope(),
         memory_max: None,
     })
 }
@@ -278,11 +280,21 @@ fn run_timed(
         Ok(d) => d,
         Err(r) => return Ended::Refused(r),
     };
-    let piped = match start(check, place, &dir) {
+    let mut piped = match start(check, place, &dir) {
         Ok(c) => c,
         Err(r) => return Ended::Refused(r),
     };
-    let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
+    let mut started = agora_platform::start_piped_tree(&piped);
+    // No scope after all: nothing of the check ran, and it runs without one, as on a machine that has none.
+    if let Err(e) = &started {
+        if agora_platform::scope_not_made(e) {
+            crate::log_line!("flow check scope not made: {e}");
+            agora_platform::recheck_confined_job_scopes();
+            piped.scope = None;
+            started = agora_platform::start_piped_tree(&piped);
+        }
+    }
+    let (mut child, tree) = match started {
         Ok(started) => started,
         // Where the agent's confinement cannot be put on the check (`confine_command`'s refusal), it does not run (fails closed).
         Err(e) if piped.sandbox.is_some() && e.kind() == std::io::ErrorKind::Unsupported => {
@@ -1340,7 +1352,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     mod separate_session {
         use super::*;
         const HELPER: &str = "flow_checks::tests::separate_session::separate_session_helper";

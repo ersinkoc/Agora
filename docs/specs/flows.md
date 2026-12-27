@@ -392,7 +392,10 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
   check in phase (a), since there the confinement is put on an agent's terminal only.
 - **Time.** At most `timeout_s`. Past it the check ends and its output is dropped (`flow.check_timeout`, `limit_s`).
   Long-lived helpers started by the check, such as build servers, also shut down with it.
-  On exit, timeout or Stop the node ends the process group on Unix or the job on Windows. On macOS it also tracks up to 256
+  On exit, timeout or Stop the node ends the process group on Unix or the job on Windows. On Linux the check runs in a scope of its
+  own where the user's service manager gives one, and all that is left in that scope ends too, whatever session or parent it has. What
+  the check asks another service to start (`systemd-run`, a container) is not in it and goes on. On macOS, and on Linux without such a
+  scope (a server without a user bus, and it may be so for the first check after the node started), the node instead tracks up to 256
   descendants, first after half a second and then every two seconds, with a final look at exit, timeout or Stop. A child
   in another session can still be ended if the node observed its ancestry and can verify its identity again. A child that
   leaves the group and is reparented before it is observed can survive. The node leaves uncertain identities alone.

@@ -4192,6 +4192,96 @@ pub(crate) fn job_scope_named(pid: u32, unit: &str) -> Option<crate::AgentScope>
     })
 }
 
+/// The scope a flow check of this process runs in ([`crate::flow_check_scope`]); `None` for one started without.
+fn check_scope(pid: u32) -> Option<crate::AgentScope> {
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let unit = cgroup
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))?
+        .trim()
+        .rsplit('/')
+        .next()?;
+    let ours = unit.starts_with("agora-job-flow-check-")
+        && job_unit_node(unit) == Some(std::process::id());
+    ours.then(|| job_scope_named(pid, unit)).flatten()
+}
+
+/// The most descendants of one check kept without a scope.
+const MAX_CHECK_CHILDREN: usize = 256;
+
+/// [`crate::CheckChildren`] on Linux.
+pub(crate) struct CheckChildren {
+    root: (u32, Option<u64>),
+    scope: Option<crate::AgentScope>,
+    /// Without a scope: the pid and start time of each descendant seen below the check, or below one of these.
+    seen: std::collections::BTreeSet<(u32, u64)>,
+}
+
+impl CheckChildren {
+    pub(crate) fn new(root: u32) -> Self {
+        Self {
+            root: (root, start_time(root)),
+            scope: check_scope(root),
+            seen: std::collections::BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn observe(&mut self) {
+        if self.scope.is_some() {
+            return;
+        }
+        self.seen
+            .retain(|&(pid, birth)| start_time(pid) == Some(birth));
+        // One that outlived its parent may have started more since the last look: each one seen is walked, not the check alone.
+        let mut pending: Vec<(u32, u64)> = self.seen.iter().copied().collect();
+        if let (root, Some(birth)) = self.root {
+            if start_time(root) == Some(birth) {
+                pending.push((root, birth));
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let Ok(table) = table() else { return };
+        let mut walked = std::collections::BTreeSet::new();
+        while let Some((parent, birth)) = pending.pop() {
+            if !walked.insert((parent, birth)) {
+                continue;
+            }
+            for pid in table.children(parent).unwrap_or_default() {
+                let Some(started) = start_time(pid) else {
+                    continue;
+                };
+                // Read again after the table: still this parent's child, and the parent still the one meant. A number given out again
+                // in between is then no child of it.
+                let known = pid > 1
+                    && pid != std::process::id()
+                    && ppid(pid) == Some(parent)
+                    && start_time(parent) == Some(birth);
+                if !known {
+                    continue;
+                }
+                if self.seen.len() >= MAX_CHECK_CHILDREN && !self.seen.contains(&(pid, started)) {
+                    return;
+                }
+                self.seen.insert((pid, started));
+                pending.push((pid, started));
+            }
+        }
+    }
+
+    pub(crate) fn end(self) {
+        if let Some(scope) = &self.scope {
+            end_agent_scope(scope, std::time::Duration::ZERO);
+            return;
+        }
+        for (pid, started) in self.seen {
+            // Through a pidfd: a number that is another process's by now gets nothing.
+            let _ = signal_if_started(pid, started, libc::SIGKILL);
+        }
+    }
+}
+
 /// [`crate::scope_usage`] on Linux.
 pub(crate) fn scope_usage(scope: &crate::AgentScope) -> Option<crate::ScopeUsage> {
     let mut usage = scope_usage_at(&scope.dir)?;
@@ -4718,6 +4808,58 @@ mod scope_tests {
             !job_scope_ended_by_memory(&greedy, std::time::Duration::ZERO),
             "the record is cleared once read"
         );
+    }
+
+    /// t-15710: what a flow check left in a session of its own, its parent long gone, ends with the check's scope; a process beside it
+    /// goes on. The check here is a shell that waits until it is in the scope, as the start step does.
+    #[test]
+    fn a_checks_scope_ends_what_left_its_session_and_nothing_else() {
+        use std::io::{BufRead, Write};
+        if !probe_job_scopes() {
+            return;
+        }
+        let scope = crate::JobScope {
+            unit: job_unit_of(&format!("flow-check-t{}-{0}", std::process::id())),
+            memory_max: None,
+        };
+        let script = "read x; (setsid sleep 60 >/dev/null 2>&1 & echo $!)";
+        let mut check = std::process::Command::new("sh")
+            .args(["-c", script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut beside = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        put_in_job_scope(check.id(), &scope).unwrap();
+        let children = CheckChildren::new(check.id());
+        assert!(children.scope.is_some(), "the check's own scope is found");
+        assert!(
+            CheckChildren::new(beside.id()).scope.is_none(),
+            "a process in no check's scope has none"
+        );
+        check.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(check.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let left: u32 = line.trim().parse().unwrap();
+        let born = start_time(left).unwrap();
+        assert!(check.wait().unwrap().success());
+        assert_eq!(start_time(left), Some(born), "it outlives the check");
+        children.end();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while start_time(left) == Some(born) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let ended = start_time(left) != Some(born);
+        let goes_on = beside.try_wait().unwrap().is_none();
+        let _ = beside.kill();
+        let _ = beside.wait();
+        assert!(ended, "what the check left goes on");
+        assert!(goes_on, "a process beside the check was ended");
     }
 
     /// ADR-0197: a node holds a job scope only when it started no later than the scope's oldest member, read in one clock (ticks

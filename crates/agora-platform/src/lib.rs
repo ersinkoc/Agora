@@ -8518,9 +8518,12 @@ pub fn start_piped_through_holder_with_step(
     }
 }
 
-/// The descendants of one flow check that may outlive its process group. The caller still
-/// uses `try_wait_tree` and `kill_tree` for the process group or Windows job.
+/// What one flow check started that may outlive its process group. The caller still uses `try_wait_tree` and `kill_tree` for the
+/// process group or Windows job. Linux: all that is in the scope of its own the check was started in ([`flow_check_scope`]); without
+/// one, as on macOS, the descendants seen while they could be told for the check's.
 pub struct CheckChildren {
+    #[cfg(target_os = "linux")]
+    inner: linux::CheckChildren,
     #[cfg(target_os = "macos")]
     inner: macos::CheckChildren,
 }
@@ -8529,22 +8532,36 @@ impl CheckChildren {
     /// Start tracking while the check is still our unreaped child.
     pub fn new(_child: &std::process::Child) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            inner: linux::CheckChildren::new(_child.id()),
             #[cfg(target_os = "macos")]
             inner: macos::CheckChildren::new(_child.id()),
         }
     }
 
-    /// Read the check and its known descendants, including any that outlived it.
+    /// Read the check and its known descendants, including any that outlived it. Reads nothing where its scope holds them.
     pub fn observe(&mut self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.inner.observe();
     }
 
-    /// Finish the descendants identified while the check was running.
+    /// Finish the descendants identified while the check was running, or all that is left in its scope.
     pub fn end(self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.inner.end();
     }
+}
+
+/// t-15710: the scope a flow check started now runs in, for [`PipedStart::scope`], with no cap: what the check starts stays in it whatever
+/// session or parent it gets, so [`CheckChildren::end`] finds it. Named as this process's jobs are, so what a node that was killed left in
+/// one is ended at the next node's start ([`end_orphan_job_scopes`]). `None` where [`confined_job_scopes`] says no.
+pub fn flow_check_scope() -> Option<JobScope> {
+    static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if !confined_job_scopes() {
+        return None;
+    }
+    let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    confined_job_scope(&format!("flow-check-{n}-{}", std::process::id()), None)
 }
 
 /// [`try_wait_group`] for a child of [`start_piped_tree`]: once it has ended, what is left of its tree is ended too (Windows: the
