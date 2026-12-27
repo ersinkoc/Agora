@@ -19,6 +19,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
   first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
   (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
+- **Five preview tests of the hub fail while thousands of local ports are closing** (2026-12-27, red in two of four runs of all the
+  hub's tests on blackview). `hub_with_a_free_pool` (`crates/agora-hub/src/preview_net.rs`) tries 50 ports the system gives out for one
+  with 16 free ports after it; the ports of connections closed in the last minute count as taken: "no free port with 16 free ports after
+  it". Shown in a container without a network: with 0 and 3,000 such ports all pass, with 7,000 and 12,000 exactly these five fail. Look
+  for the ports outside the range the system gives out, and keep clear of the blocks Windows reserves.
+- **A test of a blocked terminal write can miss its own 4 seconds on a loaded machine** (2026-12-27, seen once on blackview beside other
+  builds). `a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back` (`crates/agora/tests/acp.rs`) failed with
+  "dispatched before the program ended": the program it starts ends after 4 s, and the test's prompt and dispatch took longer. Alone it
+  passed five times of five, and its whole file once. That the load was the cause is not shown.
+- **The terminal tabs can keep "+N" at one width in WebKit** (2026-12-27, seen once on blackview, machine load 18). `e2e-tab-names`
+  measured 108 widths with the sidebar closed; at 1230 px "+N" stayed though the 728 px of tabs fit the 733 px row. Alone it was green
+  twice, and in the round before too. Not explained: if it comes again, look whether the last measurement is missed or only late.
 - **Long Cargo target paths break three CLI tests on macOS** (**mac**). With a five-digit PID and the default
   macOS temporary directory, all three failed with a 54-byte `CARGO_TARGET_TMPDIR` and passed five times each
   with a 36-byte one. In `agent_start_options` the node never answers. In `node_start_step` the control socket
