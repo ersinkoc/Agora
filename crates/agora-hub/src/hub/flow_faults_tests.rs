@@ -2176,3 +2176,160 @@ fn fresh_pins_go_on_with_the_run_of_the_agent_they_name_and_end_it_for_any_other
     assert_eq!(s.run().task.as_deref(), Some(task.as_str()));
     s.end();
 }
+
+/// t-15842: what the machines were sent for their agents since the last look: machine, agent, text.
+fn posts(s: &mut Stand) -> Vec<(&'static str, String, String)> {
+    let mut posts = Vec::new();
+    for (i, (_, rx)) in s.links.iter_mut().enumerate() {
+        while let Ok(item) = rx.try_recv() {
+            if let crate::router::ToNode::Command { request, .. } = item {
+                if let Some(Cmd::MeshPost(p)) = request.command {
+                    posts.push((["n1", "n2"][i % 2], p.to, p.body));
+                }
+            }
+        }
+    }
+    posts
+}
+
+fn notice(text: &str) -> agora_mesh::flow_drive::Notice {
+    agora_mesh::flow_drive::Notice {
+        to: agora_core::AgentId::new("lead"),
+        node: agora_core::NodeId::new("n2"),
+        flow: "triage".into(),
+        text: text.into(),
+    }
+}
+
+fn said(answer: Result<(), Error>) -> v::CommandResponse {
+    use v::command_response::Result as R;
+    v::CommandResponse {
+        result: Some(match answer {
+            Ok(()) => R::Ok(v::CommandOk::default()),
+            Err(e) => R::Err(e.to_info()),
+        }),
+        ..Default::default()
+    }
+}
+
+/// t-15842: a machine takes thirty posts a minute from the hub's flows, whatever project they are of. The word it refused is said again
+/// once the minute is over, not at every pass, and once only; so is one whose agent's inbox was full, for as long as it is.
+#[test]
+fn a_flows_word_its_machine_had_no_room_for_is_said_again_later() {
+    let mut s = Stand::new("notice-room", CHECK, D2, false);
+    posts(&mut s);
+    let now = s.now;
+    for n in 1..=31 {
+        s.hub.notice_or_owe("p", &notice(&format!("word {n}")), now);
+    }
+    let sent = s.hub.take_notice_sends();
+    assert_eq!((sent.len(), posts(&mut s).len()), (31, 31));
+    for (n, send) in (1..).zip(sent) {
+        let answer = if n > 30 {
+            Err(Error::new(ErrorCode::MeshRateLimited))
+        } else {
+            Ok(())
+        };
+        s.hub
+            .flow_notice_answered(send.owed, Some(&said(answer)), now);
+    }
+    let word = (
+        "n2",
+        "lead".to_string(),
+        "[flow triage] word 31".to_string(),
+    );
+    for (after, code) in [
+        (60_000, Some(ErrorCode::MeshInboxFull)),
+        (120_000, Some(ErrorCode::MeshUnavailable)),
+        (180_000, None),
+    ] {
+        for early in [50_000, 1_000] {
+            s.drive(after - early);
+            assert_eq!(posts(&mut s), [], "{after}: too soon");
+        }
+        s.drive(after);
+        assert_eq!(posts(&mut s), std::slice::from_ref(&word), "{after}");
+        let answer = said(code.map_or(Ok(()), |code| Err(Error::new(code))));
+        for send in s.hub.take_notice_sends() {
+            s.hub
+                .flow_notice_answered(send.owed, Some(&answer), now + after);
+        }
+    }
+    s.drive(400_000);
+    assert_eq!(posts(&mut s), [], "taken: not said again");
+    s.end();
+}
+
+/// t-15842: a word whose answer never came (none in time, or the link was cut under it) may have arrived: it is sent once more, and no
+/// third time. While the machine cannot be reached it waits.
+#[test]
+fn a_flows_word_without_an_answer_is_sent_twice_at_most() {
+    let mut s = Stand::new("notice-lost", CHECK, D2, false);
+    posts(&mut s);
+    let now = s.now;
+    s.hub.notice_or_owe("p", &notice("word"), now);
+    // The link ends under it: the answer's other end is gone, and the next try finds no machine.
+    s.links.clear();
+    let mut sent = s.hub.take_notice_sends();
+    let mut first = sent.pop().unwrap();
+    assert!(first.reply.try_recv().is_err());
+    s.hub.flow_notice_answered(first.owed, None, now);
+    s.drive(1_000);
+    assert!(s.hub.take_notice_sends().is_empty(), "nobody there");
+    s.connect();
+    posts(&mut s);
+    s.drive(2_000);
+    assert!(posts(&mut s).is_empty(), "not at every pass");
+    s.drive(11_000);
+    assert_eq!(posts(&mut s).len(), 1, "once more");
+    for send in s.hub.take_notice_sends() {
+        s.hub.flow_notice_answered(send.owed, None, now + 41_000);
+    }
+    s.drive(42_000);
+    s.drive(400_000);
+    assert!(posts(&mut s).is_empty(), "no third time");
+    s.end();
+}
+
+/// t-15842: a word for the leader goes to whoever leads when it is sent. One for an agent that is gone is given up.
+#[test]
+fn a_flows_word_for_the_leader_goes_to_the_leader_of_that_moment() {
+    let mut s = Stand::new("notice-leader", CHECK, &[("n1", "d1", 3)], false);
+    posts(&mut s);
+    let now = s.now;
+    let gone = said(Err(
+        Error::new(ErrorCode::MeshRecipientUnknown).with("to", "lead")
+    ));
+    s.hub.notice_or_owe("p", &notice("one"), now);
+    let one = s.hub.take_notice_sends().pop().unwrap();
+    s.hub.notice_or_owe("p", &notice("two"), now);
+    let two = s.hub.take_notice_sends().pop().unwrap();
+    s.hub.flow_notice_answered(one.owed, Some(&gone), now);
+    s.drive(1_000);
+    assert_eq!(posts(&mut s).len(), 2, "the same agent leads: given up");
+    // Another agent leads now.
+    let set = v::CommandRequest {
+        command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+            project_id: "p".into(),
+            expected_team_version: s.hub.boards.team("p").version(),
+            agent: Some(v::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: "d2".into(),
+                first_run_id: vec![5; 16],
+            }),
+            expected_run_id: vec![105; 16],
+            change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+        })),
+        ..Default::default()
+    };
+    s.hub
+        .shared_team_command(&set, "owner", now)
+        .unwrap()
+        .unwrap();
+    posts(&mut s);
+    s.hub.flow_notice_answered(two.owed, Some(&gone), now);
+    s.drive(2_000);
+    let word = ("n2", "d2".to_string(), "[flow triage] two".to_string());
+    assert_eq!(posts(&mut s), [word]);
+    s.end();
+}

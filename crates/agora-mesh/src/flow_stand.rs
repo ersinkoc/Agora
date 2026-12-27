@@ -113,11 +113,32 @@ struct Seen {
     again_ms: u64,
 }
 
-#[derive(Debug)]
-struct Owed {
-    notice: Notice,
+/// A notice that reached nobody yet, as far as its writer knows.
+#[derive(Debug, Clone)]
+pub struct Owed {
+    pub notice: Notice,
+    /// t-15842, the hub's: the project it is about.
+    pub project: String,
+    /// It is for the project's leader, so for whoever leads when it goes.
+    pub to_leader: bool,
+    /// It was sent twice, the first time without an answer: it may have arrived, so it is not sent a third time.
+    pub resent: bool,
     until_ms: u64,
     again_ms: u64,
+}
+
+impl Owed {
+    /// `notice` to send now; it is owed for [`OWED_MS`] from `now_ms`, however often it is sent.
+    pub fn new(notice: Notice, now_ms: u64) -> Self {
+        Self {
+            notice,
+            project: String::new(),
+            to_leader: false,
+            resent: false,
+            until_ms: now_ms.saturating_add(OWED_MS),
+            again_ms: now_ms,
+        }
+    }
 }
 
 /// How long a machine that answers that it does not have the flow is asked to run its check, how soon first, and at most how seldom.
@@ -347,14 +368,27 @@ impl Standing {
 
     /// Keeps a notice that reached nobody.
     pub fn owe(&mut self, notice: Notice, now_ms: u64) {
+        self.owe_after(Owed::new(notice, now_ms), now_ms, RETRY_MS);
+    }
+
+    /// Keeps `owed` for the time it has left, to be sent again `wait_ms` from now at the soonest.
+    pub fn owe_after(&mut self, mut owed: Owed, now_ms: u64, wait_ms: u64) {
         if self.owed.len() == MAX_OWED {
             self.owed.remove(0);
         }
-        self.owed.push(Owed {
-            notice,
-            until_ms: now_ms.saturating_add(OWED_MS),
-            again_ms: now_ms.saturating_add(RETRY_MS),
-        });
+        owed.again_ms = now_ms.saturating_add(wait_ms);
+        self.owed.push(owed);
+    }
+
+    /// t-15842: takes out what is to be sent now, oldest first; what is not taken by its machine then is owed again
+    /// ([`Self::owe_after`]).
+    pub fn take_owed(&mut self, now_ms: u64) -> Vec<Owed> {
+        self.owed.retain(|o| now_ms < o.until_ms);
+        let (now, later) = std::mem::take(&mut self.owed)
+            .into_iter()
+            .partition(|o| now_ms >= o.again_ms);
+        self.owed = later;
+        now
     }
 
     /// Sends what is owed with `send`, which says whether it went; what did not is tried again until its time is over.

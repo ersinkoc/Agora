@@ -743,6 +743,20 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
                 .await;
             });
         }
+        // t-15842: each notice it routed is answered by its machine too: one that machine had no room for is not lost.
+        for send in hub.take_notice_sends() {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move {
+                let resp = tokio::time::timeout(super::client::COMMAND_DEADLINE, send.reply)
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                let _ = tokio::task::spawn_blocking(move || {
+                    hub.flow_notice_answered(send.owed, resp.as_ref(), now_ms());
+                })
+                .await;
+            });
+        }
         // S3d-4b: each check it routed is answered by its machine when the check ends, or counted lost past its time and a margin.
         for send in hub.take_check_sends() {
             let hub = Arc::clone(&hub);

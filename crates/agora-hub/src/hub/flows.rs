@@ -317,6 +317,18 @@ struct ReadFlow {
 /// The flows read, each by its project and hash.
 type ReadFlows = HashMap<(String, [u8; 32]), Arc<ReadFlow>>;
 
+/// t-15842: how long the runner waits before it sends a notice again that its machine had no room for: one sender may post thirty times
+/// a minute to one machine's agents, and the hub's flows are one sender there.
+const NOTICE_AGAIN_MS: u64 = 60_000;
+/// How long it waits when the machine cannot be reached.
+const NOTICE_RETRY_MS: u64 = 10_000;
+
+/// t-15842: a notice routed to its agent's machine, its answer awaited outside the hub's lock.
+pub(crate) struct NoticeSend {
+    pub(crate) owed: agora_mesh::flow_stand::Owed,
+    pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+}
+
 /// The gives the runner has in flight, and the routed ones the serving loop has not taken yet.
 #[derive(Default)]
 pub(crate) struct FlowGives {
@@ -328,6 +340,8 @@ pub(crate) struct FlowGives {
     sends: Mutex<Vec<FlowSend>>,
     /// S3d-4b: the checks routed since the drive last handed them on.
     checks: Mutex<Vec<CheckSend>>,
+    /// t-15842: the notices routed since the drive last handed them on.
+    notices: Mutex<Vec<NoticeSend>>,
     /// ADR-0191 (t-11005): the checks sent and not answered, by run id; in memory only (after a restart, a check runs to its own end
     /// or limit there, as before ADR-0191).
     away: Mutex<HashMap<[u8; 16], CheckAway>>,
@@ -1045,13 +1059,7 @@ impl Hub {
                 Reach::Anywhere,
                 &ended.task,
             ) {
-                if !self.flow_notice(&n) {
-                    self.flow_gives
-                        .standing
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .owe(n, now_ms);
-                }
+                self.notice_or_owe(project, &n, now_ms);
             }
         }
         self.carry_team_statement(g, project, None);
@@ -1326,12 +1334,13 @@ impl Hub {
                 let sent = leaders
                     .iter()
                     .filter(|leader| {
-                        self.flow_notice(&Notice {
+                        let notice = Notice {
                             to: leader.agent.clone(),
                             node: leader.node.clone(),
                             flow: statement.name.clone(),
                             text: text.clone(),
-                        })
+                        };
+                        self.flow_notice(&project, &notice, now_ms)
                     })
                     .count();
                 if sent > 0 || leaders.is_empty() {
@@ -1350,7 +1359,12 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner())
             .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
-        lock().pay(now_ms, |n| self.flow_notice(n));
+        let owed = lock().take_owed(now_ms);
+        for owed in owed {
+            if let Some(owed) = self.send_notice(owed) {
+                lock().owe_after(owed, now_ms, NOTICE_RETRY_MS);
+            }
+        }
     }
 
     /// t-6571 (t-6451's follow-up): the hub loads a shared board at its first use, and its runner walks only loaded boards, so after a
@@ -1621,7 +1635,7 @@ impl Hub {
             self.carry_team_statement(g, project, None);
         }
         for n in &settled.notices {
-            self.flow_notice(n);
+            self.notice_or_owe(project, n, now_ms);
         }
     }
 
@@ -1954,13 +1968,7 @@ impl Hub {
         }
         drop(g);
         for n in &done.notices {
-            if !self.flow_notice(n) {
-                self.flow_gives
-                    .standing
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .owe(n.clone(), now_ms);
-            }
+            self.notice_or_owe(project, n, now_ms);
         }
         if let Some(out) = out {
             self.send_check(project, name, out, now_ms);
@@ -2385,9 +2393,60 @@ impl Hub {
         }
     }
 
-    /// A flow's message to an agent of its team, as the hub's other notices go: on its machine's link, from `flow`, best effort (a
-    /// machine that is gone does not get it).
-    fn flow_notice(&self, n: &Notice) -> bool {
+    /// Sends `n` to its agent, over the link to its machine, as the hub's other notices; `false` when it could not be sent. What becomes
+    /// of it there is read later ([`Self::flow_notice_answered`]).
+    fn flow_notice(&self, project: &str, n: &Notice, now_ms: u64) -> bool {
+        self.send_notice(self.notice_of(project, n, now_ms))
+            .is_none()
+    }
+
+    /// [`Self::flow_notice`], kept to be sent again when it could not be sent.
+    pub(super) fn notice_or_owe(&self, project: &str, n: &Notice, now_ms: u64) {
+        if let Some(owed) = self.send_notice(self.notice_of(project, n, now_ms)) {
+            self.owe_notice(owed, now_ms, NOTICE_RETRY_MS);
+        }
+    }
+
+    fn notice_of(&self, project: &str, n: &Notice, now_ms: u64) -> agora_mesh::flow_stand::Owed {
+        let mut owed = agora_mesh::flow_stand::Owed::new(n.clone(), now_ms);
+        owed.project = project.to_string();
+        owed.to_leader = self
+            .boards
+            .team(project)
+            .leader()
+            .is_some_and(|(l, _)| l.agent == n.to && l.node == n.node);
+        owed
+    }
+
+    fn owe_notice(&self, owed: agora_mesh::flow_stand::Owed, now_ms: u64, wait_ms: u64) {
+        self.flow_gives
+            .standing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .owe_after(owed, now_ms, wait_ms);
+    }
+
+    /// Whether `owed` is for the project's leader and another agent leads now, to whom it is addressed then.
+    fn to_leader_of_now(&self, owed: &mut agora_mesh::flow_stand::Owed) -> bool {
+        let team = self.boards.team(&owed.project);
+        let Some((now, _)) = team.leader().filter(|_| owed.to_leader) else {
+            return false;
+        };
+        let n = &mut owed.notice;
+        let other = n.to != now.agent || n.node != now.node;
+        if other {
+            (n.to, n.node) = (now.agent.clone(), now.node.clone());
+        }
+        other
+    }
+
+    /// Sends `owed`, and gives it back when it could not be sent.
+    fn send_notice(
+        &self,
+        mut owed: agora_mesh::flow_stand::Owed,
+    ) -> Option<agora_mesh::flow_stand::Owed> {
+        self.to_leader_of_now(&mut owed);
+        let n = &owed.notice;
         let post = CommandRequest {
             command: Some(C::MeshPost(v1::MeshPost {
                 to: n.to.as_str().to_string(),
@@ -2399,15 +2458,74 @@ impl Hub {
             ..Default::default()
         };
         match self.router().send(n.node.as_str(), post) {
-            Ok(_) => true,
+            Ok(reply) => {
+                self.flow_gives
+                    .notices
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(NoticeSend { owed, reply });
+                None
+            }
             Err(e) => {
                 crate::log_line!(
                     "flow: notice to {} not sent ({:?})",
                     n.node.as_str(),
                     e.code
                 );
-                false
+                Some(owed)
             }
+        }
+    }
+
+    /// t-15842: the notices routed since the last call, for their answers to be awaited outside the hub's lock.
+    pub(crate) fn take_notice_sends(&self) -> Vec<NoticeSend> {
+        std::mem::take(
+            &mut *self
+                .flow_gives
+                .notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    /// t-15842: what the machine made of a notice (`None`: no answer in time, or its link was cut). One it had no room for is owed again;
+    /// one without an answer may have arrived, so it is sent once more and no more; an agent that is gone is told nothing, unless it led
+    /// the project and another agent leads it now.
+    pub(crate) fn flow_notice_answered(
+        &self,
+        mut owed: agora_mesh::flow_stand::Owed,
+        resp: Option<&v1::CommandResponse>,
+        now_ms: u64,
+    ) {
+        use v1::command_response::Result as R;
+        let node = owed.notice.node.as_str().to_string();
+        let (why, wait_ms) = match resp.and_then(|r| r.result.as_ref()) {
+            Some(R::Ok(_)) => return,
+            Some(R::Err(info)) => {
+                let wait = match ErrorCode::parse(&info.code) {
+                    ErrorCode::MeshRateLimited
+                    | ErrorCode::MeshInboxFull
+                    | ErrorCode::MeshUnavailable => Some(NOTICE_AGAIN_MS),
+                    ErrorCode::MeshRecipientUnknown => {
+                        self.to_leader_of_now(&mut owed).then_some(0)
+                    }
+                    _ => None,
+                };
+                (info.code.as_str(), wait)
+            }
+            None => (
+                "no answer",
+                (!std::mem::replace(&mut owed.resent, true)).then_some(0),
+            ),
+        };
+        let next = if wait_ms.is_some() {
+            "sent again"
+        } else {
+            "given up"
+        };
+        crate::log_line!("flow: notice to {node} not taken ({why}), {next}");
+        if let Some(wait_ms) = wait_ms {
+            self.owe_notice(owed, now_ms, wait_ms);
         }
     }
 
@@ -2437,12 +2555,13 @@ impl Hub {
             &agora_core::flow::MessageTo::Leader,
             Reach::Anywhere,
         ) {
-            went |= self.flow_notice(&Notice {
+            let notice = Notice {
                 to: leader.agent,
                 node: leader.node,
                 flow: statement.name.clone(),
                 text: agora_mesh::flow_drive::spent_notice(task),
-            });
+            };
+            went |= self.flow_notice(project, &notice, now_ms);
         }
         let again = if went {
             u64::MAX
