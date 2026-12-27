@@ -196,7 +196,7 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 - **Engellenen** sütunundan kart alan bir adım, ajanların gerekçe belirterek geri verdiği kartları alır.
 - Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa proje liderine haber gider.
 - Akış durakladığında veya görev hakkı bittiğinde de lidere haber gider. Sahip akışı kendisi durdurursa bildirim gitmez.
-- Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar ve lidere haber gider.
+- Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar. Akış, proje liderine ulaşabiliyorsa bildirim gönderir.
 - İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyici gerekçe belirterek görevi geri verirse akış doğrudan geri verme adımına geçer.
 - İşe erken onay verir veya işi geri gönderirseniz akış kararınızı uygular. Karardan önceki yapılmamış denetim ve incelemeleri atlar.
 - Ajan görevdeyken hatırlatma süresine panoyu tutan makinenin uykuda geçirdiği süre katılmaz. Makinenin kapalı kaldığı süre sayılır.

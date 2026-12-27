@@ -181,7 +181,7 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   of the slot again by itself, another one first, at most three times at one review step of a run; then its `given_back` way, by default the leader told. An
   agent that gives a review back says why, and that takes the `given_back` way at once.
 - **A card handed on** (an agent's handover, the leader's or the owner's transfer) to an agent the flow could have given it to at that step
-  stays with its run, which now waits for the new one. Handed to anybody else it leaves the run: the run ends and the leader is told (t-15681).
+  stays with its run, which now waits for the new one. Handed to anybody else it leaves the run: the run ends and the flow sends the leader a notice if reachable (t-15681).
 
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the

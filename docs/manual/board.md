@@ -194,7 +194,7 @@ Machine grouping appears only when the project spans at least two machines. Grou
 - A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
 - If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow notifies the project leader.
 - The leader also gets a notice when the flow pauses or reaches its task limit, but not when the owner stops it.
-- If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow and the leader gets a notice.
+- If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.
 - If a review reopens without a reason, the flow reassigns it up to three times per review step. If the reviewer gives it back with a reason, the flow takes the return path immediately.
 - If you accept or return the work early, your decision stands. The flow skips any checks and reviews still pending before that decision.
 - While an agent holds the task, reminders exclude time the machine hosting the board spent asleep. Time powered off counts.
