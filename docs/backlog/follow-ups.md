@@ -72,16 +72,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
 
-- **Two tests wait too short for a loaded machine** (WHITE, 2026-12-24). In a whole run on Windows both were red once, and green three
-  times out of three alone; a whole run on another Windows machine was green. `agora-node/tests/skip_approval.rs`
-  (`an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick`) gives the slow agent 10 s to start; the whole test takes 7 to 8 s there
-  even alone. It also missed the start in t-13262. The thread's start, connection times and result on failure are recorded since
-  `df19fe049` (t-13262); capture those diagnostics if it recurs. Keep the 1.5 s bound on the other agent's reply.
-  `agora-hub/src/server/replica/tests.rs` (`a_flush_is_held_only_once_its_whole_round_is_acknowledged`) waits 5 s for a flush whose
-  acknowledgements are sent for 1.5 s, and got `TimedOut`. Find what each waits for before making a wait longer.
-  The two port tests in `agora/tests/front_door.rs` (`two_first_starts_at_once_get_a_port_each`,
-  `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept`) can be red on a busy disk too: a hub that needs more than the 20 s
-  `agora` gives it was seen on blackview while another build ran.
+- **Two port tests can wait too short on a loaded machine** (WHITE, 2026-12-24). In `agora/tests/front_door.rs`,
+  `two_first_starts_at_once_get_a_port_each` and `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept` can be red on a busy
+  disk: a hub that needs more than the 20 s `agora` gives it was seen on blackview while another build ran.
 - **confined_job_scope can be red once in a while on blackview** (2026-12-26). In a whole run of `agora` the four `a_confined_job_*` tests
   failed together, and alone the same target failed 1 of 5 and 2 of 5 on different tests a few minutes later; on the pristine main it
   failed the same way, so nothing brought it in. The node's own lines say the scope was "not made" (`No such file or directory`,

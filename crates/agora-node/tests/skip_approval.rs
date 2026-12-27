@@ -1394,8 +1394,9 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
         }));
         (r, began.elapsed())
     });
-    // The slow start is in its wait (its process runs, its reports do not come).
-    let end = Instant::now() + Duration::from_secs(10);
+    // Registration includes worktree and process launch. Give setup patience on a loaded machine; the reply bound below stays 1.5 s.
+    // Registration alone cannot prove overlap with the report wait; the Pending-handshake test below covers that.
+    let end = Instant::now() + Duration::from_secs(30);
     while !n
         .supervisor
         .lock()
@@ -1438,7 +1439,7 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
         .chat
         .snapshot(&agent)
         .iter()
-        .any(|e| e.text.contains("still here"))
+        .any(|e| e.role == v1::ChatRole::Agent as i32 && e.text.contains("still here"))
     {
         assert!(
             asked.elapsed() < Duration::from_millis(1500),
@@ -1447,7 +1448,6 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let answered = asked.elapsed();
-    assert!(!slow.is_finished(), "the slow start did not wait");
     let (r, waited) = slow.join().unwrap();
     let id = match ok(r).result {
         Some(Ok_::AgentStart(s)) => s.agent_id,
@@ -1463,4 +1463,115 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     })));
     assert_eq!(err.code, "adapter.no_answer", "{err:?}");
     assert_eq!(param(&err, "call"), "session");
+}
+
+/// Prepare a real Pending entry before releasing the first-report helper. Each other-agent reply is measured from before
+/// acquiring the supervisor lock, repeatedly across the wait, so a held lock or a zero wait must fail independently of setup.
+#[test]
+fn a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_free() {
+    use agora_node::supervisor::{await_first_reports, FirstReport, StartRequest};
+    use std::sync::{mpsc, Arc};
+
+    if !local() {
+        return;
+    }
+    let e = env("pending-report-lock", Some("skip_permissions = forbid\n"));
+    let n = node(&e, false);
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let (other, _) = agent(&n, &mut c);
+    let request = StartRequest {
+        kind: "neverreports".into(),
+        checkout: e.repo.clone(),
+        worktree_root: e.dir.join("worktrees"),
+        name: "pending-reports".into(),
+        base: None,
+    };
+    let sup = Arc::clone(&n.supervisor);
+    let (ready, prepared) = mpsc::channel();
+    let (go, begin) = mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        // Only preparation holds the lock across the legacy direct start. No preparation cost enters the measurement below.
+        let id = match sup.lock().unwrap().start(&request, Instant::now()) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return None;
+            }
+        };
+        if ready.send(Ok(id.clone())).is_err() || begin.recv().is_err() {
+            return None;
+        }
+        let began = Instant::now();
+        let result = await_first_reports(&sup, &id);
+        Some((id, result, began, Instant::now()))
+    });
+    // Worktree/process launch is setup. The helper has not begun yet, so this check cannot hide a wait inside it.
+    let pending = prepared
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the slow agent was prepared within setup patience")
+        .expect("prepare the slow agent");
+    assert_eq!(
+        n.supervisor.lock().unwrap().first_report_state(&pending),
+        FirstReport::Pending,
+        "the fixture must reach the pending-first-report path"
+    );
+    let mut asked = Instant::now();
+    go.send(()).unwrap();
+
+    // Keep measuring across the wait, so winning one lock acquisition just before the waiter starts cannot make a broken helper
+    // pass by luck. The 60-second report delay keeps the fixture Pending throughout the helper's two-second wait.
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut replies = Vec::new();
+    loop {
+        assert!(Instant::now() < end, "the first-report wait did not end");
+        let state = n.supervisor.lock().unwrap().first_report_state(&pending);
+        assert_eq!(state, FirstReport::Pending);
+        let text = format!("pending-wait-reply-{}", replies.len());
+        ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
+            agent_id: other.clone(),
+            text: text.clone(),
+        })));
+        let other_id = agora_core::AgentId::new(&other);
+        while !n
+            .chat
+            .snapshot(&other_id)
+            .iter()
+            .any(|event| event.role == v1::ChatRole::Agent as i32 && event.text.contains(&text))
+        {
+            assert!(
+                asked.elapsed() < Duration::from_millis(1500),
+                "taking the lock and receiving the other agent's reply waited for first reports"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            asked.elapsed() < Duration::from_millis(1500),
+            "taking the lock and receiving the other agent's reply took {:?}",
+            asked.elapsed()
+        );
+        replies.push(Instant::now());
+        if waiter.is_finished() {
+            break;
+        }
+        asked = Instant::now();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (id, result, began, ended) = waiter.join().unwrap().expect("the waiter was started");
+    result.expect("the unreported mode remains pending after its wait");
+    assert_eq!(id, pending);
+    assert!(
+        replies.iter().any(|at| *at >= began && *at < ended),
+        "the other agent actually replied during the wait"
+    );
+    // Measured from the helper call, without Git or process launch: a zero wait must not pass on preparation time.
+    let waited = ended.duration_since(began);
+    assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+    let refused = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
+        agent_id: id.as_str().to_string(),
+        text: "still pending".into(),
+    })));
+    assert_eq!(refused.code, "adapter.no_answer");
+    assert_eq!(param(&refused, "call"), "session");
 }

@@ -754,6 +754,48 @@ async fn keep_acking(
     }
 }
 
+/// Keep the test peer acknowledging until the requested flush is held, within the original five-second positive bound.
+async fn keep_acking_flush(
+    s: &mut Standby,
+    replication: &Replication,
+    generation: u64,
+    mut held: v1::ReplicaAck,
+) -> v1::ReplicaAck {
+    let within = Duration::from_secs(5);
+    tokio::time::timeout(within, async {
+        let waiting = replication.wait(held.pos, generation, within);
+        tokio::pin!(waiting);
+        loop {
+            tokio::select! {
+                outcome = &mut waiting => {
+                    assert_eq!(outcome, Waited::Replicated, "the requested flush was not held");
+                    return held;
+                }
+                received = s.conn.recv() => {
+                    let frame = received.expect("read standby frame").expect("standby stayed connected");
+                    match (frame.stream_id, frame.kind) {
+                        (STREAM_EVENTS, kinds::REPLICA_EVENTS) => {
+                            let events = v1::ReplicaEvents::decode(frame.payload.as_slice()).unwrap();
+                            held.pos = events.events.last().map_or(held.pos, |event| event.pos);
+                            s.ack(held).await;
+                        }
+                        (STREAM_EVENTS, kinds::REPLICA_TABLE) => {
+                            let table = v1::ReplicaTable::decode(frame.payload.as_slice()).unwrap();
+                            if table.round_last {
+                                held.feed_seq = table.feed_seq;
+                                s.ack(held).await;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("the test peer acknowledged the requested flush within five seconds")
+}
+
 /// An acknowledgement of everything the hub could have sent but events past `pos` (t-947 4d tests).
 fn holding(pos: u64) -> v1::ReplicaAck {
     v1::ReplicaAck {
@@ -856,91 +898,109 @@ async fn a_flush_is_held_only_once_its_whole_round_is_acknowledged() {
     s.ask(cold()).await;
     welcome_of(&s.next().await.unwrap());
     let copy = s.snapshot(&dir.0).await;
-    let mut pos = max_of(&copy, "SELECT MAX(pos) FROM events");
-    let ack = |pos: u64, feed_seq: u64| v1::ReplicaAck {
+    let pos = max_of(&copy, "SELECT MAX(pos) FROM events");
+    let mut held = v1::ReplicaAck {
         pos,
-        feed_seq,
+        feed_seq: 0,
         audit_id: u64::MAX,
         chain_seq: u64::MAX,
     };
-    // Nothing changed since the snapshot: attached on the position alone, and an empty flush is held at once.
-    s.ack(ack(pos, 0)).await;
+    s.ack(held).await;
     eventually("the standby attached", || r.attached()).await;
-    // The hub records the standby's state as its own event (t-947 4d-4): acknowledged as a standby would.
-    pos = keep_acking(&mut s, ack(pos, 0), Duration::from_millis(1500))
-        .await
-        .pos;
-    // A flush now: its round carries what that event changed in the tables, acknowledged as a standby would.
-    let g = r.flush();
-    let (waited, held) = tokio::join!(
-        r.wait(pos, g, Duration::from_secs(5)),
-        keep_acking(&mut s, ack(pos, 0), Duration::from_millis(1500))
-    );
-    assert_eq!(waited, Waited::Replicated);
-    pos = held.pos;
-    // Rounds until one whose last frame says so: (its frames, the round).
-    async fn round(s: &mut Standby) -> (Vec<v1::ReplicaTable>, u64) {
+    held = keep_acking(&mut s, held, Duration::from_millis(1500)).await;
+    let generation = r.flush();
+    held = keep_acking_flush(&mut s, r, generation, held).await;
+
+    async fn round(s: &mut Standby, held: &mut v1::ReplicaAck) -> (Vec<v1::ReplicaTable>, u64) {
         let mut frames = Vec::new();
         loop {
-            let (f, _) = s.until(kinds::REPLICA_TABLE).await;
-            let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
-            let done = t.round_last;
-            frames.push(t);
+            let (frame, before) = s.until(kinds::REPLICA_TABLE).await;
+            // These events precede this round's table frame. Confirm their position, but keep the previously confirmed feed_seq:
+            // the new round must still fail the caller's negative check until its final table frame is acknowledged explicitly.
+            for event_frame in before {
+                if event_frame.stream_id == STREAM_EVENTS
+                    && event_frame.kind == kinds::REPLICA_EVENTS
+                {
+                    let events = v1::ReplicaEvents::decode(event_frame.payload.as_slice()).unwrap();
+                    held.pos = events.events.last().map_or(held.pos, |event| event.pos);
+                    s.ack(*held).await;
+                }
+            }
+            let table = v1::ReplicaTable::decode(frame.payload.as_slice()).unwrap();
+            let done = table.round_last;
+            frames.push(table);
             if done {
-                let n = frames[0].feed_seq;
-                assert!(frames.iter().all(|t| t.feed_seq == n));
-                return (frames, n);
+                let sequence = frames[0].feed_seq;
+                assert!(frames.iter().all(|table| table.feed_seq == sequence));
+                return (frames, sequence);
             }
         }
     }
     let change = |sql: &str| hub.store().lock().unwrap().execute(sql, []).unwrap();
-    // Two tables changed, then a flush: one round, its last frame alone marked.
     change("INSERT INTO settings (key, value) VALUES ('round.a', X'01')");
     change(
         "INSERT INTO users (id, name, role, created_ms) VALUES ('u-round', 'round', 'member', 1)",
     );
-    let g = r.flush();
-    let (frames, n) = round(&mut s).await;
+    let generation = r.flush();
+    let (frames, sequence) = round(&mut s, &mut held).await;
     assert!(frames.len() >= 2, "{}", frames.len());
-    assert!(frames[..frames.len() - 1].iter().all(|t| !t.round_last));
-    let names: Vec<&str> = frames.iter().map(|t| t.name.as_str()).collect();
+    assert!(frames[..frames.len() - 1]
+        .iter()
+        .all(|table| !table.round_last));
+    let names: Vec<_> = frames.iter().map(|table| table.name.as_str()).collect();
     assert!(
         names.contains(&"settings") && names.contains(&"users"),
         "{names:?}"
     );
-    s.ack(ack(pos, n - 1)).await;
+    s.ack(v1::ReplicaAck {
+        feed_seq: sequence - 1,
+        ..held
+    })
+    .await;
     assert_eq!(
-        r.wait(pos, g, Duration::from_millis(500)).await,
+        r.wait(held.pos, generation, Duration::from_millis(500))
+            .await,
         Waited::TimedOut,
         "the round before does not hold it"
     );
-    s.ack(ack(pos, n)).await;
-    assert_eq!(
-        r.wait(pos, g, Duration::from_secs(5)).await,
-        Waited::Replicated
-    );
-    // A round a tail ends: a setting and an audit row, the round's last frame the audit trail's links.
+    held.feed_seq = sequence;
+    s.ack(held).await;
+    held = keep_acking_flush(&mut s, r, generation, held).await;
+
+    // A real hub event can arrive between rounds while a following-state announcement runs in the background. Make that case
+    // deterministic here: the event is received before the audit round, and its position must not be discarded by the test peer.
+    let before_event = held.pos;
+    hub.emit_for_test(online("late-round-event"), 79).unwrap();
     change("INSERT INTO settings (key, value) VALUES ('round.b', X'02')");
     let audit = crate::audit::Audit::new(hub.store());
     let id = audit
         .record(600, "owner", "NodeForget", "n3", "sent")
         .unwrap();
     audit.finish(id, "ok").unwrap();
-    let g = r.flush();
-    let (frames, n) = round(&mut s).await;
+    let generation = r.flush();
+    let (frames, sequence) = round(&mut s, &mut held).await;
+    assert!(
+        held.pos > before_event,
+        "the event between rounds was acknowledged"
+    );
     let last = frames.last().unwrap();
     assert!(last.append && last.name == "audit_chain", "{}", last.name);
-    assert!(frames[..frames.len() - 1].iter().all(|t| !t.round_last));
-    s.ack(ack(pos, n - 1)).await;
+    assert!(frames[..frames.len() - 1]
+        .iter()
+        .all(|table| !table.round_last));
+    s.ack(v1::ReplicaAck {
+        feed_seq: sequence - 1,
+        ..held
+    })
+    .await;
     assert_eq!(
-        r.wait(pos, g, Duration::from_millis(500)).await,
+        r.wait(held.pos, generation, Duration::from_millis(500))
+            .await,
         Waited::TimedOut
     );
-    s.ack(ack(pos, n)).await;
-    assert_eq!(
-        r.wait(pos, g, Duration::from_secs(5)).await,
-        Waited::Replicated
-    );
+    held.feed_seq = sequence;
+    s.ack(held).await;
+    keep_acking_flush(&mut s, r, generation, held).await;
     s.end().await;
     std::fs::remove_file(copy).unwrap();
 }
