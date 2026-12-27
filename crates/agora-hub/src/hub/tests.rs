@@ -2973,6 +2973,88 @@ pub(super) mod hub_tests {
         assert_eq!(both(refused(9, 3), refused(9, 4)), 2, "it keeps 9");
     }
 
+    /// t-15832: a flow stopped and started again at once: the older statement's stop is not sent after the newer one's enable, whichever
+    /// answer comes first, also when both statements are of one version.
+    #[test]
+    fn only_the_newest_statement_sends_the_flows() {
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as C;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_link, mut rx) = hub.router().register_with_capabilities(
+            "n1",
+            vec![agora_protocol::handshake::FLOW_SHARED_V1.to_string()],
+        );
+        let request = |command| v::CommandRequest {
+            command: Some(command),
+            ..Default::default()
+        };
+        let stop = request(C::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: vec![1; 32],
+            ..Default::default()
+        }));
+        let enable = request(C::FlowEnable(v::FlowEnable::default()));
+        let taken = v::CommandResponse {
+            result: Some(v::command_response::Result::Ok(v::CommandOk::default())),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for (newer, newer_first) in [(5, true), (5, false), (4, true)] {
+            runtime.block_on(async {
+                let (tx4, rx4) = tokio::sync::oneshot::channel();
+                let (tx5, rx5) = tokio::sync::oneshot::channel();
+                hub.await_statement_answer("n1", "p", 4, rx4, vec![stop.clone()]);
+                hub.await_statement_answer("n1", "p", newer, rx5, vec![enable.clone()]);
+                let mut answers = vec![tx5, tx4];
+                if !newer_first {
+                    answers.reverse();
+                }
+                for tx in answers {
+                    tx.send(taken.clone()).unwrap();
+                    for _ in 0..50 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+            });
+            let mut sent = Vec::new();
+            while let Ok(to) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = to {
+                    sent.push(matches!(request.command, Some(C::FlowEnable(_))));
+                }
+            }
+            assert_eq!(sent, [true], "the enable alone: {newer} {newer_first}");
+        }
+        // The newest one's answer never comes (the link went): the older one sends nothing, and the next statement, as each link makes
+        // one, sends the whole list.
+        let mut kinds = |answered: bool| {
+            runtime.block_on(async {
+                let (tx6, rx6) = tokio::sync::oneshot::channel();
+                let (tx7, rx7) = tokio::sync::oneshot::channel();
+                hub.await_statement_answer("n1", "p", 6, rx6, vec![stop.clone()]);
+                let whole = vec![stop.clone(), enable.clone()];
+                hub.await_statement_answer("n1", "p", 7, rx7, whole);
+                if answered {
+                    tx7.send(taken.clone()).unwrap();
+                } else {
+                    drop(tx7);
+                }
+                tx6.send(taken.clone()).unwrap();
+                for _ in 0..50 {
+                    tokio::task::yield_now().await;
+                }
+            });
+            let mut sent = 0;
+            while let Ok(to) = rx.try_recv() {
+                sent += usize::from(matches!(to, crate::router::ToNode::Command { .. }));
+            }
+            sent
+        };
+        assert_eq!((kinds(false), kinds(true)), (0, 2));
+    }
+
     /// ADR-0174: a machine's refusal of the hub's team is recorded once as the hub's `TeamStatementRefused` and kept for the owner's
     /// window; a statement it takes clears it; a refusal said again after the hub's start, or a take with nothing to clear, records
     /// nothing; forgetting the machine clears what it refused.

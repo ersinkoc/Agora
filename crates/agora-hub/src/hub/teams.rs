@@ -149,12 +149,18 @@ const STATEMENT_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_sec
 /// ADR-0174: per (folded project, machine), a refusal's `(kept, stated)` or a statement taken (`None`).
 type Owed = std::collections::HashMap<(String, String), Option<(u64, u64)>>;
 
+/// The number given last, and by (project, machine) that of its newest statement awaited.
+type Newest = (u64, std::collections::HashMap<(String, String), u64>);
+
 #[derive(Default)]
 pub(crate) struct StatementAnswers {
     pub(super) waiting: std::sync::atomic::AtomicUsize,
     said: Mutex<std::collections::HashMap<(String, String), (u64, u64)>>,
     /// The version stated last, by (project, machine): two statements close together may reach the machine the other way round.
     sent: Mutex<std::collections::HashMap<(String, String), u64>>,
+    /// t-15832: the number of the last statement made, and the last one's whose answer is waited for, by (project, machine): only that one
+    /// sends its flows ([`Self::send_flows`]).
+    newest: Mutex<Newest>,
     /// ADR-0174: per (folded project, machine), the last answer the window's record (`TeamStatementRefused`) still has to take: a
     /// refusal `Some((kept, stated))` or a statement taken `None`. Written by the serving hub's loop ([`Hub::write_team_refusals`]).
     owed: Mutex<Owed>,
@@ -256,6 +262,30 @@ impl StatementAnswers {
         }
     }
 
+    /// t-15832: the number of a statement of `project` whose answer from `node` is waited for from now on. Beyond [`MAX_SAID_REFUSALS`]
+    /// pairs it is 0, which always sends.
+    fn await_flows(&self, project: &str, node: &str) -> u64 {
+        let key = (project.to_string(), node.to_string());
+        let mut newest = self.newest.lock().unwrap_or_else(|e| e.into_inner());
+        let (last, by) = &mut *newest;
+        if by.len() >= MAX_SAID_REFUSALS && !by.contains_key(&key) {
+            return 0;
+        }
+        *last += 1;
+        by.insert(key, *last);
+        *last
+    }
+
+    /// t-15832: runs `send` (the flows that follow a statement, all the project has) only for the statement `node` was made last: a stop
+    /// names no version, so an older statement's, sent after a newer one's enable, would end the flow just started.
+    fn send_flows(&self, project: &str, node: &str, number: u64, send: impl FnOnce()) {
+        let newest = self.newest.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (project.to_string(), node.to_string());
+        if number == 0 || newest.1.get(&key) == Some(&number) {
+            send();
+        }
+    }
+
     /// ADR-0174: `node`'s last answer about `project` (a refusal's pair, or `None` for a statement taken) is owed to the record; a later
     /// answer replaces one not written yet. At most [`MAX_SAID_REFUSALS`] are owed at once.
     fn owe(&self, project: &str, node: &str, refusal: Option<(u64, u64)>) {
@@ -277,6 +307,11 @@ impl StatementAnswers {
         self.sent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, n), _| n != node);
+        self.newest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
             .retain(|(_, n), _| n != node);
         self.said
             .lock()
@@ -780,6 +815,7 @@ impl Hub {
             answers.waiting.fetch_sub(1, Ordering::AcqRel);
             return;
         }
+        let number = answers.await_flows(project, node);
         let store = Arc::clone(&self.store);
         let audit_loss = self.audit_loss();
         let router = Arc::clone(self.router());
@@ -791,9 +827,11 @@ impl Hub {
             // judges the flow against what it keeps). Nothing waits for its answer; the next change or link relays it again.
             // ADR-0169 Amendment D: each flow in force, in the order enabled.
             if let Ok(Ok(_)) = got.as_ref() {
-                for request in then {
-                    let _ = router.send_shared_flow(&node, request);
-                }
+                answers.send_flows(&project, &node, number, || {
+                    for request in then {
+                        let _ = router.send_shared_flow(&node, request);
+                    }
+                });
             }
             if let Ok(Ok(response)) = got {
                 answers.answered(
