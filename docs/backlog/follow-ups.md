@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Large diffs still pause at Show all under load** (t-15908, 2026-12-27). On AERO, same normal priority and 12 CPU workers, the
+  20,000-row check measured Show all at 107/112/117 ms before preserving layout work and 107/114/106 ms after it. Side by side improved
+  from 125/129/120 to 84/79/90 ms, but the loaded script still fails its unchanged 100 ms assertion and the 50 ms product budget is
+  still missed. Initial opening also has substantial layout work that the current Long Tasks observer does not fully describe.
+  Preserve browser Find, selection and copy in the initial 3,000-row preview; windowing that preview would lose them. Measure and
+  split the remaining work without changing the threshold or discounting elapsed time by CPU load. See the
+  [before/after measurement](../reviews/2026-12-27-changes-layout.md).
 - **Long Cargo target paths break three CLI tests on macOS** (**mac**). With a five-digit PID and the default
   macOS temporary directory, all three failed with a 54-byte `CARGO_TARGET_TMPDIR` and passed five times each
   with a 36-byte one. In `agent_start_options` the node never answers. In `node_start_step` the control socket

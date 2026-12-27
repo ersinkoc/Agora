@@ -1,0 +1,1 @@
+- Switching the diff between unified and side by side keeps its existing syntax colours and avoids repeating the colouring work.

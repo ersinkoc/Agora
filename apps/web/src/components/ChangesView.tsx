@@ -329,7 +329,7 @@ export function ChangesView({ load, read, changed, mark, since }: {
                 <button type="button" className="ide-iconbtn" disabled={at < 0 || at >= order.length - 1} onClick={() => step(1)} aria-label={t('changes-next')} title={`${t('changes-next')} (j)`}><Icon name="chevron" className="rotate-90" /></button>
               </div>
               <div ref={body} data-scroller className="min-h-0 flex-1 overflow-auto bg-surface-0" tabIndex={-1}>
-                <FileBody key={`${file.path}:${layout}`} file={file} layout={layout} wrap={wrap || layout === 'split'} text={textOf(file)}
+                <FileBody key={file.path} file={file} layout={layout} wrap={wrap || layout === 'split'} text={textOf(file)}
                   opened={whole.has(file.path) ? 'all' : opened.get(file.path) ?? NONE} canExpand={!!read} onOpenGap={(g) => openGap(file, g)}
                   showAll={showAll.has(file.path)} onShowAll={() => setShowAll((s) => new Set([...s, file.path]))}
                   single={selected !== undefined ? single.get(selected) : undefined} onLoadSingle={() => loadSingle(file.path)} onRetryText={() => fetchText(file)} />
@@ -524,6 +524,7 @@ function WindowedRows({ segments, split, oneSided, width, pairs, htmlOf, canExpa
     : it.kind === 'row' ? Math.max(it.row.left?.text.length ?? 0, it.row.right?.text.length ?? 0) * 2 : 0), 0), [items]);
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 900, row: 20 });
+  // A new layout can halve the row count and clamp scrolling: remeasure before painting that layout.
   useLayoutEffect(() => {
     const el = box.current;
     const scroller = el?.closest<HTMLElement>('[data-scroller]');
@@ -543,7 +544,7 @@ function WindowedRows({ segments, split, oneSided, width, pairs, htmlOf, canExpa
     const mo = new MutationObserver(onScroll);
     mo.observe(document.documentElement, { attributes: true });
     return () => { scroller.removeEventListener('scroll', onScroll); ro.disconnect(); mo.disconnect(); if (frame) cancelAnimationFrame(frame); };
-  }, []);
+  }, [split, items.length]);
   const ROW = view.row;
   const first = Math.max(0, Math.floor(view.top / ROW) - OVERSCAN);
   const last = Math.min(items.length, Math.ceil((view.top + view.height) / ROW) + OVERSCAN);
