@@ -38,9 +38,14 @@ pub fn start(args: &[String]) {
         return;
     };
     let file = PathBuf::from(dir).join(format!("{name}.typed"));
+    // As a real terminal program: without it a Windows console keeps the paste's marks to itself and hands over whole lines only. Before
+    // the first frame, which says that a paste may come.
+    let raw = agora_platform::RawMode::enable()
+        .map_err(|e| eprintln!("agora-fake-agent: --record-input: {e}"));
     let _ = std::thread::Builder::new()
         .name("fake-record-input".into())
         .spawn(move || {
+            let _raw = raw;
             let mut input = std::io::stdin();
             let mut buf = [0u8; 4096];
             while let Ok(n @ 1..) = input.read(&mut buf) {

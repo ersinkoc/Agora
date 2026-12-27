@@ -422,13 +422,22 @@ impl<'a> Row<'a> {
     /// Waits until the `nth` prompt of `task` is typed to `name`, which then holds the card, and gives that prompt's text.
     fn typed(&self, name: &str, task: &str, nth: usize) -> String {
         let hand = &self.hands[name];
-        wait(
+        wait_or(
             &format!("{}: prompt {nth} of {task} at {name}", self.name),
             || {
                 // The prompt's last line ends the last block.
                 hand.prompts(task)
                     .get(nth - 1)
                     .is_some_and(|p| p.contains("\u{1b}[201~"))
+            },
+            || {
+                let text = std::fs::read(&hand.typed).unwrap_or_default();
+                format!(
+                    "held by {:?}, steps {:?}, typed {:?}",
+                    self.task(task).claimed_by_agent_id,
+                    flow_steps_in(self.events(), task),
+                    String::from_utf8_lossy(&text)
+                )
             },
         );
         assert_eq!(self.task(task).claimed_by_agent_id, hand.key);

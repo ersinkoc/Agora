@@ -65,10 +65,19 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Waits up to 90 s.
-pub fn wait(what: &str, mut ok: impl FnMut() -> bool) {
+pub fn wait(what: &str, ok: impl FnMut() -> bool) {
+    wait_or(what, ok, String::new);
+}
+
+/// [`wait`] that says `more` when the time is over: what there was instead.
+pub fn wait_or(what: &str, mut ok: impl FnMut() -> bool, more: impl Fn() -> String) {
     let end = Instant::now() + Duration::from_secs(90);
     while !ok() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {what} {}",
+            more()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
