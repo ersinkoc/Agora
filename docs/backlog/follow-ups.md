@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A card handed to a developer on another machine does not get through its flow's check** (t-15843, since t-15681, 2026-12-27). The hub sends
+  the check to the new holder's machine, which has no record of giving that card and refuses it (`flow.check_refused`, `checkout`); the run
+  pauses. When the new holder reports before the hub's next pass, the hub does not see the change of hands and the check runs on the old
+  holder's machine, in the old holder's folder. `flow_acceptance` rows `five` and `inside` are green only that way; `five` was red once in
+  five runs on blackview. Whose folder a check runs in is a decision's matter (ADR-0169 Amendment A).
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.
