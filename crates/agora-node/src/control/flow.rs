@@ -3402,6 +3402,109 @@ next = "take"
         }
     }
 
+    /// `reviewing` with a as the reviewer, the work given to b and reported: the work's id.
+    fn work_reported(n: &Node, now: u64) -> (String, crate::mesh_server::flow_driver::FlowCache) {
+        let task = agent_task(n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(n, &task).as_deref(), Some("b"));
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        (task, cache)
+    }
+
+    fn reviewer_a() -> v1::FlowRoleBinding {
+        v1::FlowRoleBinding {
+            slot: "reviewer".into(),
+            to: Some(To::Agent(who("a", 1))),
+        }
+    }
+
+    /// t-15675 (E2), the action, the board and the notice together: a review its agent left goes to a reviewer again at most three
+    /// times, one given back with a reason does not; then the leader is told once, the reported work stays in Review and the flow holds
+    /// it no more. Before, the board refused to move the reported card, the run paused for good and nobody was told.
+    #[test]
+    fn a_review_nobody_finishes_is_told_to_the_leader_and_the_work_stays_in_review() {
+        for (tag, says_why, gives_made) in
+            [("flow-review-left", false, 4), ("flow-review-no", true, 1)]
+        {
+            let (n, gives) = reviewing(tag, reviewer_a());
+            let mut now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            let stored = |n: &Node| -> serde_json::Value {
+                serde_json::from_slice(&n.store().unwrap()).unwrap()
+            };
+            now += 1000;
+            n.mesh.drive_flows(now, &mut cache);
+            let review = stored(&n)["flows"][0]["review_task"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            for round in 1..=gives_made {
+                assert_eq!(holder(&n, &review).as_deref(), Some("a"), "{tag} {round}");
+                assert!(flow_notices(&n, "a").is_empty(), "{tag} {round}");
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        if says_why {
+                            m.give_back(&AgentId::new("a"), &review, "not good yet")
+                        } else {
+                            m.task_release(&AgentId::new("a"), &review);
+                            Ok(())
+                        }
+                    })
+                    .unwrap();
+                now += 1000;
+                n.mesh.drive_flows(now, &mut cache);
+            }
+            // The work's give, then each give of the review.
+            assert_eq!(gives.prompts.lock().unwrap().len(), 1 + gives_made, "{tag}");
+            assert_eq!(
+                flow_notices(&n, "a"),
+                vec![format!(
+                    "[flow reviewed] No reviewer finished the review of this task, so the flow stopped working on it. Its card stays \
+                     where it is: {task}"
+                )],
+                "{tag}"
+            );
+            assert_eq!(
+                task_of(&n, &task).status,
+                agora_mesh::broker::TaskStatus::Review
+            );
+            assert!(stored(&n)["flows"][0].get("run").is_none(), "{tag}");
+            now += 1000;
+            n.mesh.drive_flows(now, &mut cache);
+            assert_eq!(flow_notices(&n, "a").len(), 1, "told once");
+        }
+    }
+
+    /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a
+    /// task to do; its run ends as returned and the card, open again, goes to the developer.
+    #[test]
+    fn work_returned_before_its_review_is_given_never_goes_to_the_reviewer() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        let (n, gives) = reviewing("flow-returned-early", reviewer_a());
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.review_decide(P, &task, 1, "dev-1", false, now + 1500)
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        *gives.refusal.lock().unwrap() = None;
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        let prompts = gives.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2, "the developer's two gives, no review");
+    }
+
     /// ADR-0155 decision 5: an agent that held the task never reviews it. With only the task's own developer bound to the reviewer slot,
     /// the review task is made, its give is refused by the board and the run pauses (refused); the review task stays open.
     #[test]

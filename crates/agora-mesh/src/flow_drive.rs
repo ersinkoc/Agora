@@ -22,6 +22,11 @@ use crate::broker::{Mesh, TaskStatus};
 pub const BLOCKED_REASON: &str = "blocked";
 /// The leader's notice when the flow blocks a card (a loop used up, or a card given back with nowhere set to go).
 const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it: ";
+/// t-15675: the same when the work was reported, so its card stays where it is: why the flow stopped, by what the run last met.
+const REVIEW_LOST_NOTICE: &str =
+    "No reviewer finished the review of this task, so the flow stopped working on it. Its card stays where it is: ";
+const NO_WAY_ON_NOTICE: &str =
+    "The flow has no way on for this task, so it stopped working on it. Its card stays where it is: ";
 /// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
 const SPENT_NOTICE: &str =
     "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
@@ -430,6 +435,7 @@ fn fact_word(fact: TaskFact) -> &'static str {
         TaskFact::Held => "held",
         TaskFact::Reported => "reported",
         TaskFact::GivenBack => "given_back",
+        TaskFact::Left => "left",
         TaskFact::ReviewAccepted => "review_accepted",
         TaskFact::ReviewReturned => "review_returned",
         TaskFact::Gone => "gone",
@@ -562,6 +568,32 @@ pub fn ready_review(mesh: &Mesh, project: &str, review: &str, task: &str) -> boo
             && e.fields
                 .as_ref()
                 .is_none_or(|f| !f.archived && f.release_reason.is_empty())
+    })
+}
+
+/// t-15675: whether the open card `task` was returned by the person at `since_ms` or later (when the run's wait for its report began), and
+/// not given back: a report returned in an earlier round of the run says nothing of this one.
+fn returned_since(mesh: &Mesh, project: &str, task: &str, since_ms: u64) -> bool {
+    mesh.board_task(project, task).is_ok_and(|e| {
+        e.status == TaskStatus::Open
+            && e.fields
+                .as_ref()
+                .is_none_or(|f| f.release_reason.is_empty())
+            && e.review.as_ref().is_some_and(|r| {
+                r.metadata.state() == v1::TaskReviewState::Returned
+                    && r.metadata.decided_at_ms >= since_ms
+            })
+    })
+}
+
+/// t-15675: whether the review task `review` is open again with no reason: its agent's session ended or the give never reached it. An
+/// agent that gives it back itself says why.
+fn left_without_a_word(mesh: &Mesh, project: &str, review: &str) -> bool {
+    mesh.board_task(project, review).is_ok_and(|e| {
+        e.status == TaskStatus::Open
+            && e.fields
+                .as_ref()
+                .is_none_or(|f| f.release_reason.is_empty())
     })
 }
 
@@ -723,24 +755,46 @@ fn decide_step(
             let facts = {
                 let asking = asks_review(flow, &run);
                 let given = rt.given_agent.as_deref();
+                let mut work = fact_of(mesh, project, &task, given, asking, s.review_on);
+                if let (TaskFact::GivenBack, Holder::Task, Phase::Waiting { since_ms }) =
+                    (work, run.given_to, &run.phase)
+                {
+                    if returned_since(mesh, project, &task, *since_ms) {
+                        work = TaskFact::ReviewReturned;
+                    }
+                }
                 Facts {
-                    task: fact_of(mesh, project, &task, given, asking, s.review_on),
+                    task: work,
                     // A review card that is done was reported, also when the person's decision on the work ended it (t-6675).
-                    review: rt
-                        .review_task
-                        .as_deref()
-                        .map(|r| fact_of(mesh, project, r, given, false, false)),
+                    review: rt.review_task.as_deref().map(|r| {
+                        match fact_of(mesh, project, r, given, false, false) {
+                            TaskFact::GivenBack if left_without_a_word(mesh, project, r) => {
+                                TaskFact::Left
+                            }
+                            fact => fact,
+                        }
+                    }),
                 }
             };
             let step_id = id_of(run.step);
             let at = run.step;
-            let action = runner.advance(&mut run, facts, &mut rt.used, now_ms);
+            let mut skipped = None;
+            let action = runner.advance_noting(&mut run, facts, &mut rt.used, now_ms, &mut skipped);
             // The step the run left by a board fact on its way (one record for the edges it followed in this pass).
             if run.step != at && !matches!(action, Action::End(_)) {
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: step_id.clone(),
                     why: fact_word(facts.task),
+                    went_back: run.loop_count,
+                });
+            }
+            // A give or a check the person's decision came before: said as not done, never as passed (t-15675).
+            if let Some(step) = skipped {
+                taken.push(Taken {
+                    task: task.clone(),
+                    step_id: id_of(step),
+                    why: "decided_before",
                     went_back: run.loop_count,
                 });
             }
@@ -819,11 +873,13 @@ fn decide_step(
                     );
                     after.run = Some(given);
                     let mut candidates = slot_agents(s.team, statement, &slot, s.reach);
-                    // One that held the task may not review it (the claim refuses it): the others first.
+                    // One that held the task may not review it (the claim refuses it): the others first, and the one the review was
+                    // given to before, which left it, after them (t-15675).
                     candidates.sort_by_key(|i| {
                         let id = s.reach.board_id(i);
                         (
                             mesh.check_task_claim(&id, &review).is_err(),
+                            rt.given_agent.as_deref() == Some(id.as_str()),
                             mesh.claimed_task(&id).is_some(),
                         )
                     });
@@ -876,7 +932,10 @@ fn decide_step(
                         // Refused at enable on a machine's own board (`runnable_on_node_board`); a give makes a card Doing.
                         MoveColumn::Todo | MoveColumn::Doing => None,
                     };
-                    set_aside = Some((task.clone(), reason));
+                    // t-15675: a card its agent holds is Doing already; setting it aside would take it from the agent.
+                    if column != MoveColumn::Doing || facts.task != TaskFact::Held {
+                        set_aside = Some((task.clone(), reason));
+                    }
                     taken.push(acted("moved", &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: moved to {column:?}"
@@ -912,14 +971,24 @@ fn decide_step(
                     rt.run = Some(run);
                 }
                 Action::BlockAndTell => {
-                    set_aside = Some((task.clone(), Some(BLOCKED_REASON)));
+                    // A reported card is the person's (ADR-0163): it stays in Review or Done, and the leader is told all the same.
+                    let reported =
+                        matches!(facts.task, TaskFact::Reported | TaskFact::ReviewAccepted);
+                    let told = if !reported {
+                        set_aside = Some((task.clone(), Some(BLOCKED_REASON)));
+                        BLOCKED_NOTICE
+                    } else if matches!(facts.review, Some(TaskFact::GivenBack | TaskFact::Left)) {
+                        REVIEW_LOST_NOTICE
+                    } else {
+                        NO_WAY_ON_NOTICE
+                    };
                     notices = recipients(s.team, statement, &MessageTo::Leader, s.reach)
                         .into_iter()
                         .map(|i| Notice {
                             to: i.agent,
                             node: i.node,
                             flow: name.to_string(),
-                            text: format!("{BLOCKED_NOTICE}{task}"),
+                            text: format!("{told}{task}"),
                         })
                         .collect();
                     taken.push(acted("blocked", &run));
@@ -1227,6 +1296,61 @@ mod stop_tests {
         let mut run = runner.start(&mut FlowUse::default());
         run.paused = why;
         run
+    }
+
+    /// t-15675: a flow's move to Doing leaves a card its agent holds with that agent; a move to To do takes it back, as before.
+    #[test]
+    fn a_move_to_doing_never_takes_a_held_card_from_its_agent() {
+        use crate::broker::{AgentInfo, Limits};
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskCreate};
+        let mut mesh = Mesh::new(Limits::default());
+        let a = AgentId::new("node/a");
+        mesh.register(AgentInfo {
+            id: a.clone(),
+            kind: "fixture".into(),
+            node: "node".into(),
+            project: "p".into(),
+            label: "a".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        let create = Edit::Create(BoardTaskCreate {
+            title: "work".into(),
+            ..Default::default()
+        });
+        let id = mesh.edit_board("p", "owner", create, 0).unwrap();
+        mesh.task_claim(&a, id.as_str()).unwrap();
+        for (column, aside) in [("doing", false), ("todo", true)] {
+            let text = format!(
+                "format = 1\nname = \"f\"\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"move\"\n[[steps]]\nid = \"move\"\nkind = \
+                 \"move\"\ncolumn = \"{column}\"\nnext = \"take\"\n"
+            );
+            let flow = agora_core::flow::parse(text.as_bytes()).unwrap();
+            let mut run = run_paused(None);
+            run.step = 1;
+            let mut rt = FlowRuntime::enabled([1; 32]);
+            rt.task = Some(id.as_str().into());
+            rt.given_agent = Some("node/a".into());
+            rt.run = Some(run);
+            let step = StepIn {
+                project: "p",
+                flow: &flow,
+                statement: &v1::FlowStatement::default(),
+                sha256: [1; 32],
+                expires_at_ms: u64::MAX,
+                team: &TeamState::default(),
+                review_on: true,
+                reopen_reported: false,
+                reach: Reach::Anywhere,
+                now_ms: 1000,
+                held_elsewhere: &[],
+            };
+            let decided = decide(&step, &rt, &mesh, &mut || Some([7; 16]), &mut Vec::new());
+            let Decision::Write(w) = decided else {
+                panic!("{column}: {decided:?}");
+            };
+            assert_eq!(w.set_aside.is_some(), aside, "{column}");
+        }
     }
 
     /// t-6653: the owner's Stop of one task's run ends that run, by the task or by the review task the flow made for it; both are kept

@@ -33,7 +33,7 @@ Every step has `id` (a name as above, unique in the flow) and `kind`. Where a st
 |---|---|---|
 | `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). `todo` is To do only: a card in the Backlog is nobody's yet, whoever made it, and an agent's new card starts there (t-15684). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. On a machine's own board see [Running a flow on a node's board](#running-a-flow-on-a-nodes-board). |
 | `give` | `slot`, `next` | Gives the task to a running agent bound to the slot at the current team version, as a leader's give (ADR-0155): the task open and not blocked, the reviewer not an author. |
-| `wait` | `for` (`reported`, `given_back`, `review_decided`), `seconds` (optional), `next`, `given_back` (optional edge), `timeout` (optional edge) | Waits for a board fact the writer committed: the holder reported the task (`done` or Review), gave it back (`blocked`), or a person decided its Review. With `seconds`, after that long it takes `timeout`. A task given back while the step waits for `reported` takes `given_back` (by default: move the card to Blocked and tell the leader). |
+| `wait` | `for` (`reported`, `given_back`, `review_decided`), `seconds` (optional), `next`, `given_back` (optional edge), `timeout` (optional edge) | Waits for a board fact the writer committed: the holder reported the task (`done` or Review), gave it back (`blocked`), or a person decided its Review. With `seconds`, after that long it takes `timeout`. A task given back while the step waits for `reported` takes `given_back` (by default: move the card to Blocked and tell the leader; work already reported stays in Review or Done, and the leader is told all the same). A `wait` for `given_back` without `seconds` ends the same way when the card is reported. |
 | `check` | `argv`, `dir` (default `.`), `timeout_s` (default 600, at most 3600), `env` (optional table), `metric` (optional), `next` | Runs one command on the task holder's machine, in its checkout (decision 4). `argv` is the program and its arguments (1 to 64 strings, no shell). `dir` is relative to the checkout and never leaves it. `env` adds variables (names `A-Z 0-9 _`) to a clean environment of `PATH` and `HOME`. The outcome is true for exit status 0, or, with `metric = { after = "<text>", at_least = <number> }` (or `at_most`), when the number that follows the last `after` text in the output is within the bound; no such number is false. The next step must be a `branch`; its `next` edge follows the same loop budget and carries its `note` like any other edge. |
 | `branch` | `if_true`, `if_false` | Goes one way on the check before it being true, the other on false. |
 | `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card; `doing` is refused at enable, since a card is Doing only by a give. A flow never moves a card into Done past a Review or out of Review (ADR-0163). On a machine's own board, To do and Blocked are a card given back without or with a reason ([Running a flow on a node's board](#running-a-flow-on-a-nodes-board), t-6003 Q2 and Q9). |
@@ -54,6 +54,14 @@ An edge is either a step id (`next = "tests"`) or an inline table:
 | `tail` | `true` to add the failing check's output tail (at most 4 KiB, redacted by the node) after the note, marked as untrusted output. |
 | `max` | For a back edge: how many times a task may take it in one run, 1 to 10 (default 3). |
 | `exhausted` | For a back edge: where to go once `max` is used up (an edge itself, not a back edge). By default the card moves to Blocked and the leader is told. |
+
+A card counts as **sent back** when a back edge that judges the work leads to a give: a failed check, a give-back, a person's return. Time
+running out judges nothing: a `timeout`, and a message or a move only timeouts lead to, such as a reminder on the way back to its wait
+(t-15675). Work reported after a reminder gets its review like any other.
+
+**The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
+run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
+none. The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675).
 
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the
@@ -119,7 +127,7 @@ For a project only this node writes (its own board, not shared through a hub), t
 - it is for a project of this node, by its folded id, and the node's board writes that project;
 - it makes the next team version (`team_version` is `expected_team_version` + 1); a team that moved on is `flow.stale_version`;
 - its flow reads (the reading above), its `name` is the statement's, it starts with a `take`, it has no `ask for = "go_on"`, and it
-  asks for no Review on a board without one (a board adopted for its team);
+  asks for no Review on a board without one, neither with an `ask` nor with a `wait` for `review_decided` (a board adopted for its team);
 - it binds every slot of the flow and no other, and binds an agent only when it is one of the team's on this node;
 - it moves no card to `doing` (there a card is Doing only by a give; see below);
 - it is signed by one of the owner's own trusted devices ([A machine's part](#a-machines-part)).
@@ -161,7 +169,11 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   back with nowhere set to go, give it back with the reason `blocked` (by `flow`) and tell the leader. A card the flow blocked is
   therefore not taken again by `take todo`, nor by `take blocked` (that takes the cards an agent gave back, never the flow's own park: t-7128, a flow that took from Blocked looped on a card the agent kept giving back); the person returns it. A person's take-back clears the reason.
 - `move` to `doing` is refused at enable: a card is Doing there only by a give.
-- A card in Review or Done is the person's: a `move` of one pauses its run (refused).
+- A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
+  finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
+- **A review its agent left** (its session ended, or the give never reached it: the review card is open again with no reason) goes to an agent
+  of the slot again by itself, another one first, at most three times in a run; then its `given_back` way, by default the leader told. An
+  agent that gives a review back says why, and that takes the `given_back` way at once.
 
 **A give** (t-6003 S3b-3b) is a leader's give (ADR-0155) made by the flow: the node checks the machine's `flow` policy (`give` or
 `give_and_check`) and the owner's statement again, then gives the card to the first of the slot's agents of this machine (a role's

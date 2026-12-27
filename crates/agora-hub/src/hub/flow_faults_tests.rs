@@ -450,15 +450,16 @@ fn checking_with(tag: &str, rest: &str) -> (Stand, String, [u8; 16]) {
 /// however long it took.
 #[test]
 fn a_checks_answer_outlives_a_store_that_refuses_it() {
-    // A check that passed ends at one step, one that did not at another.
+    // A check that passed ends at one step, one that did not at another. The card is reported, so a wait without `seconds` would end
+    // its run at once (t-15675).
     let rest = format!(
         "{HOLD}{}{}",
         CHECK.replace(
             "if_true = \"take\"\nif_false = \"take\"",
             "if_true = \"good\"\nif_false = \"bad\""
         ),
-        "\n[[steps]]\nid = \"good\"\nkind = \"wait\"\nfor = \"given_back\"\nnext = \"take\"\n\n\
-         [[steps]]\nid = \"bad\"\nkind = \"wait\"\nfor = \"given_back\"\nnext = \"take\"\n"
+        "\n[[steps]]\nid = \"good\"\nkind = \"wait\"\nfor = \"given_back\"\nseconds = 86400\nnext = \"take\"\ntimeout = \"take\"\n\n\
+         [[steps]]\nid = \"bad\"\nkind = \"wait\"\nfor = \"given_back\"\nseconds = 86400\nnext = \"take\"\ntimeout = \"take\"\n"
     );
     for (tag, outcome, step) in [("answer-good", true, "good"), ("answer-bad", false, "bad")] {
         let (s, task, id) = checking_with(tag, &rest);

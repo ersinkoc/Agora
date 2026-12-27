@@ -328,6 +328,18 @@ describe('Set up a flow (t-6005)', () => {
     expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(false);
   });
 
+  it('says the same for a flow whose wait, not a question, needs the Review decision (t-15675)', () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => false });
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    const text = q<HTMLTextAreaElement>('[data-flow-text]')!;
+    const waits = text.value.replace(/kind = "ask"\nfor = "review"/, 'kind = "wait"\nfor = "review_decided"');
+    expect(waits).not.toBe(text.value);
+    setText(text, waits);
+    expect(q('[data-flow-setup-reason]')?.textContent).toContain('Review is off for this project');
+    expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(true);
+  });
+
   it('offers to turn a shared board’s Review on from the reason, after the confirm (t-6479)', async () => {
     const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
     const turn = vi.fn(async () => {});

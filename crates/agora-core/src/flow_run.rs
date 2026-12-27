@@ -67,7 +67,7 @@ pub enum Unrunnable {
     FirstNotTake,
     /// An `ask` for `go_on`: the schema has no card for it yet (agent-224, 2026-12-11).
     GoOn { step: String },
-    /// An `ask` for `review` on a board without Review: nobody could decide it.
+    /// An `ask` for `review`, or a `wait` for `review_decided`, on a board without Review: nobody could decide it.
     ReviewOff { step: String },
     /// A `move` to `doing` on a machine's own board: a card is Doing there only by a give (t-6003 Q2).
     MoveDoing { step: String },
@@ -89,6 +89,10 @@ pub fn runnable(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
             }
             Kind::Ask {
                 on: AskFor::Review, ..
+            }
+            | Kind::Wait {
+                on: WaitFor::ReviewDecided,
+                ..
             } if !review_on => {
                 return Err(Unrunnable::ReviewOff {
                     step: step.id.clone(),
@@ -186,13 +190,16 @@ pub enum EndWhy {
     Next,
     /// The person returned the task's Review and the `ask` step has no `returned` edge.
     Returned,
-    /// The card was moved to Blocked and the leader told (a given-back task or a used-up loop, by default).
+    /// The leader was told and the card moved to Blocked, unless its work was reported (a given-back task or a used-up loop, by default).
     Blocked,
     /// The task left the run: deleted, archived, finished by a person, or held by an agent the flow did not give it to.
     TaskGone,
     /// The owner stopped this task's run.
     Stopped,
 }
+
+/// t-15675: how many times in one run a review task whose agent left it goes to an agent of its slot again by itself.
+pub const REVIEW_RETRIES: u8 = 3;
 
 /// Whose report a `wait` reads: the task itself, or the review task the flow gave for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -264,7 +271,8 @@ pub struct RunState {
     pub tail: Option<String>,
     /// The note for the next give, if an edge left one.
     pub carried: Option<Note>,
-    /// A back edge was taken since the last give: a give to a reported task puts it back to open first.
+    /// A back edge that judged the work was taken since the last give (t-15675): a give to a reported task puts it back to open first.
+    /// Read through [`Runner::sent_back_here`], since a release before t-15675 stored it for a reminder's loop too.
     pub sent_back: bool,
     /// Whose report the next `wait` reads.
     pub given_to: Holder,
@@ -343,6 +351,8 @@ pub enum TaskFact {
     Reported,
     /// Its holder gave it back (blocked) after the run's last give.
     GivenBack,
+    /// A review task that is open again with no word: its agent's session ended, or the give never reached it.
+    Left,
     /// A person accepted its Review.
     ReviewAccepted,
     /// A person returned its Review.
@@ -455,12 +465,221 @@ impl Runner<'_> {
     /// along a back edge, without [`Self::sends_reported_back`]).
     pub fn give_target(&self, run: &RunState, task: TaskFact) -> Option<GiveTarget> {
         match task {
-            TaskFact::Reported if run.sent_back => self
+            TaskFact::Reported if self.sent_back_here(run) => self
                 .sends_reported_back
                 .then_some(GiveTarget::Task { reopen: true }),
             TaskFact::Reported => Some(GiveTarget::Review),
             _ => Some(GiveTarget::Task { reopen: false }),
         }
+    }
+
+    /// The steps `starts` lead to, themselves included, over the edges `through` lets pass (`from`, its kind, the edge's key, the edge).
+    fn reach(
+        &self,
+        starts: impl IntoIterator<Item = usize>,
+        through: impl Fn(usize, &Kind, &str, &Edge) -> bool,
+    ) -> Vec<bool> {
+        let mut seen = vec![false; self.flow.steps.len()];
+        let mut todo: Vec<usize> = starts.into_iter().collect();
+        while let Some(at) = todo.pop() {
+            match seen.get_mut(at) {
+                Some(seen) if !*seen => *seen = true,
+                _ => continue,
+            }
+            let kind = &self.flow.steps[at].kind;
+            for (key, edge) in kind.edges() {
+                if through(at, kind, &key, edge) {
+                    todo.push(edge.to);
+                }
+            }
+        }
+        seen
+    }
+
+    /// Whether step `from` leads to `to` with no give, wait or ask between them.
+    fn leads(&self, from: usize, to: usize) -> bool {
+        self.reach([from], |_, kind, _, _| {
+            matches!(
+                kind,
+                Kind::Check(_) | Kind::Branch { .. } | Kind::Move { .. } | Kind::Message { .. }
+            )
+        })
+        .get(to)
+        .is_some_and(|seen| *seen)
+    }
+
+    /// The edge `key` of step `from`, when the step has one.
+    fn edge(&self, from: usize, key: EdgeKey) -> Option<&Edge> {
+        match (&self.flow.steps.get(from)?.kind, key) {
+            (
+                Kind::Take { next, .. }
+                | Kind::Give { next, .. }
+                | Kind::Wait { next, .. }
+                | Kind::Move { next, .. }
+                | Kind::Message { next, .. }
+                | Kind::Ask { next, .. },
+                EdgeKey::Next,
+            ) => Some(next),
+            (Kind::Check(check), EdgeKey::Next) => Some(&check.next),
+            (Kind::Wait { given_back, .. }, EdgeKey::GivenBack) => given_back.as_ref(),
+            (Kind::Wait { timeout, .. }, EdgeKey::Timeout) => timeout.as_ref(),
+            (Kind::Branch { if_true, .. }, EdgeKey::IfTrue) => Some(if_true),
+            (Kind::Branch { if_false, .. }, EdgeKey::IfFalse) => Some(if_false),
+            (Kind::Ask { returned, .. }, EdgeKey::Returned) => returned.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// t-15675: whether taking the back edge `key` of step `from` says that the work is to be done again. Time running out judges
+    /// nothing: not a wait's `timeout`, and not a message or a move that only timeouts lead to (a reminder on the way back to its wait).
+    fn judges(&self, from: usize, key: EdgeKey) -> bool {
+        if key == EdgeKey::Timeout {
+            return false;
+        }
+        let mut late: Vec<bool> = self
+            .flow
+            .steps
+            .iter()
+            .map(|s| matches!(s.kind, Kind::Message { .. } | Kind::Move { .. }))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (at, step) in self.flow.steps.iter().enumerate() {
+                for (key, edge) in step.kind.edges() {
+                    if !late[at] && !key.starts_with("timeout") && late[edge.to] {
+                        late[edge.to] = false;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        !late.get(from).is_some_and(|late| *late)
+    }
+
+    /// Whether the run stands at its give because the work was sent back to it: along a back edge it took that judges the work and
+    /// leads here with nothing waited for in between. Read from the edges the run counted, so a run an earlier release stored with a
+    /// reminder's loop marked as sent back is read right (t-15675).
+    pub fn sent_back_here(&self, run: &RunState) -> bool {
+        run.sent_back
+            && run.loops.keys().any(|&(from, key)| {
+                self.edge(from, key)
+                    .is_some_and(|edge| self.leads(edge.to, run.step))
+                    && self.judges(from, key)
+            })
+    }
+
+    /// Whether step `at` is only reached once the work was reported, and not by the person's return of it: an open card there is one
+    /// the person returned meanwhile.
+    fn past_report(&self, at: usize) -> bool {
+        let starts = self.flow.steps.iter().enumerate().flat_map(|(i, s)| {
+            let to: Vec<usize> = match &s.kind {
+                Kind::Take { .. } => vec![i],
+                Kind::Ask { returned, .. } => returned.iter().map(|e| e.to).collect(),
+                Kind::Wait {
+                    on: WaitFor::ReviewDecided,
+                    next,
+                    ..
+                } => vec![next.to],
+                _ => Vec::new(),
+            };
+            to
+        });
+        let before = self.reach(starts, |_, kind, key, _| match kind {
+            Kind::Ask { .. } => false,
+            Kind::Wait { on, .. } => *on == WaitFor::GivenBack || !key.starts_with("next"),
+            _ => true,
+        });
+        !before.get(at).is_some_and(|seen| *seen)
+    }
+
+    /// Whether the flow draws step `at` after the person's Accept.
+    fn past_accept(&self, at: usize) -> bool {
+        let starts = self.flow.steps.iter().filter_map(|s| match &s.kind {
+            Kind::Ask { next, .. }
+            | Kind::Wait {
+                on: WaitFor::ReviewDecided,
+                next,
+                ..
+            } => Some(next.to),
+            _ => None,
+        });
+        self.reach(starts, |_, kind, _, _| !matches!(kind, Kind::Take { .. }))
+            .get(at)
+            .is_some_and(|seen| *seen)
+    }
+
+    /// t-15675: what the person decided about the work before the run asked, seen at a give or a check (`task`, the task's fact):
+    /// `ReviewAccepted` or `ReviewReturned`. `None` when nothing was, or the flow goes on with the work here anyway.
+    fn decided_early(&self, run: &RunState, task: TaskFact) -> Option<TaskFact> {
+        match task {
+            TaskFact::ReviewAccepted if !self.past_accept(run.step) => {
+                Some(TaskFact::ReviewAccepted)
+            }
+            TaskFact::Open | TaskFact::GivenBack | TaskFact::ReviewReturned
+                if self.past_report(run.step) && !self.sent_back_here(run) =>
+            {
+                Some(TaskFact::ReviewReturned)
+            }
+            _ => None,
+        }
+    }
+
+    /// The person decided the work (`fact`) before the run asked: nothing more is given or checked for it. The run goes to the first
+    /// step ahead that waits for that decision, which reads it, or with none it ends.
+    fn go_to_decision(&self, run: &mut RunState, fact: TaskFact, now_ms: u64) {
+        let ahead = self.reach([run.step], |from, kind, _, edge| {
+            edge.to > from && !matches!(kind, Kind::Take { .. })
+        });
+        let ask = self.flow.steps.iter().enumerate().position(|(i, s)| {
+            i > run.step
+                && ahead[i]
+                && matches!(
+                    s.kind,
+                    Kind::Ask {
+                        on: AskFor::Review,
+                        ..
+                    } | Kind::Wait {
+                        on: WaitFor::ReviewDecided,
+                        ..
+                    }
+                )
+        });
+        match ask {
+            Some(ask) => {
+                run.step = ask;
+                run.phase = Phase::Waiting { since_ms: now_ms };
+                run.steps_used = run.steps_used.saturating_add(1);
+            }
+            None => {
+                run.phase = Phase::Ended(if fact == TaskFact::ReviewAccepted {
+                    EndWhy::Next
+                } else {
+                    EndWhy::Returned
+                });
+            }
+        }
+    }
+
+    /// t-15675: the give a review task that was left goes back to from the wait `at`: the one give that leads to it. Counted with the
+    /// run's loops, under a key no give has an edge for, so an earlier release reads it; `None` once it was tried [`REVIEW_RETRIES`]
+    /// times, or when several gives lead here.
+    fn retry_review(&self, run: &mut RunState, at: usize) -> Option<()> {
+        let mut gives = self.flow.steps.iter().enumerate().filter_map(|(i, s)| {
+            matches!(&s.kind, Kind::Give { next, .. } if self.leads(next.to, at)).then_some(i)
+        });
+        let give = gives.next().filter(|_| gives.next().is_none())?;
+        let tried = run.loops.entry((give, EdgeKey::GivenBack)).or_insert(0);
+        if *tried >= REVIEW_RETRIES {
+            return None;
+        }
+        *tried += 1;
+        run.step = give;
+        run.phase = Phase::At;
+        run.steps_used = run.steps_used.saturating_add(1);
+        Some(())
     }
 
     /// What the flow does with no task in hand.
@@ -502,6 +721,19 @@ impl Runner<'_> {
         used: &mut FlowUse,
         now_ms: u64,
     ) -> Action {
+        self.advance_noting(run, facts, used, now_ms, &mut None)
+    }
+
+    /// [`Self::advance`], with the step it left undone in `skipped` when the person had decided the work before it (t-15675), for the
+    /// card's history: a check that never ran is not one that passed.
+    pub fn advance_noting(
+        &self,
+        run: &mut RunState,
+        mut facts: Facts,
+        used: &mut FlowUse,
+        now_ms: u64,
+        skipped: &mut Option<usize>,
+    ) -> Action {
         if let Phase::Ended(why) = run.phase {
             return Action::End(why);
         }
@@ -536,6 +768,15 @@ impl Runner<'_> {
             match (&step.kind, run.phase.clone()) {
                 // An edge to a take ends the run before it gets here; a stored run at one is not this flow's.
                 (Kind::Take { .. }, _) => return self.pause(run, Pause::Inconsistent),
+                (Kind::Give { .. } | Kind::Check(_), Phase::At)
+                    if self.decided_early(run, facts.task).is_some() =>
+                {
+                    if let Some(fact) = self.decided_early(run, facts.task) {
+                        facts.task = fact;
+                        *skipped = Some(at);
+                        self.go_to_decision(run, fact, now_ms);
+                    }
+                }
                 (Kind::Give { slot, .. }, Phase::At) => {
                     let Some(target) = self.give_target(run, facts.task) else {
                         return self.pause(run, Pause::Refused);
@@ -573,16 +814,47 @@ impl Runner<'_> {
                         run.phase = Phase::Ended(EndWhy::TaskGone);
                         return Action::End(EndWhy::TaskGone);
                     }
-                    let taken = match (on, fact) {
-                        (WaitFor::Reported, Some(TaskFact::Reported)) => {
-                            Some((EdgeKey::Next, Some(next)))
+                    // The review was given back or left, but the person decided the work itself meanwhile: no reviewer is needed.
+                    if run.given_to == Holder::Review
+                        && matches!(fact, Some(TaskFact::GivenBack | TaskFact::Left))
+                        && *on != WaitFor::ReviewDecided
+                    {
+                        if let Some(decided) = self.decided_early(run, facts.task) {
+                            facts.task = decided;
+                            self.go_to_decision(run, decided, now_ms);
+                            continue;
                         }
-                        (WaitFor::Reported, Some(TaskFact::GivenBack)) => {
+                    }
+                    if (on, fact) == (&WaitFor::Reported, Some(TaskFact::Left))
+                        && self.retry_review(run, at).is_some()
+                    {
+                        continue;
+                    }
+                    let taken = match (on, fact) {
+                        // A decision the person made already says it was reported: the steps after this one read which it was.
+                        (
+                            WaitFor::Reported,
+                            Some(
+                                TaskFact::Reported
+                                | TaskFact::ReviewAccepted
+                                | TaskFact::ReviewReturned,
+                            ),
+                        ) => Some((EdgeKey::Next, Some(next))),
+                        (WaitFor::Reported, Some(TaskFact::GivenBack | TaskFact::Left)) => {
                             Some((EdgeKey::GivenBack, given_back.as_ref()))
                         }
-                        (WaitFor::GivenBack, Some(TaskFact::GivenBack)) => {
+                        (WaitFor::GivenBack, Some(TaskFact::GivenBack | TaskFact::Left)) => {
                             Some((EdgeKey::Next, Some(next)))
                         }
+                        // Reported while the flow waits only for a give-back: that comes no more, so the leader is told.
+                        (
+                            WaitFor::GivenBack,
+                            Some(
+                                TaskFact::Reported
+                                | TaskFact::ReviewAccepted
+                                | TaskFact::ReviewReturned,
+                            ),
+                        ) if seconds.is_none() => Some((EdgeKey::GivenBack, None)),
                         (WaitFor::ReviewDecided, _)
                             if matches!(
                                 facts.task,
@@ -795,7 +1067,9 @@ impl Runner<'_> {
             }
             *taken += 1;
             run.loop_count = run.loop_count.saturating_add(1);
-            run.sent_back = true;
+            if self.judges(from, key) {
+                run.sent_back = true;
+            }
         }
         if edge.note.is_some() || edge.tail {
             let tail = if edge.tail { run.tail.clone() } else { None };
@@ -1179,6 +1453,297 @@ next = "take"
             r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
             Action::End(EndWhy::Blocked)
         );
+    }
+
+    /// The shipped template with the reminder, on its way to `wait-developer` with the task given.
+    const TIMED: &str = include_str!("../../../manifests/flows/timed-dev-review.toml");
+
+    fn with_review(flow: &Flow) -> Runner<'_> {
+        Runner {
+            sends_reported_back: false,
+            ..runner(flow)
+        }
+    }
+
+    fn done_given(to: Holder) -> Done {
+        Done::Given {
+            claim_revision: 1,
+            to,
+        }
+    }
+
+    fn at_the_developers_wait(r: &Runner<'_>, used: &mut FlowUse) -> RunState {
+        let mut run = r.start(used);
+        r.advance(&mut run, task(TaskFact::Open), used, NOW);
+        r.complete(&mut run, done_given(Holder::Task), used, NOW);
+        r.advance(&mut run, task(TaskFact::Held), used, NOW);
+        assert_eq!(step_id(r.flow, &run), "wait-developer");
+        run
+    }
+
+    /// One reminder: the developer's wait ran out at `now`, the leader was told, and the run waits again.
+    fn reminded(r: &Runner<'_>, run: &mut RunState, used: &mut FlowUse, now: u64) {
+        assert!(matches!(
+            r.advance(run, task(TaskFact::Held), used, now),
+            Action::Message { .. }
+        ));
+        r.complete(run, Done::Messaged, used, now);
+        assert!(matches!(
+            r.advance(run, task(TaskFact::Held), used, now),
+            Action::Wait { .. }
+        ));
+    }
+
+    /// t-15675 (E1): a reminder says nothing about the work. The developer who reports late gets a review as any other, on a board with
+    /// Review and without, also from a run an earlier release stored as sent back, and also once it was paused for that and resumed.
+    #[test]
+    fn a_reminder_never_makes_the_work_that_comes_after_it_sent_back() {
+        let flow = parse(TIMED.as_bytes()).unwrap();
+        for stored_wrong in [false, true] {
+            for r in [runner(&flow), with_review(&flow)] {
+                let mut used = FlowUse::default();
+                let mut run = at_the_developers_wait(&r, &mut used);
+                reminded(&r, &mut run, &mut used, NOW + 7_200_000);
+                assert_eq!(run.loop_count, 1);
+                assert!(!run.sent_back);
+                run.sent_back = stored_wrong;
+                let review = give("reviewer", GiveTarget::Review, None);
+                let late = NOW + 7_300_000;
+                let action = r.advance(&mut run, task(TaskFact::Reported), &mut used, late);
+                assert_eq!(action, review, "stored wrong: {stored_wrong}");
+                r.pause(&mut run, Pause::Refused);
+                r.resume(&mut run);
+                let action = r.advance(&mut run, task(TaskFact::Reported), &mut used, late);
+                assert_eq!(action, review, "resumed, stored wrong: {stored_wrong}");
+            }
+        }
+    }
+
+    /// A check loop and a reminder's loop before one give, in both orders: only the check sends back.
+    const CHECKED_AND_TIMED: &str = r#"format = 1
+name = "f"
+slots = ["dev", "rev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "dev"
+
+[[steps]]
+id = "dev"
+kind = "give"
+slot = "dev"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+seconds = 7200
+next = "tests"
+timeout = "nudge"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "passed"
+
+[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "rev"
+if_false = { to = "dev", max = 3 }
+
+[[steps]]
+id = "rev"
+kind = "give"
+slot = "rev"
+next = "wait-rev"
+
+[[steps]]
+id = "wait-rev"
+kind = "wait"
+for = "reported"
+next = "ask"
+
+[[steps]]
+id = "ask"
+kind = "ask"
+for = "review"
+next = "take"
+
+[[steps]]
+id = "nudge"
+kind = "message"
+to = "leader"
+text = "Late."
+next = { to = "wait-developer", max = 3 }
+"#;
+
+    fn check(r: &Runner<'_>, run: &mut RunState, used: &mut FlowUse, now: u64, passed: bool) {
+        assert!(matches!(
+            r.advance(run, task(TaskFact::Reported), used, now),
+            Action::Check { .. }
+        ));
+        r.complete(run, Done::CheckSent { run_id: ID }, used, now);
+        assert!(r.check_result(run, ID, passed, None, used));
+    }
+
+    #[test]
+    fn a_check_loop_and_a_reminders_loop_are_told_apart_in_both_orders() {
+        let flow = parse(CHECKED_AND_TIMED.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let again = give("dev", GiveTarget::Task { reopen: true }, None);
+        let review = give("rev", GiveTarget::Review, None);
+        let late = NOW + 7_200_000;
+        // The reminder first, then the check fails: sent back.
+        let mut used = FlowUse::default();
+        let mut run = at_the_developers_wait(&r, &mut used);
+        reminded(&r, &mut run, &mut used, late);
+        check(&r, &mut run, &mut used, late, false);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, late),
+            again
+        );
+        // Then the second round is late too and passes: a review, though both loops are counted and the flag was stored wrong.
+        r.complete(&mut run, done_given(Holder::Task), &mut used, late);
+        r.advance(&mut run, task(TaskFact::Held), &mut used, late);
+        reminded(&r, &mut run, &mut used, late + 7_200_000);
+        assert_eq!(run.loops.len(), 2);
+        run.sent_back = true;
+        check(&r, &mut run, &mut used, late + 7_200_000, true);
+        assert_eq!(
+            r.advance(
+                &mut run,
+                task(TaskFact::Reported),
+                &mut used,
+                late + 7_200_000
+            ),
+            review
+        );
+    }
+
+    /// t-15675 (E5, E17): the person decided the work before the run asked. The run goes to the step that asks and takes its way; it
+    /// gives and checks nothing more, and says which step it left undone.
+    #[test]
+    fn a_decision_made_before_the_ask_is_read_and_nothing_more_is_given_or_checked() {
+        let flow = parse(CHECKED_AND_TIMED.as_bytes()).unwrap();
+        let r = with_review(&flow);
+        for (fact, end) in [
+            (TaskFact::ReviewAccepted, EndWhy::Next),
+            (TaskFact::ReviewReturned, EndWhy::Returned),
+        ] {
+            // At the wait for the report: the check after it is left undone.
+            let mut used = FlowUse::default();
+            let mut run = at_the_developers_wait(&r, &mut used);
+            let mut skipped = None;
+            assert_eq!(
+                r.advance_noting(&mut run, task(fact), &mut used, NOW, &mut skipped),
+                Action::End(end)
+            );
+            assert_eq!(skipped.map(|s| flow.steps[s].id.as_str()), Some("tests"));
+            assert!(used.checks.is_empty());
+            // At the reviewer's give, which waited for a free reviewer. A returned card is open there, with no fact of its own.
+            let facts = if end == EndWhy::Next {
+                vec![fact]
+            } else {
+                vec![TaskFact::Open, TaskFact::GivenBack]
+            };
+            for seen in facts {
+                let mut used = FlowUse::default();
+                let mut run = at_the_developers_wait(&r, &mut used);
+                check(&r, &mut run, &mut used, NOW, true);
+                assert!(matches!(
+                    r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+                    Action::Give { .. }
+                ));
+                let mut skipped = None;
+                assert_eq!(
+                    r.advance_noting(&mut run, task(seen), &mut used, NOW, &mut skipped),
+                    Action::End(end),
+                    "{seen:?}"
+                );
+                assert_eq!(skipped.map(|s| flow.steps[s].id.as_str()), Some("rev"));
+            }
+        }
+    }
+
+    /// A give the flow draws for returned work gives the work itself: the return is why it is there.
+    #[test]
+    fn work_the_person_returned_is_given_along_the_returned_edge() {
+        let text = CHECKED_AND_TIMED.replace(
+            "for = \"review\"\nnext = \"take\"",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"fix\"",
+        ) + "\n[[steps]]\nid = \"fix\"\nkind = \"give\"\nslot = \"dev\"\nnext = { to = \"wait-developer\" }\n";
+        let flow = parse(text.as_bytes()).unwrap();
+        let r = with_review(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_developers_wait(&r, &mut used);
+        check(&r, &mut run, &mut used, NOW, true);
+        for seen in [TaskFact::GivenBack, TaskFact::ReviewReturned] {
+            assert_eq!(
+                r.advance(&mut run, task(seen), &mut used, NOW),
+                give("dev", GiveTarget::Task { reopen: false }, None)
+            );
+        }
+    }
+
+    /// t-15675 (E2): a review whose agent left it goes to the give before it again, three times, and then to the leader; one given back
+    /// with a reason goes to the leader at once.
+    #[test]
+    fn a_review_left_by_its_agent_is_given_again_three_times_and_then_the_leader_is_told() {
+        let flow = template();
+        let r = with_review(&flow);
+        let reviewing = |review| Facts {
+            task: TaskFact::Reported,
+            review: Some(review),
+        };
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+        r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+        r.advance(&mut run, reviewing(TaskFact::Held), &mut used, NOW);
+        let mut refused = run.clone();
+        assert_eq!(
+            r.advance(&mut refused, reviewing(TaskFact::GivenBack), &mut used, NOW),
+            Action::BlockAndTell
+        );
+        for _ in 0..REVIEW_RETRIES {
+            assert_eq!(
+                r.advance(&mut run, reviewing(TaskFact::Left), &mut used, NOW),
+                give("reviewer", GiveTarget::Review, None)
+            );
+            r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+        }
+        assert_eq!(
+            r.advance(&mut run, reviewing(TaskFact::Left), &mut used, NOW),
+            Action::BlockAndTell
+        );
+        assert_eq!(run.loop_count, 0, "no work went back");
+    }
+
+    /// t-15675 (E5): a wait for a give-back whose card is reported tells the leader; a wait for the person's decision runs only where a
+    /// person can decide.
+    #[test]
+    fn a_wait_that_nothing_can_end_is_told_or_refused() {
+        let flow = waiting_flow("for = \"given_back\"\nnext = \"tell\"");
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = r.start(&mut used);
+        r.advance(&mut run, task(TaskFact::Open), &mut used, NOW);
+        r.complete(&mut run, done_given(Holder::Task), &mut used, NOW);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            Action::BlockAndTell
+        );
+        let flow = waiting_flow("for = \"review_decided\"\nnext = \"tell\"");
+        assert_eq!(runnable(&flow, true), Ok(()));
+        assert!(matches!(
+            runnable(&flow, false),
+            Err(Unrunnable::ReviewOff { .. })
+        ));
     }
 
     /// A small flow: take, give, a wait with the given keys, a message, and a move to Blocked (`stop`) that the wait's edges may name.

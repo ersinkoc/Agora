@@ -415,6 +415,35 @@ mod tests {
         assert_eq!(restore(twice), None);
     }
 
+    /// t-15675: how often a left review was given again is a loop count on the give, in the words 0.3.105 already reads: a new field or
+    /// word would make that release refuse the whole board.
+    #[test]
+    fn a_reviews_retries_are_stored_in_words_an_earlier_release_reads() {
+        let run = RunState {
+            step: 5,
+            phase: Phase::At,
+            paused: None,
+            loops: BTreeMap::from([((5, EdgeKey::GivenBack), 3)]),
+            loop_count: 0,
+            steps_used: 9,
+            last_note: None,
+            tail: None,
+            carried: None,
+            sent_back: false,
+            given_to: Holder::Review,
+            task_claim_revision: Some(7),
+        };
+        let text = serde_json::to_value(store(&run)).unwrap();
+        assert_eq!(
+            text,
+            serde_json::json!({
+                "step": 5, "phase": { "kind": "at" }, "loops": [[5, "given_back", 3]], "loop_count": 0, "steps_used": 9,
+                "sent_back": false, "given_to": "review", "task_claim_revision": 7
+            })
+        );
+        assert_eq!(restore(serde_json::from_value(text).unwrap()), Some(run));
+    }
+
     /// t-6269 S3d-2b: a flow's runtime reads back as itself (a check out is lost); one no flow could have done is refused.
     #[test]
     fn a_runtime_reads_back_as_it_was_stored() {

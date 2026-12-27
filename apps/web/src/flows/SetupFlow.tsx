@@ -373,7 +373,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const checks = flow ? flow.steps.flatMap((s, i) => (s.kind === 'check' ? [i + 1] : [])) : [];
   const machineWarnings = computeMachineWarnings(flow, bindings, team, machines);
   // A flow that waits for the owner's review decision runs only on a board with Review (the writer refuses it otherwise).
-  const asksReview = !!flow?.steps.some((s) => s.kind === 'ask' && s.on === 'review');
+  const asksReview = !!flow?.steps.some((s) => (s.kind === 'ask' && s.on === 'review') || (s.kind === 'wait' && s.on === 'review_decided'));
   // A setting of the project, not something waiting on the person: said in the neutral tone (amber only means "needs you", ADR-0102).
   const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
   // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
