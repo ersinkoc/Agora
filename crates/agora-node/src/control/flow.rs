@@ -3316,7 +3316,7 @@ next = "take"
             to: Some(To::Agent(who("a", 1))),
         };
         // A board without Review: with it, a report waits for the person and a flow gives that card to nobody.
-        let n = node_with("flow-review-no", &BTreeSet::new());
+        let n = node_with("flow-reviewers-no", &BTreeSet::new());
         n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
             .unwrap();
         let (n, gives) = reviewing_on(n, reviewer, &back);
