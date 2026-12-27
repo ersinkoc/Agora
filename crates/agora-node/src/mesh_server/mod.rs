@@ -58,6 +58,8 @@ const GIVE_WAIT: Duration = Duration::from_secs(45);
 /// t-3205 S11b: how long a leader's `task_transfer` on a shared project waits: past the hub's own waits for the target's machine (5 s
 /// for the probe, then 30 s for the dispatch) and the uplink's for any request (40 s), as a give waits.
 const TRANSFER_WAIT: Duration = Duration::from_secs(45);
+/// t-15731: how long an agent's first board call is asked again while the hub has not heard of the agent's start.
+const START_WAIT: Duration = Duration::from_secs(3);
 /// t-6058: how long a leader's call waits for a busy supervisor before it answers `board.unavailable`.
 const LEADER_RUN_WAIT: Duration = Duration::from_secs(2);
 /// How long "this project is not shared" is believed before the hub is asked again.
@@ -2753,6 +2755,8 @@ mod ask_tests;
 mod bound_dispatch_tests;
 #[cfg(test)]
 mod checkpoint_tools_tests;
+#[cfg(test)]
+mod first_call_tests;
 #[cfg(test)]
 mod host_prompt_tests;
 #[cfg(test)]

@@ -498,6 +498,27 @@ pub(super) fn board_reply_with_team(
     }
 }
 
+/// t-15731: whether a board call's answer is that the hub's board does not know `agent` itself, which it names `<node>/<agent>`.
+pub(super) fn caller_unknown(msg: &Message, agent: &AgentId) -> bool {
+    let Message::Response { result, .. } = msg else {
+        return false;
+    };
+    let error = agora_mesh::mcp::tool_result_value(result).map(|v| v["error"].clone());
+    result["isError"] == true
+        && error.is_some_and(|e| {
+            e["code"] == agora_protocol::ErrorCode::AgentNotFound.as_str()
+                && e["params"]["agent_id"]
+                    .as_str()
+                    .and_then(|id| id.rsplit_once('/'))
+                    .is_some_and(|(_, id)| id == agent.as_str())
+        })
+}
+
+/// Whether a board call was carried out.
+pub(super) fn answered_well(msg: &Message) -> bool {
+    matches!(msg, Message::Response { result, .. } if result["isError"] == false)
+}
+
 /// Whether `error` says the hub does not know the tool called: its board's `protocol.invalid_message` naming `tool` (every hub since
 /// the shared board, ADR-0039) or no field, or an answer of another kind on the link.
 fn refuses_the_tool(error: &BoardError) -> bool {

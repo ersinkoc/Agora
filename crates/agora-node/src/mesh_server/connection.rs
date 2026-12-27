@@ -662,6 +662,33 @@ pub(super) struct Session<'a> {
     /// ADR-0155 (t-3069): when this connection's last ask of the hub's board for its project's team got no answer; another waits
     /// [`LOCAL_FOR`], so a slow link does not hold every `tools/list` for [`STATUS_WAIT`].
     pub(super) team_probe_failed: Option<Instant>,
+    /// t-15731: the endpoint is closing: nothing more is waited for here.
+    pub(super) closing: &'a AtomicBool,
+    /// t-15731: the hub's board has answered this agent, or was given its time to hear of the start ([`START_WAIT`]).
+    pub(super) start_heard: bool,
+}
+
+/// t-15731: sleeps `pause`; whether the run this connection belongs to still goes on then. A busy supervisor says nothing about it, and a
+/// closing endpoint ends the wait at once: the supervisor may be what waits for the endpoint.
+fn start_awaited(s: &Session<'_>, links: &Links<'_>, pause: Duration) -> bool {
+    let Some(run) = s.github_reporting_run else {
+        return false;
+    };
+    let until = Instant::now() + pause;
+    loop {
+        if s.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let now = links.take_next.reporting_run(s.conn.agent());
+        if now != Ok(run) && now != Err("supervisor_busy") {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(POLL));
+    }
 }
 
 /// What routing one message did.
@@ -1058,7 +1085,9 @@ fn route_inner(
         return Step::Reply(msg);
     }
     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
-    if let Some(msg) = board_reply_with_team(
+    let began = Instant::now();
+    let mut pause = Duration::from_millis(50);
+    while let Some(msg) = board_reply_with_team(
         &s.conn,
         text,
         mesh,
@@ -1067,7 +1096,17 @@ fn route_inner(
         links.renewals,
         links.team_hub,
     ) {
-        return Step::Reply(msg);
+        // t-15731: an agent's first call can reach the hub before the news of its start. The refused call changed nothing there, so it
+        // is asked again for a moment, while this very run goes on.
+        if s.start_heard || !caller_unknown(&msg, s.conn.agent()) {
+            s.start_heard |= answered_well(&msg);
+            return Step::Reply(msg);
+        }
+        if began.elapsed() >= START_WAIT || !start_awaited(s, links, pause) {
+            s.start_heard = true;
+            return Step::Reply(msg);
+        }
+        pause *= 2;
     }
     let sent_at_ms = mono_ms();
     let local_request = (local_durable && s.conn.initialized())
@@ -1823,6 +1862,8 @@ pub(super) fn serve(
             held: Vec::new(),
         },
         team_probe_failed: None,
+        closing: stop,
+        start_heard: false,
     };
     let mut counted = WaitsCounted { mesh, agent, n: 0 };
     let mut line: Vec<u8> = Vec::new();

@@ -670,6 +670,10 @@ offers it to the hub nor asks the hub for it, and `mesh.remote = false` does the
 
 ## Shared board (ADR-0039)
 
+An agent can call before the news of its start has reached the hub, whose board then refuses it as unknown (`agent.not_found` naming the
+caller; nothing is changed). The node asks again for up to 3 s, only until the board has once answered the agent on that connection and
+only while the run the connection belongs to goes on here; an agent that has ended is refused at once.
+
 An agent can supply `priority` (`none`, `low`, `normal`, `high`, `urgent`) and `labels` when creating a task or a
 subtask. Creation titles are limited to 512 bytes on both local and shared boards. Both paths use the same label checks as owner edits. Rank, creator and archive state are controlled by the board.
 A list row can carry `created_by`, `priority`, `labels`, `rank`, `release_reason`, `released_by`, `waits_on_archived`, and

@@ -1,0 +1,1 @@
+- The first call an agent makes to a shared task board right after its start is no longer refused because the hub had not heard of the agent yet.
