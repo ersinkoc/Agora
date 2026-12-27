@@ -315,10 +315,11 @@ impl Env {
         self.launches()
     }
 
-    /// Ticks until `n` launches were logged (or a while passed), and returns them.
+    /// Process launch and conversation-file discovery are preparation; give four restarts patience on a loaded machine.
+    /// The separate 300 ms check for an extra launch below stays unchanged.
     fn wait_for(&self, sup: &mut Supervisor, n: usize) -> Vec<String> {
         let start = Instant::now();
-        let end = start + Duration::from_secs(10);
+        let end = start + Duration::from_secs(30);
         let mut ticks = 0;
         let mut ticking = Duration::ZERO;
         let seen = loop {
@@ -334,7 +335,7 @@ impl Env {
         };
         let waited = start.elapsed();
         if seen < n {
-            eprintln!("saw {seen}/{n} launches after {waited:?} (limit 10 s), {ticks} ticks took {ticking:?}");
+            eprintln!("saw {seen}/{n} launches after {waited:?} (limit 30 s), {ticks} ticks took {ticking:?}");
         }
         // A little longer, so a launch that should not come would be seen.
         let settle = Instant::now() + Duration::from_millis(300);

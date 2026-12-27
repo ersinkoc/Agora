@@ -55,15 +55,22 @@ fn main() -> ExitCode {
     // host_updated: the test replaces a copy of this program at the same path.
     // The probe arguments stay fixed across builds, as they do in a real manifest.
     if rest == ["--probe-by-build"] {
-        let delay = std::env::current_exe()
-            .and_then(|exe| std::fs::read_to_string(exe.with_extension("delay-ms")))
+        let Ok(exe) = std::env::current_exe() else {
+            return ExitCode::from(2);
+        };
+        let delay = std::fs::read_to_string(exe.with_extension("delay-ms"))
             .ok()
             .and_then(|s| s.parse::<u64>().ok());
         let Some(ms) = delay.filter(|ms| *ms <= 30_000) else {
             return ExitCode::from(2);
         };
         std::thread::sleep(std::time::Duration::from_millis(ms));
-        return agora_fake_agent::host::probe();
+        let answer = agora_fake_agent::host::probe();
+        // The host_updated fixture waits for actual completion, rather than assuming when this process began running.
+        if std::fs::write(exe.with_extension("probe-done"), ms.to_string()).is_err() {
+            return ExitCode::from(2);
+        }
+        return answer;
     }
     if agora_fake_agent::host::probe_asked(&rest) {
         return agora_fake_agent::host::probe();

@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 use agora_core::AgentId;
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
-use agora_node::supervisor::NodeLimits;
+use agora_node::supervisor::{NodeLimits, StartRequest};
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 
 /// Install another build at the same path. A copy keeps the executable intact on
 /// every OS. Give each build a distinct modification time even on a coarse clock.
 fn build(tool: &Path, n: u64, delay_ms: u64) {
+    let _ = std::fs::remove_file(tool.with_extension("probe-done"));
     let new = tool.with_extension("new");
     std::fs::copy(fake_agent_bin::path_buf(), &new).unwrap();
     std::fs::File::options()
@@ -128,13 +129,51 @@ fn the_first_start_after_the_tool_updated_itself_is_in_host_mode() {
     assert_eq!(protocol(&id), Some(2), "the first launch after an update");
 
     // A build that takes longer than a start waits: the start goes on as a screen run, and the next one finds the answer.
+    let project = agora_node::git::discover_checkout(&repo).unwrap().project;
+    let ask = n.supervisor.lock().unwrap().host_ask("hosted").unwrap();
     build(&tool, 4, 8_000);
+    // Measure the host wait itself, before Git worktree creation and process/terminal startup. The eight-second upper bound stays.
     let asked = Instant::now();
-    let id = start(in_project());
+    ask.ready();
     let waited = asked.elapsed();
     assert!(waited < Duration::from_secs(8), "waited {waited:?}");
-    assert_eq!(protocol(&id), None);
-    std::thread::sleep(Duration::from_secs(8).saturating_sub(asked.elapsed()));
+    assert!(
+        waited >= Duration::from_millis(4900),
+        "the pending probe was not waited for: {waited:?}"
+    );
+    // Bypass a second control-layer host wait. The known directory needs no Git worktree, so its plan sees the still-pending probe;
+    // process startup afterward is preparation and cannot make the measured host wait look too long.
+    let id = n
+        .supervisor
+        .lock()
+        .unwrap()
+        .start_in_directory(
+            &StartRequest {
+                kind: "hosted".into(),
+                checkout: folder.path.clone().into(),
+                worktree_root: dir.join("worktrees"),
+                name: "prepared-slow".into(),
+                base: None,
+            },
+            project,
+            Instant::now(),
+        )
+        .unwrap();
+    assert_eq!(protocol(id.as_str()), None);
+    // A real completion record replaces sleeping to an assumed process-start time. This is setup patience, not the host wait bound.
+    let prepared = Instant::now() + Duration::from_secs(30);
+    while std::fs::read_to_string(tool.with_extension("probe-done"))
+        .ok()
+        .as_deref()
+        != Some("8000")
+    {
+        assert!(
+            Instant::now() < prepared,
+            "the slow fixture probe did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ask.ready(); // the record follows the JSON write; wait for its cache put-back if EOF has not been consumed yet.
     let id = start(in_project());
     assert_eq!(protocol(&id), Some(2), "once the slow build has answered");
     drop(n);
