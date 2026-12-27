@@ -1,3 +1,0 @@
-- A flow now waits for an independent reviewer when only the author is free.
-- A missing check result now pauses the flow instead of leaving the task running indefinitely.
-- Checks wait while the project is pausing or the machine is busy with another check.

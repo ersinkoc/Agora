@@ -1,1 +1,0 @@
-- Confirming the same agents keeps a flow at its current step; replacing the assigned agent leaves the task with that agent outside the flow.

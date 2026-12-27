@@ -1,1 +1,0 @@
-- On a shared board, the owner can press `t`, then `y`, in terminal task details to return a card the flow blocked to **To do**.

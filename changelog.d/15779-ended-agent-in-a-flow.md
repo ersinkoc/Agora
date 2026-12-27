@@ -1,1 +1,0 @@
-- A shared flow can move to the next task when an agent’s session ends, even if nobody opens the board.

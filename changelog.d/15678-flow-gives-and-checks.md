@@ -1,3 +1,0 @@
-- Flows wait for an available agent and withdraw undelivered assignments when you stop the flow.
-- Turning off flows on a machine returns queued tasks and stops running checks.
-- Checks for the same agent now run one at a time.

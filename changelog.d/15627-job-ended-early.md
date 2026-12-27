@@ -1,1 +1,0 @@
-- On macOS and Linux without a user service manager, stopping a job or reaching its limit now also stops detached background work.

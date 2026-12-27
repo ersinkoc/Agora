@@ -1,1 +1,0 @@
-- The Office opens in 3D on desktop and Plan on phones, with all three views in one selector.

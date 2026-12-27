@@ -1,1 +1,0 @@
-- Lists use thinner scrollbars and keep counts visible when headings are narrow.

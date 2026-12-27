@@ -6,6 +6,93 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.106
+
+### In short
+- Flows are more reliable: a task waits for a free agent instead of getting lost, a card you decide on stays decided, and a paused flow says why and how to go on.
+- You can give a card back to its flow, stop a flow that has used up its tasks, and see before and after a flow ends that it does.
+- The 3D Office uses your machine colours, shows where someone needs you, and is downloaded only when you open it.
+- The window downloads less, on the first visit and after small updates.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses, says so, and goes on when you start it again.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Flows: giving tasks
+- By default a shared flow takes matching cards from **To do**, in the board's order, not from the Backlog. If matching cards are still in the Backlog, the flow links to the board.
+- A flow waits for a free agent, tries another one when a machine refuses a task, and withdraws a task that has not reached its agent when you stop the flow.
+- On a machine's own board and on a shared one, a flow does not give a task to an agent whose plan limit is nearly used. Another agent gets it; when all are at their limit the task waits until one resets, and the leader is told.
+- When an agent's session ends, the flow goes on with the next task, also when nobody has the board open. After a restart a task that never reached its agent is open again.
+- After a handoff the card stays in the flow only if the new agent fits that step. When a shared flow cannot check a task after a handoff, it pauses and says what to do instead of using the folder of the agent before.
+- Time a machine was asleep no longer counts toward the reminder for a task an agent holds. When many flow notices come at once, the leader still gets them, a little later.
+- When a flow is about to give a card, the window and the terminal say how to stop it for that task, so that you can take the card yourself.
+
+### Flows: checks and reviews
+- Accepting or returning work counts at once, also while a review is out. A late review cannot change your decision, and checks and reviews not started yet are skipped.
+- A review goes to somebody else than the author, and waits for one when only the author is free. It goes to another reviewer when the first leaves without a reason.
+- Reviewers see how to accept work or send it back with a reason, and the developer gets that reason.
+- Checks for one agent run one at a time, and wait while the project is pausing or the machine is busy with another check.
+- On Linux and macOS a check that ends, times out or is stopped also stops the background processes it left that Agora can still identify.
+- Jobs and checks make sure that they run in the agent's own project folder.
+
+### Flows: pauses, stops and the end
+- A paused flow says why and how to go on when the cause is known, in the window and in the terminal; the card warns when a check may already have changed files. A missing check result pauses the flow instead of leaving the task running for ever.
+- Starting a flow again can continue a paused check instead of pausing at once, and the checks of the last hour still count. When another machine has not heard of the restart yet, the check is tried again for up to five minutes.
+- After an agent named in a flow restarts, confirm that agent and the check goes on. Confirming the same agents keeps the flow at its step.
+- **Needs you** tells you before a flow ends and again when it has ended, with the number of tasks still in it. **Open flow** leads to its controls, **Later** puts the reminder away.
+- **Give back to the flow** on a card the flow blocked puts it in **To do**; on a shared board also in the terminal's task details: press `t`, then `y`. Any card moved to **To do** is picked up again.
+- You can stop a flow after it reached its task limit. Stopping and starting a shared flow at once no longer leaves it stopped on another machine.
+- Turning flows off on a machine returns tasks still waiting there and stops running checks.
+- You can no longer turn Review off while a flow needs it, and setup refuses steps that would move a card straight to Doing.
+- Flows of the same name in different projects no longer delay or hide one another.
+
+### Flows: setup and history
+- Setup keeps quotes and line breaks in a command, asks before it discards what you changed, and leaves a saved command alone when the quotes do not match.
+- A report says when the flow still has work to do on it before your decision, and setup does not count cards the flow set aside until you put them back in **To do**.
+- Each way back shows its own limit, and the card shows how often it went back in all.
+- A flow's history describes its steps in English or Turkish, in the window and in the terminal.
+- If saving **Flow permission** fails, the desktop window shows the last saved setting and keeps your choice for another try. Screen readers read the choices in the window's language.
+
+### The 3D Office
+- Buildings use your machine colours, and roof lights show where someone needs you. The Office shows how many agents need you; select a building's count to go to a waiting agent.
+- By default it opens in 3D on a desktop and as a plan on phones, with all three views in one place.
+- Agent search results show the project, the machine and both ends of long names.
+
+### The window
+- The first visit downloads fewer files, a desktop skips the phone's screens, and a small update needs a smaller download.
+- Long names of machines no longer push agent names out of the Agents list, and **Needs you** keeps the ends of long names, so you can tell agents and machines apart before you approve.
+- Lists have thinner scrollbars and keep their counts visible when a heading is narrow.
+- On a phone you can look around the demo without being sent to sign in after the first tap.
+- The Turkish window and manual use the same words for the same things, and the manual explains how agents hand on tasks.
+
+### Agents, tasks and jobs
+- A newly started agent can use the shared board at once.
+- When a file is in use, the refusal names the path in the way and says why waiting may not help.
+- After another machine takes over as the hub, new tasks do not get recently used numbers, and a recent task is not given twice.
+- Two quick changes to a team no longer cause a false warning that a machine has a newer team.
+- On macOS, and on Linux without a user service manager, stopping a job, reaching its limit or restarting after a crash also ends the background work it left.
+- A full disk is less likely to make a running agent stop at the next restart.
+
+### Machines
+- On Windows, starting from a terminal that must end Agora with it no longer says that Agora keeps running after you close the window. Task cards there lose their branch and History button less often when Git starts slowly.
+- On macOS, `agora doctor` says when something else can reach the agents' project folders.
+- SSH uses connection sharing also when you turn it on later, and removes its own port forwards when it ends.
+- Mac benchmarks, and Linux jobs without a user service manager, show processor time and memory during and after each run.
+
 ## 0.3.105
 
 ### In short

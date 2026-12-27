@@ -1,1 +1,0 @@
-- A full disk is less likely to cause a running agent to stop at the next restart.

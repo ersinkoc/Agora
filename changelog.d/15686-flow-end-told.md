@@ -1,2 +1,0 @@
-- **Needs you** alerts the owner before a flow ends and again when it ends, with the number of tasks still in the flow.
-- Choose **Open flow** to reach the restart controls or **Later** to dismiss the current reminder.

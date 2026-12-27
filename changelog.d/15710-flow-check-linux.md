@@ -1,1 +1,0 @@
-- On Linux and macOS, when a flow check finishes, times out or is stopped, it also stops background processes it can still identify, even in separate sessions.

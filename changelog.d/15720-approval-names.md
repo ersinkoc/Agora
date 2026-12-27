@@ -1,1 +1,0 @@
-- Needs you keeps the ends of long names visible so you can tell agents and machines apart before approving a request.

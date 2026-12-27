@@ -1,1 +1,0 @@
-- On a phone, you can now explore the demo’s agents, projects, team chat and machines without being sent to sign-in after the first tap.

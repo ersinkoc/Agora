@@ -1,1 +1,0 @@
-- Moving a card to **To do** lets the flow pick it up again after the flow set it aside, an agent returned it or you chose **Stop for this task**.

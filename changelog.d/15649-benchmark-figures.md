@@ -1,1 +1,0 @@
-- Mac benchmarks and Linux jobs without a user service manager now show processor time and memory use during and after each run.

@@ -1,1 +1,0 @@
-- Two quick team changes no longer cause a false warning that a machine has a newer team than the hub.

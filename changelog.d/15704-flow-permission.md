@@ -1,2 +1,0 @@
-- If saving **Flow permission** fails, the desktop window shows the last saved setting and keeps your choice ready to retry.
-- Screen readers now use the window’s language for the permission choices.

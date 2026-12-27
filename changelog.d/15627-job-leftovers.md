@@ -1,1 +1,0 @@
-- On macOS and Linux without a user service manager, restarting after a crash also cleans up background work left by jobs.

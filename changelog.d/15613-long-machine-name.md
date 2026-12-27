@@ -1,1 +1,0 @@
-- Long machine names no longer push agent names out of the Agents list.

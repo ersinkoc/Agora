@@ -1,1 +1,0 @@
-- On macOS, `agora doctor` now flags unexpected access to agents’ project folders.

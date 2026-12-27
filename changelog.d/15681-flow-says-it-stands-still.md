@@ -1,3 +1,0 @@
-- After a handoff, the card stays in the flow only if the new agent qualifies for that step.
-- Time asleep no longer counts toward reminders for an assigned task.
-- After a pause, restarting the same flow keeps the last hour’s checks in the count.

@@ -1,2 +1,0 @@
-- A repeated notification about one stopped flow no longer hides another flow.
-- Flow setup excludes cards the flow set aside until you return them to **To do**.

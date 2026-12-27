@@ -1,1 +1,0 @@
-- The Turkish manual matches the interface and explains how agents hand off tasks.

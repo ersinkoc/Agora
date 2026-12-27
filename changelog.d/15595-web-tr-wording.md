@@ -1,1 +1,0 @@
-- The Turkish interface uses consistent names for uncommitted changes, overdue files, tasks and ports.

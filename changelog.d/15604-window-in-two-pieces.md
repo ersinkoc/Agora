@@ -1,1 +1,0 @@
-- Small updates now require a smaller download.

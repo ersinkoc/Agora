@@ -1,1 +1,0 @@
-- On Windows, task cards are less likely to lose their branch and History button when Git starts slowly.

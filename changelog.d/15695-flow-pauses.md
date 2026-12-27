@@ -1,1 +1,0 @@
-- Terminal task details now explain why a flow paused and what to do next when the cause is known.

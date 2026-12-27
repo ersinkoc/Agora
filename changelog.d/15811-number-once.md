@@ -1,1 +1,0 @@
-- New tasks no longer reuse recently assigned numbers after another machine takes over as hub.

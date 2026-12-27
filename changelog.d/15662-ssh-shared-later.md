@@ -1,1 +1,0 @@
-- SSH now picks up connection sharing when you enable it later and removes its own port forwards on exit.

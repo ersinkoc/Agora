@@ -1,1 +1,0 @@
-- A flow can now reassign a review when the reviewer leaves without giving a reason.

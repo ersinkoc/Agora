@@ -1,1 +1,0 @@
-- If a shared flow cannot check a task after a handoff, it pauses and explains what to do instead of using the previous agent’s folder.

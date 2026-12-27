@@ -1,1 +1,0 @@
-- After a named agent restarts, confirm the same agent to resume the check.

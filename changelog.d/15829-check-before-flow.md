@@ -1,1 +1,0 @@
-- If another machine hasn’t received a restarted flow yet, the flow retries the check for up to five minutes.

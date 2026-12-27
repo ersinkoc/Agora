@@ -1,1 +1,0 @@
-- Jobs and checks now verify that they are using the agent’s project folder.

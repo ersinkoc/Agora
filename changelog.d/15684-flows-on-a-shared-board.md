@@ -1,5 +1,0 @@
-- By default, shared flows now take matching cards from To do in board order, not from Backlog.
-- Shared flows try another eligible agent when one machine refuses a task.
-- A standby hub no longer repeats a recent assignment when it takes over.
-- Setup rejects steps that would move a card directly to Doing.
-- You can no longer turn Review off while a flow needs it.

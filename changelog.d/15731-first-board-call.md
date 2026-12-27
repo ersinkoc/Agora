@@ -1,1 +1,0 @@
-- Newly started agents can use the shared board without waiting for the hub to recognize them.

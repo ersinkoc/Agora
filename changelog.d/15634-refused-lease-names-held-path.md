@@ -1,1 +1,0 @@
-- When a file is already in use, the refusal now identifies the conflicting path and explains why waiting may not help.

@@ -1,5 +1,0 @@
-- Flow setup preserves quoted arguments and line breaks and asks before discarding edits.
-- Each branch shows its own repeat limit, while the card shows total returns.
-- Reports show when the flow still has work left before your decision.
-- If matching cards are still in Backlog, the flow links to the board.
-- Invalid quotes leave the saved command unchanged.

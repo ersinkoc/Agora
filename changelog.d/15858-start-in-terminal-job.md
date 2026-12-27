@@ -1,1 +1,0 @@
-- On Windows, starting from a terminal that must end Agora with it no longer says that Agora keeps running after you close the window.

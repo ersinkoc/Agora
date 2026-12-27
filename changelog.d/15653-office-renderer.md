@@ -1,1 +1,0 @@
-- The Office downloads its 3D view only when you open it.

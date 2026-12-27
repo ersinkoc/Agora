@@ -1,1 +1,0 @@
-- The web window downloads fewer files on first use and skips phone screens on desktop.

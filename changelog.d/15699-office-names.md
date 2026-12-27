@@ -1,1 +1,0 @@
-- Office search results show the project, machine and both ends of long names.

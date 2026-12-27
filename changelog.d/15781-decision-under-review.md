@@ -1,2 +1,0 @@
-- Accepting or returning work now takes effect even during review, and a late review cannot change your decision.
-- The flow skips checks and reviews that haven’t started for that report, even if a request was already on its way.
