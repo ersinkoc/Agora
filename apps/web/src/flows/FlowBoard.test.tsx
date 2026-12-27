@@ -8,7 +8,8 @@ import type { BoardModel } from '../net/view';
 import { BoardFlowLine, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
-import { FlowContext, type FlowSource } from './flowSource';
+import { FlowContext, flowKey, type FlowSource, type ProjectFlow } from './flowSource';
+import { FlowEnds } from '../components/FlowEndCard';
 import { pauseReason } from './flowPause';
 import { setLanguage } from '../i18n';
 import { blockedByFlow, pauseExplanation } from './flow';
@@ -522,5 +523,29 @@ describe('giving a card back to its flow', () => {
     </BoardEditContext.Provider>);
     expect(host.querySelectorAll('[data-task-id]')).toHaveLength(3);
     expect(host.querySelector('[data-flow-return]')).toBeNull();
+  });
+});
+
+// t-15686: Needs you's Open flow leads to the flow it named, with the focus on what gives it more time, once.
+describe('the Flow page opened for a flow that ends', () => {
+  const open = (state: ProjectFlow['state'], asked: string) => {
+    const base = fixedFlowSource('p', AT), first = { ...base.flow('p')!, sha: 'aa', name: 'bugs' }, second = { ...first, sha: 'bb', name: 'docs', state };
+    const landed = vi.fn();
+    const source = { ...base, flow: () => second, flows: () => (state === 'enabled' ? [first, second] : [first]) };
+    const page = (at?: { at: string; sha: string }) => mount(source, <FlowEnds.Provider value={{ ends: [], onOpen: () => {}, ...(at ? { asked: at } : {}), onLanded: landed }}><FlowPage board={board} /></FlowEnds.Provider>);
+    page({ at: flowKey(board)!, sha: asked });
+    return { landed, chosen: () => document.querySelector('[data-flow-chosen]')?.getAttribute('data-flow-chosen'), focused: () => document.activeElement?.closest('[data-flow-change]') !== null && document.activeElement?.tagName === 'BUTTON' };
+  };
+  it.each([['enabled', 'aa'], ['enabled', 'bb'], ['expired', 'bb']] as const)('%s, asked for %s', (state, sha) => {
+    const p = open(state, sha);
+    expect(p.chosen()).toBe(sha);
+    expect(p.focused()).toBe(true);
+    expect(p.landed).toHaveBeenCalled();
+  });
+  it('a flow that is gone leaves the page as it opened', () => {
+    const p = open('enabled', 'cc');
+    expect(p.chosen()).toBe('bb');
+    expect(p.focused()).toBe(false);
+    expect(p.landed).toHaveBeenCalled();
   });
 });

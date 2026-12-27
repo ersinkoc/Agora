@@ -153,6 +153,7 @@ import { BoardNoticeContext, BoardRecoverContext } from './components/BoardRecov
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
+import { FlowEnds, useFlowEnds, type FlowEndsUi } from './components/FlowEndCard';
 import { GiveNotices, type GiveNoticesUi } from './components/GiveRefusedCard';
 import { useGiveNotices } from './components/useGiveNotices';
 import { dismissGiveRefusal } from './net/giveRefused';
@@ -176,7 +177,7 @@ import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview } from './phone/DeferredPhone';
 import { PhonePlaces, usePhone } from './phone/PhoneFrame';
-import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneScreen, type Trail } from './phone/nav';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneProjectHash, phoneScreen, type Trail } from './phone/nav';
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
@@ -193,7 +194,7 @@ import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
 import { useOnScreen } from './net/onScreen';
 import { AnswerHoldsProvider } from './components/useAnswerGuard';
-import { attentionList } from './net/fleet';
+import { attentionList, type NoticeItem } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { homeNeedsItem } from './net/homeItem';
 import { TOOL_PANELS } from './net/paneTools';
@@ -1647,7 +1648,7 @@ export function App() {
     setDirectory({ devices: [] }); setPrints(new Map()); setLater(new Set()); setSignInLater(new Set());
     setRecordDraft(undefined); setRecordLater(new Set()); setSigning(undefined); setProven(new Set()); setNotice(undefined);
     setUntrustedApprovals(new Map()); setStarting(false); setPublicNames([]); setAnchorWorkspaces(new Map());
-    setFlowsHidden(new Map()); setRich(new Set());
+    setFlowsHidden(new Map()); setFlowAsked(undefined); setRich(new Set());
   };
   // ADR-0199 step 2b: `attachmentIds` names images the composer uploaded to this agent's machine; set only when there are some (a composer
   // offers images only for a machine with `agent.attach.v1`, which reads the field).
@@ -1788,7 +1789,16 @@ export function App() {
     onDismiss: (n) => dismissGiveRefusal(n.refusal),
   }), [giveNoticeList, api, signHere, owner, link, grants.ask]);
   // What needs the person (the one list the console, the panel and the phone bar show), for the attention layer's card, banner and notice.
-  const attention = useMemo(() => attentionList(approvalsNow, agents, pairing.ui?.cards ?? []), [approvalsNow, agents, pairing.ui?.cards]);
+  // t-15686: the owner's flows that end soon or have ended come last: nothing is answered on them.
+  const flowEndList = useFlowEnds(flowSource, boardList);
+  const [flowAsked, setFlowAsked] = useState<FlowEndsUi['asked']>();
+  const flowEndsUi = useMemo<FlowEndsUi>(() => ({ ends: flowEndList, asked: flowAsked, onLanded: () => setFlowAsked(undefined), onOpen: (end) => {
+    const { projectId } = end;
+    setFlowAsked(end);
+    if (phone) go(phoneProjectHash(projectId, 'flow')); else { if (!atWindow) go('#/'); requestPlace('board', projectId, { section: 'flow' }); }
+  } }), [flowEndList, flowAsked, phone, go, atWindow]);
+  const attention = useMemo<NoticeItem[]>(() => [...attentionList(approvalsNow, agents, pairing.ui?.cards ?? []), ...flowEndList.map((end) => ({ kind: 'flow' as const, key: end.key, end }))],
+    [approvalsNow, agents, pairing.ui?.cards, flowEndList]);
   // The full-size view and the phone's agent screen show one agent: it is the one on screen (the window's panes say theirs in Console).
   useOnScreen(current, current === undefined ? [] : [current]);
   // T44 (#1048): one set of answer holds for the whole window, so a request answered on one surface (a pane's card, the side panel, Home,
@@ -1807,7 +1817,7 @@ export function App() {
       else requestPlace('home');
       return;
     }
-    const agent = it.kind === 'pair' ? undefined : it.agent;
+    const agent = it.kind === 'pair' || it.kind === 'flow' ? undefined : it.agent;
     if (agent) { open(agent.id); return; }
     go('#/');
   }, [go, open, phone, hash, shellDrawn, atWindow]);
@@ -1820,7 +1830,7 @@ export function App() {
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
   // The phone bar's Home count (S7a, t-11055): what Needs you lists, as Home counts it.
-  const phoneNeeds = needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length;
+  const phoneNeeds = needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length + flowEndList.length;
   const phonePreview = phone && screenNow.kind === 'preview';
   const openPhonePreview = () => {
     if (phonePreview) return;
@@ -2196,7 +2206,7 @@ export function App() {
     <ApprovalTrustProvider value={approvalTrustMap}>
     <Everyone.Provider value={everyone}>
     <ChannelNotices.Provider value={noticeRowList}>
-    <GiveNotices.Provider value={giveNoticesUi}>
+    <GiveNotices.Provider value={giveNoticesUi}><FlowEnds.Provider value={flowEndsUi}>
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
     <InitialConnection.Provider value={initialConnection}>
@@ -2319,7 +2329,7 @@ export function App() {
     </InitialConnection.Provider>
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>
-    </GiveNotices.Provider>
+    </FlowEnds.Provider></GiveNotices.Provider>
     </ChannelNotices.Provider>
     </Everyone.Provider>
     </ApprovalTrustProvider>

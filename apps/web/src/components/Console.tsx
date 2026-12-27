@@ -1,3 +1,4 @@
+import { useFlowEndCount } from './FlowEndCard';
 import { SidebarNeeds } from '../office/sidebarNeeds';
 import { useResume } from './useResume';
 import { LinkChip, LinkNotice } from './LinkChip';
@@ -368,6 +369,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const shownAgents = [...new Set(allPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x))];
   const focusedPane = findPane(ws.layout, ws.focus);
   const current = focusedPane ? fleet.find((a) => a.id === agentOf(focusedPane, bindings)) : undefined;
+  const flowEnds = useFlowEndCount();
   const previewMachine = useRef<string | undefined>(undefined);
   if (current?.machineId) previewMachine.current = current.machineId;
   // What is on screen for the sounds and the finished mark: the agents whose own view (the agent or its terminal) is in a visible pane, and
@@ -541,7 +543,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return agentDoing(a, tasksForProject(tasksOf, a.projectId), a, 60);
     };
   }, [approvals, boards]);
-  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state, previewMachine: previewMachine.current, previewMachines: previews?.machines });
+  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, flowEnds, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state, previewMachine: previewMachine.current, previewMachines: previews?.machines });
   const panelSources: PanelSources = Object.freeze({ chatOf, filesOf, loadDiff, loadHistory, helperGrants });
   // A closed agent's Remove workspace: offered for a worktree Agora made (its `agent/` branch) on a machine that answers the clean-up.
   const removeWorkspaceOf = workspaces ? (a: AgentTileModel) => {

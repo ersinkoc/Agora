@@ -95,6 +95,8 @@ export interface PanelState {
   /** The agents that need you (the window's order), and the folders with uncommitted changes (the chosen project's). */
   readonly attention: readonly AgentTileModel[];
   readonly changed: readonly AgentTileModel[];
+  /** t-15686: how many of the owner's flows end soon or have ended (Home's list has their cards). */
+  readonly flowEnds?: number;
   readonly messages: readonly MessageModel[];
   readonly boards: readonly BoardModel[];
   readonly locations?: readonly ProjectLocation[];

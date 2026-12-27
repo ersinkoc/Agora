@@ -13,6 +13,7 @@ import { waitsForReview } from '../net/boardEdit';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
 import { Details } from '../components/Inspector';
 import { FleetConsole } from '../components/FleetConsole';
+import { FlowEndCards } from '../components/FlowEndCard';
 import { GiveRefusedCards } from '../components/GiveRefusedCard';
 import { Icon } from '../components/Icon';
 import { ListGroup, ListRow } from '../components/kit';
@@ -78,7 +79,7 @@ export function HomeSecond(p: PlaceProps) {
     <div className="shell-list" data-home-queue="">
       {/* The icon's count (requests and agents that wait, an agent once), and the machines asking to join, which only this list shows. */}
       {/* Its head's "All" opens every request as a full card on one page (the maintainer's Q1, 2026-12-20, t-11691). */}
-      {needs.length > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs"
+      {needs.length + (state.flowEnds ?? 0) > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs"
         action={<button type="button" className="kit-btn kit-btn--ghost kit-btn--sm kit-group__action" data-home-needs-all=""
           aria-current={nav.item === HOME_NEEDS_ALL ? 'page' : undefined} aria-label={t('home-needs-all-label')} title={t('home-needs-all-label')}
           onClick={() => choose(HOME_NEEDS_ALL)}>{t('home-needs-all')}</button>} />}
@@ -108,6 +109,8 @@ export function HomeSecond(p: PlaceProps) {
         return <ListRow key={it.key} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<StateAvatar agent={a} say />}
           label={visible(a.name)} sub={[a.machine, a.project].filter(Boolean).map((s) => visible(s as string)).join(' · ')} meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
       })}
+      {/* A flow's end, under the requests, so one that comes never moves them. */}
+      <div className="grid gap-2 px-2 py-1 empty:hidden"><FlowEndCards /></div>
       {reviews.length > 0 && <ListGroup label={t('board-review-label')} count={reviews.length} />}
       {reviews.map((r) => <ListRow key={r.task.id} current={nav.item === homeReviewItem(r.task.id)} onClick={() => choose(homeReviewItem(r.task.id))}
         leading={<Icon name="check" className="size-4 text-muted" />} label={visibleText(r.task.title)}
@@ -187,6 +190,8 @@ export function HomeMain(p: PlaceProps) {
     {state.notice && <p role="alert" className="text-danger m-0">{state.notice}</p>}
     <GiveRefusedCards />
   </div>;
+  // Home's list has the flows' ends; with the list folded they stand here (under the request or the report), so none is off screen.
+  const ends = !listShown && <div className="grid max-w-xl gap-2 p-3 empty:hidden"><FlowEndCards /></div>;
   // Every request, join and waiting agent at once as full cards, the side panel's Needs you list with its shared answer guard (T44); a
   // card's Review opens that request alone. It stays when the last one is answered: then it says all is calm.
   if (all) return <div className="shell-scroll" data-home-needs-page="">
@@ -203,6 +208,7 @@ export function HomeMain(p: PlaceProps) {
       {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
       <NeedsRequest key={ask.approval.id} approval={ask.approval} agent={agent} project={agent?.project} stale={state.link !== 'live'} onOpen={agent ? () => actions.openAgent(agent.id) : undefined}
         onResolve={resolve ? (ok, choice, always) => resolve(ask.approval, ok, choice, always) : undefined} />
+      {ends}
       <WorkingNow p={p} />
     </div>;
   }
@@ -211,10 +217,11 @@ export function HomeMain(p: PlaceProps) {
     return <div className="shell-scroll">
       {notices}
       {pairing && <PairRequest key={ask.card.id} inline wide request={ask.card} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(ask.card, a, r, tr)} />}
+      {ends}
       <WorkingNow p={p} />
     </div>;
   }
-  if (report) return <div className="shell-scroll">{notices}<ReviewDetail key={report.task.id} entry={report} /><WorkingNow p={p} /></div>;
+  if (report) return <div className="shell-scroll">{notices}<ReviewDetail key={report.task.id} entry={report} />{ends}<WorkingNow p={p} /></div>;
   // The Overview: today's Home, the agents by state, without its request card (the list above shows what needs you). While that list is
   // open beside it, it starts at Working and its head's "N need you" opens the first request (the maintainer's (b), 2026-12-20); with
   // the list folded, its "Needs you" group is back, so a waiting agent is never off screen.
@@ -222,6 +229,7 @@ export function HomeMain(p: PlaceProps) {
   const openFirst = first ? () => (first.kind === 'agent' ? actions.openAgent(first.agent.id) : nav.go('home', homeNeedsItem(first.key))) : undefined;
   return <div className="min-h-0 flex-1 overflow-y-auto">
     {notices}
+    {ends}
     <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
       onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed queue={false} listed={listShown} endedAside={endedAside} onNeeds={openFirst} />
   </div>;

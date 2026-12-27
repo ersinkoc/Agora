@@ -159,6 +159,20 @@ Owner only, with this device's key; a wide dialog.
 **Stop for this task** says the task stays with its holder and the flow goes on with the others. Only the owner's windows show Stop
 (the writer refuses it from anyone else).
 
+## When its time runs out (t-15686)
+
+The owner is told twice, in Needs you: two hours before the signed end (at half its time for a flow of less than four hours), and at the
+end. Both times come from the signed statement, so no message is sent for it, and a machine that is away at the end changes nothing. The
+card is in Home's list under the requests (in the main area while that list is folded), on the page of every request, in the side panel
+and on the phone's Home. It says how many tasks the flow has in hand and has **Open flow** (the Flow page, that flow chosen, with
+the focus on **Change…**, which gives it more time, or on **Set up again…** after the end; on a phone the page says that takes a wider window) and **Later**, which holds in this browser until the
+next of the two. The card goes when the flow is set up again, stopped or replaced; nothing is prolonged by itself. It is a hint, not a request: a quiet card with the amber icon, and full
+amber only once tasks wait in a flow that has ended.
+
+It counts in Home's number, the tab title and the app badge. The needs-you sound plays when the moment comes, not in a window opened later. A
+background notification says "A flow ends soon" or "A flow has ended", with no name. Reminders about waiting requests leave it out, and
+no card opens over the window for it. A window opened after the end, for a flow with no task in hand, does not know of it (follow-ups).
+
 ## Editing a flow
 
 ADR-0169 phase (b), t-6175: Set up's steps are the editor, with no canvas beside them. A step's place in the order is all its layout is,

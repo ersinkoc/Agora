@@ -9,13 +9,15 @@
 // request that was already there. An agent the window sees for the first time (the first snapshot, a sign-in again) is taken as it is: no
 // sound, no mark.
 import type { AgentTileModel, UiState } from '../model';
-import type { AttentionItem } from './fleet';
+import type { NoticeItem } from './fleet';
+import { flowEndFresh } from './flowEnds';
+import { hubNow } from './hubClock';
 import type { SoundEvent } from './sounds';
 
 export interface Seen { states: ReadonlyMap<string, UiState>; asking: ReadonlySet<string> }
 
 // Who an item on the Needs you list is about: its agent (a request names it even before the list has the agent), or the machine asking.
-export const askerOf = (it: AttentionItem): string => (it.kind === 'approval' ? it.approval.agentId : it.kind === 'agent' ? it.agent.id : it.key);
+export const askerOf = (it: NoticeItem): string => (it.kind === 'approval' ? it.approval.agentId : it.kind === 'agent' ? it.agent.id : it.key);
 
 // A closed agent finished only when its program exited by itself with status 0 (model.ts has what the exit codes mean).
 const endedCleanly = (a: AgentTileModel): boolean => !a.closed || (a.exitCode === 0 && !a.interrupted && !a.paused);
@@ -32,11 +34,12 @@ export interface Changes {
   next: Seen;
 }
 
-export function changes(prev: Seen | undefined, agents: readonly AgentTileModel[], attention: readonly AttentionItem[]): Changes {
+export function changes(prev: Seen | undefined, agents: readonly AgentTileModel[], attention: readonly NoticeItem[], now: number = hubNow()): Changes {
   const states = new Map<string, UiState>();
   for (const a of agents) states.set(a.id, a.state);
   const asking = new Set<string>();
-  for (const it of attention) if (it.kind !== 'pair') asking.add(askerOf(it));
+  // t-15686: a flow's end sounds when it comes, not when a window opened later finds it.
+  for (const it of attention) if (it.kind !== 'pair' && (it.kind !== 'flow' || flowEndFresh(it.end, now) || prev?.asking.has(it.key))) asking.add(askerOf(it));
   const next: Seen = { states, asking };
   if (!prev) return { events: [], finished: [], resumed: [], gone: [], next };
   const events: SoundEvent[] = [];

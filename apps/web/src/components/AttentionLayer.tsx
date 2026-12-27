@@ -10,7 +10,9 @@ import { audible, soundPrefs, type SoundEvent } from '../net/sounds';
 import { SAFE } from '../plugins/safe';
 import { playSound } from './chime';
 import { useReminders, type Reminder } from './useReminders';
-import { type AttentionItem, askLine } from '../net/fleet';
+import { type AttentionItem, type NoticeItem, askLine } from '../net/fleet';
+import { hubNow } from '../net/hubClock';
+import { flowEndTitle } from './FlowEndCard';
 import { approvalName } from '../net/approvalText';
 import { pairTitle } from './pairChoice';
 import { AlwaysNote, alwaysNoteId } from './AllowAlways';
@@ -35,7 +37,7 @@ type Resolve = (a: ApprovalModel, approved: boolean, choice?: StartChoice, alway
 
 // #1070: a start or a switch to act without asking is read in Review, opened from this card in its place (one Review, not the agent's card
 // and a second Review there). A switch the window cannot read keeps the old way, to its full card.
-const reviewsHere = (it: AttentionItem): it is Extract<AttentionItem, { kind: 'approval' }> => it.kind === 'approval' && !!(it.approval.start || it.approval.skip);
+const reviewsHere = (it: NoticeItem): it is Extract<NoticeItem, { kind: 'approval' }> => it.kind === 'approval' && !!(it.approval.start || it.approval.skip);
 
 // What the person is doing, read when it matters: whether the window is the one in front, and whether keys are going into a field or a
 // terminal. Re-read on every focus change, every typed key and, while something waits, twice a second.
@@ -75,7 +77,7 @@ export interface QueuedDialog {
 const NO_DIALOGS: readonly QueuedDialog[] = [];
 
 export function AttentionLayer({ items, stale = false, phone = false, quiet = false, before = NO_DIALOGS, after, onResolve, onReview, clock = Date.now, play = playSound }: {
-  items: readonly AttentionItem[];
+  items: readonly NoticeItem[];
   // t-5810: the clock the reminders read and how a sound is played (tests replace both).
   clock?: () => number;
   play?: typeof playSound;
@@ -89,7 +91,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   before?: readonly QueuedDialog[];
   after?: QueuedDialog;
   onResolve?: Resolve;
-  onReview: (it: AttentionItem) => void;
+  onReview: (it: NoticeItem) => void;
 }) {
   const mode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.mode(), () => 'modal' as AttentionMode);
   const notifyMode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
@@ -99,7 +101,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   // The start or switch whose Review this layer opened, by request id: drawn from the list as it is now, so a request that leaves the list
   // takes the dialog with it. While it is open no card opens over it.
   const [reviewId, setReviewId] = useState<string | undefined>();
-  const reviewing = reviewId === undefined ? undefined : items.find((i): i is Extract<AttentionItem, { kind: 'approval' }> => reviewsHere(i) && i.approval.id === reviewId);
+  const reviewing = reviewId === undefined ? undefined : items.find((i): i is Extract<NoticeItem, { kind: 'approval' }> => reviewsHere(i) && i.approval.id === reviewId);
   const holds = useAnswerHolds([]);
   // Gone from the list: forgotten, so the same request asked again later does not open Review by itself.
   useEffect(() => { if (reviewId !== undefined && !reviewing) setReviewId(undefined); }, [reviewId, reviewing]);
@@ -125,7 +127,9 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   // t-5810: a request that stays unanswered is told about again, on the rules of net/attention.ts (remindStep): the Needs you sound, a
   // notification while the window is in the background, and the card again (put off with Later or not, once it may interrupt).
   const remindLive = useRef({ items, mode, notifyMode, play });
-  remindLive.current = { items, mode, notifyMode, play };
+  // t-15686: a flow's end is told once for each stage, never again as a request that waits.
+  const asks = useMemo(() => items.filter((i): i is AttentionItem => i.kind !== 'flow'), [items]);
+  remindLive.current = { items: asks, mode, notifyMode, play };
   // t-13718: the notification on screen (one tag, so the last one shown). Once nothing waits, as when the request was answered on the
   // phone or in another window, it is taken away: one left there would call the person to nothing. Not while the link is lost: what
   // the window knows then is not the hub's word that nothing waits.
@@ -135,10 +139,10 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     try { shown.current.close(); } catch { /* already gone */ }
     shown.current = undefined;
   }, [items.length, stale]);
-  const reminders = useReminders(items, remindEvery, (r: Reminder) => {
+  const reminders = useReminders(asks, remindEvery, (r: Reminder) => {
     const l = remindLive.current;
-    const dueItems = r.due.map((k) => l.items.find((i) => i.key === k)).filter((i): i is AttentionItem => !!i);
-    const agentOf = (i: AttentionItem) => (i.kind === 'approval' ? i.approval.agentId : i.kind === 'agent' ? i.agent.id : undefined);
+    const dueItems = r.due.map((k) => l.items.find((i) => i.key === k)).filter((i): i is NoticeItem => !!i);
+    const agentOf = (i: NoticeItem) => (i.kind === 'approval' ? i.approval.agentId : i.kind === 'agent' ? i.agent.id : undefined);
     const ev: SoundEvent = { kind: 'needs-you', agent: dueItems.length === 1 && dueItems[0] ? agentOf(dueItems[0]) : undefined };
     // t-13718: in front this window does as before; in the background it tells only when it is this computer's one to (net/tellOnce.ts).
     const tell = () => {
@@ -303,9 +307,9 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
 
 // The shell suppresses floating cards. Its counts may be out of focus, so announce new work
 // through a mounted region. Insert a child even when one request replaces another at the same count.
-function ShellNotice({ items, stale }: { items: readonly AttentionItem[]; stale: boolean }) {
-  const prior = useRef<readonly AttentionItem[]>([]);
-  const [notice, setNotice] = useState<AttentionItem>();
+function ShellNotice({ items, stale }: { items: readonly NoticeItem[]; stale: boolean }) {
+  const prior = useRef<readonly NoticeItem[]>([]);
+  const [notice, setNotice] = useState<NoticeItem>();
   useEffect(() => {
     if (stale) { setNotice(undefined); return; }
     const seen = new Set(prior.current.map((item) => item.key));
@@ -316,6 +320,7 @@ function ShellNotice({ items, stale }: { items: readonly AttentionItem[]; stale:
   }, [items, stale]);
   return <div className="sr-only" aria-live="polite" aria-atomic="true" data-attention-notice="">
     {notice?.kind === 'approval' && <span key={notice.key}>{askTitle(notice.approval, shorten(whoOf(notice).name || approvalName(notice.approval), WHO_MAX))}</span>}
+    {notice?.kind === 'flow' && <span key={notice.key}>{flowEndTitle(notice.end, hubNow())}</span>}
     {notice?.kind === 'agent' && <AgentNotice key={notice.key} name={notice.agent.name} />}
   </div>;
 }
@@ -344,7 +349,7 @@ function showReminder(text: ReturnType<typeof remindText>, onClick: () => void):
   } catch { return undefined; /* not allowed here */ }
 }
 
-function show(items: readonly AttentionItem[], how: NotifyMode, onClick: () => void): Notification | undefined {
+function show(items: readonly NoticeItem[], how: NotifyMode, onClick: () => void): Notification | undefined {
   const text = notifyText(items, how);
   try {
     const n = new Notification(t(text.title.id), { body: t(text.body.id, text.body.params), tag: text.tag });
@@ -354,11 +359,11 @@ function show(items: readonly AttentionItem[], how: NotifyMode, onClick: () => v
 }
 
 function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
-  item: AttentionItem;
+  item: NoticeItem;
   more: number;
   stale: boolean;
   onResolve?: Resolve;
-  onReview: (it: AttentionItem) => void;
+  onReview: (it: NoticeItem) => void;
   onLater: () => void;
 }) {
   const kind = modalKind(item);
@@ -387,7 +392,7 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
   const w = whoOf(item);
   const name = shorten(w.name || (x ? approvalName(x) : ''), WHO_MAX);
   const machine = shorten(w.machine, WHO_MAX);
-  const agent = item.kind === 'pair' ? undefined : item.agent;
+  const agent = item.kind === 'pair' || item.kind === 'flow' ? undefined : item.agent;
   const why = 'attention-why';
   // The title is the ask itself, in the window's words ("codex · teal wants to run a command"), with the agent's avatar and the machine
   // as a tag; the request's own words are under it, whole (`attention-what`).

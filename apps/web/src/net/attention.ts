@@ -3,7 +3,7 @@
 // the window is in the background, but only by these rules: never over what the person is typing, never with text the agent wrote in a
 // notification, and never an answer that a stray click or key can give.
 import { decidableInline } from './fleet';
-import type { AttentionItem } from './fleet';
+import type { NoticeItem } from './fleet';
 import { hasHidden } from './hidden';
 import { gapOver } from './sounds';
 import { visible } from './view';
@@ -63,7 +63,7 @@ if (typeof window !== 'undefined') window.addEventListener('storage', (e) => att
 // asking to join): the modal says what and offers Review, which goes to the full card. An agent that waits in its terminal with no
 // request open has no modal (nothing to answer or review here): the banner and the list carry it.
 export type ModalKind = 'answer' | 'review';
-export function modalKind(it: AttentionItem): ModalKind | undefined {
+export function modalKind(it: NoticeItem): ModalKind | undefined {
   if (it.kind === 'pair') return 'review';
   if (it.kind === 'approval') return decidableInline(it.approval) ? 'answer' : 'review';
   return undefined;
@@ -78,9 +78,10 @@ export const TYPING_QUIET_MS = 1500;
 export const NOTIFY_WINDOW_MS = 15_000;
 
 // Who asks, as the card's "who" line shows it: the agent's (or the asking machine's) name and the machine's name, as written.
-export function whoOf(it: AttentionItem): { name: string; machine: string } {
+export function whoOf(it: NoticeItem): { name: string; machine: string } {
   if (it.kind === 'pair') return { name: it.card.name, machine: '' };
   if (it.kind === 'approval') return { name: it.agent?.name || it.approval.agentName, machine: it.agent?.machine || it.approval.machineName || '' };
+  if (it.kind === 'flow') return { name: it.end.name, machine: '' };
   return { name: it.agent.name, machine: it.agent.machine };
 }
 // A cut for a name placed in the card's "who" line, so a very long one never pushes the buttons out of view.
@@ -100,7 +101,7 @@ export const shorten = (s: string, max: number): string => {
 
 // A key for everything the card displays: the request and every word shown of it, and who asks (the agent, the machine, the kind of
 // request to join). A change of any of it restarts the dwell.
-export function shownKey(it: AttentionItem): string {
+export function shownKey(it: NoticeItem): string {
   const who = whoOf(it);
   const parts = [it.key, who.name, who.machine];
   if (it.kind === 'approval') parts.push(it.approval.action, it.approval.detail, it.approval.start ? 's' : '');
@@ -108,7 +109,7 @@ export function shownKey(it: AttentionItem): string {
   if (it.kind === 'approval' && it.approval.always) parts.push('always', it.approval.always.label, it.approval.always.optionId, it.approval.always.only ? 'only' : '');
   if (it.kind === 'pair') parts.push(it.card.kind, it.card.number);
   // The dialog draws the agent's avatar (its colour and its kind's letter): a change of it is a change of what is shown.
-  if (it.kind !== 'pair' && it.agent) parts.push(it.agent.accent, it.agent.kind ?? '');
+  if (it.kind !== 'pair' && it.kind !== 'flow' && it.agent) parts.push(it.agent.accent, it.agent.kind ?? '');
   return parts.join('\u0001');
 }
 
@@ -141,10 +142,15 @@ export function plainName(s: string | undefined): string | undefined {
   const length = Array.from(v).length;
   return length > 0 && length <= NAME_MAX && !hasHidden(v) && /^[\p{L}\p{N} ._@·-]+$/u.test(v) ? v : undefined;
 }
-export function notifyText(items: readonly AttentionItem[], how: NotifyMode): NotifyText {
+export function notifyText(items: readonly NoticeItem[], how: NotifyMode): NotifyText {
   const tag = 'agora-needs-you'; // one at a time: a newer one replaces the older
   const generic: NotifyText = { title: { id: 'notify-title' }, body: { id: 'notify-body', params: { count: items.length } }, tag };
   const first = items[0];
+  // t-15686: a flow is no agent, so a list that holds one is worded without that word; the flow's name stays in the window.
+  if (items.some((x) => x.kind === 'flow')) {
+    const id = items.length > 1 ? 'attention-banner' : first?.kind === 'flow' && first.end.over ? 'notify-body-flow-over' : 'notify-body-flow-soon';
+    return { ...generic, body: { id, params: { count: items.length } } };
+  }
   if (how !== 'named' || items.length !== 1 || !first || first.kind === 'pair') return generic;
   const who = whoOf(first);
   const name = plainName(who.name);
@@ -205,7 +211,7 @@ const slotsBy = (w: Waiting, everyMin: number, at: number): number => {
  *  sees for the first time when it has waited already (the window was opened or reloaded, or came back after the link was lost) has the
  *  reminders whose time has passed counted as given: the window's first notification about it tells the person, and a reminder in the
  *  same moment made two at once. Its next reminder comes at its own time. */
-export function trackWaiting(book: RemindBook, items: readonly AttentionItem[], now: number, everyMin = 0): RemindBook {
+export function trackWaiting(book: RemindBook, items: readonly NoticeItem[], now: number, everyMin = 0): RemindBook {
   const next = new Map<string, Waiting>();
   for (const it of items) {
     const had = book.get(it.key);
@@ -254,7 +260,7 @@ export function waitedFor(book: RemindBook, now: number): { hours: number; minut
 /** What a reminder says (message ids and parameters only, as notifyText): one request, or how many wait and for how long the oldest has;
  *  `named` adds the agent's and machine's plain names for one request. The waiting time goes in as `waited`, for the caller to word. */
 export interface RemindText extends NotifyText { waited: { hours: number; minutes: number } }
-export function remindText(items: readonly AttentionItem[], book: RemindBook, how: NotifyMode, now: number): RemindText {
+export function remindText(items: readonly NoticeItem[], book: RemindBook, how: NotifyMode, now: number): RemindText {
   const waited = waitedFor(book, now) ?? { hours: 0, minutes: 0 };
   const tag = 'agora-needs-you';
   const title = { id: 'notify-title' };

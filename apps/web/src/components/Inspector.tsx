@@ -1,6 +1,7 @@
 import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { FlowEndCards, useFlowEndCount } from './FlowEndCard';
 import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
 import { needsPanel } from '../net/needsPanel';
 import { t } from '../i18n';
@@ -89,7 +90,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   onTabsAsked?: () => void;
 }) {
   // ADR-0155 Amendment B: a give that waits for the owner's OK to type is one more thing that needs the person.
-  const gives = useGiveNoticeCount();
+  const gives = useGiveNoticeCount() + useFlowEndCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
   const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }).filter((x) => x.id !== without);
@@ -206,7 +207,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   loadChanges?: (agent: AgentTileModel) => Promise<DiffSource>;
   pairing?: PairingUi;
 }) {
-  const gives = useGiveNoticeCount();
+  const gives = useGiveNoticeCount() + useFlowEndCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
   useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
@@ -240,6 +241,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
         <GiveRefusedCards />
+        <FlowEndCards />
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0" data-changes-list="">
         {changed.map(a => <li key={a.id} className="min-w-0">

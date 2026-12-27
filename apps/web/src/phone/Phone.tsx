@@ -6,6 +6,7 @@ import { canResume } from '../components/EndedActions';
 import { useResume } from '../components/useResume';
 import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
+import { FlowEndCards, useFlowEndCount } from '../components/FlowEndCard';
 import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { FleetMap } from '../components/FleetMap';
@@ -541,7 +542,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
   // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
-  const gives = useGiveNoticeCount();
+  const gives = useGiveNoticeCount() + useFlowEndCount();
   const groups = useMemo(() => byMachine(fleet, machines), [fleet, machines]);
   // t-14016: the same Resume as the agent's own page and the wide window's list (useResume, link-aware).
   const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
@@ -607,7 +608,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         </div>
         {rest > 0 && <button type="button" className="phone-more" data-phone-needs-unfold onClick={() => setUnfolded(true)}>{t('phone-needs-show-more', { count: rest })}</button>}
       </section>}
-      {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /></div></section>}
+      {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /><FlowEndCards /></div></section>}
       {!initial && needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded sheet stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}

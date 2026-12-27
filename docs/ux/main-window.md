@@ -889,6 +889,8 @@ in Needs you under the requests, as a notice the person opens, never a card over
 listed, after an hour, or when dismissed; the leader gives again. Screens: `docs/ux/screens/give-refused-{dark,light}{,-narrow}.png`
 (`scripts/screenshots-give-refused.mjs`).
 
+A flow of the owner's that ends soon, or has ended, is listed last there ([flows.md](flows.md#when-its-time-runs-out-t-15686)).
+
 - **The card** (`AttentionLayer`) opens for a request: for a plain yes or no that is shown whole (the fleet console's `decidableInline`) it has
   **Allow** and **Deny**; for anything else (a request to start an agent, settings, long, several-line or structured text, a hidden
   character, a machine asking to join) it says what and has only **Review**, which goes to the full card; for a start or a switch to act

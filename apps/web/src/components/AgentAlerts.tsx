@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { whoOf } from '../net/attention';
 import { desktopNotifyPrefs, flush as flushApp, gate as gateApp, notifiable, sendToApp, shellEvents, type ShellEvent } from '../net/desktopNotify';
-import type { AttentionItem } from '../net/fleet';
+import type { NoticeItem } from '../net/fleet';
 import { changes, finishedMarks, type Seen } from '../net/finished';
 import { readMarks } from '../net/readMarks';
 import { onScreen } from '../net/onScreen';
@@ -35,7 +36,7 @@ function usePagePresence(read: () => PagePresence): PagePresence {
 // look after it is taken as it is, with no sound and no mark.
 export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = readPage, play = playSound, inApp, notify = sendToApp }: {
   agents: readonly AgentTileModel[];
-  attention: readonly AttentionItem[];
+  attention: readonly NoticeItem[];
   ready: boolean;
   safe?: boolean;
   page?: () => PagePresence;
@@ -99,7 +100,8 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
     const l = latest.current;
     const a = l.agents.find((x) => x.id === id);
     if (a) return a.name;
-    const it = l.attention.find((x) => x.kind === 'approval' && x.approval.agentId === id);
+    const it = l.attention.find((x) => (x.kind === 'approval' ? x.approval.agentId === id : x.kind === 'flow' && x.key === id));
+    if (it?.kind === 'flow') return t('flow-line-name', { name: it.end.name });
     return it ? whoOf(it).name : undefined;
   };
   const appGate = useRef<Gate>(openGate());

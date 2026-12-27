@@ -1,7 +1,8 @@
 // t-6005 (ADR-0169 decision 7, docs/ux/flows.md "The Flow page"): the Board place's Flow page for one project. The flow in force with its
 // limits and Stop, its steps with how many tasks are at each, the tasks in it, who does each part and which machines take part; or, with
 // none, what a flow does and who sets one up.
-import { useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { FlowEnds } from '../components/FlowEndCard';
 import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { Button, EmptyState } from '../components/kit';
@@ -86,10 +87,24 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const key = flowKey(board);
   const { source, flow: last, flows } = useProjectFlow(key);
   const [chosen, setChosen] = useState<string>();
+  // t-15686: opened from Needs you's word that a flow ends: that flow, with the focus on the button that gives it more time.
+  const { asked, onLanded } = useContext(FlowEnds);
+  const landing = asked && asked.at === key && !!source;
+  useEffect(() => {
+    if (!landing) return;
+    setChosen(asked.sha);
+    // Not yet drawn as the one chosen: the next pass has it. A flow gone meanwhile leaves the page as it opened.
+    if (content.current?.querySelector(`[data-flow-chosen="${asked.sha}"]`)) {
+      const to = content.current.querySelector<HTMLElement>('[data-flow-change] button') ?? content.current;
+      to.focus({ preventScroll: true });
+      to.scrollIntoView?.({ block: 'nearest' });
+    } else if (chosen !== asked.sha) return;
+    onLanded?.();
+  }, [landing, asked, chosen, onLanded]);
   if (!source || key === undefined) return null;
   // ADR-0169 Amendment D: with several flows in force, the list over the page, and the page of the one chosen (the one enabled last first).
   const inForce = flows.filter(flowInForce);
-  const flow = inForce.find((f) => f.sha === chosen) ?? (last && flowInForce(last) ? last : inForce.at(-1)) ?? last;
+  const flow = inForce.find((f) => f.sha === chosen) ?? (last?.sha === chosen ? last : undefined) ?? (last && flowInForce(last) ? last : inForce.at(-1)) ?? last;
   const owner = source.owner(key);
   const machines = source.machines(key);
   const machineList = machines.length > 0 && <Panel title={t('flow-machines-title')}>
@@ -123,7 +138,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
-          {source.enable && !phone && <SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
+          {source.enable && !phone && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
           {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
           {source.enable && !phone && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&
             <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-add-open')} />}

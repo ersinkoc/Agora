@@ -123,6 +123,7 @@ const STORES: Record<string, string> = {
   'net/frameColourAt.ts:owner': 'kept: the window’s sync engine, to stop writes after a change of owner',
   'net/frameColoursSync.ts:lastAsk': 'kept: per hub',
   'net/frameColoursSync.ts:lastHub': 'kept: per hub',
+  'net/flowEnds.ts:held': 'this browser’s preference: the ends put off with Later',
   'net/giveRefused.ts:dismissed': 'kept: NOT cleared ("for its life")',
   'net/giveRefused.ts:snapshot': 'kept: NOT cleared ("for its life")',
   'net/give.ts:lacking': 'forgotten',

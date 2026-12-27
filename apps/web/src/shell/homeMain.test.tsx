@@ -15,6 +15,9 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { AnswerHoldsProvider } from '../components/useAnswerGuard';
+import { FlowEnds } from '../components/FlowEndCard';
+import type { FlowEnd } from '../net/flowEnds';
+import { SideShownContext } from './sideShown';
 import { PLACES } from './places';
 import { homeNeedsItem, needsQueue } from '../net/homeQueue';
 import { Shell } from './Shell';
@@ -269,5 +272,20 @@ describe('Home’s main area, a request', () => {
     draw({ item: 'n1/p2', approvals: [ask(), later], link: 'live', go });
     expect(go).not.toHaveBeenCalled();
     expect(main().querySelector('[data-needs-page]')?.textContent).toContain('+12 −3');
+  });
+});
+
+// t-15686: a flow's end is in Home's list; with the list folded it stands in the main area, whatever that shows, and never in both.
+describe('a flow that ends, on Home', () => {
+  const end: FlowEnd = { key: 'e', at: 'demo-login', sha: 'aa', projectId: 'demo-login', name: 'bugs', over: false, endsAtMs: 9, sinceMs: 0, tasks: 1 };
+  const home = PLACES.find((x) => x.id === 'home')!;
+  const { Main, Second } = home as { Main: React.ComponentType<PlaceProps>; Second: React.ComponentType<PlaceProps> };
+  it.each([['a request', homeNeedsItem('n1/p1'), true], ['the Overview', 'overview', true], ['a request', homeNeedsItem('n1/p1'), false], ['the Overview', 'overview', false]])('beside %s (%s), list shown: %s', (_, item, listed) => {
+    const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [ask()], attention: [], changed: [], flowEnds: 1, messages: [], boards: [], projects: [], now: 0, link: 'live' };
+    const props = { state, sources: {}, actions: { openAgent: () => {} }, nav: { place: 'home', item, go: vi.fn() }, host: {} } as unknown as PlaceProps;
+    act(() => root.render(<AnswerHoldsProvider listed={['n1/p1']}><FlowEnds.Provider value={{ ends: [end], onOpen: () => {} }}><SideShownContext.Provider value={listed}>
+      {listed && <Second {...props} />}<div data-main=""><Main {...props} /></div></SideShownContext.Provider></FlowEnds.Provider></AnswerHoldsProvider>));
+    expect(host.querySelectorAll('[data-flow-end]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-main] [data-flow-end]')).toHaveLength(listed ? 0 : 1);
   });
 });

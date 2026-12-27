@@ -6,6 +6,7 @@ import { type AgentTileModel, type UiState, endedWithError, machineKey } from '.
 import { foldProjectId } from '../terminal/typingGrant';
 import { inUnit } from './time';
 import { detailText, saysNothing } from './tool';
+import type { FlowEnd } from './flowEnds';
 import type { PairCard } from './pairing';
 import { type ApprovalModel, type MachineModel, visible } from './view';
 
@@ -69,6 +70,8 @@ export type AttentionItem =
   | { kind: 'agent'; key: string; agent: AgentTileModel; sinceMs?: number }
   // ADR-0065: a machine that asks to join. It is always reviewed in its full card: the owner compares the number, so it has no inline answer.
   | { kind: 'pair'; key: string; card: PairCard };
+// t-15686: what the window's title, sounds and notifications tell of: the above, and the owner's flows that end soon or have ended.
+export type NoticeItem = AttentionItem | { kind: 'flow'; key: string; end: FlowEnd };
 
 // What needs the user, most urgent first: requests that will lapse soonest, then requests without a known expiry, then agents waiting
 // in their terminals, each group the longest-waiting first. An agent with a request open is one thing that needs you, not two.

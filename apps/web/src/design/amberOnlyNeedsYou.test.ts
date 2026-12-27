@@ -29,6 +29,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'design/parts/panes.css': { uses: 2, why: 'the rail alert badge and the terminal bell' },
   'components/kit/KitGallery.tsx': { uses: 4, why: 'the gallery shows the Needs you stat tile and request callout' },
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },
+  'components/FlowEndCard.tsx': { uses: 3, why: 'the Needs you word that a flow of the owner\'s ends soon or has ended: its icon, and its ground once tasks wait in an ended one (t-15686)' },
   'components/GiveRefusedCard.tsx': { uses: 1, why: 'the Needs you notice of a give that waits for the owner\'s OK to type (ADR-0155 Amendment B)' },
   'components/AttentionLayer.tsx': { uses: 1, why: 'the attention toast (the dialog is ApprovalRequest)' },
   'components/AskTimes.tsx': { uses: 1, why: 'the last minute a request waiting on the person has left, under its card\'s title and at its Needs you row\'s end (t-4156)' },

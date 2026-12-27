@@ -10,10 +10,11 @@ import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from './homeItem';
 // Home's items (`needs/<key>`, `review/<task>`, `overview`) live in ./homeItem, which the address table reads without this module's imports.
 export { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem, type HomeItem } from './homeItem';
 
-/** What needs you, as Home's icon and the status bar count it: every request, and every agent that waits without one (an agent once). */
-export function needsCount(s: { approvals: readonly ApprovalModel[]; fleet: readonly AgentTileModel[] }): number {
+/** What needs you, as Home's icon and the status bar count it: every request, and every agent that waits without one (an agent once),
+ *  and every flow whose end is told (t-15686). */
+export function needsCount(s: { approvals: readonly ApprovalModel[]; fleet: readonly AgentTileModel[]; flowEnds?: number }): number {
   const attention = needsAttention([...s.fleet]);
-  return attention.length + s.approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length;
+  return attention.length + s.approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (s.flowEnds ?? 0);
 }
 
 /** What needs the person, most urgent first (`attentionList`: requests and machines asking to join by when they run out, then agents

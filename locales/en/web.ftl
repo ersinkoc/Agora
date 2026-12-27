@@ -5955,6 +5955,22 @@ flow-line-budget-spent = { $tasks ->
 flow-line-expired = Its time ran out at { $time }.
 flow-line-stopped = Stopped at { $time }.
 flow-line-dismiss = Hide this line
+# t-15686: Needs you, a flow of the owner's that ends soon or has ended.
+flow-end-soon = The flow { $name } ends at { $time }
+flow-end-soon-line = { $count ->
+    [0] No task is in it now.
+    [one] It has one task in hand.
+   *[other] It has { $count } tasks in hand.
+}
+flow-end-over = The flow { $name } has ended
+flow-end-over-line = { $count ->
+    [0] No task waits in it.
+    [one] One task waits in it.
+   *[other] { $count } tasks wait in it.
+}
+flow-end-open = Open flow
+notify-body-flow-soon = A flow ends soon
+notify-body-flow-over = A flow has ended
 flow-facts-earlier = set up before this window opened
 flow-line-budget-spent-all = It took all its tasks. Work already given stays with its agents.
 flow-known-earlier = Set up before this window opened. Its limits, parts and end show here when it next changes.
