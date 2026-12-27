@@ -2913,6 +2913,60 @@ pub(super) mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two statements close together reach the machine the other way round: it keeps the newer one and refuses the older, and that is no
+    /// machine ahead of its hub. One that keeps more than the hub ever stated is.
+    #[test]
+    fn a_statement_overtaken_on_its_way_is_no_refusal() {
+        use agora_protocol::v1 as v;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let text = |s: &str| v::param_value::Value::Str(s.into());
+        let number = v::param_value::Value::Int;
+        let param = |value| v::ParamValue { value: Some(value) };
+        let refused = |kept: i64, stated: i64| v::CommandResponse {
+            result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                code: "team.grant_refused".into(),
+                params: [
+                    ("reason".to_string(), param(text("version"))),
+                    ("kept_version".to_string(), param(number(kept))),
+                    ("team_version".to_string(), param(number(stated))),
+                ]
+                .into(),
+            })),
+            ..Default::default()
+        };
+        let taken = v::CommandResponse {
+            result: Some(v::command_response::Result::Ok(v::CommandOk::default())),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Both stated, 3 before 4; the machine answers 4 first, then 3.
+        let both = |third: v::CommandResponse, fourth: v::CommandResponse| {
+            runtime.block_on(async {
+                let (tx3, rx3) = tokio::sync::oneshot::channel();
+                let (tx4, rx4) = tokio::sync::oneshot::channel();
+                hub.await_statement_answer("n1", "p", 3, rx3, Vec::new());
+                hub.await_statement_answer("n1", "p", 4, rx4, Vec::new());
+                for (tx, answer) in [(tx4, fourth), (tx3, third)] {
+                    tx.send(answer).unwrap();
+                    for _ in 0..50 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+            });
+            crate::audit::Audit::new(hub.store())
+                .list(0, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.action == "TeamStatement")
+                .count()
+        };
+        assert_eq!(both(refused(4, 3), taken), 0, "the hub is at 4 itself");
+        assert_eq!(both(refused(9, 3), refused(9, 4)), 2, "it keeps 9");
+    }
+
     /// ADR-0174: a machine's refusal of the hub's team is recorded once as the hub's `TeamStatementRefused` and kept for the owner's
     /// window; a statement it takes clears it; a refusal said again after the hub's start, or a take with nothing to clear, records
     /// nothing; forgetting the machine clears what it refused.

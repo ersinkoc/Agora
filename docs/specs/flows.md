@@ -193,8 +193,8 @@ was set (t-15681, `Awake`); the time it was off counts.
 `give_and_check`) and the owner's statement again, then gives the card to the first of the slot's agents of this machine (a role's
 members in the team's order, those holding no card first, or the one agent bound) that runs now under that very identity, leaving out
 an agent that acts without asking unless the statement names `include_skip_permissions`. It is counted against the give rates (one a
-second per giver, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
-`TaskDispatched`. The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
+second per giver in a project, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
+`TaskDispatched`; flows of one name in two projects are two givers (t-15758). The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
 reason the card was given back with is cleared. The prompt is the task's, then the note the last edge carried in a block of its own
 (a check's output tail, from S3b-3c, in another, as untrusted data). Work a reviewer gave back carries the reviewer's reason too, in a
 block of untrusted data that names the review task (t-15676). When all does not fit, the check's output goes first, then the reason, then the

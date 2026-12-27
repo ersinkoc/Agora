@@ -13,7 +13,8 @@ use agora_protocol::{Error, ErrorCode};
 use super::policy::LeaderGive as Policy;
 use crate::mesh_server::{LeaderGive, LeaderGives, LeaderTransfer};
 
-/// ADR-0155 decision 3: at most one give a second per leader, and 30 a minute per project.
+/// ADR-0155 decision 3: at most one give a second per leader, and 30 a minute per project. A leader leads one project; a flow is named by
+/// its owner, who may give the flows of several projects one name (a recipe's), so the project belongs to who gives.
 const PER_LEADER_MS: u64 = 1_000;
 const PER_PROJECT: usize = 30;
 const MINUTE_MS: u64 = 60_000;
@@ -21,16 +22,17 @@ const MINUTE_MS: u64 = 60_000;
 /// The gives counted against the rates.
 #[derive(Default)]
 pub(super) struct Rates {
-    last_by_leader: HashMap<AgentId, u64>,
+    last_by_leader: HashMap<(AgentId, String), u64>,
     by_project: HashMap<String, VecDeque<u64>>,
 }
 
 impl Rates {
     /// Whether a give by `leader` in `project` at `now` stays within the rates; counted when it does.
     pub(super) fn take(&mut self, leader: &AgentId, project: &str, now: u64) -> bool {
+        let giver = (leader.clone(), project.to_string());
         if self
             .last_by_leader
-            .get(leader)
+            .get(&giver)
             .is_some_and(|last| now.saturating_sub(*last) < PER_LEADER_MS)
         {
             return false;
@@ -46,7 +48,7 @@ impl Rates {
             return false;
         }
         gives.push_back(now);
-        self.last_by_leader.insert(leader.clone(), now);
+        self.last_by_leader.insert(giver, now);
         true
     }
 }
@@ -430,6 +432,9 @@ mod tests {
             "another leader is not held back by it"
         );
         assert!(r.take(&a, "p", 2_000));
+        let flow = AgentId::new("flow:dev-review");
+        assert!(r.take(&flow, "p", 3_000) && r.take(&flow, "q", 3_000));
+        assert!(!r.take(&flow, "q", 3_500), "a second one there");
         // The project's minute: 30 in all.
         let mut r = Rates::default();
         for i in 0..30u64 {

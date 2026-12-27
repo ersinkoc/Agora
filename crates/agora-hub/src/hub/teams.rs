@@ -153,6 +153,8 @@ type Owed = std::collections::HashMap<(String, String), Option<(u64, u64)>>;
 pub(crate) struct StatementAnswers {
     pub(super) waiting: std::sync::atomic::AtomicUsize,
     said: Mutex<std::collections::HashMap<(String, String), (u64, u64)>>,
+    /// The version stated last, by (project, machine): two statements close together may reach the machine the other way round.
+    sent: Mutex<std::collections::HashMap<(String, String), u64>>,
     /// ADR-0174: per (folded project, machine), the last answer the window's record (`TeamStatementRefused`) still has to take: a
     /// refusal `Some((kept, stated))` or a statement taken `None`. Written by the serving hub's loop ([`Hub::write_team_refusals`]).
     owed: Mutex<Owed>,
@@ -201,6 +203,15 @@ impl StatementAnswers {
             param("kept_version").unwrap_or(0),
             param("team_version").unwrap_or(stated),
         );
+        // Overtaken on its way by the next one, which the machine has: the hub lost nothing, and that one's answer says how it stands.
+        let last = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        if last
+            .get(&key)
+            .is_some_and(|last| *last > stated && *last >= pair.0 && pair.0 > 0)
+        {
+            return;
+        }
+        drop(last);
         if said.get(&key) == Some(&pair) {
             return;
         }
@@ -236,6 +247,15 @@ impl StatementAnswers {
 const MAX_SAID_REFUSALS: usize = 4096;
 
 impl StatementAnswers {
+    /// The statement of `project` at `version` goes to `node`, after every one stated before it.
+    fn stating(&self, project: &str, node: &str, version: u64) {
+        let key = (project.to_string(), node.to_string());
+        let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.len() < MAX_SAID_REFUSALS || sent.contains_key(&key) {
+            sent.insert(key, version);
+        }
+    }
+
     /// ADR-0174: `node`'s last answer about `project` (a refusal's pair, or `None` for a statement taken) is owed to the record; a later
     /// answer replaces one not written yet. At most [`MAX_SAID_REFUSALS`] are owed at once.
     fn owe(&self, project: &str, node: &str, refusal: Option<(u64, u64)>) {
@@ -254,6 +274,10 @@ impl StatementAnswers {
 
     /// ADR-0174: a forgotten machine's refusals are neither said again nor owed (its record is cleared by the forget itself).
     pub(super) fn forget_node(&self, node: &str) {
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, n), _| n != node);
         self.said
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -751,6 +775,7 @@ impl Hub {
             return;
         };
         let answers = Arc::clone(&self.statement_answers);
+        answers.stating(project, node, stated);
         if answers.waiting.fetch_add(1, Ordering::AcqRel) >= MAX_WAITING_ANSWERS {
             answers.waiting.fetch_sub(1, Ordering::AcqRel);
             return;
