@@ -61,6 +61,9 @@ const STEPS_PER_PASS: usize = 16;
 const GIVE_RETRY_MS: u64 = 5_000;
 const GIVE_RETRY_MAX_MS: u64 = 60_000;
 
+/// t-15712: how long the runner waits before it sends a check again that its machine could not begin.
+const CHECK_AGAIN_MS: u64 = 30_000;
+
 /// t-15684: how long the runner waits before it loads a board of an enabled flow again that could not be loaded.
 const LOAD_RETRY_MS: u64 = 30_000;
 
@@ -206,10 +209,16 @@ pub(crate) fn checked_of(
             Checked::Lost
         }
         // Only the words a card can say are taken from the machine's answer, never its text.
-        Some(command_response::Result::Err(e)) => Checked::Refused(
+        // t-15712: the agent, or everything there, is being paused (ADR-0210).
+        Some(command_response::Result::Err(e))
+            if e.code == agora_protocol::ErrorCode::AgentPausing.as_str() =>
+        {
+            Checked::NotNow
+        }
+        Some(command_response::Result::Err(e)) => Checked::refused(
             (e.code == agora_protocol::ErrorCode::FlowCheckRefused.as_str())
                 .then(|| match e.params.get("reason")?.value.as_ref()? {
-                    v1::param_value::Value::Str(s) => agora_mesh::flow_drive::CheckRefusal::of(s),
+                    v1::param_value::Value::Str(s) => Some(s.as_str()),
                     v1::param_value::Value::Int(_) => None,
                 })
                 .flatten(),
@@ -324,6 +333,8 @@ pub(crate) struct FlowGives {
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
     /// t-15681: which shared flows stand still, what each leader was told of it, and the notices still owed.
     standing: Mutex<agora_mesh::flow_stand::Standing>,
+    /// t-15712: the reviews that wait before they go to the agent that left them again.
+    spaced: Mutex<agora_mesh::flow_stand::Spaced>,
     /// t-15681: the flows in force as [`Hub::flow_read`] read them.
     read: Mutex<ReadFlows>,
     /// t-15681: the last thing a flow could not do, so a full disk is said once, not each second; forgotten when it takes a step.
@@ -2104,8 +2115,10 @@ impl Hub {
             agora_mesh::flow_drive::Checked::Ran { outcome: true, .. } => "passed",
             agora_mesh::flow_drive::Checked::Ran { .. } => "failed",
             agora_mesh::flow_drive::Checked::Refused(_) => "refused there",
+            agora_mesh::flow_drive::Checked::NotNow => "put off there",
             agora_mesh::flow_drive::Checked::Lost => "lost",
         };
+        let not_now = answer == agora_mesh::flow_drive::Checked::NotNow;
         let mut run = before.run.clone();
         let kept_answer = answer.clone();
         let keep = |hub: &Self| {
@@ -2139,7 +2152,29 @@ impl Hub {
         let done = self.flow_set(project, &before, run, taken);
         let bodies = flow_step_bodies(project, name, &before.by, &done.taken, now_ms);
         match self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
-            Ok(()) => crate::log_line!("flow: {project} {name}: check {what}"),
+            Ok(()) => {
+                crate::log_line!("flow: {project} {name}: check {what}");
+                // t-15712: asked again after a while, not at every pass: each time the check is written as sent.
+                if let Some((_, now)) = self
+                    .boards
+                    .flow_by(project, &kept.sha256)
+                    .filter(|_| not_now)
+                {
+                    self.flow_gives
+                        .pending
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(
+                            (project.to_string(), kept.sha256),
+                            PendingGive {
+                                before: now.run,
+                                reference: None,
+                                at_ms: now_ms,
+                                until_ms: now_ms + CHECK_AGAIN_MS,
+                            },
+                        );
+                }
+            }
             Err(e) => {
                 self.boards.restore(project, checkpoint);
                 keep(self);
@@ -2506,8 +2541,18 @@ impl Hub {
         let id_of =
             |i: &AgentIdentity| crate::projection::qualified(i.node.as_str(), i.agent.as_str());
         let candidates: Vec<String> = reachable.iter().map(|(i, _)| id_of(i)).collect();
+        // t-15712: the agent that left this review without a word, while it is not to be asked again yet.
+        let left = self
+            .flow_gives
+            .spaced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .holds(project, kept.sha256, &give.after, now_ms)
+            .then_some(before.run.given_agent.as_deref())
+            .flatten();
         let askable: Vec<String> = reachable
             .iter()
+            .filter(|(i, _)| !left.is_some_and(|agent| agent == id_of(i)))
             .filter(|(i, a)| !self.route_spent(g, project, i.node.as_str(), a, now_ms))
             .map(|(i, _)| id_of(i))
             .collect();
@@ -2544,6 +2589,8 @@ impl Hub {
         let Some(target) = target else {
             if reachable.is_empty() {
                 self.give_waits(project, name, &give.task, "agent");
+            } else if left.is_some() {
+                self.give_waits(project, name, &give.task, "again");
             } else {
                 self.give_waits(project, name, &give.task, "plan_limit");
                 self.tell_spent(project, statement, &give.task, now_ms);

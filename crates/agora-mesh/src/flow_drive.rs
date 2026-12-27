@@ -196,17 +196,22 @@ impl FlowRuntime {
     /// t-15681: the machine slept or its clock was set ([`crate::flow_stand::Awake::parted`]): a run that waits for a card its agent holds
     /// waits that much longer. `None` when no wait counts now.
     pub fn slept(&self, parted_ms: i64, mesh: &Mesh, project: &str) -> Option<Self> {
-        let card = match self.run.as_ref()?.given_to {
-            Holder::Task => self.task.as_deref()?,
-            Holder::Review => self.review_task.as_deref()?,
-        };
-        holder_of(mesh, project, card)?;
         let mut after = self.clone();
         let run = after.run.as_mut().filter(|r| r.paused.is_none())?;
-        let Phase::Waiting { since_ms } = &mut run.phase else {
-            return None;
+        let since = match &mut run.phase {
+            Phase::Waiting { since_ms } => {
+                let card = match run.given_to {
+                    Holder::Task => self.task.as_deref()?,
+                    Holder::Review => self.review_task.as_deref()?,
+                };
+                holder_of(mesh, project, card)?;
+                since_ms
+            }
+            // A check's time counts the machine's hours awake too (t-14364), so its answer is not late for a sleep.
+            Phase::CheckSent { at_ms, .. } => at_ms,
+            _ => return None,
         };
-        *since_ms = since_ms.saturating_add_signed(parted_ms);
+        *since = since.saturating_add_signed(parted_ms);
         Some(after)
     }
 
@@ -328,8 +333,21 @@ pub enum Checked {
     Ran { outcome: bool, tail: Option<String> },
     /// The machine refused it, or it ran past its time there; with the reason when it is one a card can say.
     Refused(Option<CheckRefusal>),
+    /// t-15712: the machine cannot run it now and may later: the run asks again after a while.
+    NotNow,
     /// No answer will come (none in time, or the link to its machine went): as after a restart, the check is not sent again by itself.
     Lost,
+}
+
+impl Checked {
+    /// A machine's refusal, by the reason of its `flow.check_refused` (`None` for any other refusal). `busy`: it runs another check of
+    /// that agent.
+    pub fn refused(reason: Option<&str>) -> Self {
+        match reason {
+            Some("busy") => Self::NotNow,
+            reason => Self::Refused(reason.and_then(CheckRefusal::of)),
+        }
+    }
 }
 
 /// Takes the answer to the check `run_id` into `rt`'s run, only while the flow runs and its run waits on that check, unpaused. A check
@@ -375,6 +393,10 @@ pub fn check_answered(
         Checked::Refused(why) => {
             run.refuse_check();
             rt.refused_why = why;
+            Some(Vec::new())
+        }
+        Checked::NotNow => {
+            run.check_not_begun(&mut rt.used);
             Some(Vec::new())
         }
         Checked::Lost => {
@@ -1458,8 +1480,14 @@ mod stop_tests {
                 agent: AgentId::new(name),
                 first_run: RunId::new([at as u8 + 1; 16]),
             };
-            crate::broker::team::set_role(&mut team, at as u64, &identity, Some(Role::Developer), None)
-                .unwrap();
+            crate::broker::team::set_role(
+                &mut team,
+                at as u64,
+                &identity,
+                Some(Role::Developer),
+                None,
+            )
+            .unwrap();
         }
         for (to, goes_on) in [("b", true), ("x", false)] {
             let mut mesh = Mesh::new(Limits::default());
@@ -1526,6 +1554,21 @@ mod stop_tests {
                 assert_eq!(said, ["handed_on"]);
                 let again = decide(&step, &after, &mesh, &mut || None, &mut Vec::new());
                 assert!(matches!(again, Decision::Wait), "{again:?}");
+                // t-15712: neither a wait nor a check that is out counts the time its machine slept.
+                let mut out = after.clone();
+                out.run.as_mut().unwrap().phase = Phase::CheckSent {
+                    run_id: [9; 16],
+                    at_ms: 100,
+                };
+                for (rt, moved) in [(&after, 501), (&out, 600)] {
+                    let slept = rt.slept(500, &mesh, "p").unwrap().run.unwrap();
+                    let (Phase::Waiting { since_ms: at } | Phase::CheckSent { at_ms: at, .. }) =
+                        slept.phase
+                    else {
+                        panic!("{slept:?}");
+                    };
+                    assert_eq!(at, moved);
+                }
             } else {
                 assert_eq!((after.task, after.run), (None, None));
             }

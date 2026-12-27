@@ -197,7 +197,9 @@ second per giver, 30 a minute per project, shared with leaders) as `flow:<name>`
 reason the card was given back with is cleared. The prompt is the task's, then the note the last edge carried in a block of its own
 (a check's output tail, from S3b-3c, in another, as untrusted data).
 
-- No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once).
+- No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once). So does a
+  review whose free agent did the work itself while another reviewer is busy (t-15712). A review its agent let go without a word goes to
+  that same agent again only after 5, 10 and 20 seconds, on both boards.
 - The policy, or only agents that act without asking: the run pauses (refused), as does a claim the board refuses (the card not open,
   waiting on another).
 - A card open again with no reason after the flow gave it (its prompt did not reach the agent, or a person took it back) is read as
@@ -232,7 +234,11 @@ reason the card was given back with is cleared. The prompt is the task's, then t
 run last gave its card to: the task's, or its review task's. That agent holds the card or reported it with no decision yet; a check
 of a finished or open card is refused (`checkout`). The check sees that checkout as it is when it runs: work the agent went on with
 there since its report is part of it (agent-224). The run is written as having sent the check, under a fresh `run_id`, before the
-check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost). The answer comes back on the
+check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost).
+So does one that got no answer five minutes after its own time limit, the time its machine slept left out (t-15712). No check starts while
+its machine, project or agent is being paused (ADR-0210): the run waits. On a shared board the agent's machine answers the request with
+`agent.pausing`; that, and a check of that agent already running there (`busy`), is "not now": the request leaves the hour's count, and
+the hub asks again after 30 seconds (t-15712). The answer comes back on the
 check's own thread and the next step takes it, only for the check the run waits on, once: its outcome picks the `branch`'s way, and
 an edge with `tail = true` keeps the output tail for the next give's prompt. If the board write fails, the next pass tries the same
 answer again only if the run still waits for it, without running the check again. A check this machine refuses or that runs past its time

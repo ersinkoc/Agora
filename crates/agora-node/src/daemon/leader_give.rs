@@ -161,6 +161,13 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
         })
     }
 
+    fn pausing(&self, project: &str, agent: &str) -> bool {
+        self.ctx.upgrade().is_some_and(|ctx| {
+            let sup = ctx.sup();
+            sup.pauses().holds_project(project) || sup.pauses().holds_agent(agent)
+        })
+    }
+
     fn pins_state(
         &self,
         project: &str,

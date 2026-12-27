@@ -446,6 +446,40 @@ fn checking_with(tag: &str, rest: &str) -> (Stand, String, [u8; 16]) {
     (s, task, id)
 }
 
+/// t-15712: a machine that is being paused, or runs another check of that agent, does not begin the check: the run is not paused, the
+/// check does not count against the hour, and it is asked again half a minute later.
+#[test]
+fn a_check_its_machine_cannot_begin_now_is_asked_again_later() {
+    use agora_mesh::flow_drive::Checked;
+    let (mut s, _task, id) = checking("not-now");
+    let said = |e: Error| v::CommandResponse {
+        result: Some(v::command_response::Result::Err(e.to_info())),
+        ..Default::default()
+    };
+    for e in [
+        Error::new(ErrorCode::AgentPausing),
+        Error::new(ErrorCode::FlowCheckRefused).with("reason", "busy"),
+    ] {
+        assert_eq!(crate::hub::checked_of(Some(&said(e)), &id), Checked::NotNow);
+    }
+    // The machine slept while the check was out: its sending time moves, the hour's count keeps the old one.
+    s.hub.flows_slept(500);
+    s.hub.check_came_back(&id);
+    s.hub
+        .flow_check_answered("p", id, Checked::NotNow, s.now + 3_000);
+    let run = s.run();
+    assert_eq!(run.run.as_ref().unwrap().paused, None);
+    assert!(run.used.checks.is_empty(), "not counted");
+    s.drive(4_000);
+    s.drive(32_000);
+    assert!(s.sent().1.is_empty(), "not at every pass");
+    s.drive(33_000);
+    let (_, checks) = s.sent();
+    assert_eq!(checks.len(), 1);
+    assert_ne!(checks[0].run_id, id);
+    s.end();
+}
+
 /// H2: a check's answer the hub could not store is not lost: once the store writes again, the run goes on with that very answer,
 /// however long it took.
 #[test]
@@ -754,6 +788,61 @@ fn stop(s: &Stand, sha256: &[u8]) {
         .shared_flow_command(&stop, "owner", s.now)
         .unwrap()
         .unwrap();
+}
+
+/// t-15712: the only agent that may review lets the review go without a word (its prompt did not reach it): it is asked again after 5, 10
+/// and 20 seconds, not at every pass.
+#[test]
+fn a_review_left_without_a_word_goes_to_the_same_agent_after_a_while() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("left", &rest, both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let author = s.run().given_agent.unwrap();
+    let of = |agent: &str| -> (String, String) {
+        let (node, agent) = agent.split_once('/').unwrap();
+        (node.into(), agent.into())
+    };
+    let (node, agent) = of(&author);
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call(&node, &agent, "task_complete", &report)));
+    let mut given = Vec::new();
+    for at in 2..60 {
+        s.drive(at * 1_000);
+        let sent = s.sent().0;
+        for (node, d) in sent {
+            let id = &d.task_id;
+            let claim = format!(r#"{{"task_id":"{id}"}}"#);
+            let before = s.run();
+            let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+            let now = s.now + at * 1_000;
+            if format!("{node}/{}", d.agent_id) == author {
+                assert!(!done(&a), "nobody reviews their own work");
+                let no = GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new());
+                s.hub
+                    .flow_give_answered("p", &d.dispatch_ref, &before, no, now);
+                continue;
+            }
+            assert!(done(&a), "{:?}", a.verdict);
+            given.push(at);
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Done, now);
+            assert!(s
+                .hub
+                .boards
+                .release_for_test("p", id, &format!("{node}/{}", d.agent_id)));
+        }
+    }
+    let waits: Vec<u64> = given.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(waits, [6, 11, 21], "given at {given:?}");
+    s.end();
 }
 
 /// H7: `take` from To do takes a card of To do, never one of the Backlog.

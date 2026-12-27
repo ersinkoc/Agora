@@ -44,6 +44,55 @@ impl Awake {
     }
 }
 
+/// The first wait of [`Spaced`]; twice as long each time.
+pub const AGAIN_MS: u64 = 5_000;
+
+/// t-15712: a review its agent left without a word goes to that same agent again only after a while, twice as long each time, so that a
+/// machine that cannot type for a moment does not use up the tries. Another agent of the slot is asked at once. In memory: after a
+/// restart the wait starts again.
+#[derive(Debug, Default)]
+pub struct Spaced {
+    waits: BTreeMap<Key, Again>,
+}
+
+#[derive(Debug)]
+struct Again {
+    task: String,
+    times: u32,
+    at_ms: u64,
+}
+
+impl Spaced {
+    /// Whether the give that makes the run `rt` (the board's own run may still stand at the wait before it) waits at `now_ms` before it
+    /// may go to the agent that left it.
+    pub fn holds(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        rt: &FlowRuntime,
+        now_ms: u64,
+    ) -> bool {
+        let key = (project.to_string(), sha256);
+        let times = rt.run.as_ref().map_or(0, |run| run.times_left());
+        let (Some(task), 1..) = (rt.task.as_deref(), times) else {
+            self.waits.remove(&key);
+            return false;
+        };
+        let fresh = || Again {
+            task: task.to_string(),
+            times,
+            at_ms: now_ms,
+        };
+        let wait = self.waits.entry(key).or_insert_with(fresh);
+        if wait.task != task || wait.times != times {
+            *wait = fresh();
+        }
+        let long = AGAIN_MS << (times - 1).min(5);
+        // A clock set back never makes it longer.
+        now_ms >= wait.at_ms && now_ms < wait.at_ms.saturating_add(long)
+    }
+}
+
 /// The cause a flow stands still for: the task, the step and the word (a pause's [`FlowRuntime::paused_why`], or `ungiven`).
 type Cause = (String, usize, &'static str);
 
@@ -289,6 +338,25 @@ mod tests {
             Some(-3_600_000),
             "set back an hour"
         );
+    }
+
+    #[test]
+    fn a_review_left_without_a_word_waits_longer_each_time_for_the_same_agent() {
+        use agora_core::flow_run::EdgeKey;
+        let (_, mut rt) = standing_at_a_give();
+        let mut s = Spaced::default();
+        assert!(!s.holds(P, SHA, &rt, 1_000), "never left");
+        let mut now = 10_000;
+        for (times, long) in [(1, 5_000), (2, 10_000), (3, 20_000)] {
+            let run = rt.run.as_mut().unwrap();
+            run.step = 1;
+            run.loops.insert((1, EdgeKey::GivenBack), times);
+            assert!(s.holds(P, SHA, &rt, now));
+            assert!(s.holds(P, SHA, &rt, now + long - 1));
+            assert!(!s.holds(P, SHA, &rt, now + long));
+            assert!(!s.holds(P, SHA, &rt, now - 1), "the clock was set back");
+            now += 100_000;
+        }
     }
 
     #[test]

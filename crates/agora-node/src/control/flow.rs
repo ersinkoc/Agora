@@ -2301,6 +2301,10 @@ next = "take"
     /// or the refusal set here is the answer.
     #[derive(Default)]
     struct ClaimFirst {
+        /// The machine's project is being paused (ADR-0210).
+        pausing: std::sync::atomic::AtomicBool,
+        /// Every agent but the last candidate is busy.
+        only_last: std::sync::atomic::AtomicBool,
         /// ADR-0185 step 09c: whether the owner's pins hold, as the daemon would say (a pinned flow gives and checks only while they do).
         pins: std::sync::atomic::AtomicBool,
         /// ADR-0185 step 10: the pre-step guard sees no stale pin (so a test can reach the give's and the check's own pin checks), and, with
@@ -2325,7 +2329,13 @@ next = "take"
             if let Some(refusal) = *self.refusal.lock().unwrap() {
                 return Err(refusal);
             }
-            let agent = g.candidates.first().ok_or(Wait("agent"))?.agent.clone();
+            let last = self.only_last.load(std::sync::atomic::Ordering::SeqCst);
+            let free = if last {
+                g.candidates.last()
+            } else {
+                g.candidates.first()
+            };
+            let agent = free.ok_or(Wait("agent"))?.agent.clone();
             let claim = (g.claim)(g.project, &agent).map_err(|_| Wait("claim"))?;
             if let Some(file) = self.store.lock().unwrap().as_ref() {
                 self.after_claim
@@ -2335,6 +2345,10 @@ next = "take"
             }
             self.prompts.lock().unwrap().push(claim.prompt);
             Ok(agent)
+        }
+
+        fn pausing(&self, _: &str, _: &str) -> bool {
+            self.pausing.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         fn pins_state(
@@ -3478,6 +3492,9 @@ next = "take"
                     .unwrap();
                 now += 1000;
                 n.mesh.drive_flows(now, &mut cache);
+                // t-15712: the same agent is asked again only after a while.
+                now += 20_000;
+                n.mesh.drive_flows(now, &mut cache);
             }
             // The work's give, then each give of the review.
             assert_eq!(gives.prompts.lock().unwrap().len(), 1 + gives_made, "{tag}");
@@ -3498,6 +3515,117 @@ next = "take"
             n.mesh.drive_flows(now, &mut cache);
             assert_eq!(flow_notices(&n, "a").len(), 1, "told once");
         }
+    }
+
+    /// t-15712 (ADR-0210): while the machine is being paused no check starts; the run waits, unpaused, and is checked once that is over.
+    #[test]
+    fn no_check_starts_while_the_machine_is_being_paused() {
+        let (n, gives, checks, _, _) = checking("flow-check-pausing", "exit 0");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        gives
+            .pausing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..3 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        }
+        let run = stored_flow(&n)["run"].clone();
+        assert_ne!(run["phase"]["kind"], "check_sent", "{run}");
+        assert!(run.get("paused").is_none(), "{run}");
+        assert_eq!(checks.running(), 0);
+        gives
+            .pausing
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(flow_notices(&n, "a"), ["[flow checked] Passed."]);
+    }
+
+    /// t-15712: of two reviewers one is busy and the other wrote the work. The give waits for the busy one; before, the board's no to the
+    /// author paused the run for its owner.
+    #[test]
+    fn a_review_waits_for_the_reviewer_that_is_busy_when_the_free_one_wrote_the_work() {
+        let n = led("flow-author-free");
+        guarded(&n);
+        for (at, (agent, first, run)) in [("a", 1, [0xa1; 16]), ("b", 2, [0xb1; 16])]
+            .into_iter()
+            .enumerate()
+        {
+            n.run(set(
+                at as u64 + 1,
+                who(agent, first),
+                &run,
+                v1::TeamRole::Reviewer,
+            ))
+            .unwrap();
+        }
+        let developer = v1::FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(To::Agent(who("b", 2))),
+        };
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            REVIEWED.into(),
+            vec![developer, role("reviewer", v1::TeamRole::Reviewer)],
+            3,
+            |s| s.name = "reviewed".into(),
+        );
+        info(&n, enable).unwrap();
+        let gives = Arc::new(ClaimFirst::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        let now = crate::grants::now_ms();
+        let (_, mut cache) = work_reported(&n, now);
+        gives
+            .only_last
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        let flow = stored(&n)["flows"][0].clone();
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        gives
+            .only_last
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        let review = stored(&n)["flows"][0]["review_task"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+    }
+
+    /// t-15712: the only reviewer's prompt never reaches it, and the review comes back without a word: it goes to that reviewer again after
+    /// 5 seconds, then after 10, so three tries are not used up in three seconds.
+    #[test]
+    fn a_review_that_did_not_reach_its_only_reviewer_is_given_again_after_a_while() {
+        let (n, _gives) = reviewing("flow-review-again", reviewer_a());
+        let now = crate::grants::now_ms();
+        let (_, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+        let mut at = now + 3000;
+        for wait in [5_000, 10_000] {
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    assert!(m.task_release(&AgentId::new("a"), &review));
+                    Ok(())
+                })
+                .unwrap();
+            for early in [0, 1_000, wait - 1] {
+                n.mesh.drive_flows(at + early, &mut cache);
+                assert_eq!(holder(&n, &review), None, "after {early} of {wait}");
+            }
+            n.mesh.drive_flows(at + wait, &mut cache);
+            assert_eq!(holder(&n, &review).as_deref(), Some("a"), "after {wait}");
+            at += wait + 1_000;
+        }
+        assert!(stored_flow(&n)["run"].get("paused").is_none());
     }
 
     /// t-15681: a pause is told to the project's leader once, on a machine's own board as it is run: here the time the owner gave

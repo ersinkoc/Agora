@@ -99,6 +99,11 @@ pub(crate) trait FlowGives: Send + Sync {
     /// made only while they do.
     fn pins_hold(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> bool;
 
+    /// t-15712: whether `agent`, or everything in `project`, is being paused now (ADR-0210): a check starts nothing there.
+    fn pausing(&self, _project: &str, _agent: &str) -> bool {
+        false
+    }
+
     /// ADR-0185 step 10: [`Self::pins_hold`] with the reason told apart: a definite mismatch, or a pinned run just not seen running now.
     fn pins_state(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> PinState {
         if self.pins_hold(project, enable) {
@@ -193,6 +198,8 @@ pub(crate) struct FlowCache {
     missing: HashMap<FlowKey, (Option<PinSeal>, u64)>,
     /// t-15681: which flows stand still, what the leader was told of it, and the notices still owed.
     standing: agora_mesh::flow_stand::Standing,
+    /// t-15712: the reviews that wait before they go to the agent that left them again.
+    spaced: agora_mesh::flow_stand::Spaced,
 }
 
 impl FlowCache {
@@ -807,6 +814,17 @@ impl MeshServer {
             }
             return false;
         };
+        // t-15712: nor while its machine is being paused: the run waits, and the check is made once that is over.
+        if self
+            .flow_gives
+            .get()
+            .is_some_and(|gives| gives.pausing(project, &c.request.agent_id))
+        {
+            if cache.waiting.insert(key(project, &sha256), "pausing") != Some("pausing") {
+                crate::log_line!("flow: {project} {name}: the check waits (pausing)");
+            }
+            return false;
+        }
         // t-15677: another flow's check of the same agent runs: this one waits for its end, never the owner.
         if checks.agent_busy(&c.request.agent_id) {
             if cache.waiting.insert(key(project, &sha256), "busy") != Some("busy") {
@@ -957,7 +975,7 @@ impl MeshServer {
                         // t-15677: it began and has no outcome: paused as a restart of the node pauses it.
                         Err(e) if crate::flow_checks::is_lost(e) => flow_drive::Checked::Lost,
                         // The node's own word for a check it did not run; any other refusal says only that it was one.
-                        Err(e) => flow_drive::Checked::Refused(crate::flow_checks::why_refused(e)),
+                        Err(e) => flow_drive::Checked::refused(crate::flow_checks::why_refused(e)),
                     };
                     flow_drive::check_answered(
                         &mut rt,
@@ -1041,14 +1059,30 @@ impl MeshServer {
             .map(|()| Step::Wrote(Vec::new()))
     }
 
+    /// Whether an agent of the give's slot, on this machine, may take its card by the board's rules.
+    fn another_may_claim(&self, g: &PendingGive) -> bool {
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        g.candidates
+            .iter()
+            .any(|c| mesh.check_task_claim(&c.agent, &g.task).is_ok())
+    }
+
     /// Makes the give `g` read under the board's lock: through the daemon's [`FlowGives`], with [`Self::flow_give_claim`] as its claim.
     /// Returns whether it wrote: the claim with the run, or the run paused because the give was refused here. A give that waits is
     /// tried again at the next pass, its reason logged once.
     fn give_flow(&self, g: PendingGive, now_ms: u64, cache: &mut FlowCache) -> bool {
         let name = g.statement.name.as_str();
         let project = g.project.as_str();
+        // t-15712: the agent that left this review without a word is not asked again yet; another one of the slot is.
+        let mut candidates = g.candidates.clone();
+        if cache.spaced.holds(project, g.sha256, &g.after, now_ms) {
+            candidates.retain(|i| g.before.given_agent.as_deref() != Some(i.agent.as_str()));
+        }
         let refusal = match self.flow_gives.get() {
             None => FlowGiveRefusal::Wait("starting"),
+            Some(_) if candidates.is_empty() && !g.candidates.is_empty() => {
+                FlowGiveRefusal::Wait("again")
+            }
             // ADR-0185 step 09c: a pinned flow gives only while the owner's pins hold; a stale pin waits for the owner, who confirms by
             // enabling the flow again with fresh pins (no other agent is ever given the card in its place).
             Some(gives)
@@ -1078,7 +1112,7 @@ impl MeshServer {
                     expires_at_ms: g.expires_at_ms,
                     statement: &g.statement,
                     pins: g.pinned.as_ref(),
-                    candidates: &g.candidates,
+                    candidates: &candidates,
                     now_ms,
                     claim: &mut claim,
                     claimed: &claimed,
@@ -1110,7 +1144,10 @@ impl MeshServer {
                     (_, Some(agora_protocol::ErrorCode::MeshRecipientUnknown)) => {
                         FlowGiveRefusal::Wait("agent")
                     }
-                    // The board refused the claim (the card is not open, it waits on another, the agent may not review it).
+                    // t-15712: the board refused the ones that were free (the work's own author among them), while another agent of the
+                    // slot could take the card and is busy or not running now: the give waits for that one.
+                    (_, Some(_)) if self.another_may_claim(&g) => FlowGiveRefusal::Wait("busy"),
+                    // The board refused the claim (the card is not open, it waits on another, no agent of the slot may review it).
                     (_, Some(_)) => FlowGiveRefusal::Refused("board"),
                     (Err(refusal), None) => refusal,
                     (Ok(_), None) => FlowGiveRefusal::Wait("agent"),

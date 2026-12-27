@@ -97,15 +97,13 @@ impl Refused {
     }
 }
 
-/// ADR-0169 Amendment E decision 6: the reason of a refusal the task's card can say; `None` for any other.
-pub(crate) fn why_refused(e: &Error) -> Option<agora_mesh::flow_drive::CheckRefusal> {
+/// ADR-0169 Amendment E decision 6: the reason of a check's refusal; `None` for any other.
+pub(crate) fn why_refused(e: &Error) -> Option<&str> {
     if e.code != ErrorCode::FlowCheckRefused {
         return None;
     }
     e.params.iter().find_map(|(k, v)| match v {
-        agora_protocol::ParamValue::Str(s) if k == "reason" => {
-            agora_mesh::flow_drive::CheckRefusal::of(s)
-        }
+        agora_protocol::ParamValue::Str(s) if k == "reason" => Some(s.as_str()),
         _ => None,
     })
 }

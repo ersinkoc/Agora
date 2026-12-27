@@ -1266,6 +1266,14 @@ impl super::MeshServer {
             Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", agora_protocol::handshake::FLOW_CHECK_V1)
         })?;
+        // t-15712 (ADR-0210): while this machine, the project or the agent is being paused no check begins; the hub asks again.
+        if self
+            .flow_gives
+            .get()
+            .is_some_and(|gives| gives.pausing(&run.project_id, &run.agent_id))
+        {
+            return Err(Error::new(ErrorCode::AgentPausing));
+        }
         checks.start(run, done)
     }
 

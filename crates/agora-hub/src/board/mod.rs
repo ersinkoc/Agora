@@ -852,6 +852,14 @@ impl Boards {
         }
     }
 
+    /// A claim that ends without a word, as when a give's prompt did not reach its agent.
+    #[cfg(test)]
+    pub(crate) fn release_for_test(&self, project: &str, task: &str, owner: &str) -> bool {
+        let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        g.get_mut(project)
+            .is_some_and(|mesh| mesh.task_release(&AgentId::new(owner), task))
+    }
+
     /// Refresh continuity holds before releasing claims and leases on startup.
     pub(crate) fn reconcile_runs(
         &self,

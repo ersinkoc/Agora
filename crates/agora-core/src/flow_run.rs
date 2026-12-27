@@ -31,6 +31,8 @@ pub const MAX_STEPS_PER_TASK: u32 = 500;
 pub const DEFAULT_CHECKS_PER_HOUR: u32 = 20;
 pub const MAX_CHECKS_PER_HOUR: u32 = 120;
 const HOUR_MS: u64 = 60 * 60 * 1000;
+/// t-15712: how long after its own time limit a check with no answer is counted lost. Longer than a writer's own wait for one.
+pub const CHECK_OVERDUE_MS: u64 = 5 * 60 * 1000;
 
 /// A flow's budget with the defaults filled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +301,22 @@ impl RunState {
     /// [`Runner::refused`], for a writer that met the refusal without the flow at hand.
     pub fn refuse_check(&mut self) {
         self.end_check(Pause::Refused);
+    }
+
+    /// t-15712: the machine did not begin the check now and may later (it is being paused, or runs another check of that agent): the run
+    /// stands at the check's step again, not paused, and the check does not count against the hour.
+    pub fn check_not_begun(&mut self, used: &mut FlowUse) {
+        if matches!(self.phase, Phase::CheckSent { .. }) {
+            self.phase = Phase::At;
+            // A flow has one check out at a time, so the last one counted is it. Not looked for by `at_ms`: a sleep moves that.
+            used.checks.pop();
+        }
+    }
+
+    /// t-15712: how often the review given at the step the run stands at was left without a word before.
+    pub fn times_left(&self) -> u32 {
+        let left = (self.step, EdgeKey::GivenBack);
+        self.loops.get(&left).copied().map_or(0, u32::from)
     }
 
     /// A check sent that no result will settle: the run stands at the check's step again, paused `why`, so only the owner's resume
@@ -983,8 +1001,18 @@ impl Runner<'_> {
                         step_id: step.id.clone(),
                     };
                 }
-                (Kind::Check(_), Phase::CheckSent { .. }) => {
-                    return Action::Wait { until_ms: None }
+                (Kind::Check(check), Phase::CheckSent { at_ms, .. }) => {
+                    // t-15712: the machine ends a check at its own limit and says so; a check nobody answered long after it is lost.
+                    let until = at_ms
+                        .saturating_add(u64::from(check.timeout_s) * 1000)
+                        .saturating_add(CHECK_OVERDUE_MS);
+                    if now_ms < until {
+                        return Action::Wait {
+                            until_ms: Some(until),
+                        };
+                    }
+                    run.lose_check();
+                    return Action::Paused(Pause::CheckLost);
                 }
                 // A branch is passed through with the check's result ([`Self::check_result`]); a run that stands at one lost it.
                 // Back at its check, so that enabling the flow again sends the check again instead of standing here for good (t-15670).
@@ -1990,6 +2018,35 @@ next = { to = "wait-developer", max = 3 }
         assert_eq!(run.loop_count, 0, "no work went back");
     }
 
+    /// t-15712: a check whose answer never comes ends as lost, five minutes after its own limit, and is sent again when the owner says so.
+    #[test]
+    fn a_check_nobody_answers_is_lost_after_its_time() {
+        let flow = template();
+        let r = with_review(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        let until = NOW + 600_000 + CHECK_OVERDUE_MS;
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, until - 1),
+            Action::Wait {
+                until_ms: Some(until)
+            }
+        );
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, until),
+            Action::Paused(Pause::CheckLost)
+        );
+        assert!(
+            !r.check_result(&mut run, ID, true, None, &mut used),
+            "too late"
+        );
+        r.resume(&mut run);
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, until),
+            Action::Check { .. }
+        ));
+    }
+
     /// t-15681: enabled again with its card open and refused by nobody, the run gives the card again; at any other place it stands still.
     #[test]
     fn a_run_enabled_again_gives_an_untaken_card_again() {
@@ -2793,7 +2850,9 @@ next = { to = "say", max = 2 }
         assert!(run.steps_used > reduced.budget.steps_per_task);
         assert_eq!(
             reduced.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
-            Action::Wait { until_ms: None }
+            Action::Wait {
+                until_ms: Some(NOW + 600_000 + CHECK_OVERDUE_MS)
+            }
         );
         assert!(reduced.check_result(&mut run, ID, true, None, &mut used));
         assert_eq!(

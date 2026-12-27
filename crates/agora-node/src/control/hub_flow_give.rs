@@ -551,6 +551,27 @@ mod tests {
         (code.into(), said.into())
     }
 
+    /// A daemon that pauses, or not, and gives nothing.
+    #[derive(Default)]
+    struct Pauses(std::sync::atomic::AtomicBool);
+
+    impl crate::mesh_server::flow_driver::FlowGives for Pauses {
+        fn flow_give(
+            &self,
+            _: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
+        ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
+            Err(crate::mesh_server::flow_driver::FlowGiveRefusal::Wait(
+                "agent",
+            ))
+        }
+        fn pins_hold(&self, _: &str, _: &v1::SpecialistFlowEnable) -> bool {
+            true
+        }
+        fn pausing(&self, _: &str, _: &str) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
     /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a flow's give the hub carries is checked against the flow this node kept from
     /// the owner's statement, never trusted from the carrier. Malformed beside a leader's give or hand-on, a claim to replace or a node's
     /// own board; refused under the policy `flow = off`, with no flow kept, under another flow or team version, after the flow's end, for
@@ -858,6 +879,17 @@ mod tests {
             })),
             ..Default::default()
         };
+        // t-15712: while the agent is being paused the check does not begin, and the hub hears it as "not now".
+        let gives = Arc::new(Pauses::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        gives.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = n
+            .mesh
+            .take_shared_flow_check(&req, Box::new(|_| ()))
+            .expect_err("being paused");
+        assert_eq!(e.code, ErrorCode::AgentPausing);
+        assert_eq!(checks.running(), 0);
+        gives.0.store(false, std::sync::atomic::Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::channel();
         n.mesh
             .take_shared_flow_check(&req, Box::new(move |r| tx.send(r).unwrap()))
