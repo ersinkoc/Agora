@@ -133,6 +133,7 @@ impl MeshServer {
             ids_file,
             dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
+            unreleased: Mutex::new(Vec::new()),
             host_notices: Arc::default(),
             machine_load: Arc::default(),
             jobs: Arc::default(),
@@ -3047,6 +3048,26 @@ impl MeshServer {
         crate::unread_keys::keys(self.unread_salt.get(), &unread.items)
     }
 
+    /// The paste of `given`'s prompt failed: its terminal is gone, and the card is given back. A node that stops cuts off a paste its
+    /// program did not read ([`crate::task_dispatch::Dispatches::cut_pastes_off`]): the agent runs on with its holder, perhaps with part of
+    /// the text, so the card and its record stay (t-15678).
+    pub(crate) fn paste_failed(&self, given: &crate::task_dispatch::Given, e: &io::Error) {
+        let stays = self.dispatches().pastes_cut_off();
+        crate::log_line!(
+            "task {}: its prompt was not taken whole by {} ({e}); {}",
+            given.task_id,
+            given.agent.as_str(),
+            if stays {
+                "the node stops, so the task stays with it"
+            } else {
+                "the task is given back"
+            }
+        );
+        if !stays {
+            self.give_back(given);
+        }
+    }
+
     /// Give back the exact claim of a failed dispatch. Shared failures are retried on reconnection.
     pub fn give_back(&self, given: &crate::task_dispatch::Given) {
         self.give_back_with_reason(
@@ -3060,6 +3081,12 @@ impl MeshServer {
         given: &crate::task_dispatch::Given,
         reason: agora_protocol::v1::DispatchFailureReason,
     ) {
+        crate::log_line!(
+            "task {}: given back from {}, claim {} ({reason:?})",
+            given.task_id,
+            given.agent.as_str(),
+            given.anchor.as_ref().map_or(0, |a| a.revision)
+        );
         self.dispatches()
             .progress
             .forget(&given.agent, &given.task_id);
@@ -3069,6 +3096,24 @@ impl MeshServer {
             return;
         }
         let Some(claim) = &given.anchor else { return };
+        // t-15678: the give came to nothing, so no check of the card runs here for this agent; but only once the hub has taken the card
+        // back: until then it is claimed there for this agent, and asks for its checks here. A give of the card made meanwhile stays.
+        let forget = {
+            let give = given.leader.as_ref().and_then(|t| {
+                let teams = Arc::clone(self.hub_statements()?);
+                let noted = teams.noted_give(&t.project, &given.task_id);
+                Some((teams, t.project.clone(), t.flow?, noted))
+            });
+            let (task, agent) = (given.task_id.clone(), given.agent.clone());
+            move || {
+                if let Some((teams, project, sha256, noted)) = give {
+                    if teams.noted_give(&project, &task) == noted {
+                        let none = Default::default();
+                        teams.forget_flow_give(&project, &sha256, &task, agent.as_str(), none);
+                    }
+                }
+            }
+        };
         let queue = Arc::clone(&self.failed_dispatches);
         let pending = FailedDispatch {
             given: given.clone(),
@@ -3097,10 +3142,10 @@ impl MeshServer {
                 &claim.project,
                 &args.to_string(),
                 reason,
-                Box::new(move |result| {
-                    if result.is_err() {
-                        defer();
-                    }
+                Box::new(move |result| match released(&result) {
+                    Released::Yes => forget(),
+                    Released::No => {}
+                    Released::Unknown => defer(),
                 }),
             );
         } else {
@@ -3265,6 +3310,8 @@ impl MeshServer {
         if writer.is_some_and(|w| w != boards.writer() || !boards.project_writable(project)) {
             return Err(board_unavailable(project));
         }
+        // t-15677: nor by a person's or a leader's give, as on the hub's board.
+        boards.free_of_a_flows_give(project, task_id)?;
         let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
         let edit = local_board::AnchorEdit::Assign {
             task: task_id.to_owned(),
@@ -3899,6 +3946,15 @@ impl MeshServer {
         self.dispatch_release_with_anchor(agent, task_id, None)
     }
 
+    /// t-15677: tries again the give-backs the board could not take (its disk full, its file held). One whose card was claimed anew,
+    /// reported or moved since is forgotten; one that fails again is kept.
+    pub(crate) fn retry_releases(&self) {
+        let left = std::mem::take(&mut *self.unreleased.lock().unwrap_or_else(|e| e.into_inner()));
+        for (agent, task, anchor) in left {
+            self.dispatch_release_with_anchor(&agent, &task, Some(&anchor));
+        }
+    }
+
     fn dispatch_release_with_anchor(
         &self,
         agent: &AgentId,
@@ -3931,10 +3987,21 @@ impl MeshServer {
                     Ok(m.task_release(agent, task_id))
                 }) {
                     Ok(released) => return released,
-                    Err(error) => crate::log_line!(
-                        "local board: could not commit dispatch release: {}",
-                        error.code.as_str()
-                    ),
+                    Err(error) => {
+                        crate::log_line!(
+                            "local board: could not commit dispatch release: {}",
+                            error.code.as_str()
+                        );
+                        // t-15677: its prompt is gone, so a card left claimed would wait for good: tried again, at its very claim only.
+                        if let Some(anchor) = anchor {
+                            let row = (agent.clone(), task_id.to_owned(), anchor.clone());
+                            let mut left =
+                                self.unreleased.lock().unwrap_or_else(|e| e.into_inner());
+                            if !left.contains(&row) {
+                                left.push(row);
+                            }
+                        }
+                    }
                 }
             }
             return false;

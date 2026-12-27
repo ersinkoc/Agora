@@ -759,15 +759,25 @@ impl Node {
                 .with_policy_file(cfg.data_dir.join(POLICY_FILE))
                 .with_typing(typing_now),
         );
+        // t-15677: one look at the `flow` policy for the steps and the gives, so both say off at the same moment.
+        let flows_here = {
+            let policy_file = cfg.data_dir.join(POLICY_FILE);
+            Arc::new(super::leader_give::SettledFlowPolicy::new(
+                Box::new(move || read_policy(&policy_file).flow),
+                super::leader_give::FLOW_OFF_FOR,
+            ))
+        };
         // ADR-0169 (t-6003): before each step of a flow on this node's own board, the owner's statement is checked again (its device
         // still trusted, by this clock) and the machine's `flow` policy is read again; either failing pauses the flow's run.
         {
             let grants = Arc::clone(&grants);
-            let policy_file = cfg.data_dir.join(POLICY_FILE);
+            let policy = Arc::clone(&flows_here);
             mesh.set_flow_guard(Box::new(move |statement, pinned, now| {
                 use crate::mesh_server::flow_driver::FlowHalt;
-                if read_policy(&policy_file).flow == crate::daemon::policy::FlowPolicy::Off {
-                    return Err(FlowHalt::PolicyOff);
+                match policy.look() {
+                    super::leader_give::FlowsHere::On(_) => {}
+                    super::leader_give::FlowsHere::Unsure => return Err(FlowHalt::PolicyUnsure),
+                    super::leader_give::FlowsHere::Off => return Err(FlowHalt::PolicyOff),
                 }
                 match pinned {
                     None => grants.flow_statement_vouched(statement, now),
@@ -1075,7 +1085,7 @@ impl Node {
         // ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, which its broker's runner (S3b) and the hub (S3d) start. The
         // mesh keeps them, so what they read of the mesh is held weakly; each source is read again at every request.
         {
-            let policy_file = cfg.data_dir.join(POLICY_FILE);
+            let policy = Arc::clone(&flows_here);
             let holder_mesh = Arc::downgrade(&mesh);
             let vouch_mesh = Arc::downgrade(&mesh);
             let node_id = cfg.node_id.clone();
@@ -1090,10 +1100,11 @@ impl Node {
             let board = Arc::clone(&chat);
             let checks = crate::flow_checks::FlowChecks::new(
                 crate::flow_checks::Sources {
-                    policy: Box::new(move || match read_policy(&policy_file).flow {
-                        super::policy::FlowPolicy::Off => "off",
-                        super::policy::FlowPolicy::Give => "give",
-                        super::policy::FlowPolicy::GiveAndCheck => "give_and_check",
+                    policy: Box::new(move || match policy.look() {
+                        super::leader_give::FlowsHere::Unsure => crate::flow_checks::UNSURE,
+                        super::leader_give::FlowsHere::On(on) if on.checks() => "give_and_check",
+                        super::leader_give::FlowsHere::On(_) => "give",
+                        super::leader_give::FlowsHere::Off => "off",
                     }),
                     in_force: mesh.flows_in_force(),
                     vouched: Box::new(move |s, now| match vouch_mesh.upgrade() {
@@ -1678,10 +1689,8 @@ impl Node {
             ctx: Arc::downgrade(&ctx),
             policy: policy.leader_give,
             rates: std::sync::Mutex::new(super::leader_give::Rates::default()),
-            flow_policy: {
-                let policy_file = cfg.data_dir.join(POLICY_FILE);
-                Box::new(move || read_policy(&policy_file).flow)
-            },
+            flow_policy: flows_here,
+            rounds: Default::default(),
         });
         mesh.set_leader_gives(Arc::clone(&gives) as Arc<dyn crate::mesh_server::LeaderGives>);
         mesh.set_flow_gives(gives);
@@ -1834,6 +1843,13 @@ impl Node {
                                 Err(_) => {}
                             }
                         }
+                        // t-15678: right before a prompt may go out below (the tick sends a structured agent's queued one, the dispatch
+                        // round pastes a held one): a flow's give is asked again whether it still stands.
+                        let kept_back = if mesh.dispatches().is_empty() {
+                            Vec::new()
+                        } else {
+                            mesh.drop_lapsed_flow_gives()
+                        };
                         // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
                         // dropped by a list that predates it.
                         let views_at = Instant::now();
@@ -2250,14 +2266,16 @@ impl Node {
                                 // detection, so a held prompt adds no screen reads beyond it.
                                 |a| {
                                     let s = sup.lock().unwrap_or_else(|e| e.into_inner());
-                                    // ADR-0147 (review F3): not while a notice is being typed into it.
-                                    let ready = !s.notice_typing(a)
-                                        && s.terminal_readiness(a).is_some_and(
-                                            |(state, detects)| {
-                                                crate::task_dispatch::between_turns(state, detects)
-                                            },
-                                        );
-                                    (ready, s.detection_interval(a).unwrap_or(Duration::ZERO))
+                                    let ready = super::takes_held(&s, a);
+                                    let interval =
+                                        s.detection_interval(a).unwrap_or(Duration::ZERO);
+                                    drop(s);
+                                    // t-15678: a flow's give that was not asked in this round whether it stands is not typed in it.
+                                    if ready && kept_back.contains(a) {
+                                        mesh.flow_give_ready(a);
+                                        return (false, Duration::ZERO);
+                                    }
+                                    (ready, interval)
                                 },
                                 |h| deliver_held(&sup, &mesh, h),
                             );
@@ -2292,6 +2310,7 @@ impl Node {
                         if overdue_looked.elapsed() >= OVERDUE_LOOK_EVERY {
                             overdue_looked = Instant::now();
                             mesh.tell_overdue(now_ms());
+                            mesh.retry_releases();
                             // t-12549: a `[host]` program that changed meanwhile (a tool that updates itself) is asked again. The
                             // lock is let go before the disk is read.
                             let asks = sup.lock().unwrap_or_else(|e| e.into_inner()).host_asks();

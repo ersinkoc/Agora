@@ -287,13 +287,17 @@ pub(super) fn task_dispatch_claiming(
                         // a program that does not read now would hold this call open until it does or ends (0.3.51 macOS check).
                         // A paste that fails there gives the task back.
                         Some((true, Some(c))) => {
-                            let (mesh, given, prompt) =
-                                (Arc::clone(mesh), given.clone(), claim.prompt.clone());
+                            let held = Held {
+                                prompt: claim.prompt.clone(),
+                                given: given.clone(),
+                            };
+                            let (mesh, paste) = (Arc::clone(mesh), dispatches.paste());
                             // A full line takes nothing: refused as `agent.queue_full`, and the task given back below.
-                            c.then(prompt.len(), move |c| {
-                                if crate::task_dispatch::paste_prompt(c, &prompt).is_err() {
-                                    mesh.give_back(&given);
+                            c.then(held.prompt.len(), move |c| {
+                                if let Err(e) = crate::task_dispatch::paste_prompt(c, &held) {
+                                    mesh.paste_failed(&held.given, &e);
                                 }
+                                drop(paste);
                             })
                             .map(|()| (false, 0))
                             .map_err(|e| match e {

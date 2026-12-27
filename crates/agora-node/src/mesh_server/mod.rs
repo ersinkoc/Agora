@@ -1830,6 +1830,19 @@ pub trait LeaderGives: Send + Sync {
 
     /// ADR-0155 slice 2: the supervision round at `now_ms`: the gives of grants that expired by then and are not typed yet are dropped.
     fn expire(&self, _now_ms: u64) {}
+
+    /// t-15678: the shared flow `sha256` of `project` ended here (its Stop, another flow in its place): its gives not yet typed into
+    /// their agents are dropped and their tasks given back.
+    fn flow_ended(&self, _project: &str, _sha256: &[u8]) {}
+
+    /// t-15678: the supervision round: the flows' gives that no longer stand and are not typed yet are dropped. The agents whose
+    /// give must not be typed in this round: it was not asked, or the policy cannot be read for sure.
+    fn lapsed_flows(&self) -> Vec<AgentId> {
+        Vec::new()
+    }
+
+    /// t-15678: terminal agent `agent` could take its flow's give now, which was kept back in this round: asked in the next one.
+    fn flow_give_ready(&self, _agent: &AgentId) {}
 }
 
 type LeaderGivesSlot = Mutex<Option<Arc<dyn LeaderGives>>>;
@@ -2616,6 +2629,8 @@ pub struct MeshServer {
     /// ADR-0095: the dispatches that have not reached their agent yet.
     dispatches: Arc<crate::task_dispatch::Dispatches>,
     failed_dispatches: Arc<Mutex<Vec<FailedDispatch>>>,
+    /// t-15677: give-backs on this node's own boards that could not be written: the agent, its task and the claim they undo.
+    unreleased: Mutex<Vec<(AgentId, String, crate::task_dispatch::DispatchAnchor)>>,
     /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, written by their connections and answered on the report socket.
     host_notices: Arc<crate::host_notice::HostNotices>,
     /// ADR-0197 (t-11275): what `machine_load` answers from, written by the node's supervision tick.
@@ -2676,6 +2691,31 @@ fn tool_text(result: &Value) -> Option<(&str, bool)> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
     ))
+}
+
+/// What the hub's answer to a give-back says of the claim.
+enum Released {
+    /// The card is open again.
+    Yes,
+    /// Refused for good: the claim is over, or another's.
+    No,
+    /// No answer, or one that says nothing of the claim (the hub has not heard of the agent yet, its store failed): asked again.
+    Unknown,
+}
+
+fn released(answer: &Result<BoardReply, BoardError>) -> Released {
+    use agora_protocol::ErrorCode;
+    let Ok(reply) = answer else {
+        return Released::Unknown;
+    };
+    let result: Value = serde_json::from_str(&reply.result_json).unwrap_or_default();
+    match tool_text(&result) {
+        Some((text, true)) => match tool_error(text).map(|e| e.code) {
+            Some(ErrorCode::TaskNotOwner | ErrorCode::ProtocolInvalidMessage) => Released::No,
+            _ => Released::Unknown,
+        },
+        _ => Released::Yes,
+    }
 }
 
 /// A board tool error (`{"error": {"code", "params"}}`) as the protocol error it carries; `None` when it is not one.

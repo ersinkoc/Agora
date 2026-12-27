@@ -41,6 +41,8 @@ const STEPS_PER_PASS: usize = 16;
 pub(crate) enum FlowHalt {
     /// The machine's `flow` policy is `off` (ADR-0169 decision 6).
     PolicyOff,
+    /// The policy reads as off, but only since a moment ago (t-15677): no step runs, and nothing is paused yet.
+    PolicyUnsure,
     /// The owner's statement is no longer vouched for here: its signing device was removed or limited, or it was altered.
     Signature,
 }
@@ -486,6 +488,7 @@ impl MeshServer {
             let guard = self.flow_guard.get()?;
             let halt = guard(&statement, pinned.as_ref(), now_ms).err();
             match halt {
+                Some(FlowHalt::PolicyUnsure) => return None,
                 Some(halt) => {
                     if cache.halted.insert(key(project, sha256), halt) != Some(halt) {
                         crate::log_line!(
@@ -681,6 +684,15 @@ impl MeshServer {
             }
             return false;
         };
+        // t-15677: another flow's check of the same agent runs: this one waits for its end, never the owner.
+        if checks.agent_busy(&c.request.agent_id) {
+            if cache.waiting.insert(key(project, &sha256), "busy") != Some("busy") {
+                crate::log_line!("flow: {project} {name}: the check waits (busy)");
+            }
+            return false;
+        }
+        // Read before the check is written as sent, so a Stop from the commit on is seen when it starts.
+        let ends_before = checks.ends_of(&c.request);
         // ADR-0185 step 09c: a pinned flow's check is sent only while the owner's pins hold; otherwise the run waits for the owner.
         if let Some(enable) = &c.pinned {
             let holds = self
@@ -750,7 +762,7 @@ impl MeshServer {
                     result,
                 });
         });
-        if let Err(error) = checks.start(&c.request, done) {
+        if let Err(error) = checks.start_since(&c.request, ends_before, done) {
             self.flow_answers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -819,6 +831,8 @@ impl MeshServer {
                             outcome: r.outcome,
                             tail: (!r.output_tail.is_empty()).then(|| r.output_tail.clone()),
                         },
+                        // t-15677: it began and has no outcome: paused as a restart of the node pauses it.
+                        Err(e) if crate::flow_checks::is_lost(e) => flow_drive::Checked::Lost,
                         // The node's own word for a check it did not run; any other refusal says only that it was one.
                         Err(e) => flow_drive::Checked::Refused(crate::flow_checks::why_refused(e)),
                     };

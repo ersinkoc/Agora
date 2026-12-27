@@ -1157,6 +1157,14 @@ impl Drop for Node {
             let _ = self.ledger.flush_all();
             let _ = self.events.sync();
         }
+        // t-15678: a command that claimed a card pastes its prompt still, and the paste its Enter.
+        while began.elapsed() < PASTE_WAIT
+            && (self.commands.commands_running() > 0 || self.mesh.dispatches().pasting())
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // An agent that does not read its input keeps no node from ending.
+        self.mesh.dispatches().cut_pastes_off();
         let supervisor = Arc::clone(&self.supervisor);
         let mut sup = lock_by(&supervisor, began + LOCK_WAIT);
         let missed = sup.is_none();
@@ -1630,6 +1638,10 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(1);
 /// 4 s in all at most, under `agora node`'s 5 s stop deadline.
 pub const LOCK_RETRY_UNTIL: Duration = Duration::from_secs(2);
 
+/// t-15678: how long a node that stops waits at most for the commands that run and the prompts being pasted, before it lets go of a
+/// terminal: a claimed card's prompt is typed whole, with its Enter.
+pub const PASTE_WAIT: Duration = Duration::from_millis(500);
+
 /// ADR-0104 O2: how long a node that stops waits at most for its supervision loop's last round, after it let the held adapters go.
 pub const LOOP_WAIT: Duration = Duration::from_secs(1);
 
@@ -1725,6 +1737,16 @@ pub(super) fn chat_event(
     }
 }
 
+/// ADR-0095: whether a prompt held for terminal agent `a` may be pasted now, by its live screen: between turns, no notice being typed into
+/// it (ADR-0147, review F3) and, t-15678, no pause that it is to wrap up for (ADR-0210): the prompt then waits as for a turn.
+pub(crate) fn takes_held(sup: &Supervisor, a: &AgentId) -> bool {
+    !sup.notice_typing(a)
+        && !sup.pauses().holds_agent(a.as_str())
+        && sup
+            .terminal_readiness(a)
+            .is_some_and(|(state, detects)| crate::task_dispatch::between_turns(state, detects))
+}
+
 /// ADR-0095: pastes a held dispatch prompt into its terminal agent on a thread of its own (the paste pauses); false when it cannot start
 /// (no terminal, or the program turned bracketed paste off since the prompt was held, which is logged). A paste that fails on its
 /// thread gives the task back there.
@@ -1767,11 +1789,12 @@ pub(crate) fn deliver_held(
     };
     // On the terminal's input line: never on the tick, and after any prompt queued before it. A full line takes nothing, and the
     // task is given back as for a paste that cannot start.
-    let (mesh, h) = (Arc::clone(mesh), h.clone());
+    let (mesh, h, paste) = (Arc::clone(mesh), h.clone(), mesh.dispatches().paste());
     c.then(h.prompt.len(), move |c| {
-        if crate::task_dispatch::paste_prompt(c, &h.prompt).is_err() {
-            mesh.give_back(&h.given);
+        if let Err(e) = crate::task_dispatch::paste_prompt(c, &h) {
+            mesh.paste_failed(&h.given, &e);
         }
+        drop(paste);
     })
     .is_ok()
 }

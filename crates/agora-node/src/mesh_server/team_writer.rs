@@ -152,6 +152,29 @@ impl MeshServer {
         }
     }
 
+    /// t-15678: the supervision round, before a prompt may be typed: the flows' gives that no longer stand and are not typed yet are
+    /// dropped. Costs a look at the policy only while a flow's give waits. The agents whose give must not be typed in this round.
+    pub(crate) fn drop_lapsed_flow_gives(&self) -> Vec<agora_core::AgentId> {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        gives.map(|gives| gives.lapsed_flows()).unwrap_or_default()
+    }
+
+    /// t-15678: `agent` could take the flow's give that this round kept back.
+    pub(crate) fn flow_give_ready(&self, agent: &agora_core::AgentId) {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(gives) = gives {
+            gives.flow_give_ready(agent);
+        }
+    }
+
     /// The hub said the project is shared.
     #[cfg(test)]
     pub(crate) fn mark_shared_for_test(&self, project: &str) {

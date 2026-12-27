@@ -114,6 +114,15 @@ pub(crate) struct FlowGiven {
     pub flow: String,
 }
 
+/// What a give's record took the place of ([`HubTeams::note_flow_give`]).
+#[derive(Debug, Default)]
+pub(crate) struct Displaced {
+    /// The record of an earlier give of the same card.
+    same_card: Option<FlowGiven>,
+    /// The oldest record, when there was no room for one more.
+    oldest: Option<FlowGiven>,
+}
+
 /// The shared flow a project keeps, as a carried give is checked against it.
 #[derive(Debug, Clone)]
 pub(crate) struct SharedFlow {
@@ -233,6 +242,13 @@ fn encode_projects(projects: &BTreeMap<String, Kept>) -> serde_json::Result<Vec<
     })
 }
 
+/// The records of gives made since this node started, numbered: the last number, and each card's newest by project and card.
+#[derive(Default)]
+struct Noted {
+    last: u64,
+    newest: BTreeMap<(String, String), u64>,
+}
+
 /// The hub's team statements this node kept (`None` in `projects`: the file could not be read; nothing is taken).
 pub(crate) struct HubTeams {
     file: PathBuf,
@@ -240,6 +256,9 @@ pub(crate) struct HubTeams {
     /// This node's projects (folded ids): a statement of any other project is refused.
     ours: BTreeSet<String>,
     projects: Mutex<Option<BTreeMap<String, Kept>>>,
+    /// Which record of a card's give is its newest ([`Self::note_flow_give`]), by project and card: a give-back the hub answers late
+    /// forgets none made since.
+    noted: Mutex<Noted>,
     /// The last refusal for a lower version said in the log, per project: `(kept, stated)`, so a hub that restates the same
     /// statement at every Welcome is said once (t-2128 S7b).
     said: Mutex<BTreeMap<String, (u64, u64)>>,
@@ -372,6 +391,7 @@ impl HubTeams {
                 .map(|p| agora_core::fold_project_id(p).into_owned())
                 .collect(),
             projects: Mutex::new(projects),
+            noted: Default::default(),
             said: Mutex::new(BTreeMap::new()),
         }
     }
@@ -742,28 +762,30 @@ impl HubTeams {
     }
 
     /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
-    /// while `project` still keeps that flow (`Ok(false)` otherwise: nothing recorded).
-    pub(crate) fn record_flow_give(
+    /// while `project` still keeps that flow (`None` otherwise: nothing recorded). What the record took the place of is returned, for
+    /// [`Self::forget_flow_give`]. A record left by a node that ended before the claim runs nothing: the hub asks for a check of the card
+    /// only after a claim, whose give wrote the record anew.
+    pub(crate) fn note_flow_give(
         &self,
         project: &str,
         sha256: &[u8],
         task: &str,
         agent: &str,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<Displaced>, Error> {
         let project = agora_core::fold_project_id(project).into_owned();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
         };
         let Some(before) = projects.get(&project).cloned() else {
-            return Ok(false);
+            return Ok(None);
         };
         // ADR-0169 Amendment D: one of the flows kept.
         if !kept_records(&before)
             .iter()
             .any(|(_, f)| f.flow_sha256.as_slice() == sha256)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let given = FlowGiven {
             task: task.to_owned(),
@@ -771,16 +793,84 @@ impl HubTeams {
             flow: hex(sha256),
         };
         let mut after = before.clone();
-        after.flow_given.retain(|g| g.task != given.task);
+        let mut displaced = Displaced::default();
+        if let Some(at) = after.flow_given.iter().position(|g| g.task == given.task) {
+            displaced.same_card = Some(after.flow_given.remove(at));
+        }
         if after.flow_given.len() >= MAX_FLOW_GIVEN {
-            after.flow_given.remove(0);
+            displaced.oldest = Some(after.flow_given.remove(0));
         }
         after.flow_given.push(given);
+        let of = project.clone();
         let mut next = projects.clone();
         next.insert(project, after);
         self.write(&next)?;
         *projects = next;
-        Ok(true)
+        let mut noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        noted.last += 1;
+        let newest = noted.last;
+        // Bounded as the records are; a card that is not here is one nothing was noted of.
+        if noted.newest.len() >= 4 * MAX_FLOW_GIVEN {
+            noted.newest.pop_first();
+        }
+        noted.newest.insert((of, task.to_owned()), newest);
+        Ok(Some(displaced))
+    }
+
+    /// The newest record of card `task`'s give since this node started, if any.
+    pub(crate) fn noted_give(&self, project: &str, task: &str) -> Option<u64> {
+        let of = agora_core::fold_project_id(project).into_owned();
+        let noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        noted.newest.get(&(of, task.to_owned())).copied()
+    }
+
+    /// Whether [`Self::note_flow_give`] recorded it.
+    #[cfg(test)]
+    pub(crate) fn record_flow_give(
+        &self,
+        project: &str,
+        sha256: &[u8],
+        task: &str,
+        agent: &str,
+    ) -> Result<bool, Error> {
+        self.note_flow_give(project, sha256, task, agent)
+            .map(|noted| noted.is_some())
+    }
+
+    /// t-15678: the give of card `task` to `agent` under the flow `sha256` came to nothing (its claim was refused, or its prompt never went
+    /// out): its record goes, so no check of the card runs for an agent that was never given it, and what it had `displaced` is back,
+    /// as an earlier give of the card may still be worked on. A disk that does not take the change leaves the file as it was; it is
+    /// changed here all the same, and written with the next change.
+    pub(crate) fn forget_flow_give(
+        &self,
+        project: &str,
+        sha256: &[u8],
+        task: &str,
+        agent: &str,
+        displaced: Displaced,
+    ) {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return;
+        };
+        let flow = hex(sha256);
+        let Some(kept) = projects.get_mut(&project) else {
+            return;
+        };
+        let ours = |g: &FlowGiven| g.task == task && g.agent == agent && g.flow == flow;
+        let Some(at) = kept.flow_given.iter().position(ours) else {
+            return;
+        };
+        kept.flow_given.remove(at);
+        kept.flow_given.extend(displaced.same_card);
+        if kept.flow_given.len() < MAX_FLOW_GIVEN {
+            if let Some(oldest) = displaced.oldest {
+                kept.flow_given.insert(0, oldest);
+            }
+        }
+        // `write` says in the log when it fails.
+        let _ = self.write(projects);
     }
 
     /// Writes `projects` durably and private, as every change of the file is written.
@@ -1227,8 +1317,20 @@ impl super::MeshServer {
             _ => return Err(invalid("command")),
         };
         if let Some(checks) = self.flow_checks() {
-            for sha256 in ended {
-                checks.end(&project, &sha256, None);
+            for sha256 in &ended {
+                checks.end(&project, sha256, None);
+            }
+        }
+        // t-15678: and its gives that have not reached their agents here are dropped, their cards given back to the hub's board, as on
+        // a node's own board.
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(gives) = gives {
+            for sha256 in &ended {
+                gives.flow_ended(&project, sha256);
             }
         }
         Ok(v1::CommandOk {
@@ -2283,6 +2385,66 @@ if_false = { to = "give", tail = true, max = 1 }
         );
         mesh.take_shared_flow(&stop(&s.flow_sha256)).unwrap();
         assert_eq!(kept.kept("p").unwrap().flow, None);
+    }
+
+    /// t-15678: a shared flow's Stop, and an enable in its place, tell whoever carries out gives here that the flow ended, so its gives that
+    /// have not reached their agents are dropped; another flow's Stop, and the enable itself, tell nothing.
+    #[test]
+    fn a_shared_flows_stop_or_replacement_drops_its_gives() {
+        #[derive(Default)]
+        struct Ended(Mutex<Vec<Vec<u8>>>);
+        impl crate::mesh_server::LeaderGives for Ended {
+            fn give(
+                &self,
+                _give: &crate::mesh_server::LeaderGive<'_>,
+            ) -> Result<serde_json::Value, Error> {
+                Err(Error::new(ErrorCode::Internal))
+            }
+            fn flow_ended(&self, project: &str, sha256: &[u8]) {
+                assert_eq!(project, "p");
+                self.0.lock().unwrap().push(sha256.to_vec());
+            }
+        }
+        use v1::command_request::Command as C;
+        let d = dir("flow-ended");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        let ended = Arc::new(Ended::default());
+        mesh.set_leader_gives(ended.clone());
+        let until = crate::grants::now_ms() + 60_000;
+        let enable = |s: &v1::FlowStatement| v1::CommandRequest {
+            command: Some(C::FlowEnable(v1::FlowEnable {
+                expected_team_version: s.team_version - 1,
+                statement: Some(s.clone()),
+            })),
+            ..Default::default()
+        };
+        let stop = |sha: &[u8]| v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.to_vec(),
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        let one = flow_statement(&owner, "d1", 3, b"one", until);
+        let two = flow_statement(&owner, "d1", 4, b"two", until);
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        mesh.take_shared_flow(&enable(&one)).unwrap();
+        mesh.take_shared_flow(&stop(&[1; 32])).unwrap();
+        assert!(ended.0.lock().unwrap().is_empty());
+        mesh.take_team_statement(&statement(4, None)).unwrap();
+        mesh.take_shared_flow(&enable(&two)).unwrap();
+        assert_eq!(
+            *ended.0.lock().unwrap(),
+            std::slice::from_ref(&one.flow_sha256)
+        );
+        mesh.take_shared_flow(&stop(&two.flow_sha256)).unwrap();
+        assert_eq!(*ended.0.lock().unwrap(), [one.flow_sha256, two.flow_sha256]);
     }
 
     /// The owner's pinned enable for `p` at team version `version` (the flow text `flow`), signed by `key` as `device` in the

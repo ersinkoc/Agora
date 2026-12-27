@@ -141,38 +141,54 @@ pub(crate) fn hub_flow_dispatch(
         return Err(Error::new(ErrorCode::MeshRateLimited));
     }
     test_pause("claim");
-    let ok = super::actions::task_dispatch_as(
+    let tag = crate::task_dispatch::LeaderTag {
+        project: project.clone(),
+        grant_version: team_version,
+        expires_at_ms: s.expires_at_ms,
+        flow: Some(sha256),
+        run: pin.and_then(|p| <[u8; 16]>::try_from(p.run_id.as_slice()).ok()),
+    };
+    // ADR-0130 Amendment B: the hub's reference goes into the claim with the agent's run.
+    let mut claim = |project: &str, agent: &AgentId| {
+        let run = ctx.sup().live_run_id(agent);
+        let reference = run
+            .filter(|_| !d.dispatch_ref.is_empty())
+            .map(|run| (d.dispatch_ref.as_slice(), run));
+        let displaced = note_give(teams, &tag, &d.task_id, agent)?;
+        let claimed = mesh
+            .dispatch_claim_at(project, agent, &d.task_id, reference, 0, Some(sha256))
+            .inspect_err(|e| {
+                // No answer is no refusal: the hub may have taken the claim, and then asks for this card's checks here.
+                if e.code != ErrorCode::BoardUnavailable {
+                    let agent = agent.as_str();
+                    teams.forget_flow_give(&tag.project, &sha256, &d.task_id, agent, displaced);
+                }
+            })?;
+        test_pause("record");
+        let given = crate::task_dispatch::Given {
+            agent: agent.clone(),
+            task_id: d.task_id.clone(),
+            shared: claimed.shared,
+            anchor: claimed.anchor.clone(),
+            leader: Some(tag.clone()),
+        };
+        // Before its prompt goes anywhere: the flow may have been stopped, or run out, while the card was claimed.
+        if !super::flow::flow_give_stands(ctx, mesh, &given, crate::grants::now_ms()) {
+            mesh.give_back_with_reason(&given, v1::DispatchFailureReason::FlowStopped);
+            return Err(Error::new(ErrorCode::FlowNotEnabled));
+        }
+        Ok(claimed)
+    };
+    let ok = super::actions::task_dispatch_claiming(
         ctx,
         &v1::TaskDispatch {
             by_user: giver,
             flow_give: None,
             ..d.clone()
         },
-        Some(crate::task_dispatch::LeaderTag {
-            project: project.clone(),
-            grant_version: team_version,
-            expires_at_ms: s.expires_at_ms,
-            flow: Some(sha256),
-            run: pin.and_then(|p| <[u8; 16]>::try_from(p.run_id.as_slice()).ok()),
-        }),
+        Some(tag.clone()),
+        Some(&mut claim),
     )?;
-    test_pause("record");
-    match teams.record_flow_give(&project, &sha256, &d.task_id, target.as_str()) {
-        Ok(true) => {}
-        // The flow was dropped while the card was claimed: a give held or queued under it is taken back now; one typed stays.
-        Ok(false) => {
-            super::flow::withdraw_flow_gives(ctx, &project, &sha256);
-            return Err(Error::new(ErrorCode::FlowNotEnabled));
-        }
-        // Not recorded, so no check of it is taken here (decision 4): said in the log, the give itself stands.
-        Err(e) => crate::log_line!(
-            "flow: {project} {}: task {}: the give to {} was not recorded ({})",
-            s.name,
-            d.task_id,
-            target.as_str(),
-            e.code.as_str()
-        ),
-    }
     if crate::grants::now_ms() >= s.expires_at_ms {
         super::flow::withdraw_flow_gives(ctx, &project, &sha256);
         return Err(Error::new(ErrorCode::FlowNotEnabled));
@@ -180,9 +196,30 @@ pub(crate) fn hub_flow_dispatch(
     Ok(ok)
 }
 
+/// t-15678: the give is recorded as this agent's before the card is claimed, since a check of the card runs only for the agent recorded
+/// here (decision 4). When it cannot be, nothing is claimed: the hub's run still stands at its give and makes it again
+/// (`flow.not_enabled` when the flow is no longer kept, `board.not_saved` when the record was not written). A record whose claim is
+/// refused, or that the hub took back because its prompt never went out, is dropped again; a refused claim also puts back what the
+/// record took the place of.
+fn note_give(
+    teams: &crate::mesh_server::hub_team::HubTeams,
+    tag: &crate::task_dispatch::LeaderTag,
+    task: &str,
+    agent: &AgentId,
+) -> Result<crate::mesh_server::hub_team::Displaced, Error> {
+    let sha256 = tag.flow.ok_or_else(|| invalid("flow_give"))?;
+    match teams.note_flow_give(&tag.project, &sha256, task, agent.as_str()) {
+        Ok(Some(displaced)) => Ok(displaced),
+        Ok(None) => Err(Error::new(ErrorCode::FlowNotEnabled)),
+        Err(_) => {
+            Err(Error::new(ErrorCode::BoardNotSaved).with("project_id", tag.project.as_str()))
+        }
+    }
+}
+
 /// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it):
 /// `AGORA_TEST_FLOW_GIVE_PAUSE` names a file of lines `<at> <ms>`. A carried flow's give at `claim` (before this node claims the card)
-/// or `record` (after the claim, before the record) whose `at` the first line names takes that line off, adds `<at>` to the file
+/// or `record` (after the record and the claim, before the prompt) whose `at` the first line names takes that line off, adds `<at>` to the file
 /// `<name>.hit`, and waits `ms` (at most 30 s), so the end-to-end test can restart the hub or stop the flow in between
 /// (`crates/agora/tests/shared_flow.rs`).
 #[cfg(not(debug_assertions))]
@@ -853,6 +890,197 @@ mod tests {
         assert_eq!(checks.running(), 0);
     }
 
+    /// t-15678: a shared flow's held give is asked again before it is typed: it stands while this node keeps the flow and its signer is
+    /// trusted, and is taken back under a policy that lets no flow in, and once the hub said that the flow was stopped.
+    #[test]
+    fn a_shared_flows_held_give_is_taken_back_once_the_flow_is_stopped_or_not_let_in() {
+        use super::super::flow::withdraw_lapsed_flow_gives_at as lapsed;
+        let n = node("held-shared");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        keep(&n, "b", &s);
+        let b = AgentId::new("b");
+        let hold = || {
+            let d = n.mesh.dispatches();
+            let token = d.reserve(&b, std::time::Instant::now()).unwrap();
+            let given = crate::task_dispatch::Given {
+                agent: b.clone(),
+                task_id: "t-1".into(),
+                shared: true,
+                anchor: None,
+                leader: Some(crate::task_dispatch::LeaderTag {
+                    project: P.into(),
+                    grant_version: 3,
+                    expires_at_ms: NOW + HOUR,
+                    flow: Some(s.flow_sha256.as_slice().try_into().unwrap()),
+                    run: None,
+                }),
+            };
+            let prompt = "t".into();
+            assert!(d.fill(token, crate::task_dispatch::Held { prompt, given }));
+        };
+        hold();
+        assert_eq!(lapsed(&n.ctx, &|| true, NOW), 0, "it stands");
+        assert_eq!(lapsed(&n.ctx, &|| false, NOW), 1);
+        assert!(n.mesh.dispatches().is_empty());
+        hold();
+        n.mesh
+            .take_shared_flow(&v1::CommandRequest {
+                command: Some(Cmd::FlowStop(v1::FlowStop {
+                    project_id: P.into(),
+                    flow_sha256: s.flow_sha256.clone(),
+                    task_id: String::new(),
+                })),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(lapsed(&n.ctx, &|| true, NOW), 1);
+        assert!(n.mesh.dispatches().is_empty());
+    }
+
+    /// t-15678: a give whose record cannot be written is refused, for a check of the card could never run here; once the disk takes the
+    /// record it stands. That nothing is claimed for it: `crates/agora/tests/shared_flow.rs`.
+    #[test]
+    fn a_shared_give_that_cannot_be_recorded_is_refused() {
+        let n = node("unrecorded");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        keep(&n, "b", &s);
+        let teams = n.mesh.hub_statements().unwrap();
+        let tag = crate::task_dispatch::LeaderTag {
+            project: P.into(),
+            grant_version: 3,
+            expires_at_ms: NOW + HOUR,
+            flow: Some(s.flow_sha256.as_slice().try_into().unwrap()),
+            run: None,
+        };
+        let note = || {
+            note_give(teams, &tag, "t-1", &AgentId::new("b"))
+                .map(|_| ())
+                .map_err(|e| e.code)
+        };
+        // A folder where the file was: nothing can take its place.
+        let file = n.dir.join("data").join("hub-teams.json");
+        std::fs::rename(&file, n.dir.join("aside")).unwrap();
+        std::fs::create_dir_all(file.join("in the way")).unwrap();
+        assert_eq!(note(), Err(ErrorCode::BoardNotSaved));
+        assert!(teams.kept(P).unwrap().flow_given.is_empty());
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::rename(n.dir.join("aside"), &file).unwrap();
+        assert_eq!(note(), Ok(()));
+        assert_eq!(n.mesh.flow_task_holder(P, "t-1"), Some(AgentId::new("b")));
+        // Its prompt never went out: the record goes once the hub has the card back, not before, and only that give's.
+        let given = crate::task_dispatch::Given {
+            agent: AgentId::new("b"),
+            task_id: "t-1".into(),
+            shared: true,
+            anchor: Some(crate::task_dispatch::DispatchAnchor {
+                project: P.into(),
+                revision: 7,
+                previous: None,
+            }),
+            leader: Some(tag.clone()),
+        };
+        let holder = || n.mesh.flow_task_holder(P, "t-1");
+        let b = || Some(AgentId::new("b"));
+        n.mesh.give_back(&given);
+        assert_eq!(holder(), b(), "no hub");
+        let hub = Arc::new(ReleaseLink::default());
+        n.mesh.set_remote(hub.clone());
+        let refused = |code| {
+            let e = Error::new(code).with("task_id", "t-1");
+            agora_mesh::mcp::protocol_error_result(&e)
+        };
+        let gone = Err(crate::mesh_server::BoardError::Link("node.offline"));
+        for answer in [
+            gone,
+            Ok(refused(ErrorCode::TaskNotFound)),
+            Ok(refused(ErrorCode::TaskNotOwner)),
+        ] {
+            *hub.answer.lock().unwrap() = Some(answer);
+            n.mesh.give_back(&given);
+            assert_eq!(holder(), b(), "the hub did not take it back");
+        }
+        // Given to it again while the answer is out: that give's record stays.
+        let yes = || {
+            Ok(agora_mesh::mcp::ok_tool_result(
+                &serde_json::json!({"ok": true}),
+            ))
+        };
+        n.mesh.give_back(&given);
+        assert_eq!(note(), Ok(()));
+        hub.say(yes());
+        assert_eq!(holder(), b(), "the newer give");
+        // Its paste is cut off by the node's end: nothing is released. One that fails while the node runs on is.
+        let e = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        n.mesh.paste_failed(&given, &e);
+        assert!(hub.waiting.lock().unwrap().take().is_some());
+        n.mesh.dispatches().cut_pastes_off();
+        n.mesh.paste_failed(&given, &e);
+        assert!(hub.waiting.lock().unwrap().is_none());
+        assert_eq!(holder(), b(), "cut off by the stop");
+        *hub.answer.lock().unwrap() = Some(yes());
+        n.mesh.give_back(&given);
+        assert_eq!(holder(), None);
+        let other = crate::task_dispatch::LeaderTag {
+            flow: Some([9; 32]),
+            ..tag.clone()
+        };
+        let refused = note_give(teams, &other, "t-1", &AgentId::new("b"));
+        assert_eq!(
+            refused.map(|_| ()).map_err(|e| e.code),
+            Err(ErrorCode::FlowNotEnabled)
+        );
+    }
+
+    type Done = Box<
+        dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>) + Send,
+    >;
+    type Said = Result<serde_json::Value, crate::mesh_server::BoardError>;
+
+    /// A hub that answers a release with `answer`, or keeps it waiting for [`Self::say`] when there is none.
+    #[derive(Default)]
+    struct ReleaseLink {
+        answer: std::sync::Mutex<Option<Said>>,
+        waiting: std::sync::Mutex<Option<Done>>,
+    }
+
+    impl ReleaseLink {
+        fn say(&self, said: Said) {
+            let done = self.waiting.lock().unwrap().take().unwrap();
+            done(said.map(|v| crate::mesh_server::BoardReply {
+                shared: true,
+                result_json: v.to_string(),
+            }));
+        }
+    }
+
+    impl crate::mesh_server::RemoteLink for ReleaseLink {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+
+        fn release_dispatch(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: v1::DispatchFailureReason,
+            done: Done,
+        ) {
+            *self.waiting.lock().unwrap() = Some(done);
+            let answer = self.answer.lock().unwrap().take();
+            if let Some(answer) = answer {
+                self.say(answer);
+            }
+        }
+    }
+
     /// ADR-0185 step 09b: the check of a pinned flow's task runs for the agent this node gave it to, the statement vouched in the
     /// specialist domain (the one of what this node keeps), and only while that agent runs the pinned run; a restarted agent holds no
     /// check, and a statement other than the one kept is refused as for any flow.
@@ -1429,7 +1657,7 @@ mod tests {
         let mut sup = supervisor();
         sup.register(
             agora_adapters::Manifest::parse(
-                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n",
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\", \"-c\", \"printf '\\\\033[?2004h'; exec sh\"]\n",
             )
             .unwrap(),
         );
@@ -1597,6 +1825,29 @@ mod tests {
             pair("flow.not_enabled", "")
         );
         assert!(teams.kept(&project).unwrap().flow_given.is_empty());
+        // t-15678: every check passes and the claim is refused (the board here does not know the agent): what was recorded before the give is what stands after
+        // it, for the card given here to another agent, to this very one, and to none.
+        let sha = &good.statement.as_ref().unwrap().flow_sha256;
+        let d = at("pinned", &target, &good);
+        let takes_a_paste = || {
+            let id = AgentId::new(target.clone());
+            n.ctx.sup().terminal(&id).unwrap().bracketed_paste()
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !takes_a_paste() {
+            assert!(std::time::Instant::now() < end, "it never took a paste");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for before in [None, Some("c"), Some(target.as_str())] {
+            if let Some(agent) = before {
+                assert!(teams
+                    .record_flow_give(&project, sha, &d.task_id, agent)
+                    .unwrap());
+            }
+            let refused = hub_flow_dispatch(&n.ctx, &d, NOW, true, &mut |_, _| true);
+            assert_eq!(refused.unwrap_err().code, ErrorCode::MeshRecipientUnknown);
+            assert_eq!(teams.flow_given_to(&project, &d.task_id).as_deref(), before);
+        }
         let _ = super::super::execute::execute(
             &n.ctx,
             &Cmd::AgentStop(v1::AgentStop {

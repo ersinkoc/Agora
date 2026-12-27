@@ -395,10 +395,16 @@ pub type HoldsOf = Box<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
 /// Spends a run id until a time: its refusal when it was spent before (`replayed`) or cannot be kept (`node.resource_limit`).
 pub type Spend = Box<dyn Fn(&[u8], u64) -> Result<(), Error> + Send + Sync>;
 
+/// The policy word while the machine's `flow` policy has read as off only for a moment (t-15677): a check waits for a sure one.
+pub(crate) const UNSURE: &str = "unsure";
+/// How often it is asked again, and at most how many times (longer than the policy takes to settle).
+const SURE_EVERY: Duration = Duration::from_millis(100);
+const SURE_LOOKS: u32 = 100;
+
 /// What [`FlowChecks`] reads, each when a request comes (so a policy edited or a flow stopped since is seen at once). Given by the
 /// node when it starts the service; none of them waits on the hub.
 pub struct Sources {
-    /// This machine's `flow` policy word: `off`, `give` or `give_and_check`.
+    /// This machine's `flow` policy word: `off`, `give` or `give_and_check`, or [`UNSURE`].
     pub policy: Box<dyn Fn() -> &'static str + Send + Sync>,
     /// The flow in force on this node for a project: the team version it was kept at and the owner's statement, as the node took it
     /// while it was fresh (`None`: none in force, or stopped, spent or expired).
@@ -498,6 +504,41 @@ impl Drop for Finished {
     }
 }
 
+/// t-15677: the `reason` of a check that began and has no outcome, though nobody ended it: the agent stopped holding the task (it
+/// restarted or ended, the card was moved), or the check's thread failed. Never a pass. The writer that waits is told, so its run does
+/// not wait for good; a check its own writer ended is still answered nothing.
+pub(crate) const LOST: &str = "lost";
+
+/// Whether a check's answer says that it was lost while it ran ([`LOST`]).
+pub(crate) fn is_lost(e: &Error) -> bool {
+    e.code == ErrorCode::FlowCheckRefused
+        && matches!(e.params.get("reason"), Some(agora_protocol::ParamValue::Str(s)) if s == LOST)
+}
+
+/// A check's answer, given once: dropped without one (its thread panicked) it says [`LOST`].
+struct Answer(Option<Done>);
+
+impl Answer {
+    fn give(mut self, result: Result<v1::FlowCheckResult, Error>) {
+        if let Some(done) = self.0.take() {
+            done(result);
+        }
+    }
+
+    /// The writer ended the check itself: nothing to say.
+    fn say_nothing(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.take() {
+            done(Err(refused(LOST)));
+        }
+    }
+}
+
 /// The default and the most of a statement's `checks_per_hour` (protocol.md "Flows").
 const CHECKS_PER_HOUR: u32 = 20;
 const MAX_CHECKS_PER_HOUR: u32 = 120;
@@ -541,8 +582,56 @@ impl FlowChecks {
     /// `limit` `checks`: the writer counts them too, but a node does not take the writer's word for it), and the run id new (`replayed`). The
     /// check then runs on its own thread and `done` gets its answer.
     pub fn start(&self, req: &v1::FlowCheckRun, done: Done) -> Result<(), Error> {
+        self.start_since(req, self.ends_of(req), done)
+    }
+
+    /// Whether a check of `agent` runs now: another of its checks would be refused as `busy`.
+    pub(crate) fn agent_busy(&self, agent: &str) -> bool {
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(agent)
+    }
+
+    /// Stands in for another check of `agent` that runs (`on`), or ends it.
+    #[cfg(test)]
+    pub(crate) fn occupy_for_test(&self, agent: &str, on: bool) {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            let other = Running {
+                project_id: "other".into(),
+                flow_sha256: vec![0; 32],
+                task_id: "t-0".into(),
+                run_id: vec![0; 16],
+                stop: Arc::new(AtomicBool::new(false)),
+            };
+            running.insert(agent.into(), other);
+        } else {
+            running.remove(agent);
+        }
+    }
+
+    /// [`Self::start`], for a writer that read [`Self::ends_of`] before it wrote the check as sent: a Stop between that commit and this
+    /// call refuses the check (t-15677).
+    pub(crate) fn start_since(
+        &self,
+        req: &v1::FlowCheckRun,
+        ends_before: [u64; 3],
+        done: Done,
+    ) -> Result<(), Error> {
         let src = &self.sources;
-        let policy = (src.policy)();
+        // Asked with no lock held; an end or a Stop that comes meanwhile is seen below.
+        let mut policy = (src.policy)();
+        for _ in 0..SURE_LOOKS {
+            if policy != UNSURE {
+                break;
+            }
+            std::thread::sleep(SURE_EVERY);
+            policy = (src.policy)();
+        }
+        if policy == UNSURE {
+            policy = "off";
+        }
         if policy != "give_and_check" {
             return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", policy));
         }
@@ -552,8 +641,7 @@ impl FlowChecks {
             );
         }
         let now = (self.now)();
-        // F2640: the stoppers drop the flow, then end its checks; an end from now on is seen when the check is taken below.
-        let ends_before = self.ends_of(req);
+        // F2640: the stoppers drop the flow, then end its checks; an end since `ends_before` is seen when the check is taken below.
         let Some((_, kept)) = (src.in_force)(&req.project_id, &req.flow_sha256) else {
             return Err(
                 Error::new(ErrorCode::FlowNotEnabled).with("project_id", req.project_id.as_str())
@@ -634,14 +722,20 @@ impl FlowChecks {
         let (sources, running) = (self.sources.clone(), self.running.clone());
         let (agent, run_id) = (req.agent_id.clone(), req.run_id.clone());
         let (project, task) = (req.project_id.clone(), req.task_id.clone());
+        let (clock, ends_at) = (self.now, kept.expires_at_ms);
         let started = std::thread::Builder::new()
             .name("agora-flow-check".into())
             .spawn(move || {
+                let answer = Answer(Some(done));
                 let finished = Finished(Arc::new(AtomicBool::new(false)));
+                let let_go = Arc::new(AtomicBool::new(false));
+                let no_longer = Arc::new(Mutex::new(None::<&'static str>));
                 {
                     // The holder asked again while the check runs (t-10412): the hub pauses a run whose pin went stale and says nothing
-                    // to this machine, and a restarted agent is a new run, so the check ends here with no answer.
+                    // to this machine, and a restarted agent is a new run, so the check ends here, said as lost (t-15677): a run that
+                    // no longer waits for it drops that word.
                     let (sources, stop, over) = (sources.clone(), stop.clone(), finished.0.clone());
+                    let (let_go, no_longer) = (let_go.clone(), no_longer.clone());
                     let (agent, project, task) = (agent.clone(), project.clone(), task.clone());
                     // A watcher that cannot start leaves the check as it was before: it runs to its end or its limit.
                     let _ = std::thread::Builder::new()
@@ -653,13 +747,33 @@ impl FlowChecks {
                                 if over.load(Ordering::SeqCst) {
                                     break;
                                 }
+                                // t-15678: past the statement's end by this machine's own clock, whatever the hub says or cannot say:
+                                // the owner allowed no more than that. Its run has expired, so nothing is answered.
+                                if clock() >= ends_at {
+                                    stop.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                                // And once this machine no longer runs checks (its policy, sure of it), on a shared board too: the
+                                // person here has the narrower word. Said as the refusal it is, so the writer does not wait.
+                                let policy = (sources.policy)();
+                                if policy != "give_and_check" && policy != UNSURE {
+                                    let mut why =
+                                        no_longer.lock().unwrap_or_else(|e| e.into_inner());
+                                    if !stop.swap(true, Ordering::SeqCst) {
+                                        *why = Some(policy);
+                                    }
+                                    break;
+                                }
                                 misses = if (sources.holds)(&agent, &project, &task) {
                                     0
                                 } else {
                                     misses + 1
                                 };
                                 if misses >= HOLDS_MISSES {
-                                    stop.store(true, Ordering::SeqCst);
+                                    // Its writer's own end, already asked for, stays the reason.
+                                    if !stop.swap(true, Ordering::SeqCst) {
+                                        let_go.store(true, Ordering::SeqCst);
+                                    }
                                     break;
                                 }
                             }
@@ -691,8 +805,14 @@ impl FlowChecks {
                 };
                 drop(finished);
                 drop(leave);
-                match ended {
-                    Ended::Ran(o) => done(Ok(v1::FlowCheckResult {
+                let no_longer = *no_longer.lock().unwrap_or_else(|e| e.into_inner());
+                match (ended, no_longer) {
+                    (Ended::Stopped, Some(policy)) => {
+                        answer.give(Err(
+                            Error::new(ErrorCode::FlowPolicyOff).with("policy", policy)
+                        ));
+                    }
+                    (Ended::Ran(o), _) => answer.give(Ok(v1::FlowCheckResult {
                         run_id,
                         outcome: o.outcome,
                         has_metric: o.metric.is_some(),
@@ -700,12 +820,13 @@ impl FlowChecks {
                         exit_status: o.exit_status,
                         output_tail: o.tail,
                     })),
-                    Ended::Refused(r) => done(Err(refused(r.reason()))),
-                    Ended::Timeout { limit_s } => {
-                        done(Err(Error::new(ErrorCode::FlowCheckTimeout)
-                            .with("limit_s", i64::try_from(limit_s).unwrap_or(i64::MAX))))
-                    }
-                    Ended::Stopped => {}
+                    (Ended::Refused(r), _) => answer.give(Err(refused(r.reason()))),
+                    (Ended::Timeout { limit_s }, _) => answer
+                        .give(Err(Error::new(ErrorCode::FlowCheckTimeout)
+                            .with("limit_s", i64::try_from(limit_s).unwrap_or(i64::MAX)))),
+                    // Dropped with its answer in it, which then says it was lost.
+                    (Ended::Stopped, None) if let_go.load(Ordering::SeqCst) => drop(answer),
+                    (Ended::Stopped, None) => answer.say_nothing(),
                 }
             });
         if started.is_err() {
@@ -754,7 +875,8 @@ impl FlowChecks {
         run_id: &[u8],
     ) -> Result<bool, Error> {
         let policy = (self.sources.policy)();
-        if policy != "give_and_check" {
+        // While it is unsure an end still ends the check: that only narrows.
+        if policy != "give_and_check" && policy != UNSURE {
             return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", policy));
         }
         if run_id.len() != 16 || flow_sha256.len() != 32 {
@@ -808,7 +930,7 @@ impl FlowChecks {
     }
 
     /// F2640: the ends that would end `req`'s check, so far.
-    fn ends_of(&self, req: &v1::FlowCheckRun) -> [u64; 3] {
+    pub(crate) fn ends_of(&self, req: &v1::FlowCheckRun) -> [u64; 3] {
         self.ends.lock().unwrap_or_else(|e| e.into_inner()).of(
             &req.project_id,
             &req.flow_sha256,
@@ -1984,7 +2106,8 @@ mod tests {
     }
 
     /// t-10412: a check whose holder stops holding its task while it runs (the pinned agent restarted into a new run, or its pin was
-    /// cleared: the hub paused the run and told this machine nothing) is ended with no answer, and its process tree with it.
+    /// cleared: the hub paused the run and told this machine nothing) is ended, and its process tree with it. Its writer is told that it was
+    /// lost (t-15677): a run on the machine's own board waited for good otherwise.
     #[test]
     fn a_running_check_is_ended_when_its_holder_no_longer_holds_the_task() {
         let s = statement(
@@ -2003,12 +2126,10 @@ mod tests {
         std::thread::sleep(HOLDS_EVERY * 3);
         assert_eq!(r.checks.running(), 1, "a holder that still holds");
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        // The holder lets go: ended, never answered (the answer's sender is dropped when its thread ends).
+        // The holder lets go: ended, and said as lost, never as an outcome.
         r.holder.store(false, Ordering::SeqCst);
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(15)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
+        let said = rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        assert!(is_lost(&said.unwrap_err()));
         assert_eq!(r.checks.running(), 0);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -2062,6 +2183,101 @@ mod tests {
         assert_eq!(r.checks.running(), 0);
         // Ending it again, now finished, is a no-op.
         assert_eq!(r.checks.end_run("p", &s.flow_sha256, &[4; 16]), Ok(false));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15678: a check that runs when its flow's time ends is ended by this machine's own clock, with no answer.
+    #[test]
+    fn a_running_check_ends_with_its_flows_time() {
+        static AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2_000);
+        let mut s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        s.expires_at_ms = 3_000;
+        let r = rig_at("flow-time-ends", s.clone(), || AT.load(Ordering::SeqCst));
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 4), done).unwrap();
+        AT.store(2_999, Ordering::SeqCst);
+        std::thread::sleep(HOLDS_EVERY * 3);
+        assert_eq!(r.checks.running(), 1, "still within its time");
+        AT.store(3_001, Ordering::SeqCst);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15678: a check that runs is ended once this machine's policy no longer lets flows run checks, and its writer hears the refusal;
+    /// a policy that only reads as off for a moment ends nothing.
+    #[test]
+    fn a_running_check_ends_once_the_policy_no_longer_runs_checks() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        for (n, off) in [(5, "off"), (6, "give")] {
+            let r = rig(&format!("policy-{off}-while"), s.clone());
+            let (done, rx) = answer();
+            r.checks.start(&request(&s, n), done).unwrap();
+            *r.policy.lock().unwrap() = UNSURE;
+            std::thread::sleep(HOLDS_EVERY * 3);
+            assert_eq!(r.checks.running(), 1, "not sure yet");
+            *r.policy.lock().unwrap() = off;
+            let refused = rx
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(refused.code, ErrorCode::FlowPolicyOff);
+            assert_eq!(r.checks.running(), 0);
+            let _ = std::fs::remove_dir_all(&r.dir);
+        }
+    }
+
+    /// t-15677: a policy that cannot be read for a moment delays a check, and refuses it only once it is off for sure.
+    #[test]
+    fn a_check_waits_while_the_policy_is_unsure() {
+        let s = statement("exit 0", 60);
+        let r = rig("policy-unsure", s.clone());
+        *r.policy.lock().unwrap() = UNSURE;
+        std::thread::scope(|t| {
+            let (done, rx) = answer();
+            let starts = t.spawn(|| r.checks.start(&request(&s, 8), done));
+            std::thread::sleep(SURE_EVERY * 3);
+            assert!(!starts.is_finished(), "neither run nor refused");
+            *r.policy.lock().unwrap() = "give_and_check";
+            starts.join().unwrap().unwrap();
+            assert!(rx.recv_timeout(Duration::from_secs(15)).unwrap().is_ok());
+        });
+        *r.policy.lock().unwrap() = "off";
+        let (done, _rx) = answer();
+        let refused = r.checks.start(&request(&s, 9), done).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FlowPolicyOff);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15677: a Stop of the card between the writer's commit (which read the ends first) and the start refuses the check.
+    #[test]
+    fn a_stop_between_the_writers_commit_and_the_start_refuses_the_check() {
+        let s = statement("exit 0", 60);
+        let r = rig("stop-between", s.clone());
+        let req = request(&s, 7);
+        let before = r.checks.ends_of(&req);
+        r.checks.end("p", &s.flow_sha256, Some("t-1"));
+        let (done, _rx) = answer();
+        let refused = r.checks.start_since(&req, before, done).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FlowNotEnabled);
+        assert_eq!(r.checks.running(), 0);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
@@ -2127,10 +2343,8 @@ mod tests {
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
         // Three in a row end it.
         r.misses.store(HOLDS_MISSES, Ordering::SeqCst);
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(15)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
+        let said = rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        assert!(is_lost(&said.unwrap_err()));
         assert_eq!(r.checks.running(), 0);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -2390,11 +2604,9 @@ mod tests {
         let r = rig("panic", s.clone());
         let (done, rx) = answer();
         r.checks.start(&request(&s, 20), done).unwrap();
-        // Its thread ended without an answer.
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(30)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
+        // Its thread ended without a result: its writer hears that the check is lost and does not wait for it (t-15677).
+        let said = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(is_lost(&said.unwrap_err()));
         let until = Instant::now() + Duration::from_secs(30);
         while r.checks.running() > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));

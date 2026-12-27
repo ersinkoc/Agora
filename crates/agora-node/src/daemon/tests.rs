@@ -5028,6 +5028,58 @@ mod rest_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-15678: a node that stops waits for a prompt being pasted, but only so long for one its agent does not read; that one is cut off.
+    #[test]
+    fn a_stop_waits_for_a_paste_and_cuts_off_one_that_hangs() {
+        use crate::daemon::workers::PASTE_WAIT;
+        let stop = |name: &str, paste_ends: Option<Duration>| {
+            let root =
+                std::env::temp_dir().join(format!("agora-paste-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("data")).unwrap();
+            let node = Node::start(&NodeConfig {
+                resume_all: false,
+                node_id: "n".into(),
+                socket: root.join("n.sock"),
+                data_dir: root.join("data"),
+                worktree_root: root.join("worktrees"),
+                manifests_dir: crate::supervisor::fake_agent_bin::guarded_manifests(
+                    root.join("manifests"),
+                ),
+                projects: vec![],
+                limits: Default::default(),
+            })
+            .unwrap();
+            let mesh = Arc::clone(&node.mesh);
+            let paste = mesh.dispatches().paste();
+            let ended = paste_ends.map(|after| {
+                let (mesh, paste) = (Arc::clone(&mesh), Arc::clone(&paste));
+                std::thread::spawn(move || {
+                    std::thread::sleep(after);
+                    let cut = mesh.dispatches().pastes_cut_off();
+                    drop(paste);
+                    cut
+                })
+            });
+            // The hanging one is held here, past the stop.
+            let hangs = ended.is_none().then_some(paste);
+            let began = Instant::now();
+            drop(node);
+            let took = began.elapsed();
+            assert!(mesh.dispatches().pastes_cut_off());
+            drop(hangs);
+            let _ = std::fs::remove_dir_all(&root);
+            (ended.map(|t| t.join().unwrap()), took)
+        };
+        let (cut, _) = stop("ends", Some(Duration::from_millis(200)));
+        assert_eq!(cut, Some(false), "cut off before its Enter");
+        let (_, took) = stop("hangs", None);
+        assert!(
+            took >= PASTE_WAIT && took < Duration::from_secs(10),
+            "{took:?}"
+        );
+    }
+
     fn a_dropped_node_is_gone_soon(tag: &str, after: Duration) {
         let root = std::env::temp_dir().join(format!("agora-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

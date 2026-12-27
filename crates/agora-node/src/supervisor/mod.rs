@@ -2428,6 +2428,8 @@ pub struct Supervisor {
     cancelled_starts: BTreeSet<AgentId>,
     /// t-6088 B3b: the node's loop starts the restarts the tick plans ([`Supervisor::set_defer_restarts`]); these are the last tick's.
     defer_restarts: bool,
+    /// t-15678: the queued prompts not to be sent now ([`Supervisor::hold_prompts`]), by agent and tag.
+    held_prompts: std::collections::BTreeSet<(AgentId, u64)>,
     /// t-13901: the looks at the folders of agents due to restart, and how one is opened (a test gives one that does not answer).
     folder_looks: BTreeMap<AgentId, restart::FolderLook>,
     folder_opener: fn(&Path) -> Result<agora_platform::HeldFolder, SupervisorError>,
@@ -2544,6 +2546,7 @@ impl Supervisor {
             spawning: Arc::default(),
             cancelled_starts: BTreeSet::new(),
             defer_restarts: false,
+            held_prompts: Default::default(),
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
             places,

@@ -190,6 +190,24 @@ impl MeshServer {
         Some(flow_info(project, &kept, runtime.state))
     }
 
+    /// t-15678: the kept record of the flow `sha256` on this node's own board while it gives `task` to `agent`: enabled, its run not
+    /// paused, that card (the task or its review task) in hand and given to that agent. `None` otherwise.
+    pub(crate) fn flow_gives_now(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        task: &str,
+        agent: &str,
+    ) -> Option<Vec<u8>> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (kept, rt) = boards.as_ref()?.flow_by(project, sha256)?;
+        (rt.state == FlowState::Enabled
+            && rt.run.as_ref().is_some_and(|r| r.paused.is_none())
+            && (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
+            && rt.given_agent.as_deref() == Some(agent))
+        .then_some(kept.statement)
+    }
+
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
     /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). `None` for
     /// a project this node's board does not write. A shared project's holder is the agent this node recorded giving the task to under

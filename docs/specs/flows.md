@@ -136,8 +136,8 @@ The flow stays enabled, the run ends and is written durably first, and both task
 out) so its next `take` passes over them; then the gives of that task not typed yet are taken back and a check out for it is ended.
 On a shared project the Stop of one card does not reach a prompt that still waits for a busy agent on its machine: to be sure, stop the
 whole flow, or take the card back from that agent (ADR-0169 Amendment H, proposed, would change that).
-A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it; when a hub relays a `FlowStop` (S3d), the node takes it
-only from the owner's devices or under the project leader's grant (ADR-0169), never from any window.
+A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it. The Stop of a shared project's flow goes to the hub, and a
+machine takes one of those only over its hub's link.
 
 ## Running a flow on a node's board
 
@@ -179,6 +179,18 @@ reason the card was given back with is cleared. The prompt is the task's, then t
   given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself. This
   is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
   the run nor gives the card again.
+- **A shared give is recorded before the card is claimed** (t-15678), since a check runs only for the agent recorded. When the record
+  cannot be written nothing is claimed or typed, and the hub gives the card again 5 seconds later (`board.not_saved`).
+  The record goes only when the hub refused the claim or answered that it took the card back at that claim; no answer leaves it.
+- **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off
+  then: the card stays the agent's, and the node's log says so.
+- **A prompt that waits for a terminal agent also waits while that agent is to wrap up for a pause** (ADR-0210), within the 15 minutes a
+  held prompt has.
+- **A give that waits for its agent's turn is asked again right before it is typed** (t-15678), and once after its claim: the machine's
+  `flow` policy, the owner's statement and the device that signed it, the flow in force and, on a machine's own board, its run still
+  giving this card to this agent. Otherwise nothing is typed and the card goes back open. A shared project's give is held to the same
+  policy and statement on the machine it waits on. The policy counts as off once it has read so for 5 seconds: until then no step
+  runs, nothing is typed, a give in a structured agent's queue is held there, and nothing is paused or taken back.
 - **A give after the task was reported gives a review task** (t-6003 Q7(a), ADR-0155): the flow makes one for it, titled as the
   task, linked to it (`reviews`) and created by `flow`, written in one commit with the run that names it, then gives it as above. Its
   prompt says which task it reviews. An agent that held the task never takes it: the slot's other agents come first, and with only
@@ -341,6 +353,9 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
 - **Outcome.** Exit status 0, or with a `metric` the number within its bound (no number is false). `exit_status` is the exit code, or
   minus the signal that ended the check.
 - **Stop.** A check of a flow that is stopped, replaced or expired is ended at once and answers nothing.
+- **This machine's word** (t-15678). A running check is ended when this machine's `flow` policy no longer is `give_and_check` (off counts
+  once it has read so for 5 seconds), on a machine's own board and on a shared one, and answers `flow.policy_off`: the run pauses. It is
+  also ended at the flow's end by this machine's own clock, with or without the hub.
 
 ## The template
 

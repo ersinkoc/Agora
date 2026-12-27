@@ -4,7 +4,8 @@
 //! rates. A flow's give (ADR-0169, t-6003 S3b-3b) goes under the machine's `flow` policy and the same rates, counted as `flow:<name>`.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use agora_core::AgentId;
 use agora_protocol::{Error, ErrorCode};
@@ -67,12 +68,68 @@ pub(super) fn received_refusal(policy: Policy, leader_here: bool) -> Option<&'st
     }
 }
 
+/// How long the machine's `flow` policy must read as off before a run is paused for it (t-15677): a file that a scanner or an editor
+/// holds for a moment reads as off too, and a pause waits for the owner's signature.
+pub(super) const FLOW_OFF_FOR: Duration = Duration::from_secs(5);
+
+/// What the machine's `flow` policy says, once a moment's failed read is told from a policy that is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FlowsHere {
+    /// Flows are let in, under this policy (never `off`).
+    On(super::policy::FlowPolicy),
+    /// It reads as off, but only since a moment ago: nothing is given, checked or typed, and nothing is paused or taken back yet.
+    Unsure,
+    Off,
+}
+
+/// The machine's `flow` policy, read again at each look, and since when it has read as off.
+pub(super) struct SettledFlowPolicy {
+    read: Box<dyn Fn() -> super::policy::FlowPolicy + Send + Sync>,
+    off_for: Duration,
+    off_since: Mutex<Option<Instant>>,
+}
+
+impl SettledFlowPolicy {
+    pub(super) fn new(
+        read: Box<dyn Fn() -> super::policy::FlowPolicy + Send + Sync>,
+        off_for: Duration,
+    ) -> Self {
+        Self {
+            read,
+            off_for,
+            off_since: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn look(&self) -> FlowsHere {
+        self.look_at(Instant::now())
+    }
+
+    fn look_at(&self, now: Instant) -> FlowsHere {
+        let mut off = self.off_since.lock().unwrap_or_else(|e| e.into_inner());
+        let read = (self.read)();
+        if read.gives() {
+            *off = None;
+            return FlowsHere::On(read);
+        }
+        let since = *off.get_or_insert(now);
+        if now.saturating_duration_since(since) < self.off_for {
+            FlowsHere::Unsure
+        } else {
+            FlowsHere::Off
+        }
+    }
+}
+
 pub(super) struct ControlGives {
     pub(super) ctx: Weak<crate::control::ControlContext>,
     pub(super) policy: Policy,
     pub(super) rates: Mutex<Rates>,
     /// The machine's `flow` policy, read again for each give (ADR-0169 decision 6: a change applies with no restart).
-    pub(super) flow_policy: Box<dyn Fn() -> super::policy::FlowPolicy + Send + Sync>,
+    pub(super) flow_policy: Arc<SettledFlowPolicy>,
+    /// The looks at the flows' gives that wait (t-15678). A round takes the supervisor's lock with this one held: never lock this with the
+    /// supervisor's lock held.
+    pub(super) rounds: Mutex<crate::control::FlowRounds>,
 }
 
 impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
@@ -81,8 +138,10 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
         g: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
     ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
         use crate::mesh_server::flow_driver::FlowGiveRefusal::{Refused, Wait};
-        if !(self.flow_policy)().gives() {
-            return Err(Refused("policy"));
+        match self.flow_policy.look() {
+            FlowsHere::On(_) => {}
+            FlowsHere::Unsure => return Err(Wait("policy")),
+            FlowsHere::Off => return Err(Refused("policy")),
         }
         let ctx = self.ctx.upgrade().ok_or(Wait("starting"))?;
         // ADR-0210: a flow stands still while its project is being paused; a refused give would pause the flow for its owner.
@@ -247,7 +306,7 @@ impl LeaderGives for ControlGives {
             &ctx,
             d,
             now,
-            (self.flow_policy)().gives(),
+            matches!(self.flow_policy.look(), FlowsHere::On(_)),
             &mut |giver, project| {
                 self.rates.lock().unwrap_or_else(|e| e.into_inner()).take(
                     &AgentId::new(giver),
@@ -315,6 +374,35 @@ impl LeaderGives for ControlGives {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::control::withdraw_leader_gives(&ctx, |t| t.expires_at_ms <= now_ms);
         }
+    }
+
+    fn flow_ended(&self, project: &str, sha256: &[u8]) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::control::withdraw_flow_gives(&ctx, project, sha256);
+        }
+    }
+
+    /// t-15678: under this machine's policy as it is now, read only while a flow's give waits.
+    fn lapsed_flows(&self) -> Vec<AgentId> {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return Vec::new();
+        };
+        let mesh = ctx.mesh.as_ref();
+        let waits = mesh.is_some_and(|m| m.dispatches().waits_for_a_flow());
+        let on = waits
+            .then(|| self.flow_policy.look())
+            .and_then(|here| match here {
+                FlowsHere::On(_) => Some(true),
+                FlowsHere::Unsure => None,
+                FlowsHere::Off => Some(false),
+            });
+        let mut rounds = self.rounds.lock().unwrap_or_else(|e| e.into_inner());
+        rounds.round(&ctx, on, Instant::now())
+    }
+
+    fn flow_give_ready(&self, agent: &AgentId) {
+        let mut rounds = self.rounds.lock().unwrap_or_else(|e| e.into_inner());
+        rounds.ready(agent);
     }
 }
 
@@ -405,7 +493,11 @@ mod tests {
             ctx: Weak::new(),
             policy: Policy::Off,
             rates: Mutex::new(Rates::default()),
-            flow_policy: Box::new(|| super::super::policy::FlowPolicy::Give),
+            rounds: Mutex::default(),
+            flow_policy: Arc::new(SettledFlowPolicy::new(
+                Box::new(|| super::super::policy::FlowPolicy::Give),
+                FLOW_OFF_FOR,
+            )),
         };
         let leader = AgentId::new("a");
         let grant = agora_core::team::LeaderGrant {
@@ -446,6 +538,32 @@ mod tests {
         );
     }
 
+    /// t-15677: a policy that reads as off for a moment is not yet off, and one good read starts the count again.
+    #[test]
+    fn a_flow_policy_is_off_only_once_it_has_read_so_for_a_while() {
+        use super::super::policy::FlowPolicy;
+        let said = Arc::new(Mutex::new(FlowPolicy::Give));
+        let read = {
+            let said = Arc::clone(&said);
+            Box::new(move || *said.lock().unwrap())
+        };
+        let policy = SettledFlowPolicy::new(read, FLOW_OFF_FOR);
+        let t = Instant::now();
+        assert_eq!(policy.look_at(t), FlowsHere::On(FlowPolicy::Give));
+        *said.lock().unwrap() = FlowPolicy::Off;
+        assert_eq!(policy.look_at(t), FlowsHere::Unsure);
+        let almost = t + FLOW_OFF_FOR - Duration::from_millis(1);
+        assert_eq!(policy.look_at(almost), FlowsHere::Unsure);
+        *said.lock().unwrap() = FlowPolicy::GiveAndCheck;
+        assert_eq!(
+            policy.look_at(almost),
+            FlowsHere::On(FlowPolicy::GiveAndCheck)
+        );
+        *said.lock().unwrap() = FlowPolicy::Off;
+        assert_eq!(policy.look_at(t + FLOW_OFF_FOR), FlowsHere::Unsure);
+        assert_eq!(policy.look_at(t + FLOW_OFF_FOR * 2), FlowsHere::Off);
+    }
+
     /// ADR-0169 decision 6 (t-6003 S3b-3b): a flow's give reaches this machine's agents only under `flow = give` or `give_and_check`,
     /// read for each give; under `off` it is refused before anything else, and the rates are not spent.
     #[test]
@@ -456,9 +574,13 @@ mod tests {
             ctx: Weak::new(),
             policy: Policy::Off,
             rates: Mutex::new(Rates::default()),
+            rounds: Mutex::default(),
             flow_policy: {
                 let policy = std::sync::Arc::clone(&policy);
-                Box::new(move || *policy.lock().unwrap())
+                Arc::new(SettledFlowPolicy::new(
+                    Box::new(move || *policy.lock().unwrap()),
+                    Duration::ZERO,
+                ))
             },
         };
         let statement = agora_protocol::v1::FlowStatement::default();

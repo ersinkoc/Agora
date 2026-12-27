@@ -9,8 +9,10 @@
 //!   runs there (ADR-0169 Amendment E): the node reads the run's confinement level from its session ledger.
 //! - The hub restarts while its give of the next card is on its way: beta's claim with the reference the restart lost is refused,
 //!   the hub gives the card again, and that give is claimed and recorded (the card is claimed once, and its check runs on beta).
-//! - The owner stops the flow between a give's claim and beta's record of it: beta refuses the give, the prompt it typed stays with
-//!   the developer (a held one would be taken back), and no check follows the developer's report.
+//! - Beta's disk does not take the record of the third card's give for a while: nothing is claimed, and once it does the hub's next give
+//!   of the card is claimed, once.
+//! - The owner stops the flow between a give's claim and its prompt: beta refuses the give, nothing is typed and the card is open again;
+//!   the developer takes it by itself, and no check follows its report.
 //!
 //! The node's debug-only seam `AGORA_TEST_FLOW_GIVE_PAUSE` (`agora_node::control::hub_flow_give`) holds a give at those two points.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -702,7 +704,18 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
     );
     for title in ["First", "Second", "Third"] {
-        let made = tools.call("task_create", serde_json::json!({ "title": title }));
+        // This agent does not read its input, so what it is given stays in its terminal: that takes 1 KiB on macOS, and 18 to 22 KB on
+        // Linux (measured), which the first card's prompt fills when it is given the second time. That paste is still on its way when
+        // beta's node ends below.
+        let detail = if title == "First" {
+            "word ".repeat(3000)
+        } else {
+            String::new()
+        };
+        let made = tools.call(
+            "task_create",
+            serde_json::json!({ "title": title, "detail": detail }),
+        );
         assert_ne!(made["isError"], true, "{made}");
     }
     let id_of = |title: &str| served.card(title).map(|t| t.task_id);
@@ -796,12 +809,28 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             .any(|s| s.starts_with("give · given"))
     });
 
-    // 2. The first report fails the check. The same card is reopened and given to beta over the normal node-to-hub link.
+    // 2. The first report fails the check. The same card is reopened and given to beta over the normal node-to-hub link. Beta's node
+    // ends right after and cuts a paste off, where a terminal's input fills up (not on Windows): the card and its record stand after
+    // the start.
     let done = tools.call(
         "task_complete",
         serde_json::json!({"task_id": first, "summary": "first attempt"}),
     );
     assert_ne!(done["isError"], true, "{done}");
+    // Beta's node starts again; the developer's run goes on in the holder, so the next check is of a run this node did not start.
+    if agora_platform::HOLDER_BUILT {
+        wait("the first card given a second time", || {
+            served.dispatched(&first) == 2
+        });
+        drop(tools);
+        beta = beta.restart();
+        tools = Tools::open(
+            &beta
+                .node
+                .mesh
+                .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
+        );
+    }
     wait("the failed check gives the first card back to beta", || {
         served.dispatched(&first) == 2
             && served
@@ -823,16 +852,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         &["branch", "flow-check-ready"],
     );
 
-    // Beta's node starts again; the developer's run goes on in the holder, so the next check is of a run this node did not start.
     if agora_platform::HOLDER_BUILT {
-        drop(tools);
-        beta = beta.restart();
-        tools = Tools::open(
-            &beta
-                .node
-                .mesh
-                .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
-        );
         wait(
             "beta back on the shared board, its developer's run the same",
             || {
@@ -888,8 +908,13 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     wait("the second card's give carried out on beta", || {
         served.dispatched(&second) > 0
     });
-    // The third card's give is held after beta's claim, before its record (8 s).
-    hold("record 8000\n");
+    // Beta cannot write the third card's give down (a folder is where its file was) at the first two tries; the give after that is held
+    // after beta's claim, before its prompt (8 s).
+    let kept = home.join("beta").join("data").join("hub-teams.json");
+    let aside = home.join("hub-teams.aside");
+    std::fs::rename(&kept, &aside).unwrap();
+    std::fs::create_dir_all(kept.join("in the way")).unwrap();
+    hold("claim 0\nclaim 0\nrecord 8000\n");
     let done = tools.call(
         "task_complete",
         serde_json::json!({"task_id": second, "summary": "done"}),
@@ -912,9 +937,19 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         "{runs:?}"
     );
 
-    // 4. The owner stops the flow while beta holds the third card's give before its record.
+    wait(
+        "two gives of the third card beta could not write down",
+        || hits() == "claim\nclaim\nclaim\nclaim\n",
+    );
+    // Long enough for the second to have gone on past its first step, and less than the 5 s until the next.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(served.claims(&third), Vec::<String>::new());
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::fs::rename(&aside, &kept).unwrap();
+
+    // 4. The owner stops the flow while beta holds the third card's give before its prompt.
     wait("the third card's give held on beta", || {
-        hits() == "claim\nclaim\nrecord\n"
+        hits() == "claim\nclaim\nclaim\nclaim\nrecord\n"
     });
     let held_at = Instant::now();
     let stopped = served.command(
@@ -927,15 +962,18 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         }),
     );
     assert!(matches!(ok(&stopped), v1::command_ok::Result::Flow(_)));
-    // The flow is no longer in force; beta's answer to the give was its refusal, so nothing of the flow is recorded there. The fake
-    // agent's prompt was typed at once (a give held or queued would have been taken back), and typed work stays with its agent
-    // (decision 7): the card is still the developer's, claimed once, and its report is followed by no check.
+    // The flow is no longer in force; beta's answer to the give is its refusal, nothing is typed and the card is open again, claimed
+    // once so far. The developer takes it by itself, and its report is followed by no check.
     wait("the flow stopped", || served.snapshot().flows.is_empty());
     assert_eq!(served.claims(&third), std::slice::from_ref(&b_key));
-    assert_eq!(
-        served.card("Third").map(|t| t.claimed_by_agent_id),
-        Some(b_key.clone())
-    );
+    wait("the third card open again", || {
+        served
+            .card("Third")
+            .is_some_and(|t| !t.done && t.claimed_by_agent_id.is_empty())
+    });
+    assert_eq!(served.dispatched(&third), 0, "nothing was typed");
+    let taken = tools.call("task_claim", serde_json::json!({ "task_id": third }));
+    assert_ne!(taken["isError"], true, "{taken}");
     let done = tools.call(
         "task_complete",
         serde_json::json!({"task_id": third, "summary": "done"}),

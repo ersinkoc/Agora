@@ -308,6 +308,43 @@ impl LocalBoards {
             .collect()
     }
 
+    /// t-15677: whether a flow of `project` is about to give card `task`: enabled, its run not paused and at a `give` step not made yet,
+    /// with that card (or its review task) in hand. Such a card is claimed only by that give, as on the hub's board.
+    pub(in crate::mesh_server) fn flow_gives_next(&self, project: &str, task: &str) -> bool {
+        self.flows_of(project).iter().any(|(kept, rt)| {
+            let Some(run) = rt.run.as_ref().filter(|r| {
+                r.paused.is_none() && matches!(r.phase, agora_core::flow_run::Phase::At)
+            }) else {
+                return false;
+            };
+            rt.state == FlowState::Enabled
+                && (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
+                && agora_protocol::flow::record_parts(&kept.statement)
+                    .and_then(|(s, _)| agora_core::flow::parse(&s.flow).ok())
+                    .is_some_and(|f| {
+                        matches!(
+                            f.steps.get(run.step).map(|s| &s.kind),
+                            Some(agora_core::flow::Kind::Give { .. })
+                        )
+                    })
+        })
+    }
+
+    /// [`Self::flow_gives_next`] as the refusal of any other claim of the card.
+    pub(in crate::mesh_server) fn free_of_a_flows_give(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> Result<(), agora_protocol::Error> {
+        if self.flow_gives_next(project, task) {
+            return Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled)
+                    .with("reason", "giving"),
+            );
+        }
+        Ok(())
+    }
+
     /// ADR-0169 Amendment D (t-11088 b4a): the cards the runs of `project`'s flows other than `sha256` hold (the task in hand and the
     /// review task made for it), which that flow's `take` passes over: one task, one run.
     pub(in crate::mesh_server) fn held_by_other_flows(

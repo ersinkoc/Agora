@@ -331,11 +331,6 @@ pub(crate) fn give_back_untyped(
             Some(tag) if tag.flow.is_some() => v1::DispatchFailureReason::FlowStopped,
             _ => cause,
         };
-        crate::log_line!(
-            "{reason:?}: task {} given back from {}",
-            given.task_id,
-            given.agent.as_str()
-        );
         mesh.give_back_with_reason(given, reason);
     }
     back.len()

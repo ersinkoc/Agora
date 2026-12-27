@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agora_core::{AgentId, AgentState};
@@ -127,13 +127,22 @@ pub fn type_prompt(control: &crate::terminal::InputHandle, text: &str) -> io::Re
     control.write_input(b"\r")
 }
 
-/// ADR-0095: pastes a dispatch prompt ([`paste_bytes`]), then, after a short pause, Enter. Blocks for the pause. A write fails only
-/// when the terminal is gone (its program ended), so a failure after the paste leaves no input box holding the text; the caller gives
-/// the task back either way.
-pub fn paste_prompt(control: &crate::terminal::InputHandle, prompt: &str) -> io::Result<()> {
-    control.write_input(&paste_bytes(prompt))?;
+/// ADR-0095: pastes a dispatch prompt ([`paste_bytes`]), then, after a short pause, Enter. Blocks for the pause. An error: the text was
+/// not taken whole ([`crate::mesh_server::MeshServer::paste_failed`]). Once it was, the task stays the agent's, also when the Enter
+/// fails (t-15678): the program ended, and the claim ends with its run, or this node let go of a terminal its holder keeps, and the text
+/// is in its input box. A node that stops waits for a paste under way ([`Dispatches::pasting`]), so the second is left to a crash or a
+/// lost holder.
+pub fn paste_prompt(control: &crate::terminal::InputHandle, given: &Held) -> io::Result<()> {
+    control.write_input(&paste_bytes(&given.prompt))?;
     std::thread::sleep(Duration::from_millis(150));
-    control.write_input(b"\r")
+    if let Err(e) = control.write_input(b"\r") {
+        crate::log_line!(
+            "task {}: its prompt is in the input box of {}, but Enter was not taken ({e}); the task stays with it",
+            given.given.task_id,
+            given.given.agent.as_str()
+        );
+    }
+    Ok(())
 }
 
 /// A terminal agent's hold slot.
@@ -170,6 +179,10 @@ struct State {
 pub struct Dispatches {
     state: Mutex<State>,
     pub(crate) progress: progress::Progress,
+    /// The pastes on their way to a terminal, from their place in its input line until their Enter.
+    pastes: Arc<()>,
+    /// The node stops and waits for no paste any more: one that fails from here on was cut off by it.
+    cut_off: std::sync::atomic::AtomicBool,
 }
 
 mod progress;
@@ -329,6 +342,37 @@ impl Dispatches {
         })
     }
 
+    /// t-15678: whether a flow's give waits here, held or queued.
+    pub(crate) fn waits_for_a_flow(&self) -> bool {
+        !self.untyped_flow_gives().is_empty()
+    }
+
+    /// t-15678: the flows' gives in structured agents' queues, named with their tags as [`Self::take_leader_gives`] names them.
+    pub(crate) fn queued_flow_gives(&self) -> Vec<(u64, Given)> {
+        self.st()
+            .queued
+            .iter()
+            .filter(|(_, g)| g.leader.as_ref().is_some_and(|t| t.flow.is_some()))
+            .map(|(k, g)| (k.1, g.clone()))
+            .collect()
+    }
+
+    /// t-15678: the flows' gives that have not reached their agents, held and queued.
+    pub(crate) fn untyped_flow_gives(&self) -> Vec<Given> {
+        let st = self.st();
+        let held = st.held.values().filter_map(|s| s.held.as_ref());
+        held.map(|h| &h.given)
+            .chain(st.queued.values())
+            .filter(|g| g.leader.as_ref().is_some_and(|t| t.flow.is_some()))
+            .cloned()
+            .collect()
+    }
+
+    /// t-15678: exactly these gives, those that have still not reached their agents, taken as [`Self::take_leader_gives`] takes them.
+    pub(crate) fn take_gives(&self, these: &[Given]) -> (Vec<Given>, Vec<(u64, Given)>) {
+        self.take_untyped(|g| these.contains(g))
+    }
+
     /// ADR-0156 slice 3 (t-3205 S6, agora-ac F1): the prompts for task `task_id` that have not reached `agent`, of the hub's shared
     /// board when `shared` and of a node's own board otherwise, taken as [`Self::take_leader_gives`] takes them: the agent no longer
     /// holds the task (the owner took it back, or it was handed on), so none may be typed into it.
@@ -382,6 +426,26 @@ impl Dispatches {
         tags.iter()
             .filter_map(|t| st.queued.remove(&(agent.clone(), *t)))
             .collect()
+    }
+
+    /// A paste that is on its way while the result lives.
+    pub(crate) fn paste(&self) -> Arc<()> {
+        Arc::clone(&self.pastes)
+    }
+
+    /// Whether a paste is on its way: a node that stops lets go of no terminal in between its text and its Enter.
+    pub(crate) fn pasting(&self) -> bool {
+        Arc::strong_count(&self.pastes) > 1
+    }
+
+    /// The node that stops waited long enough and lets go of the terminals now.
+    pub(crate) fn cut_pastes_off(&self) {
+        self.cut_off
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn pastes_cut_off(&self) -> bool {
+        self.cut_off.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// One round of the supervision loop, with `agents` as the supervisor listed them at `seen_at`. A terminal agent's held or reserved

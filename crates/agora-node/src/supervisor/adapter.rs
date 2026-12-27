@@ -459,7 +459,15 @@ impl Supervisor {
         // The prompts due this tick, to agents still running; one whose agent was stopped or ended meanwhile is dropped (its entry
         // leaves with a notice), never sent.
         for (id, next) in sends {
-            match self.adapters.get(&id) {
+            let held = self.held_prompts.contains(&(id.clone(), next.0.tag));
+            match self.adapters.get_mut(&id) {
+                // t-15678: its turn has come and it may not go yet: it settles on, and is looked at again by the next tick.
+                Some(e) if held && e.running && e.adapter.is_some() => {
+                    if let Turn::Busy { since, .. } = &mut e.rich.turn {
+                        *since = now;
+                    }
+                    e.settling = Some((next, now));
+                }
                 Some(e) if e.running && e.adapter.is_some() => {
                     begin_send(e, &id, next, &sent, events);
                 }
@@ -928,12 +936,47 @@ impl Supervisor {
         self.call_of(id, CallOp::Cancel)
     }
 
-    /// ADR-0155 slice 2 (t-2128 S4): takes a prompt that waits behind `id`'s turn out of its queue (a leader's give whose grant ended).
-    /// `false` when it no longer waits (it was sent, or became the turn): then it reached the agent and stays.
+    /// ADR-0155 slice 2 (t-2128 S4): takes a prompt that waits behind `id`'s turn out of its queue (a leader's give whose grant ended),
+    /// or one whose turn has come and that is not sent yet (it settles, is held by [`Self::hold_prompts`] or is due; the next one waiting
+    /// follows). `false` when it no longer waits: then it reached the agent and stays.
     pub fn adapter_unqueue(&mut self, id: &AgentId, tag: u64) -> bool {
+        let Some(e) = self.adapters.get_mut(id) else {
+            return false;
+        };
+        if e.settling.as_ref().is_some_and(|(n, _)| n.0.tag == tag) {
+            let now = Instant::now();
+            e.settling = e.rich.finish(now).map(|next| (next, now + TURN_SETTLE));
+            return true;
+        }
+        if e.rich.due.as_ref().is_some_and(|n| n.0.tag == tag) {
+            e.rich.due = e.rich.finish(Instant::now());
+            return true;
+        }
+        e.rich.unqueue(tag)
+    }
+
+    /// t-15678: whether the prompt with `tag` has its turn and goes out with the next tick.
+    pub(crate) fn adapter_sends_next(&self, id: &AgentId, tag: u64) -> bool {
+        self.adapters.get(id).is_some_and(|e| {
+            let settling = e.settling.as_ref().map(|(next, _)| next);
+            settling
+                .into_iter()
+                .chain(&e.rich.due)
+                .any(|n| n.0.tag == tag)
+        })
+    }
+
+    /// t-15678: the queued prompts, by agent and tag, that are not sent while they are named here; each stays where it waits, and what
+    /// waits behind it stays behind it. Every call replaces the last one's.
+    pub(crate) fn hold_prompts(&mut self, these: std::collections::BTreeSet<(AgentId, u64)>) {
+        self.held_prompts = these;
+    }
+
+    /// t-15677: whether a prompt sent to structured agent `id` now would begin its turn at once: no turn runs and none waits.
+    pub(crate) fn adapter_free(&self, id: &AgentId) -> bool {
         self.adapters
-            .get_mut(id)
-            .is_some_and(|e| e.rich.unqueue(tag))
+            .get(id)
+            .is_some_and(|e| e.rich.turn == super::Turn::Idle && self.adapter_queue(id) == 0)
     }
 
     /// How many prompts wait for a structured agent's turn.
