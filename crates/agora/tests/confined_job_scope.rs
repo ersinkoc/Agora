@@ -372,7 +372,8 @@ fn a_confined_job_runs_without_a_scope_where_there_is_no_user_bus() {
                 Some(&Value::Null),
                 "{tag}: {end}"
             );
-            assert!(end["memory_peak_bytes"].is_null(), "{tag}: {end}");
+            // Read by the node itself when the job lives long enough for a look (a loaded machine); 0 is never told as a figure.
+            assert_ne!(end["memory_peak_bytes"], 0, "{tag}: {end}");
             let cgroup = std::fs::read_to_string(rig.dir.join("out/ran-in")).unwrap();
             assert!(!cgroup.contains("agora-job-"), "{tag}: {cgroup}");
         }

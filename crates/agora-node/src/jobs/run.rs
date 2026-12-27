@@ -293,7 +293,8 @@ impl Watched {
     /// What `tree`, just read, uses.
     fn reads(&mut self, tree: Option<&super::left::Tree>) {
         let used = tree.and_then(|t| agora_platform::used_by(&t.processes).ok());
-        self.now = used.map(|u| u.memory_bytes);
+        // What has ended and is not waited for yet is still in the tree and holds nothing: that is no figure of the job.
+        self.now = used.map(|u| u.memory_bytes).filter(|n| *n > 0);
         self.peak = self.peak.max(self.now);
         self.cpu_usec = self.cpu_usec.max(used.map_or(0, |u| u.cpu_usec));
     }
@@ -1636,6 +1637,36 @@ mod tests {
         let last = *told.borrow().last().unwrap();
         assert!(last.memory_peak_bytes >= last.memory_bytes, "{last:?}");
         assert!(out.cpu_ms >= Some(last.cpu_ms), "{out:?} {last:?}");
+    }
+
+    /// A job read in the moment it ended (its process is there until it is waited for, and holds no memory any more) has no memory
+    /// figure, as one that ended before the first look has none: never 0.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_ended_while_it_was_read_has_no_memory_figure() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let mut watched = Watched {
+            now: None,
+            peak: None,
+            cpu_usec: 0,
+            read_at: None,
+            tree: None,
+        };
+        let began = Instant::now();
+        let ended = loop {
+            let tree = super::super::left::Tree::read(child.id());
+            let used = tree
+                .as_ref()
+                .and_then(|t| agora_platform::used_by(&t.processes).ok());
+            if used.is_none_or(|u| u.memory_bytes == 0) || began.elapsed() > Duration::from_secs(10)
+            {
+                break tree;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        watched.reads(ended.as_ref());
+        child.wait().unwrap();
+        assert_eq!((watched.now, watched.peak), (None, None));
     }
 
     /// t-15649: a job with neither a scope nor a limit (a benchmark on macOS) tells what it uses too, from the look that keeps its
