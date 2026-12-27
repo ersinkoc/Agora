@@ -2149,6 +2149,13 @@ impl Node {
                             )
                         }));
                         limits.extend(quota.due(at));
+                        // t-15855: what a flow's give on this machine's own board reads.
+                        mesh.notices().note_plans_read(
+                            &file_quota,
+                            &command_quota,
+                            &status_quota,
+                            at_ms,
+                        );
                         // t-6322: a window's numbers sent changed; the resume for mail's plan-limit gate reads them.
                         if !limits.is_empty() {
                             mesh.notices().set_plan_windows(quota.sent());

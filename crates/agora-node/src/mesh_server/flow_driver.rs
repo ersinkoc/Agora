@@ -178,6 +178,9 @@ fn seal_stale(
     pinned && (seal.is_none() || pin_seal(boards, project, sha256) != seal)
 }
 
+/// t-15855: how long after a leader's notice of a give waiting on plan limits that reached nobody it is tried again (as the hub's).
+const SPENT_RETRY_MS: u64 = 60_000;
+
 /// ADR-0169 Amendment D (t-11088 b4a): a flow in force, by its project and hash: what the driver keeps of each run apart.
 type FlowKey = (String, [u8; 32]);
 
@@ -192,6 +195,9 @@ pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
     halted: HashMap<FlowKey, FlowHalt>,
     waiting: HashMap<FlowKey, &'static str>,
+    /// t-15855: the card whose give waits on plan limits each flow's leader was told of, and when it may be told again (`u64::MAX`: once
+    /// it was).
+    spent_told: HashMap<FlowKey, (String, u64)>,
     /// t-15681: the last thing a flow could not write, so a full disk is said once, not each second; forgotten when it writes again.
     unwritten: HashMap<FlowKey, String>,
     /// ADR-0185 step 10: when a pinned run was first not seen running, by flow.
@@ -203,6 +209,12 @@ pub(crate) struct FlowCache {
 }
 
 impl FlowCache {
+    /// Why the gives wait, for the tests.
+    #[cfg(test)]
+    pub(crate) fn why_waiting(&self) -> Vec<&'static str> {
+        self.waiting.values().copied().collect()
+    }
+
     /// Whether `line` is new for this flow since it last wrote.
     fn unwritten(&mut self, project: &str, sha256: &[u8; 32], line: &str) -> bool {
         self.unwritten
@@ -1137,6 +1149,7 @@ impl MeshServer {
                 });
                 if claimed.get() {
                     cache.waiting.remove(&key(project, &g.sha256));
+                    cache.spent_told.remove(&key(project, &g.sha256));
                     match given {
                         Ok(agent) => crate::log_line!(
                             "flow: {project} {name}: task {} given to {}",
@@ -1164,6 +1177,12 @@ impl MeshServer {
                     (_, Some(agora_protocol::ErrorCode::MeshRecipientUnknown)) => {
                         FlowGiveRefusal::Wait("agent")
                     }
+                    // t-15855: the same, with every other agent of the slot at its plan limit.
+                    (Err(FlowGiveRefusal::Wait("plan_limit")), Some(_))
+                        if self.another_may_claim(&g) =>
+                    {
+                        FlowGiveRefusal::Wait("plan_limit")
+                    }
                     // t-15712: the board refused the ones that were free (the work's own author among them), while another agent of the
                     // slot could take the card and is busy or not running now: the give waits for that one.
                     (_, Some(_)) if self.another_may_claim(&g) => FlowGiveRefusal::Wait("busy"),
@@ -1176,6 +1195,16 @@ impl MeshServer {
         };
         match refusal {
             FlowGiveRefusal::Wait(why) => {
+                // As on the hub: while the agent that left the card is not asked yet, the give waits for that one, and the leader hears
+                // nothing of plans.
+                let why = match why {
+                    "plan_limit" if candidates.len() < g.candidates.len() => "again",
+                    "plan_limit" => {
+                        self.tell_spent(&g, now_ms, cache);
+                        why
+                    }
+                    _ => why,
+                };
                 if cache.waiting.insert(key(project, &g.sha256), why) != Some(why) {
                     crate::log_line!(
                         "flow: {project} {name}: task {}: the give waits ({why})",
@@ -1207,6 +1236,40 @@ impl MeshServer {
                 board.write_flow(&self.mesh, project, paused, None).is_ok()
             }
         }
+    }
+
+    /// t-15855: tells the leader on this machine that `g`'s give waits on plan limits, once for the card and in the hub's words; with no
+    /// leader reached it is tried again [`SPENT_RETRY_MS`] later.
+    fn tell_spent(&self, g: &PendingGive, now_ms: u64, cache: &mut FlowCache) {
+        let flow = key(&g.project, &g.sha256);
+        let told = cache.spent_told.get(&flow);
+        if told.is_some_and(|(task, again)| *task == g.task && now_ms < *again) {
+            return;
+        }
+        let leaders = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_ref() else {
+                return;
+            };
+            flow_drive::recipients(
+                &board.team(&g.project),
+                &g.statement,
+                &agora_core::flow::MessageTo::Leader,
+                Reach::Machine(board.writer()),
+            )
+        };
+        let text = flow_drive::spent_notice(&g.task);
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut went = false;
+        for leader in leaders {
+            went |= mesh.flow_notice(&leader.agent, &g.statement.name, &text, now_ms);
+        }
+        let again = if went {
+            u64::MAX
+        } else {
+            now_ms.saturating_add(SPENT_RETRY_MS)
+        };
+        cache.spent_told.insert(flow, (g.task.clone(), again));
     }
 
     /// t-15701: `given`, a flow's give on this node's own board at `at`, never reached its agent because the node ended: its card is open

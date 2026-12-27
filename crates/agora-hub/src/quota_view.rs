@@ -23,7 +23,7 @@ use crate::projection::View;
 use crate::quota_words::Machine;
 
 /// The longest a reading stays ready (note 6): one hour, or its window's length when that is shorter.
-pub(crate) const READY_CAP_MS: u64 = 3_600_000;
+pub(crate) const READY_CAP_MS: u64 = agora_mesh::plan_limit::FRESH_CAP_MS;
 
 /// Whether a machine lets its readings into project views now (its `quota.share_to_projects`, as its link agreed it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,21 +89,7 @@ pub(crate) struct ProjectRows {
     pub not_allowed: Vec<String>,
 }
 
-/// A window's length (`five_hour`, `seven_day`, `minutes:<n>` with `n` of 1 to 7 digits and not 0), as the window reads it.
-pub(crate) fn window_ms(window: &str) -> Option<u64> {
-    let minutes = match window {
-        "five_hour" => 300,
-        "seven_day" => 10_080,
-        _ => {
-            let n = window.strip_prefix("minutes:")?;
-            if n.is_empty() || n.len() > 7 || !n.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            n.parse::<u64>().ok().filter(|n| *n > 0)?
-        }
-    };
-    Some(minutes * 60_000)
-}
+pub(crate) use agora_mesh::plan_limit::window_ms;
 
 /// The state of a reading at `now_ms` (the hub's clock).
 pub(crate) fn state(q: &agora_protocol::v1::QuotaRouteObserved, now_ms: u64) -> State {

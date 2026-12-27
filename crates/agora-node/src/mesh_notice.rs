@@ -80,6 +80,8 @@ pub const PLAN_FILE: &str = "plan-windows";
 const PLAN_KEPT_WITHOUT_RESET_MS: u64 = 60 * 60 * 1000;
 /// t-6472 (F2692): the most of [`PLAN_FILE`] read (64 lines are far less).
 const PLAN_FILE_MAX: u64 = 64 * 1024;
+/// t-15855: the most plan readings kept for a flow's give; past it the one read longest ago goes.
+const MAX_PLAN_READINGS: usize = 256;
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Node policy `mesh.tell_idle`. ADR-0147 Amendment C: off unless the owner turns it on; the window's unread count is the signal for
@@ -546,6 +548,11 @@ struct PerRun {
     hook: crate::hook_mail::HookRun,
 }
 
+/// t-15855: a plan reading's kind, login and window ([`State::plan_readings`]).
+type PlanKey = (String, Option<String>, String);
+/// Its used percent, reset time and when it was read.
+type PlanRead = (u32, u64, u64);
+
 #[derive(Default)]
 struct State {
     policy: TellIdle,
@@ -561,6 +568,10 @@ struct State {
     /// t-6472 (F2690): the windows kept in [`PLAN_FILE`] when the node started, with when each was kept: each counts until its reset
     /// (or [`PLAN_KEPT_WITHOUT_RESET_MS`] with none) unless a reading of the same kind and reset time replaced it.
     plan_kept: Vec<(String, u32, u64, u64)>,
+    /// t-15855: the newest reading of each window not reset yet, by kind, login and window, for a flow's give: the used percent, the reset
+    /// time and when it was read. Under no login the newest of the kind, whoever's it is; under one (empty: the default login) what
+    /// the runs of that account reported. At most [`MAX_PLAN_READINGS`], in memory.
+    plan_readings: HashMap<PlanKey, PlanRead>,
     /// t-6322: agents the node resumed for mail whose next run is not seen yet: that run's notice skips Amendment C's first turn.
     for_mail: std::collections::HashSet<AgentId>,
     /// The one mail worker is starting this agent. Keep its previous reach until the start is recorded or fails.
@@ -751,6 +762,104 @@ impl Notices {
     /// worst of them). Per kind: a machine with several accounts of a kind holds back for any of them.
     pub fn plan_limit(&self, kind: &str, now_ms: u64) -> Option<&'static str> {
         plan_level(&self.s().plan_windows, kind, now_ms)
+    }
+
+    /// t-15855: what the node read of its agents' plans in this round: the tools' own files and commands, which do not say whose login they
+    /// are of, and the runs' status lines, each of the account its run was launched with.
+    pub(crate) fn note_plans_read(
+        &self,
+        files: &[(String, agora_adapters::usage::QuotaRaw)],
+        commands: &[(String, agora_adapters::usage::QuotaRaw)],
+        status_lines: &[crate::supervisor::QuotaReport],
+        now_ms: u64,
+    ) {
+        let tools = files.iter().chain(commands);
+        let tools = tools.map(|(kind, raw)| (kind.as_str(), None, raw));
+        let lines = status_lines.iter();
+        let lines = lines.map(|r| (r.kind.as_str(), r.account.as_deref(), &r.raw));
+        self.note_plan_readings(tools.chain(lines), now_ms);
+    }
+
+    /// t-15855: the plan windows read in this round, `(kind, account, reading)`: an account is named only for what the status line of a run
+    /// this node launched with it said.
+    pub(crate) fn note_plan_readings<'a>(
+        &self,
+        read: impl IntoIterator<
+            Item = (
+                &'a str,
+                Option<&'a str>,
+                &'a agora_adapters::usage::QuotaRaw,
+            ),
+        >,
+        now_ms: u64,
+    ) {
+        let mut read = read.into_iter().peekable();
+        if read.peek().is_none() {
+            return;
+        }
+        let mut s = self.s();
+        let kept = &mut s.plan_readings;
+        for (kind, account, raw) in read {
+            let Some(q) = raw.bound(now_ms) else {
+                continue;
+            };
+            let at = raw.line_ms.map_or(now_ms, |t| t.min(now_ms));
+            // Whole percents, cut off as for the hub's levels.
+            let percent = raw.percent.clamp(0.0, 100.0) as u32;
+            for login in std::iter::once(None).chain(account.map(|a| Some(a.to_string()))) {
+                let key = (kind.to_string(), login, q.window.clone());
+                if kept.get(&key).is_none_or(|had| at >= had.2) {
+                    kept.insert(key, (percent, q.resets_at_ms, at));
+                }
+            }
+        }
+        kept.retain(|_, (_, resets, _)| *resets > now_ms);
+        while kept.len() > MAX_PLAN_READINGS {
+            let Some(oldest) = kept.iter().min_by_key(|(_, r)| r.2).map(|(k, _)| k.clone()) else {
+                break;
+            };
+            kept.remove(&oldest);
+        }
+    }
+
+    /// t-15855: whether a flow passes over an agent of `kind` on `account` (`None`: this node cannot say which) at `now_ms`, by the rule
+    /// of a shared board ([`agora_mesh::plan_limit::spent`]). With one login of the kind on the machine every reading of the kind is its
+    /// own, and until the first one the windows kept from before the node started; with several (`several`, asked only when it matters) only
+    /// the readings of its own account count, and nothing known is not spent.
+    pub fn plan_spent_for(
+        &self,
+        kind: &str,
+        account: Option<&str>,
+        now_ms: u64,
+        several: impl FnOnce() -> bool,
+    ) -> bool {
+        use agora_mesh::plan_limit;
+        let (own, any) = {
+            let s = self.s();
+            let spent = |login: Option<&str>| {
+                s.plan_readings
+                    .iter()
+                    .filter(|((k, l, _), _)| k == kind && l.as_deref() == login)
+                    .any(|((_, _, window), (percent, resets, at))| {
+                        let level = crate::quota_routes::level(*percent);
+                        plan_limit::spent(window, level, *at, *resets, now_ms)
+                    })
+            };
+            // The file names no window: the longest a reading stays fresh is the same for the two named ones.
+            let kept = s.plan_kept.iter().any(|(k, percent, resets, at)| {
+                let level = crate::quota_routes::level(*percent);
+                k == kind && plan_limit::spent("five_hour", level, *at, *resets, now_ms)
+            });
+            (account.is_some_and(|a| spent(Some(a))), kept || spent(None))
+        };
+        if own == any {
+            return own;
+        }
+        if several() {
+            own
+        } else {
+            any
+        }
     }
 
     /// The mail worker resumes one agent at a time. Never hold the notice lock over a spawn.
@@ -1150,6 +1259,7 @@ impl Notices {
             resume: _,
             plan_windows,
             plan_kept: _,
+            plan_readings: _,
             for_mail,
             resuming: _,
             timing,
@@ -3353,6 +3463,84 @@ mod tests {
         third.set_plan_windows(vec![("once".into(), 50, hour)]);
         assert_eq!(third.plan_limit("once", now), None, "read again");
         assert_eq!(after.plan_limit("once", hour + 1), None, "its reset passed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-15855: whose reading decides whether a flow passes over an agent: with several logins of a kind on the machine only the one of the
+    /// agent's own account, else every reading of the kind.
+    #[test]
+    fn a_spent_account_passes_over_its_own_agents_only() {
+        let now = 1_800_000_000_000;
+        let hour = now + 3_600_000;
+        let reading = |percent: f64, line_ms: Option<u64>| agora_adapters::usage::QuotaRaw {
+            percent,
+            minutes: 300,
+            resets_ms: hour,
+            line_ms,
+        };
+        let n = Notices::default();
+        let note = |account: Option<&str>, percent, line_ms, at| {
+            n.note_plan_readings([("k", account, &reading(percent, line_ms))], at);
+        };
+        note(Some("work"), 98.0, None, now);
+        note(Some(""), 10.0, None, now);
+        note(None, 100.0, None, now);
+        let spent = |account, at, several: bool| n.plan_spent_for("k", account, at, || several);
+        assert!(spent(Some("work"), now, true));
+        assert!(!spent(Some(""), now, true), "another login's limit");
+        assert!(!spent(Some("new"), now, true), "nothing known of it");
+        assert!(!spent(None, now, true), "nor whose it is");
+        assert!(spent(Some(""), now, false), "the one login of the kind");
+        assert!(spent(None, now, false));
+        assert!(!spent(Some("work"), hour, true), "reset");
+        assert!(!spent(Some("work"), hour, false), "reset");
+        assert!(!n.plan_spent_for("other", Some("work"), now, || true));
+        // A last reading that shows room hides no other account's limit.
+        note(Some(""), 10.0, None, now);
+        assert!(spent(Some("work"), now, true));
+        // An older line changes nothing, a newer one does.
+        note(Some("work"), 5.0, Some(now - 60_000), now);
+        assert!(spent(Some("work"), now, true));
+        note(Some("work"), 94.9, None, now + 1);
+        assert!(!spent(Some("work"), now + 1, true));
+        // As the node's round hands them in: a file names no login, a status line its run's.
+        let full = reading(100.0, None);
+        let line = |account: Option<&str>| crate::supervisor::QuotaReport {
+            kind: "k".into(),
+            raw: full,
+            account: account.map(str::to_string),
+        };
+        let n = Notices::default();
+        let spent = |account, several: bool| n.plan_spent_for("k", account, now, || several);
+        n.note_plans_read(&[("k".into(), full)], &[], &[line(None)], now);
+        assert!(spent(Some("work"), false) && !spent(Some("work"), true));
+        n.note_plans_read(&[], &[], &[line(Some("work"))], now);
+        assert!(spent(Some("work"), true) && !spent(Some(""), true));
+        let n = Notices::default();
+        n.note_plans_read(&[], &[("k".into(), full)], &[], now);
+        assert!(n.plan_spent_for("k", None, now, || false), "a command's");
+    }
+
+    /// t-15855: a limit read before the node started holds a flow's give back after it, until its window resets.
+    #[test]
+    fn a_spent_plan_holds_a_flows_give_across_a_restart() {
+        let dir = std::env::temp_dir().join(format!("agora-plan-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = crate::daemon::now_ms();
+        let resets = now + 600_000;
+        let before = Notices::default();
+        before.set_plan_file(&dir);
+        before.set_plan_windows(vec![
+            ("full".into(), 100, resets),
+            ("near".into(), 96, resets),
+        ]);
+        let after = Notices::default();
+        after.set_plan_file(&dir);
+        let spent = |kind, at, several: bool| after.plan_spent_for(kind, Some(""), at, || several);
+        assert!(spent("full", now, false) && spent("near", now, false));
+        assert!(!spent("full", now, true), "nobody knows whose it was");
+        assert!(!spent("full", resets, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

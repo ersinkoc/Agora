@@ -229,6 +229,20 @@ resets = "payload.rate_limits.secondary.resets_at"
         1,
         "an unchanged window says nothing again"
     );
+    // t-15855: what the node reads there is what a flow's give on its own board goes by: from 95 % the agent is passed over.
+    let passed_over = || {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = u64::try_from(now.as_millis()).unwrap();
+        let notices = n.mesh.notices();
+        notices.plan_spent_for("quotash", Some(""), now, || false)
+    };
+    assert!(!passed_over());
+    writeln!(f, "{}", line(&mine, 96.0, resets, Some(7.0))).unwrap();
+    let end = Instant::now() + Duration::from_secs(40);
+    while !passed_over() {
+        assert!(Instant::now() < end, "the reading reaches the gives");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // The foreign file's numbers, and every other field of the line, never reach the log.
     let log = format!("{:?}", n.events.events_after(0));
     for never in [

@@ -420,31 +420,31 @@ pub(crate) fn flow_task_dispatch(
     if !mesh.team_board_writable(g.project) {
         return Err(Wait("board"));
     }
-    let running: Vec<(AgentId, bool)> = {
+    let running: Vec<(PlanOf, bool)> = {
         let sup = ctx.sup();
         let list = sup.list();
         g.candidates
             .iter()
-            .filter(|i| {
+            .filter_map(|i| {
                 let first_run = ctx
                     .ledger
                     .as_ref()
                     .and_then(|ledger| ledger.get(i.agent.as_str()))
                     .and_then(|entry| (!entry.ended).then_some(entry.first_run).flatten());
-                first_run == Some(*i.first_run.as_bytes())
-                    && list.iter().any(|v| {
-                        v.id == i.agent
-                            && v.running
-                            && agora_core::same_project(&v.project, g.project)
-                    })
+                if first_run != Some(*i.first_run.as_bytes()) {
+                    return None;
+                }
+                let v = list.iter().find(|v| {
+                    v.id == i.agent && v.running && agora_core::same_project(&v.project, g.project)
+                })?;
+                Some((PlanOf::of(v), sup.skips_permissions_now(&i.agent)))
             })
-            .map(|i| (i.agent.clone(), sup.skips_permissions_now(&i.agent)))
             .collect()
     };
     if running.is_empty() {
         return Err(Wait("agent"));
     }
-    let allowed: Vec<AgentId> = running
+    let allowed: Vec<PlanOf> = running
         .into_iter()
         .filter(|(_, skips)| g.statement.include_skip_permissions || !skips)
         .map(|(agent, _)| agent)
@@ -452,14 +452,9 @@ pub(crate) fn flow_task_dispatch(
     if allowed.is_empty() {
         return Err(Refused("skip_permissions"));
     }
-    // t-15677: only an agent that can start now is given the card; with every one in a turn, at a question or already holding a prompt
-    // the card stays open and the run waits.
-    let free: Vec<AgentId> = allowed
-        .into_iter()
-        .filter(|agent| free_for_a_give(ctx, mesh, agent))
-        .collect();
+    let (free, still) = to_ask(ctx, mesh, allowed, g.now_ms);
     if free.is_empty() {
-        return Err(Wait("busy"));
+        return Err(Wait(still));
     }
     if !within_rates() {
         return Err(Wait("rate"));
@@ -489,7 +484,66 @@ pub(crate) fn flow_task_dispatch(
             return given.map(|_| agent).map_err(|_| Wait("delivery"));
         }
     }
-    Err(Wait("busy"))
+    Err(Wait(still))
+}
+
+/// t-15855: an agent a flow could give to, with what tells its plan: its kind and the account this node launched it with.
+struct PlanOf {
+    agent: AgentId,
+    kind: String,
+    account: Option<String>,
+}
+
+impl PlanOf {
+    fn of(v: &crate::supervisor::AgentView) -> Self {
+        Self {
+            agent: v.id.clone(),
+            kind: v.kind.clone(),
+            account: v.account.clone(),
+        }
+    }
+}
+
+/// Which of `allowed` a flow's give asks now, in their order, and why it waits when none of them takes the card.
+///
+/// t-15855: one whose plan limit is spent is passed over, by this machine's own readings, as the hub does for a shared project; with
+/// none other the give waits as `plan_limit`. t-15677: of the rest only an agent that can start now is asked; with one in a turn, at a
+/// question or already holding a prompt the give waits for it (`busy`).
+fn to_ask(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    allowed: Vec<PlanOf>,
+    now_ms: u64,
+) -> (Vec<AgentId>, &'static str) {
+    let several = |kind: &str| {
+        let accounts = ctx.sup().account_store();
+        // An unreadable list counts as having named accounts, as for the readings sent to the hub.
+        accounts.is_some_and(|a| a.list().map_or(true, |l| l.iter().any(|a| a.kind == kind)))
+    };
+    let all = allowed.len();
+    let with_room: Vec<PlanOf> = allowed
+        .into_iter()
+        .filter(|a| {
+            !mesh
+                .notices()
+                .plan_spent_for(&a.kind, a.account.as_deref(), now_ms, || several(&a.kind))
+        })
+        .collect();
+    let (spent, room) = (with_room.len() < all, with_room.len());
+    let free: Vec<AgentId> = with_room
+        .into_iter()
+        .map(|a| a.agent)
+        .filter(|agent| free_for_a_give(ctx, mesh, agent))
+        .collect();
+    let waits_for_plans = spent && free.len() == room;
+    (
+        free,
+        if waits_for_plans {
+            "plan_limit"
+        } else {
+            "busy"
+        },
+    )
 }
 
 /// t-15678: `claim`, and right after it the look whether the give still stands: the owner may have stopped the flow, or this card alone,
@@ -2396,6 +2450,8 @@ next = "take"
         /// Run once, between the decision of the next give or check and its write.
         between: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
         refusal: std::sync::Mutex<Option<crate::mesh_server::flow_driver::FlowGiveRefusal>>,
+        /// Why the give waits when the board refuses the claim, as the daemon says it (`claim` with none).
+        refused_as: std::sync::Mutex<Option<&'static str>>,
         prompts: std::sync::Mutex<Vec<String>>,
         /// The board's store file, and what it held right after each claim.
         store: std::sync::Mutex<Option<PathBuf>>,
@@ -2421,7 +2477,8 @@ next = "take"
                 g.candidates.first()
             };
             let agent = free.ok_or(Wait("agent"))?.agent.clone();
-            let claim = (g.claim)(g.project, &agent).map_err(|_| Wait("claim"))?;
+            let refused = self.refused_as.lock().unwrap().unwrap_or("claim");
+            let claim = (g.claim)(g.project, &agent).map_err(|_| Wait(refused))?;
             if let Some(file) = self.store.lock().unwrap().as_ref() {
                 self.after_claim
                     .lock()
@@ -3059,6 +3116,8 @@ next = "take"
         node: std::sync::Weak<Node>,
         project: String,
         between: std::sync::Mutex<Option<Between>>,
+        /// The agent is chosen as the daemon does ([`to_ask`]), not the first one bound.
+        chooses: std::sync::atomic::AtomicBool,
     }
 
     impl crate::mesh_server::flow_driver::FlowGives for RealGive {
@@ -3068,7 +3127,13 @@ next = "take"
         ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
             use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
             let n = self.node.upgrade().ok_or(Wait("starting"))?;
-            let agent = g.candidates.first().ok_or(Wait("agent"))?.agent.clone();
+            let agent = if self.chooses.load(std::sync::atomic::Ordering::SeqCst) {
+                let bound = g.candidates.iter().map(|c| &c.agent);
+                let (free, still) = to_ask(&n.ctx, &n.mesh, plans_of(&n, bound), g.now_ms);
+                free.into_iter().next().ok_or(Wait(still))?
+            } else {
+                g.candidates.first().ok_or(Wait("agent"))?.agent.clone()
+            };
             let tag = flow_tag(g, "n", &agent);
             let (made, task, claim) = (tag.clone(), g.task, &mut *g.claim);
             let mut claim = |_: &str, a: &AgentId| {
@@ -3102,28 +3167,68 @@ next = "take"
         }
     }
 
+    /// What the give reads of the running agents `ids`, in that order.
+    fn plans_of<'a>(n: &Node, ids: impl Iterator<Item = &'a AgentId>) -> Vec<PlanOf> {
+        let list = n.ctx.sup().list();
+        ids.filter_map(|id| list.iter().find(|v| v.id == *id))
+            .map(PlanOf::of)
+            .collect()
+    }
+
     fn with_agent(tag: &str) -> WithAgent {
+        with_agents(tag, &["chat"]).0
+    }
+
+    /// [`with_agent`] with one structured agent of each of `kinds`, every one a developer, in that order.
+    fn with_agents(tag: &str, kinds: &[&str]) -> (WithAgent, Vec<AgentId>) {
         let n = led(tag);
         guarded(&n);
-        let folder = n.dir.join("agent");
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let agents: Vec<AgentId> = (1..)
+            .zip(kinds)
+            .map(|(version, kind)| develops(&n, &project, kind, version))
+            .collect();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            GIVE.into(),
+            vec![role("developer", v1::TeamRole::Developer)],
+            1 + kinds.len() as u64,
+            |s| s.name = "give".into(),
+        );
+        info(&n, enable).unwrap();
+        let n = Arc::new(n);
+        let gives = Arc::new(RealGive {
+            node: Arc::downgrade(&n),
+            project: project.to_string(),
+            between: std::sync::Mutex::new(None),
+            chooses: std::sync::atomic::AtomicBool::new(false),
+        });
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        let agent = agents[0].clone();
+        (WithAgent { n, agent, gives }, agents)
+    }
+
+    /// Starts a structured agent of `kind` and makes it a developer of the team, which stands at `version`.
+    fn develops(n: &Node, project: &agora_core::ProjectId, kind: &str, version: u64) -> AgentId {
+        let folder = n.dir.join(format!("agent-{kind}"));
         std::fs::create_dir_all(&folder).unwrap();
         let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
-        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
         let agent = {
             let mut sup = n.ctx.sup();
             sup.register(
                 agora_adapters::Manifest::parse(&format!(
-                    "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
+                    "kind = \"{kind}\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
                      [adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n"
                 ))
                 .unwrap(),
             );
             sup.start_in_directory(
                 &crate::supervisor::StartRequest {
-                    kind: "chat".into(),
+                    kind: kind.into(),
                     checkout: folder.clone(),
                     worktree_root: folder,
-                    name: "chat".into(),
+                    name: kind.into(),
                     base: None,
                 },
                 project.clone(),
@@ -3137,7 +3242,7 @@ next = "take"
                 agent_id: agent.as_str().into(),
                 run_id: run.to_vec(),
                 project_id: P.into(),
-                kind: "chat".into(),
+                kind: kind.into(),
                 ..Default::default()
             }),
             crate::grants::now_ms(),
@@ -3148,10 +3253,10 @@ next = "take"
             .unwrap()
             .register(agora_mesh::broker::AgentInfo {
                 id: agent.clone(),
-                kind: "chat".into(),
+                kind: kind.into(),
                 node: "n".into(),
                 project: P.into(),
-                label: "chat".into(),
+                label: kind.into(),
                 worktree: String::new(),
                 state: "idle".into(),
             });
@@ -3160,25 +3265,9 @@ next = "take"
             agent_id: agent.as_str().into(),
             first_run_id: run.to_vec(),
         };
-        let develops = set(1, me, &run, v1::TeamRole::Developer);
+        let develops = set(version, me, &run, v1::TeamRole::Developer);
         super::super::execute::execute(&n.ctx, &develops).unwrap();
-        let enable = signed(
-            &n.owner,
-            "dev-1",
-            GIVE.into(),
-            vec![role("developer", v1::TeamRole::Developer)],
-            2,
-            |s| s.name = "give".into(),
-        );
-        info(&n, enable).unwrap();
-        let n = Arc::new(n);
-        let gives = Arc::new(RealGive {
-            node: Arc::downgrade(&n),
-            project: project.to_string(),
-            between: std::sync::Mutex::new(None),
-        });
-        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
-        WithAgent { n, agent, gives }
+        agent
     }
 
     fn stop_card(n: &Node, task: &str) {
@@ -3263,7 +3352,7 @@ next = "take"
             assert!(n.mesh.dispatches().is_empty(), "{by}");
             assert_eq!(holder(n, &task), None, "{by}: the card is open again");
             // The turn ends and nothing follows it.
-            std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+            std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while !ctx.sup().adapter_free(&w.agent) {
                 assert!(
@@ -3314,7 +3403,7 @@ next = "take"
                 });
                 sent.collect()
             };
-            std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+            std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while ctx.sup().adapter_queue(&w.agent) == 1 {
                 assert!(std::time::Instant::now() < end, "the turn never ended");
@@ -3364,7 +3453,7 @@ next = "take"
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
             let tag = n.mesh.dispatches().queued_flow_gives()[0].0;
-            std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+            std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
             let mut rounds = FlowRounds::default();
             let mut tick = || {
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -3452,7 +3541,7 @@ next = "take"
             assert!(n.mesh.dispatches().kept.step_of(&given).is_some());
             let run = supervisor_run(ctx, &w.agent).unwrap();
             if went_out {
-                std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+                std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
                 let mut rounds = FlowRounds::default();
                 let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
                 let mut sent = false;
@@ -3529,7 +3618,7 @@ next = "take"
         n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
         let (tag, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
         assert!(n.mesh.dispatches().kept.has(&given));
-        std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+        std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let mut out = false;
         while !out {
@@ -3795,7 +3884,7 @@ next = "take"
             std::slice::from_ref(&w.agent)
         );
         assert!(holder(n, &task).is_some(), "not asked, so still there");
-        std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+        std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while holder(n, &task).is_some() {
             assert!(std::time::Instant::now() < end, "never asked again");
@@ -3828,6 +3917,152 @@ next = "take"
         rounds.ready(&b);
         assert!(rounds.round(&n.ctx, Some(true), t0).is_empty());
         assert_eq!(holder(&n, &task), None, "asked, and taken back");
+    }
+
+    fn plan_reading(percent: f64, resets_ms: u64) -> agora_adapters::usage::QuotaRaw {
+        agora_adapters::usage::QuotaRaw {
+            percent,
+            minutes: 300,
+            resets_ms,
+            line_ms: None,
+        }
+    }
+
+    /// t-15855: on a machine's own board the flow passes over an agent whose plan is spent, by what this machine read of it, and gives the
+    /// card to the other one. With every one at its limit the card waits, the run is not paused, and the leader hears it once, in the
+    /// hub's words; once a window has reset the card is given.
+    #[test]
+    fn a_flow_on_a_machines_own_board_passes_over_an_agent_whose_plan_is_spent() {
+        const HOUR: u64 = 3_600_000;
+        let now = crate::grants::now_ms();
+        let read = |n: &Node, percents: [f64; 2]| {
+            let resets = [now + HOUR / 4, now + 2 * HOUR];
+            for ((kind, percent), resets_ms) in
+                ["chat", "other"].into_iter().zip(percents).zip(resets)
+            {
+                let raw = plan_reading(percent, resets_ms);
+                n.mesh
+                    .notices()
+                    .note_plan_readings([(kind, None, &raw)], now);
+            }
+        };
+        let started = |tag: &str, percents| {
+            let (w, agents) = with_agents(tag, &["chat", "other"]);
+            w.gives
+                .chooses
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            read(&w.n, percents);
+            let task = agent_task(&w.n, "work");
+            (w, agents, task, Default::default())
+        };
+        let about_plans = |n: &Node| {
+            let mut told = flow_notices(n, "a");
+            told.retain(|t| t.contains("plan limit"));
+            told
+        };
+        // Below the limit the first of the slot, as before.
+        let (w, agents, task, mut cache) = started("flow-plan-room", [94.0, 20.0]);
+        w.n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&w.n, &task).as_deref(), Some(agents[0].as_str()));
+        drop(w);
+
+        let (w, agents, task, mut cache) = started("flow-plan-one", [95.0, 20.0]);
+        w.n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&w.n, &task).as_deref(), Some(agents[1].as_str()));
+        assert_eq!(about_plans(&w.n), [""; 0]);
+        drop(w);
+
+        let (w, agents, task, mut cache) = started("flow-plan-all", [100.0, 97.0]);
+        for at in 0..100 {
+            w.n.mesh.drive_flows(now + at * 1_000, &mut cache);
+        }
+        assert_eq!(holder(&w.n, &task), None);
+        assert!(stored_flow(&w.n)["run"].get("paused").is_none());
+        let said = about_plans(&w.n);
+        assert_eq!(
+            said,
+            [format!(
+                "[flow give] {}",
+                agora_mesh::flow_drive::spent_notice(&task)
+            )]
+        );
+        // A node that started again waits on, and says what still stands once more, as it does of a flow that stands still.
+        let mut cache = Default::default();
+        for at in 100..110 {
+            w.n.mesh.drive_flows(now + at * 1_000, &mut cache);
+        }
+        assert_eq!(holder(&w.n, &task), None);
+        assert_eq!(about_plans(&w.n), [said.clone(), said].concat());
+        w.n.mesh.drive_flows(now + HOUR / 4, &mut cache);
+        assert_eq!(holder(&w.n, &task).as_deref(), Some(agents[0].as_str()));
+    }
+
+    /// t-15855: whom a give asks, and why it waits: an agent with room that is busy is waited for, however many others are at their limit.
+    #[test]
+    fn a_give_waits_for_a_busy_agent_with_room_and_for_plans_only_when_none_has_any() {
+        let (w, agents) = with_agents("flow-plan-ask", &["chat", "other"]);
+        let (n, now) = (&w.n, crate::grants::now_ms());
+        let asked = |spent: &[&str]| {
+            for kind in ["chat", "other"] {
+                let percent = if spent.contains(&kind) { 99.0 } else { 1.0 };
+                let raw = plan_reading(percent, now + 60_000);
+                n.mesh
+                    .notices()
+                    .note_plan_readings([(kind, None, &raw)], now);
+            }
+            to_ask(&n.ctx, &n.mesh, plans_of(n, agents.iter()), now)
+        };
+        assert_eq!(asked(&[]), (agents.clone(), "busy"));
+        assert_eq!(asked(&["chat"]), (vec![agents[1].clone()], "plan_limit"));
+        assert_eq!(asked(&["chat", "other"]), (Vec::new(), "plan_limit"));
+        let (_, sent) = super::super::actions::submit_to_adapter_inner(
+            &n.ctx,
+            n.ctx.sup(),
+            &agents[1],
+            "hold:busy",
+            Vec::new(),
+            Vec::new(),
+            |_| (),
+        );
+        assert!(sent.is_ok());
+        assert_eq!(asked(&["chat"]), (Vec::new(), "busy"));
+        assert_eq!(asked(&[]), (vec![agents[0].clone()], "busy"));
+    }
+
+    /// t-15855: the only reviewer with room wrote the work, and the other one is at its limit: the review waits and the leader hears why.
+    #[test]
+    fn a_review_only_a_spent_agent_may_take_waits_and_is_told() {
+        let (n, gives) = reviewing(
+            "flow-plan-author",
+            role("reviewer", v1::TeamRole::Developer),
+        );
+        n.run(set(3, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+            .unwrap();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            REVIEWED.into(),
+            vec![
+                v1::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(To::Agent(who("b", 2))),
+                },
+                role("reviewer", v1::TeamRole::Developer),
+            ],
+            4,
+            |s| s.name = "reviewed".into(),
+        );
+        info(&n, enable).unwrap();
+        let now = crate::grants::now_ms();
+        let (_, mut cache) = work_reported(&n, now);
+        *gives.refused_as.lock().unwrap() = Some("plan_limit");
+        gives
+            .only_last
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        n.mesh.drive_flows(now + 1_000, &mut cache);
+        n.mesh.drive_flows(now + 2_000, &mut cache);
+        assert!(stored_flow(&n)["run"].get("paused").is_none());
+        assert_eq!(cache.why_waiting(), ["plan_limit"]);
     }
 
     /// t-6003 S3b-3b: the control layer gives only under a statement the owner's device still vouches for, and only to an agent bound to

@@ -57,8 +57,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   waits there untyped, the person's decision on the work, like the owner's Stop of one task, does not reach it: the agent still gets that
   prompt. No message of `flow.proto` names one give to take back; a new one needs the maintainer's yes (one more reason for ADR-0169
   Amendment H). A machine's own board takes it back.
-- **A flow on a machine's own board does not know an agent's plan limit** (from reading, 2026-12-26). The hub passes over an agent whose
-  plan is spent; the machine's own choice looks only at whether the agent is between turns, so one at its limit is given the card.
 - **rusqlite 0.44 with SQLite 3.55.0 is ready and waits** (t-15583, decided 2026-12-26): a first .0 release of 2026-12-07 under the store
   that holds everything, and its notes name nothing we miss in 3.54.1. The first of these opens it again: SQLite 3.55.1, a security notice
   on 3.54.1, or 1 March 2027. The patch is on the card and on the Mac (`~/.cache/agt36/t15583/36-rusqlite.patch`, sha256

@@ -217,6 +217,12 @@ note.
 - No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once). So does a
   review whose free agent did the work itself while another reviewer is busy (t-15712). A review its agent let go without a word goes to
   that same agent again only after 5, 10 and 20 seconds, on both boards.
+- **An agent whose plan limit is nearly used is passed over** (t-15855), by the same rule as on a shared board (`agora_mesh::plan_limit::spent`):
+  a window of its plan that has not reset is exhausted, or critical and read within the last hour. The machine goes by its own readings and needs no
+  sharing turned on: ADR-0169 decision 7's "when the project shares its plan limits" rules what leaves a machine, and here nothing does. With one login of
+  the agent's kind on the machine every reading of the kind counts; with several only what a status line of the agent's own account said, and
+  an agent nothing is known of is given the card. When every other agent is at its limit the give waits, goes on by itself once a
+  window has reset, and the leader on this machine is told once for the card (once more after a restart of the node).
 - **The agent that holds the run's card, or its review, ends its session** (t-15779): on a machine's own board the card is open again at
   once. On a shared board the hub looks at each pass whether that agent still keeps its card, by what a board call reads, and settles the
   whole board as a call does, so a flow does not wait for somebody to call. An agent that is paused, or that its machine kept over a restart

@@ -2612,7 +2612,6 @@ impl Hub {
         agent: &crate::projection::AgentView,
         now_ms: u64,
     ) -> bool {
-        use crate::quota_view::State;
         let Ok(settings) = crate::project_quota::settings(self.store(), project) else {
             return false;
         };
@@ -2627,10 +2626,15 @@ impl Hub {
         crate::quota_view::combine(&rows.rows)
             .into_iter()
             .find(|s| s.route == route && s.kind == agent.kind)
-            .is_some_and(|s| match s.from.state {
-                State::Exhausted => true,
-                State::Fresh => matches!(s.from.level.as_str(), "critical" | "exhausted"),
-                _ => false,
+            .is_some_and(|s| {
+                let r = &s.from;
+                agora_mesh::plan_limit::spent(
+                    &r.window,
+                    &r.level,
+                    r.observed_at_ms,
+                    r.resets_at_ms,
+                    now_ms,
+                )
             })
     }
 
