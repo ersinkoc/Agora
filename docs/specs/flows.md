@@ -350,9 +350,12 @@ card with that reference: the claim goes on only while the flow is the one enabl
 An agent whose route's plan limit is spent in the project's plan-limit view (the newest reading of any of its windows is critical or
 exhausted and that window has not reset, however long ago it was read, t-15867) is passed over; when every agent the give could go to is, the give waits and the project's leader is told once in the flow's post.
 Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A machine that refuses it is passed
-over while another agent of the slot has not refused; once every one that runs has, the run pauses, refused, written once. When a
-machine cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer), the agent of the slot asked
-least often is asked at once, and the same one again after 5 s, then after 10 s, 20 s, 40 s and each minute. The hub keeps this in memory: after a restart each is asked afresh. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
+over while another agent of the slot has not refused; once every one that runs has, the run pauses, refused, written once. Of the agents
+asked equally often, one that is neither in a turn nor waiting for the person is asked first, by the state the hub shows; one whose state
+is not known counts as free (t-15962). A free one whose machine cannot take it yet is asked once more, after 5 s, before one in a turn is.
+When every one is in a turn the card is given all the same: its machine takes it and the prompt
+waits there behind the turn. When a machine cannot take it yet (another prompt already waits for the agent, the agent gone, the machine
+behind on the team or the flow, no answer), the agent of the slot asked least often is asked at once, and the same one again after 5 s, then after 10 s, 20 s, 40 s and each minute. The hub keeps this in memory: after a restart each is asked afresh. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
 automatic pickup leaves it out, t-6451), so the runner gives it again. The same holds, on a machine's own board too, for a card the flow gave that is open again (given back, returned, its agent ended),
 until the run's next pass moves it (t-15921). A card a run waits for without having given it, one at a `wait` for a give-back that has a

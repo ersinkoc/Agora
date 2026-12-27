@@ -13,6 +13,16 @@ pub enum AgentState {
     Unknown,
 }
 
+impl AgentState {
+    /// Whether the agent is in a turn or waits for the person: a card given to it now waits behind that. `Unknown` says neither.
+    pub fn in_a_turn(self) -> bool {
+        match self {
+            AgentState::Working | AgentState::Blocked => true,
+            AgentState::Idle | AgentState::Done | AgentState::Unknown => false,
+        }
+    }
+}
+
 /// How deeply an agent kind is integrated (ADR-0004).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IntegrationLevel {

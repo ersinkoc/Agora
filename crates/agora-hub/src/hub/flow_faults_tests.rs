@@ -882,6 +882,111 @@ fn a_give_one_machine_keeps_putting_off_goes_to_the_next_agent() {
     s.end();
 }
 
+/// t-15962: a card goes to an agent of the slot that can start now before one in a turn or waiting for the person. With only such ones it
+/// is given as if they were free, and an agent whose state is not known counts as free.
+#[test]
+fn a_give_goes_to_a_free_agent_before_one_in_a_turn() {
+    use v::AgentState::{Blocked, Done, Idle, Unspecified, Working};
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let asked_first = |name: &str, agents: &[(&str, &str, u8)], states: &[v::AgentState]| {
+        let mut s = Stand::new(name, &format!("{HOLD}take\"\n"), agents, false);
+        for (k, ((node, agent, _), state)) in agents.iter().zip(states).enumerate() {
+            s.hub.lock().view.apply(&Event {
+                producer_id: (*node).into(),
+                seq: 60 + k as u64,
+                at_ms: s.now,
+                body: Some(Body::AgentStateChanged(v::AgentStateChanged {
+                    agent_id: (*agent).into(),
+                    state: *state as i32,
+                    reported: true,
+                })),
+            });
+        }
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let (gives, _) = s.sent();
+        assert_eq!(gives.len(), 1, "{name}");
+        let first = gives[0].1.agent_id.clone();
+        s.end();
+        first
+    };
+    // Whom the hub takes when both can start.
+    let first = asked_first("both-free", both, &[Idle, Idle]);
+    let (at, other) = if first == "d1" { (0, "d2") } else { (1, "d1") };
+    for (name, busy) in [("working", Working), ("blocked", Blocked)] {
+        for (word, free) in [("idle", Idle), ("done", Done), ("unknown", Unspecified)] {
+            let mut states = [free, free];
+            states[at] = busy;
+            let name = format!("{name}-{word}");
+            assert_eq!(asked_first(&name, both, &states), other, "{name}");
+        }
+        let all = format!("both-{name}");
+        assert_eq!(asked_first(&all, both, &[busy, busy]), first, "{all}");
+        let alone = format!("alone-{name}");
+        assert_eq!(asked_first(&alone, &both[1..], &[busy]), "d2", "{alone}");
+    }
+    assert_eq!(
+        asked_first("unknown", both, &[Unspecified, Unspecified]),
+        first
+    );
+}
+
+/// t-15962: free agents whose machines are not ready for a moment are asked once more, after 5 s, before those in a turn. That is one round
+/// for the card, however many agents the slot has: one that stays away does not keep the give from one in a turn longer than that.
+#[test]
+fn a_free_agent_that_is_put_off_keeps_a_give_from_one_in_a_turn_for_one_round() {
+    let two: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let three: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5), ("n1", "d3", 7)];
+    for (name, agents, busy) in [
+        ("one-one", two, &["d1"][..]),
+        ("one-two", three, &["d1", "d3"]),
+        ("two-one", three, &["d1"]),
+    ] {
+        let mut s = Stand::new(
+            &format!("put-off-{name}"),
+            &format!("{HOLD}take\"\n"),
+            agents,
+            false,
+        );
+        for (k, (node, agent, _)) in agents.iter().enumerate() {
+            if !busy.contains(agent) {
+                continue;
+            }
+            s.hub.lock().view.apply(&Event {
+                producer_id: (*node).into(),
+                seq: 60 + k as u64,
+                at_ms: s.now,
+                body: Some(Body::AgentStateChanged(v::AgentStateChanged {
+                    agent_id: (*agent).into(),
+                    state: v::AgentState::Working as i32,
+                    reported: true,
+                })),
+            });
+        }
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        // Ten looks a second, so that what is asked at once is seen in the same second.
+        let mut asked = Vec::new();
+        for tenth in 0..80 {
+            s.drive(tenth * 100);
+            for (_, d) in s.sent().0 {
+                asked.push((tenth / 10, busy.contains(&d.agent_id.as_str())));
+                let (before, now) = (s.run(), s.now + tenth * 100);
+                s.hub
+                    .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, now);
+            }
+        }
+        let free = agents.len() - busy.len();
+        let want: Vec<(u64, bool)> = std::iter::repeat_n((0, false), free)
+            .chain(std::iter::repeat_n((5, false), free))
+            .chain(std::iter::repeat_n((5, true), busy.len()))
+            .collect();
+        assert_eq!(asked[..want.len()], want, "{name}: {asked:?}");
+        s.end();
+    }
+}
+
 /// One agent of the slot is refused for good (a review is not for the author of the work), the other is busy: the run waits for the busy
 /// one, asks the refused one no more, and never pauses.
 #[test]

@@ -103,6 +103,8 @@ struct Asked {
     refused: std::collections::BTreeSet<String>,
     /// How often each one's machine could not take it yet: the least often goes first.
     put_off: std::collections::BTreeMap<String, u32>,
+    /// t-15962: those of the askable ones in a turn, or waiting for the person, when the give was last sent.
+    in_a_turn: std::collections::BTreeSet<String>,
 }
 
 impl Asked {
@@ -114,7 +116,17 @@ impl Asked {
             last: String::new(),
             refused: std::collections::BTreeSet::new(),
             put_off: std::collections::BTreeMap::new(),
+            in_a_turn: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Whom of the slot the give goes to first, the lowest: the one put off least often. t-15962: one in a turn stands as if it had been
+    /// put off once more, and after a free one that stands equal: the card would wait behind that turn, so a free one whose machine was
+    /// not ready for a moment is asked once more before it.
+    fn rank(&self, agent: &str) -> (u32, bool) {
+        let busy = self.in_a_turn.contains(agent);
+        let put_off = self.put_off.get(agent).copied().unwrap_or(0);
+        (put_off.saturating_add(u32::from(busy)), busy)
     }
 
     /// The machine asked last could not take the give yet. How long the runner waits before it asks again: not at all when another agent
@@ -123,9 +135,8 @@ impl Asked {
         let times = self.put_off.entry(self.last.clone()).or_default();
         *times = times.saturating_add(1);
         let times = *times;
-        let other = |c: &String| {
-            !self.refused.contains(c) && self.put_off.get(c).copied().unwrap_or(0) < times
-        };
+        let last = self.rank(&self.last).0;
+        let other = |c: &String| !self.refused.contains(c) && self.rank(c).0 < last;
         if self.askable.iter().any(other) {
             return 0;
         }
@@ -458,6 +469,20 @@ impl FlowGives {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
         asked.keys().map(|(_, sha256)| *sha256).collect()
     }
+}
+
+/// t-15962: whether an agent the hub shows in `state` is in a turn or waits for the person, by the rule a machine's own board goes by
+/// ([`agora_core::AgentState::in_a_turn`]). A state this hub does not know says neither.
+fn in_a_turn(state: v1::AgentState) -> bool {
+    use agora_core::AgentState;
+    match state {
+        v1::AgentState::Working => AgentState::Working,
+        v1::AgentState::Blocked => AgentState::Blocked,
+        v1::AgentState::Idle => AgentState::Idle,
+        v1::AgentState::Done => AgentState::Done,
+        v1::AgentState::Unspecified => AgentState::Unknown,
+    }
+    .in_a_turn()
 }
 
 /// Whether a run at this step waits for a person's Review.
@@ -2860,6 +2885,11 @@ impl Hub {
             .filter(|(i, a)| !self.route_spent(g, project, i.node.as_str(), a, now_ms))
             .map(|(i, _)| id_of(i))
             .collect();
+        let busy = reachable
+            .iter()
+            .filter(|(_, a)| in_a_turn(a.state))
+            .map(|(i, _)| id_of(i))
+            .collect();
         let target = {
             let mut asked = self
                 .flow_gives
@@ -2879,11 +2909,12 @@ impl Hub {
             }
             asked.candidates = candidates;
             asked.askable = askable;
+            asked.in_a_turn = busy;
             let target = reachable
                 .iter()
                 .filter(|(i, _)| !asked.refused.contains(&id_of(i)))
                 .filter(|(i, _)| asked.askable.contains(&id_of(i)))
-                .min_by_key(|(i, _)| asked.put_off.get(&id_of(i)).copied().unwrap_or(0))
+                .min_by_key(|(i, _)| asked.rank(&id_of(i)))
                 .map(|(i, _)| *i);
             if let Some(target) = target {
                 asked.last = id_of(target);

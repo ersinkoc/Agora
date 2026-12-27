@@ -105,11 +105,7 @@ pub struct Seen {
 /// prompts would never arrive. A kind with rules that is `unknown` (starting up, or a screen no rule names, such as a dialog) is
 /// waited for: the paste ends with Enter, which could answer a dialog nobody recognised.
 pub fn between_turns(state: AgentState, detects: bool) -> bool {
-    match state {
-        AgentState::Idle | AgentState::Done => true,
-        AgentState::Unknown => !detects,
-        AgentState::Working | AgentState::Blocked => false,
-    }
+    !state.in_a_turn() && (state != AgentState::Unknown || !detects)
 }
 
 /// Lowercase hex SHA-256 of the prompt's UTF-8 bytes (`TaskDispatched.prompt_sha256`).

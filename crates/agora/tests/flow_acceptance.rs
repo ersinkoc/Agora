@@ -1298,6 +1298,38 @@ fn nobody_else_may_review_on<'a>(world: &'a World, name: &'static str) -> Row<'a
     row
 }
 
+/// Row 10: of two developers one is in a turn: the work goes to the free one. Only the other may review it then: the review waits behind
+/// its turn, never goes to who did the work, and nobody is told anything until it is over.
+fn the_other_reviewer_is_busy(world: &World) -> Row<'_> {
+    let mut agents = AGENTS.to_vec();
+    agents[2] = ("dev2", "alpha chat", TeamRole::Developer);
+    let mut row = Row::new(world, "busy", &agents);
+    row.keep_busy("dev2");
+    wait("the hub told of the turn", || {
+        row.live(row.key("dev2"))
+            .is_some_and(|a| a.state() == v1::AgentState::Working)
+    });
+    row.enable_with(&without_review(), TeamRole::Developer, None);
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    row.hand("dev").report(&card);
+    wait("the check through", || row.step(&card, "tests · passed"));
+    let review = row.review_of(&card);
+    // Some passes of the flow: time enough for a review that goes to the wrong one, and for a pause.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    for name in ["dev", "dev2"] {
+        assert!(row.hands[name].prompts(&review).is_empty(), "{name}");
+    }
+    assert!(row.hand("lead").flow_notices().is_empty());
+    row.turn_over("dev2");
+    let asked = row.typed("dev2", &review, 1);
+    assert!(asked.contains(&format!("review of task {card}")), "{asked}");
+    row.hand("dev2").report(&review);
+    row.leader_hears(&[ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
 /// Row 11: the person accepts the work while its review is still out: their word counts, the flow asks for no other and goes on to what
 /// follows it. The review reported after that moves nothing.
 fn the_person_accepts_early(world: &World) -> Row<'_> {
@@ -1853,6 +1885,7 @@ const ROWS: &[(&str, Body)] = &[
     ("fails", the_check_fails),
     ("fails-review", the_check_fails_with_review_on),
     ("author", nobody_else_may_review),
+    ("busy", the_other_reviewer_is_busy),
     ("own-plain", |w| the_plain_way_on(w, "own-plain")),
     ("own-back", |w| the_reviewer_gives_it_back_on(w, "own-back")),
     ("own-author", |w| nobody_else_may_review_on(w, "own-author")),
