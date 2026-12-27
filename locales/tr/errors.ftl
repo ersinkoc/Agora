@@ -398,7 +398,7 @@ update-hub_not_newer = Agora'nız yeniden başlatılmadı: { $version } sürüm�
 update-hub_put_back = Agora'nız { $version } zamanında başlamadı, bu yüzden önceki sürüm geri kondu.
 node-restart_too_soon = Yeniden başlatılmadı: 2 dakikadan kısa süre önce başladı. { $retry_after_s } saniye sonra yeniden deneyin.
 flow-not_enabled = { $reason ->
-        [giving] Projenin akışı bu görevi bir ajana veriyor; şu an elle alınamaz.
+        [giving] Akış bu kartı bir ajana veriyor. Önce bu görev için akışı durdurun.
        *[other] Bu projede açık bir akış yok.
     }
 flow-budget_spent = Akış duraklatıldı: { $limit ->

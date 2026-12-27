@@ -389,7 +389,7 @@ update-hub_not_newer = Your Agora was not restarted: it runs { $version }, and t
 update-hub_put_back = Your Agora { $version } did not start in time, so the previous version was put back.
 node-restart_too_soon = This was not restarted: it started less than 2 minutes ago. Try again in { $retry_after_s } seconds.
 flow-not_enabled = { $reason ->
-        [giving] The project's flow is giving this task to an agent, so it cannot be taken by hand now.
+        [giving] A flow is assigning this card. Stop the flow for this task first.
        *[other] No flow is turned on for this project.
     }
 flow-budget_spent = The flow is paused: { $limit ->

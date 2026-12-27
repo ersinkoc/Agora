@@ -1902,36 +1902,24 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
         "auth.forbidden" => Some((key!("tui-give-refused-forbidden"), Vec::new())),
         _ => None,
     };
-    let text = match own {
-        Some((id, args)) => t(id, &args),
-        None => match ErrorCode::parse(&e.code) {
-            // Only a code this build knows is looked up in `errors.ftl`, with only the parameters its sentence takes.
-            ErrorCode::Unknown(_) => t(
-                key!("tui-give-failed"),
-                &[("code", Arg::Str(one_line(&e.code, NAME_MAX)))],
-            ),
-            code => {
-                let args: Vec<(&str, Arg)> = code
-                    .params()
-                    .iter()
-                    .filter_map(|k| match e.params.get(*k)?.value.as_ref()? {
-                        Value::Str(s) => Some((*k, Arg::Str(one_line(s, FULL)))),
-                        Value::Int(i) => Some((*k, Arg::Num(*i))),
-                    })
-                    .collect();
-                t(&code.fluent_key(), &args)
-            }
-        },
-    };
-    one_line(&text, FULL * 2)
+    match own {
+        Some((id, args)) => one_line(&t(id, &args), FULL * 2),
+        None => board_error(e, t, key!("tui-give-failed")),
+    }
 }
 
 /// The words for an error the board's other requests met: a code this build knows in its own sentence, else the code.
 pub fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
+    board_error(e, t, key!("tui-report-failed"))
+}
+
+fn board_error(e: &ErrorInfo, t: Text<'_>, fallback: &str) -> String {
     let text = match ErrorCode::parse(&e.code) {
-        ErrorCode::Unknown(_) => t(
-            key!("tui-report-failed"),
-            &[("code", Arg::Str(one_line(&e.code, NAME_MAX)))],
+        ErrorCode::Unknown(_) => t(fallback, &[("code", Arg::Str(one_line(&e.code, NAME_MAX)))]),
+        // ADR-0169 Amendment A: this optional selector is absent from FlowNotEnabled.params().
+        ErrorCode::FlowNotEnabled if param(e, "reason").as_deref() == Some("giving") => t(
+            &ErrorCode::FlowNotEnabled.fluent_key(),
+            &[("reason", Arg::Str("giving".into()))],
         ),
         code => {
             let args: Vec<(&str, Arg)> = code
@@ -3640,6 +3628,28 @@ mod tests {
                     )
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn a_flow_about_to_give_a_card_says_how_to_free_it_in_one_footer_line() {
+        let giving = err("flow.not_enabled", &[("reason", "giving")]);
+        for (locale, action) in [
+            ("en", "Stop the flow for this task first."),
+            ("tr", "Önce bu görev için akışı durdurun."),
+        ] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let say = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let notice = refusal_text(&giving, &say);
+            assert!(notice.contains(action), "{notice}");
+            assert!(footer("", &notice, String::new()).width() <= 80);
+            assert_eq!(code_text(&giving, &say), notice);
+            let other = err("flow.not_enabled", &[("reason", "other")]);
+            assert_eq!(
+                refusal_text(&other, &say),
+                refusal_text(&err("flow.not_enabled", &[]), &say)
+            );
+            assert!(!refusal_text(&other, &say).contains(action));
         }
     }
 

@@ -1,0 +1,1 @@
+- If a flow is about to assign a card, the terminal now tells you to stop the flow for that task before taking the card yourself.

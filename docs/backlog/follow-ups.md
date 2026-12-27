@@ -627,8 +627,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
-- **The terminal client does not say how to free a card a flow is about to give** (t-15678, 2026-12-27). Its refusal (`crates/agora-tui`
-  `board.rs`, `errors.ftl`) names the refusal only; the window's words say that Stop for this task comes first.
 - **The demo of a built window ends at the first tap on a phone** (2026-12-27, read in the code). Without a session only `#/demo` itself is let
   through (`apps/web/src/App.tsx`, `needsSignIn`), and the phone's bar changes the address, so Agents shows the sign-in screen.
 - **A hand-over gives back what it took back without saying it was never typed** (t-15709, 2026-12-27). A give taken back before the board
