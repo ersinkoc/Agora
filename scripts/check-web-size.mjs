@@ -5,7 +5,7 @@
 // - the window (assets/windowMain-*.js and the chunks it imports, the entry aside), gzip: loaded at once with a session, else in idle
 //   time behind the sign-in screen;
 // - a window opened with a session: the entry and the window together, everything before its first paint;
-// - the 3D Office's chunk (assets/Office-*.js), gzip: loaded when the Office opens;
+// - the 3D Office and its renderer together, gzip: Plan leaves the renderer out;
 // - the whole dist as the binary embeds it (crates/agora/build.rs): each file raw deflate at level 9 where that is smaller, else raw.
 // `npm run build` runs it last, so the web gate, local-ci, CI and release builds all check it. A change that must go past a budget
 // raises it here and in performance.md, with the reason, in the same commit (ADR-0022: a budget changes by decision, not by drift).
@@ -49,19 +49,29 @@ function measure(dist) {
   if (!entry) throw new Error('dist/index.html names no module script');
   const office = readdirSync(join(dist, 'assets')).filter((name) => /^Office-[\w-]+\.js$/.test(name));
   if (office.length !== 1) throw new Error(`expected one assets/Office-*.js, found ${office.length}`);
+  const renderer = readdirSync(join(dist, 'assets')).filter((name) => /^OfficeRenderer-[\w-]+\.js$/.test(name));
+  if (renderer.length !== 1) throw new Error(`expected one assets/OfficeRenderer-*.js, found ${renderer.length}`);
   const window = readdirSync(join(dist, 'assets')).filter((name) => /^windowMain-[\w-]+\.js$/.test(name));
   if (window.length !== 1) throw new Error(`expected one assets/windowMain-*.js, found ${window.length}`);
   const gzip = (path) => gzipSync(readFileSync(path), { level: 9 }).length;
   const windowChunks = imported(dist, `assets/${window[0]}`, new Set([`assets/${window[0]}`]));
   windowChunks.delete(entry);
   const windowGzip = [...windowChunks].reduce((n, path) => n + gzip(join(dist, path)), 0);
+  const officeChunks = new Set();
+  for (const name of [office[0], renderer[0]]) {
+    officeChunks.add(`assets/${name}`);
+    imported(dist, `assets/${name}`, officeChunks);
+  }
+  for (const path of windowChunks) officeChunks.delete(path);
+  officeChunks.delete(entry);
+  const officeGzip = [...officeChunks].reduce((n, path) => n + gzip(join(dist, path)), 0);
   const entryGzip = gzip(join(dist, entry));
   let distDeflate = 0;
   for (const path of files(dist)) {
     const raw = readFileSync(path);
     distDeflate += Math.min(raw.length, deflateRawSync(raw, { level: 9 }).length);
   }
-  return { entry, entryGzip, windowGzip, windowChunks: windowChunks.size, sessionGzip: entryGzip + windowGzip, officeGzip: gzip(join(dist, 'assets', office[0])), distDeflate };
+  return { entry, entryGzip, windowGzip, windowChunks: windowChunks.size, sessionGzip: entryGzip + windowGzip, officeGzip, distDeflate };
 }
 
 // Runs on load, with no import guard: one comparing import.meta.url with argv[1] is false when the script is reached through a
@@ -71,7 +81,7 @@ const dist = process.argv[2] ?? join(root, 'apps/web/dist');
 const sizes = measure(dist);
 let over = 0;
 for (const [key, label] of [['entryGzip', `entry ${sizes.entry} (the sign-in screen), gzip`], ['windowGzip', `the window (${sizes.windowChunks} chunks), gzip`],
-  ['sessionGzip', 'a window opened with a session (entry and window), gzip'], ['officeGzip', 'Office chunk, gzip'], ['distDeflate', 'dist as embedded']]) {
+  ['sessionGzip', 'a window opened with a session (entry and window), gzip'], ['officeGzip', 'Office and renderer, gzip'], ['distDeflate', 'dist as embedded']]) {
   const size = sizes[key];
   const budget = BUDGETS[key];
   const ok = size <= budget;

@@ -1,3 +1,4 @@
+import { Renderer } from '../office/rendererPart';
 import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { InitialConnection } from '../net/agentLife';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
@@ -1038,7 +1039,7 @@ export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { stat
         </div>
         {view === 'map' ? <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages}
           boards={state.boards} locations={state.locations} onOpen={toAgent} /> : <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-          <Office planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
+          <Office Renderer={Renderer} planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
         </Suspense></PartBoundary>}
       </div>
     </PhoneShell>

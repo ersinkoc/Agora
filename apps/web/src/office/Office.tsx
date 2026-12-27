@@ -23,14 +23,16 @@ import type { UiState } from '../model';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, NARROW_CAMPUS_ROOM, NARROW_CAMPUS_TAGS, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type MapLabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
-import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
+import type { OfficeScene, WalkTarget } from './scene';
+import type { Renderer as SceneLoader } from './rendererPart';
+import { boardKey, officeKey } from './sceneKeys';
 import { isTimeOfDayMode, resolveTimeOfDay, TIME_OF_DAY_STORAGE_KEY, type TimeOfDayMode } from './timeOfDay';
 import { planTour, type TourStop } from './tour';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_FEED_LIMIT, CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, withRequestHistory, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
-import { officePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
+import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, officePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
 import { WalkHud } from './WalkHud';
@@ -140,7 +142,7 @@ function Legend() {
 // with the phone's guard; the Office draws no request card and answers nothing. A close-up's Answer is then in a bar at the bottom of the
 // screen (t-3326, gap 19), as the agent screen's own Allow and Deny are.
 // `onMessages`: Team chat at the messages written to an agent, as its tile's unread chip opens it (t-3326, gap 18).
-export default function Office({ planOnly = false, onShowScene, state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { planOnly?: boolean; onShowScene?: () => void; state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+export default function Office({ Renderer, planOnly = false, onShowScene, state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { Renderer: typeof SceneLoader; planOnly?: boolean; onShowScene?: () => void; state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   // t-4478: the shell's right sidebar draws the requests while it is open; the campus column then points to it.
   const inSidebar = useContext(SidebarNeeds);
@@ -212,6 +214,7 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
+  const [Scene, setScene] = useState<typeof OfficeScene>();
   const engine = useRef<OfficeScene | null>(null);
   const topBar = useRef<HTMLDivElement>(null);
   const hud = useRef<HTMLDivElement>(null);
@@ -570,10 +573,10 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
       booted.current = false;
       return;
     }
-    if (!host.current || !labels.current) return;
+    if (!Scene || !host.current || !labels.current) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu, stopTour);
+      scene = new Scene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu, stopTour);
     } catch {
       setUnavailable(true);
       return;
@@ -583,7 +586,7 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
+  }, [Scene, hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
 
   // t-3145: on a narrow stage (the compact one of office.css, 28rem) the title card and the controls cover much of the canvas; the
   // scene frames the campus between them. Measured when any of the three changes size, never per frame.
@@ -603,7 +606,7 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
     for (const element of [stage, topBar.current, hud.current]) if (element) observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository]);
+  }, [Scene, hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository]);
 
   useEffect(() => {
     if (!hasBuildings || directoryOnly) return;
@@ -612,7 +615,7 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
     const preset = resolveTimeOfDay(timeMode, new Date());
     scene.setTimeOfDay(preset, !timeInitialized.current);
     timeInitialized.current = true;
-  }, [hasBuildings, directoryOnly, timeMode, timeTick]);
+  }, [Scene, hasBuildings, directoryOnly, timeMode, timeTick]);
 
   useEffect(() => {
     const scene = engine.current;
@@ -691,7 +694,8 @@ export default function Office({ planOnly = false, onShowScene, state, onOpen, o
   return (
     <div className="office-shell" ref={shell}>
       <div className="office" data-panel={panel} data-plan={directoryOnly || undefined} data-phone-scene={phoneScene || undefined}>
-        {!directoryOnly && <div className="office-stage">
+        {!directoryOnly && !Scene && <div className="office-stage"><Renderer ready={setScene} /></div>}
+        {!directoryOnly && Scene && <div className="office-stage">
           <div className="office-viewport" ref={host} data-scene-label={t(walking ? 'office-walk-scene' : 'office-scene')}>
             <div className="office-labels" ref={labels} data-map-labels={mapLabels}>
               {!unavailable && investigationPoint && repositoryBoard && <button className="office-tag office-route-tag" data-point={investigationPoint}

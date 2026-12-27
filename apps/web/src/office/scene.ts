@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, stalled, taskColumns } from './model';
-import { CAMPUS_DESKS, CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
+import { CAMPUS_DESKS, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
 import { WalkControls, type WalkInput } from './walk';
@@ -34,8 +34,8 @@ import { benchAgents, benchLayout } from './bench';
 import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
 import { onFontsLoaded } from '../design/fontsLoaded';
+import { boardKey, officeKey } from './sceneKeys';
 
-export { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT };
 // t-4340: two tags of the floor never come closer than LABEL_GAP (px): stacked 2 px apart, an offline tag (it has no border) read as
 // lying under the one above it. t-5495: meets and the campus's own placement live in labelPlace.ts.
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
@@ -51,9 +51,6 @@ const BOARD_SPEED = 2.75;
 /** t-6313 step 11: how long a finishing agent's stretch lasts, and how far a stalled agent's head hangs (radians, toward the desk). */
 const STRETCH_SECONDS = 1.6;
 const STALL_LEAN = -0.28;
-
-export const officeKey = (...parts: string[]) => JSON.stringify(parts);
-export const boardKey = (machine: string, floor: string) => `board:${officeKey(machine, floor)}`;
 
 function gardenSeatIds(building: OfficeBuilding, visible: readonly OfficeAgent[]) {
   const ordinary = building.floors.slice(0, FLOOR_LIMIT).flatMap((floor) => floor.agents.slice(0, DESK_LIMIT).map((agent) => agent.id));

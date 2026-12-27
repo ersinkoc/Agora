@@ -5,16 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chooseMachineColour } from '../net/machineColour';
 import { setLanguage } from '../i18n';
 
+import { deferredPart } from '../components/deferredPart';
+import { appUpdated } from '../net/preloadError';
+
+const createScene = vi.hoisted(() => vi.fn());
 const updateScene = vi.hoisted(() => vi.fn());
 vi.mock('./scene', () => ({
-  CAMPUS_LIMIT: 16,
-  DESK_LIMIT: 16,
-  FLOOR_LIMIT: 16,
-  boardKey: (m: string, f: string) => `${m}/${f}`,
-  officeKey: (m: string, f?: string, a?: string) => [m, f, a].filter(Boolean).join('/'),
   OfficeScene: class {
     update = updateScene;
     constructor() {
+      createScene();
       return new Proxy(this, {
         get: (target, prop) => (prop in target ? (target as Record<PropertyKey, unknown>)[prop] : () => {}),
       });
@@ -22,12 +22,14 @@ vi.mock('./scene', () => ({
   },
 }));
 
+import { Renderer, preloadRenderer } from './rendererPart';
 import Office, { activeRepositoryNode, type OfficeState } from './Office';
 
 let host: HTMLDivElement;
 let root: Root;
 
-beforeEach(() => {
+beforeEach(async () => {
+  await preloadRenderer();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   setLanguage('en');
   localStorage.clear();
@@ -83,7 +85,7 @@ const makeState = (boardProjectId: string): OfficeState => ({
 
 it('updates the scene and compact label when a machine changes colour or goes offline', () => {
   const state = makeState('github.com/org/repo#1');
-  const draw = (value: OfficeState) => act(() => root.render(<Office state={value} onOpen={() => {}} />));
+  const draw = (value: OfficeState) => act(() => root.render(<Office Renderer={Renderer} state={value} onOpen={() => {}} />));
   const tag = () => host.querySelector<HTMLElement>('.office-building-tag')!;
   try {
     draw(state);
@@ -99,7 +101,7 @@ it('updates the scene and compact label when a machine changes colour or goes of
 });
 
 it('finds repositoryBoard for selected project in GitHub pane when board.projectId differs by case or .git suffix', async () => {
-  act(() => root.render(<Office state={makeState('github.com/Org/Repo.git#1')} onOpen={() => {}} />));
+  act(() => root.render(<Office Renderer={Renderer} state={makeState('github.com/Org/Repo.git#1')} onOpen={() => {}} />));
   const githubBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('GitHub'))!;
   await act(async () => { githubBtn.click(); });
   const select = host.querySelector<HTMLSelectElement>('.office-project-filter select')!;
@@ -120,7 +122,7 @@ it('activeRepositoryNode matches repository projectId against selected projectId
 
 it('keeps the complete directory usable without a renderer and returns to a live scene', () => {
   const state = makeState('github.com/org/repo#1');
-  const draw = (planOnly: boolean) => act(() => root.render(<Office state={state} planOnly={planOnly} onOpen={() => {}} />));
+  const draw = (planOnly: boolean) => act(() => root.render(<Office Renderer={Renderer} state={state} planOnly={planOnly} onOpen={() => {}} />));
   updateScene.mockClear();
   draw(true);
   expect(updateScene).not.toHaveBeenCalled();
@@ -137,10 +139,50 @@ it('keeps the complete directory usable without a renderer and returns to a live
 });
 
 it('shows a folded phone summary in the scene and opens the directory on a visit', () => {
-  act(() => root.render(<Office state={makeState('github.com/org/repo#1')} onOpen={() => {}} onHandOff={() => {}} />));
+  act(() => root.render(<Office Renderer={Renderer} state={makeState('github.com/org/repo#1')} onOpen={() => {}} onHandOff={() => {}} />));
   const summary = host.querySelector<HTMLButtonElement>('.office-summary-toggle')!;
   expect(summary.getAttribute('aria-expanded')).toBe('false');
   act(() => host.querySelector<HTMLButtonElement>('.office-building-tag')!.click());
   expect(summary.getAttribute('aria-expanded')).toBe('true');
   expect(host.querySelector<HTMLElement>('.office-inspector')!.hidden).toBe(false);
+});
+
+it('keeps Plan when the renderer arrives after leaving 3D', async () => {
+  const state = makeState('github.com/org/repo#1');
+  type Module = typeof import('./OfficeRenderer');
+  let finish!: (value: Module) => void;
+  const load = vi.fn(() => new Promise<Module>((resolve) => { finish = resolve; }));
+  const Delayed = deferredPart(load).part('OfficeRenderer');
+  const draw = (planOnly: boolean) => act(() => root.render(<Office Renderer={Delayed} planOnly={planOnly} state={state} onOpen={() => {}} />));
+  createScene.mockClear();
+  draw(true);
+  expect(load).not.toHaveBeenCalled();
+  draw(false);
+  draw(true);
+  await act(async () => finish(await import('./OfficeRenderer')));
+  expect(createScene).not.toHaveBeenCalled();
+  expect(host.querySelector('.office-machine')?.textContent).toContain('Laptop');
+  draw(false);
+  expect(createScene).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the directory when the 3D part is missing', async () => {
+  const Missing = deferredPart(async (): Promise<typeof import('./OfficeRenderer')> => { throw new Error('404'); }).part('OfficeRenderer');
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<Office Renderer={Missing} state={makeState('repo')} onOpen={() => {}} />));
+    expect(host.querySelector('.office-stage [data-part-updated] button')).not.toBeNull();
+    expect(host.querySelector('.office-machine')?.textContent).toContain('Laptop');
+  } finally {
+    errors.mockRestore();
+    appUpdated.reset();
+  }
+});
+
+it('returns to the directory when the browser cannot create WebGL', () => {
+  createScene.mockImplementationOnce(() => { throw new Error('WebGL'); });
+  act(() => root.render(<Office Renderer={Renderer} state={makeState('repo')} onOpen={() => {}} />));
+  expect(host.querySelector('.office-stage')).toBeNull();
+  expect(host.querySelector('.office-machine')?.textContent).toContain('Laptop');
+  expect(host.querySelector('.office-inspector [role=status]')).not.toBeNull();
 });

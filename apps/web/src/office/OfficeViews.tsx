@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { preloadRenderer } from './rendererPart';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { SegmentedControl } from '../components/kit/SegmentedControl';
 import { t } from '../i18n';
 
@@ -17,6 +18,8 @@ export function useOfficeView(device: 'phone' | 'desktop', explicit: boolean) {
     } catch { /* use the device default */ }
     return device === 'phone' ? 'plan' : 'office';
   });
+  // Start alongside the Office module, before it can request the renderer itself.
+  useLayoutEffect(() => { if (view === 'office') void preloadRenderer(); }, [view]);
   const choose = useCallback((next: View) => {
     setView(next);
     try { localStorage.setItem(key, next); } catch { /* use it for this visit */ }
@@ -25,9 +28,15 @@ export function useOfficeView(device: 'phone' | 'desktop', explicit: boolean) {
 }
 
 export function OfficeViews({ view, onChange }: { view: View; onChange: (view: View) => void }) {
-  return <div data-office-views="">
+  // Start the fetch on contact, even before a touch becomes a click. A swipe never changes the view.
+  const prepare = ({ target }: { target: EventTarget }) => {
+    if (view !== 'office' && target instanceof Element && target.closest('[role=radio]')?.querySelector('[data-office-3d]')) {
+      void preloadRenderer();
+    }
+  };
+  return <div data-office-views="" onPointerDown={prepare} onFocus={prepare}>
     <SegmentedControl label={t('shell-place-office')} value={view} onChange={onChange} items={[
-      { value: 'office', label: t('office-view') },
+      { value: 'office', label: <span data-office-3d="">{t('office-view')}</span> },
       { value: 'plan', label: t('office-plan-view') },
       { value: 'map', label: t('map-panel') },
     ]} />

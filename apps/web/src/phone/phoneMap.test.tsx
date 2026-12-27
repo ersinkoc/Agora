@@ -11,6 +11,8 @@ import { PhoneOffice } from './Phone';
 import { PHONE_FLAT_MAP, PHONE_OFFICE, followHash, phoneScreen, type Trail } from './nav';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const preload = vi.hoisted(() => vi.fn());
+vi.mock('../office/rendererPart', () => ({ preloadRenderer: preload, Renderer: () => null }));
 vi.mock('../office/Office', () => ({
   default: ({ onShowScene }: { onShowScene: () => void }) => <button data-test-office="" onClick={onShowScene} />,
 }));
@@ -18,7 +20,7 @@ vi.mock('../components/FleetMap', () => ({ FleetMap: () => <div data-test-flat="
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { preload.mockClear(); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); setLanguage('en'); });
 const state = { fleet: [], machines: [], approvals: [], boards: [], messages: [], link: 'live', locations: new Map() } as unknown as OfficeState;
 const halves = () => [...host.querySelectorAll('.phone-office [role=radio]')].map((b) => [b.textContent, b.getAttribute('aria-checked')]);
@@ -27,7 +29,21 @@ describe("the phone's Map", () => {
   it.each([['en', '3D', 'Map'], ['tr', '3B', 'Harita']])('opens Plan and names the three views (%s)', (lang, office, flat) => {
     setLanguage(lang);
     act(() => root.render(<PhoneOffice state={state} onBack={() => {}} />));
+    expect(preload).not.toHaveBeenCalled();
     expect(halves()).toEqual([[office, 'false'], ['Plan', 'true'], [flat, 'false']]);
+  });
+
+  it('prepares only the 3D choice on contact, without switching until the click', () => {
+    act(() => root.render(<PhoneOffice state={state} onBack={() => {}} />));
+    const [scene, , map] = host.querySelectorAll<HTMLButtonElement>('[role=radio]');
+    const touch = (element: HTMLElement) => act(() => { element.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    touch(map!);
+    expect(preload).not.toHaveBeenCalled();
+    touch(scene!);
+    expect(preload).toHaveBeenCalledTimes(1);
+    expect(halves()[1]?.[1]).toBe('true');
+    act(() => scene!.focus());
+    expect(preload).toHaveBeenCalledTimes(2);
   });
 
   it('shows a route from Plan in 3D without saving a change of view', async () => {
@@ -46,9 +62,12 @@ describe("the phone's Map", () => {
     draw(1);
     act(() => host.querySelector<HTMLButtonElement>('[role=radio]')!.click());
     expect(halves()[0]).toEqual(['3D', 'true']);
+    expect(preload).toHaveBeenCalledTimes(1);
     draw(2, true);
+    expect(preload).toHaveBeenCalledTimes(1);
     expect(halves()[2]).toEqual(['Map', 'true']);
     draw(3);
+    expect(preload).toHaveBeenCalledTimes(2);
     expect(halves()[0]).toEqual(['3D', 'true']);
     expect(localStorage.getItem('agora.office.view.desktop')).toBeNull();
   });
@@ -92,9 +111,11 @@ it('opens desktop in 3D, changes with the arrow keys and keeps the phone default
   act(() => root.render(<DesktopChoice />));
   const selected = () => host.querySelector('[aria-checked=true]')?.textContent;
   expect(selected()).toBe('3D');
+  expect(preload).toHaveBeenCalledTimes(1);
   act(() => { host.querySelector('[role=radio]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
   expect(selected()).toBe('Plan');
   act(() => root.render(<DesktopChoice key="again" />));
   expect(selected()).toBe('Plan');
+  expect(preload).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem('agora.office.view.phone')).toBeNull();
 });

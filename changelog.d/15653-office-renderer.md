@@ -1,0 +1,1 @@
+- Opening Plan or Map skips the 3D download. With 3D selected, the scene loads alongside the Office controls.

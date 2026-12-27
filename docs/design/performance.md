@@ -33,7 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 42 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A, B and C) |
-| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office's chunk ≤ 221 kB gzip, the whole app ≤ 1.86 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
+| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office and its 3D renderer together ≤ 221 kB gzip, the whole app ≤ 1.86 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -1941,7 +1941,7 @@ same commit.
 | Entry chunk (`index-*.js`), gzip: every page loads and parses it before its first paint; since t-6575 the sign-in screen alone | 207,000 (1,100,000 until t-6517, 935,000 until t-6575) | 868,735 | 1,036,271 | 1,058,413 |
 | The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
-| The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
+| Office and its renderer (`Office-*.js`, `OfficeRenderer-*.js` and their static imports outside the window, counted once), gzip. Only 3D asks for the renderer | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
 | The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,890,000 (1,860,000 until 2026-12-25's ADR-0210 raise; 1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
 
 **Where to look first (2026-12-24, t-15178).** On tree `0279fdd0f4d6` the window's 37 chunks take 766,353 of

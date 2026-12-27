@@ -1,3 +1,4 @@
+import { Renderer } from '../office/rendererPart';
 import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
@@ -229,7 +230,7 @@ function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHisto
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
       {view !== 'map' ? <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-        <Office planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
+        <Office Renderer={Renderer} planOnly={view === 'plan'} onShowScene={() => showView('office')} state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
           onOpenChanges={onChanges && ((id) => { setWhole(false); onChanges(id); })}
           onMessages={showMessages ? (id) => { setWhole(false); showMessages(id); } : undefined} />
       </Suspense></PartBoundary> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} locations={state.locations} onNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
