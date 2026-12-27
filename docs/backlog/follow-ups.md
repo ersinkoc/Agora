@@ -626,6 +626,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   goes to the hub whose flow run moved on, and every leader's or person's give, is given back as unspecified. Should ADR-0169 Amendment I
   (`DISPATCH_FAILURE_REASON_NOT_DELIVERED`) be accepted, these should carry it too, so the hub, which then runs the flow, never reads them as
   refused.
+- **A hand-over does not see a give whose claim is written but whose prompt is not yet held** (t-15709, agent-305's reading,
+  2026-12-27). `Dispatches::has_project_gives` counts only filled slots: in the microseconds between the claim and the fill, the board
+  can freeze with that card claimed, and its prompt is then typed naming a card that is no longer here. A reserved slot should count as
+  "not yet" (the hub asks again), with a test that stops a claim between the two.
 
 ## Windows (**win**)
 

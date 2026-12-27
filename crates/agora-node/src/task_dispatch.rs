@@ -409,15 +409,14 @@ impl Dispatches {
         self.take_untyped(|g| g.agent == *agent && g.task_id == task_id && g.shared == shared)
     }
 
-    /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
-    /// structured agent's queued prompt is only named, with its queue tag. A slot still claiming its task is left.
     /// t-15709: the gives of `project` on this node's own board that have not reached their agents (a flow's, a leader's, a person's),
     /// taken as [`Self::take_leader_gives`] takes them: the board is about to be handed over to the hub.
     pub(crate) fn take_project_gives(&self, project: &str) -> (Vec<Given>, Vec<(u64, Given)>) {
         self.take_untyped(|g| own_board_give(g, project))
     }
 
-    /// t-15709: whether any give of `project` on this node's own board has not reached its agent.
+    /// t-15709: whether any give of `project` on this node's own board has not reached its agent. A slot reserved and claimed but not
+    /// filled yet is not seen (follow-ups.md).
     pub(crate) fn has_project_gives(&self, project: &str) -> bool {
         let st = self.st();
         let held = st.held.values().filter_map(|s| s.held.as_ref());
@@ -426,6 +425,8 @@ impl Dispatches {
             .any(|g| own_board_give(g, project))
     }
 
+    /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
+    /// structured agent's queued prompt is only named, with its queue tag. A slot still claiming its task is left.
     fn take_untyped(&self, matches: impl Fn(&Given) -> bool) -> (Vec<Given>, Vec<(u64, Given)>) {
         let mut st = self.st();
         let held: Vec<AgentId> = st

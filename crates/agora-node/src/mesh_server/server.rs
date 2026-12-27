@@ -3325,8 +3325,9 @@ impl MeshServer {
     }
 
     /// t-15709: `given`, a give on this node's own board of a project being handed to the hub, never reached its agent and was taken back.
-    /// A flow's give is put back at that very give on this board, not counted (the board leaving is no failed delivery), so the flow gives
-    /// it again once the hub has the board; any other card is given back, and for a person's give the leader hears of it, as at a start.
+    /// A flow's give is put back at that very give on this board, not counted (the board leaving is no failed delivery): the flow does not
+    /// go along to the hub, so it gives the card again only if the hand-over is refused. Any other card is given back, and for a person's
+    /// give the leader hears of it, as at a start.
     /// Its row on disk goes either way: there is nothing left to give back at the node's next start.
     pub(crate) fn give_back_at_hand_over(&self, given: &crate::task_dispatch::Given) {
         let undone = self
