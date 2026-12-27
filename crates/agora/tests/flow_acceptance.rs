@@ -175,6 +175,13 @@ impl World {
         log.1.iter().filter(|e| of(e)).cloned().collect()
     }
 
+    fn machine(&self, name: &str) -> &Machine {
+        match name {
+            "alpha" => &self.alpha,
+            _ => &self.beta,
+        }
+    }
+
     fn command(&self, c: Cmd) -> v1::command_ok::Result {
         ok(&self.served.command(self.ground.addr, &self.ground.ca.0, c))
     }
@@ -422,6 +429,47 @@ impl<'a> Row<'a> {
         id
     }
 
+    /// For a row that failed: every door a held prompt waits behind in the node, whether one waits there (`waits`: the settling time
+    /// after a paste is long over by then), whether the agent's record still goes on, and whether a mark typed into its terminal now
+    /// arrives in it.
+    fn where_a_prompt_stays(&self, hand: &Hand) -> String {
+        let ended = std::fs::read_to_string(hand.typed.with_extension("ended"));
+        let (machine, agent) = hand.key.split_once('/').unwrap();
+        let on = self.world.machine(machine);
+        let id = agora_core::AgentId::new(agent);
+        let waits = on
+            .node
+            .mesh
+            .dispatches()
+            .busy_with(&id, std::time::Instant::now());
+        let doors = {
+            let s = on.node.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            let shown = s.list().into_iter().find(|v| v.id == id);
+            format!(
+                "waits in the node {waits}, screen (state, has rules) {:?}, shown state {:?}, a notice typed {}, pause {}, takes a paste \
+                 {:?}, last input {:?} ago",
+                s.terminal_readiness(&id),
+                shown.map(|v| (v.state, v.running)),
+                s.notice_typing(&id),
+                s.pauses().holds_agent(agent),
+                s.terminal(&id).map(|t| t.bracketed_paste()),
+                s.terminal(&id).and_then(|t| t.last_input()).map(|t| t.elapsed()),
+            )
+        };
+        let socket = &on.again.cfg.socket;
+        let sent = agora_node::control::Client::connect(socket).map(|mut c| {
+            c.call(Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: format!("t-{agent}"),
+                data: b"<mark>".to_vec(),
+            }))
+            .map(|answer| answer.map(|_| "taken"))
+        });
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let text = std::fs::read(&hand.typed).unwrap_or_default();
+        let arrived = String::from_utf8_lossy(&text).contains("<mark>");
+        format!("{doors}; record ended {ended:?}, a mark: sent {sent:?}, arrived {arrived}")
+    }
+
     /// Waits until the `nth` prompt of `task` is typed to `name`, which then holds the card, and gives that prompt's text.
     fn typed(&self, name: &str, task: &str, nth: usize) -> String {
         let hand = &self.hands[name];
@@ -436,7 +484,8 @@ impl<'a> Row<'a> {
             || {
                 let text = std::fs::read(&hand.typed).unwrap_or_default();
                 format!(
-                    "held by {:?}, steps {:?}, typed {:?}",
+                    "{}; held by {:?}, steps {:?}, typed {:?}",
+                    self.where_a_prompt_stays(hand),
                     self.task(task).claimed_by_agent_id,
                     flow_steps_in(self.events(), task),
                     String::from_utf8_lossy(&text)

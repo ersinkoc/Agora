@@ -48,12 +48,20 @@ pub fn start(args: &[String]) {
             let _raw = raw;
             let mut input = std::io::stdin();
             let mut buf = [0u8; 4096];
-            while let Ok(n @ 1..) = input.read(&mut buf) {
-                if let Err(e) = add(&file, &buf[..n]) {
-                    eprintln!("agora-fake-agent: {}: {e}", file.display());
-                    return;
+            // Why nothing more is written down goes to `NAME.ended`: silence alone would look as if nothing was typed.
+            let why = loop {
+                match input.read(&mut buf) {
+                    Ok(0) => break "a read of 0 bytes".to_string(),
+                    Ok(n) => {
+                        if let Err(e) = add(&file, &buf[..n]) {
+                            break format!("write: {e}");
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => break format!("read: {e}"),
                 }
-            }
+            };
+            let _ = add(&file.with_extension("ended"), why.as_bytes());
         });
 }
 
