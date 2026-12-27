@@ -165,6 +165,10 @@ fn install_flow(
 /// ADR-0169 decision 7 (t-6003 S3b-3b): the gives of flow `sha256` of `project` not typed yet are dropped and their cards given back,
 /// as a leader's are when its grant ends; one already typed into its agent stays with it.
 pub(crate) fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &[u8]) -> usize {
+    // Said first: a give still claiming its card is not found below, and asks this once it has it (t-15866).
+    if let (Some(mesh), Ok(flow)) = (ctx.mesh.as_ref(), <&[u8; 32]>::try_from(sha256)) {
+        mesh.dispatches().flow_ended(project, flow);
+    }
     super::withdraw_leader_gives(ctx, |t| {
         t.project == project && t.flow.is_some_and(|f| f.as_slice() == sha256)
     })
@@ -317,7 +321,8 @@ fn hold_queue(
     ctx.sup().hold_prompts(held);
 }
 
-/// Whether the flow's give `g` still stands: the flow in force and unexpired, its statement still vouched for here and, on this node's
+/// Whether the flow's give `g` still stands: the flow never ended here since the give began (t-15866), in force and unexpired by the
+/// statement signed last, its statement still vouched for here and, on this node's
 /// own board, its run still giving this card to this agent. A shared project's run is the hub's, which takes its own gives back.
 pub(super) fn flow_give_stands(
     ctx: &ControlContext,
@@ -328,9 +333,12 @@ pub(super) fn flow_give_stands(
     let (Some(tag), Some(grants)) = (&g.leader, &ctx.local_review_grants) else {
         return false;
     };
-    let Some(sha256) = tag.flow.filter(|_| now < tag.expires_at_ms) else {
+    let Some(sha256) = tag.flow else {
         return false;
     };
+    if mesh.dispatches().flow_ends(&tag.project, &sha256) != tag.flow_ends {
+        return false;
+    }
     if g.shared {
         let Some(teams) = mesh.hub_statements() else {
             return false;
@@ -460,7 +468,7 @@ pub(crate) fn flow_task_dispatch(
         return Err(Wait("rate"));
     }
     for agent in free {
-        let tag = flow_tag(g, &ctx.node_id, &agent);
+        let tag = flow_tag(mesh, g, &ctx.node_id, &agent);
         let (made, task, claim) = (tag.clone(), g.task, &mut *g.claim);
         let mut standing =
             |project: &str, a: &AgentId| claim_standing(ctx, mesh, &made, task, claim, project, a);
@@ -599,12 +607,14 @@ fn free_for_a_give(
 /// The tag of a flow's give of `g` to `agent` of node `node`: the flow it was made under and, for a pinned slot, the run the owner pinned
 /// for that agent (ADR-0185 step 09c-2), which the give is typed into and no other.
 fn flow_tag(
+    mesh: &crate::mesh_server::MeshServer,
     g: &crate::mesh_server::flow_driver::FlowGive<'_>,
     node: &str,
     agent: &AgentId,
 ) -> crate::task_dispatch::LeaderTag {
     crate::task_dispatch::LeaderTag {
         with_skips: g.statement.include_skip_permissions,
+        flow_ends: mesh.dispatches().flow_ends(g.project, &g.sha256),
         project: g.project.to_string(),
         grant_version: g.team_version,
         expires_at_ms: g.expires_at_ms,
@@ -2678,6 +2688,7 @@ next = "take"
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
                             with_skips: true,
+                            flow_ends: 0,
                             project: P.into(),
                             grant_version: 3,
                             expires_at_ms: u64::MAX,
@@ -3015,6 +3026,7 @@ next = "take"
             anchor: None,
             leader: Some(crate::task_dispatch::LeaderTag {
                 with_skips: true,
+                flow_ends: 0,
                 project: P.into(),
                 grant_version: 3,
                 expires_at_ms: u64::MAX,
@@ -3116,6 +3128,10 @@ next = "take"
         node: std::sync::Weak<Node>,
         project: String,
         between: std::sync::Mutex<Option<Between>>,
+        /// The same, after the round read the flow and before the claim.
+        before: std::sync::Mutex<Option<Between>>,
+        /// The team version of the statement each give that was made stood under.
+        made: std::sync::Mutex<Vec<u64>>,
         /// The agent is chosen as the daemon does ([`to_ask`]), not the first one bound.
         chooses: std::sync::atomic::AtomicBool,
     }
@@ -3127,6 +3143,9 @@ next = "take"
         ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
             use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
             let n = self.node.upgrade().ok_or(Wait("starting"))?;
+            if let Some(before) = self.before.lock().unwrap().take() {
+                before(&n);
+            }
             let agent = if self.chooses.load(std::sync::atomic::Ordering::SeqCst) {
                 let bound = g.candidates.iter().map(|c| &c.agent);
                 let (free, still) = to_ask(&n.ctx, &n.mesh, plans_of(&n, bound), g.now_ms);
@@ -3134,7 +3153,7 @@ next = "take"
             } else {
                 g.candidates.first().ok_or(Wait("agent"))?.agent.clone()
             };
-            let tag = flow_tag(g, "n", &agent);
+            let tag = flow_tag(&n.mesh, g, "n", &agent);
             let (made, task, claim) = (tag.clone(), g.task, &mut *g.claim);
             let mut claim = |_: &str, a: &AgentId| {
                 let claimed = claim(P, a);
@@ -3158,7 +3177,10 @@ next = "take"
                 Some(tag),
                 Some(&mut standing),
             )
-            .map(|_| agent)
+            .map(|_| {
+                self.made.lock().unwrap().push(g.team_version);
+                agent
+            })
             .map_err(|_| Wait("delivery"))
         }
 
@@ -3202,6 +3224,8 @@ next = "take"
             node: Arc::downgrade(&n),
             project: project.to_string(),
             between: std::sync::Mutex::new(None),
+            before: std::sync::Mutex::new(None),
+            made: std::sync::Mutex::default(),
             chooses: std::sync::atomic::AtomicBool::new(false),
         });
         n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
@@ -3302,6 +3326,133 @@ next = "take"
         w.n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
         assert_eq!(holder(&w.n, &next).as_deref(), Some(w.agent.as_str()));
         assert!(!free_for_a_give(&w.n.ctx, &w.n.mesh, &w.agent));
+    }
+
+    /// The owner starts the flow `give` again, the same version of it: it ends `ends_in` ms from now and says `skips` of agents that act
+    /// without asking. Its end.
+    fn started_again(n: &Node, ends_in: u64, skips: bool) -> u64 {
+        let ends = crate::grants::now_ms() + ends_in;
+        let again = signed(
+            &n.owner,
+            "dev-1",
+            GIVE.into(),
+            vec![role("developer", v1::TeamRole::Developer)],
+            n.mesh.flow_team(P).version(),
+            |s| {
+                s.name = "give".into();
+                s.expires_at_ms = ends;
+                s.include_skip_permissions = skips;
+            },
+        );
+        info(n, again).unwrap();
+        ends
+    }
+
+    /// t-15866: the owner starts the same flow again with a nearer end, or a later one, while its give waits behind a turn: the give waits
+    /// until the end signed last, never past it.
+    #[test]
+    fn a_waiting_give_ends_with_the_statement_in_force() {
+        const MIN: u64 = 60 * 1_000;
+        for (name, ends_in) in [("nearer", 30 * MIN), ("later", 120 * MIN)] {
+            let w = with_agent(&format!("flow-again-{name}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                "hold:busy",
+                Vec::new(),
+                Vec::new(),
+                |_| (),
+            );
+            assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(ctx.sup().adapter_queue(&w.agent), 1, "{name}: it waits");
+            let ends = started_again(n, ends_in, false);
+            // What a supervision round asks, at `now`.
+            let look = |now: u64| {
+                super::super::team::withdraw_ended_gives(ctx, now);
+                withdraw_lapsed_flow_gives_at(ctx, &|| true, now);
+                ctx.sup().adapter_queue(&w.agent)
+            };
+            assert_eq!(look(ends - 1), 1, "{name}: within its time");
+            assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
+            assert_eq!(look(ends), 0, "{name}: its time is over");
+            assert_eq!(holder(n, &task), None, "{name}: the card is open again");
+        }
+    }
+
+    /// t-15866: the owner stops the flow and starts it again while its card is being claimed. What the Stop ended does not come back with
+    /// the new start: that claim is given back, and the flow that runs now makes a give of its own.
+    #[test]
+    fn a_give_stopped_while_it_is_made_does_not_outlive_the_stop_by_a_new_start() {
+        let w = with_agent("flow-again-in-claim");
+        let task = agent_task(&w.n, "work");
+        // The claim the flow's run stands on.
+        let claimed = |n: &Node| {
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            stored["flows"][0]["run"]["task_claim_revision"].as_u64()
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        *w.gives.between.lock().unwrap() = Some(Box::new(move |n| {
+            tell.send(claimed(n)).unwrap();
+            info(n, stop(&n.mesh.flow_info(P).unwrap().flow_sha256)).unwrap();
+            started_again(n, 60 * 60 * 1_000, false);
+        }));
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        for later in [0, 60_000] {
+            w.n.mesh
+                .drive_flows(crate::grants::now_ms() + later, &mut cache);
+        }
+        let first = told.try_recv().unwrap();
+        assert!(first.is_some(), "it was claimed");
+        assert_eq!(holder(&w.n, &task).as_deref(), Some(w.agent.as_str()));
+        assert!(claimed(&w.n) > first, "a claim of its own: {first:?}");
+        assert!(w.n.mesh.dispatches().is_empty(), "nothing else waits");
+        assert_eq!(
+            w.n.ctx.sup().adapter_queue(&w.agent),
+            0,
+            "one prompt went out"
+        );
+    }
+
+    /// t-15866: the same between the round's read of the flow and the claim: a claim never goes through under a statement that is no
+    /// longer the one in force, also when the run stands exactly as it did (its use was at nothing: the flow was started a moment before).
+    #[test]
+    fn a_claim_is_made_only_under_the_statement_in_force() {
+        const HOUR: u64 = 60 * 60 * 1_000;
+        for name in ["stopped", "started", "started-twice"] {
+            let w = with_agent(&format!("flow-again-before-claim-{name}"));
+            let task = agent_task(&w.n, "work");
+            let again: Between = Box::new(move |n| {
+                if name == "stopped" {
+                    info(n, stop(&n.mesh.flow_info(P).unwrap().flow_sha256)).unwrap();
+                }
+                started_again(n, HOUR, false);
+            });
+            if name == "started-twice" {
+                // The first give is stopped in its claim; the flow, started again, gives once more, and is started again before that claim.
+                let gives = Arc::clone(&w.gives);
+                *w.gives.between.lock().unwrap() = Some(Box::new(move |n| {
+                    info(n, stop(&n.mesh.flow_info(P).unwrap().flow_sha256)).unwrap();
+                    started_again(n, HOUR, false);
+                    *gives.before.lock().unwrap() = Some(again);
+                }));
+            } else {
+                *w.gives.before.lock().unwrap() = Some(again);
+            }
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            for later in [0, 60_000, 120_000] {
+                w.n.mesh
+                    .drive_flows(crate::grants::now_ms() + later, &mut cache);
+            }
+            assert!(w.gives.before.lock().unwrap().is_none(), "{name}");
+            assert_eq!(holder(&w.n, &task).as_deref(), Some(w.agent.as_str()));
+            let in_force = w.n.mesh.flow_info(P).unwrap().team_version;
+            assert_eq!(*w.gives.made.lock().unwrap(), [in_force], "{name}");
+        }
     }
 
     /// t-15678: a give in a structured agent's own queue, behind a turn that runs, is taken out of it and its card given back by the
@@ -3673,10 +3824,13 @@ next = "take"
     /// and its card is open again, unless the owner included such agents.
     #[test]
     fn a_waiting_give_leaves_an_agent_that_began_to_act_without_asking() {
-        for (name, leaders, included) in [
-            ("flow", false, false),
-            ("leader", true, false),
-            ("included", false, true),
+        // t-15866: what counts is the statement in force when it is asked, not the one the give was made under.
+        for (name, leaders, included, now_included) in [
+            ("flow", false, false, false),
+            ("leader", true, false, false),
+            ("included", false, true, true),
+            ("allowed-since", false, false, true),
+            ("no-longer-allowed", false, true, false),
         ] {
             let w = with_agent(&format!("flow-asks-{name}"));
             let (n, ctx) = (&w.n, &w.n.ctx);
@@ -3697,19 +3851,18 @@ next = "take"
                 sent.map_err(|e| e.code).unwrap().0
             };
             assert!(!send("hold:busy", None));
+            if included {
+                started_again(n, 60 * 60 * 1_000, true);
+            }
             let task = agent_task(n, "work");
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
             let flows = n.mesh.dispatches().queued_flow_gives().remove(0);
-            if leaders || included {
+            if leaders {
                 // The same give under another giver's word.
                 let mut given = n.mesh.dispatches().dropped(&w.agent, &[flows.0]).remove(0);
                 assert!(ctx.sup().adapter_unqueue(&w.agent, flows.0));
-                let tag = given.leader.as_mut().unwrap();
-                tag.with_skips = included;
-                if leaders {
-                    tag.flow = None;
-                }
+                given.leader.as_mut().unwrap().flow = None;
                 assert!(send("work", Some(given)));
             }
             let mut rounds = FlowRounds::default();
@@ -3717,11 +3870,18 @@ next = "take"
             round();
             assert_eq!(ctx.sup().adapter_queue(&w.agent), 1, "{name}: it asks");
             ctx.sup().skip_permissions_for_test(&w.agent);
+            if now_included != included {
+                started_again(n, 60 * 60 * 1_000, now_included);
+            }
             round();
-            let left = usize::from(included);
+            let left = usize::from(now_included);
             assert_eq!(ctx.sup().adapter_queue(&w.agent), left, "{name}");
-            assert_eq!(n.mesh.dispatches().is_empty(), !included, "{name}");
-            assert_eq!(holder(n, &task).is_none(), !included, "{name}: the card");
+            assert_eq!(n.mesh.dispatches().is_empty(), !now_included, "{name}");
+            assert_eq!(
+                holder(n, &task).is_none(),
+                !now_included,
+                "{name}: the card"
+            );
         }
     }
 
@@ -3788,6 +3948,7 @@ next = "take"
                 },
                 Some(crate::task_dispatch::LeaderTag {
                     with_skips: false,
+                    flow_ends: 0,
                     project: P.into(),
                     grant_version: version,
                     expires_at_ms: u64::MAX,
@@ -6324,6 +6485,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                     panic!("nothing to claim for")
                 };
             flow_tag(
+                &n.mesh,
                 &FlowGive {
                     project: P,
                     task: "t-1",
@@ -6585,6 +6747,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 },
                 Some(crate::task_dispatch::LeaderTag {
                     with_skips: true,
+                    flow_ends: 0,
                     project: project.clone(),
                     grant_version: 4,
                     expires_at_ms: u64::MAX,
@@ -6633,6 +6796,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 anchor: None,
                 leader: Some(crate::task_dispatch::LeaderTag {
                     with_skips: true,
+                    flow_ends: 0,
                     project: project.clone(),
                     grant_version: 4,
                     expires_at_ms: u64::MAX,

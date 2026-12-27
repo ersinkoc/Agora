@@ -28,11 +28,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   back and the flow parks it, so a person has to move it to To do again. The other end is to pause the run as refused, at the step, so
   enabling the flow again gives it again. That changes how the run reads a give-back. Seen beside it: the card's history says
   "work · blocked" twice.
-- **Work already out keeps the old end time when a flow is started again with a longer one** (t-15826, from reading, 2026-12-27). A prompt that
-  still waits for its busy agent is taken back at the old time, though the owner now allows more time; the flow
-  gives the card again. A check already running is ended then too, without a word, so its run pauses as lost a minute after the check's own
-  limit. A person who starts a flow again early, well before its end, sees none
-  of it.
 - **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started

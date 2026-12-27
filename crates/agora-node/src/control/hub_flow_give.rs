@@ -49,6 +49,8 @@ pub(crate) fn hub_flow_dispatch(
     let missing = || capability_missing(agora_protocol::handshake::FLOW_SHARED_V1);
     let mesh = ctx.mesh.as_ref().ok_or_else(missing)?;
     let teams = mesh.hub_statements().ok_or_else(missing)?;
+    // Before the statement is read: a Stop from here on ends this give for good (t-15866).
+    let flow_ends = mesh.dispatches().flow_ends(&project, &sha256);
     // ADR-0185 step 09a: an ordinary flow is checked as ever; a pinned one in the specialist domain, with the pins the owner signed.
     // ADR-0169 Amendment D (t-11088 b4c): the flow the give names, among the flows kept; with others kept but not that one, the hub's
     // view is stale.
@@ -150,6 +152,7 @@ pub(crate) fn hub_flow_dispatch(
     test_pause("claim");
     let tag = crate::task_dispatch::LeaderTag {
         with_skips: s.include_skip_permissions,
+        flow_ends,
         project: project.clone(),
         grant_version: team_version,
         expires_at_ms: s.expires_at_ms,
@@ -191,9 +194,17 @@ pub(crate) fn hub_flow_dispatch(
         Some(tag.clone()),
         Some(&mut claim),
     )?;
-    if crate::grants::now_ms() >= s.expires_at_ms {
+    // t-15866: by the end signed last, if the owner started the flow again meanwhile.
+    let ends = mesh
+        .flow_statement_kept(true, &project, &sha256)
+        .map_or(s.expires_at_ms, |kept| kept.expires_at_ms);
+    if crate::grants::now_ms() >= ends {
         super::flow::withdraw_flow_gives(ctx, &project, &sha256);
         return Err(Error::new(ErrorCode::FlowNotEnabled));
+    }
+    // Stopped between the look above and its prompt being held: a new start since then does not bring it back.
+    if mesh.dispatches().flow_ends(&project, &sha256) != flow_ends {
+        super::flow::withdraw_lapsed_flow_gives(ctx, &|| true);
     }
     Ok(ok)
 }
@@ -926,6 +937,7 @@ mod tests {
                 anchor: None,
                 leader: Some(crate::task_dispatch::LeaderTag {
                     with_skips: true,
+                    flow_ends: 0,
                     project: P.into(),
                     grant_version: 3,
                     expires_at_ms: NOW + HOUR,
@@ -955,6 +967,65 @@ mod tests {
         assert!(n.mesh.dispatches().is_empty());
     }
 
+    /// t-15866: the owner starts a shared project's flow again with a nearer end, or a later one, while its give waits: the give waits until
+    /// the end signed last by this machine's clock. A check asked for after the node started again has that end too.
+    #[test]
+    fn a_shared_flows_waiting_give_ends_with_the_statement_in_force() {
+        use super::super::flow::withdraw_lapsed_flow_gives_at as lapsed;
+        for (name, ends) in [("nearer", NOW + HOUR / 2), ("later", NOW + 2 * HOUR)] {
+            let n = node(&format!("shared-again-{name}"));
+            let first = flow(&n.owner, P, "b", NOW + HOUR, false);
+            keep(&n, "b", &first);
+            let b = AgentId::new("b");
+            let d = n.mesh.dispatches();
+            let token = d.reserve(&b, std::time::Instant::now()).unwrap();
+            let given = crate::task_dispatch::Given {
+                agent: b.clone(),
+                task_id: "t-1".into(),
+                shared: true,
+                anchor: None,
+                leader: Some(crate::task_dispatch::LeaderTag {
+                    with_skips: false,
+                    flow_ends: 0,
+                    project: P.into(),
+                    grant_version: 3,
+                    expires_at_ms: NOW + HOUR,
+                    flow: Some(first.flow_sha256.as_slice().try_into().unwrap()),
+                    run: None,
+                }),
+            };
+            let prompt = "t".into();
+            assert!(d.fill(token, crate::task_dispatch::Held { prompt, given }));
+            let mut moved = team(P, "b");
+            moved.team_version = 4;
+            n.mesh.take_team_statement(&moved).unwrap();
+            let again = v1::FlowStatement {
+                team_version: 4,
+                issued_at_ms: NOW,
+                expires_at_ms: ends,
+                nonce: "fedcba9876543210fedcba9876543210".into(),
+                ..first.clone()
+            };
+            let again = with_flow(&n.owner, again, first.flow.clone());
+            n.mesh
+                .hub_statements()
+                .unwrap()
+                .take_flow(&again, NOW)
+                .unwrap();
+            let look = |now: u64| {
+                super::super::team::withdraw_ended_gives(&n.ctx, now);
+                lapsed(&n.ctx, &|| true, now);
+                !n.mesh.dispatches().is_empty()
+            };
+            assert!(look(ends - 1), "{name}: within its time");
+            assert!(!look(ends), "{name}: its time is over");
+            // A check asked for after a restart of the node has that same end: its statements are read from disk again.
+            statements(&n, P);
+            let read = n.mesh.flows_in_force()(P, &first.flow_sha256).unwrap().1;
+            assert_eq!(read.expires_at_ms, ends);
+        }
+    }
+
     /// t-15678: a give whose record cannot be written is refused, for a check of the card could never run here; once the disk takes the
     /// record it stands. That nothing is claimed for it: `crates/agora/tests/shared_flow.rs`.
     #[test]
@@ -965,6 +1036,7 @@ mod tests {
         let teams = n.mesh.hub_statements().unwrap();
         let tag = crate::task_dispatch::LeaderTag {
             with_skips: true,
+            flow_ends: 0,
             project: P.into(),
             grant_version: 3,
             expires_at_ms: NOW + HOUR,
@@ -1072,6 +1144,7 @@ mod tests {
         }
         let other = crate::task_dispatch::LeaderTag {
             with_skips: true,
+            flow_ends: 0,
             flow: Some([9; 32]),
             ..tag.clone()
         };

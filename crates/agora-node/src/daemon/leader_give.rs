@@ -381,7 +381,7 @@ impl LeaderGives for ControlGives {
 
     fn expire(&self, now_ms: u64) {
         if let Some(ctx) = self.ctx.upgrade() {
-            crate::control::withdraw_leader_gives(&ctx, |t| t.expires_at_ms <= now_ms);
+            crate::control::withdraw_ended_gives(&ctx, now_ms);
         }
     }
 

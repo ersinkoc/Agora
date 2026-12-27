@@ -516,6 +516,8 @@ impl Ends {
 
 /// How often a running check's holder is asked whether it still holds the task ([`Sources::holds`]).
 const HOLDS_EVERY: Duration = Duration::from_millis(200);
+/// t-15866: how often the statement that gives a running check more time than the one it began under is vouched for again.
+const VOUCHED_AGAIN: Duration = Duration::from_secs(1);
 /// How many looks in a row must say it does not before the check is ended (a run turning over or a state flipping for a moment is not
 /// the holder letting go): 3 looks, 600 ms. Any look that says it does starts the count again.
 const HOLDS_MISSES: u32 = 3;
@@ -747,7 +749,8 @@ impl FlowChecks {
         let (sources, running) = (self.sources.clone(), self.running.clone());
         let (agent, run_id) = (req.agent_id.clone(), req.run_id.clone());
         let (project, task) = (req.project_id.clone(), req.task_id.clone());
-        let (clock, ends_at) = (self.now, kept.expires_at_ms);
+        let clock = self.now;
+        let (flow_project, flow_sha256) = (req.project_id.clone(), req.flow_sha256.clone());
         let started = std::thread::Builder::new()
             .name("agora-flow-check".into())
             .spawn(move || {
@@ -767,13 +770,38 @@ impl FlowChecks {
                         .name("agora-flow-check-holder".into())
                         .spawn(move || {
                             let mut misses = 0;
+                            let (mut said, mut ends_at) = (None, kept.expires_at_ms);
+                            let mut asked = Instant::now();
                             loop {
                                 std::thread::sleep(HOLDS_EVERY);
                                 if over.load(Ordering::SeqCst) {
                                     break;
                                 }
                                 // t-15678: past the statement's end by this machine's own clock, whatever the hub says or cannot say:
-                                // the owner allowed no more than that. Its run has expired, so nothing is answered.
+                                // the owner allowed no more than that. Its run has expired, so nothing is answered. t-15866: the end is
+                                // the one the owner signed last for this very flow; one not vouched for here gives no more time.
+                                let now_signed = (sources.in_force)(&flow_project, &flow_sha256)
+                                    .map(|(_, s)| s)
+                                    .filter(|s| {
+                                        agora_core::same_project(&s.project_id, &flow_project)
+                                            && s.flow_sha256 == flow_sha256
+                                    });
+                                // More time holds only while its signer is trusted: past the first end that is asked again and again.
+                                if let Some(s) = now_signed.filter(|s| *s != kept) {
+                                    let again = clock() >= kept.expires_at_ms
+                                        && asked.elapsed() >= VOUCHED_AGAIN;
+                                    if again || said.as_ref() != Some(&s) {
+                                        asked = Instant::now();
+                                        if (sources.vouched)(&s, clock()).is_ok() {
+                                            ends_at = s.expires_at_ms;
+                                            said = Some(s);
+                                        } else {
+                                            let most = kept.expires_at_ms.min(s.expires_at_ms);
+                                            ends_at = ends_at.min(most);
+                                            said = None;
+                                        }
+                                    }
+                                }
                                 if clock() >= ends_at {
                                     stop.store(true, Ordering::SeqCst);
                                     break;
@@ -2402,6 +2430,123 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
         assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15866: the owner starts the flow again while its check runs: the check may run until the end signed last, a nearer one or a later
+    /// one. A statement this machine does not vouch for never gives it more time, another flow's does not count, and the check's own
+    /// limit stays.
+    #[test]
+    fn a_running_check_ends_with_the_statement_in_force() {
+        static AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2_000);
+        let line = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 >NUL"
+        } else {
+            "sleep 30"
+        };
+        // What the owner signed last ends at `ends`; it is this flow's or not, and vouched for or not. The check ends at `over`.
+        for (n, name, ends, same, vouched, over) in [
+            (31, "nearer", 3_000, true, true, 3_000),
+            (32, "later", 9_000, true, true, 9_000),
+            (33, "not-vouched", 9_000, true, false, 5_000),
+            (34, "another", 9_000, false, true, 5_000),
+        ] {
+            AT.store(2_000, Ordering::SeqCst);
+            let mut s = statement(line, 60);
+            s.expires_at_ms = 5_000;
+            let r = rig_at(&format!("flow-again-{name}"), s.clone(), || {
+                AT.load(Ordering::SeqCst)
+            });
+            let (done, rx) = answer();
+            r.checks.start(&request(&s, n), done).unwrap();
+            r.vouch.store(vouched, Ordering::SeqCst);
+            let mut again = if same {
+                s.clone()
+            } else {
+                statement("echo other", 60)
+            };
+            again.expires_at_ms = ends;
+            *r.kept.lock().unwrap() = Some(again);
+            AT.store(over - 1, Ordering::SeqCst);
+            std::thread::sleep(HOLDS_EVERY * 3);
+            assert_eq!(r.checks.running(), 1, "{name}: still within its time");
+            AT.store(over, Ordering::SeqCst);
+            assert!(
+                matches!(
+                    rx.recv_timeout(Duration::from_secs(5)),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                ),
+                "{name}: its time is over"
+            );
+            assert_eq!(r.checks.running(), 0, "{name}");
+            let _ = std::fs::remove_dir_all(&r.dir);
+        }
+        // More time taken up from a later end is over once its signer is no longer trusted here.
+        AT.store(2_000, Ordering::SeqCst);
+        let mut s = statement(line, 60);
+        s.expires_at_ms = 5_000;
+        let r = rig_at("flow-again-revoked", s.clone(), || {
+            AT.load(Ordering::SeqCst)
+        });
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 37), done).unwrap();
+        *r.kept.lock().unwrap() = Some(v1::FlowStatement {
+            expires_at_ms: 9_000,
+            ..s.clone()
+        });
+        std::thread::sleep(HOLDS_EVERY * 3);
+        AT.store(6_000, Ordering::SeqCst);
+        std::thread::sleep(VOUCHED_AGAIN + HOLDS_EVERY * 3);
+        assert_eq!(r.checks.running(), 1, "the later end holds");
+        r.vouch.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // The check's own limit is not the flow's end.
+        AT.store(2_000, Ordering::SeqCst);
+        let mut s = statement(line, 1);
+        s.expires_at_ms = 5_000;
+        let r = rig_at("flow-again-limit", s.clone(), || AT.load(Ordering::SeqCst));
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 35), done).unwrap();
+        *r.kept.lock().unwrap() = Some(v1::FlowStatement {
+            expires_at_ms: 9_000,
+            ..s.clone()
+        });
+        let e = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(e.unwrap_err().code, ErrorCode::FlowCheckTimeout);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15866: a Stop ends a running check for good, also when the same flow runs again before the check's next look; and a check
+    /// asked for under the statement before the new start is refused, so its run id cannot be taken a second time that way.
+    #[test]
+    fn a_new_start_brings_back_no_check_from_before_it() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("flow-again-stop", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 36), done).unwrap();
+        r.checks.end("p", &s.flow_sha256, None);
+        *r.kept.lock().unwrap() = Some(v1::FlowStatement {
+            expires_at_ms: s.expires_at_ms + 1_000,
+            ..s.clone()
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let (done, _rx) = answer();
+        let e = r.checks.start(&request(&s, 36), done).unwrap_err();
+        assert_eq!(e.code, ErrorCode::FlowStaleVersion);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 

@@ -268,7 +268,9 @@ note.
   task was last assigned by this run (t-6674). The board commits the reopen, claim and run together and records a REOPENED line
   for the flow. A card in Review stays with the person and the run pauses at the give.
 - Stop, another flow in its place and the expiry take back the gives not typed yet (a prompt held for its agent or still queued), and
-  give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7).
+  give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7). The same flow started again
+  (t-15866): a give that waits goes by the statement in force now, its end, nearer or later, and whether it includes agents that act
+  without asking. What a Stop ended stays ended, also when the flow is in force again before the machine looked.
 
 **A check** (t-6003 S3b-3c) runs on this machine ([How a node runs a check](#how-a-node-runs-a-check)) in the checkout of the agent the
 run last gave its card to: the task's, or its review task's. That agent holds the card or reported it with no decision yet; a check
@@ -439,7 +441,9 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
   control characters are dropped but newlines and tabs, and the cut falls on a character. The tail is untrusted text.
 - **Outcome.** Exit status 0, or with a `metric` the number within its bound (no number is false). `exit_status` is the exit code, or
   minus the signal that ended the check.
-- **Stop.** A check of a flow that is stopped, replaced or expired is ended at once and answers nothing.
+- **Stop.** A check of a flow that is stopped, replaced or expired is ended at once and answers nothing. When the same flow is started
+  again while its check runs, the end is that of the statement this machine keeps now, nearer or later, by its own clock (t-15866). One it
+  does not vouch for gives no more time, and the check's own limit stays.
 - **This machine's word** (t-15678). A running check is ended when this machine's `flow` policy no longer is `give_and_check` (off counts
   once it has read so for 5 seconds), on a machine's own board and on a shared one, and answers `flow.policy_off`: the run pauses. It is
   also ended at the flow's end by this machine's own clock, with or without the hub.

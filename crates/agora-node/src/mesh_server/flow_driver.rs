@@ -1390,7 +1390,15 @@ impl MeshServer {
             g.stood.still(&mesh, project, &g.after)
         };
         // t-15725: the same when the person decided the work since this give was: the next pass reads that, and nobody gets a card for it.
-        if !stands || seal_stale(boards, project, &g.sha256, g.pinned.is_some(), g.seal) {
+        // t-15866: and the owner started the same flow again, after a Stop or without one: the run may stand as it did, but the statement
+        // this give was read from, with its roles and its end, is not the one in force.
+        let in_force = boards
+            .flow_by(project, &g.sha256)
+            .is_some_and(|(kept, _)| kept.version == g.statement.team_version);
+        if !in_force
+            || !stands
+            || seal_stale(boards, project, &g.sha256, g.pinned.is_some(), g.seal)
+        {
             return Err(agora_protocol::Error::new(
                 agora_protocol::ErrorCode::FlowNotEnabled,
             ));

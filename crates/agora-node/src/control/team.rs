@@ -241,6 +241,7 @@ pub(crate) fn leader_task_dispatch(
         },
         Some(crate::task_dispatch::LeaderTag {
             with_skips: give.grant.include_skip_permissions,
+            flow_ends: 0,
             project: give.project.to_string(),
             grant_version: give.grant.version,
             expires_at_ms: give.grant.expires_at_ms,
@@ -325,7 +326,12 @@ pub(super) fn lapsed_in_claim(
             return Some((e, why));
         }
     }
-    if tag.with_skips || !ctx.sup().skips_permissions_now(&given.agent) {
+    if !ctx.sup().skips_permissions_now(&given.agent) {
+        return None;
+    }
+    let mesh = ctx.mesh.as_ref();
+    let included = mesh.and_then(|mesh| flow_includes_unasking(mesh, given));
+    if included.unwrap_or(tag.with_skips) {
         return None;
     }
     Some(if tag.flow.is_some() {
@@ -340,12 +346,14 @@ pub(super) fn lapsed_in_claim(
 }
 
 /// t-15769: the gives that wait in the queue of a structured agent that began to act without asking, and whose grant or flow does not
-/// include such agents, are dropped and their cards given back. Returns how many.
+/// include such agents, are dropped and their cards given back. For a flow the statement in force says it (t-15866), so its give held for
+/// a terminal agent is asked too. Returns how many.
 pub(super) fn withdraw_from_unasking(ctx: &ControlContext) -> usize {
     let Some(mesh) = ctx.mesh.as_ref() else {
         return 0;
     };
     let mut lapsed = mesh.dispatches().queued_for_asking();
+    lapsed.extend(mesh.dispatches().untyped_flow_gives());
     if lapsed.is_empty() {
         return 0;
     }
@@ -353,6 +361,7 @@ pub(super) fn withdraw_from_unasking(ctx: &ControlContext) -> usize {
         let sup = ctx.sup();
         lapsed.retain(|g| sup.skips_permissions_now(&g.agent));
     }
+    lapsed.retain(|g| flow_includes_unasking(mesh, g) != Some(true));
     let taken = mesh.dispatches().take_gives(&lapsed);
     give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::LeaderChanged)
 }
@@ -369,6 +378,42 @@ pub(crate) fn withdraw_leader_gives(
     };
     let taken = mesh.dispatches().take_leader_gives(ended);
     give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::LeaderChanged)
+}
+
+/// The supervision round at `now`: the gives whose time is over and that have not reached their agents are dropped. Returns how many.
+pub(crate) fn withdraw_ended_gives(ctx: &ControlContext, now: u64) -> usize {
+    let ended = withdraw_leader_gives(ctx, |t| t.flow.is_none() && t.expires_at_ms <= now);
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return ended;
+    };
+    let mut flows = mesh.dispatches().untyped_flow_gives();
+    flows.retain(|g| flow_ends_at(mesh, g).is_some_and(|ends| ends <= now));
+    if flows.is_empty() {
+        return ended;
+    }
+    let taken = mesh.dispatches().take_gives(&flows);
+    ended + give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::Expired)
+}
+
+/// t-15866: when the time of the flow's give `g` is over: the end the owner signed last for that flow, or, for a flow this node no longer
+/// keeps, the one it was given under. `None` for every other give.
+fn flow_ends_at(
+    mesh: &crate::mesh_server::MeshServer,
+    g: &crate::task_dispatch::Given,
+) -> Option<u64> {
+    let tag = g.leader.as_ref()?;
+    let kept = mesh.flow_statement_kept(g.shared, &tag.project, tag.flow.as_ref()?);
+    Some(kept.map_or(tag.expires_at_ms, |s| s.expires_at_ms))
+}
+
+/// t-15866: whether the owner's statement in force for the flow of `g` includes agents that act without asking. `None` when `g` is no flow's.
+fn flow_includes_unasking(
+    mesh: &crate::mesh_server::MeshServer,
+    g: &crate::task_dispatch::Given,
+) -> Option<bool> {
+    let tag = g.leader.as_ref()?;
+    let kept = mesh.flow_statement_kept(g.shared, &tag.project, tag.flow.as_ref()?);
+    Some(kept.is_some_and(|s| s.include_skip_permissions))
 }
 
 /// t-15709: before this node hands `project`'s board to the hub (the board still writable, no give starting): every give there that has
@@ -438,7 +483,9 @@ pub(crate) fn give_back_untyped(
     }
     for given in &back {
         let reason = match &given.leader {
-            Some(tag) if tag.expires_at_ms <= now => v1::DispatchFailureReason::Expired,
+            Some(tag) if flow_ends_at(mesh, given).unwrap_or(tag.expires_at_ms) <= now => {
+                v1::DispatchFailureReason::Expired
+            }
             Some(tag) if tag.flow.is_some() => v1::DispatchFailureReason::FlowStopped,
             _ => cause,
         };
@@ -1688,6 +1735,7 @@ pub(super) mod tests {
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
                             with_skips: true,
+                            flow_ends: 0,
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,
@@ -1746,6 +1794,7 @@ pub(super) mod tests {
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
                             with_skips: true,
+                            flow_ends: 0,
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,

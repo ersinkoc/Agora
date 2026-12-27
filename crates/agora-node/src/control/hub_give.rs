@@ -201,6 +201,7 @@ pub(crate) fn hub_leader_dispatch(
         &as_leaders(d, &leader),
         Some(crate::task_dispatch::LeaderTag {
             with_skips: grant.include_skip_permissions,
+            flow_ends: 0,
             project: project.clone(),
             grant_version: grant.version,
             expires_at_ms: grant.expires_at_ms,

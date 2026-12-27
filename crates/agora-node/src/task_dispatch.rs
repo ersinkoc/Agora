@@ -59,7 +59,11 @@ pub(crate) struct LeaderTag {
     pub(crate) run: Option<[u8; 16]>,
     /// Whether the grant or the flow's statement includes agents that act without asking (`include_skip_permissions`). Asked again until
     /// the prompt goes out: a structured agent's mode may change while the give waits (t-15769).
+    /// A flow's give asks the statement in force instead ([`crate::mesh_server::MeshServer::flow_statement_kept`]), as it does for its end.
     pub(crate) with_skips: bool,
+    /// t-15866: how often this node had ended the flow when the give began ([`Dispatches::flow_ends`]). A Stop ends the give for good, also
+    /// when the same flow is in force again before anybody looks. 0 for a leader's.
+    pub(crate) flow_ends: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +180,8 @@ struct State {
     /// taken back, or the agent completes, releases or hands it on. An agent running one may be told of waiting messages: no person
     /// sits at its prompt for that work.
     running: HashMap<AgentId, BTreeSet<(String, bool)>>,
+    /// How often each flow (project, hash) was stopped or replaced here since this node started.
+    flow_ends: HashMap<(String, [u8; 32]), u64>,
 }
 
 /// The node's dispatches that have not reached their agent yet.
@@ -372,13 +378,32 @@ impl Dispatches {
             .collect()
     }
 
-    /// t-15769: the gives in structured agents' queues that are for an agent that asks: those of a grant or a flow that does not include
-    /// one that acts without asking. (A terminal agent's launch says it for the whole run.)
+    /// t-15866: how often the flow `sha256` of `project` was ended here ([`Self::flow_ended`]).
+    pub(crate) fn flow_ends(&self, project: &str, sha256: &[u8; 32]) -> u64 {
+        let st = self.st();
+        let key = (project.to_owned(), *sha256);
+        st.flow_ends.get(&key).copied().unwrap_or_default()
+    }
+
+    /// The flow `sha256` of `project` was stopped or replaced: no give made before now stands any more.
+    pub(crate) fn flow_ended(&self, project: &str, sha256: &[u8; 32]) {
+        let mut st = self.st();
+        *st.flow_ends
+            .entry((project.to_owned(), *sha256))
+            .or_default() += 1;
+    }
+
+    /// t-15769: the gives in structured agents' queues made under a leader's grant that does not include an agent that acts without
+    /// asking. (A terminal agent's launch says it for the whole run.)
     pub(crate) fn queued_for_asking(&self) -> Vec<Given> {
         let st = self.st();
         let queued = st.queued.values();
         queued
-            .filter(|g| g.leader.as_ref().is_some_and(|t| !t.with_skips))
+            .filter(|g| {
+                g.leader
+                    .as_ref()
+                    .is_some_and(|t| t.flow.is_none() && !t.with_skips)
+            })
             .cloned()
             .collect()
     }
@@ -900,6 +925,7 @@ mod tests {
             given: Given {
                 leader: Some(LeaderTag {
                     with_skips: true,
+                    flow_ends: 0,
                     project: "p".into(),
                     grant_version: 1,
                     expires_at_ms: u64::MAX,
@@ -1107,6 +1133,7 @@ mod tests {
         let now = Instant::now();
         let tag = |version: u64| LeaderTag {
             with_skips: true,
+            flow_ends: 0,
             project: "p".into(),
             grant_version: version,
             expires_at_ms: 1_000,

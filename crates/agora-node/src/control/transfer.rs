@@ -212,6 +212,7 @@ pub(super) fn leader_task_transfer_with(
     };
     let tag = crate::task_dispatch::LeaderTag {
         with_skips: t.grant.include_skip_permissions,
+        flow_ends: 0,
         project: t.project.to_string(),
         grant_version: t.grant.version,
         expires_at_ms: t.grant.expires_at_ms,

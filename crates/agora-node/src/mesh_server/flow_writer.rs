@@ -236,6 +236,23 @@ impl MeshServer {
         .then_some(kept.statement)
     }
 
+    /// t-15866: the statement this node keeps now for the flow `sha256` of `project`, ordinary or pinned, on the hub's shared board when
+    /// `shared` and on this node's own otherwise: its end and what it includes are what counts for a give made under an earlier one of
+    /// the same flow. `None`: that flow is not kept.
+    pub(crate) fn flow_statement_kept(
+        &self,
+        shared: bool,
+        project: &str,
+        sha256: &[u8; 32],
+    ) -> Option<v1::FlowStatement> {
+        if shared {
+            return self.hub_statements()?.give_statement(project, sha256);
+        }
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (kept, _) = boards.as_ref()?.flow_by(project, sha256)?;
+        Some(agora_protocol::flow::record_parts(&kept.statement)?.0)
+    }
+
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
     /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). `None` for
     /// a project this node's board does not write. A shared project's holder is the agent this node recorded giving the task to under
