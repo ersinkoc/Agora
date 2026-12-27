@@ -249,6 +249,8 @@ impl FlowRounds {
         let Some(mesh) = ctx.mesh.as_ref() else {
             return Vec::new();
         };
+        // Every round, as a prompt may go out in it (t-15769).
+        super::team::withdraw_from_unasking(ctx);
         let waiting = mesh.dispatches().untyped_flow_gives();
         if waiting.is_empty() {
             self.asked = None;
@@ -548,6 +550,7 @@ fn flow_tag(
     agent: &AgentId,
 ) -> crate::task_dispatch::LeaderTag {
     crate::task_dispatch::LeaderTag {
+        with_skips: g.statement.include_skip_permissions,
         project: g.project.to_string(),
         grant_version: g.team_version,
         expires_at_ms: g.expires_at_ms,
@@ -678,7 +681,7 @@ fn flow_stop(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::super::team::tests::{node_with, set, who, Node, P, RUN_A};
+    use super::super::team::tests::{grant_with, node_with, set, who, Node, P, RUN_A};
     use super::*;
     use std::collections::BTreeSet;
 
@@ -2581,6 +2584,7 @@ next = "take"
                         shared: false,
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
+                            with_skips: true,
                             project: P.into(),
                             grant_version: 3,
                             expires_at_ms: u64::MAX,
@@ -2640,6 +2644,7 @@ next = "take"
             shared: false,
             anchor: None,
             leader: Some(crate::task_dispatch::LeaderTag {
+                with_skips: true,
                 project: P.into(),
                 grant_version: 3,
                 expires_at_ms: u64::MAX,
@@ -3259,6 +3264,143 @@ next = "take"
             let entry = mesh.lock().unwrap().board_task(P, &task).unwrap();
             assert!(entry.owner.is_none());
             assert_eq!(told(), 1);
+        }
+    }
+
+    /// t-15769: a flow's give, or a leader's, waits in a structured agent's queue and the agent begins to act without asking. It is taken out
+    /// and its card is open again, unless the owner included such agents.
+    #[test]
+    fn a_waiting_give_leaves_an_agent_that_began_to_act_without_asking() {
+        for (name, leaders, included) in [
+            ("flow", false, false),
+            ("leader", true, false),
+            ("included", false, true),
+        ] {
+            let w = with_agent(&format!("flow-asks-{name}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            let send = |text: &str, given: Option<crate::task_dispatch::Given>| {
+                let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                    ctx,
+                    ctx.sup(),
+                    &w.agent,
+                    text,
+                    Vec::new(),
+                    Vec::new(),
+                    |tag| {
+                        if let Some(given) = given {
+                            n.mesh.dispatches().queued(tag, given);
+                        }
+                    },
+                );
+                sent.map_err(|e| e.code).unwrap().0
+            };
+            assert!(!send("hold:busy", None));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            let flows = n.mesh.dispatches().queued_flow_gives().remove(0);
+            if leaders || included {
+                // The same give under another giver's word.
+                let mut given = n.mesh.dispatches().dropped(&w.agent, &[flows.0]).remove(0);
+                assert!(ctx.sup().adapter_unqueue(&w.agent, flows.0));
+                let tag = given.leader.as_mut().unwrap();
+                tag.with_skips = included;
+                if leaders {
+                    tag.flow = None;
+                }
+                assert!(send("work", Some(given)));
+            }
+            let mut rounds = FlowRounds::default();
+            let mut round = || rounds.round(ctx, Some(true), std::time::Instant::now());
+            round();
+            assert_eq!(ctx.sup().adapter_queue(&w.agent), 1, "{name}: it asks");
+            ctx.sup().skip_permissions_for_test(&w.agent);
+            round();
+            let left = usize::from(included);
+            assert_eq!(ctx.sup().adapter_queue(&w.agent), left, "{name}");
+            assert_eq!(n.mesh.dispatches().is_empty(), !included, "{name}");
+            assert_eq!(holder(n, &task).is_none(), !included, "{name}: the card");
+        }
+    }
+
+    /// t-15769: a leader's grant ends, or the agent begins to act without asking, while the card is being claimed for a free agent. Nothing
+    /// is sent and the card is given back; so is a flow's for such an agent.
+    #[test]
+    fn a_give_is_asked_again_right_after_its_claim() {
+        for (name, flow, granted, skips, code) in [
+            ("ended", false, false, false, Some(ErrorCode::TeamNotLeader)),
+            ("stands", false, true, false, None),
+            (
+                "skips",
+                false,
+                true,
+                true,
+                Some(ErrorCode::TeamGrantRefused),
+            ),
+            ("flow", true, false, false, None),
+            (
+                "flow-skips",
+                true,
+                false,
+                true,
+                Some(ErrorCode::FlowPolicyOff),
+            ),
+        ] {
+            let w = with_agent(&format!("claim-asked-{name}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            let project = ctx.sup().list()[0].project.to_string();
+            if granted {
+                let (nonce, now) = ("00112233445566778899aabbccddeeff", crate::grants::now_ms());
+                n.run(grant_with(
+                    &n.owner,
+                    "dev-1",
+                    P,
+                    3,
+                    who("a", 1),
+                    &RUN_A,
+                    nonce,
+                    now,
+                ))
+                .unwrap();
+            }
+            let version = n.mesh.local_team(P).grant().map_or(9, |g| g.version);
+            let mut claim =
+                |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    if skips {
+                        ctx.sup().skip_permissions_for_test(&w.agent);
+                    }
+                    Ok(crate::mesh_server::DispatchClaim {
+                        prompt: "hold:work".into(),
+                        shared: false,
+                        anchor: None,
+                    })
+                };
+            let r = super::super::actions::task_dispatch_claiming(
+                ctx,
+                &v1::TaskDispatch {
+                    project_id: project,
+                    task_id: "t-1".into(),
+                    agent_id: w.agent.as_str().into(),
+                    by_user: "leader:a".into(),
+                    ..Default::default()
+                },
+                Some(crate::task_dispatch::LeaderTag {
+                    with_skips: false,
+                    project: P.into(),
+                    grant_version: version,
+                    expires_at_ms: u64::MAX,
+                    flow: flow.then_some([9; 32]),
+                    run: None,
+                }),
+                Some(&mut claim),
+            );
+            assert_eq!(r.err().map(|e| e.code), code, "{name}");
+            assert_eq!(
+                ctx.sup().adapter_free(&w.agent),
+                code.is_some(),
+                "{name}: sent"
+            );
+            assert!(n.mesh.dispatches().is_empty(), "{name}");
         }
     }
 
@@ -5795,6 +5937,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                     ..Default::default()
                 },
                 Some(crate::task_dispatch::LeaderTag {
+                    with_skips: true,
                     project: project.clone(),
                     grant_version: 4,
                     expires_at_ms: u64::MAX,
@@ -5842,6 +5985,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 shared: false,
                 anchor: None,
                 leader: Some(crate::task_dispatch::LeaderTag {
+                    with_skips: true,
                     project: project.clone(),
                     grant_version: 4,
                     expires_at_ms: u64::MAX,

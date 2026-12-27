@@ -57,6 +57,9 @@ pub(crate) struct LeaderTag {
     /// held for it is dropped and its task given back when the agent runs another one (a restart under the same id), and a give is not
     /// started for another run at all. `None` for every other give.
     pub(crate) run: Option<[u8; 16]>,
+    /// Whether the grant or the flow's statement includes agents that act without asking (`include_skip_permissions`). Asked again until
+    /// the prompt goes out: a structured agent's mode may change while the give waits (t-15769).
+    pub(crate) with_skips: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,6 +367,17 @@ impl Dispatches {
             .iter()
             .filter(|(_, g)| g.leader.as_ref().is_some_and(|t| t.flow.is_some()))
             .map(|(k, g)| (k.1, g.clone()))
+            .collect()
+    }
+
+    /// t-15769: the gives in structured agents' queues that are for an agent that asks: those of a grant or a flow that does not include
+    /// one that acts without asking. (A terminal agent's launch says it for the whole run.)
+    pub(crate) fn queued_for_asking(&self) -> Vec<Given> {
+        let st = self.st();
+        let queued = st.queued.values();
+        queued
+            .filter(|g| g.leader.as_ref().is_some_and(|t| !t.with_skips))
+            .cloned()
             .collect()
     }
 
@@ -850,6 +864,7 @@ mod tests {
             prompt: format!("prompt {task}"),
             given: Given {
                 leader: Some(LeaderTag {
+                    with_skips: true,
                     project: "p".into(),
                     grant_version: 1,
                     expires_at_ms: u64::MAX,
@@ -1056,6 +1071,7 @@ mod tests {
         let d = Dispatches::default();
         let now = Instant::now();
         let tag = |version: u64| LeaderTag {
+            with_skips: true,
             project: "p".into(),
             grant_version: version,
             expires_at_ms: 1_000,

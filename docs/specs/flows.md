@@ -232,6 +232,8 @@ note.
   giving this card to this agent. Otherwise nothing is typed and the card goes back open. A shared project's give is held to the same
   policy and statement on the machine it waits on. The policy counts as off once it has read so for 5 seconds: until then no step
   runs, nothing is typed, a give in a structured agent's queue is held there, and nothing is paused or taken back.
+  An agent that began to act without asking meanwhile gets nothing either, unless the statement includes such agents; the same holds for a
+  leader's give and its grant, whose version and expiry are also read once more right after the claim (t-15769).
 - **A give after the task was reported gives a review task** (t-6003 Q7(a), ADR-0155): the flow makes one for it, titled as the
   task, linked to it (`reviews`) and created by `flow`, written in one commit with the run that names it, then gives it as above. Its
   prompt says which task it reviews, that the work is done and not to be done again, and the reviewer's two answers: `task_complete`

@@ -1094,6 +1094,14 @@ impl Supervisor {
             .is_some_and(|e| skips_now(e.launch.skips_permissions, &e.options, &e.rich.config))
     }
 
+    /// As if structured agent `id` had switched to a mode that acts without asking.
+    #[cfg(test)]
+    pub(crate) fn skip_permissions_for_test(&mut self, id: &AgentId) {
+        if let Some(e) = self.adapters.get_mut(id) {
+            e.launch.skips_permissions = true;
+        }
+    }
+
     /// ADR-0094: the kind a person runs by hand in this plain terminal now (found by its foreground program), if any.
     pub fn runs_inside(&self, id: &AgentId) -> Option<String> {
         self.agents.get(id).and_then(|e| e.inside.clone())

@@ -129,6 +129,7 @@ impl Row {
     pub(crate) fn given(&self) -> (Given, DispatchFailureReason) {
         let leader = self.flow.as_ref().and_then(|(project, sha256)| {
             Some(LeaderTag {
+                with_skips: false,
                 project: project.clone(),
                 grant_version: 0,
                 expires_at_ms: 0,

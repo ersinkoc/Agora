@@ -235,6 +235,13 @@ pub(super) fn task_dispatch_claiming(
         anchor: claim.anchor,
         leader,
     };
+    if let Some((e, reason)) = super::team::lapsed_in_claim(ctx, &given, crate::grants::now_ms()) {
+        if let Some(t) = token {
+            dispatches.cancel(&id, t);
+        }
+        mesh.give_back_with_reason(&given, reason);
+        return Err(e);
+    }
     // ADR-0147 Amendment C point 2: the agent now runs a dispatched task (forgotten when the task is given back or ends for it).
     dispatches.claimed(&given.agent, &given.task_id, given.shared);
     if let Some(run) = run {

@@ -142,6 +142,7 @@ pub(crate) fn hub_flow_dispatch(
     }
     test_pause("claim");
     let tag = crate::task_dispatch::LeaderTag {
+        with_skips: s.include_skip_permissions,
         project: project.clone(),
         grant_version: team_version,
         expires_at_ms: s.expires_at_ms,
@@ -950,6 +951,7 @@ mod tests {
                 shared: true,
                 anchor: None,
                 leader: Some(crate::task_dispatch::LeaderTag {
+                    with_skips: true,
                     project: P.into(),
                     grant_version: 3,
                     expires_at_ms: NOW + HOUR,
@@ -988,6 +990,7 @@ mod tests {
         keep(&n, "b", &s);
         let teams = n.mesh.hub_statements().unwrap();
         let tag = crate::task_dispatch::LeaderTag {
+            with_skips: true,
             project: P.into(),
             grant_version: 3,
             expires_at_ms: NOW + HOUR,
@@ -1094,6 +1097,7 @@ mod tests {
             assert_eq!(holder(), left, "{e:?}");
         }
         let other = crate::task_dispatch::LeaderTag {
+            with_skips: true,
             flow: Some([9; 32]),
             ..tag.clone()
         };

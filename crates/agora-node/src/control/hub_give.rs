@@ -118,6 +118,20 @@ pub(super) fn check_carried_grant(
     })
 }
 
+/// Whether the grant kept for shared project `project` is still the one of `version`, and not expired at `now`.
+pub(super) fn shared_grant_stands(
+    ctx: &ControlContext,
+    project: &str,
+    version: u64,
+    now: u64,
+) -> bool {
+    ctx.mesh
+        .as_ref()
+        .and_then(|m| m.hub_statements())
+        .and_then(|teams| teams.grant_in_force(project))
+        .is_some_and(|(_, g)| g.version == version && now < g.expires_at_ms)
+}
+
 /// After a carried act was given to its agent: the statement may have ended the grant meanwhile, so an act held or queued under it is
 /// dropped now and its task given back; `true` when one was. One already typed into its agent stays (ADR-0155 point 4).
 pub(super) fn dropped_if_grant_gone(
@@ -125,15 +139,7 @@ pub(super) fn dropped_if_grant_gone(
     project: &str,
     grant_version: u64,
 ) -> bool {
-    let stands = ctx
-        .mesh
-        .as_ref()
-        .and_then(|m| m.hub_statements())
-        .and_then(|teams| teams.grant_in_force(project))
-        .is_some_and(|(_, g)| {
-            g.version == grant_version && crate::grants::now_ms() < g.expires_at_ms
-        });
-    !stands
+    !shared_grant_stands(ctx, project, grant_version, crate::grants::now_ms())
         && super::withdraw_leader_gives(ctx, |t| {
             t.flow.is_none() && t.project == project && t.grant_version == grant_version
         }) > 0
@@ -194,6 +200,7 @@ pub(crate) fn hub_leader_dispatch(
         ctx,
         &as_leaders(d, &leader),
         Some(crate::task_dispatch::LeaderTag {
+            with_skips: grant.include_skip_permissions,
             project: project.clone(),
             grant_version: grant.version,
             expires_at_ms: grant.expires_at_ms,

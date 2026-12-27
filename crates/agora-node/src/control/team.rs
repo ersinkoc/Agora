@@ -240,6 +240,7 @@ pub(crate) fn leader_task_dispatch(
             ..Default::default()
         },
         Some(crate::task_dispatch::LeaderTag {
+            with_skips: give.grant.include_skip_permissions,
             project: give.project.to_string(),
             grant_version: give.grant.version,
             expires_at_ms: give.grant.expires_at_ms,
@@ -278,17 +279,82 @@ pub(super) fn drop_if_grant_gone(
     version: u64,
     now: u64,
 ) -> usize {
-    let stands = ctx.mesh.as_ref().is_some_and(|m| {
-        m.local_team(project)
-            .grant()
-            .is_some_and(|g| g.version == version && now < g.expires_at_ms)
-    });
-    if stands {
+    if grant_stands(ctx, project, version, now) {
         return 0;
     }
     withdraw_leader_gives(ctx, |t| {
         t.flow.is_none() && t.project == project && t.grant_version == version
     })
+}
+
+/// Whether the grant in force on this node's own board of `project` is still the one of `version`, and not expired at `now`.
+fn grant_stands(ctx: &ControlContext, project: &str, version: u64, now: u64) -> bool {
+    ctx.mesh.as_ref().is_some_and(|m| {
+        m.local_team(project)
+            .grant()
+            .is_some_and(|g| g.version == version && now < g.expires_at_ms)
+    })
+}
+
+/// t-15769: what the giver of `given`, whose claim just went through, may no longer do, though it could when the give was checked: give
+/// under that grant at all, or to an agent that acts without asking now. The claim takes a write to disk or an answer of the hub, and a free
+/// agent gets its prompt right after it. With the refusal comes the reason the card is given back with. What stays open are the few
+/// instructions between this look and the prompt: no lock spans the grant, the agent's mode and its terminal. A flow's own end is asked by
+/// [`super::flow`].
+pub(super) fn lapsed_in_claim(
+    ctx: &ControlContext,
+    given: &crate::task_dispatch::Given,
+    now: u64,
+) -> Option<(Error, v1::DispatchFailureReason)> {
+    use v1::DispatchFailureReason::{Expired, FlowStopped, LeaderChanged};
+    let tag = given.leader.as_ref()?;
+    let project = tag.project.as_str();
+    if tag.flow.is_none() {
+        let stands = if given.shared {
+            super::hub_give::shared_grant_stands
+        } else {
+            grant_stands
+        };
+        if !stands(ctx, project, tag.grant_version, now) {
+            let why = if tag.expires_at_ms <= now {
+                Expired
+            } else {
+                LeaderChanged
+            };
+            let e = Error::new(ErrorCode::TeamNotLeader).with("project_id", project);
+            return Some((e, why));
+        }
+    }
+    if tag.with_skips || !ctx.sup().skips_permissions_now(&given.agent) {
+        return None;
+    }
+    Some(if tag.flow.is_some() {
+        let e = Error::new(ErrorCode::FlowPolicyOff).with("policy", "skip_permissions");
+        (e, FlowStopped)
+    } else {
+        let e = Error::new(ErrorCode::TeamGrantRefused)
+            .with("project_id", project)
+            .with("reason", "skip_permissions");
+        (e, LeaderChanged)
+    })
+}
+
+/// t-15769: the gives that wait in the queue of a structured agent that began to act without asking, and whose grant or flow does not
+/// include such agents, are dropped and their cards given back. Returns how many.
+pub(super) fn withdraw_from_unasking(ctx: &ControlContext) -> usize {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return 0;
+    };
+    let mut lapsed = mesh.dispatches().queued_for_asking();
+    if lapsed.is_empty() {
+        return 0;
+    }
+    {
+        let sup = ctx.sup();
+        lapsed.retain(|g| sup.skips_permissions_now(&g.agent));
+    }
+    let taken = mesh.dispatches().take_gives(&lapsed);
+    give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::LeaderChanged)
 }
 
 /// ADR-0155 slice 2 (t-2128 S4): drops every leader give `ended` says no longer stands that has not reached its agent: a terminal agent's
@@ -1197,7 +1263,7 @@ pub(super) mod tests {
 
     /// ADR-0155 slice 2: a grant to `leader` bound to `bound`, made at `expected + 1`, signed by `key` as `device` at `issued` for 4 hours.
     #[allow(clippy::too_many_arguments)]
-    fn grant_with(
+    pub(in crate::control) fn grant_with(
         key: &ring::signature::EcdsaKeyPair,
         device: &str,
         project: &str,
@@ -1576,6 +1642,7 @@ pub(super) mod tests {
                         shared: false,
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
+                            with_skips: true,
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,
@@ -1633,6 +1700,7 @@ pub(super) mod tests {
                         shared: false,
                         anchor: None,
                         leader: Some(crate::task_dispatch::LeaderTag {
+                            with_skips: true,
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,
