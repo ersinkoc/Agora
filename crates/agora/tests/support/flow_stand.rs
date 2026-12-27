@@ -502,10 +502,15 @@ impl Again {
 impl Machine {
     /// Starts one more agent in `project` (empty: the machine's only one) and says its id.
     pub fn start_agent(&self, project: &str) -> String {
+        self.start_agent_of("probe", project)
+    }
+
+    /// Starts one of kind `probe` (a terminal agent) or `chat` (a structured one, with a queue).
+    pub fn start_agent_of(&self, kind: &str, project: &str) -> String {
         let ok = Client::connect(&self.again.cfg.socket)
             .unwrap()
             .call(Cmd::AgentStart(v1::AgentStart {
-                kind: "probe".into(),
+                kind: kind.into(),
                 project_id: project.into(),
                 ..Default::default()
             }))
@@ -690,6 +695,20 @@ impl Ground {
         std::fs::write(
             manifests.join("probe.toml"),
             format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
+        )
+        .unwrap();
+        let mut adapter = vec![
+            fake_agent_bin::path(),
+            "--adapter".into(),
+            "--turns".into(),
+            "--relay-session".into(),
+        ];
+        // A structured agent has no terminal to read.
+        adapter.extend(more.iter().filter(|m| *m != "--reads").cloned());
+        let adapter = serde_json::to_string(&adapter).unwrap();
+        std::fs::write(
+            manifests.join("chat.toml"),
+            format!("kind = \"chat\"\ndisplay_name = \"Chat\"\nversion = \"1\"\nmin_engine = 53\n[adapter]\ncommand = {adapter}\n[structured]\nacp = {{ argv = [\"none\"] }}\n"),
         )
         .unwrap();
         let cfg = NodeConfig {

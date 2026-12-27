@@ -14,7 +14,7 @@ mod flow_stand;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
 use agora_hub::server;
@@ -96,11 +96,43 @@ fn without_review() -> String {
 }
 
 const ALL_THE_WAY: &str = "[flow accept] A card went all the way.";
+const REFUSED: &str = "the machine or the board refused its next step";
+const BLOCKED: &str =
+    "[flow accept] The flow moved this task to Blocked and stopped working on it: ";
+
+/// Something a row can take away and bring back. While it is away every other look at it waits, so only rows that run alone do that.
+struct Held<T>(RwLock<Option<T>>);
+
+struct Got<'a, T>(RwLockReadGuard<'a, Option<T>>);
+
+impl<T> std::ops::Deref for Got<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl<T> Held<T> {
+    fn new(it: T) -> Self {
+        Self(RwLock::new(Some(it)))
+    }
+
+    fn get(&self) -> Got<'_, T> {
+        Got(self.0.read().unwrap())
+    }
+
+    fn change(&self, how: impl FnOnce(T) -> T) {
+        let mut it = self.0.write().unwrap();
+        *it = Some(how(it.take().unwrap()));
+    }
+}
 
 /// The hub, its two machines and the rows' projects.
 struct World {
     ground: Ground,
-    served: Served,
+    served: Held<Served>,
+    /// What the hub agrees on.
+    agreed: Vec<&'static str>,
     alpha: Machine,
     beta: Machine,
     /// Each row's project, by the row's name.
@@ -118,6 +150,7 @@ impl World {
         // `board.edit.v1`: a node offers it on every link, and gives a shared card back only over a link that agreed.
         agreed.extend([
             agora_protocol::handshake::FLOW_CHECK_END_V1,
+            agora_protocol::handshake::FLOW_MANY_V1,
             agora_protocol::handshake::BOARD_EDIT_V1,
         ]);
         agreed.extend_from_slice(agora_node::uplink_client::CAPABILITIES);
@@ -155,7 +188,8 @@ impl World {
         let (alpha, beta) = (machine("alpha"), machine("beta"));
         World {
             ground,
-            served,
+            served: Held::new(served),
+            agreed,
             alpha,
             beta,
             projects,
@@ -163,16 +197,19 @@ impl World {
         }
     }
 
-    /// The hub's events, oldest first, that `of` keeps.
-    fn events(&self, of: impl Fn(&v1::Event) -> bool) -> Vec<v1::Event> {
-        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-        let new = self.served.hub().store().events_after(log.0, 100_000);
-        for row in new.unwrap() {
-            log.0 = row.pos;
-            log.1
-                .push(v1::Event::decode(row.payload.as_slice()).unwrap());
-        }
-        log.1.iter().filter(|e| of(e)).cloned().collect()
+    /// The hub ends, `meanwhile` happens, and it starts again on its database and its port.
+    fn hub_away(&self, meanwhile: impl FnOnce()) {
+        self.served.change(|served| {
+            served.end();
+            meanwhile();
+            let ground = &self.ground;
+            serve_with(
+                &ground.home.join("hub.db"),
+                &ground.ca,
+                ground.addr,
+                &self.agreed,
+            )
+        });
     }
 
     fn machine(&self, name: &str) -> &Machine {
@@ -182,8 +219,23 @@ impl World {
         }
     }
 
+    /// The hub's events, oldest first, that `of` keeps.
+    fn events(&self, of: impl Fn(&v1::Event) -> bool) -> Vec<v1::Event> {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let new = self.served.get().hub().store().events_after(log.0, 100_000);
+        for row in new.unwrap() {
+            log.0 = row.pos;
+            log.1
+                .push(v1::Event::decode(row.payload.as_slice()).unwrap());
+        }
+        log.1.iter().filter(|e| of(e)).cloned().collect()
+    }
+
     fn command(&self, c: Cmd) -> v1::command_ok::Result {
-        ok(&self.served.command(self.ground.addr, &self.ground.ca.0, c))
+        ok(&self
+            .served
+            .get()
+            .command(self.ground.addr, &self.ground.ca.0, c))
     }
 }
 
@@ -202,6 +254,17 @@ impl Hand {
         let (key, took) = (&self.key, asked.elapsed());
         assert_ne!(answer["isError"], true, "{key} {tool}, {took:?}: {answer}");
         answer
+    }
+
+    /// Reports `task` as soon as the board can be reached; nothing else may refuse it.
+    fn report_when_it_can(&mut self, task: &str) {
+        let done = serde_json::json!({"task_id": task, "summary": "done"});
+        wait("the report taken", || {
+            let answer = self.tools.call("task_complete", done.clone());
+            let away = answer.to_string().contains("board.unavailable");
+            assert!(answer["isError"] != true || away, "{answer}");
+            !away
+        });
     }
 
     fn report(&mut self, task: &str) {
@@ -249,6 +312,12 @@ struct Row<'a> {
     enabled: u32,
     /// What the leader had heard at the closing look.
     heard: Option<Vec<String>>,
+    /// Checks that ran and whose answer no hub was there to take.
+    lost: usize,
+    /// Gives taken back before their agent read them, by card.
+    taken_back: BTreeMap<String, usize>,
+    /// How long the owner's next word for the flow holds.
+    holds_for_ms: u64,
 }
 
 impl<'a> Row<'a> {
@@ -268,13 +337,15 @@ impl<'a> Row<'a> {
             checks: world.ground.home.join(format!("checks-{name}")),
             enabled: 0,
             heard: None,
+            lost: 0,
+            taken_back: BTreeMap::new(),
+            holds_for_ms: 60 * 60 * 1000,
         };
         for (hand, machine, role) in agents {
-            let on = match *machine {
-                "alpha" => &world.alpha,
-                _ => &world.beta,
-            };
-            let id = on.start_agent(project);
+            // `alpha chat`: a structured agent there.
+            let (machine, kind) = machine.split_once(' ').unwrap_or((machine, "probe"));
+            let on = world.machine(machine);
+            let id = on.start_agent_of(kind, project);
             let socket = on
                 .node
                 .mesh
@@ -297,7 +368,7 @@ impl<'a> Row<'a> {
             row.set_role(&key, *role);
         }
         wait("both checkouts", || {
-            let s = world.served.snapshot();
+            let s = world.served.get().snapshot();
             let here = s.checkouts.iter().filter(|c| c.project_id == project);
             here.count() == 2
         });
@@ -307,10 +378,14 @@ impl<'a> Row<'a> {
     fn set_role(&mut self, key: &str, role: TeamRole) {
         let mut live = None;
         wait("the agent and its run on the hub", || {
-            live =
-                self.world.served.snapshot().agents.into_iter().find(|a| {
-                    a.agent_id == key && a.first_run_id.len() == 16 && a.run_id.len() == 16
-                });
+            live = self
+                .world
+                .served
+                .get()
+                .snapshot()
+                .agents
+                .into_iter()
+                .find(|a| a.agent_id == key && a.first_run_id.len() == 16 && a.run_id.len() == 16);
             live.is_some()
         });
         let live = live.unwrap();
@@ -386,12 +461,16 @@ impl<'a> Row<'a> {
             }),
             team_version: self.version + 1,
             issued_at_ms: now,
-            expires_at_ms: now + 60 * 60 * 1000,
+            expires_at_ms: now + self.holds_for_ms,
             nonce: format!("{:032x}", self.enabled),
             signer_device_id: "dev-1".into(),
             ..Default::default()
         };
-        let message = agora_protocol::flow::message_of(&statement);
+        // As the window signs it: a flow in force is replaced by its own hash, any other is added.
+        if let Some((v1::FlowState::Enabled | v1::FlowState::BudgetSpent, sha)) = self.flow_now() {
+            statement.replaces_flow_sha256 = sha;
+        }
+        let message = agora_protocol::flow::message_v2_of(&statement);
         statement.signature = self.world.ground.owner.sign(&message);
         self.world.command(Cmd::FlowEnable(v1::FlowEnable {
             expected_team_version: self.version,
@@ -400,8 +479,40 @@ impl<'a> Row<'a> {
         self.version += 1;
     }
 
+    /// The newest word of the hub about the row's flow: its state and hash.
+    fn flow_now(&self) -> Option<(v1::FlowState, Vec<u8>)> {
+        self.world
+            .events(|e| matches!(e.body, Some(v1::event::Body::FlowChanged(_))))
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(v1::event::Body::FlowChanged(c)) => Some(c),
+                _ => None,
+            })
+            .rfind(|f| f.project_id == self.project)
+            .map(|f| (f.state(), f.flow_sha256))
+    }
+
+    /// The owner stops the flow.
+    fn stop_flow(&self) {
+        let flow_sha256 = self.flow_now().unwrap().1;
+        self.world.command(Cmd::FlowStop(v1::FlowStop {
+            project_id: self.project.into(),
+            flow_sha256,
+            task_id: String::new(),
+        }));
+    }
+
+    /// The folder agent `name` works in.
+    fn folder(&self, name: &str) -> PathBuf {
+        let (machine, agent) = self.key(name).split_once('/').unwrap();
+        let node = &self.world.machine(machine).node;
+        let list = node.supervisor.lock().unwrap().list();
+        let agent = list.into_iter().find(|v| v.id.as_str() == agent);
+        agent.unwrap().worktree
+    }
+
     fn tasks(&self) -> Vec<v1::TaskSnapshot> {
-        let mut tasks = self.world.served.snapshot().tasks;
+        let mut tasks = self.world.served.get().snapshot().tasks;
         tasks.retain(|t| t.project_id == self.project);
         tasks
     }
@@ -592,17 +703,25 @@ impl<'a> Row<'a> {
     /// Ends the session of `name`, on its machine.
     fn stop(&self, name: &str) {
         let (machine, agent) = self.key(name).split_once('/').unwrap();
-        let on = match machine {
-            "alpha" => &self.world.alpha,
-            _ => &self.world.beta,
-        };
-        on.stop_agent(agent);
+        self.world.machine(machine).stop_agent(agent);
     }
 
     /// The next checks end with these numbers.
     fn checks_end(&self, with: &[u8]) {
         let lines: String = with.iter().map(|n| format!("{n}\n")).collect();
         std::fs::write(format!("{}.ends", self.checks.display()), lines).unwrap();
+    }
+
+    fn checks_run(&self) -> usize {
+        let ran = std::fs::read_to_string(&self.checks).unwrap_or_default();
+        ran.lines().count()
+    }
+
+    /// Checks that start from now on run until this file is gone.
+    fn hold_checks(&self) -> PathBuf {
+        let hold = PathBuf::from(format!("{}.hold", self.checks.display()));
+        std::fs::write(&hold, "").unwrap();
+        hold
     }
 
     /// Waits for the `nth` review of `task` to be typed to the reviewer, and says its card.
@@ -636,7 +755,7 @@ impl<'a> Row<'a> {
     }
 
     /// Waits until the run of `task` is paused; the leader hears it once, also some of the hub's passes later.
-    fn pauses_once(&mut self, task: &str) {
+    fn pauses_once(&mut self, task: &str, why: &str) {
         let paused = v1::TaskFlowRunState::Paused;
         wait(&format!("{}: the pause", self.name), || {
             self.task(task)
@@ -644,8 +763,8 @@ impl<'a> Row<'a> {
                 .is_some_and(|r| r.state() == paused)
         });
         let text = format!(
-            "[flow accept] The flow has paused at a task, because the machine or the board refused its next step. It goes on when the \
-             person who started it starts it again: {task}"
+            "[flow accept] The flow has paused at a task, because {why}. It goes on when the person \
+             who started it starts it again: {task}"
         );
         self.leader_hears(&[&text]);
         std::thread::sleep(std::time::Duration::from_secs(3));
@@ -685,7 +804,14 @@ impl<'a> Row<'a> {
             for c in &claims {
                 *claimed.entry(c.as_str()).or_default() += 1;
             }
-            assert_eq!(typed, claimed, "{what}: typed, claimed; {steps:?}");
+            let back = self.taken_back.get(id).copied().unwrap_or(0);
+            let claimed_and_typed = (claimed.values().sum::<usize>(), typed.values().sum());
+            if back == 0 {
+                assert_eq!(typed, claimed, "{what}: typed, claimed; {steps:?}");
+            } else {
+                let (claims, typed): (usize, usize) = claimed_and_typed;
+                assert_eq!(typed + back, claims, "{what}: typed, claimed; {steps:?}");
+            }
             let said = dispatched_in(self.events(), id);
             assert_eq!(said, claims.len(), "{what}: said given, claimed; {steps:?}");
         }
@@ -696,7 +822,12 @@ impl<'a> Row<'a> {
         }
         assert_eq!(gives, given, "{}: given, claimed", self.name);
         let ran = std::fs::read_to_string(&self.checks).unwrap_or_default();
-        assert_eq!(ran.lines().count(), checks, "{}: checks run", self.name);
+        assert_eq!(
+            ran.lines().count(),
+            checks + self.lost,
+            "{}: checks run",
+            self.name
+        );
     }
 }
 
@@ -791,7 +922,7 @@ fn the_check_fails_with_review_on(world: &World) -> Row<'_> {
     let card = row.add("One");
     row.typed("dev", &card, 1);
     row.hand("dev").report(&card);
-    row.pauses_once(&card);
+    row.pauses_once(&card, REFUSED);
     row.closing_look();
     row
 }
@@ -803,7 +934,7 @@ fn nobody_else_may_review(world: &World) -> Row<'_> {
     let card = row.add("One");
     row.typed("dev", &card, 1);
     row.hand("dev").report(&card);
-    row.pauses_once(&card);
+    row.pauses_once(&card, REFUSED);
     row.closing_look();
     row
 }
@@ -987,6 +1118,187 @@ fn five_cards(world: &World) -> Row<'_> {
     row
 }
 
+/// Row 9: the developer's machine is being paused when its check is due: the run waits and is not paused, the leader hears nothing, and
+/// once the pause is called off the check runs, once.
+fn the_checks_machine_is_paused(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "paused", AGENTS);
+    row.enable(&without_review());
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    let node = &world.alpha.again.cfg.socket;
+    let tell = |c: Cmd| {
+        let answer = agora_node::control::Client::connect(node).unwrap().call(c);
+        answer.unwrap().unwrap()
+    };
+    tell(Cmd::AgentsPause(v1::AgentsPause {
+        pause_id: "p-1".into(),
+        project_id: row.project.into(),
+        message: "Finish and wait.".into(),
+        off_message: "Go on.".into(),
+        wait_ms: 60 * 60 * 1000,
+        ..Default::default()
+    }));
+    row.hand("dev").report(&card);
+    let at = |row: &Row| {
+        row.task(&card)
+            .flow_run
+            .map(|r| (r.step_id.clone(), r.state()))
+    };
+    let due = Some(("tests".to_string(), v1::TaskFlowRunState::Waiting));
+    wait("the check due", || at(&row) == due);
+    // The machine's "not now" says nothing anybody could wait for: time enough for a check that should not run.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!((row.checks_run(), at(&row)), (0, due));
+    assert!(row.hand("lead").flow_notices().is_empty());
+    tell(Cmd::AgentsPauseChange(v1::AgentsPauseChange {
+        pause_id: "p-1".into(),
+        change: v1::AgentsPauseChangeKind::Cancel as i32,
+        ..Default::default()
+    }));
+    let review = row.asked(&card, 1);
+    assert_eq!(row.checks_run(), 1);
+    row.hand("rev").report(&review);
+    row.leader_hears(&[ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
+/// Row 8: the hub goes away while the developer works, and again while a check runs. The work reported meanwhile is taken when the hub is
+/// back. The check's answer is lost: the run waits for the owner, the leader hears it once, and enabled again the flow checks once more.
+fn the_hub_is_away(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "hub", AGENTS);
+    let flow = without_review();
+    row.enable(&flow);
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    world.hub_away(|| {
+        let dev = row.hands.get_mut("dev").unwrap();
+        let done = serde_json::json!({"task_id": card, "summary": "done"});
+        let answer = dev.tools.call("task_complete", done);
+        assert_eq!(answer["isError"], true, "no board to report to: {answer}");
+    });
+    let hold = row.hold_checks();
+    row.hand("dev").report_when_it_can(&card);
+    wait("the check running", || row.checks_run() == 1);
+    world.hub_away(|| std::fs::remove_file(&hold).unwrap());
+    row.lost = 1;
+    row.pauses_once(&card, "the result of a check was lost");
+    row.enable(&flow);
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    wait("the leader told", || {
+        row.hand("lead").flow_notices().len() == 2
+    });
+    assert_eq!(row.hand("lead").flow_notices()[1], ALL_THE_WAY);
+    row.closing_look();
+    row
+}
+
+/// How a flow lets go of a give that waits in a structured agent's queue.
+#[derive(Clone, Copy, PartialEq)]
+enum LetGo {
+    Stop,
+    PolicyOff,
+    Expiry,
+    /// Not at all: the owner confirms the flow in force unchanged.
+    Confirmed,
+}
+
+/// Row 4: the give waits behind the turn of a structured agent when the flow may give no more: the card is open again and the agent never
+/// reads it. Allowed again, the flow gives it once more and that prompt arrives, once.
+fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a> {
+    let mut agents = AGENTS.to_vec();
+    agents[1].1 = "alpha chat";
+    let mut row = Row::new(world, name, &agents);
+    let agent = row.key("dev").split_once('/').unwrap().1.to_string();
+    let socket = &world.alpha.again.cfg.socket;
+    agora_node::control::Client::connect(socket)
+        .unwrap()
+        .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent,
+            text: "hold:busy".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let policy = world.alpha.again.cfg.data_dir.clone();
+    let policy = policy.join(agora_node::daemon::POLICY_FILE);
+    let flow = without_review();
+    if how == LetGo::Expiry {
+        row.holds_for_ms = 8_000;
+    }
+    row.enable(&flow);
+    let card = row.add("One");
+    // The card is claimed first; the prompt is in the queue once the machine says that it gave it.
+    wait("the give in the agent's queue", || {
+        dispatched_in(row.events(), &card) == 1
+    });
+    match how {
+        LetGo::Stop => row.stop_flow(),
+        LetGo::PolicyOff => std::fs::write(&policy, "flow = off\n").unwrap(),
+        LetGo::Expiry => {}
+        LetGo::Confirmed => row.enable(&flow),
+    }
+    if how == LetGo::Confirmed {
+        // Long enough for a give the machine took back to reach the board.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert_eq!(row.task(&card).claimed_by_agent_id, row.key("dev"));
+    } else {
+        wait("the card open again", || {
+            row.task(&card).claimed_by_agent_id.is_empty()
+        });
+        row.taken_back.insert(card.clone(), 1);
+    }
+    let folder = row.folder("dev");
+    std::fs::write(folder.join("go.txt"), "").unwrap();
+    wait("the agent's turn over", || {
+        folder.join("later.txt").exists()
+    });
+    if how != LetGo::Confirmed {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(row.hands["dev"].prompts(&card).is_empty());
+    }
+    if how == LetGo::PolicyOff {
+        // The machine's word alone: the flow goes on, and the card it could not give waits for a person, who gives it back to the flow.
+        wait("the leader told", || {
+            row.hand("lead").flow_notices() == [format!("{BLOCKED}{card}")]
+        });
+        std::fs::write(&policy, "flow = give_and_check\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        world.command(to_do(row.project, card.clone()));
+    } else if how != LetGo::Confirmed {
+        row.holds_for_ms = 60 * 60 * 1000;
+        row.enable(&flow);
+    }
+    let told = row.hand("lead").flow_notices().len();
+    row.typed("dev", &card, 1);
+    row.hand("dev").report(&card);
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    wait("the leader told", || {
+        row.hand("lead").flow_notices().len() > told
+    });
+    assert_eq!(row.hand("lead").flow_notices()[told..], [ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
+fn stopped_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-stop", LetGo::Stop)
+}
+
+fn expired_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-end", LetGo::Expiry)
+}
+
+fn confirmed_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-again", LetGo::Confirmed)
+}
+
+fn policy_off_with_a_give_queued(world: &World) -> Row<'_> {
+    a_queued_give(world, "queue-off", LetGo::PolicyOff)
+}
+
 type Body = for<'a> fn(&'a World) -> Row<'a>;
 const ROWS: &[(&str, Body)] = &[
     ("plain", the_plain_way),
@@ -1000,6 +1312,15 @@ const ROWS: &[(&str, Body)] = &[
     ("outside", handed_on_to_somebody_else),
     ("ended", the_developer_ends),
     ("five", five_cards),
+    ("paused", the_checks_machine_is_paused),
+    ("queue-stop", stopped_with_a_give_queued),
+    ("queue-end", expired_with_a_give_queued),
+    ("queue-again", confirmed_with_a_give_queued),
+];
+/// Rows that take the hub or a machine away from everybody: in a world of their own, one after the other.
+const ALONE: &[(&str, Body)] = &[
+    ("queue-off", policy_off_with_a_give_queued),
+    ("hub", the_hub_is_away),
 ];
 
 #[test]
@@ -1043,9 +1364,34 @@ fn a_flow_does_what_each_row_says() {
         beta,
         ..
     } = world;
-    served.end();
+    served.0.into_inner().unwrap().unwrap().end();
     drop((alpha, beta));
     drop(holders);
     assert!(red.is_empty(), "red rows: {red:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_flow_stands_what_goes_away() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("away");
+    std::fs::create_dir_all(&home).unwrap();
+    let holders = Holders(vec![home.join("alpha"), home.join("beta")]);
+    let names: Vec<&'static str> = ALONE.iter().map(|(n, _)| *n).collect();
+    let world = World::new(&home, &names);
+    for (_, body) in ALONE {
+        body(&world).closing_look();
+    }
+    let World {
+        served,
+        alpha,
+        beta,
+        ..
+    } = world;
+    served.0.into_inner().unwrap().unwrap().end();
+    drop((alpha, beta));
+    drop(holders);
     let _ = std::fs::remove_dir_all(&home);
 }

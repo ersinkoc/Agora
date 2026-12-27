@@ -128,7 +128,7 @@ pub fn start_for_session(servers: &serde_json::Value) {
 }
 
 /// The agent's mesh socket in the `mcpServers` of an adapter's `session/start`: the `agora-mesh` entry's value after `--socket`.
-fn socket_in_servers(servers: &serde_json::Value) -> Option<PathBuf> {
+pub(crate) fn socket_in_servers(servers: &serde_json::Value) -> Option<PathBuf> {
     let entry = servers
         .as_array()?
         .iter()

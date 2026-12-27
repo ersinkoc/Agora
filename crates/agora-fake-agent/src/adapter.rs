@@ -304,6 +304,7 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
             }
             "session/prompt" => {
                 let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+                crate::record::prompt(&servers, text)?;
                 // `hang`: never answers the prompt (for 30 s), like an adapter that is stuck.
                 // `first:TEXT`: says TEXT before it answers the prompt (and answers 300 ms later), so a client sees the agent's words
                 // before the reply to its own request.

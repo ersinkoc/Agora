@@ -718,6 +718,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Two time limits red once under load on 2026-12-27**, each green when run again alone. `scripts/e2e-changes-large.mjs` on blackview,
   beside two other browser scripts: "side by side" took 107 ms of its 100, alone 60 and 63 ms (red once in the round before as well).
   `flow_checks::tests::a_noisy_check_keeps_only_its_last_output_and_never_blocks` on WHITE, 61 % busy with other programs: over its 30 s.
+- **Three reds of the flow tests with no cause found** (2026-12-27). At a recurrence the first two now print or log why.
+  - `control::flow::tests::a_review_nobody_finishes_is_told_to_the_leader_and_the_work_stays_in_review` on gmktec, in a whole run of the
+    node's lib: its set-up got `board.unavailable` for the first leader of a new board. 30 of 30 green alone after it. The node's log says
+    now why a project could not be put on the board.
+  - `flow_acceptance`, row `back`, on WHITE: the reviewer's second prompt was not in its record, once in 10 runs; then 20 of 20 green
+    alone and 20 of 20 whole. The row prints now where a prompt stays.
+  - `flow_acceptance` on gmktec ended once with exit 101; its log was overwritten by the next run.
 - **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
   the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
   tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)
