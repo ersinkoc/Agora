@@ -195,6 +195,8 @@ try {
       });
       await page.reload();
     }
+    else if (s.back) await page.goBack();
+    else if (s.reload) await page.reload();
     else if (s.updateNotice) await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
@@ -381,6 +383,22 @@ try {
     } finally {
       peer.stop();
     }
+  }
+
+  // The demo and the sign-in boundary need a phone that never signed in, without the desktop's storage.
+  if (list.demoPhone.some(row => !only || row.id.startsWith(only))) {
+    const mobile = page;
+    const guest = await desktop.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true });
+    page = await guest.newPage();
+    page.setDefaultTimeout(15000);
+    collectPageErrors(page, errors);
+    let connected = false;
+    page.on('websocket', () => { connected = true; });
+    await page.goto(`${origin}/#/demo`);
+    await walk(list.demoPhone, 'signed-out phone');
+    check(!connected, 'signed-out demo never opens a hub connection');
+    await guest.close();
+    page = mobile;
   }
 
   // A paused run from the demo, independent of the connected machine and the other phone walks.

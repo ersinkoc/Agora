@@ -1,3 +1,4 @@
+import { DemoNavigation } from '../demoNavigation';
 import { Renderer } from '../office/rendererPart';
 import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { InitialConnection } from '../net/agentLife';
@@ -679,6 +680,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   /** S7a (t-11055): the Clipboard opens from an agent's screen (More is going). */
   onClipboard?: () => void;
 }) {
+  const go = useContext(DemoNavigation);
   // t-14000: the same Resume as the wide window's (ADR-0060), through the same hook.
   const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
   const [now] = useState(() => Date.now());
@@ -776,7 +778,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
-          {...(!chatShown && showsUnread(agent) ? { mail: { label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { window.location.hash = chatHash(agent.id); } } } : {})} />}
+          {...(!chatShown && showsUnread(agent) ? { mail: { label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { go(chatHash(agent.id)); } } } : {})} />}
         {/* t-12184: under 360 px Next is its arrow and count, so the agent's name keeps its room (at 320 it was cut to 24–62 px); its
             words stay its name and tooltip, and it stays a finger wide. */}
         {next && <Button className="phone-next" onClick={() => onOpen(next)} aria-label={t('phone-next', { count: elsewhere.length })} title={t('phone-next', { count: elsewhere.length })}>
@@ -949,6 +951,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
   openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[]; agents: readonly AgentTileModel[];
   approvals: readonly ApprovalModel[]; project?: string; asked?: BoardPage; onOpen: (id: string) => void;
 }) {
+  const go = useContext(DemoNavigation);
   const list = useProjectList();
   const kept = useMemo(() => every.filter((b) => !isProjectRemoved(list, b.projectId)), [every, list]);
   const removed = useMemo(() => every.filter((b) => isProjectRemoved(list, b.projectId)), [every, list]);
@@ -985,7 +988,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
   const choose = (next: BoardModel | undefined) => {
     if (!next) return;
     remember(next);
-    window.location.hash = phoneProjectHash(next.projectId, page);
+    go(phoneProjectHash(next.projectId, page));
   };
   const option = (b: BoardModel) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
     {visible(b.project)}{b.writer && ` · ${visible(b.writer.name)}`}
@@ -1011,7 +1014,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
       : <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
         data-phone-page={page}>
         {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}
-          onNeeds={() => { window.location.hash = '#/'; }} onOpen={(next) => { window.location.hash = phoneProjectHash(board.projectId, next); }} />
+          onNeeds={() => { go('#/'); }} onOpen={(next) => { go(phoneProjectHash(board.projectId, next)); }} />
           : page === 'changes' ? <Details tab="changes" fleet={agents} machines={machines} attention={[]} approvals={[]} changed={changed} boards={[board]} messages={[]} onOpen={onOpen} />
           : <BoardProjectPage board={board} page={page} machines={machines} phone />}
       </div>}
@@ -1025,9 +1028,10 @@ const Office = lazyPart(() => import('../office/Office'));
 // needs you; its Answer opens that agent's own screen, whose cards and bar answer with the phone's guard. It answers nothing itself.
 // `flat`: it opens on the flat map (the address `#/machines/map`, t-12473), for this visit only.
 export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { state: OfficeState; onBack: () => void; flat?: boolean; loadHistory?: PanelSources['loadHistory'] }) {
+  const go = useContext(DemoNavigation);
   const title = t('shell-place-office');
   const [view, chooseView, showView] = useOfficeView('phone', flat);
-  const toAgent = (id: string) => { window.location.hash = agentHash(id); };
+  const toAgent = (id: string) => { go(agentHash(id)); };
   return (
     <PhoneShell label={title} waitForView
       top={<>

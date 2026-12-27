@@ -23,6 +23,7 @@ import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { ColourDialogHost } from './components/ColourChoice';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
+import { DemoNavigation, useDemoNavigation } from './demoNavigation';
 import { demoData, loadedDemo, useDemo } from './demoData';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
@@ -287,7 +288,7 @@ const NO_OFFERS: readonly OpenUrlOffer[] = [];
 
 export function App() {
   const language = useSyncExternalStore(subscribeLanguage, getLanguage);
-  const [hash, go] = useHash();
+  const [urlHash, visit] = useHash();
   // ADR-0067 rung 2: a phone gets one column (the list, then one agent); a tablet and a desktop keep the window.
   const phone = usePhone();
   // t-5406: a phone does not measure how far behind it is (its link and battery are worth more than the mark).
@@ -298,11 +299,6 @@ export function App() {
   const demoAgentUpdatesHere = useDemoAgentUpdates();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
   const shellDrawn = !phone;
-  // Under the shell a place's address (S2: `#/projects/<id>`, …) is the window itself, as the bare `#/` and the demo page's are: going "back
-  // to the window" from there moves nothing.
-  const address = useMemo(() => placeOfAddress(hash), [hash]);
-  const inPlace = shellDrawn && address !== undefined;
-  const atWindow = inPlace || ['', '#/', '#/demo'].includes(hash);
   const [cardDesigns, setCardDesigns] = useState(false);
   const openCardDesigns = useCallback(() => setCardDesigns(true), []);
   const [palette, setPalette] = useState(false);
@@ -340,6 +336,14 @@ export function App() {
   // t-5406: the link is live but this window is behind what the hub sends it.
   const [behind, setBehind] = useState(false);
   const [api, setApi] = useState<Live | undefined>();
+  const sample = useDemoNavigation(urlHash === '#/demo' && !hub && !locked && !api && !live);
+  const hash = sample?.page ?? urlHash;
+  const go = sample?.go ?? visit;
+  // Under the shell a place's address (S2: `#/projects/<id>`, …) is the window itself, as the bare `#/` and the demo page's are: going "back
+  // to the window" from there moves nothing.
+  const address = useMemo(() => placeOfAddress(hash), [hash]);
+  const inPlace = shellDrawn && address !== undefined;
+  const atWindow = inPlace || ['', '#/', '#/demo'].includes(hash);
   // ADR-0106: the role of the person this window signed in as, as the hub's first frame said (`unspecified` from an older hub). A viewer's
   // window offers nothing that changes something: the hub would refuse it, and write the refusal down in the owner's Activity.
   const [role, setRole] = useState<PersonRole>('unspecified');
@@ -2054,7 +2058,7 @@ export function App() {
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} forgetFolder={role === 'owner' ? forgetFolder : undefined} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
-  const needsSignIn = (!hub || locked) && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
+  const needsSignIn = (!hub || locked) && !import.meta.env.DEV && urlHash !== '#/gallery' && !sample && !settingsDemo;
   // Keep the claim across routes with app headers. Sign-in and standalone demos keep the system frame.
   const ownsFrame = useOwnFrame(window, !needsSignIn && hash !== '#/gallery' && !settingsDemo);
   if (needsSignIn) {
@@ -2214,6 +2218,7 @@ export function App() {
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
+    <DemoNavigation.Provider value={go}>
     <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
@@ -2259,6 +2264,7 @@ export function App() {
           updateAllAgents={agentUpdates && machinesProps.live && <UpdateAllAgentsButton machines={machinesProps.machines.filter((m) => m.online)} updates={agentUpdates} />}
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
     </PhonePlaces>
+    </DemoNavigation.Provider>
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <div className="window-notices">
