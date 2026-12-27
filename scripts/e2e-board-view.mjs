@@ -148,6 +148,9 @@ try {
       overflowX: getComputedStyle(el).overflowX,
       scrollbar: getComputedStyle(el).scrollbarColor,
       scrollbarWidth: getComputedStyle(el).scrollbarWidth,
+      // The window's own bar (t-15768) is drawn by the pseudo-element; there a colour on the row itself would bring the system's back.
+      ownBar: CSS.supports('selector(::-webkit-scrollbar)') ? [parseFloat(getComputedStyle(el, '::-webkit-scrollbar').height) || 0,
+        parseFloat(root.getPropertyValue('--scrollbar-size')), getComputedStyle(el, '::-webkit-scrollbar-thumb').backgroundColor] : undefined,
       fits: el.scrollWidth <= el.clientWidth + 1,
       lastShown: shown,
       board: Math.round(box(frame).width),
@@ -176,10 +179,15 @@ try {
       }
       assert.ok(/^(auto|scroll)$/.test(m.overflowX), `${where}: the columns' row does not scroll sideways (overflow-x ${m.overflowX})`);
       assert.notEqual(m.scrollbarWidth, 'none', where);
-      if (m.scrollbar) assert.notEqual(m.scrollbar, 'auto', where);
+      if (m.ownBar === undefined) assert.notEqual(m.scrollbar, 'auto', where);
+      else {
+        const [height, token, thumb] = m.ownBar;
+        assert.ok(m.scrollbar === 'auto' && height > 0 && height === token, `${where}: the row's bar is ${height} px, not ${token} (scrollbar-color ${m.scrollbar})`);
+        assert.ok(thumb && !/^(transparent|rgba\(.*, 0\)|.* \/ 0\))$/.test(thumb), `${where}: the row's bar has no colour (${thumb})`);
+      }
       assert.ok(m.lastShown, `${where}: the last column cannot be scrolled into view`);
     }
-    console.log(`${where}: board ${m.board} px, ${tabsDue ? `${m.tabs} tabs` : `${m.columns.map(([id, w]) => `${id} ${w}`).join(', ')}${m.fits ? '' : ', scrolling sideways'}`}`);
+    console.log(`${where}: board ${m.board} px, ${tabsDue ? `${m.tabs} tabs` : `${m.columns.map(([id, w]) => `${id} ${w}`).join(', ')}${m.fits ? '' : ', scrolling sideways'}${m.ownBar ? `, bar ${m.ownBar[0]} px ${m.ownBar[2]}` : ''}`}`);
     return tabsDue;
   };
   checkBoard(await measure('[role=dialog] [data-board-lanes]'), `${page.viewportSize().width} px`);

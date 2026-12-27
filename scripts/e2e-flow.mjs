@@ -276,12 +276,15 @@ try {
       return /tests failed/i.test(text) ? text : '';
     }, 30000) || flat(await section.first().innerText().catch(() => ''));
     await shoot('check-failed', page.getByRole('dialog').first());
-    // t-6661: the card's History lists each step its flow took (a machine's own board records them, as the hub does).
+    // The failed check sent the work back once: the section and the card's own mark say so.
+    check(/Went back 1 time\b/i.test(paused) && /\b1$/.test(pausedLine || ''), `task 2 says that it went back once (${pausedLine}; ${paused.slice(0, 600)})`);
+    // t-6661: the card's History lists each step its flow took (a machine's own board records them, as the hub does), in sentences,
+    // never as the writer's raw words (t-15751).
     const historyText = await until(async () => {
       const text = flat(await page.getByRole('dialog').first().innerText().catch(() => ''));
-      return /Flow step/.test(text) && / · failed · went back \d+/.test(text) ? text : '';
+      return /The check failed\./.test(text) && /Step: tests/.test(text) && !/ · went back \d/.test(text) ? text : '';
     }, 15000);
-    check(!!historyText, `task 2's details list the flow's steps in its History (${historyText ? 'Flow step lines, the failed check among them' : flat(await page.getByRole('dialog').first().innerText().catch(() => '')).slice(-300)})`);
+    check(!!historyText, `task 2's details list the flow's steps in its History (${historyText ? 'as sentences, the failed check among them' : flat(await page.getByRole('dialog').first().innerText().catch(() => '')).slice(-300)})`);
     await page.keyboard.press('Escape');
   } else if (await fold.count()) {
     await fold.locator('summary').click();
