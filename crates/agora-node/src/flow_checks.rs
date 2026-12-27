@@ -522,6 +522,22 @@ const VOUCHED_AGAIN: Duration = Duration::from_secs(1);
 /// the holder letting go): 3 looks, 600 ms. Any look that says it does starts the count again.
 const HOLDS_MISSES: u32 = 3;
 
+/// Why the holder watcher stopped a running check (t-15906): written under one lock with `stop.swap(true)` so the check thread never
+/// sees `stop` before the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchStop {
+    Policy(&'static str),
+    LetGo,
+}
+
+/// Records `reason` as the watcher's stop cause while holding `why` across `stop.swap(true)` (t-15906).
+fn stop_by_watch(stop: &AtomicBool, why: &Mutex<Option<WatchStop>>, reason: WatchStop) {
+    let mut slot = why.lock().unwrap_or_else(|e| e.into_inner());
+    if !stop.swap(true, Ordering::SeqCst) {
+        *slot = Some(reason);
+    }
+}
+
 /// Ends with the check's thread, also when it panics: the watcher of its holder then stops.
 struct Finished(Arc<AtomicBool>);
 
@@ -756,14 +772,13 @@ impl FlowChecks {
             .spawn(move || {
                 let answer = Answer(Some(done));
                 let finished = Finished(Arc::new(AtomicBool::new(false)));
-                let let_go = Arc::new(AtomicBool::new(false));
-                let no_longer = Arc::new(Mutex::new(None::<&'static str>));
+                let stopped_why = Arc::new(Mutex::new(None::<WatchStop>));
                 {
                     // The holder asked again while the check runs (t-10412): the hub pauses a run whose pin went stale and says nothing
                     // to this machine, and a restarted agent is a new run, so the check ends here, said as lost (t-15677): a run that
                     // no longer waits for it drops that word.
                     let (sources, stop, over) = (sources.clone(), stop.clone(), finished.0.clone());
-                    let (let_go, no_longer) = (let_go.clone(), no_longer.clone());
+                    let stopped_why = stopped_why.clone();
                     let (agent, project, task) = (agent.clone(), project.clone(), task.clone());
                     // A watcher that cannot start leaves the check as it was before: it runs to its end or its limit.
                     let _ = std::thread::Builder::new()
@@ -810,11 +825,7 @@ impl FlowChecks {
                                 // person here has the narrower word. Said as the refusal it is, so the writer does not wait.
                                 let policy = (sources.policy)();
                                 if policy != "give_and_check" && policy != UNSURE {
-                                    let mut why =
-                                        no_longer.lock().unwrap_or_else(|e| e.into_inner());
-                                    if !stop.swap(true, Ordering::SeqCst) {
-                                        *why = Some(policy);
-                                    }
+                                    stop_by_watch(&stop, &stopped_why, WatchStop::Policy(policy));
                                     break;
                                 }
                                 misses = if (sources.holds)(&agent, &project, &task) {
@@ -824,9 +835,7 @@ impl FlowChecks {
                                 };
                                 if misses >= HOLDS_MISSES {
                                     // Its writer's own end, already asked for, stays the reason.
-                                    if !stop.swap(true, Ordering::SeqCst) {
-                                        let_go.store(true, Ordering::SeqCst);
-                                    }
+                                    stop_by_watch(&stop, &stopped_why, WatchStop::LetGo);
                                     break;
                                 }
                             }
@@ -858,13 +867,15 @@ impl FlowChecks {
                 };
                 drop(finished);
                 drop(leave);
-                let no_longer = *no_longer.lock().unwrap_or_else(|e| e.into_inner());
-                match (ended, no_longer) {
-                    (Ended::Stopped, Some(policy)) => {
+                let stopped_why = *stopped_why.lock().unwrap_or_else(|e| e.into_inner());
+                match (ended, stopped_why) {
+                    (Ended::Stopped, Some(WatchStop::Policy(policy))) => {
                         answer.give(Err(
                             Error::new(ErrorCode::FlowPolicyOff).with("policy", policy)
                         ));
                     }
+                    // Dropped with its answer in it, which then says it was lost.
+                    (Ended::Stopped, Some(WatchStop::LetGo)) => drop(answer),
                     (Ended::Ran(o), _) => answer.give(Ok(v1::FlowCheckResult {
                         run_id,
                         outcome: o.outcome,
@@ -877,8 +888,6 @@ impl FlowChecks {
                     (Ended::Timeout { limit_s }, _) => answer
                         .give(Err(Error::new(ErrorCode::FlowCheckTimeout)
                             .with("limit_s", i64::try_from(limit_s).unwrap_or(i64::MAX)))),
-                    // Dropped with its answer in it, which then says it was lost.
-                    (Ended::Stopped, None) if let_go.load(Ordering::SeqCst) => drop(answer),
                     (Ended::Stopped, None) => answer.say_nothing(),
                 }
             });
@@ -2548,6 +2557,41 @@ mod tests {
         let e = r.checks.start(&request(&s, 36), done).unwrap_err();
         assert_eq!(e.code, ErrorCode::FlowStaleVersion);
         let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-15906: `stop_by_watch` holds `why` across `stop.swap(true)` so a caller holding `why` never sees `stop == true` first,
+    /// and once `why` is released both `stop` and `why` reflect `LetGo`.
+    #[test]
+    fn watch_stop_records_let_go_before_the_reader_observes_it() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let why = Arc::new(Mutex::new(None::<WatchStop>));
+        let started = Arc::new(std::sync::Barrier::new(2));
+        let guard = why.lock().unwrap();
+        let (s2, w2, st2) = (stop.clone(), why.clone(), started.clone());
+        let writer = std::thread::spawn(move || {
+            st2.wait();
+            stop_by_watch(&s2, &w2, WatchStop::LetGo);
+        });
+        started.wait();
+        // While `why` is held, `stop_by_watch` must block before flipping `stop`.
+        let until = Instant::now() + Duration::from_millis(50);
+        while Instant::now() < until {
+            assert!(
+                !stop.load(Ordering::SeqCst),
+                "stop flipped before why was released"
+            );
+            std::thread::yield_now();
+        }
+        drop(guard);
+        writer.join().unwrap();
+        assert!(stop.load(Ordering::SeqCst));
+        assert_eq!(*why.lock().unwrap(), Some(WatchStop::LetGo));
+
+        // When the writer already stopped the check (`stop == true`), `stop_by_watch` leaves `why` empty.
+        let already = AtomicBool::new(true);
+        let empty = Mutex::new(None::<WatchStop>);
+        stop_by_watch(&already, &empty, WatchStop::LetGo);
+        assert_eq!(*empty.lock().unwrap(), None);
     }
 
     /// t-15678: a check that runs is ended once this machine's policy no longer lets flows run checks, and its writer hears the refusal;
