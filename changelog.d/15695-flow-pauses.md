@@ -1,1 +1,1 @@
-- In the terminal, a paused flow’s task details now explain why it paused and what the owner can do next when the reason is known.
+- Terminal task details now explain why a flow paused and what to do next when the cause is known.

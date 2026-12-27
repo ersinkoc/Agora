@@ -1,1 +1,1 @@
-- The Office keeps both ends of long names visible in search, machine cards and the phone's 3D summary. Search results show the project and machine below the name.
+- Office search results show the project, machine and both ends of long names.

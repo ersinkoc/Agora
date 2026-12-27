@@ -1,1 +1,2 @@
-- Stopping one flow no longer hides another when a notification arrives twice. Set up a flow leaves cards blocked by a flow out of the count until you return them to the board.
+- A repeated notification about one stopped flow no longer hides another flow.
+- Flow setup excludes cards the flow set aside until you return them to **To do**.

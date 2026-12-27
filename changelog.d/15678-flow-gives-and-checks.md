@@ -1,1 +1,3 @@
-- **A flow gives a card only to an agent that can start now**, and waits while all of them are busy. A card that still waits for its agent is taken back when you turn flows off on that machine, stop the flow or that card, or stop trusting the device that signed it; a check that runs is ended too when you turn flows off there or the flow's time is over. A check whose agent restarted now pauses the flow and says so, instead of leaving the card "running"; two checks for one agent wait for each other; and no one else can take a card a flow is about to give.
+- Flows wait for an available agent and withdraw undelivered assignments when you stop the flow.
+- Turning off flows on a machine returns queued tasks and stops running checks.
+- Checks for the same agent now run one at a time.

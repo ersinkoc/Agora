@@ -1,1 +1,2 @@
-- The desktop Flow permission window explains each choice and uses the app’s language for screen readers. If saving fails, it shows the last confirmed permission and keeps your choice ready to retry.
+- If saving **Flow permission** fails, the desktop window shows the last saved setting and keeps your choice ready to retry.
+- Screen readers now use the window’s language for the permission choices.

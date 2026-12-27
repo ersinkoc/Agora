@@ -1,1 +1,1 @@
-- A flow no longer runs a check in the folder of an agent that handed the task on and has it no more. If the task went to another agent on a shared board, the flow pauses and says how to go on.
+- If a shared flow cannot check a task after a handoff, it pauses and explains what to do instead of using the previous agent’s folder.

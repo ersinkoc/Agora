@@ -1,1 +1,1 @@
-- In the 3D Office, buildings follow the colours you chose for your machines. A roof light shows where someone needs you, working screens light up, and offline buildings go dark.
+- In the 3D Office, buildings use your machine colours and roof lights show where someone needs you.

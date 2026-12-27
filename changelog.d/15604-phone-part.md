@@ -1,2 +1,1 @@
-- The first visit from a phone, or over a slow line, is quicker: the window comes in a few files instead of about forty, and a computer
-  no longer waits for the phone's screens.
+- The web window downloads fewer files on first use and skips phone screens on desktop.

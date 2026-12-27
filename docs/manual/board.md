@@ -160,12 +160,14 @@ If Agora restarts on that machine during a check or the agent lets go of the car
 the flow treats the result as lost and pauses on that card. The same happens if no answer arrives within five minutes
 of the check’s deadline, excluding time the machine slept. Starting the same flow again repeats the check. Before retrying, verify which actions already took place.
 
+If a check pauses because the task changed hands, accept or return the report in **Review** before restarting the flow in the web window.
+
 The terminal client's board also names the project's flow in force under the title: its name and state, the tasks taken since the owner
 last enabled it and the checks run in the last hour. Enabling the flow again resets the task and step counts but the checks
 of the last hour still count. It names a limit only where the window was told it (the owner's window), and a
 use only where the board's writer said it.
 
-The owner can stop a flow from the terminal client's board, with the same `FlowStop` the window sends. On a board that has a flow in
+The owner can stop a flow from the terminal client's board. On a board that has a flow in
 force, `x` stops the flow's run of the selected card and `X` stops the whole flow. Each asks first, and only a fresh `y` stops it; a
 card whose run has ended has nothing to stop. Members and viewers do not get the keys.
 
@@ -180,7 +182,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
 | Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
-| Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. `t` in the details asks to take back the current assignment. |
+| Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. Press `t` to take back an assignment. On a shared board, the owner can also use `t` to return a card the flow blocked to **To do**. Confirm with `y`. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
@@ -192,12 +194,12 @@ Machine grouping appears only when the project spans at least two machines. Grou
 
 - By default a flow takes matching cards from **To do** in board order. Move cards created by agents there from **Backlog**.
 - A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
-- If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow notifies the project leader.
-- The leader also gets a notice when the flow pauses or reaches its task limit, but not when the owner stops it.
+- If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow tries to notify the project leader.
+- The flow also tries to notify the leader when it pauses or reaches its task limit, but not when the owner stops it.
 - If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.
 - When you confirm the flow again with the same agents in their roles, it resumes at the same step. If you replace the agent holding the card, the card stays with that agent but leaves the flow.
-- If you stopped the flow for one card, or the flow set a card aside, move it to To do and the flow takes it again, even if it’s already there. Moving it to Backlog or editing it doesn’t do this.
-- If the machine restarts before a busy agent has received the task, the card opens again and is not lost. On the machine's own board the flow gives it again by itself.
+- To let the flow take a card again after you stopped its run or the flow set it aside, move it to **To do**, even if it is already there. On a card the flow blocked, choose **Give back to the flow**. Moving it to **Backlog** or editing it won’t return it to the flow.
+- If the local service restarts before a queued task reaches its agent, the task reopens. On a local board the flow can assign it again.
 - If a review reopens without a reason, the flow reassigns it up to three times per review step. If the reviewer gives it back with a reason, the flow takes the return path immediately.
 - If you accept or return the work, the flow acts on your decision without waiting for a review in progress. A late review cannot change your decision. The flow skips any review or check not yet started for that report.
 - While an agent holds the task, reminders exclude time the machine hosting the board spent asleep. Time powered off counts.

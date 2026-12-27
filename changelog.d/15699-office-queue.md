@@ -1,1 +1,1 @@
-- The Office shows how many agents need you and how many more are in the list. Jump straight to the machines. In 3D each waiting count stays beside its machine.
+- The Office shows how many agents need you and lets you jump to their machines.

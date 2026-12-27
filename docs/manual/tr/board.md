@@ -161,12 +161,14 @@ Denetim sırasında o makinede Agora yeniden başlarsa veya ajan kartı bırakı
 sonuç kayıp sayılır ve kartın akışı duraklar. Denetimin süresi dolduktan sonra makinenin uykuda geçirdiği süre hariç
 beş dakika içinde yanıt gelmezse de aynı şey olur. Aynı akışı yeniden başlatmak denetimi tekrarlar. Önce hangi işlemlerin gerçekleştiğine bakın.
 
+Görev el değiştirdiği için denetim durakladıysa akışı web penceresinde yeniden başlatmadan önce raporu **İnceleme** sütununda kabul edin veya geri gönderin.
+
 Terminal istemcisinin panosunda başlığın altında projenin geçerli akışının adı ve durumu da görünür.
 Son açılıştan beri akışın aldığı görev sayısını ve son bir saatte yapılan denetim sayısını görürsünüz.
 Akışı yeniden açınca görev ve adım hakları yenilenir. Son bir saatteki denetimler sayılmaya devam eder.
 Sınır yalnızca bildirildiği pencerede (sahibin penceresinde), kullanım ise yalnızca panoya yazan hizmet bildirdiğinde gösterilir.
 
-Sahip akışı terminal istemcisinin panosundan da durdurabilir. Bu, pencerenin kullandığı `FlowStop` isteğinin aynısıdır.
+Sahip akışı terminal istemcisinin panosundan da durdurabilir.
 Etkin akışı olan panoda `x` seçili kartın akış çalışmasını, `X` tüm akışı durdurur.
 İkisi de önce onay ister. Yalnızca o anda `y` tuşuna basarsanız işlem yapılır.
 Çalışması bitmiş kartta durdurulacak işlem yoktur. Üyeler ve izleyiciler bu tuşları kullanamaz.
@@ -182,7 +184,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | Açma ve seçme | **Projeler** → proje → **Görevler**. Karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basarak kartı seçin ve işlemlerine geçin. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
 | Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya ajan ve makine etiketlerini kullanın. Eklenme, En yeni veya A–Z ile sıralayın. Sütun, Ajan veya Makine ile gruplayın. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` proje ayarlarını açar. |
-| Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Ayrıntılarda `t` geçerli atamayı geri almak için onay ister. |
+| Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Atamayı geri almak için `t` tuşuna basın. Paylaşılan panoda sahip, akışın engellediği kartı aynı tuşla **Sıradaki** sütununa taşıyabilir. `y` ile onaylayın. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
 | İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. Kutular ve **N görevi kabul et…** birkaçını birlikte kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
 | Kayıtlı bilgileri açma | **Konuşma**, **Dosyalar**, **Geçmiş** simgelerini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
@@ -194,12 +196,12 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 
 - Varsayılan olarak akış, eşleşen kartları **Sıradaki** sütunundan panodaki sırayla alır. Ajanın oluşturduğu kartı **Bekleyen** sütunundan oraya taşıyın.
 - **Engellenen** sütunundan kart alan bir adım, ajanların gerekçe belirterek geri verdiği kartları alır.
-- Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa proje liderine haber gider.
-- Akış durakladığında veya görev hakkı bittiğinde de lidere haber gider. Sahip akışı kendisi durdurursa bildirim gitmez.
+- Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa akış proje liderine bildirim göndermeyi dener.
+- Akış durakladığında veya görev hakkı bittiğinde de lidere bildirim göndermeyi dener. Sahip akışı durdurursa bildirim göndermez.
 - Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar. Akış, proje liderine ulaşabiliyorsa bildirim gönderir.
 - Akışı aynı rollerde aynı ajanlarla yeniden onaylarsanız akış kaldığı adımdan sürer. Kartı elinde tutan ajanın yerine başka birini seçerseniz kart ilk ajanda kalır ama akıştan çıkar.
-- Akışı bir kart için durdurduysanız ya da akış kartı ayırdıysa kartı Sıradaki’ye taşıyın, akış onu yeniden alır; zaten oradaysa yeniden taşımak yeter. Bekleyen’e taşımak veya kartı düzenlemek bunu yapmaz.
-- Meşgul bir ajana görev ulaşmadan makine yeniden başlarsa kart yeniden açılır, kaybolmaz. Makinenin kendi panosunda akış onu kendiliğinden yeniden verir.
+- Akışı bir kart için durdurduysanız ya da akış kartı ayırdıysa kartı **Sıradaki** sütununa taşıyın. Zaten oradaysa aynı sütuna yeniden taşıyın. Akışın engellediği kartta **Akışa geri ver** seçeneğini kullanın. Kartı **Bekleyen** sütununa taşımak veya düzenlemek onu akışa döndürmez.
+- Kuyruktaki görev ajana ulaşmadan yerel hizmet yeniden başlarsa görev yeniden açılır. Yerel panoda akış görevi yeniden atayabilir.
 - İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyici gerekçe belirterek görevi geri verirse akış doğrudan geri verme adımına geçer.
 - İşi kabul eder veya geri gönderirseniz akış süren incelemeyi beklemeden kararınızı uygular. Sonradan gelen inceleme sonucu kararınızı değiştirmez. Akış o rapor için henüz başlamamış inceleme ve denetimleri atlar.
 - Ajan görevdeyken hatırlatma süresine panoyu tutan makinenin uykuda geçirdiği süre katılmaz. Makinenin kapalı kaldığı süre sayılır.

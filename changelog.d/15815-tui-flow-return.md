@@ -1,1 +1,1 @@
-- On a shared board in the terminal, the owner can press `t` in the details of a task the flow blocked and confirm with `y` to put it back in To do.
+- On a shared board, the owner can press `t`, then `y`, in terminal task details to return a card the flow blocked to **To do**.

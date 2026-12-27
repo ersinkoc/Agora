@@ -1,1 +1,3 @@
-- A task's flow history now uses plain sentences in your language. Step names appear separately when useful, and an unfamiliar saved entry stays visible.
+- Flow history now describes steps in English or Turkish in both the window and the terminal.
+- The window shows step names separately when helpful and keeps unfamiliar history entries visible.
+- Terminal history shows how often the flow went back.

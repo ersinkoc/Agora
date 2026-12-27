@@ -1,1 +1,1 @@
-- After another machine takes over as the hub, a new task no longer gets the number of a task made just before the switch.
+- New tasks no longer reuse recently assigned numbers after another machine takes over as hub.

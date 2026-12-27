@@ -1,1 +1,0 @@
-- On macOS, when a flow check finishes, times out or is stopped, the node also ends background processes it tracked and can still identify, even if they started a separate session.

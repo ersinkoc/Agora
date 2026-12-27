@@ -1,1 +1,1 @@
-- The Turkish manual now uses the same terms as the window and explains more clearly how agents pass tasks to one another.
+- The Turkish manual matches the interface and explains how agents hand off tasks.

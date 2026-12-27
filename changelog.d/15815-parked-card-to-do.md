@@ -1,2 +1,1 @@
-- A card that a flow set aside as Blocked, or that an agent gave back, goes back to the flow when you move it to To do. Before, the flow
-  never took it again.
+- Moving a card to **To do** lets the flow pick it up again after the flow set it aside, an agent returned it or you chose **Stop for this task**.

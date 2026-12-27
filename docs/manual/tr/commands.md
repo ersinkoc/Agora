@@ -118,7 +118,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora wing untrust DEVICE_ID [--data DIR]` — Bu makinenin yerel güven listesinden bir cihaz anahtarını kaldırır; kabul ettiği onayları değiştirir.
 - `agora wing typing ask | free | status [--data DIR]` — Pencereden bu makinenin ajanlarına yazmak için izin gerekip gerekmediğini gösterir veya değiştirir; çalışan Agora'nın okuduğu yerel kuralı günceller.
 - `agora wing message-tools ask | allow | status [--data DIR]` — Bu makinedeki Claude Code ajanlarının, ajanlarınız arasındaki mesajları okuyup göndermeden önce sorup sormayacağını gösterir veya değiştirir; `allow` terminalde sizin onayınızı ister.
-- `agora wing flow status | off | give | give_and_check [--data DIR]` — Bir ajanın akışının hangi yerel işlemleri yapabileceğini gösterir veya değiştirir; bu makinenin kayıtlı kuralını günceller.
+- `agora wing flow status | off | give | give_and_check [--data DIR]` — Akışların bu makinede görev atama ve denetim çalıştırma izinlerini gösterir veya değiştirir.
 - `agora wing secret set NAME | list | remove NAME [--data DIR]` — Bu makinenin ajanları için gizli değerleri saklar veya kaldırır ya da yalnız adlarını listeler; değerler bu makinede kalır.
 - `agora wing reset-buffer [--data DIR]` — Yerel hizmet durmuşken bu makinenin gönderilmemiş güncellemelerini ayırır. Önce yerel hizmeti durdurun ve gönderilmemiş güncellemelerin kopyasını saklayın.
 - `agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]` — Bu makinenin yerel dosyalarına ajan hesabı ekler, hesap seçer, denetler veya kaldırır. Hesapla oturum açar ya da hesabı güvenilir olarak işaretler.

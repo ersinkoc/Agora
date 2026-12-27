@@ -1,1 +1,1 @@
-- The window uses quieter, thinner scrollbars across its lists, files, dialogs and terminals. Narrow list headings keep their counts and shorten long names in the middle. Terminal columns stay the same; touch screens and high contrast keep clear system bars.
+- Lists use thinner scrollbars and keep counts visible when headings are narrow.

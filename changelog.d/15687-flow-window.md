@@ -1,4 +1,5 @@
-- Flow command edits preserve every argument, including newlines, tabs, quotes and backslashes; malformed quoted words leave the saved command unchanged.
-- A flow paused at its budget can still be stopped and cannot be hidden. Each branch shows its own repeat limit; a card shows its total returns without treating them as one branch's usage.
-- Reports on the board and in card details, Home and batch review say when the flow still has work before the person's decision. You can still accept early. Setup asks before discarding changed parts, limits and other choices, and directs long compact flows to text editing before a visual rewrite would exceed the limit.
-- An enabled flow says when its matching cards remain in Backlog and opens the board. Waits name a holder only when their paths agree, and check-permission warnings cover later Take steps too.
+- Flow setup preserves quoted arguments and line breaks and asks before discarding edits.
+- Each branch shows its own repeat limit, while the card shows total returns.
+- Reports show when the flow still has work left before your decision.
+- If matching cards are still in Backlog, the flow links to the board.
+- Invalid quotes leave the saved command unchanged.

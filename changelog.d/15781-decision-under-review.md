@@ -1,2 +1,2 @@
-- **Your decision moves a flow on at once, also while its review is still being written.** When you accepted or returned work whose
-  reviewer was not done yet, the flow waited for a review nobody needed any more. A late no of that reviewer no longer matters either.
+- Accepting or returning work now takes effect even during review, and a late review cannot change your decision.
+- The flow skips checks and reviews that haven’t started for that report, even if a request was already on its way.

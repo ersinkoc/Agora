@@ -1,1 +1,1 @@
-- **A flow that has done all its tasks can be stopped.** Before, only starting it again or replacing it freed its place and its cards.
+- You can now stop a flow even after it reaches its task limit.

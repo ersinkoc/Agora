@@ -1,2 +1,1 @@
-- **On Linux, a flow's check leaves nothing running behind.** What a check started in a session of its own, such as a build server or a
-  background helper, now ends with the check. Before, it could go on for hours.
+- On Linux and macOS, when a flow check finishes, times out or is stopped, it also stops background processes it can still identify, even in separate sessions.

@@ -1,1 +1,1 @@
-- When a flow sets a card aside as Blocked, choose **Give back to the flow** on the card or in its details to move it to To do, even if it was already there.
+- Choose **Give back to the flow** on a card the flow blocked to put it in To do.

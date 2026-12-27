@@ -1,1 +1,1 @@
-- The window now explains how to take a card that a flow is about to assign.
+- The board now explains how to stop a pending flow assignment so you can take the card yourself.

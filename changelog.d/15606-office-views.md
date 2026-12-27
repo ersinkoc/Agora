@@ -1,1 +1,1 @@
-- Choose 3D, Plan or Map in one place. Desktop starts in 3D and phones start in Plan. Search, project and state filters share one row, and you can open a project directly from its machine card.
+- The Office opens in 3D on desktop and Plan on phones, with all three views in one selector.

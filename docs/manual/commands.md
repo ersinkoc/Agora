@@ -117,7 +117,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora wing untrust DEVICE_ID [--data DIR]` — Removes a device key from this machine's local trust list, changing which approvals it accepts.
 - `agora wing typing ask | free | status [--data DIR]` — Shows or changes whether typing into this machine's agents from a window needs a grant, updating local policy that the running Agora reads.
 - `agora wing message-tools ask | allow | status [--data DIR]` — Shows or changes whether Claude Code agents on this machine ask before they read and send messages between your agents; `allow` needs your own yes in a terminal.
-- `agora wing flow status | off | give | give_and_check [--data DIR]` — Shows or changes which local actions an agent's flow may take, updating this machine's saved policy.
+- `agora wing flow status | off | give | give_and_check [--data DIR]` — Shows or changes whether flows can assign tasks or run checks on this machine.
 - `agora wing secret set NAME | list | remove NAME [--data DIR]` — Stores or removes secrets for this machine's agents, or lists their names; the values stay on this machine.
 - `agora wing reset-buffer [--data DIR]` — Moves aside this machine's unsent updates while its local service is stopped. Stop the local service and save a copy of its unsent updates first.
 - `agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]` — Adds, selects, checks, signs in to, trusts or removes this machine's agent accounts in local files.
