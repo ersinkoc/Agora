@@ -1,0 +1,1 @@
+- Flow cards now warn when a check may already have made changes and explain how to resume after a pause.

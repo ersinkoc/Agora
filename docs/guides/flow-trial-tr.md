@@ -24,13 +24,15 @@ gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış i
    alanına tek satır olarak `flow` yazın, **Değişiklikleri kaydet** deyin. Başka hiçbir karta `flow` etiketi koymayın. Kartı henüz
    **Sıradaki** sütununa taşımayın.
 2. **Akış sayfasını açın.** Aynı projenin **Akış** sekmesine geçin. Akış yoksa sayfada "Henüz akış yok" yazar.
-3. **Akış kur…** düğmesine basın. **Akış kur** penceresinde **Geliştir, test et, incele** seçili gelir. Bu pencere yalnızca
+3. Kurulum için geniş bir pencere kullanın. Telefonda akışı izleyebilir ve durdurabilirsiniz, ancak kuramazsınız.
+   **Akış kur…** düğmesine basın. **Akış kur** penceresinde **Geliştir, test et, incele** seçili gelir. Bu pencere yalnızca
    proje sahibinde ve cihaz anahtarı olan pencerede görünür.
 4. **Adımlar** listesinin ilk satırına tıklayın. **Hangi kartlar** alanında `flow` yazmalı ve altında
    "Yalnızca bu etiketi taşıyan Sıradaki kartları alınır." görünmelidir. Alan boşsa her kartın alınacağını bildiren kırmızı bir uyarı çıkar. O durumda
    **başlamayın**. Alana `flow` yazıp Enter'a basın. Dördüncü satırdaki denetim komutunu da kontrol edin.
    Şablon `cargo test` çalıştırır. Projeniz farklı bir komut kullanıyorsa bu satırı açıp komutu değiştirin ve Enter'a basın.
-5. **Sınırlar** bölümünde **Görevler** 3 olmalı (varsayılan). Deneme için 1 yapmanız daha da güvenlidir. Süreyi (**Süre**) 1 ya da 2 saat bırakın.
+5. **Sınırlar** bölümünde **Görevler** 3 olmalı (varsayılan). Deneme için 1 yapmanız daha da güvenlidir.
+   **Süre** varsayılan olarak 4 saattir. Deneme için 1 ya da 2 saat seçin.
 6. **Hangi işi kim yapar** bölümünde geliştirici ve inceleyici için çalışan birer ajan seçili olmalı. Biri "çalışmıyor" diyorsa
    **Başlat** ya da **Başkasını seç** ile düzeltin; **Akışı başlat** düğmesi ikisi de çalışmadan açılmaz. İnceleyici, işi yapan
    ajan olmamalı.
@@ -41,8 +43,9 @@ gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış i
    okuyun: **Görev alımı** satırı "1. adım: Sıradaki, “flow” etiketli" demeli ("tüm etiketler" ya da kırmızı uyarı varsa **Vazgeç**); **Görevler**
    sayısı beklediğiniz olmalı; ajanların listesi ve izin kutusunun durumu doğru olmalı. Doğruysa **İmzala ve başlat**.
 9. **Şimdi kartı Sıradaki sütununa taşıyın** ve Akış sayfasını izleyin: **Akıştaki görevler** altında kartın adımı ve kimde olduğu
-   görünür; geliştirici işini bildirince test çalışır, sonra inceleyiciye gider, sonunda sizden onay bekler (kart İnceleme'ye düşer).
-   Her şey yolundaysa kartı kabul edin.
+   görünür. Geliştirici raporunu gönderince kart **İnceleme** sütununa geçer. Bu sırada testler ve inceleme henüz bitmemiş olabilir.
+   Testler geçerse akış inceleyiciye ayrı bir görev verir. Akışın **İncelemeni bekliyor** demesini bekleyin.
+   Test sonucunu ve inceleyicinin raporunu okuyun. Her şey yolundaysa kartı kabul edin.
 10. **Durdurmak için:** Akış sayfasında **Akışı durdur** (ya da panonun üstündeki akış çubuğunda **Durdur**) → açılan pencerede onaylayın.
     Yeni adım başlamaz, çalışan denetim sona erer; verilmiş işler ajanlarında kalır. Bir kart ters giderse yalnızca o kart için
     **Bu görev için durdur** da vardır. Şüphe ettiğiniz an durdurun: akış sonradan yeniden kurulabilir.
