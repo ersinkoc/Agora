@@ -3764,6 +3764,123 @@ next = "take"
         }
     }
 
+    /// t-15781: the person decides the work while its reviewer still has the review: the run goes on in that pass and says who moved it, on
+    /// the work's card and on the review's. The reviewer keeps the card, and neither its late report nor its late no moves anything or
+    /// tells anybody.
+    #[test]
+    fn work_the_person_decides_under_its_review_goes_on_at_once() {
+        for (accept, late_no) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (n, _gives) = reviewing(
+                &format!("flow-decided-under-{accept}-{late_no}"),
+                reviewer_a(),
+            );
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            n.mesh.drive_flows(now + 2000, &mut cache);
+            let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.review_decide(P, &task, 1, "dev-1", accept, now + 2500)
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            n.mesh.drive_flows(now + 3000, &mut cache);
+            assert_ne!(stored_flow(&n)["review_task"], review.as_str());
+            assert_eq!(holder(&n, &review).as_deref(), Some("a"), "its agent's");
+            let word = if accept {
+                "review_accepted"
+            } else {
+                "review_returned"
+            };
+            for card in [&task, &review] {
+                let history = n.mesh.read_own_board(P, card).unwrap().history;
+                assert!(
+                    history.iter().any(|e| e.text.contains(word)),
+                    "{card}: {history:?}"
+                );
+            }
+            let before = (stored_flow(&n), task_of(&n, &task).status);
+            let told = flow_notices(&n, "a");
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    if late_no {
+                        m.give_back(&AgentId::new("a"), &review, "not good")
+                    } else {
+                        m.task_complete(&AgentId::new("a"), &review, "fine")
+                            .map_err(|_| invalid("task"))
+                    }
+                })
+                .unwrap();
+            n.mesh.drive_flows(now + 4000, &mut cache);
+            assert_eq!((stored_flow(&n), task_of(&n, &task).status), before);
+            assert_eq!(flow_notices(&n, "a"), told);
+            let closed = task_of(&n, &review);
+            if late_no {
+                assert!(closed.fields.unwrap().archived);
+            } else {
+                assert_eq!(closed.status, agora_mesh::broker::TaskStatus::Done);
+            }
+        }
+    }
+
+    /// t-15781: the work the person returned under its review goes back to its developer, and its next report gets a review of its own. The
+    /// one reviewer still has the first: the new one waits for it, no pause and no third card. A give of the first that is not typed yet
+    /// stands no longer from the person's decision on.
+    #[test]
+    fn a_reviewer_busy_with_a_forgotten_review_is_waited_for() {
+        let asks = REVIEWED.replace(
+            "for = \"reported\"\nnext = \"tell\"\n",
+            "for = \"reported\"\nnext = \"decide\"\n\n[[steps]]\nid = \"decide\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"tell\"\n\
+             returned = { to = \"give-developer\", note = \"Changes asked.\", max = 2 }\n",
+        );
+        assert_ne!(asks, REVIEWED);
+        let (n, gives) = reviewing_on(led("flow-busy-forgotten"), reviewer_a(), &asks);
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        let first = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        let sha: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, asks.as_bytes())
+            .as_ref()
+            .try_into()
+            .unwrap();
+        let stands = || n.mesh.flow_gives_now(P, &sha, &first, "a").is_some();
+        assert!(stands());
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.review_decide(P, &task, 1, "dev-1", false, now + 2500)
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        assert!(!stands(), "an untyped give of it is taken back");
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "sent back");
+        report(&n, &task);
+        *gives.refusal.lock().unwrap() = Some(
+            crate::mesh_server::flow_driver::FlowGiveRefusal::Wait("busy"),
+        );
+        for pass in 4..9 {
+            n.mesh.drive_flows(now + pass * 1000, &mut cache);
+        }
+        let flow = stored_flow(&n);
+        let second = flow["review_task"].as_str().unwrap().to_string();
+        assert_ne!(first, second);
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        assert_eq!(holder(&n, &second), None);
+        *gives.refusal.lock().unwrap() = None;
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("a"), &first, "late")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 60_000, &mut cache);
+        assert_eq!(stored_flow(&n)["review_task"], second.as_str(), "the same");
+        assert_eq!(holder(&n, &second).as_deref(), Some("a"));
+    }
+
     /// t-15681: a pause is told to the project's leader once, on a machine's own board as it is run: here the time the owner gave
     /// ends while a card is out. Before, only the node's log said it.
     #[test]

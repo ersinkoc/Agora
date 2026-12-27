@@ -9,8 +9,8 @@
 
 use agora_core::flow::{AskFor, Flow, Kind, MessageTo, MoveColumn, TakeColumn, WaitFor};
 use agora_core::flow_run::{
-    Action, Budget, Done, EndWhy, Facts, FlowUse, GiveTarget, Holder, Idle, Note, Pause, Phase,
-    RunState, Runner, TaskFact,
+    Action, Budget, Done, Early, EndWhy, Facts, FlowUse, GiveTarget, Holder, Idle, Note, Pause,
+    Phase, RunState, Runner, TaskFact,
 };
 use agora_core::team::{AgentIdentity, Role, TeamState};
 use agora_core::{AgentId, NodeId, RunId};
@@ -1020,23 +1020,41 @@ fn decide_step(
                     flow.steps.get(at).map(|s| &s.kind),
                     Some(Kind::Wait { on, .. }) if *on != WaitFor::ReviewDecided
                 );
-            let mut skipped = None;
-            let action = runner.advance_noting(&mut run, facts, &mut rt.used, now_ms, &mut skipped);
+            let mut early = None;
+            let action = runner.advance_noting(&mut run, facts, &mut rt.used, now_ms, &mut early);
+            // t-15781: the person decided the work while its review was out. That moved the run, not the review; its card says so too.
+            let decided = match early {
+                Some(Early::Unreviewed(fact)) => Some(fact),
+                _ => None,
+            };
+            if let (Some(fact), Some(review)) = (decided, rt.review_task.clone()) {
+                taken.push(Taken {
+                    task: review,
+                    step_id: step_id.clone(),
+                    why: fact.into(),
+                    went_back: run.loop_count,
+                });
+                // A reviewer still at work keeps the card, and nothing it says moves the run any more: the run forgets it, so a give of
+                // it that is not typed yet stands no longer. One that was given back stays named, for the give that sends the work back.
+                if facts.review == Some(TaskFact::Held) {
+                    rt.review_task = None;
+                }
+            }
             // The step the run left by a board fact on its way (one record for the edges it followed in this pass).
-            if run.step != at && !matches!(action, Action::End(_)) {
+            // A decision on work under review is said also when it ends the run: the flow did not wait for the reviewer.
+            if decided.is_some() || (run.step != at && !matches!(action, Action::End(_))) {
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: step_id.clone(),
-                    why: facts
-                        .review
-                        .filter(|_| reviewed)
+                    why: decided
+                        .or(facts.review.filter(|_| reviewed))
                         .unwrap_or(facts.task)
                         .into(),
                     went_back: run.loop_count,
                 });
             }
             // A give or a check the person's decision came before: said as not done, never as passed (t-15675).
-            if let Some(step) = skipped {
+            if let Some(Early::Undone(step)) = early {
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: id_of(step),

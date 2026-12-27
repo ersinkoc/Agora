@@ -420,6 +420,45 @@ impl Mesh {
             .ok_or_else(|| missing(id.as_str()))
     }
 
+    /// t-15781: the review card `id` a flow made, open now that its agent let it go or the person decided the work, is closed (archived)
+    /// when nobody needs that review: the person decided the report, or the flow made a newer review of the same work. It never lies
+    /// among the open tasks as work for the next agent. Not looked at when a person puts it back from the archive.
+    pub(super) fn close_needless_review(&mut self, id: &TaskId) {
+        let Some(row) = self
+            .tasks
+            .get(id)
+            .filter(|row| Self::is_flow_review(row) && matches!(row.task.state(), TaskState::Open))
+        else {
+            return;
+        };
+        let decided = row
+            .reviews
+            .as_ref()
+            .and_then(|work| self.tasks.get(work))
+            .filter(|work| work.project == row.project)
+            .and_then(|work| work.review.as_ref())
+            .is_some_and(|report| {
+                report.metadata.state() != agora_protocol::v1::TaskReviewState::Pending
+            });
+        let newer = || {
+            self.tasks.iter().any(|(other, review)| {
+                review.project == row.project
+                    && review.reviews == row.reviews
+                    && Self::is_flow_review(review)
+                    && number(other) > number(id)
+            })
+        };
+        if !decided && !newer() {
+            return;
+        }
+        let project = row.project.clone();
+        // With no room in the archive the card stays where it is; the person can still close it.
+        if let Ok(evictions) = self.archive_rows(&project, 1, &[]) {
+            self.purge_archive(&project, evictions);
+            self.mark_archive(&project, id, true);
+        }
+    }
+
     fn mark_archive(&mut self, project: &str, id: &TaskId, archived: bool) {
         if let Some(row) = self.tasks.get_mut(id) {
             row.fields.get_or_insert_with(TaskFields::default).archived = archived;
@@ -822,6 +861,7 @@ impl Mesh {
         }
         self.task_changed(&id);
         self.emit_task_fields(&id);
+        self.close_needless_review(&id);
         Ok(())
     }
 
@@ -1069,6 +1109,7 @@ impl Mesh {
         fields.released_by = by.as_str().to_owned();
         self.task_changed(&id);
         self.emit_task_fields(&id);
+        self.close_needless_review(&id);
         Ok(())
     }
 }
@@ -1828,6 +1869,65 @@ mod tests {
                 mesh.take_events().is_empty(),
                 "replaying a decision is a no-op"
             );
+        }
+    }
+
+    /// t-15781: a review card a flow made is closed once nobody needs it: open when the person decides, let go after that, or let go when a
+    /// newer review of the work is there. One given back with a reason on returned work stays for the give that takes the reason along;
+    /// a card made by hand, and one the person puts back from the archive, stay too.
+    #[test]
+    fn a_flow_review_nobody_needs_is_closed_when_nobody_holds_it() {
+        for accept in [true, false] {
+            let mut mesh = Mesh::new(Limits::default());
+            mesh.enable_review("p");
+            let author = agent(&mut mesh, "node/a");
+            let reviewer = agent(&mut mesh, "node/b");
+            let work = mesh
+                .edit_board("p", "owner", new_task("work", &[]), 0)
+                .unwrap();
+            mesh.task_claim(&author, work.as_str()).unwrap();
+            mesh.task_complete(&author, work.as_str(), "done").unwrap();
+            let make = |mesh: &mut Mesh| mesh.flow_create_review("p", work.as_str(), 2).unwrap();
+            let archived = |mesh: &Mesh, id: &TaskId| mesh.tasks[id].is_archived();
+            let reasoned = make(&mut mesh);
+            mesh.task_claim(&reviewer, reasoned.as_str()).unwrap();
+            mesh.give_back(&reviewer, reasoned.as_str(), "line 4")
+                .unwrap();
+            assert!(!archived(&mesh, &reasoned), "the work is not decided");
+            let older = make(&mut mesh);
+            mesh.task_claim(&reviewer, older.as_str()).unwrap();
+            let newer = make(&mut mesh);
+            assert!(mesh.task_release(&reviewer, older.as_str()));
+            assert!(archived(&mesh, &older), "a newer review is there");
+            let [released, given_back, ended] = std::array::from_fn(|_| {
+                let card = make(&mut mesh);
+                mesh.task_claim(&reviewer, card.as_str()).unwrap();
+                card
+            });
+            let manual = mesh
+                .task_create_reviewing(&reviewer, "manual review", "", &[], work.as_str())
+                .unwrap();
+            mesh.review_decide("p", work.as_str(), 1, "owner", accept, 10)
+                .unwrap();
+            assert!(archived(&mesh, &newer), "open at the decision");
+            assert_eq!(archived(&mesh, &reasoned), accept);
+            for card in [&released, &given_back, &ended] {
+                assert!(!archived(&mesh, card), "its agent works on it");
+            }
+            assert!(mesh.task_release(&reviewer, released.as_str()));
+            mesh.give_back(&reviewer, given_back.as_str(), "too late")
+                .unwrap();
+            mesh.release_agent_claims(&reviewer);
+            for card in [&released, &given_back, &ended] {
+                assert!(archived(&mesh, card));
+            }
+            assert!(!archived(&mesh, &manual));
+            let back = Edit::Archive(BoardTaskArchive {
+                task_id: newer.as_str().into(),
+                archived: false,
+            });
+            mesh.edit_board("p", "owner", back, 20).unwrap();
+            assert!(!archived(&mesh, &newer), "the person wants it");
         }
     }
 

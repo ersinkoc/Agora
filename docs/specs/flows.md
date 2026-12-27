@@ -61,7 +61,12 @@ running out judges nothing: a `timeout`, and a message or a move only timeouts l
 
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
-none. The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675).
+none. The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
+work's review is still out: the run goes on in the same pass and does not wait for the reviewer (t-15781). An agent that already works on
+the review keeps that card; its later report takes the person's decision and its later no moves nothing. On a machine's own board a give
+of the review that is not typed yet is taken back; on a shared board a give already carried to its machine stays with its agent. A review
+card of the flow's that nobody holds is closed (archived) once the person decided the work or a newer review of it is there. One given back
+with a reason on returned work stays for the give that sends the work back, which takes the reason along and closes it.
 
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the

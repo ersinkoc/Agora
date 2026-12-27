@@ -2121,6 +2121,7 @@ impl Mesh {
                 let _ = t.task.release(agent);
             }
             self.task_changed(&id);
+            self.close_needless_review(&id);
         }
     }
 
@@ -4430,6 +4431,7 @@ impl Mesh {
                 let _ = t.task.release(&owner);
             }
             self.task_changed(&id);
+            self.close_needless_review(&id);
         }
     }
 
@@ -4699,6 +4701,7 @@ impl Mesh {
         let released = rec.task.release(by).is_ok();
         if released {
             self.task_changed(&tid);
+            self.close_needless_review(&tid);
         }
         released
     }
@@ -4961,9 +4964,28 @@ impl Mesh {
                 .then(|| id.clone())
             })
             .collect();
+        // Its reviews nobody holds are needed no longer (t-15781). One given back with a reason on work the person returned stays for the
+        // give that sends the work back: that one takes the reason along and closes it (t-15676).
+        let open: Vec<TaskId> = self
+            .tasks
+            .iter()
+            .filter(|(_, child)| {
+                child.project == project
+                    && child.reviews.as_ref() == Some(&tid)
+                    && (accept
+                        || child
+                            .fields
+                            .as_ref()
+                            .is_none_or(|f| f.release_reason.is_empty()))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
         for decided in std::iter::once(tid).chain(linked) {
             self.task_changed(&decided);
             self.review_changed(&decided);
+        }
+        for review in open {
+            self.close_needless_review(&review);
         }
         Ok(())
     }

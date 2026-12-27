@@ -1158,6 +1158,70 @@ fn an_agent_that_comes_back_keeps_its_card_in_a_flow() {
     s.end();
 }
 
+/// t-15781: the person decides the work while its reviewer has the review: the run goes on in that pass, the reviewer keeps the card,
+/// and its late no closes the card and moves nothing.
+#[test]
+fn work_decided_under_its_review_goes_on_at_once() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    for decision in [v::TaskReviewDecision::Accept, v::TaskReviewDecision::Return] {
+        let mut s = Stand::new(&format!("under-{decision:?}"), &rest, both, true);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let task = s.claimed();
+        s.drive(1_000);
+        let author = s.run().given_agent.unwrap();
+        let (node, agent) = author.split_once('/').unwrap();
+        let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        assert!(done(&s.call(node, agent, "task_complete", &report)));
+        let mut held = None;
+        for at in 2..12 {
+            s.drive(at * 1_000);
+            let Some((node, d)) = s.sent().0.pop() else {
+                continue;
+            };
+            let before = s.run();
+            let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+            let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+            let answer = if done(&a) {
+                GiveAnswer::Done
+            } else {
+                GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new())
+            };
+            let now = s.now + at * 1_000;
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+            if done(&a) {
+                held = Some((node, d.agent_id, d.task_id));
+                break;
+            }
+        }
+        let (node, agent, review_card) = held.expect("a review was given");
+        s.drive(20_000);
+        assert_eq!(s.run().review_task.as_deref(), Some(review_card.as_str()));
+        review(&s, &task, decision);
+        s.drive(21_000);
+        // A returned card lies in To do, so this flow takes it again.
+        let on = |s: &Stand| {
+            s.run().review_task.is_none()
+                && (s.run().task.is_none() || decision == v::TaskReviewDecision::Return)
+        };
+        assert!(on(&s), "{decision:?}: the run went on");
+        let card = |s: &Stand| s.hub.boards.board_task("p", &review_card).unwrap();
+        assert_eq!(card(&s).status, agora_mesh::broker::TaskStatus::Claimed);
+        let no = format!(r#"{{"task_id":"{review_card}","reason":"not good"}}"#);
+        assert!(done(&s.call(&node, &agent, "task_release", &no)));
+        assert!(card(&s).fields.unwrap().archived, "nobody needs it");
+        s.drive(22_000);
+        assert!(on(&s) && s.run().paused_why().is_empty());
+        s.end();
+    }
+}
+
 /// While the agent that left the review waits for its next turn, it is no one to ask instead: the other one, which cannot take it yet, is
 /// asked again after its own pause, not at every pass.
 #[test]

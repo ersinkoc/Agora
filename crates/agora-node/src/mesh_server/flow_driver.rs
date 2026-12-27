@@ -1079,6 +1079,12 @@ impl MeshServer {
             .any(|c| mesh.check_task_claim(&c.agent, &g.task).is_ok())
     }
 
+    /// Whether the work of the give `g` still stands as when it was decided (t-15725).
+    fn work_stands(&self, g: &PendingGive) -> bool {
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        g.stood.still(&mesh, &g.project, &g.after)
+    }
+
     /// Makes the give `g` read under the board's lock: through the daemon's [`FlowGives`], with [`Self::flow_give_claim`] as its claim.
     /// Returns whether it wrote: the claim with the run, or the run paused because the give was refused here. A give that waits is
     /// tried again at the next pass, its reason logged once.
@@ -1148,6 +1154,8 @@ impl MeshServer {
                 match (given, last_claim.map(|e| e.code)) {
                     // The flow moved on meanwhile (stopped, replaced, another step): read again at the next pass.
                     (_, Some(agora_protocol::ErrorCode::FlowNotEnabled)) => return false,
+                    // The person decided the work since, which closed its review card (t-15781): no refusal of the card, read again too.
+                    (_, Some(_)) if !self.work_stands(&g) => return false,
                     (_, Some(agora_protocol::ErrorCode::BoardUnavailable))
                     | (_, Some(agora_protocol::ErrorCode::BoardNotSaved))
                     | (_, Some(agora_protocol::ErrorCode::BoardFull)) => {

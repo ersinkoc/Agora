@@ -469,6 +469,15 @@ pub enum Done {
     Blocked,
 }
 
+/// What the person's decision on the work came before ([`Runner::advance_noting`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Early {
+    /// The give or the check of this step: left undone.
+    Undone(usize),
+    /// The review that was out, with the decision: `ReviewAccepted` or `ReviewReturned`. The run waits for it no longer.
+    Unreviewed(TaskFact),
+}
+
 /// A flow in force, read with what its statement says.
 #[derive(Debug, Clone, Copy)]
 pub struct Runner<'a> {
@@ -806,15 +815,15 @@ impl Runner<'_> {
         self.advance_noting(run, facts, used, now_ms, &mut None)
     }
 
-    /// [`Self::advance`], with the step it left undone in `skipped` when the person had decided the work before it (t-15675), for the
-    /// card's history: a check that never ran is not one that passed.
+    /// [`Self::advance`], with the step the person's decision on the work came before in `early` (t-15675), for the card's history: a
+    /// check that never ran is not one that passed.
     pub fn advance_noting(
         &self,
         run: &mut RunState,
         mut facts: Facts,
         used: &mut FlowUse,
         now_ms: u64,
-        skipped: &mut Option<usize>,
+        early: &mut Option<Early>,
     ) -> Action {
         if let Phase::Ended(why) = run.phase {
             return Action::End(why);
@@ -855,7 +864,7 @@ impl Runner<'_> {
                 {
                     if let Some(fact) = self.decided_early(run, facts.task) {
                         facts.task = fact;
-                        *skipped = Some(at);
+                        *early = Some(Early::Undone(at));
                         self.go_to_decision(run, fact, now_ms);
                     }
                 }
@@ -889,23 +898,34 @@ impl Runner<'_> {
                         Holder::Task => Some(facts.task),
                         Holder::Review => facts.review,
                     };
+                    // The person decided the work itself while its review was out: no reviewer is needed, whether one still writes it
+                    // (t-15781), gave it back or left it, or the board closed its card with the decision.
+                    if run.given_to == Holder::Review
+                        && matches!(
+                            fact,
+                            Some(
+                                TaskFact::Open
+                                    | TaskFact::Held
+                                    | TaskFact::GivenBack
+                                    | TaskFact::Left
+                                    | TaskFact::Gone
+                            )
+                        )
+                        && *on != WaitFor::ReviewDecided
+                    {
+                        if let Some(decided) = self.decided_early(run, facts.task) {
+                            facts.task = decided;
+                            *early = Some(Early::Unreviewed(decided));
+                            self.go_to_decision(run, decided, now_ms);
+                            continue;
+                        }
+                    }
                     if matches!(
                         (on, fact),
                         (WaitFor::Reported | WaitFor::GivenBack, Some(TaskFact::Gone))
                     ) {
                         run.phase = Phase::Ended(EndWhy::TaskGone);
                         return Action::End(EndWhy::TaskGone);
-                    }
-                    // The review was given back or left, but the person decided the work itself meanwhile: no reviewer is needed.
-                    if run.given_to == Holder::Review
-                        && matches!(fact, Some(TaskFact::GivenBack | TaskFact::Left))
-                        && *on != WaitFor::ReviewDecided
-                    {
-                        if let Some(decided) = self.decided_early(run, facts.task) {
-                            facts.task = decided;
-                            self.go_to_decision(run, decided, now_ms);
-                            continue;
-                        }
                     }
                     if (on, fact) == (&WaitFor::Reported, Some(TaskFact::Left))
                         && self.retry_review(run, at).is_some()
@@ -1570,6 +1590,14 @@ next = "take"
     /// The shipped template with the reminder, on its way to `wait-developer` with the task given.
     const TIMED: &str = include_str!("../../../manifests/flows/timed-dev-review.toml");
 
+    /// The step a decision left undone.
+    fn undone(flow: &Flow, early: Option<Early>) -> Option<&str> {
+        match early? {
+            Early::Undone(step) => flow.steps.get(step).map(|s| s.id.as_str()),
+            Early::Unreviewed(_) => None,
+        }
+    }
+
     fn with_review(flow: &Flow) -> Runner<'_> {
         Runner {
             sends_reported_back: false,
@@ -1944,7 +1972,7 @@ next = { to = "wait-developer", max = 3 }
                 r.advance_noting(&mut run, task(fact), &mut used, NOW, &mut skipped),
                 Action::End(end)
             );
-            assert_eq!(skipped.map(|s| flow.steps[s].id.as_str()), Some("tests"));
+            assert_eq!(undone(&flow, skipped), Some("tests"));
             assert!(used.checks.is_empty());
             // At the reviewer's give, which waited for a free reviewer. A returned card is open there, with no fact of its own.
             let facts = if end == EndWhy::Next {
@@ -1966,7 +1994,7 @@ next = { to = "wait-developer", max = 3 }
                     Action::End(end),
                     "{seen:?}"
                 );
-                assert_eq!(skipped.map(|s| flow.steps[s].id.as_str()), Some("rev"));
+                assert_eq!(undone(&flow, skipped), Some("rev"));
             }
         }
     }
@@ -1988,6 +2016,55 @@ next = { to = "wait-developer", max = 3 }
                 r.advance(&mut run, task(seen), &mut used, NOW),
                 give("dev", GiveTarget::Task { reopen: false }, None)
             );
+        }
+    }
+
+    /// t-15781: the person decides the work while a reviewer still has its review, or right as the board closed that card: the run goes
+    /// on in the same pass, as it does when the review was given back or left. A review that was reported is read as before.
+    #[test]
+    fn a_decision_made_while_the_review_is_out_is_read_at_once() {
+        let flow = parse(CHECKED_AND_TIMED.as_bytes()).unwrap();
+        let r = with_review(&flow);
+        for review in [
+            TaskFact::Held,
+            TaskFact::GivenBack,
+            TaskFact::Left,
+            TaskFact::Gone,
+        ] {
+            for (seen, fact, end) in [
+                (
+                    TaskFact::ReviewAccepted,
+                    TaskFact::ReviewAccepted,
+                    EndWhy::Next,
+                ),
+                (
+                    TaskFact::GivenBack,
+                    TaskFact::ReviewReturned,
+                    EndWhy::Returned,
+                ),
+            ] {
+                let mut used = FlowUse::default();
+                let mut run = at_the_developers_wait(&r, &mut used);
+                check(&r, &mut run, &mut used, NOW, true);
+                r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+                r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+                let facts = |task, review| Facts {
+                    task,
+                    review: Some(review),
+                };
+                let held = facts(TaskFact::Reported, TaskFact::Held);
+                assert!(matches!(
+                    r.advance(&mut run, held, &mut used, NOW),
+                    Action::Wait { .. }
+                ));
+                let mut early = None;
+                assert_eq!(
+                    r.advance_noting(&mut run, facts(seen, review), &mut used, NOW, &mut early),
+                    Action::End(end),
+                    "{review:?} {seen:?}"
+                );
+                assert_eq!(early, Some(Early::Unreviewed(fact)));
+            }
         }
     }
 
