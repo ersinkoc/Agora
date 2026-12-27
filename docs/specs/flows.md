@@ -144,7 +144,7 @@ The flow is kept with the team (in `local-task-boards.json`, whose version is th
 drop a flow it cannot read) with what it has done since it was enabled: its state, its budget use and the task in hand. The answer is
 `CommandOk.flow`, and the hub hears `FlowChanged` with the team's changes: `REPLACED` for a flow another one replaced, then `ENABLED`
 with the statement. Enabling the very same flow again (at the next version) goes on with its task in hand; another one starts afresh.
-A pending assignment and a running check follow the new statement’s end time, earlier or later. A check still has its own timeout.
+A pending assignment and a running check follow the new statement’s end time, earlier or later. For a running check, the end is that of the statement this machine keeps now, nearer or later, by its own clock (t-15866). One it does not vouch for gives no more time, and the check's own limit stays.
 Stop cancels an assignment still being delivered and ends an active check. Starting the same flow again does not revive either.
 When choosing who gets a task, the flow skips agents whose plan limit is known to be spent.
 
