@@ -6824,3 +6824,35 @@ flow-no-todo = No eligible card is in To do. { $count ->
 flow-open-board = Open board
 flow-list-budget-spent = All permitted tasks were taken. Set up again to continue.
 flow-stop-budget-refused = The stop request was refused. Refresh the board to see the flow’s current state. If the flow is still paused at its task limit, update your Agora or Agora on the machine that keeps this board before trying again.
+
+# Sentences in a task’s saved flow history. The step id is a separate, wrapping caption.
+flow-word-taken = The flow took this task.
+flow-word-given = Given to an agent.
+flow-word-reopened = Opened again for another round.
+flow-word-messaged = Message sent.
+flow-word-moved = Moved by the flow.
+flow-word-passed = The check passed.
+flow-word-failed = The check failed.
+flow-word-decided_before = Left out: this work had already been decided on.
+flow-word-handed_on = Handed on; the flow goes on with the new agent.
+flow-word-agent_not_confirmed = The flow was confirmed without this task's agent, so it stopped working on this task.
+flow-word-not_delivered = Did not reach the agent. Open again.
+flow-word-open = The task was open.
+flow-word-held = An agent has the task.
+flow-word-reported = Reported complete.
+flow-word-given_back = Given back by its agent.
+flow-word-left = The review was left without an answer.
+flow-word-review_accepted = Accepted.
+flow-word-review_returned = Returned for changes.
+flow-word-gone = The task is gone.
+flow-word-next = The flow is done with this task.
+flow-word-returned = Returned for changes; the flow stopped working on this task.
+flow-word-blocked = The flow could not go on.
+flow-word-task_gone = The flow no longer has this task.
+flow-word-stopped = The flow was stopped for this task.
+flow-word-unknown = The flow took a step.
+flow-word-step = Step: { $step }
+flow-word-went-back = It went back { $n } { $n ->
+    [one] time.
+   *[other] times.
+    }

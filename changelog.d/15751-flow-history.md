@@ -1,0 +1,1 @@
+- A task's flow history now uses plain sentences in your language. Step names appear separately when useful, and an unfamiliar saved entry stays visible.

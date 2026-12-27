@@ -955,3 +955,52 @@ it('keeps the task dialog in the visible area above a keyboard and restores the 
   expect(dialog.style.top).toBe('');
   expect(dialog.style.maxHeight).toBe('');
 });
+
+it.each(['en', 'tr'] as const)('shows saved flow sentences, safe step captions and ordinary notes in %s', async lang => {
+  setLanguage(lang);
+  const K = agora.v1.TaskHistoryKind;
+  const step = 'check.' + 'x'.repeat(58);
+  const flow = (word: string, count = 0, stepId = step) => ({
+    kind: K.TASK_HISTORY_KIND_FLOW_STEP, actorAgentId: 'flow:release', actorUserId: 'owner', text: `${stepId} · ${word} · went back ${count}`,
+  });
+  const blocked = flow('blocked', 2);
+  const read = async () => ({ detail: '', history: [
+    flow('given', 2), flow('taken'), flow('future_word'), { ...flow('passed'), text: '<img src=x>' },
+    { ...flow('reopened'), kind: K.TASK_HISTORY_KIND_REOPENED },
+    { ...flow('reopened'), kind: K.TASK_HISTORY_KIND_REOPENED, actorAgentId: 'node/agent-1' },
+    { ...flow('reopened'), kind: K.TASK_HISTORY_KIND_REOPENED, text: '<b>My note</b>' },
+    blocked, { ...blocked }, { ...blocked, actorAgentId: 'flow:other' },
+  ] });
+  render(board([task('flow')]), { read });
+  await click(t('board-task-details-for', { title: 'Task flow' }));
+  const dialog = document.querySelector('[data-board-task-dialog]')!;
+  const section = [...dialog.querySelectorAll('section')].find(el => el.querySelector('h3')?.textContent === t('board-task-history'))!;
+  const rows = [...section.querySelectorAll('ol > li')];
+  expect(rows).toHaveLength(9);
+  const rowAt = (index: number) => {
+    const entry = rows[index];
+    if (!entry) throw new Error(`Missing history row ${index}`);
+    return entry;
+  };
+  expect(rowAt(0).querySelector('strong')?.textContent).toContain(t('flow-word-given'));
+  expect(rowAt(0).querySelector('strong')?.textContent).toContain(t('flow-word-went-back', { n: 2 }));
+  expect(rowAt(0).querySelector('[data-flow-history-step]')?.textContent).toContain(step);
+  expect(rowAt(0).querySelector('[data-flow-history-step]')?.classList.contains('wrap-anywhere')).toBe(true);
+  expect(rowAt(0).querySelector('.truncate')).toBeNull();
+  expect(rowAt(0).textContent).not.toContain('flow:release');
+  expect(rowAt(1).querySelector('[data-flow-history-step]')).toBeNull();
+  expect(rowAt(1).textContent).not.toContain(step);
+  expect(rowAt(1).textContent).not.toContain(t('flow-word-went-back', { n: 0 }));
+  for (const index of [2, 3]) {
+    expect(rowAt(index).querySelector('strong')?.textContent).toBe(t('flow-word-unknown'));
+    expect(rowAt(index).querySelector('[data-flow-history-step]')).toBeNull();
+  }
+  expect(rowAt(4).textContent).toContain(t('flow-word-reopened'));
+  expect(rowAt(5).textContent).toContain(`${step} · reopened · went back 0`);
+  expect(rowAt(6).textContent).toContain('<b>My note</b>');
+  expect(section.querySelector('img')).toBeNull();
+  expect(section.textContent).not.toContain('future_word');
+  expect(section.textContent).not.toContain('<img');
+  expect(rowAt(7).textContent).toContain(t('flow-word-blocked'));
+  expect(rowAt(8).textContent).toContain(t('flow-word-blocked'));
+});

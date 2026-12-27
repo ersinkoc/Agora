@@ -11,6 +11,7 @@ import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { flowKey } from '../flows/flowSource';
+import { duplicateFlowStop, flowHistoryLine } from '../flows/flowHistory';
 import { TaskFlowSection } from '../flows/FlowBoard';
 import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
@@ -315,7 +316,10 @@ function History({ entries, nameOf, former, projectId }: {
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-history')}</h3>
     {entries.length === 0 ? <p className="m-0 text-sm text-muted">{t('board-task-history-empty')}</p> : <ol className="m-0 grid list-none gap-2 border-s border-line ps-3">
       {entries.map((entry, i) => {
-        const actor = entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
+        if (duplicateFlowStop(entries[i - 1], entry)) return null;
+        const flow = flowHistoryLine(entry);
+        const actor = flow && entry.actorAgentId?.startsWith('flow:') ? entry.actorAgentId.slice(5)
+          : entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
         const assignee = entry.assigneeAgentId && nameOf(entry.assigneeAgentId);
         // t-3205 S11b: a leader's hand-on names the leader in its text, and so does a leader's give (t-6239); shown by name, never as
         // the raw word.
@@ -323,12 +327,14 @@ function History({ entries, nameOf, former, projectId }: {
         const at = Number(entry.atMs ?? 0);
         return <li key={i} className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <strong>{historyLabel(entry.kind ?? 0, entry.reason ?? 0)}</strong>
+            <strong>{flow ? <>{t(flow.key)}{flow.wentBack > 0 && <> {t('flow-word-went-back', { n: flow.wentBack })}</>}</>
+              : historyLabel(entry.kind ?? 0, entry.reason ?? 0)}</strong>
             {actor && <bdi className="text-muted">{visible(actor)}</bdi>}
             {assignee && assignee !== actor && <bdi className="text-muted">{t('board-task-history-assignee', { agent: visible(assignee) })}</bdi>}
             {at > 0 && at < 8.64e15 && <time className="text-caption text-muted" dateTime={new Date(at).toISOString()}>{when(at, now)}</time>}
           </div>
-          {leader ? <p className="m-0 text-muted">{t('board-task-history-by-leader', { leader: visible(nameOf(leader)), former: former(leader) ? 'yes' : 'no' })}</p>
+          {flow ? flow.stepId && <p dir="auto" className="m-0 text-caption text-muted wrap-anywhere" data-flow-history-step="">{t('flow-word-step', { step: flow.stepId })}</p>
+            : leader ? <p className="m-0 text-muted">{t('board-task-history-by-leader', { leader: visible(nameOf(leader)), former: former(leader) ? 'yes' : 'no' })}</p>
             : entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted"><TaskRefText text={entry.text} project={projectId} /></p>}
         </li>;
       })}

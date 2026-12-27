@@ -138,6 +138,11 @@ const boardEditing: BoardEditApi = {
     history: [
       { kind: 1, actorUserId: 'Ada' },
       { kind: 4, actorUserId: 'Ada', assigneeAgentId: 'laptop/a2' },
+      ...(taskId === 't1' ? [
+        { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'give-developer · given · went back 2' },
+        { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'check.the.previous.release.with.a.long.saved.step.identifier-123 · blocked · went back 2' },
+        { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'future-step · future_word · went back 0' },
+      ] : []),
     ],
   }),
   edit: async () => {},

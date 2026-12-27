@@ -2,6 +2,11 @@
 
 Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
+A task's saved flow history shows a sentence in the window's language, with a separate small, wrapping step id only where it helps.
+It uses the recorded word and back count, never a description guessed from the current flow graph. Positive back counts are shown;
+zero is quiet. Unknown or malformed flow records keep a neutral sentence. A person's ordinary notes remain literal text, including
+on a reopened task. Two adjacent identical blocked records from the same flow, step and back count appear once.
+
 - The web board opens from a project card. Its columns (ADR-0163) are **Backlog**, **To do** (where the hub keeps it:
   `board.stage.v1`), **Doing**, **Review** when available, **Blocked** and **Done**; each has an icon, a task count and an empty state.
   To do holds the open tasks a person marked as next, and agents are told to take them first; where this window may add tasks, its head
