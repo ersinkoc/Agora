@@ -624,7 +624,13 @@ mod tests {
         let member = &found[0];
         let first = First::of(&agora_platform::process_identity(child.id()).unwrap());
         let mut apart = Apart::new(first.pid, "agora-job-test".into());
+        // A look passes over one that started in the clock's tick of its reading; a later one takes it.
+        let until = std::time::Instant::now() + Duration::from_secs(20);
         apart.look(Tree::read(first.pid));
+        while apart.kept().is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            apart.look(Tree::read(first.pid));
+        }
         assert_eq!(apart.kept().len(), 1);
         assert!(apart.kept()[0].0.is(member));
         assert!(apart.kept()[0].1 > member.started);
