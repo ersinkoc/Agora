@@ -157,13 +157,7 @@ pub(crate) fn hub_flow_dispatch(
         let displaced = note_give(teams, &tag, &d.task_id, agent)?;
         let claimed = mesh
             .dispatch_claim_at(project, agent, &d.task_id, reference, 0, Some(sha256))
-            .inspect_err(|e| {
-                // No answer is no refusal: the hub may have taken the claim, and then asks for this card's checks here.
-                if e.code != ErrorCode::BoardUnavailable {
-                    let agent = agent.as_str();
-                    teams.forget_flow_give(&tag.project, &sha256, &d.task_id, agent, displaced);
-                }
-            })?;
+            .inspect_err(|e| claim_failed(teams, &tag, &d.task_id, agent, displaced, e))?;
         test_pause("record");
         let given = crate::task_dispatch::Given {
             agent: agent.clone(),
@@ -215,6 +209,22 @@ fn note_give(
             Err(Error::new(ErrorCode::BoardNotSaved).with("project_id", tag.project.as_str()))
         }
     }
+}
+
+/// The claim of a give this node recorded came back with `e`: a refusal drops the record and puts back what it `displaced`. No answer is
+/// no refusal: the hub may have taken the claim, and then asks for this card's checks here.
+fn claim_failed(
+    teams: &crate::mesh_server::hub_team::HubTeams,
+    tag: &crate::task_dispatch::LeaderTag,
+    task: &str,
+    agent: &AgentId,
+    displaced: crate::mesh_server::hub_team::Displaced,
+    e: &Error,
+) {
+    let Some(sha256) = tag.flow.filter(|_| e.code != ErrorCode::BoardUnavailable) else {
+        return;
+    };
+    teams.forget_flow_give(&tag.project, &sha256, task, agent.as_str(), displaced);
 }
 
 /// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it):
@@ -1026,6 +1036,7 @@ mod tests {
             gone,
             Ok(refused(ErrorCode::TaskNotFound)),
             Ok(refused(ErrorCode::TaskNotOwner)),
+            Ok(serde_json::json!("no tool result")),
         ] {
             *hub.answer.lock().unwrap() = Some(answer);
             n.mesh.give_back(&given);
@@ -1041,17 +1052,47 @@ mod tests {
         assert_eq!(note(), Ok(()));
         hub.say(yes());
         assert_eq!(holder(), b(), "the newer give");
-        // Its paste is cut off by the node's end: nothing is released. One that fails while the node runs on is.
+        // Its paste fails while the node runs on: released. One cut off by the node's end is not; the next start knows of it.
+        let kept = &n.mesh.dispatches().kept;
+        kept.open(&n.dir.join("data"));
+        kept.waits(&given, None);
         let e = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
         n.mesh.paste_failed(&given, &e);
+        assert!(kept.has(&given), "not answered yet");
         assert!(hub.waiting.lock().unwrap().take().is_some());
         n.mesh.dispatches().cut_pastes_off();
         n.mesh.paste_failed(&given, &e);
         assert!(hub.waiting.lock().unwrap().is_none());
         assert_eq!(holder(), b(), "cut off by the stop");
+        assert!(kept.has(&given), "for the next start");
         *hub.answer.lock().unwrap() = Some(yes());
         n.mesh.give_back(&given);
         assert_eq!(holder(), None);
+        assert!(!kept.has(&given), "taken back");
+        // A card the hub does not find is asked for again at the next links, however many come at once.
+        assert_eq!(note(), Ok(()));
+        *hub.answer.lock().unwrap() = Some(Ok(refused(ErrorCode::TaskNotFound)));
+        n.mesh.give_back(&given);
+        for link in 1..=8 {
+            assert!(kept.has(&given), "{link}");
+            *hub.answer.lock().unwrap() = Some(Ok(refused(ErrorCode::TaskNotFound)));
+            n.mesh
+                .hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.to_string()]);
+        }
+        assert!(kept.has(&given) && holder() == b(), "nobody took it back");
+        // A claim whose answer was lost may stand at the hub: only a refused one takes its record back.
+        let sha256 = tag.flow.unwrap();
+        teams.forget_flow_give(P, &sha256, "t-1", "b", Default::default());
+        for (code, left) in [
+            (ErrorCode::TaskNotOpen, None),
+            (ErrorCode::BoardUnavailable, b()),
+        ] {
+            let agent = AgentId::new("b");
+            let e = Error::new(code);
+            let displaced = note_give(teams, &tag, "t-1", &agent).unwrap();
+            claim_failed(teams, &tag, "t-1", &agent, displaced, &e);
+            assert_eq!(holder(), left, "{e:?}");
+        }
         let other = crate::task_dispatch::LeaderTag {
             flow: Some([9; 32]),
             ..tag.clone()

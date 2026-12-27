@@ -18,6 +18,7 @@ review_returned
 gone
 next
 returned
+not_delivered
 blocked
 task_gone
 stopped

@@ -573,6 +573,14 @@ impl Node {
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
+        // t-15701: before the board opens the cards of agents that did not come back, which a flow reads as given back.
+        {
+            let views = sup.list();
+            mesh.give_back_untyped_of_last_run(&cfg.data_dir, |agent| {
+                let running = views.iter().find(|v| v.id == *agent && v.running);
+                running.and_then(|v| v.run_id)
+            });
+        }
         mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go. t-13886: what in them was
         // never read is told to its senders, planned onto the disk before any file goes; a plan that cannot be kept keeps the files.

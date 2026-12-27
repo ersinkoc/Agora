@@ -252,7 +252,7 @@ impl FlowRounds {
         let waiting = mesh.dispatches().untyped_flow_gives();
         if waiting.is_empty() {
             self.asked = None;
-            ctx.sup().hold_prompts(Default::default());
+            hold_queue(ctx, mesh, |_| false);
             return Vec::new();
         }
         let mut asked = Vec::new();
@@ -279,15 +279,40 @@ impl FlowRounds {
             withdraw_lapsed_of(ctx, mesh, asked.clone(), &|| on, crate::grants::now_ms());
         }
         // One made since then was not asked either.
-        let queued = mesh.dispatches().queued_flow_gives();
-        let held = queued.into_iter().filter(|(_, g)| !asked.contains(g));
-        ctx.sup()
-            .hold_prompts(held.map(|(tag, g)| (g.agent, tag)).collect());
+        hold_queue(ctx, mesh, |g| {
+            g.leader.as_ref().is_some_and(|t| t.flow.is_some()) && !asked.contains(g)
+        });
         let left = mesh.dispatches().untyped_flow_gives().into_iter();
         left.filter(|g| !asked.contains(g))
             .map(|g| g.agent)
             .collect()
     }
+}
+
+/// Which dispatches in the structured agents' queues are not sent in this round: those `held_back` names, and (t-15701) those the node's
+/// next start still knows as waiting. One whose turn has come is taken off that list here, before the tick sends it.
+fn hold_queue(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    held_back: impl Fn(&crate::task_dispatch::Given) -> bool,
+) {
+    let kept = &mesh.dispatches().kept;
+    let queued = mesh.dispatches().queued_gives();
+    let next: Vec<bool> = {
+        let sup = ctx.sup();
+        let next = queued.iter();
+        next.map(|(tag, g)| sup.adapter_sends_next(&g.agent, *tag))
+            .collect()
+    };
+    let mut held = std::collections::BTreeSet::new();
+    for ((tag, given), next) in queued.into_iter().zip(next) {
+        if held_back(&given) || (!next && kept.has(&given)) {
+            held.insert((given.agent, tag));
+        } else if next {
+            kept.settled(&given);
+        }
+    }
+    ctx.sup().hold_prompts(held);
 }
 
 /// Whether the flow's give `g` still stands: the flow in force and unexpired, its statement still vouched for here and, on this node's
@@ -3078,6 +3103,165 @@ next = "take"
         }
     }
 
+    /// t-15701: a give waits in a structured agent's queue when the node ends. A start of the node over the same folder gives its card back,
+    /// while the agent runs that very run or none; not one of another run, nor one whose prompt went out.
+    #[test]
+    fn a_give_that_waited_when_the_node_ended_is_given_back_by_the_next_start() {
+        for (name, went_out, other_run) in [
+            ("same", false, false),
+            ("other", false, true),
+            ("sent", true, false),
+        ] {
+            let w = with_agent(&format!("flow-next-start-{name}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            let data = n.dir.join("data");
+            n.mesh.give_back_untyped_of_last_run(&data, |_| None);
+            let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                "hold:busy",
+                Vec::new(),
+                Vec::new(),
+                |_| (),
+            );
+            assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            let (tag, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+            assert!(n.mesh.dispatches().kept.has(&given), "{name}: on disk");
+            assert!(n.mesh.dispatches().kept.step_of(&given).is_some());
+            let run = supervisor_run(ctx, &w.agent).unwrap();
+            if went_out {
+                std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+                let mut rounds = FlowRounds::default();
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                let mut sent = false;
+                while !sent {
+                    assert!(std::time::Instant::now() < end, "never sent");
+                    rounds.round(ctx, Some(true), std::time::Instant::now());
+                    let known = n.mesh.dispatches().kept.has(&given);
+                    let events = ctx.sup().tick(std::time::Instant::now());
+                    sent = events.iter().any(|e| {
+                        matches!(e, crate::supervisor::SupervisorEvent::PromptSending { tag: t, .. } if *t == tag)
+                    });
+                    assert!(!(sent && known), "taken off the disk before it is sent");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            // The next run of the node, over the same folder.
+            let again = crate::mesh_server::MeshServer::new(
+                &n.dir.join("m2"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap();
+            again.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+            let held_by = || {
+                let mesh = again.mesh();
+                let mesh = mesh.lock().unwrap();
+                mesh.board_task(P, &task)
+                    .unwrap()
+                    .owner
+                    .as_ref()
+                    .map(|a| a.as_str().to_owned())
+            };
+            assert_eq!(held_by().as_deref(), Some(w.agent.as_str()), "{name}");
+            again.give_back_untyped_of_last_run(&data, |_| {
+                Some(if other_run { [9; 16] } else { run })
+            });
+            let open = !went_out && !other_run;
+            assert_eq!(held_by().is_none(), open, "{name}");
+            // The start's next step opens the cards of agents that did not come back: this one is open already, with its run in place.
+            if open {
+                again.release_unadopted_local_board_claims();
+            }
+            // The flow's run stands at its give again, so the flow gives the card once more by itself.
+            assert_eq!(
+                again.flow_gives_next_for_test(P, &task),
+                open,
+                "{name}: at its give"
+            );
+            // Nothing is left for the start after it.
+            let rows = crate::task_dispatch::kept::Kept::default().open(&data);
+            assert!(rows.is_empty(), "{name}: {rows:?}");
+        }
+    }
+
+    /// t-15701: a prompt goes out in a tick with no look at the queue before it, as one whose turn came right after the round's look. Its
+    /// row goes with the event that says it is being sent.
+    #[test]
+    fn a_prompt_sent_without_a_look_at_the_queue_leaves_no_row() {
+        let w = with_agent("flow-sent-unlooked");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        n.mesh
+            .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+        let (_, sent) = super::super::actions::submit_to_adapter_inner(
+            ctx,
+            ctx.sup(),
+            &w.agent,
+            "hold:busy",
+            Vec::new(),
+            Vec::new(),
+            |_| (),
+        );
+        assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+        let _ = agent_task(n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let (tag, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+        assert!(n.mesh.dispatches().kept.has(&given));
+        std::fs::write(n.dir.join("agent").join("go.txt"), "").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut out = false;
+        while !out {
+            assert!(std::time::Instant::now() < end, "never sent");
+            let events = ctx.sup().tick(std::time::Instant::now());
+            for e in &events {
+                crate::daemon::chat_event(&ctx.chat, &n.mesh, e, crate::grants::now_ms());
+                out |= matches!(e, crate::supervisor::SupervisorEvent::PromptSending { tag: t, .. } if *t == tag);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!n.mesh.dispatches().kept.has(&given), "its row stays");
+    }
+
+    /// t-15701: a give no flow made, on the machine's own board: open again after the start, and the leader is told once.
+    #[test]
+    fn the_leader_hears_of_a_give_a_restart_lost() {
+        let n = led("untyped-leader");
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let data = n.dir.join("data");
+        n.mesh.give_back_untyped_of_last_run(&data, |_| None);
+        let task = agent_task(&n, "work");
+        let claim = n.mesh.dispatch_claim_bound(P, &b, &task, "n").unwrap();
+        let given = crate::task_dispatch::Given {
+            agent: b,
+            task_id: task.clone(),
+            shared: claim.shared,
+            anchor: claim.anchor,
+            leader: None,
+        };
+        n.mesh.dispatches().kept.waits(&given, Some([2; 16]));
+        let told = || {
+            let mesh = n.mesh.mesh();
+            let mesh = mesh.lock().unwrap();
+            let inbox = mesh.inbox(&a, None, 100).unwrap();
+            let words = format!("Task {task} is open again");
+            inbox.iter().filter(|m| m.body.starts_with(&words)).count()
+        };
+        // The same board and inboxes stand for the next run of the node; the file is read anew.
+        let next = crate::task_dispatch::kept::Kept::default().open(&data);
+        assert_eq!(next.len(), 1);
+        for _ in 0..2 {
+            n.mesh.give_back_untyped_of_last_run(&data, |_| None);
+            let mesh = n.mesh.mesh();
+            let entry = mesh.lock().unwrap().board_task(P, &task).unwrap();
+            assert!(entry.owner.is_none());
+            assert_eq!(told(), 1);
+        }
+    }
+
     /// t-15678: the prompt sent before a flow's give fails, so the give becomes the agent's turn before the next tick sends it; the card is
     /// stopped in that moment. It is taken out, nothing is sent and the card is open again.
     #[test]
@@ -5627,11 +5811,25 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             (Err(ErrorCode::MeshRecipientUnknown), 0),
             "another run than the pinned one is never started"
         );
-        assert_eq!(
-            start(run),
-            (Ok(()), 1),
-            "the pinned run is claimed and given"
-        );
+        // t-15701: until its text and Enter are written, the node's next start would find it.
+        let kept = &n.mesh.dispatches().kept;
+        kept.open(&n.dir.join("data"));
+        let given = crate::task_dispatch::Given {
+            agent: target.clone(),
+            task_id: "t-1".into(),
+            shared: false,
+            anchor: None,
+            leader: None,
+        };
+        let line = n.ctx.sup().terminal(&target).unwrap().input_handle();
+        line.unwrap().hold_writer_for_test(|| {
+            assert_eq!(
+                start(run),
+                (Ok(()), 1),
+                "the pinned run is claimed and given"
+            );
+            assert!(kept.has(&given), "not typed yet");
+        });
         // t-15677: with a prompt just given to it, it is passed over by the next give.
         assert!(!free_for_a_give(&n.ctx, &n.mesh, &target));
         // The paste of a held give (`deliver_held`) reads the run in the guard that yields the terminal: another run is not pasted into
@@ -5703,6 +5901,11 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert!(!crate::daemon::takes_held(&n.ctx.sup(), &target));
         pauses.change("p1", crate::pause::Pause::cancel).unwrap();
         assert!(crate::daemon::takes_held(&n.ctx.sup(), &target));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while kept.has(&given) {
+            assert!(std::time::Instant::now() < end, "typed, and still kept");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run

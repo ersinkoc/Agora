@@ -224,7 +224,7 @@ note.
   cannot be written nothing is claimed or typed, and the hub gives the card again 5 seconds later (`board.not_saved`).
   The record goes only when the hub refused the claim or answered that it took the card back at that claim; no answer leaves it.
 - **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off
-  then: the card stays the agent's, and the node's log says so.
+  then: the node's log says so, and its next start gives the card back (t-15701).
 - **A prompt that waits for a terminal agent also waits while that agent is to wrap up for a pause** (ADR-0210), within the 15 minutes a
   held prompt has.
 - **A give that waits for its agent's turn is asked again right before it is typed** (t-15678), and once after its claim: the machine's

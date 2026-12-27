@@ -128,21 +128,22 @@ pub fn type_prompt(control: &crate::terminal::InputHandle, text: &str) -> io::Re
 }
 
 /// ADR-0095: pastes a dispatch prompt ([`paste_bytes`]), then, after a short pause, Enter. Blocks for the pause. An error: the text was
-/// not taken whole ([`crate::mesh_server::MeshServer::paste_failed`]). Once it was, the task stays the agent's, also when the Enter
-/// fails (t-15678): the program ended, and the claim ends with its run, or this node let go of a terminal its holder keeps, and the text
-/// is in its input box. A node that stops waits for a paste under way ([`Dispatches::pasting`]), so the second is left to a crash or a
-/// lost holder.
-pub fn paste_prompt(control: &crate::terminal::InputHandle, given: &Held) -> io::Result<()> {
+/// not taken whole. `false`: the text was, the Enter not (t-15678): the program ended, and the claim ends with its run, or this node let
+/// go of a terminal its holder keeps, and the text is in its input box; the task stays the agent's for now
+/// ([`crate::mesh_server::MeshServer::paste_given`]). A node that stops waits for a paste under way ([`Dispatches::pasting`]), so the
+/// second is left to a crash or a lost holder.
+pub fn paste_prompt(control: &crate::terminal::InputHandle, given: &Held) -> io::Result<bool> {
     control.write_input(&paste_bytes(&given.prompt))?;
     std::thread::sleep(Duration::from_millis(150));
-    if let Err(e) = control.write_input(b"\r") {
+    let entered = control.write_input(b"\r");
+    if let Err(e) = &entered {
         crate::log_line!(
-            "task {}: its prompt is in the input box of {}, but Enter was not taken ({e}); the task stays with it",
+            "task {}: its prompt is in the input box of {}, but Enter was not taken ({e})",
             given.given.task_id,
             given.given.agent.as_str()
         );
     }
-    Ok(())
+    Ok(entered.is_ok())
 }
 
 /// A terminal agent's hold slot.
@@ -183,8 +184,11 @@ pub struct Dispatches {
     pastes: Arc<()>,
     /// The node stops and waits for no paste any more: one that fails from here on was cut off by it.
     cut_off: std::sync::atomic::AtomicBool,
+    /// Those that have not reached their agent, on disk (t-15701).
+    pub(crate) kept: kept::Kept,
 }
 
+pub(crate) mod kept;
 mod progress;
 
 fn queue_full() -> Error {
@@ -347,6 +351,12 @@ impl Dispatches {
         !self.untyped_flow_gives().is_empty()
     }
 
+    /// Every dispatch in the structured agents' queues, with its tag there.
+    pub(crate) fn queued_gives(&self) -> Vec<(u64, Given)> {
+        let st = self.st();
+        st.queued.iter().map(|(k, g)| (k.1, g.clone())).collect()
+    }
+
     /// t-15678: the flows' gives in structured agents' queues, named with their tags as [`Self::take_leader_gives`] names them.
     pub(crate) fn queued_flow_gives(&self) -> Vec<(u64, Given)> {
         self.st()
@@ -412,6 +422,11 @@ impl Dispatches {
     /// such a prompt keeps no words in the notice that drops it, so nobody is offered to send the task again.
     pub fn is_queued(&self, agent: &AgentId, tag: u64) -> bool {
         self.st().queued.contains_key(&(agent.clone(), tag))
+    }
+
+    /// The dispatch whose prompt waits in `agent`'s queue under `tag`.
+    pub(crate) fn queued_as(&self, agent: &AgentId, tag: u64) -> Option<Given> {
+        self.st().queued.get(&(agent.clone(), tag)).cloned()
     }
 
     /// A queued prompt left the queue: sent (forgotten) or not (its task, to give back).

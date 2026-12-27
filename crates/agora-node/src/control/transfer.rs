@@ -508,6 +508,10 @@ fn withdraw_task_prompts(
     shared: bool,
 ) -> usize {
     let (held, queued) = mesh.dispatches().take_task_prompts(holder, task, shared);
+    // The claim is another agent's by now: nothing is left to give back at the node's next start.
+    for given in held.iter().chain(queued.iter().map(|(_, given)| given)) {
+        mesh.dispatches().kept.settled(given);
+    }
     // ADR-0147 Amendment C: the holder no longer runs it.
     mesh.dispatches().task_over(holder, task);
     let mut dropped = held.len();

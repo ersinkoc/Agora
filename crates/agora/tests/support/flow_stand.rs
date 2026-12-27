@@ -623,9 +623,15 @@ impl Ground {
             .unwrap();
     }
 
-    /// A machine named `name` with the policy `policy`, its clone of the project, and one agent, linked to `served`.
+    /// A machine named `name` with the policy `policy`, its clone of the project, and one agent that reads its input, linked to `served`.
     pub fn machine(&self, served: &Served, name: &str, policy: &str) -> Machine {
-        let mut machine = self.machine_with(served, name, policy, &[(&self.origin, REMOTE)], &[]);
+        let mut machine = self.machine_with(
+            served,
+            name,
+            policy,
+            &[(&self.origin, REMOTE)],
+            &["--reads".into()],
+        );
         machine.agent = machine.start_agent("");
         machine
     }

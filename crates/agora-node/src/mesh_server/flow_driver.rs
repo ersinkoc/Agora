@@ -1209,6 +1209,84 @@ impl MeshServer {
         }
     }
 
+    /// t-15701: `given`, a flow's give on this node's own board at `at`, never reached its agent because the node ended: its card is open
+    /// again and the flow's run stands at that give again, in one commit, so the flow gives it once more. `false`, with nothing written,
+    /// when the run moved on, or (`counted`) gave this card again too often: the card is then given back as any other.
+    pub(super) fn undo_untyped_give(
+        &self,
+        given: &crate::task_dispatch::Given,
+        at: &crate::task_dispatch::kept::FlowStep,
+        counted: bool,
+    ) -> bool {
+        let (Some(anchor), Some(sha256)) =
+            (&given.anchor, given.leader.as_ref().and_then(|t| t.flow))
+        else {
+            return false;
+        };
+        let (project, task) = (anchor.project.as_str(), given.task_id.as_str());
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            return false;
+        };
+        let Some((kept, before)) = board.flow_by(project, &sha256) else {
+            return false;
+        };
+        if !board.assignment_is_current(task, anchor.revision)
+            || before.given_agent.as_deref() != Some(given.agent.as_str())
+            || (before.task.as_deref() != Some(task) && before.review_task.as_deref() != Some(task))
+        {
+            return false;
+        }
+        let Some((statement, _)) = agora_protocol::flow::record_parts(&kept.statement) else {
+            return false;
+        };
+        let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
+            return false;
+        };
+        let mut after = before.clone();
+        after.given_agent = None;
+        let Some(run) = after.run.as_mut() else {
+            return false;
+        };
+        // Counted before the commit below: one that fails has spent a count, and the card is then given back once sooner.
+        if !run.undelivered(&flow, at.step, at.text, at.tail)
+            || (counted && !self.dispatches().kept.once_more(&sha256, task))
+        {
+            return false;
+        }
+        let taken = [flow_drive::Taken {
+            task: task.to_owned(),
+            step_id: flow.steps[at.step].id.clone(),
+            why: agora_mesh::flow_word::StepWord::NotDelivered,
+            went_back: run.loop_count,
+        }];
+        let steps = StepsTaken {
+            flow: &statement.name,
+            taken: &taken,
+            now_ms: crate::grants::now_ms(),
+        };
+        let edit = super::local_board::AnchorEdit::Restore {
+            task: task.to_owned(),
+            previous: anchor.previous.clone(),
+        };
+        let released = board.give_flow_claim(
+            &self.mesh,
+            project,
+            &before,
+            after,
+            Some(&edit),
+            Some(&steps),
+            |m| Ok(m.task_release(&given.agent, task)),
+        );
+        if let Err(e) = &released {
+            crate::log_line!(
+                "flow: {project}: task {task}: not put back at its give ({})",
+                e.code.as_str()
+            );
+        }
+        released.is_ok()
+    }
+
     /// The claim of a flow's give of card `g.task` for `agent`, as [`Self::dispatch_claim_bound`] makes one on this node's own board
     /// (the same anchor and checks), with the run that records the give in the same commit.
     fn flow_give_claim(
@@ -1338,6 +1416,15 @@ impl MeshServer {
                 Ok(prompt)
             },
         )?;
+        // t-15701: should this node end before the prompt is typed, its next start puts the run back at this give.
+        if let Some(run) = &g.after.run {
+            let step = crate::task_dispatch::kept::FlowStep {
+                step: run.step,
+                text: note.is_some(),
+                tail: tail.is_some(),
+            };
+            self.dispatches().kept.gave(task, revision, step);
+        }
         Ok(DispatchClaim {
             prompt,
             shared: false,
@@ -1363,6 +1450,14 @@ impl MeshServer {
             Some(board) => board.mutate(&self.mesh, project, change),
             None => Err(super::board_unavailable(project)),
         }
+    }
+
+    /// Whether a flow of the machine's own board is about to give card `task`.
+    pub(crate) fn flow_gives_next_for_test(&self, project: &str, task: &str) -> bool {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_ref()
+            .is_some_and(|b| b.flow_gives_next(project, task))
     }
 
     /// Moves an enabled flow of the machine's own board to `state`, as its runner would (a spent budget); `false` if none moved.

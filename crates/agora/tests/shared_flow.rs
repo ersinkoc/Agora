@@ -99,9 +99,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
     );
     for title in ["First", "Second", "Third"] {
-        // This agent does not read its input, so what it is given stays in its terminal: that takes 1 KiB on macOS, and 18 to 22 KB on
-        // Linux (measured), which the first card's prompt fills when it is given the second time. That paste is still on its way when
-        // beta's node ends below.
+        // The first card's prompt is longer than a terminal's input buffer (1 KiB on macOS, about 20 KB on Linux).
         let detail = if title == "First" {
             "word ".repeat(3000)
         } else {
@@ -204,9 +202,15 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             .any(|s| s.starts_with("give · given"))
     });
 
+    // Typed with its Enter, it is no longer among the gives that beta's next start would take back.
+    let untyped = home.join("beta").join("data").join("untyped-gives.json");
+    let waits = |task: &str| {
+        std::fs::read_to_string(&untyped).is_ok_and(|s| s.contains(&format!("\"{task}\"")))
+    };
+    wait("the first prompt typed", || !waits(&first));
+
     // 2. The first report fails the check. The same card is reopened and given to beta over the normal node-to-hub link. Beta's node
-    // ends right after and cuts a paste off, where a terminal's input fills up (not on Windows): the card and its record stand after
-    // the start.
+    // ends right after: the prompt is typed whole first, so the card and its record stand after the start.
     let done = tools.call(
         "task_complete",
         serde_json::json!({"task_id": first, "summary": "first attempt"}),

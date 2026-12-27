@@ -291,12 +291,12 @@ pub(super) fn task_dispatch_claiming(
                                 prompt: claim.prompt.clone(),
                                 given: given.clone(),
                             };
+                            // t-15701: until its Enter is written, which a program that does not read can put off.
+                            dispatches.kept.waits(&given, run);
                             let (mesh, paste) = (Arc::clone(mesh), dispatches.paste());
                             // A full line takes nothing: refused as `agent.queue_full`, and the task given back below.
                             c.then(held.prompt.len(), move |c| {
-                                if let Err(e) = crate::task_dispatch::paste_prompt(c, &held) {
-                                    mesh.paste_failed(&held.given, &e);
-                                }
+                                mesh.paste_given(c, &held);
                                 drop(paste);
                             })
                             .map(|()| (false, 0))
@@ -314,6 +314,8 @@ pub(super) fn task_dispatch_claiming(
                         prompt: claim.prompt.clone(),
                         given: given.clone(),
                     };
+                    // t-15701: known to the node's next start before it waits.
+                    dispatches.kept.waits(&given, run);
                     if dispatches.fill(token, held) {
                         Ok((true, crate::task_dispatch::MAX_HELD))
                     } else {
@@ -323,7 +325,31 @@ pub(super) fn task_dispatch_claiming(
             },
         )
     } else {
-        let sup = ctx.sup();
+        // t-15701: a prompt that will wait in the agent's queue is known to the node's next start before it does, one that goes out now
+        // is not. Which of the two it is may change while the disk is written, with the supervisor's lock let go.
+        let mut sup = ctx.sup();
+        let mut agreed = false;
+        for _ in 0..3 {
+            let waits = !sup.adapter_free(&id);
+            agreed = waits == dispatches.kept.has(&given);
+            if agreed {
+                break;
+            }
+            drop(sup);
+            if waits {
+                dispatches.kept.waits(&given, run);
+            } else {
+                dispatches.kept.settled(&given);
+            }
+            sup = ctx.sup();
+        }
+        if !agreed {
+            crate::log_line!(
+                "task {}: {} turned busy and free too fast; a restart now may not know of its prompt",
+                given.task_id,
+                id.as_str()
+            );
+        }
         if run_moved(&sup, &id, pinned_run) {
             (false, Err(unknown()))
         } else {
@@ -373,6 +399,10 @@ pub(super) fn task_dispatch_claiming(
             return Err(e);
         }
     };
+    // A terminal's paste is still on its way: its line takes the row off ([`crate::mesh_server::MeshServer::paste_given`]).
+    if !queued && !terminal {
+        dispatches.kept.settled(&given);
+    }
     record(queued);
     Ok(v1::CommandOk {
         result: Some(v1::command_ok::Result::TaskDispatch(

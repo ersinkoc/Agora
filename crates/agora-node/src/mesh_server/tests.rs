@@ -3220,6 +3220,24 @@ mod server_tests {
         }
     }
 
+    /// t-15701: a give-back the hub does not find is given up after five such answers over ten minutes, not for many links at once.
+    #[test]
+    fn a_card_the_hub_does_not_find_is_given_up_late() {
+        let start = std::time::Instant::now();
+        let after = |times: u32, secs: u64| {
+            let mut lost = None;
+            for n in 0..times {
+                let at = if n + 1 == times { secs } else { 0 };
+                let now = start + std::time::Duration::from_secs(at);
+                lost = Some(NotFound::once_more(lost, now));
+            }
+            lost.unwrap().for_good()
+        };
+        assert!(!after(50, 60), "a bad line");
+        assert!(!after(4, 3600), "asked too seldom");
+        assert!(after(5, 600));
+    }
+
     #[test]
     fn a_plain_local_board_keeps_claims_for_agents_that_return_and_opens_orphans() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -3246,6 +3264,22 @@ mod server_tests {
         let kept = a.tool("task_create", json!({"title":"kept"}));
         let kept = kept["task_id"].as_str().unwrap().to_owned();
         assert_eq!(a.tool("task_claim", json!({"task_id":kept}))["ok"], true);
+        // t-15701: a card given to it while it was busy, whose prompt still waits when the node ends.
+        server.give_back_untyped_of_last_run(&dir, |_| None);
+        let untold = a.tool("task_create", json!({"title":"untold"}));
+        let untold = untold["task_id"].as_str().unwrap().to_owned();
+        let claim = server
+            .dispatch_claim("p", &AgentId::new("a"), &untold, None)
+            .unwrap();
+        let waiting = crate::task_dispatch::Given {
+            agent: AgentId::new("a"),
+            task_id: untold.clone(),
+            shared: claim.shared,
+            anchor: claim.anchor,
+            leader: None,
+        };
+        assert!(waiting.anchor.is_none(), "a plain board counts no claims");
+        server.dispatches().kept.waits(&waiting, Some([1; 16]));
         let parent = a.tool("task_create", json!({"title":"prerequisite"}));
         let parent = parent["task_id"].as_str().unwrap().to_owned();
         let dependent = a.tool(
@@ -3280,7 +3314,10 @@ mod server_tests {
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
         server.open_local_boards(&dir, "n", &Default::default());
         let mut a = Client::new(&endpoint(&server, "a"));
+        server.give_back_untyped_of_last_run(&dir, |_| Some([1; 16]));
         server.release_unadopted_local_board_claims();
+        let row = a.tool("task_list", json!({"task_id":untold}));
+        assert_eq!(row[0]["status"], "open", "it never heard of this one");
         let row = a.tool("task_list", json!({"task_id":kept}));
         assert_eq!(row[0]["owner"], "a");
         let (_, all) = server.mesh().lock().unwrap().export_tasks();
@@ -5068,9 +5105,10 @@ mod server_tests {
                     .lock()
                     .unwrap()
                     .push(serde_json::from_str(arguments).unwrap());
+                // As the hub answers (`release_failed_dispatch`).
                 done(Ok(BoardReply {
                     shared: true,
-                    result_json: "{}".into(),
+                    result_json: agora_mesh::mcp::ok_tool_result(&json!({"ok": true})).to_string(),
                 }));
             }
         }
@@ -5087,7 +5125,12 @@ mod server_tests {
                 previous: None,
             }),
         };
+        server.give_back_untyped_of_last_run(&dir, |_| None);
         server.give_back_with_reason(&given, DispatchFailureReason::LeaderChanged);
+        // t-15701: the node starts again before it reaches the hub: the give-back is still made, with its reason, whatever runs now.
+        drop(server);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.give_back_untyped_of_last_run(&dir, |_| Some([7; 16]));
         server.give_back(&given);
         let link = Arc::new(ReleaseLink(Mutex::new(Vec::new())));
         server.set_remote(link.clone());
@@ -5097,6 +5140,8 @@ mod server_tests {
             [json!({"task_id": "t-1", "claim_revision": "17"})]
         );
         drop(server);
+        let left = crate::task_dispatch::kept::Kept::default().open(&dir);
+        assert!(left.is_empty(), "the hub took it: {left:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

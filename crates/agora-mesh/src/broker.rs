@@ -4639,6 +4639,16 @@ impl Mesh {
         })
     }
 
+    /// t-15701: tells `to`, the project's leader, that task `task_id` is open again because its agent was busy and the machine's node
+    /// ended before the prompt was typed, with one fixed notice, as [`Self::task_moved_notice`]. Whether it was put in the inbox.
+    pub fn task_untyped_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id} is open again: the agent it was given to was busy, and the node restarted before the agent was told. Give it again if it is still wanted."
+            )
+        })
+    }
+
     /// One fixed notice of kind `task` to `to` that its claim on `task_id` ended, its body `body` of the board's own task id.
     fn claim_ended_notice(
         &mut self,

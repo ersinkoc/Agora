@@ -2557,6 +2557,19 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   of the agent, and every sensitive action the agent later asks for still needs the person (ADR-0020). Like `AgentPrompt` it needs the
   sender's access to the agent (a viewer may not send it; a scoped window needs the project and the agent); on a node with limited
   devices it is in the team default of `signed_commands` and a grant covers it by the agent's own project (ADR-0041).
+  A restart of the node loses neither (t-15701): each dispatch that waits, held or in a structured agent's queue, is a row of
+  `untyped-gives.json` in the data folder (the agent and its run, the task, its claim's revision, the flow; never the prompt), written
+  before it waits and taken off once it is typed with its Enter, or right before it is sent. A crash in the milliseconds after that Enter
+  gives back a card that did go out; one whose prompt was cut off while it was typed is given back too. The next start gives each row's
+  task back at that very claim, unless the agent runs another run by then; so does a give-back that a full disk or an unreachable hub kept
+  from its board (one whose card or agent the hub does not find is given up after five such answers over ten minutes). On the machine's
+  own board a flow's run stands at that give again in the same commit, so the flow gives the card once more by itself (its history says
+  `not_delivered`), at most three times for a card in one run; after that, and always on a shared board, the card counts as given back.
+  The project's leader gets one line in its inbox about a card of the machine's own board that no flow gave. When the file cannot be read
+  or written the log says so and gives go on. When a row cannot be taken off, the whole file is removed: a start before the next change
+  finds none of the others either, and that change writes them anew. An older node ignores the file and leaves it: after a time on an
+  older release, the next start of a newer one may give back a card whose agent was told of it by hand meanwhile, in the same run and
+  under the same claim (a known limit).
 - **`by_user`** is written by the hub from the window's sign-in; whatever a client puts there is replaced. The node cannot tell a command
   the hub carried from one sent on its own control socket (the uplink runs the hub's commands through that socket), so a local process
   that can open the socket can write any `by_user`. The hub's audit row of the command is the record of who asked; the event carries

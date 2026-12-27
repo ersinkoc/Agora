@@ -772,7 +772,7 @@ impl MeshServer {
                     .unwrap_or_else(|e| e.into_inner()),
             );
             for failed in &pending {
-                self.give_back_with_reason(&failed.given, failed.reason);
+                self.give_back_again(&failed.given, failed.reason, failed.lost);
             }
         }
     }
@@ -3048,9 +3048,23 @@ impl MeshServer {
         crate::unread_keys::keys(self.unread_salt.get(), &unread.items)
     }
 
+    /// Pastes `held`'s prompt, on its terminal's input line. Its row on disk goes once the text and the Enter are written (t-15701): with
+    /// less than that the agent was not told, so the node's next start gives the card back, unless the agent runs another run by then.
+    pub(crate) fn paste_given(
+        &self,
+        c: &crate::terminal::InputHandle,
+        held: &crate::task_dispatch::Held,
+    ) {
+        match crate::task_dispatch::paste_prompt(c, held) {
+            Ok(true) => self.dispatches().kept.settled(&held.given),
+            Ok(false) => {}
+            Err(e) => self.paste_failed(&held.given, &e),
+        }
+    }
+
     /// The paste of `given`'s prompt failed: its terminal is gone, and the card is given back. A node that stops cuts off a paste its
     /// program did not read ([`crate::task_dispatch::Dispatches::cut_pastes_off`]): the agent runs on with its holder, perhaps with part of
-    /// the text, so the card and its record stay (t-15678).
+    /// the text, so the card, its record and its row on disk stay, for the next start (t-15678, t-15701).
     pub(crate) fn paste_failed(&self, given: &crate::task_dispatch::Given, e: &io::Error) {
         let stays = self.dispatches().pastes_cut_off();
         crate::log_line!(
@@ -3058,7 +3072,7 @@ impl MeshServer {
             given.task_id,
             given.agent.as_str(),
             if stays {
-                "the node stops, so the task stays with it"
+                "the node stops, so its next start gives the task back"
             } else {
                 "the task is given back"
             }
@@ -3080,6 +3094,16 @@ impl MeshServer {
         &self,
         given: &crate::task_dispatch::Given,
         reason: agora_protocol::v1::DispatchFailureReason,
+    ) {
+        self.give_back_again(given, reason, None);
+    }
+
+    /// [`Self::give_back_with_reason`]; `lost`: the hub answered before that it does not find the card or its agent.
+    fn give_back_again(
+        &self,
+        given: &crate::task_dispatch::Given,
+        reason: agora_protocol::v1::DispatchFailureReason,
+        lost: Option<NotFound>,
     ) {
         crate::log_line!(
             "task {}: given back from {}, claim {} ({reason:?})",
@@ -3115,16 +3139,26 @@ impl MeshServer {
             }
         };
         let queue = Arc::clone(&self.failed_dispatches);
-        let pending = FailedDispatch {
-            given: given.clone(),
-            reason,
-        };
-        let defer = move || {
+        let (dispatches, settled) = (Arc::clone(&self.dispatches), given.clone());
+        let pending = given.clone();
+        let kept = Arc::clone(&self.dispatches);
+        let defer = move |lost| {
+            let pending = FailedDispatch {
+                given: pending,
+                reason,
+                lost,
+            };
+            kept.kept.not_taken(&pending.given, reason);
             const MAX_FAILED_DISPATCHES: usize = 128;
             let mut rows = queue.lock().unwrap_or_else(|e| e.into_inner());
             if !rows.iter().any(|row| row.given == pending.given) {
                 if rows.len() == MAX_FAILED_DISPATCHES {
-                    rows.remove(0);
+                    // Its row on disk stays: the node's next start tries it again.
+                    let oldest = rows.remove(0);
+                    crate::log_line!(
+                        "task {}: its give-back waits for the node's next start, too many wait for the hub",
+                        oldest.given.task_id
+                    );
                 }
                 rows.push(pending);
             }
@@ -3143,13 +3177,98 @@ impl MeshServer {
                 &args.to_string(),
                 reason,
                 Box::new(move |result| match released(&result) {
-                    Released::Yes => forget(),
-                    Released::No => {}
-                    Released::Unknown => defer(),
+                    Released::Yes => {
+                        forget();
+                        dispatches.kept.settled(&settled);
+                    }
+                    Released::No => dispatches.kept.settled(&settled),
+                    // A card that is gone is told apart from an agent not known yet only by its staying so.
+                    Released::NotFound => {
+                        let lost = NotFound::once_more(lost, std::time::Instant::now());
+                        if lost.for_good() {
+                            dispatches.kept.settled(&settled);
+                        } else {
+                            defer(Some(lost));
+                        }
+                    }
+                    Released::Unknown => defer(lost),
                 }),
             );
         } else {
-            defer();
+            defer(lost);
+        }
+    }
+
+    /// t-15701: the node's start, once the agents that go on are taken up: the cards whose prompts still waited when the last run of the
+    /// node ended are given back at those very claims, with the give-backs their boards could not take. `run_of`: the run an agent
+    /// runs now. A row of another run is dropped (that claim ended with its run). From here on both are kept in `data`.
+    pub(crate) fn give_back_untyped_of_last_run(
+        &self,
+        data: &Path,
+        run_of: impl Fn(&AgentId) -> Option<[u8; 16]>,
+    ) {
+        for row in self.dispatches().kept.open(data) {
+            let (given, reason) = row.given();
+            if !row.stands_for(run_of(&given.agent)) {
+                self.dispatches().kept.settled(&given);
+                continue;
+            }
+            crate::log_line!(
+                "task {}: its prompt had not reached {} when the node ended; given back",
+                given.task_id,
+                given.agent.as_str()
+            );
+            if row
+                .step()
+                .is_some_and(|at| self.undo_untyped_give(&given, at, true))
+            {
+                self.dispatches().kept.settled(&given);
+                continue;
+            }
+            if given.shared || given.leader.is_some() || !row.waited() {
+                self.give_back_with_reason(&given, reason);
+                continue;
+            }
+            // Given by the leader or a person, on this node's own board: nobody else gives it again, so the leader hears of it.
+            if self.dispatch_release_with_anchor(
+                &given.agent,
+                &given.task_id,
+                given.anchor.as_ref(),
+            ) {
+                self.tell_leader_untyped(&given);
+            }
+        }
+        let in_hand: Vec<(String, String)> = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let flows = boards.iter().flat_map(|b| {
+                let projects = b.flow_projects().into_iter();
+                projects.flat_map(|p| b.flows_of(&p))
+            });
+            flows
+                .flat_map(|(kept, rt)| {
+                    let hash = crate::device_trust::hex(&kept.sha256);
+                    let cards = [rt.task, rt.review_task].into_iter().flatten();
+                    cards.map(move |task| (hash.clone(), task))
+                })
+                .collect()
+        };
+        self.dispatches()
+            .kept
+            .forget_counts(|flow, task| in_hand.iter().any(|(f, t)| f == flow && t == task));
+    }
+
+    fn tell_leader_untyped(&self, given: &crate::task_dispatch::Given) {
+        let Some(anchor) = &given.anchor else { return };
+        let team = self.local_team(&anchor.project);
+        let Some((leader, _)) = team.leader() else {
+            return;
+        };
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if mesh
+            .agent_info(&leader.agent)
+            .is_some_and(|a| a.node == leader.node.as_str())
+        {
+            mesh.task_untyped_notice(&leader.agent, &given.task_id, now_ms());
         }
     }
 
@@ -3955,6 +4074,15 @@ impl MeshServer {
         task_id: &str,
         anchor: Option<&crate::task_dispatch::DispatchAnchor>,
     ) -> bool {
+        // t-15701: what the node's next start knows of this claim.
+        let given = crate::task_dispatch::Given {
+            agent: agent.clone(),
+            task_id: task_id.to_owned(),
+            shared: false,
+            anchor: anchor.cloned(),
+            leader: None,
+        };
+        let kept = &self.dispatches().kept;
         let project = anchor.map(|a| a.project.clone()).or_else(|| {
             let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.agent_info(agent)
@@ -3971,6 +4099,7 @@ impl MeshServer {
                 if anchor
                     .is_some_and(|anchor| !boards.assignment_is_current(task_id, anchor.revision))
                 {
+                    kept.settled(&given);
                     return false;
                 }
                 let edit = anchor.map(|anchor| local_board::AnchorEdit::Restore {
@@ -3980,8 +4109,15 @@ impl MeshServer {
                 match boards.mutate_with_anchor(&self.mesh, &project, edit.as_ref(), |m| {
                     Ok(m.task_release(agent, task_id))
                 }) {
-                    Ok(released) => return released,
+                    Ok(released) => {
+                        kept.settled(&given);
+                        return released;
+                    }
                     Err(error) => {
+                        kept.not_taken(
+                            &given,
+                            agora_protocol::v1::DispatchFailureReason::Unspecified,
+                        );
                         crate::log_line!(
                             "local board: could not commit dispatch release: {}",
                             error.code.as_str()
@@ -4000,6 +4136,7 @@ impl MeshServer {
             }
             return false;
         }
+        kept.settled(&given);
         self.mesh
             .lock()
             .unwrap_or_else(|e| e.into_inner())

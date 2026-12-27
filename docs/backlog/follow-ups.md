@@ -847,3 +847,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
   then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
   Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.
+- **A card open again after a restart does not say why** (t-15701, 2026-12-27). On a machine's own board the leader gets a line in its inbox
+  and the node's log names the card, but the card's history holds only flows' lines. A leader whose session is not running at that moment
+  misses the line.
+- **`restart_adapter_in` drops the agent's waiting turns without a word** (from reading, t-15678, 2026-12-26). Every restart today passes the
+  exit first, which empties them; one that did not would leave a flow's card claimed with nothing sent.
+- **A flow's message to the leader is lost when the node ends right after the step's commit** (from reading, t-15677, 2026-12-27). A message
+  that could not be delivered is tried again, but only from the running node's memory (`agora_mesh::flow_stand::Standing::owe`); the card
+  shows the state all the same.

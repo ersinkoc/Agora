@@ -293,6 +293,35 @@ impl RunState {
         }
     }
 
+    /// t-15701: the prompt of the run's last give never reached its agent (the writer's machine ended first), and its card is open again:
+    /// the run stands at that give again. `give` is the give's step in `flow`, `text` and `tail` say what its note carried. `false`,
+    /// with nothing changed, when the run does not stand right behind that give, or the give's own edge does more than lead on to the
+    /// next step: the card then counts as given back.
+    pub fn undelivered(&mut self, flow: &Flow, give: usize, text: bool, tail: bool) -> bool {
+        let Some(Kind::Give { next, .. }) = flow.steps.get(give).map(|s| &s.kind) else {
+            return false;
+        };
+        if next.to <= give || next.note.is_some() || next.tail {
+            return false;
+        }
+        match self.phase {
+            Phase::Given { .. } if self.step == give => {}
+            Phase::At | Phase::Waiting { .. } if self.step == next.to => {
+                self.steps_used = self.steps_used.saturating_sub(1);
+            }
+            _ => return false,
+        }
+        self.step = give;
+        self.phase = Phase::At;
+        if text || tail {
+            self.carried = Some(Note {
+                text: self.last_note.clone().filter(|_| text),
+                tail: self.tail.clone().filter(|_| tail),
+            });
+        }
+        true
+    }
+
     /// [`Runner::lost`], for a writer that reads its runs back before it has the flow at hand.
     pub fn lose_check(&mut self) {
         self.end_check(Pause::CheckLost);
@@ -1455,6 +1484,22 @@ next = "take"
         );
         assert_eq!(run.carried, None);
         assert!(!run.sent_back);
+        // t-15701: that give never reached its agent, whether or not the run already waits for its report: it stands there again with
+        // the note, and the step it had taken since is not counted.
+        let (give, note) = (run.step, run.last_note.clone());
+        let mut early = run.clone();
+        r.advance(&mut run, task(TaskFact::Held), &mut used, NOW);
+        assert!(matches!(run.phase, Phase::Waiting { .. }));
+        let used_before = early.steps_used;
+        for run in [&mut early, &mut run] {
+            assert!(!run.clone().undelivered(&flow, give + 1, true, true));
+            assert!(run.undelivered(&flow, give, true, true));
+            assert_eq!((run.step, &run.phase), (give, &Phase::At));
+            assert_eq!(run.steps_used, used_before);
+            let carried = run.carried.as_ref().unwrap();
+            assert_eq!((&carried.text, &carried.tail), (&note, &run.tail));
+        }
+        assert_eq!(early, run);
     }
 
     /// t-15587: wherever the branch stands, passed goes on to the review and failed goes back: above its check, and below it with the

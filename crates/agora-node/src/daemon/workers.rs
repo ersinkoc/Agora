@@ -1635,7 +1635,7 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 /// #1119 item 2: until when, from the start of a stop, the supervisor's lock is tried again after [`LOCK_WAIT`] (and what does not need
 /// it was written). The readers then still get at least `LOCK_WAIT + DRAIN_WAIT - LOCK_RETRY_UNTIL` (1 s), and the loop [`LOOP_WAIT`]:
-/// 4 s in all at most, under `agora node`'s 5 s stop deadline.
+/// 4 s in all at most, under `agora node`'s 5 s stop deadline ([`PASTE_WAIT`] is within the first second).
 pub const LOCK_RETRY_UNTIL: Duration = Duration::from_secs(2);
 
 /// t-15678: how long a node that stops waits at most for the commands that run and the prompts being pasted, before it lets go of a
@@ -1658,7 +1658,7 @@ pub const DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 /// What an adapter's event changes in its conversation (and the mesh's view of it), as the supervision loop and a clean stop's drain
 /// (ADR-0104 O2) both record it. Approval requests, ends and restarts are the loop's own.
-pub(super) fn chat_event(
+pub(crate) fn chat_event(
     chat: &crate::chat::ChatBoard,
     mesh: &crate::mesh_server::MeshServer,
     e: &SupervisorEvent,
@@ -1680,6 +1680,10 @@ pub(super) fn chat_event(
         // #908: a queued prompt became the turn: its entry takes the time it went (the wall clock now, not the tick's, which is older
         // than what this tick already said).
         SupervisorEvent::PromptSending { agent, tag } => {
+            // t-15701: a prompt that became the turn after this round's look at the queue still has its row.
+            if let Some(g) = mesh.dispatches().queued_as(agent, *tag) {
+                mesh.dispatches().kept.settled(&g);
+            }
             chat.sending(agent, *tag, crate::daemon::now_ms());
         }
         // ADR-0090: a queued prompt went out (or could not), or was lost with its adapter.
@@ -1791,9 +1795,7 @@ pub(crate) fn deliver_held(
     // task is given back as for a paste that cannot start.
     let (mesh, h, paste) = (Arc::clone(mesh), h.clone(), mesh.dispatches().paste());
     c.then(h.prompt.len(), move |c| {
-        if let Err(e) = crate::task_dispatch::paste_prompt(c, &h) {
-            mesh.paste_failed(&h.given, &e);
-        }
+        mesh.paste_given(c, &h);
         drop(paste);
     })
     .is_ok()

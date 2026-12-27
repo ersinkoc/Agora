@@ -2699,7 +2699,9 @@ enum Released {
     Yes,
     /// Refused for good: the claim is over, or another's.
     No,
-    /// No answer, or one that says nothing of the claim (the hub has not heard of the agent yet, its store failed): asked again.
+    /// The hub does not know the card, or has not heard of its agent since the link is up: asked again, a few times.
+    NotFound,
+    /// No answer, or one that says nothing of the claim (its store failed, it cannot be read): asked again.
     Unknown,
 }
 
@@ -2712,9 +2714,11 @@ fn released(answer: &Result<BoardReply, BoardError>) -> Released {
     match tool_text(&result) {
         Some((text, true)) => match tool_error(text).map(|e| e.code) {
             Some(ErrorCode::TaskNotOwner | ErrorCode::ProtocolInvalidMessage) => Released::No,
+            Some(ErrorCode::TaskNotFound) => Released::NotFound,
             _ => Released::Unknown,
         },
-        _ => Released::Yes,
+        Some((_, false)) => Released::Yes,
+        None => Released::Unknown,
     }
 }
 
@@ -2763,4 +2767,32 @@ mod transfer_tests;
 struct FailedDispatch {
     given: crate::task_dispatch::Given,
     reason: agora_protocol::v1::DispatchFailureReason,
+    /// The hub's answers so far that it does not find the card or its agent.
+    lost: Option<NotFound>,
+}
+
+/// t-15701: how often, and for how long, the hub did not find a give-back's card or agent. It says the same of a card that is gone and
+/// of an agent it has not heard of yet, so only its staying so tells: a bad line can bring many links in a minute.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotFound {
+    times: u32,
+    first: std::time::Instant,
+    last: std::time::Instant,
+}
+
+impl NotFound {
+    const TIMES: u32 = 5;
+    const FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+    fn once_more(before: Option<Self>, now: std::time::Instant) -> Self {
+        Self {
+            times: before.map_or(0, |b| b.times).saturating_add(1),
+            first: before.map_or(now, |b| b.first),
+            last: now,
+        }
+    }
+
+    fn for_good(self) -> bool {
+        self.times >= Self::TIMES && self.last.duration_since(self.first) >= Self::FOR
+    }
 }

@@ -250,6 +250,13 @@ fn main() -> ExitCode {
             }
             // ADR-0118: a hooks settings file, as Claude Code takes one (`[hooks] flag`); frames with `hook` run its commands.
             "--settings" => settings = args.next(),
+            // Reads its terminal all along, as an agent does; without it a long paste stays in the terminal's input.
+            "--reads" => {
+                std::thread::spawn(|| {
+                    let _raw = agora_platform::RawMode::enable();
+                    let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                });
+            }
             // ADR-0158: read by the relay (above), which is already running.
             "--relay" | "--relay-config" => {}
             "--mcp-config" | "--relay-bridge" | "--session-id" | "--record-input" => {

@@ -68,6 +68,8 @@ words! {
     Next = "next",
     /// The run ended: the person returned the work and the flow has no way on for that.
     Returned = "returned",
+    /// A give the agent never got, as its machine's node ended first: the card is open and the flow gives it again.
+    NotDelivered = "not_delivered",
     /// No way on: the leader was told.
     Blocked = "blocked",
     /// The run ended: the task left the flow.
