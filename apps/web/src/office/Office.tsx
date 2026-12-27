@@ -886,8 +886,10 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
               {!walking && !route && <button type="button" className="kit-btn kit-btn--sm office-button office-narrow-only" aria-expanded={fieldsOpen}
                 aria-controls={fieldsId} onClick={() => setFieldsOpen((open) => !open)}>{t('office-fields')}</button>}
               {!walking && messagesToggle}
-              {viewActions.map((action) => <button key={action.key} type="button" className={`kit-btn kit-btn--sm office-button office-wide-only${action.key === 'motion' ? ' office-motion' : ''}`}
-                aria-pressed={action.pressed} onClick={action.run}>{action.label}</button>)}
+              <div className="office-camera-buttons office-wide-only">
+                {viewActions.map((action) => <button key={action.key} type="button" className={`kit-btn kit-btn--sm office-button${action.key === 'motion' ? ' office-motion' : ''}`}
+                  aria-pressed={action.pressed} onClick={action.run}>{action.label}</button>)}
+              </div>
               {/* t-3145: a narrow stage folds the camera's buttons into one menu, so they leave the campus room. */}
               <Menu label={t('office-view-menu')} className="kit-btn kit-btn--sm office-button office-narrow-only" align="end"
                 items={() => viewActions.map((action): MenuItem => ({ label: action.label, run: action.run }))}>{t('office-view-menu')}</Menu>

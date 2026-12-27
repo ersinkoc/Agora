@@ -54,6 +54,7 @@
     {"id": "place.machines", "steps": [{"place": "Machines"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "place.map", "steps": [{"place": "Map"}], "expect": "main[data-place=\"office\"]"},
     {"id": "place.map.3d", "steps": [{"hash": "#/office"}], "expect": ".office-viewport canvas", "wait": 20000},
+    {"id": "place.map.camera-controls", "steps": [{"hash": "#/office"}], "expect": ".office-camera-buttons button:has-text('Reset view'):visible", "wait": 20000},
     {"id": "place.map.machine-colour", "steps": [{"hash": "#/office"}], "expect": ".office-building-tag[data-office-colour][data-online=true]:visible", "wait": 20000},
     {"id": "place.map.campus-working", "steps": [{"hash": "#/office"}], "expect": ".office:has(.office-viewport canvas) .office-campus-summary span:nth-child(2):has-text('working')", "wait": 20000},
     {"id": "place.map.plan", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('Plan')"}], "expect": ".office[data-plan] .office-machine", "wait": 20000},

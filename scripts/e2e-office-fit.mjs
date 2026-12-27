@@ -131,6 +131,36 @@ try {
       await ctx.close();
     }, tally);
   }
+  // t-15922: at 1440 px the two panels leave about 700 px for the scene. In Turkish, with
+  // motion reduced, Full screen used to be the only control left on a second row.
+  await net.part('Turkish Office controls', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'tr', reducedMotion: 'reduce' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}/?office-fleet=m5#/office`);
+      await page.locator('.office-machine').first().waitFor();
+      await page.locator('.approval-req').first().waitFor();
+      await page.locator('.office-building-tag').first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (!await page.evaluate(() => document.fullscreenEnabled)) {
+        console.log('Turkish Full screen at 1440: skipped (fullscreen unavailable)');
+        return;
+      }
+      const full = page.getByRole('button', { name: 'Tam ekran', exact: true });
+      await full.waitFor();
+      const bounds = await full.evaluate((button) => {
+        const bar = button.closest('.office-actions');
+        const rect = button.getBoundingClientRect();
+        const stage = bar.closest('.office-stage').getBoundingClientRect();
+        const items = [...bar.querySelectorAll('button, label')].filter((el) => el.offsetWidth);
+        const row = items.filter((el) => Math.abs(el.getBoundingClientRect().top - rect.top) < 3);
+        return { width: stage.width, alone: row.length === 1, outside: rect.left < stage.left || rect.right > stage.right };
+      });
+      if (bounds.alone || bounds.outside) fail('Turkish Full screen at 1440: ' + JSON.stringify(bounds));
+    } finally {
+      await ctx.close();
+    }
+  }, tally);
 } finally {
   await browser.close();
   await server.close();
