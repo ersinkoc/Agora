@@ -536,12 +536,18 @@ fn the_owner_opens_a_machine_joins_the_numbers_match_and_the_node_connects() {
         let mut files = Vec::new();
         files_under(&machine, &mut files);
         files_under(&logs, &mut files);
+        // A copy of the built program (the browser helper) holds number tables where any six digits can stand by chance.
+        let program = std::fs::read(AGORA).unwrap();
         for f in files {
             let bytes = std::fs::read(&f).unwrap_or_default();
             let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
             assert!(!has(&on_machine), "the number is in {f:?}");
-            // The digits alone are checked where the files are text (a database may hold any six digits by chance).
-            if !f.to_string_lossy().ends_with(".db") && f.extension().is_none_or(|e| e != "wal") {
+            // The digits alone are checked where the files are text (a database may hold any six digits by chance), and in no copy of
+            // the program, which was built before the number was drawn.
+            if !f.to_string_lossy().ends_with(".db")
+                && f.extension().is_none_or(|e| e != "wal")
+                && bytes != program
+            {
                 let in_data = f.starts_with(machine.join("data"));
                 assert!(in_data || !has(&digits), "the digits are in {f:?}");
             }

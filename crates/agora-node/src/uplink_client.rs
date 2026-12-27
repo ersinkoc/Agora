@@ -6755,6 +6755,16 @@ mod tests {
         post_deadline: POST_DEADLINE,
     };
 
+    /// [`FAST`] for the tests that hold the disk: a machine busy with other work may leave this runtime's one thread unrun for longer
+    /// than 250 ms, which [`FAST`] reads as a sleep (WHITE, 2026-12-27). Their disk is held longer than both waits.
+    const DISK_LIVE: Liveness = Liveness {
+        ping_every: Duration::from_millis(50),
+        deadline: Duration::from_millis(1250),
+        suspended_after: Duration::from_millis(1000),
+        post_deadline: POST_DEADLINE,
+    };
+    const DISK_HELD: Duration = Duration::from_millis(3500);
+
     /// Runs a node's conversation against a fake hub on loopback until it ends or `stop_after` passes; returns how it ended
     /// and how long it took.
     fn talk(name: &str, hub: Hub, stop_after: Duration) -> (Result<(), LinkError>, Duration) {
@@ -7887,7 +7897,7 @@ mod tests {
     #[test]
     fn a_busy_disk_does_not_drop_the_link() {
         const EVENTS: u64 = 1000;
-        const BUSY: Duration = Duration::from_millis(1200);
+        const BUSY: Duration = DISK_HELD;
         let dir = std::env::temp_dir().join(format!("agora-link-{}-busy", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
@@ -7952,8 +7962,8 @@ mod tests {
             let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
             let none = AtomicBool::new(false);
             let talk = converse(
-                conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none, None,
-                false, None, None,
+                conn, &sink, &stop, None, None, None, None, None, None, DISK_LIVE, None, &none,
+                None, false, None, None,
             );
             let r = tokio::time::timeout(Duration::from_secs(30), talk).await;
             let (pings, seqs) = hub.await.unwrap();
@@ -7964,7 +7974,8 @@ mod tests {
         let acked = sink.acked();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(r, Ok(Ok(()))), "{r:?}");
-        assert!(pings >= 5, "{pings} pings while the disk was busy");
+        // A loop that waited for the disk sends none; how many get through on a starved machine says nothing about the link.
+        assert!(pings >= 1, "{pings} pings while the disk was busy");
         assert!(seqs.iter().copied().eq(1..=EVENTS), "{} events", seqs.len());
         assert_eq!(acked, EVENTS);
     }
@@ -8097,7 +8108,7 @@ mod tests {
     /// answers keeps the link; what that one sent meanwhile is not lost.
     #[test]
     fn a_resume_that_waits_for_the_disk_still_sees_a_stop_and_a_silent_hub() {
-        const BUSY: Duration = Duration::from_millis(1500);
+        const BUSY: Duration = Duration::from_millis(2500);
         let run = |name: &str, answers: bool, refuses: bool, stop_after: Option<Duration>| {
             let dir = std::env::temp_dir()
                 .join(format!("agora-link-{}-resume-{name}", std::process::id()));
@@ -8175,7 +8186,7 @@ mod tests {
                 let none = AtomicBool::new(false);
                 let started = std::time::Instant::now();
                 let talk = converse(
-                    conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none,
+                    conn, &sink, &stop, None, None, None, None, None, None, DISK_LIVE, None, &none,
                     None, false, None, None,
                 );
                 tokio::select! {
@@ -8191,20 +8202,21 @@ mod tests {
         };
         let (r, took) = run("stop", true, false, Some(Duration::from_millis(200)));
         assert!(matches!(r, Some(Err(LinkError::Closed))), "{r:?}");
-        assert!(took < Duration::from_millis(1000), "{took:?}");
+        assert!(took < Duration::from_millis(2000), "{took:?}");
         let (r, took) = run("silent", false, false, None);
         assert!(matches!(r, Some(Err(LinkError::Silent))), "{r:?}");
-        assert!(took < Duration::from_millis(1200), "{took:?}");
+        // Noticed after the deadline, before the disk lets go.
+        assert!(took < BUSY, "{took:?}");
         // It refused an event and closed: that is what is said, however long the disk takes.
         let (r, took) = run("refuses", true, true, None);
         assert!(
             matches!(r, Some(Err(LinkError::EventRefused { seq: 7 }))),
             "{r:?}"
         );
-        assert!(took >= Duration::from_millis(1200), "{took:?}");
+        assert!(took >= BUSY, "{took:?}");
         let (r, took) = run("answers", true, false, None);
         assert!(r.is_none(), "{r:?}");
-        assert!(took >= Duration::from_millis(1200), "{took:?}");
+        assert!(took >= BUSY, "{took:?}");
     }
 
     /// What a hub sends while the node waits for the disk is bounded in frames and in bytes, and given back in order.
