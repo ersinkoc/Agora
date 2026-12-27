@@ -31,6 +31,41 @@ impl Actions {
         }
     }
 
+    /// The existing t key in shared task details. A fresh claim never becomes an edit.
+    pub fn detail_command(
+        self,
+        project: &str,
+        card: &Card,
+        revision: u64,
+        stage: bool,
+    ) -> Option<Command> {
+        if card.column == super::Column::Doing {
+            return self.take_back(project, &card.task_id, revision);
+        }
+        // A flow may have parked the card while it was already in To do. Sending
+        // the stage again is how the person clears that release reason.
+        (self.create
+            && self.read
+            && stage
+            && revision == 0
+            && card.column == super::Column::Backlog
+            && card.fields.as_ref().is_some_and(|fields| {
+                !fields.archived
+                    && fields.released_by == "flow"
+                    && fields.release_reason == "blocked"
+            }))
+        .then(|| {
+            Command::BoardEdit(BoardEdit {
+                project_id: project.to_owned(),
+                edit: Some(Edit::Change(agora_protocol::v1::BoardTaskChange {
+                    task_id: card.task_id.clone(),
+                    stage: Some(agora_protocol::v1::TaskStage::Todo as i32),
+                    ..Default::default()
+                })),
+            })
+        })
+    }
+
     pub fn take_back(self, project: &str, task: &str, revision: u64) -> Option<Command> {
         (self.take_back && revision != 0).then(|| {
             Command::TaskTakeBack(TaskTakeBack {
@@ -658,6 +693,62 @@ mod tests {
             Some(Command::TaskTakeBack(request))
                 if request.project_id == "p" && request.task_id == "t-2" && request.claim_revision == 73
         ));
+    }
+
+    #[test]
+    fn only_a_shared_owner_can_give_a_parked_card_back_to_the_flow_even_from_to_do() {
+        use agora_protocol::v1::{BoardTaskChange, Snapshot, TaskFields, TaskSnapshot, TaskStage};
+        let snapshot = Snapshot {
+            tasks: vec![TaskSnapshot {
+                project_id: "p".into(),
+                task_id: "t-2".into(),
+                title: "Work".into(),
+                fields: Some(TaskFields {
+                    released_by: "flow".into(),
+                    release_reason: "blocked".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let board = crate::board::board(&snapshot, "p", &[], &|id, _| id.to_owned());
+        let mut card = board.cards()[0].1.clone();
+        let owner = Actions::from_hub(PersonRole::Owner, false, true, true);
+        for stage in [TaskStage::Unspecified, TaskStage::Todo] {
+            card.fields.get_or_insert_default().stage = stage as i32;
+            assert_eq!(
+                owner.detail_command("p", &card, 0, true),
+                Some(Command::BoardEdit(BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Change(BoardTaskChange {
+                        task_id: "t-2".into(),
+                        stage: Some(TaskStage::Todo as i32),
+                        ..Default::default()
+                    }))
+                }))
+            );
+        }
+        for unavailable in [
+            Actions::from_hub(PersonRole::Member, false, true, true),
+            Actions::from_hub(PersonRole::Owner, true, true, true),
+            Actions::from_hub(PersonRole::Owner, false, false, true),
+            Actions::from_hub(PersonRole::Owner, false, true, false),
+        ] {
+            assert!(unavailable.detail_command("p", &card, 0, true).is_none());
+        }
+        assert!(owner.detail_command("p", &card, 0, false).is_none());
+        assert!(owner.detail_command("p", &card, 73, true).is_none());
+        card.column = super::super::Column::Doing;
+        assert_eq!(
+            owner.detail_command("p", &card, 73, false),
+            owner.take_back("p", "t-2", 73)
+        );
+        card.column = super::super::Column::Backlog;
+        card.fields.get_or_insert_default().released_by = "agent-1".into();
+        assert!(owner.detail_command("p", &card, 0, true).is_none());
+        card.fields = None;
+        assert!(owner.detail_command("p", &card, 0, true).is_none());
     }
 
     /// t-6684: a card in a flow shows the flow, its state, the step, how many times it went back and the last note, as plain bounded

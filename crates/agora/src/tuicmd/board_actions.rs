@@ -326,13 +326,15 @@ pub(super) fn details(
         key!("tui-task-detail-title"),
         &[("title", Arg::Str(title.clone()))],
     )];
-    let take_back = card
-        .filter(|card| card.column == board::Column::Doing)
-        .and_then(|_| {
-            board
-                .task_actions
-                .take_back(&board.project_id, &task_id, data.claim_revision)
-        });
+    let action = card.and_then(|card| {
+        board.task_actions.detail_command(
+            &board.project_id,
+            card,
+            data.claim_revision,
+            session.supports(agora_protocol::handshake::BOARD_STAGE_V1),
+        )
+    });
+    let give_back = matches!(action, Some(WireCommand::BoardEdit(_)));
     let team = ask.c.snapshot.as_ref().and_then(|snapshot| {
         snapshot.team.iter().find(|team| {
             team.local_board_node_id.is_empty()
@@ -341,7 +343,9 @@ pub(super) fn details(
     });
     let body = tasks::detail_lines(card, &data, team, now_ms(), &owner, &text);
     let foot = vec![say.text(
-        if take_back.is_some() {
+        if give_back {
+            key!("tui-task-detail-flow-keys")
+        } else if action.is_some() {
             key!("tui-task-detail-owner-keys")
         } else {
             key!("tui-task-detail-keys")
@@ -358,16 +362,20 @@ pub(super) fn details(
             Some(b'k') => top = top.saturating_sub(1),
             Some(b' ') => top = top.saturating_add(room),
             Some(b'b') => top = top.saturating_sub(room),
-            Some(b't') if take_back.is_some() => break,
+            Some(b't') if action.is_some() => break,
             Some(b'q' | 0x1b | 3) | None => return Outcome::cancel(),
             _ => {}
         }
     }
-    let Some(command) = take_back else {
+    let Some(command) = action else {
         return Outcome::cancel();
     };
     let prompt = say.text(
-        key!("tui-task-take-back-confirm"),
+        if give_back {
+            key!("tui-task-flow-return-confirm")
+        } else {
+            key!("tui-task-take-back-confirm")
+        },
         &[("title", Arg::Str(title))],
     );
     confirm(
@@ -376,7 +384,11 @@ pub(super) fn details(
         ask,
         prompt,
         command,
-        key!("tui-task-taken-back"),
+        if give_back {
+            key!("tui-task-flow-returned")
+        } else {
+            key!("tui-task-taken-back")
+        },
     )
 }
 
