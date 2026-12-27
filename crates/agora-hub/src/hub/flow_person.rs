@@ -647,6 +647,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let _ = hub.board_call("n2", &call("task_create", r#"{"title":"First"}"#), now);
+        super::super::tests::hub_tests::all_to_do(&hub, now);
         let flow = format!(
             "format = 1\nname = \"triage\"\nslots = []\n\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"tell\"\n\n\
              [[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"person\"\ntext = \"{TEXT}\"\nnext = \"lead\"\n\n\

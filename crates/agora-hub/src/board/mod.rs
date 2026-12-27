@@ -952,6 +952,18 @@ impl Boards {
         now_ms: u64,
         through: u64,
     ) -> Option<Vec<u8>> {
+        self.snapshot_at(project, now_ms, through, None)
+    }
+
+    /// [`Self::snapshot_through`] with the hub's own event `hub_seq`, the last one stored with it in one transaction (t-15684): a log
+    /// that says more of this board than that event is ahead of it, as on a copy taken over between its events and its tables.
+    pub(crate) fn snapshot_at(
+        &self,
+        project: &str,
+        now_ms: u64,
+        through: u64,
+        hub_seq: Option<u64>,
+    ) -> Option<Vec<u8>> {
         use agora_mesh::broker::TaskStatus;
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get(project)?;
@@ -1031,6 +1043,9 @@ impl Boards {
         }
         if let Some(positions) = positions {
             stored["positions"] = json!(positions);
+        }
+        if let Some(seq) = hub_seq {
+            stored["hub_seq"] = json!(seq);
         }
         // ADR-0155 (t-2931 slice 3a): the project's team, which an older hub ignores.
         let team = mesh.team(project);

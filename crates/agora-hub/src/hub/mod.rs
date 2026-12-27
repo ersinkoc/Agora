@@ -32,6 +32,8 @@ mod board_keys;
 mod board_recover;
 mod boards;
 pub(crate) mod broadcast;
+#[cfg(test)]
+mod flow_faults_tests;
 mod flow_person;
 mod flows;
 mod github_drafts;
@@ -641,6 +643,20 @@ impl AuditLoss {
             } else {
                 crate::log_line!("audit.{part}[action={action},count={count}]");
             }
+        }
+    }
+}
+
+/// Every hub a test ends could be started again: none of its boards is behind the log (t-15684).
+#[cfg(test)]
+impl Drop for Hub {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let g = self.lock();
+        for project in self.boards.loaded_projects() {
+            self.assert_board_keeps_up(&g, &project);
         }
     }
 }

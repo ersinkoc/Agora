@@ -427,6 +427,7 @@ attach-unknown = An image of this message was not received whole or is no longer
 flow-stale_version = The flow has changed since this was sent. Look at it again.
 flow-overlap = This flow could take the same tasks as { $flow }, which already runs (step { $step }). Give the two flows different labels.
 flow-too_many = This project already runs { $limit } flows. Stop one, or replace one with this flow.
+flow-needs_review = The flow { $flow } asks for a review (step { $step }). Stop it, or set it up without that step, before you turn Review off.
 hub-record_invalid = The saved address for your Agora has an invalid field ({ $field }). Nothing was changed.
 hub-record_untrusted = The saved address for your Agora lacks a signature from an owner's device this machine trusts ({ $device_id }). Nothing was changed.
 hub-record_stale = This machine has a newer saved address for your Agora (the offered epoch is { $epoch }, record { $serial }). Nothing was changed.

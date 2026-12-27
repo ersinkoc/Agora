@@ -2,10 +2,38 @@ use super::*;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod hub_tests {
+pub(super) mod hub_tests {
     use super::*;
     use agora_protocol::handshake::Support;
     use agora_protocol::v1::{AgentStarted, Hello, NodeOnline, Resume, Role};
+
+    /// Every open card of project `p` put into To do, as a person does: an agent's new card starts in the Backlog, where no flow takes it.
+    pub(in crate::hub) fn all_to_do(hub: &Hub, now_ms: u64) {
+        use agora_protocol::v1;
+        let open: Vec<String> = hub
+            .view()
+            .0
+            .tasks
+            .iter()
+            .filter(|(key, t)| key.starts_with("p/") && !t.done && t.owner.is_empty())
+            .map(|(key, _)| key["p/".len()..].to_string())
+            .collect();
+        for task_id in open {
+            hub.board_edit(
+                "owner",
+                v1::BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                        task_id,
+                        stage: Some(v1::TaskStage::Todo as i32),
+                        ..Default::default()
+                    })),
+                },
+                now_ms,
+            )
+            .unwrap();
+        }
+    }
 
     /// K18: the machine's report of a signed decision is taken only for a request the view holds undecided for that machine.
     #[test]
@@ -2033,6 +2061,7 @@ mod hub_tests {
                     .collect()
             };
             card("First");
+            all_to_do(&hub, now);
             assert_eq!(
                 hub.drive_shared_flows(now),
                 2,
@@ -2118,6 +2147,7 @@ mod hub_tests {
             );
             // The same text enabled as an ordinary flow, or with another pin set, never resumes a pinned run: it starts afresh.
             card("Second");
+            all_to_do(&hub, now);
             assert_eq!(hub.drive_shared_flows(now + 2000), 2);
             assert_eq!(paused(&hub).1.as_deref(), Some("t-2"));
             let flow = flow_named("lead-dev-b");
@@ -2364,6 +2394,7 @@ mod hub_tests {
                 &call("lead", "task_create", r#"{"title":"First"}"#),
                 now,
             );
+            all_to_do(&hub, now);
             let mut s = v::FlowStatement {
                 project_id: "p".into(),
                 name: "triage".into(),
@@ -3201,6 +3232,7 @@ mod hub_tests {
                     now,
                 );
             }
+            all_to_do(&hub, now);
             assert_eq!(hub.drive_shared_flows(now), 0, "no flow yet");
             hub.shared_flow_command(&signed(2, real + 30 * 60 * 1000), "owner", now)
                 .unwrap()
@@ -3305,6 +3337,7 @@ mod hub_tests {
         // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
         // expires.
         let _ = hub.board_call("n2", &call("task_create", r#"{"title":"Third"}"#), now);
+        all_to_do(&hub, now);
         let expires = now + 20_000;
         hub.shared_flow_command(&signed(3, expires), "owner", now)
             .unwrap()
@@ -3479,6 +3512,7 @@ mod hub_tests {
                     now,
                 );
             }
+            all_to_do(&hub, now);
             // The bug flow as today's enable makes it; the feature flow beside it, as an enable that adds one will (b3b).
             let bugs = statement("bug", 1);
             hub.shared_flow_command(
@@ -3516,6 +3550,16 @@ mod hub_tests {
                     by: "owner".into(),
                 }),
             );
+            hub.emit_for_test(
+                Body::FlowChanged(v::FlowChanged {
+                    project_id: "p".into(),
+                    flow_sha256: sha_of("feature").to_vec(),
+                    state: v::FlowState::Enabled as i32,
+                    ..Default::default()
+                }),
+                now,
+            )
+            .unwrap();
             assert_eq!(
                 hub.boards.enabled_flows(),
                 [
@@ -4302,6 +4346,7 @@ mod hub_tests {
                 now,
             );
         }
+        all_to_do(&hub, now);
         let statement = |flow: &[u8], name: &str, version: u64| v::FlowStatement {
             project_id: "p".into(),
             name: name.into(),
@@ -4368,6 +4413,16 @@ mod hub_tests {
                 by: "owner".into(),
             }),
         );
+        hub.emit_for_test(
+            Body::FlowChanged(v::FlowChanged {
+                project_id: "p".into(),
+                flow_sha256: sha(&plain_flow).to_vec(),
+                state: v::FlowState::Enabled as i32,
+                ..Default::default()
+            }),
+            now,
+        )
+        .unwrap();
         let paused = |hub: &Hub, flow: &[u8]| {
             let (_, f) = hub.boards.flow_by("p", &sha(flow)).unwrap();
             (f.run.task, f.run.run.and_then(|r| r.paused))
@@ -4555,6 +4610,7 @@ mod hub_tests {
                 &call("lead", "task_create", r#"{"title":"First"}"#),
                 now,
             );
+            all_to_do(&hub, now);
             hub.shared_flow_command(&enable(if busy { 3 } else { 2 }), "owner", now)
                 .unwrap()
                 .unwrap();
@@ -5138,6 +5194,19 @@ mod hub_tests {
             )),
             ..Default::default()
         };
+        // t-15677: a check that began there and has no outcome is lost, not refused.
+        let lost = v::CommandResponse {
+            result: Some(v::command_response::Result::Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::FlowCheckRefused)
+                    .with("reason", "lost")
+                    .to_info(),
+            )),
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::hub::checked_of(Some(&lost), &run_id),
+            agora_mesh::flow_drive::Checked::Lost
+        );
         hub.flow_check_answered(
             "p",
             run_id,
@@ -5395,6 +5464,7 @@ mod hub_tests {
             ),
             now,
         );
+        all_to_do(&hub, now);
         let ux = b"format = 1\nname = \"ux\"\nslots = [\"developer\"]\n\n\
             [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"ux\"\nnext = \"give\"\n\n\
             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
@@ -5444,6 +5514,17 @@ mod hub_tests {
                 by: "owner".into(),
             }),
         );
+        // The log says it too, as the enable does: a hub that starts again compares the two (t-15684).
+        hub.emit_for_test(
+            Body::FlowChanged(v::FlowChanged {
+                project_id: "p".into(),
+                flow_sha256: ux_sha.to_vec(),
+                state: v::FlowState::Enabled as i32,
+                ..Default::default()
+            }),
+            now,
+        )
+        .unwrap();
         let _ = hub.drive_shared_flows(now);
         assert_eq!(
             gives(&mut rx)

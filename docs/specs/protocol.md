@@ -3711,7 +3711,8 @@ ADR-0125 Amendment C: the unscoped owner turns a shared board's Review on or off
 (`CommandRequest` 224: `project_id`, `enabled`), handled on the hub without a target node and audited. On does what
 `agora hub task-review enable` does (`TaskReviewEnabled` once the project is shared). Off records `TaskReviewDisabled` (`Event` 139,
 hub only: `project_id`), and the project leaves the snapshot's Review projects; it is refused `task.review_pending` (`task_id` of
-the first) while a task of the board waits in Review. Turning on a board with Review, or off one without, answers ok and records
+the first) while a task of the board waits in Review, and `flow.needs_review` (`flow`, `step`) while a flow in force there asks for
+one. Turning on a board with Review, or off one without, answers ok and records
 nothing. A `folder:` id is `protocol.invalid_message` `field` `project_id` (that board's Review is its node's `board.local_review`).
 The hub offers `task.review.set.v1` to the unscoped owner's window only, and the window offers the switch by it. Off judges the
 waiting reports and writes under the hub's lock, so a report that lands meanwhile is seen; the request `agora hub task-review enable`

@@ -178,6 +178,18 @@ impl Device {
     }
 }
 
+/// The owner puts card `task_id` into To do: an agent's new card starts in the Backlog, where no flow takes it.
+fn to_do(project: &str, task_id: String) -> Cmd {
+    Cmd::BoardEdit(v1::BoardEdit {
+        project_id: project.to_string(),
+        edit: Some(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+            task_id,
+            stage: Some(v1::TaskStage::Todo as i32),
+            ..Default::default()
+        })),
+    })
+}
+
 /// A served hub on its own runtime (so a restart ends every one of its connections), on the database file `db`.
 struct Served {
     state: Arc<ServerState>,
@@ -706,6 +718,9 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         id_of("Second").unwrap(),
         id_of("Third").unwrap(),
     );
+    for id in [&first, &second, &third] {
+        ok(&served.command(addr, &ca_pem, to_do(project, id.clone())));
+    }
 
     // The owner names both agents developers, and enables the flow, signed by the owner's device.
     let mut version = 0;
@@ -1080,6 +1095,14 @@ next = "take"
     let work_title = "One reviewed change";
     let made = tools.call("task_create", serde_json::json!({ "title": work_title }));
     assert_ne!(made["isError"], true, "{made}");
+    wait("the work on the shared board", || {
+        served.card(work_title).is_some()
+    });
+    ok(&served.command(
+        addr,
+        &ca_pem,
+        to_do(project, served.card(work_title).unwrap().task_id),
+    ));
     wait("work assigned to the developer", || {
         served
             .card(work_title)

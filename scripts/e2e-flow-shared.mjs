@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
 
 const specialist = process.env.AGORA_E2E_SPECIALISTS === '1';
 if (specialist && process.env.AGORA_REMOTE_ORIGIN) throw new Error('Use only the disposable local stack');
@@ -231,6 +231,8 @@ try {
   gitIn(lapDir, 'add', 'pass');
   gitIn(lapDir, 'commit', '-q', '-m', 'pass');
   const t1 = (await ml.tool('task_create', { title: 'e2e shared flow: first', labels: ['flow'] }))?.task_id;
+  await openBoard();
+  await moveToDo(page, 'e2e shared flow: first');
   const given1 = await until(async () => isD(await holder(t1)), 60000);
   check(!!t1 && !!given1, `the hub's flow gives task 1 to D on lap (${said(await task(ml, t1))})`);
   if (specialist && !given1) throw new Error('Missing pinned give');
@@ -278,6 +280,8 @@ try {
     };
     const T2 = 'e2e shared flow: second';
     const t2 = (await ml.tool('task_create', { title: T2, labels: ['flow'] }))?.task_id;
+    await openBoard();
+    await moveToDo(page, T2);
     const given2 = await until(async () => isD(await holder(t2)), 60000);
     check(!!t2 && !!given2, `the pinned give of task 2 reaches D on lap (${said(await task(ml, t2))})`);
     // Item 3/4: D's run ends and its node starts it again, after the give and before its report.
@@ -368,6 +372,8 @@ try {
     writeFileSync(join(lapDir, 'slow'), '');
     const T3 = 'e2e shared flow: third';
     const t3 = (await ml.tool('task_create', { title: T3, labels: ['flow'] }))?.task_id;
+    await openBoard();
+    await moveToDo(page, T3);
     const given3 = await until(async () => isD(await holder(t3)), 90000);
     check(!!t3 && !!given3, `task 3 is given to D on lap (${said(await task(ml, t3))})`);
     const done3 = await md3.tool('task_complete', { task_id: t3, summary: 'done' });

@@ -578,6 +578,7 @@ snap_struct!(View {
     flows,
     flow_use,
     flows_beside,
+    board_changed,
     sign_ins,
     terminals,
     approvals,

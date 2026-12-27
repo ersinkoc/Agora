@@ -200,7 +200,11 @@ impl Hub {
         if !self.boards.has(project) {
             return Err(unavailable());
         }
+        // Before anything stores the board: what it was stored with is then no longer known.
+        let logged = self.logged_flows(g, project, own.as_deref());
+        let settled = self.judge_loaded_flows(g, project, &logged);
         if !did_merge && restore_notices.is_empty() {
+            self.finish_settled(g, project, settled, false, now_ms);
             return Ok((key, Vec::new()));
         }
         let (restated, linked, merge_notices) = merged_board
@@ -258,6 +262,7 @@ impl Hub {
                     .map(|(node, list)| (format!("{OWED_NOTICES_KEY}{node}"), owed_bytes(list))),
             )
             .collect();
+        changes.extend(settled.bodies.iter().cloned());
         let stored = self.write_unrecorded(g).is_ok()
             && self
                 .store_board(g, project, &key, changes, (&settings, None), now_ms)
@@ -283,8 +288,12 @@ impl Hub {
             if !self.boards.has(project) {
                 return Err(unavailable());
             }
+            // The folded board alone, read again: judged again too.
+            let settled = self.judge_loaded_flows(g, project, &logged);
+            self.finish_settled(g, project, settled, false, now_ms);
             return Ok((key, Vec::new()));
         }
+        self.finish_settled(g, project, settled, true, now_ms);
         Ok((key, notices))
     }
 
@@ -360,15 +369,16 @@ impl Hub {
         now_ms: u64,
     ) -> Result<(), StoreError> {
         self.write_unrecorded(g)?;
+        bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
+        let runs = self.state_flow_runs(g, project, &mut bodies);
+        let hub_seq = g.hub_seq + bodies.len() as u64;
         let snapshot = self
             .boards
-            .snapshot_through(project, now_ms, g.pos)
+            .snapshot_at(project, now_ms, g.pos, Some(hub_seq))
             .ok_or_else(|| StoreError(format!("no board for {project}")))?;
         let all: Vec<(&str, &[u8])> = std::iter::once((key, snapshot.as_slice()))
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
-        bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
-        let runs = self.state_flow_runs(g, project, &mut bodies);
         // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored:
         // the store's batch removes one key only. A crash in between leaves an orphan row, harmless, since a lookup is keyed by a
         // random transfer id (agora-ac N1).
@@ -380,6 +390,8 @@ impl Hub {
             })
             .collect();
         self.store_hub_events(g, bodies, &all, remove, now_ms)?;
+        #[cfg(test)]
+        self.assert_board_keeps_up(g, project);
         if runs.is_empty() {
             g.flow_runs.remove(project);
         } else {

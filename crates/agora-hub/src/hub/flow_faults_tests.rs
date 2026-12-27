@@ -1,0 +1,1386 @@
+//! t-15668 (FLOW 3, HUB): a shared project's flow against the events no other test puts to it.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::*;
+use agora_mesh::broker::TaskStatus;
+use agora_protocol::handshake::Support;
+use agora_protocol::v1::{self as v, command_request::Command as Cmd, FlowState};
+use agora_protocol::{Error, ErrorCode};
+
+const TAKE_GIVE: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+    [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+    [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"";
+
+/// Two machines, `n1` with developer `d1` and `n2` with the leader `lead` and developer `d2`, one shared board.
+struct Stand {
+    hub: Hub,
+    dir: std::path::PathBuf,
+    links: Vec<(
+        crate::router::Registration,
+        tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+    )>,
+    key: crate::devices::tests::Key,
+    flow: Vec<u8>,
+    real: u64,
+    now: u64,
+    _runtime: tokio::runtime::Runtime,
+}
+
+fn event(node: &str, seq: u64, body: Body) -> Vec<u8> {
+    Event {
+        producer_id: node.into(),
+        seq,
+        at_ms: seq,
+        body: Some(body),
+    }
+    .encode_to_vec()
+}
+
+fn started(node: &str, agent: &str, first: u8) -> Body {
+    Body::AgentStarted(v::AgentStarted {
+        first_run_id: vec![first; 16],
+        run_id: vec![first + 100; 16],
+        agent_id: agent.into(),
+        project_id: "p".into(),
+        node_id: node.into(),
+        worktree_id: "w".into(),
+        kind: "shell".into(),
+        level: 2,
+        ..Default::default()
+    })
+}
+
+impl Stand {
+    /// `developers`: which of `d1` and `d2` hold the role. `review`: the board has Review.
+    fn new(tag: &str, rest: &str, developers: &[(&str, &str, u8)], review: bool) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("hub-flow-fault-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let mut stand = Self {
+            hub,
+            dir,
+            links: Vec::new(),
+            key: crate::devices::tests::Key::new(),
+            flow: format!("{TAKE_GIVE}{rest}").into_bytes(),
+            real,
+            now,
+            _runtime: runtime,
+        };
+        assert!(
+            agora_core::flow::parse(&stand.flow).is_ok(),
+            "the flow reads"
+        );
+        stand.connect();
+        let _ = stand.call("n2", "lead", "task_list", "{}");
+        crate::devices::Devices::new(stand.hub.store())
+            .register("owner", &stand.key.register("d1", "phone", real), real)
+            .unwrap();
+        let roles = [("n2", "lead", 1, v::TeamRole::Leader)].into_iter().chain(
+            developers
+                .iter()
+                .map(|(n, a, f)| (*n, *a, *f, v::TeamRole::Developer)),
+        );
+        for (version, (node, agent, first, role)) in (0..).zip(roles) {
+            let set = v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: node.into(),
+                        agent_id: agent.into(),
+                        first_run_id: vec![first; 16],
+                    }),
+                    expected_run_id: vec![first + 100; 16],
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            };
+            stand
+                .hub
+                .shared_team_command(&set, "owner", now)
+                .unwrap()
+                .unwrap();
+        }
+        if review {
+            stand
+                .hub
+                .task_review_set(
+                    &v::TaskReviewSet {
+                        project_id: "p".into(),
+                        enabled: true,
+                    },
+                    now,
+                )
+                .unwrap();
+        }
+        stand
+    }
+
+    /// Both machines are linked and say that they and their agents run.
+    fn connect(&mut self) {
+        let support = Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        };
+        for (node, agents) in [
+            ("n1", vec![("d1", 3u8)]),
+            ("n2", vec![("lead", 1u8), ("d2", 5u8)]),
+        ] {
+            self.links
+                .push(self.hub.router().register_with_capabilities(
+                    node,
+                    vec![
+                        "task.dispatch".to_string(),
+                        agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                    ],
+                ));
+            let mut s = crate::session::NodeSession::new(self.hub.store(), node, &support);
+            s.hello(
+                &v::Hello {
+                    role: v::Role::Node as i32,
+                    protocol_generations: vec![1],
+                    build: "t".into(),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+            s.resume(&v::Resume::default()).unwrap();
+            let mut bodies = vec![
+                Body::NodeOnline(v::NodeOnline {
+                    node_id: node.into(),
+                    hostname: "h".into(),
+                    os: "linux".into(),
+                    build: "b".into(),
+                    // As a node says at every start of its own: these very runs went on.
+                    retained_agent_runs: agents
+                        .iter()
+                        .map(|(agent, first)| v::RetainedAgentRun {
+                            agent_id: agent.to_string(),
+                            run_id: vec![first + 100; 16],
+                        })
+                        .collect(),
+                    ..Default::default()
+                }),
+                Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: format!("c-{node}"),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                }),
+            ];
+            bodies.extend(agents.iter().map(|(a, f)| started(node, a, *f)));
+            let seq = crate::store::EventStore::acked(self.hub.store(), node).unwrap() + 1;
+            for (i, body) in bodies.into_iter().enumerate() {
+                self.hub
+                    .ingest(&mut s, &event(node, seq + i as u64, body))
+                    .unwrap();
+            }
+        }
+    }
+
+    fn call(&self, node: &str, agent: &str, tool: &str, args: &str) -> crate::board::Answer {
+        self.call_with(node, agent, tool, args, &[])
+    }
+
+    fn call_with(
+        &self,
+        node: &str,
+        agent: &str,
+        tool: &str,
+        args: &str,
+        reference: &[u8],
+    ) -> crate::board::Answer {
+        let first = match agent {
+            "lead" => 1u8,
+            "d1" => 3,
+            _ => 5,
+        };
+        self.hub.board_call(
+            node,
+            &v::BoardCall {
+                from_agent: agent.into(),
+                project_id: "p".into(),
+                tool: tool.into(),
+                arguments_json: args.into(),
+                dispatch_ref: reference.to_vec(),
+                from_run_id: vec![first + 100; 16],
+                ..Default::default()
+            },
+            self.now,
+        )
+    }
+
+    /// The owner's signed statement of the flow, for the team as it is now.
+    fn statement(&self) -> (u64, v::FlowStatement) {
+        let version = self.hub.boards.team("p").version();
+        let mut s = v::FlowStatement {
+            project_id: "p".into(),
+            name: "triage".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &self.flow)
+                .as_ref()
+                .to_vec(),
+            flow: self.flow.clone(),
+            bindings: vec![v::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(v::flow_role_binding::To::Role(
+                    v::TeamRole::Developer as i32,
+                )),
+            }],
+            team_version: version + 1,
+            issued_at_ms: self.real,
+            expires_at_ms: self.real + 30 * 60 * 1000,
+            nonce: format!("{version:032x}"),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        s.signature = self.key.sign(&agora_protocol::flow::message_of(&s));
+        (version, s)
+    }
+
+    fn enable(&self) -> Result<v::FlowInfo, Error> {
+        let (version, s) = self.statement();
+        self.hub
+            .shared_flow_command(
+                &v::CommandRequest {
+                    command: Some(Cmd::FlowEnable(v::FlowEnable {
+                        expected_team_version: version,
+                        statement: Some(s),
+                    })),
+                    ..Default::default()
+                },
+                "owner",
+                self.now,
+            )
+            .unwrap()
+    }
+
+    fn add(&self, title: &str, stage: v::TaskStage) -> String {
+        self.hub
+            .board_edit(
+                "owner",
+                v::BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(v::board_edit::Edit::Create(v::BoardTaskCreate {
+                        title: title.into(),
+                        stage: stage as i32,
+                        ..Default::default()
+                    })),
+                },
+                self.now,
+            )
+            .unwrap()
+    }
+
+    fn drive(&self, after: u64) {
+        let _ = self.hub.drive_shared_flows(self.now + after);
+    }
+
+    /// What the machines were sent since the last look: gives, then checks.
+    fn sent(&mut self) -> (Vec<(String, v::TaskDispatch)>, Vec<v::FlowCheckRun>) {
+        let (mut gives, mut checks) = (Vec::new(), Vec::new());
+        for (i, (_, rx)) in self.links.iter_mut().enumerate() {
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    match request.command {
+                        Some(Cmd::TaskDispatch(d)) => gives.push((format!("n{}", i % 2 + 1), d)),
+                        Some(Cmd::FlowCheckRun(c)) => checks.push(c),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (gives, checks)
+    }
+
+    fn run(&self) -> agora_mesh::flow_drive::FlowRuntime {
+        self.hub.boards.flow("p").unwrap().1.run
+    }
+
+    /// The one give out, claimed by its agent on its machine, and answered.
+    fn claimed(&mut self) -> String {
+        let (gives, _) = self.sent();
+        assert_eq!(gives.len(), 1, "one give");
+        let (node, d) = &gives[0];
+        let before = self.run();
+        let a = self.call_with(
+            node,
+            &d.agent_id,
+            "task_claim",
+            &format!(r#"{{"task_id":"{}"}}"#, d.task_id),
+            &d.dispatch_ref,
+        );
+        assert!(done(&a), "claimed: {:?}", a.verdict);
+        self.hub
+            .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Done, self.now);
+        d.task_id.clone()
+    }
+
+    fn status(&self, task: &str) -> TaskStatus {
+        self.hub.boards.board_task("p", task).unwrap().status
+    }
+
+    fn end(self) {
+        let dir = self.dir.clone();
+        drop(self);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn done(a: &crate::board::Answer) -> bool {
+    matches!(
+        a.verdict,
+        crate::board::Verdict::Done {
+            is_error: false,
+            ..
+        }
+    )
+}
+
+const D2: &[(&str, &str, u8)] = &[("n2", "d2", 5)];
+const HOLD: &str =
+    "hold\"\n\n[[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"";
+const CHECK: &str = "tests\"\n\n[[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+    [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n";
+
+/// H1: a `move` to Doing never takes a card from the agent that works on it: such a flow is refused, or leaves the card alone.
+#[test]
+fn a_move_to_doing_never_takes_the_card_from_its_agent() {
+    let rest = "doing\"\n\n[[steps]]\nid = \"doing\"\nkind = \"move\"\ncolumn = \"doing\"\nnext = \"hold\"\n\n\
+        [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n";
+    let mut s = Stand::new("doing", rest, D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    if s.enable().is_ok() {
+        s.drive(0);
+        let given = s.claimed();
+        assert_eq!(given, task);
+        assert_eq!(s.status(&task), TaskStatus::Claimed);
+        s.drive(1_000);
+        assert_eq!(s.status(&task), TaskStatus::Claimed, "still its agent's");
+    }
+    s.end();
+}
+
+/// The same flow set up with an older hub, which took it, and in force when this one starts: its agent keeps the card, the run goes on.
+#[test]
+fn a_move_to_doing_already_in_force_leaves_the_card_with_its_agent() {
+    let rest = "doing\"\n\n[[steps]]\nid = \"doing\"\nkind = \"move\"\ncolumn = \"doing\"\nnext = \"hold\"\n\n\
+        [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n";
+    let mut s = Stand::new("doing-old", rest, D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    assert!(s.enable().is_err());
+    let (version, statement) = s.statement();
+    let kept = crate::board::teams::flow_from_statement(&statement.encode_to_vec()).unwrap();
+    let sha256 = kept.sha256;
+    let change = agora_core::team::TeamChange::FlowAdd {
+        flow: kept,
+        ended: Vec::new(),
+    };
+    s.hub
+        .boards
+        .change_team("p", |team| team.apply(version, &change))
+        .unwrap();
+    s.hub.boards.set_flow(
+        "p",
+        Some(crate::board::teams::HubFlow {
+            run: agora_mesh::flow_drive::FlowRuntime::enabled_again(sha256, None),
+            by: "owner".into(),
+        }),
+    );
+    {
+        let mut g = s.hub.lock();
+        let enabled = Body::FlowChanged(v::FlowChanged {
+            project_id: "p".into(),
+            flow_sha256: sha256.to_vec(),
+            state: v::FlowState::Enabled as i32,
+            ..Default::default()
+        });
+        s.hub
+            .store_board(&mut g, "p", "board.p", vec![enabled], (&[], None), s.now)
+            .unwrap();
+    }
+    again(&mut s, None);
+    s.drive(0);
+    assert_eq!(s.claimed(), task);
+    for at in 1..20 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(s.status(&task), TaskStatus::Claimed, "still its agent's");
+    assert!(s.sent().0.is_empty(), "given once");
+    let run = s.run().run.expect("its run goes on");
+    assert_eq!((run.step, run.paused), (3, None), "at the wait after it");
+    s.end();
+}
+
+/// A run whose check is out, and that check's id.
+fn checking(tag: &str) -> (Stand, String, [u8; 16]) {
+    checking_with(tag, &format!("{HOLD}{CHECK}"))
+}
+
+fn checking_with(tag: &str, rest: &str) -> (Stand, String, [u8; 16]) {
+    let mut s = Stand::new(tag, rest, D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    assert!(done(&s.call(
+        "n2",
+        "d2",
+        "task_complete",
+        &format!(r#"{{"task_id":"{task}","summary":"done"}}"#)
+    )));
+    s.drive(2_000);
+    let (_, checks) = s.sent();
+    assert_eq!(checks.len(), 1, "the check is out");
+    let id = checks[0].run_id.clone().try_into().unwrap();
+    (s, task, id)
+}
+
+/// H2: a check's answer the hub could not store is not lost: once the store writes again, the run goes on with that very answer,
+/// however long it took.
+#[test]
+fn a_checks_answer_outlives_a_store_that_refuses_it() {
+    // A check that passed ends at one step, one that did not at another.
+    let rest = format!(
+        "{HOLD}{}{}",
+        CHECK.replace(
+            "if_true = \"take\"\nif_false = \"take\"",
+            "if_true = \"good\"\nif_false = \"bad\""
+        ),
+        "\n[[steps]]\nid = \"good\"\nkind = \"wait\"\nfor = \"given_back\"\nnext = \"take\"\n\n\
+         [[steps]]\nid = \"bad\"\nkind = \"wait\"\nfor = \"given_back\"\nnext = \"take\"\n"
+    );
+    for (tag, outcome, step) in [("answer-good", true, "good"), ("answer-bad", false, "bad")] {
+        let (s, task, id) = checking_with(tag, &rest);
+        let other = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+        other
+            .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+            .unwrap();
+        let answer = agora_mesh::flow_drive::Checked::Ran {
+            outcome,
+            tail: None,
+        };
+        s.hub.check_came_back(&id);
+        s.hub.flow_check_answered("p", id, answer, s.now + 3_000);
+        // Still refused long after the check's own time is over.
+        s.drive(500_000);
+        other.execute_batch("DROP TRIGGER no_events;").unwrap();
+        // The store writes again right behind the failed try: the run's own step does not come before the answer in hand.
+        let (sha256, before) = (s.run().sha256, s.run());
+        assert!(!s.hub.shared_flow_step("p", &sha256, s.now + 501_000));
+        assert_eq!(s.run(), before, "it waits for its answer");
+        s.drive(502_000);
+        let run = s.run().run.expect("its run goes on");
+        assert_eq!(run.paused, None);
+        let steps = agora_core::flow::parse(&s.flow).unwrap().steps;
+        assert_eq!(steps[run.step].id, step);
+        let shown = s.hub.view().0.tasks[&format!("p/{task}")].flow_run.clone();
+        assert_eq!(shown.map(|r| r.step_id).as_deref(), Some(step));
+        drop(other);
+        s.end();
+    }
+}
+
+/// H3: after the hub started again with a check out, the card says that its run is paused, not that it is running.
+#[test]
+fn after_a_hub_restart_the_card_says_its_check_was_lost() {
+    let (mut s, task, _) = checking("restart");
+    let shown = |s: &Stand| {
+        s.hub.view().0.tasks[&format!("p/{task}")]
+            .flow_run
+            .clone()
+            .map(|r| (r.state(), r.paused_why))
+    };
+    assert_eq!(
+        shown(&s),
+        Some((v::TaskFlowRunState::Running, String::new()))
+    );
+    s.links.clear();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    s.connect();
+    let _ = s.hub.load_enabled_flow_boards(s.now + 3_000);
+    s.drive(4_000);
+    assert_eq!(s.run().paused_why(), "lost");
+    assert_eq!(
+        shown(&s),
+        Some((v::TaskFlowRunState::Paused, "lost".to_string()))
+    );
+    s.end();
+}
+
+/// H4: Review switched off under a flow that asks for it never leaves a run waiting for a decision nobody can make.
+#[test]
+fn review_switched_off_under_a_flow_that_asks_for_it_is_refused_or_pauses_the_run() {
+    let rest = format!("{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n");
+    let mut s = Stand::new("review-off", &rest, D2, true);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    let off = s.hub.task_review_set(
+        &v::TaskReviewSet {
+            project_id: "p".into(),
+            enabled: false,
+        },
+        s.now + 1_500,
+    );
+    if off.is_ok() {
+        let _ = s.call(
+            "n2",
+            "d2",
+            "task_complete",
+            &format!(r#"{{"task_id":"{task}","summary":"done"}}"#),
+        );
+        for at in 2..20 {
+            s.drive(at * 1_000);
+        }
+        let run = s.run();
+        assert!(
+            run.run.as_ref().is_none_or(|r| r.paused.is_some()),
+            "card {:?}, the run waits for a review for ever: {:?}",
+            s.status(&task),
+            run.run
+        );
+    }
+    s.end();
+}
+
+/// H5: a give one machine's policy refuses goes to another machine that takes it.
+#[test]
+fn a_give_one_machine_refuses_goes_to_the_next_agent() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("policy", &format!("{HOLD}take\"\n"), both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let (gives, _) = s.sent();
+    assert_eq!(gives.len(), 1);
+    let first = gives[0].1.agent_id.clone();
+    let before = s.run();
+    s.hub.flow_give_answered(
+        "p",
+        &gives[0].1.dispatch_ref,
+        &before,
+        GiveAnswer::Refused(ErrorCode::FlowPolicyOff, "off".into()),
+        s.now + 500,
+    );
+    for at in 1..20 {
+        s.drive(at * 1_000);
+    }
+    let (next, _) = s.sent();
+    assert!(
+        next.iter().any(|(_, d)| d.agent_id != first),
+        "refused by {first}, given to nobody else: {:?}",
+        s.run().run.map(|r| r.paused)
+    );
+    s.end();
+}
+
+/// H6: a machine that cannot take a give yet does not keep it from an agent of the slot that can.
+#[test]
+fn a_give_one_machine_keeps_putting_off_goes_to_the_next_agent() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("putoff", &format!("{HOLD}take\"\n"), both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let mut asked = std::collections::BTreeSet::new();
+    for at in 0..60 {
+        s.drive(at * 1_000);
+        for (_, d) in s.sent().0 {
+            asked.insert(d.agent_id.clone());
+            let before = s.run();
+            s.hub.flow_give_answered(
+                "p",
+                &d.dispatch_ref,
+                &before,
+                GiveAnswer::Wait,
+                s.now + at * 1_000,
+            );
+        }
+    }
+    assert_eq!(asked.len(), 2, "only {asked:?} was ever asked in a minute");
+    s.end();
+}
+
+/// One agent of the slot is refused for good (a review is not for the author of the work), the other is busy: the run waits for the busy
+/// one, asks the refused one no more, and never pauses.
+#[test]
+fn a_busy_agent_is_waited_for_when_the_other_one_is_refused() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("author", &format!("{HOLD}take\"\n"), both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let mut asked = std::collections::BTreeMap::<String, u32>::new();
+    for at in 0..300 {
+        s.drive(at * 1_000);
+        for (_, d) in s.sent().0 {
+            *asked.entry(d.agent_id.clone()).or_default() += 1;
+            let answer = if d.agent_id == "d1" {
+                GiveAnswer::Refused(ErrorCode::TaskNotOwner, String::new())
+            } else {
+                GiveAnswer::Wait
+            };
+            let (before, now) = (s.run(), s.now + at * 1_000);
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+        }
+    }
+    assert_eq!(s.run().run.and_then(|r| r.paused), None);
+    assert_eq!(asked["d1"], 1);
+    assert!(asked["d2"] >= 5, "{asked:?}");
+    s.end();
+}
+
+/// The only agent of the slot is asked again after 5 s, 10 s, 20 s, 40 s and then each minute, not every 5 s for ever.
+#[test]
+fn an_agent_put_off_again_and_again_is_asked_less_and_less_often() {
+    let mut s = Stand::new("often", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let mut asked = Vec::new();
+    for at in 0..300 {
+        s.drive(at * 1_000);
+        for (_, d) in s.sent().0 {
+            asked.push(at);
+            let before = s.run();
+            let now = s.now + at * 1_000;
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, now);
+        }
+    }
+    assert_eq!(asked, [0, 5, 15, 35, 75, 135, 195, 255]);
+    s.end();
+}
+
+/// An agent whose plan limit is spent is no one to ask instead: the other one of the slot is asked again as seldom as if it were alone.
+#[test]
+fn an_agent_with_a_spent_plan_limit_does_not_hurry_the_other_one() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("spent-one", &format!("{HOLD}take\"\n"), both, false);
+    crate::project_quota::save(
+        s.hub.store(),
+        &v::ProjectQuotaSettings {
+            project_id: "p".into(),
+            share: true,
+            routes: vec!["n1/shell".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let link = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ],
+    );
+    s.links[0] = link;
+    s.hub.lock().view.apply(&Event {
+        producer_id: "n1".into(),
+        seq: 50,
+        at_ms: s.now,
+        body: Some(Body::QuotaRouteObserved(v::QuotaRouteObserved {
+            kind: "shell".into(),
+            window: "five_hour".into(),
+            level: "exhausted".into(),
+            resets_at_ms: s.now + 3_600_000,
+            observed_at_ms: s.now,
+            attribution: "default_login".into(),
+            source: "statusline".into(),
+            ..Default::default()
+        })),
+    });
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let mut asked = Vec::new();
+    for at in 0..80 {
+        s.drive(at * 1_000);
+        for (_, d) in s.sent().0 {
+            asked.push((at, d.agent_id.clone()));
+            let (before, now) = (s.run(), s.now + at * 1_000);
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, now);
+        }
+    }
+    let d2 = |at| (at, "d2".to_string());
+    assert_eq!(asked, [d2(0), d2(5), d2(15), d2(35), d2(75)]);
+    s.end();
+}
+
+/// Who was asked for a give is forgotten with its flow, however often the owner sets up another version of it.
+#[test]
+fn who_was_asked_is_kept_for_flows_in_force_only() {
+    let mut s = Stand::new("asked", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    let text = s.flow.clone();
+    for version in 0..4u64 {
+        s.flow = [&text[..], format!("# {version}\n").as_bytes()].concat();
+        s.enable().unwrap();
+        s.drive(version * 100_000);
+        assert_eq!(s.sent().0.len(), 1, "given by version {version}");
+        assert_eq!(s.hub.flow_gives.asked_for(), [s.run().sha256]);
+    }
+    let sha256 = s.run().sha256;
+    stop(&s, &sha256);
+    s.drive(500_000);
+    assert!(s.hub.flow_gives.asked_for().is_empty());
+    s.end();
+}
+
+/// The owner's Stop of the flow `sha256`.
+fn stop(s: &Stand, sha256: &[u8]) {
+    let stop = v::CommandRequest {
+        command: Some(Cmd::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: sha256.to_vec(),
+            task_id: String::new(),
+        })),
+        ..Default::default()
+    };
+    s.hub
+        .shared_flow_command(&stop, "owner", s.now)
+        .unwrap()
+        .unwrap();
+}
+
+/// H7: `take` from To do takes a card of To do, never one of the Backlog.
+#[test]
+fn take_from_to_do_leaves_the_backlog_alone() {
+    let mut s = Stand::new("backlog", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("Some day", v::TaskStage::Unspecified);
+    let next = s.add("Next", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let (gives, _) = s.sent();
+    assert_eq!(
+        gives.iter().map(|(_, d)| &d.task_id).collect::<Vec<_>>(),
+        [&next]
+    );
+    s.end();
+}
+
+/// H8: a flow paused at its budget can be stopped by its name, as an enabled one.
+#[test]
+fn a_flow_paused_at_its_budget_can_be_stopped() {
+    let s = Stand::new("budget", &format!("{HOLD}take\"\n"), D2, false);
+    s.enable().unwrap();
+    let (kept, mut flow) = s.hub.boards.flow("p").unwrap();
+    flow.run.state = FlowState::BudgetSpent;
+    s.hub.boards.set_flow("p", Some(flow));
+    let stopped = s
+        .hub
+        .shared_flow_command(
+            &v::CommandRequest {
+                command: Some(Cmd::FlowStop(v::FlowStop {
+                    project_id: "p".into(),
+                    flow_sha256: kept.sha256.to_vec(),
+                    task_id: String::new(),
+                })),
+                ..Default::default()
+            },
+            "owner",
+            s.now,
+        )
+        .unwrap();
+    assert!(stopped.is_ok(), "{stopped:?}");
+    s.end();
+}
+
+/// The board's row of the hub's database, as a standby copy may still hold it when the hub dies: older than the events beside it.
+fn board_rows(s: &Stand) -> Vec<(String, Vec<u8>)> {
+    let db = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+    let mut st = db
+        .prepare("SELECT key, value FROM settings WHERE key LIKE 'board%'")
+        .unwrap();
+    let rows = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    rows
+}
+
+/// What the log says beside the board as it is stored now.
+fn logged(s: &Stand, g: &Inner) -> flows::LoggedFlows {
+    let stored = crate::store::EventStore::setting(s.hub.store(), "board.p").unwrap();
+    s.hub.logged_flows(g, "p", stored.as_deref())
+}
+
+/// The hub started again, its board as `rows` say (`None`: as it was stored last).
+fn again(s: &mut Stand, rows: Option<Vec<(String, Vec<u8>)>>) {
+    s.links.clear();
+    // The hub that ran ends before its rows are changed.
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("none.db")).unwrap()).unwrap();
+    if let Some(rows) = rows {
+        let db = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+        db.execute("DELETE FROM settings WHERE key LIKE 'board%'", [])
+            .unwrap();
+        for (key, value) in rows {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, value],
+            )
+            .unwrap();
+        }
+    }
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    // The hub loads the boards of its flows as it starts; machines come when they come.
+    let _ = s.hub.load_enabled_flow_boards(s.now + 3_000);
+    s.connect();
+}
+
+/// A takeover from a copy whose events know of a claim and whose board does not: the flow does not give the card a second time.
+#[test]
+fn a_copy_whose_board_is_behind_its_events_gives_no_card_twice() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("behind", &format!("{HOLD}take\"\n"), both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let rows = board_rows(&s);
+    s.drive(0);
+    s.claimed();
+    again(&mut s, Some(rows));
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    let (gives, _) = s.sent();
+    assert!(gives.is_empty(), "given again: {gives:?}");
+    assert_ne!(s.run().state, FlowState::Enabled, "it waits for its owner");
+    // Its owner sets it up again: it goes on.
+    s.enable().unwrap();
+    s.drive(40_000);
+    assert_eq!(s.sent().0.len(), 1);
+    s.end();
+}
+
+/// What happened after the copy may leave no open card to compare: the card given was done and archived, deleted, or its owner put it back in
+/// the Backlog. The older board still shows it in To do, and it is given to nobody.
+#[test]
+fn a_copy_that_missed_the_end_of_its_card_does_not_give_it_again() {
+    type Then = fn(&mut Stand, &str);
+    let cases: [(&str, Then); 3] = [
+        ("behind-archived", |s, task| {
+            s.drive(0);
+            s.claimed();
+            report(s, task);
+            s.drive(1_000);
+            archive(s, task);
+        }),
+        ("behind-fields", |s, task| {
+            let change = v::board_edit::Edit::Change(v::BoardTaskChange {
+                task_id: task.into(),
+                title: Some("Not now".into()),
+                stage: Some(v::TaskStage::Unspecified as i32),
+                ..Default::default()
+            });
+            board_edit(s, change);
+        }),
+        ("behind-archived-unworked", |s, task| archive(s, task)),
+    ];
+    for (tag, then) in cases {
+        let mut s = Stand::new(tag, &format!("{HOLD}take\"\n"), D2, false);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        let rows = board_rows(&s);
+        then(&mut s, &task);
+        again(&mut s, Some(rows));
+        for at in 4..30 {
+            s.drive(at * 1_000);
+        }
+        assert!(s.sent().0.is_empty(), "{tag}: given again");
+        assert_eq!(s.run().state, FlowState::Stopped, "{tag}");
+        s.end();
+    }
+}
+
+/// The verdict on an older board is stored together with whatever its load stores first (here a word to two agents about a lease), or not
+/// at all: a hub that dies in between judges it again.
+#[test]
+fn an_older_board_is_never_stored_as_a_new_one_before_it_is_judged() {
+    let mut s = Stand::new("behind-notice", &format!("{HOLD}take\"\n"), D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let stored = crate::store::EventStore::setting(s.hub.store(), "board.p").unwrap();
+    let mut copy: serde_json::Value = serde_json::from_slice(&stored.unwrap()).unwrap();
+    let ends = s.now + 3_600_000;
+    copy["leases"] = serde_json::json!([
+        {"path": "Src/\u{3a3}.rs", "holder": "n1/d1", "expires_at_ms": ends},
+        {"path": "src/\u{3c2}.rs", "holder": "n2/d2", "expires_at_ms": ends + 100}
+    ]);
+    s.drive(0);
+    s.claimed();
+    report(&s, &task);
+    s.drive(1_000);
+    // Of the board, the store takes one write more, then none.
+    let other = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+    s.links.clear();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("none.db")).unwrap()).unwrap();
+    other
+        .execute("DELETE FROM settings WHERE key LIKE 'board%'", [])
+        .unwrap();
+    let copy = copy.to_string();
+    let store = SqliteStore::open(&s.dir.join("hub.db")).unwrap();
+    crate::store::EventStore::set_setting(&store, "board.p", copy.as_bytes()).unwrap();
+    drop(store);
+    other
+        .execute_batch(
+            "CREATE TABLE board_writes (n INTEGER);
+             CREATE TRIGGER counted AFTER UPDATE ON settings WHEN NEW.key = 'board.p' BEGIN INSERT INTO board_writes VALUES (1); END;
+             CREATE TRIGGER one_only BEFORE UPDATE ON settings
+             WHEN NEW.key = 'board.p' AND (SELECT count(*) FROM board_writes) > 0 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    let _ = s.hub.load_enabled_flow_boards(s.now + 3_000);
+    let writes: u32 = other
+        .query_row("SELECT count(*) FROM board_writes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(writes, 1, "the load stored the board");
+    other
+        .execute_batch("DROP TRIGGER one_only; DROP TRIGGER counted;")
+        .unwrap();
+    drop(other);
+    again(&mut s, None);
+    // No flow in force any more: its board is loaded by an agent's call.
+    let _ = s.call("n2", "lead", "task_list", "{}");
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.sent().0.is_empty(), "given again");
+    assert_eq!(s.run().state, FlowState::Stopped);
+    s.end();
+}
+
+/// The same with a check that was sent within those seconds: it is not run twice.
+#[test]
+fn a_copy_whose_board_is_behind_its_events_runs_no_check_twice() {
+    let mut s = Stand::new("behind-check", &format!("{HOLD}{CHECK}"), D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    let rows = board_rows(&s);
+    assert!(done(&s.call(
+        "n2",
+        "d2",
+        "task_complete",
+        &format!(r#"{{"task_id":"{task}","summary":"done"}}"#)
+    )));
+    s.drive(2_000);
+    assert_eq!(s.sent().1.len(), 1);
+    again(&mut s, Some(rows));
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    let (gives, checks) = s.sent();
+    assert!(
+        gives.is_empty() && checks.is_empty(),
+        "{gives:?} {checks:?}"
+    );
+    assert_eq!(s.run().paused_why(), "inconsistent");
+    s.end();
+}
+
+/// The owner's Stop in those seconds holds: a flow the log shows stopped does not run again.
+#[test]
+fn a_copy_whose_board_missed_the_owners_stop_keeps_the_flow_stopped() {
+    let mut s = Stand::new("behind-stop", &format!("{HOLD}take\"\n"), D2, false);
+    s.enable().unwrap();
+    s.add("First", v::TaskStage::Todo);
+    let rows = board_rows(&s);
+    let (kept, _) = s.hub.boards.flow("p").unwrap();
+    s.hub
+        .shared_flow_command(
+            &v::CommandRequest {
+                command: Some(Cmd::FlowStop(v::FlowStop {
+                    project_id: "p".into(),
+                    flow_sha256: kept.sha256.to_vec(),
+                    task_id: String::new(),
+                })),
+                ..Default::default()
+            },
+            "owner",
+            s.now,
+        )
+        .unwrap()
+        .unwrap();
+    again(&mut s, Some(rows));
+    // No flow in force in the log: its board is loaded by an agent's call.
+    let _ = s.call("n2", "lead", "task_list", "{}");
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.sent().0.is_empty());
+    assert_eq!(s.run().state, FlowState::Stopped);
+    s.end();
+}
+
+/// A hub that only stopped goes on as it stood: with a big board, a card in an agent's hands, and an event of a kind it does not know.
+#[test]
+fn a_plain_restart_never_pauses_a_flow() {
+    let mut s = Stand::new("plain", &format!("{HOLD}take\"\n"), D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    // Before the flow, over the hour that a board takes for so many.
+    let now = s.now;
+    for n in 1..1_000u64 {
+        s.now = now + n * 2_100;
+        s.add(&format!("Some day {n}"), v::TaskStage::Unspecified);
+    }
+    s.now = now;
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    {
+        // A newer hub's event: its body is a field this build does not know.
+        let mut unknown = Event {
+            producer_id: "n1".into(),
+            seq: 4,
+            at_ms: 4,
+            body: None,
+        }
+        .encode_to_vec();
+        unknown.extend([0xfa, 0xff, 0x01, 0x00]);
+        crate::store::EventStore::append(s.hub.store(), "n1", 4, 4, &unknown).unwrap();
+    }
+    let looked = {
+        let g = s.hub.lock();
+        let at = std::time::Instant::now();
+        let logged = logged(&s, &g);
+        assert!(logged.comparable && !logged.later);
+        at.elapsed()
+    };
+    eprintln!("the look at a board of 1,000 cards: {looked:?}");
+    again(&mut s, None);
+    s.drive(4_000);
+    let run = s.run();
+    assert_eq!(run.state, FlowState::Enabled);
+    assert_eq!(run.run.and_then(|r| r.paused), None);
+    assert_eq!(
+        s.status(&task),
+        TaskStatus::Claimed,
+        "{:?}",
+        s.hub.boards.board_task("p", &task).unwrap()
+    );
+    s.end();
+}
+
+/// A restart after each thing that can happen to a card or its flow finds the log and the board of one mind, and changes nothing.
+/// (Every hub any test of this crate ends is looked at the same way: `Hub`'s `Drop` in tests.)
+#[test]
+fn a_restart_after_anything_that_can_happen_pauses_no_flow() {
+    type Then = fn(&mut Stand, &str);
+    let cases: [(&str, bool, Then); 9] = [
+        ("claimed", false, |_, _| {}),
+        ("reported", false, |s, task| {
+            report(s, task);
+        }),
+        ("next", false, |s, task| {
+            report(s, task);
+            s.drive(1_000);
+            assert_ne!(s.claimed(), task);
+        }),
+        ("given-back", false, |s, task| {
+            let args = format!(r#"{{"task_id":"{task}","reason":"cannot"}}"#);
+            assert!(done(&s.call("n2", "d2", "task_release", &args)));
+            s.drive(1_000);
+        }),
+        ("checkpoint", false, |s, task| {
+            let args = format!(
+                r#"{{"task_id":"{task}","summary":"half","commits":["0123456789abcdef0123456789abcdef01234567"],"branch":"work"}}"#
+            );
+            assert!(done(&s.call("n2", "d2", "task_checkpoint", &args)));
+        }),
+        ("archived", false, |s, task| {
+            report(s, task);
+            s.drive(1_000);
+            archive(s, task);
+        }),
+        ("changed", false, |s, _| {
+            let other = s.add("Third", v::TaskStage::Todo);
+            let change = v::board_edit::Edit::Change(v::BoardTaskChange {
+                task_id: other,
+                title: Some("Third, anew".into()),
+                ..Default::default()
+            });
+            board_edit(s, change);
+        }),
+        ("accepted", true, |s, task| {
+            report(s, task);
+            s.drive(1_000);
+            review(s, task, v::TaskReviewDecision::Accept);
+        }),
+        ("returned", true, |s, task| {
+            report(s, task);
+            s.drive(1_000);
+            review(s, task, v::TaskReviewDecision::Return);
+        }),
+    ];
+    for (tag, with_review, then) in cases {
+        let mut s = Stand::new(tag, &format!("{HOLD}take\"\n"), D2, with_review);
+        s.add("First", v::TaskStage::Todo);
+        s.add("Second", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let task = s.claimed();
+        then(&mut s, &task);
+        let logged = logged(&s, &s.hub.lock());
+        assert!(logged.comparable && !logged.later, "{tag}");
+        let (was, status) = (s.run(), s.status(&task));
+        again(&mut s, None);
+        assert_eq!(s.run(), was, "{tag}");
+        assert_eq!(s.status(&task), status, "{tag}");
+        assert_eq!(s.run().state, FlowState::Enabled, "{tag}");
+        s.end();
+    }
+}
+
+/// The report of `task` by its agent.
+fn report(s: &Stand, task: &str) {
+    let args = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &args)));
+}
+
+/// The owner's edit of the board `s`.
+fn board_edit(s: &Stand, edit: v::board_edit::Edit) {
+    let edit = v::BoardEdit {
+        project_id: "p".into(),
+        edit: Some(edit),
+    };
+    s.hub.board_edit("owner", edit, s.now).unwrap();
+}
+
+fn archive(s: &Stand, task: &str) {
+    let archive = v::board_edit::Edit::Archive(v::BoardTaskArchive {
+        task_id: task.into(),
+        archived: true,
+    });
+    board_edit(s, archive);
+}
+
+/// The owner's decision of the first report of `task`.
+fn review(s: &Stand, task: &str, decision: v::TaskReviewDecision) {
+    let decide = v::TaskReviewDecide {
+        project_id: "p".into(),
+        task_id: task.into(),
+        report_revision: 1,
+        decision: decision as i32,
+    };
+    s.hub.task_review_decide("owner", &decide, s.now).unwrap();
+}
+
+/// A board that does not say what it was stored with (an older hub's), or one whose log ends before it, is not held against its flows.
+#[test]
+fn a_board_that_cannot_be_compared_pauses_nothing() {
+    for (tag, stored_with) in [("older", None), ("cut", Some(1_000_000u64))] {
+        let mut s = Stand::new(tag, &format!("{HOLD}take\"\n"), D2, false);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.links.clear();
+        s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+        {
+            let store = s.hub.store();
+            let bytes = crate::store::EventStore::setting(store, "board.p")
+                .unwrap()
+                .unwrap();
+            let mut board: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let board = board.as_object_mut().unwrap();
+            assert!(board.remove("hub_seq").is_some());
+            if let Some(seq) = stored_with {
+                board.insert("hub_seq".into(), seq.into());
+            }
+            crate::store::EventStore::set_setting(
+                store,
+                "board.p",
+                serde_json::to_string(board).unwrap().as_bytes(),
+            )
+            .unwrap();
+            assert!(!logged(&s, &s.hub.lock()).comparable, "{tag}");
+        }
+        again(&mut s, None);
+        s.drive(4_000);
+        assert_eq!(s.run().state, FlowState::Enabled, "{tag}");
+        assert_eq!(s.run().run.and_then(|r| r.paused), None, "{tag}");
+        s.end();
+    }
+}
+
+/// A flow whose signing device was taken away does not stand enabled and silent.
+#[test]
+fn a_flow_whose_device_was_revoked_stops_and_says_so() {
+    let mut s = Stand::new("revoked", &format!("{HOLD}take\"\n"), D2, false);
+    s.enable().unwrap();
+    s.add("First", v::TaskStage::Todo);
+    s.hub
+        .store()
+        .lock()
+        .unwrap()
+        .execute("UPDATE user_devices SET revoked_ms = 1", [])
+        .unwrap();
+    s.drive(0);
+    assert_eq!(s.run().state, FlowState::Stopped);
+    assert!(s.hub.view().0.flows.is_empty(), "the window is told");
+    let told: usize = s
+        .links
+        .iter_mut()
+        .map(|(_, rx)| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|item| {
+                    matches!(item, crate::router::ToNode::Command { request, .. }
+                        if matches!(&request.command, Some(Cmd::MeshPost(p)) if p.body.contains("not trusted any more")))
+                })
+                .count()
+        })
+        .sum();
+    assert_eq!(told, 1, "the leader is told once");
+    s.end();
+}
+
+/// A clock set back an hour does not hold a give back for that hour.
+#[test]
+fn a_clock_set_back_does_not_hold_a_give_for_as_long() {
+    let mut s = Stand::new("clock", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.now += 600_000;
+    s.drive(0);
+    let (gives, _) = s.sent();
+    let before = s.run();
+    s.hub.flow_give_answered(
+        "p",
+        &gives[0].1.dispatch_ref,
+        &before,
+        GiveAnswer::Wait,
+        s.now,
+    );
+    s.now -= 600_000;
+    s.drive(0);
+    assert_eq!(s.sent().0.len(), 1, "given again");
+    s.end();
+}
+
+/// A run that already stands at a review step on a board whose Review went off some other way pauses instead of waiting for good.
+#[test]
+fn a_run_that_asks_for_a_review_on_a_board_without_one_pauses() {
+    // Of two steps that ask, the run stands at the second one: the first is on the way it did not take.
+    let ask = |id: &str| {
+        format!("\n\n[[steps]]\nid = \"{id}\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"")
+    };
+    let one = format!("{HOLD}review\"{}\n", ask("review"));
+    let two = format!(
+        "hold\"\n\n[[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"second\"\ngiven_back = \"review\"{}{}\n",
+        ask("review"),
+        ask("second")
+    );
+    for (tag, rest) in [("review-gone", one), ("review-gone-second", two)] {
+        review_gone(tag, &rest);
+    }
+}
+
+fn review_gone(tag: &str, rest: &str) {
+    let mut s = Stand::new(tag, rest, D2, true);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let off = s.hub.task_review_set(
+        &v::TaskReviewSet {
+            project_id: "p".into(),
+            enabled: false,
+        },
+        s.now,
+    );
+    assert_eq!(
+        off.unwrap_err(),
+        Error::new(ErrorCode::FlowNeedsReview)
+            .with("flow", "triage")
+            .with("step", "review")
+    );
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    {
+        let mut g = s.hub.lock();
+        let body = Body::TaskReviewDisabled(v::TaskReviewDisabled {
+            project_id: "p".into(),
+        });
+        s.hub.emit(&mut g, body, s.now).unwrap();
+    }
+    assert!(done(&s.call(
+        "n2",
+        "d2",
+        "task_complete",
+        &format!(r#"{{"task_id":"{task}","summary":"done"}}"#)
+    )));
+    for at in 2..10 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(s.run().paused_why(), "refused");
+    s.end();
+}
+
+/// H10: a board of an enabled flow that could not be loaded at the hub's start is loaded later, without a call.
+#[test]
+fn a_board_that_did_not_load_at_the_start_is_loaded_later() {
+    let mut s = Stand::new("unloaded", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.links.clear();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    let other = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+    other
+        .execute_batch("ALTER TABLE settings RENAME TO settings_away;")
+        .unwrap();
+    assert_eq!(s.hub.load_enabled_flow_boards(s.now), 0);
+    other
+        .execute_batch("ALTER TABLE settings_away RENAME TO settings;")
+        .unwrap();
+    assert!(!s.hub.boards.has("p"));
+    s.connect();
+    for at in 1..60 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.hub.boards.has("p"));
+    assert_eq!(s.sent().0.len(), 1, "its flow goes on");
+    s.end();
+}
+
+/// H11: a run the hub cannot read stops its flow, and the window is told that it is stopped.
+#[test]
+fn a_run_that_cannot_be_read_stops_the_flow_for_the_window_too() {
+    let mut s = Stand::new("unreadable", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.links.clear();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    {
+        let store = s.hub.store();
+        let bytes = crate::store::EventStore::setting(store, "board.p")
+            .unwrap()
+            .unwrap();
+        let mut board: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        board["team"]["flow"]["run"]["next_take"] = serde_json::json!(99_999);
+        crate::store::EventStore::set_setting(store, "board.p", board.to_string().as_bytes())
+            .unwrap();
+    }
+    assert!(!s.hub.view().0.flows.is_empty());
+    again(&mut s, None);
+    assert_eq!(s.run().state, FlowState::Stopped);
+    assert!(s.hub.view().0.flows.is_empty(), "the window is told");
+    s.end();
+}

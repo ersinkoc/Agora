@@ -63,6 +63,17 @@ describe('the Review switch (t-6479)', () => {
     expect(q('[role="alert"]')?.textContent).toBe('Task t-7 is still waiting in Review. Accept or return the tasks waiting there before you turn Review off.');
   });
 
+  // t-15684: `flow.needs_review` is a new code; a window from before it reads it as it reads the one below that no window knows.
+  it.each([
+    ['flow.needs_review', { flow: 'triage', step: 'ask' }, 'The flow triage asks for a review (step ask). Stop it, or set it up without that step, before you turn Review off.'],
+    ['flow.of_a_newer_hub', { flow: 'triage' }, 'Review could not be changed. Try again.'],
+  ])('says %s in words, the general ones when it does not know it', async (code, params, words) => {
+    mount({ set: vi.fn(async () => { throw new CommandError(code, params); }) }, true);
+    act(() => q<HTMLButtonElement>('[data-board-review-switch]')!.click());
+    await act(async () => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(q('[role="alert"]')?.textContent).toBe(words);
+  });
+
   it('is shown but not offered while the link is not live', () => {
     mount({}, true);
     expect(q<HTMLButtonElement>('[data-board-review-switch]')!.disabled).toBe(true);

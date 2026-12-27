@@ -533,7 +533,7 @@ impl Hub {
     /// ADR-0125 Amendment C (t-6479): the unscoped owner's switch of a shared board's Review (`TaskReviewSet`). On is what
     /// `agora hub task-review enable` does: the request is kept, and `TaskReviewEnabled` is recorded at once when the project is shared
     /// (else the hub's look records it when it becomes shared). Off removes the request and records `TaskReviewDisabled`, refused
-    /// `task.review_pending` while a task of the board waits in Review: the reports and the write are judged under the hub's lock, so a
+    /// `task.review_pending` while a task of the board waits in Review and `flow.needs_review` while a flow in force asks for one: the reports and the write are judged under the hub's lock, so a
     /// report that lands meanwhile is seen. Turning on a board with Review, or off one without, changes nothing. A `folder:` id is one
     /// machine's board, whose Review is its node's policy (`board.local_review`).
     pub(crate) fn task_review_set(
@@ -575,6 +575,12 @@ impl Hub {
             });
             if let Some(task) = waiting {
                 return Err(Error::new(ErrorCode::TaskReviewPending).with("task_id", task));
+            }
+            // t-15684: nor while a flow in force asks for one: its run would wait for a decision nobody can make.
+            if let Some((flow, step)) = self.flow_that_needs_review(&mut g, &project, now_ms)? {
+                return Err(Error::new(ErrorCode::FlowNeedsReview)
+                    .with("flow", flow.as_str())
+                    .with("step", step.as_str()));
             }
         }
         // The request goes first, so a failed record leaves nothing for the hub's look to turn on again.

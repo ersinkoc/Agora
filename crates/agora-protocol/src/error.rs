@@ -358,6 +358,8 @@ pub enum ErrorCode {
     FlowOverlap,
     /// ADR-0169 Amendment D (t-11088): the project already keeps the most flows in force (`limit`, 8); stop one or replace one.
     FlowTooMany,
+    /// ADR-0169 (t-15684): Review stays on while the flow named asks for it.
+    FlowNeedsReview,
     // ADR-0086 step 2 (M3.9): a hub record that is malformed, not signed by one of the owner's devices this machine trusts now, not newer
     // than the one kept, a second record of the same (epoch, serial), of another installation; and a hub behind a newer epoch.
     HubRecordInvalid,
@@ -646,6 +648,7 @@ impl ErrorCode {
         ErrorCode::FlowStaleVersion,
         ErrorCode::FlowOverlap,
         ErrorCode::FlowTooMany,
+        ErrorCode::FlowNeedsReview,
         ErrorCode::HubRecordInvalid,
         ErrorCode::HubRecordUntrusted,
         ErrorCode::HubRecordStale,
@@ -913,6 +916,7 @@ impl ErrorCode {
             ErrorCode::FlowStaleVersion => "flow.stale_version",
             ErrorCode::FlowOverlap => "flow.overlap",
             ErrorCode::FlowTooMany => "flow.too_many",
+            ErrorCode::FlowNeedsReview => "flow.needs_review",
             ErrorCode::HubRecordInvalid => "hub.record_invalid",
             ErrorCode::HubRecordUntrusted => "hub.record_untrusted",
             ErrorCode::HubRecordStale => "hub.record_stale",
@@ -1193,6 +1197,7 @@ impl ErrorCode {
             ErrorCode::FlowStaleVersion => &[],
             ErrorCode::FlowOverlap => &["flow", "step"],
             ErrorCode::FlowTooMany => &["limit"],
+            ErrorCode::FlowNeedsReview => &["flow", "step"],
             // ADR-0086 step 2 (M3.9).
             ErrorCode::HubRecordInvalid => &["field"],
             ErrorCode::HubRecordUntrusted => &["device_id"],

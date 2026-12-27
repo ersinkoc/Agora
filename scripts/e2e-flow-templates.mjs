@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
 
 const TEMPLATES = readdirSync(join(dirname(fileURLToPath(import.meta.url)), '../manifests/flows')).filter((f) => f.endsWith('.toml')).length;
 
@@ -170,6 +170,8 @@ try {
 
   // ---- A task: given to D, reported, a review task for R.
   const t1 = (await ml.tool('task_create', { title: 'e2e flow templates: first', labels: ['flow'] }))?.task_id;
+  await openBoard();
+  await moveToDo(page, 'e2e flow templates: first');
   const given1 = await until(async () => (await holder(t1)) === d, 30000);
   check(!!t1 && !!given1, `the flow gives the task to D, the developer (${said(await task(ml, t1))})`);
   const done1 = await md.tool('task_complete', { task_id: t1, summary: 'done' });

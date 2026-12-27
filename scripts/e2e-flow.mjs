@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -205,6 +205,8 @@ try {
   git('add', 'pass');
   git('commit', '-q', '-m', 'pass');
   const t1 = (await ml.tool('task_create', { title: 'e2e flow: first', labels: ['flow'] }))?.task_id;
+  await openBoard();
+  await moveToDo(page, 'e2e flow: first');
   const given1 = await until(async () => (await holder(t1)) === d, 30000);
   check(!!t1 && !!given1, `the flow gives task 1 to D, the developer (${said(await task(ml, t1))})`);
   const done1 = await md.tool('task_complete', { task_id: t1, summary: 'done' });
@@ -246,6 +248,8 @@ try {
   git('rm', '-q', 'pass');
   git('commit', '-q', '-m', 'no pass');
   const t2 = (await ml.tool('task_create', { title: 'e2e flow: second', labels: ['flow'] }))?.task_id;
+  await openBoard();
+  await moveToDo(page, 'e2e flow: second');
   const given2 = await until(async () => (await holder(t2)) === d, 30000);
   check(!!t2 && !!given2, `the flow takes task 2 and gives it to D (${said(await task(ml, t2))})`);
   const done2 = await md.tool('task_complete', { task_id: t2, summary: 'done again' });
@@ -311,6 +315,8 @@ try {
     check(!!runGone, 'task 2\'s card no longer shows a flow run');
   }
   const t3 = (await ml.tool('task_create', { title: 'e2e flow: third', labels: ['flow'] }))?.task_id;
+  await openBoard();
+  await moveToDo(page, 'e2e flow: third');
   const given3 = await until(async () => (await holder(t3)) === d, 30000);
   check(!!t3 && !!given3, `the flow, still running, takes task 3 and gives it to D (${said(await task(ml, t3))})`);
 

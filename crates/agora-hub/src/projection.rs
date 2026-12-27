@@ -831,6 +831,10 @@ pub struct View {
     /// one ends, the newest here takes its place, so [`Self::flows`] stays the flow an older window shows. Sent only to a window that
     /// asked for every flow (`Subscribe.many_flows`).
     pub(crate) flows_beside: BTreeMap<(String, String), Vec<FlowBeside>>,
+    /// t-15684: by project (folded), the hub's last own event that says something of its shared board's cards or flows: a change of a card,
+    /// of its fields (archived and purged too) or of a flow. A stored board names the event it was stored with, so whether a copy of
+    /// it is older than the log is one comparison. For the hub alone: no window is sent it.
+    pub(crate) board_changed: BTreeMap<String, u64>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -2001,6 +2005,23 @@ impl View {
         }
     }
 
+    /// Keeps `seq` as the hub's last event about the board it changes ([`View::board_changed`]).
+    fn note_board_changed(&mut self, seq: u64, body: &Body) {
+        let project = match body {
+            Body::TaskChanged(e) => &e.project_id,
+            Body::TaskFieldsChanged(e) => &e.project_id,
+            Body::FlowChanged(e) => &e.project_id,
+            _ => return,
+        };
+        let project = agora_core::fold_project_id(project);
+        match self.board_changed.get_mut(project.as_ref()) {
+            Some(last) => *last = seq,
+            None => {
+                self.board_changed.insert(project.into_owned(), seq);
+            }
+        }
+    }
+
     fn apply_positioned(&mut self, pos: u64, ev: &Event) {
         if self.is_retired_legacy_event(ev) {
             // A reconnect from before this suppressed event needs a snapshot even after the source run ends.
@@ -2017,6 +2038,9 @@ impl View {
         let producer = ev.producer_id.as_str();
         let q = |id: &str| qualified(&ev.producer_id, id);
         let Some(body) = &ev.body else { return };
+        if producer == RESERVED_HUB_ID {
+            self.note_board_changed(ev.seq, body);
+        }
         // Any event from a producer proves its node is there.
         if let Some(n) = self.nodes.get_mut(&ev.producer_id) {
             n.last_event_ms = n.last_event_ms.max(ev.at_ms);

@@ -436,6 +436,7 @@ attach-unknown = Bu mesajın bir görseli eksiksiz alınmadı ya da artık sakla
 flow-stale_version = Akış, bu gönderildikten sonra değişti. Yeniden bakın.
 flow-overlap = Bu akış, zaten çalışan { $flow } ile aynı görevleri alabilir ({ $step } adımı). İki akışa farklı etiketler verin.
 flow-too_many = Bu projede zaten { $limit } akış çalışıyor. Birini durdurun ya da birinin yerine bu akışı koyun.
+flow-needs_review = { $flow } akışı bir inceleme istiyor ({ $step } adımı). İncelemeyi kapatmadan önce akışı durdurun ya da o adım olmadan yeniden kurun.
 hub-record_invalid = Agora'nız için kayıtlı adreste geçersiz bir alan var ({ $field }). Hiçbir şey değişmedi.
 hub-record_untrusted = Agora'nız için kayıtlı adres, sahibinin bu makinenin güvendiği bir cihazıyla imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
 hub-record_stale = Bu makinede Agora'nız için daha yeni bir adres kayıtlı (sunulan dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.

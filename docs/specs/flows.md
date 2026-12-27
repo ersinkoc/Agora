@@ -31,12 +31,12 @@ Every step has `id` (a name as above, unique in the flow) and `kind`. Where a st
 
 | `kind` | Keys | Does |
 |---|---|---|
-| `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. On a machine's own board see [Running a flow on a node's board](#running-a-flow-on-a-nodes-board). |
+| `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). `todo` is To do only: a card in the Backlog is nobody's yet, whoever made it, and an agent's new card starts there (t-15684). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. On a machine's own board see [Running a flow on a node's board](#running-a-flow-on-a-nodes-board). |
 | `give` | `slot`, `next` | Gives the task to a running agent bound to the slot at the current team version, as a leader's give (ADR-0155): the task open and not blocked, the reviewer not an author. |
 | `wait` | `for` (`reported`, `given_back`, `review_decided`), `seconds` (optional), `next`, `given_back` (optional edge), `timeout` (optional edge) | Waits for a board fact the writer committed: the holder reported the task (`done` or Review), gave it back (`blocked`), or a person decided its Review. With `seconds`, after that long it takes `timeout`. A task given back while the step waits for `reported` takes `given_back` (by default: move the card to Blocked and tell the leader). |
 | `check` | `argv`, `dir` (default `.`), `timeout_s` (default 600, at most 3600), `env` (optional table), `metric` (optional), `next` | Runs one command on the task holder's machine, in its checkout (decision 4). `argv` is the program and its arguments (1 to 64 strings, no shell). `dir` is relative to the checkout and never leaves it. `env` adds variables (names `A-Z 0-9 _`) to a clean environment of `PATH` and `HOME`. The outcome is true for exit status 0, or, with `metric = { after = "<text>", at_least = <number> }` (or `at_most`), when the number that follows the last `after` text in the output is within the bound; no such number is false. The next step must be a `branch`; its `next` edge follows the same loop budget and carries its `note` like any other edge. |
 | `branch` | `if_true`, `if_false` | Goes one way on the check before it being true, the other on false. |
-| `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card. A flow never moves a card into Done past a Review or out of Review (ADR-0163). On a machine's own board, To do and Blocked are a card given back without or with a reason ([Running a flow on a node's board](#running-a-flow-on-a-nodes-board), t-6003 Q2 and Q9). |
+| `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card; `doing` is refused at enable, since a card is Doing only by a give. A flow never moves a card into Done past a Review or out of Review (ADR-0163). On a machine's own board, To do and Blocked are a card given back without or with a reason ([Running a flow on a node's board](#running-a-flow-on-a-nodes-board), t-6003 Q2 and Q9). |
 | `message` | `to` (`leader`, `person` or a slot), `text`, `next` | Sends the fixed `text` (1 to 1024 bytes) as the flow's notice: to the project's leader, the person who enabled the flow, or the agents bound to a slot. |
 | `ask` | `for` (`review` or `go_on`), `text` (with `go_on`), `next`, `returned` (optional edge) | Waits for a person: the task's Review decision (ADR-0125: only a person accepts or returns it), or a plain "Go on?" card with `text`. Accepted (or Go on) takes `next`; returned (or Stop) takes `returned`, by default ending the task's run. |
 
@@ -152,13 +152,12 @@ Before each step the node checks again, as for a give or a check ([A machine's p
 vouched for here (its device still trusted, by this machine's clock) and the machine's `flow` policy not `off`. Either failing pauses
 the run in hand (refused, written once), and with no run in hand the flow takes nothing.
 
-**On a machine's own board, Blocked is a card given back.** Its board has no To do column and no Blocked state of its own (a node
-takes no stage, t-5512, and the window's Blocked shows a card that waits on an unfinished dependency). So there (t-6003 Q9, which
-refines Q2):
+**On a machine's own board, Blocked is a card given back.** Its board has no Blocked state of its own (the window's Blocked shows a
+card that waits on an unfinished dependency). So there (t-6003 Q9, which refines Q2), and on a shared board alike:
 
-- `take` from `todo` picks an open card that waits on nothing and was not given back (no release reason), by the board's order
-  (higher priority, then older); `take` from `blocked` picks an open card an agent gave back (with a reason, not the flow's own park). A review task is never taken.
-- `move` to `todo` gives the card back open with no reason; `move` to `blocked`, and the Blocked of a used-up loop or of a card given
+- `take` from `todo` picks an open card in To do (its stage) that waits on nothing and was not given back (no release reason), by the
+  board's order (its place, then higher priority, then older); `take` from `blocked` picks an open card an agent gave back (with a reason, not the flow's own park). A review task is never taken.
+- `move` to `todo` gives the card back open with no reason, in To do; `move` to `blocked`, and the Blocked of a used-up loop or of a card given
   back with nowhere set to go, give it back with the reason `blocked` (by `flow`) and tell the leader. A card the flow blocked is
   therefore not taken again by `take todo`, nor by `take blocked` (that takes the cards an agent gave back, never the flow's own park: t-7128, a flow that took from Blocked looped on a card the agent kept giving back); the person returns it. A person's take-back clears the reason.
 - `move` to `doing` is refused at enable: a card is Doing there only by a give.
@@ -227,7 +226,9 @@ project's enabled flow with the same decision as a machine's driver (`agora_mesh
 machine. Each step is stored with the card change it makes in one `store_board`: the flow's run (its state, budget use, the task in
 hand and its run) is kept with the stored board beside the owner's statement and who enabled it, so a restart goes on from the last
 stored step, and a store that fails puts the board and the run back together. Before each step the person who enabled the flow must
-still have the signing device on the hub (revoked: the run in hand waits for the owner, refused). Each step it took on a task is that
+still have the signing device on the hub (revoked: the run in hand waits for the owner, refused; with none in hand the flow is
+stopped, and the project's leader is told why). A run that asks for a Review on a board that has none any more waits for the owner too,
+refused; turning Review off under such a flow is refused `flow.needs_review`. Each step it took on a task is that
 task's history, kind `FLOW_STEP` (decision 5): the actor is the person who enabled it and the agent `flow:<name>`, the text
 `<step> · <why> · went back <n>`, why being the board fact it read (`open`, `reported`, `given_back`, `review_accepted`, …), the action
 (`taken`, `moved`, `messaged`, `blocked`) or how the run ended (`next`, `returned`, `task_gone`, …). A spent budget or the expiry is
@@ -246,9 +247,10 @@ card with that reference: the claim goes on only while the flow is the one enabl
 (`flow.not_enabled` otherwise, and nothing moves), and it stores the run with the give in it (`give · given`) in its own transaction.
 An agent whose route's plan limit is spent in the project's plan-limit view (its deciding reading exhausted, or fresh and critical) is
 passed over; when every agent the give could go to is, the give waits and the project's leader is told once in the flow's post.
-Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A refusal pauses the run, refused,
-written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
-given it again after 5 s. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
+Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A machine that refuses it is passed
+over while another agent of the slot has not refused; once every one that runs has, the run pauses, refused, written once. When a
+machine cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer), the agent of the slot asked
+least often is asked at once, and the same one again after 5 s, then after 10 s, 20 s, 40 s and each minute. The hub keeps this in memory: after a restart each is asked afresh. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
 automatic pickup leaves it out, t-6451), so the runner gives it again. The note of the edge that led to the give (and the check's tail, where
 that edge keeps it) comes back in the hub's answer to the machine's claim, for every give (t-10570, as a reopened card's did since
@@ -260,7 +262,8 @@ run gave its task to, only one that agreed on `flow.shared.v1` (none: the check 
 for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). Its result, taken once and only for that check, moves
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
-by itself, and the owner enabling the flow again resumes it. A check no run waits on any more (a pause, a Stop, another flow in its
+by itself, and the owner enabling the flow again resumes it. An answer the hub's store does not take (a full disk) is kept in memory
+and taken again every second. A check no run waits on any more (a pause, a Stop, another flow in its
 place, a lost answer) is ended on its machine when that machine agreed `flow.check_end.v1` (ADR-0191); on an older one it runs to its
 end, its answer dropped. A shared card shows its run as a machine's card does: the hub states it
 with each change of the card it stores (`TaskChanged.flow_run`), and again, the card otherwise as it stands, when only the run moved
@@ -271,6 +274,15 @@ The machines are not told, because a node of today reads a relayed `FlowStop` as
 already on its way is refused at its claim (its run is gone), one already claimed stays with its agent, and a check out for the task
 is ended on its machine when it agreed `flow.check_end.v1` (ADR-0191, which names only that check), else runs to its end there, its
 answer dropped.
+
+**When a board is loaded** (t-15684; a hub's start, a takeover), its flows are put right before their first step, and what changed is
+stored: a check lost with the restart is shown on its card, and a run that cannot be read stops its flow. The stored board says the
+number of the hub's last event it was stored with. A standby copy gets the hub's events as they are stored, and the boards with the
+next round of its tables, about 5 s later at most; so a hub taken over from it may know of a claim that its board does not show. When a
+card's last change, or a card's place in a flow, is later in the log than on the board, each enabled flow of the project stops for its
+owner before it gives or checks anything: its run paused (`inconsistent`), or the flow stopped when it has no card in hand, and the
+leader is told. A flow the log shows stopped stays stopped. A board without that number (stored by an older hub) is not compared. Not
+covered: a claim of the last moment before the hub was lost (about 50 ms), which neither half of the copy knows.
 
 ## How a node runs a check
 

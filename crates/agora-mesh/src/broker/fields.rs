@@ -828,10 +828,11 @@ impl Mesh {
     /// ADR-0169 (t-6003 Q9): the actor a flow's move names as the one that gave a card back.
     pub const FLOW_RELEASER: &'static str = "flow";
 
-    /// ADR-0169 (t-6003 Q9): the next card a flow's `take` picks on a machine's own board, by the board's order (higher priority, then
-    /// older): open, not archived, not a review task, every dependency done, carrying `label` when one is named (as the window compares
-    /// labels: trimmed, without case), and given back (`blocked`: with a release reason, but not one the flow itself parked, t-7128) or not
-    /// (`todo`: without one).
+    /// ADR-0169 (t-6003 Q9): the next card a flow's `take` picks, by the board's order ([`backlog_order`]: the place a person gave it,
+    /// then the higher priority, then the older): open, not archived, not a review task, every dependency done, carrying `label` when one
+    /// is named (as the window compares labels: trimmed, without case), and given back (`blocked`: with a release reason, but not one the
+    /// flow itself parked, t-7128) or in To do (`todo`: its stage, and no reason). t-15684: a card in the Backlog is nobody's yet; the
+    /// owner signs a flow that "takes only cards in To do".
     pub fn flow_next_task(
         &self,
         project: &str,
@@ -870,7 +871,9 @@ impl Mesh {
                 // t-7128: a card the flow itself parked (Blocked, by `flow`) is the person's to return: `take blocked` takes the cards
                 // an agent gave back, never the flow's own park, or a give that is given back again would be taken again at once.
                 let parked = fields.is_some_and(|f| f.released_by == Self::FLOW_RELEASER);
+                let to_do = fields.is_some_and(|f| f.stage == TaskStage::Todo as i32);
                 reason == given_back
+                    && (given_back || to_do)
                     && !(given_back && parked)
                     && label.as_ref().is_none_or(|want| {
                         fields.is_some_and(|f| {
@@ -878,17 +881,12 @@ impl Mesh {
                         })
                     })
             })
-            .min_by_key(|(id, row)| {
-                (
-                    Reverse(row.fields.as_ref().map_or(0, |f| f.priority)),
-                    number(id),
-                )
-            })
+            .min_by_key(|(id, row)| (backlog_order(row.fields.as_ref()), number(id)))
             .map(|(id, _)| id.clone())
     }
 
-    /// ADR-0169 (t-6003 Q9): a flow's `move` on a machine's own board. The card goes back to open (from its holder, if one holds it):
-    /// with `reason`, given back by the flow (Blocked there); without, with no reason (To do there). Never out of Review or Done
+    /// ADR-0169 (t-6003 Q9): a flow's `move`. The card goes back to open (from its holder, if one holds it): with `reason`, given back by
+    /// the flow (Blocked); without, with no reason, in To do. Never out of Review or Done
     /// (ADR-0163): a reported card is the person's.
     pub fn flow_set_aside(
         &mut self,
@@ -917,6 +915,7 @@ impl Mesh {
             None => {
                 fields.release_reason.clear();
                 fields.released_by.clear();
+                fields.stage = TaskStage::Todo as i32;
             }
         }
         self.task_changed(&id);
@@ -1548,6 +1547,7 @@ mod tests {
                 priority,
                 labels: labels.iter().map(|l| (*l).into()).collect(),
                 depends_on: deps.iter().map(|d| (*d).into()).collect(),
+                stage: TaskStage::Todo as i32,
                 ..Default::default()
             })
         };
@@ -1560,6 +1560,30 @@ mod tests {
         let waits = mesh
             .edit_board("p", "owner", create("waits", 4, &[], &[low.as_str()]), 0)
             .unwrap();
+        // t-15684: a card of the Backlog is nobody's to take, however urgent; the person's own order comes before the priority.
+        let some_day = mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "some day".into(),
+                    priority: 4,
+                    ..Default::default()
+                }),
+                0,
+            )
+            .unwrap();
+        mesh.tasks
+            .get_mut(&low)
+            .and_then(|row| row.fields.as_mut())
+            .unwrap()
+            .rank = 1;
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(low.clone()));
+        mesh.tasks
+            .get_mut(&low)
+            .and_then(|row| row.fields.as_mut())
+            .unwrap()
+            .rank = 0;
         assert_eq!(mesh.flow_next_task("p", false, None), Some(high.clone()));
         assert_eq!(
             mesh.flow_next_task("p", false, Some(" ui ")),
@@ -1603,9 +1627,18 @@ mod tests {
         mesh.task_claim(&holder, low.as_str()).unwrap();
         mesh.task_complete(&holder, low.as_str(), "ok").unwrap();
         assert_eq!(mesh.flow_next_task("p", false, None), Some(waits.clone()));
+        // Moved to To do by the flow, a Backlog card is there.
+        assert_ne!(
+            mesh.flow_next_task("p", false, None),
+            Some(some_day.clone())
+        );
+        mesh.flow_set_aside("p", some_day.as_str(), None).unwrap();
+        mesh.tasks.remove(&waits);
+        mesh.tasks.remove(&high);
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(some_day));
         // A reported card is the person's.
         assert!(mesh.flow_set_aside("p", low.as_str(), None).is_err());
-        assert!(mesh.flow_set_aside("q", waits.as_str(), None).is_err());
+        assert!(mesh.flow_set_aside("q", low.as_str(), None).is_err());
     }
 
     /// ADR-0169 (t-6003 S3b-3b): a flow's give claims the card for its agent as a dispatch does, clears the reason it was given back

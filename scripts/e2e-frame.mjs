@@ -46,3 +46,15 @@ export async function openOffice(page) {
   if (await shellShown(page)) await goPlace(page, 'Map');
   else await page.getByRole('button', { name: 'Map and 3D Office' }).first().click();
 }
+
+/** Moves the card `title` of the board that is open to To do from its menu, as the owner does: an agent's new card starts in the Backlog,
+ *  and a flow takes only what is in To do. */
+export async function moveToDo(page, title) {
+  const card = page.locator('[data-task-id]').filter({ hasText: title }).first();
+  await card.waitFor({ timeout: 30000 });
+  await card.click({ button: 'right' });
+  const rows = page.locator('[role=menu] [role^=menuitem]');
+  await rows.filter({ hasText: 'Move to' }).first().click();
+  await rows.filter({ hasText: 'To do' }).first().click();
+  await page.locator('[data-column="todo"] [data-task-id], [data-column="doing"] [data-task-id]').filter({ hasText: title }).first().waitFor({ timeout: 30000 });
+}

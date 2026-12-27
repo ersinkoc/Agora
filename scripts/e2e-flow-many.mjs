@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -211,6 +211,9 @@ try {
   // ---- Each flow takes its own label's card and gives it to its own part.
   const t1 = await card('e2e many: a bug', 'bug');
   const t2 = await card('e2e many: a doc', 'doc');
+  await openBoard();
+  await moveToDo(page, 'e2e many: a bug');
+  await moveToDo(page, 'e2e many: a doc');
   const given1 = await until(async () => isD(await holder(t1)), 60000);
   const given2 = await until(async () => isR(await holder(t2)), 60000);
   check(!!given1, `bugs gives the bug card to D on lap (${said(await task(t1))})`);
@@ -244,6 +247,9 @@ try {
   check(!!alone, `after Stop on bugs' row, docs is in force alone and its page shows without a list (${flat(await page.locator('[data-flow-page]').first().innerText().catch(() => '')).slice(0, 160)})`);
   const t3 = await card('e2e many: another bug', 'bug');
   const t4 = await card('e2e many: another doc', 'doc');
+  await openBoard();
+  await moveToDo(page, 'e2e many: another bug');
+  await moveToDo(page, 'e2e many: another doc');
   const given4 = await until(async () => isR(await holder(t4)), 60000);
   check(!!given4, `docs still gives a doc card to R (${said(await task(t4))})`);
   await sleep(5000);
