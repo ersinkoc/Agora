@@ -37,6 +37,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
   2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
   at each start. The way out: Stop for this task, then To do.
+- **Many shared flows speaking at once reach their leaders a minute late** (t-15842, 2026-12-27). A machine takes thirty posts a minute from
+  all the hub's flows together, and the rest are sent again a minute later, so a leader can read "has paused" after the card went all the way.
+  One notice that gathers several would be better than a higher limit or a sender for each project.
 - **A machine takes each of the hub's commands on a thread of its own** (t-15832, from reading, 2026-12-27). The hub sends a flow's stop and
   its next start a whole answered statement apart, but on a machine whose disk stalls the two could still swap, and the flow would stay
   stopped there. One ordered worker for team statements and flows (`uplink_client.rs`) would close it.
