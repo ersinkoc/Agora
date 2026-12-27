@@ -3944,6 +3944,7 @@ refusal-unknown-option = This choice cannot be confirmed. The agent no longer of
 refusal-limit = This machine has too many requests waiting. Answer or wait for one, then try again.
 refusal-skip-agent-limit = This agent has too many requests waiting for your OK. Answer one or try again shortly.
 refusal-agent-gone = That agent is no longer running.
+refusal-flow-giving = A flow is preparing to assign this card to an agent. To take it yourself, first choose “Stop for this task”.
 refusal-task-taken = This task was already taken by an agent, or it is done.
 refusal-task-blocked = This task waits for another task to be done first.
 refusal-task-open-subtasks = Its subtasks aren’t all done yet. Finish or archive them first.

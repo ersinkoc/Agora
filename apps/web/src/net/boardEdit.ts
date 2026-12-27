@@ -2,7 +2,7 @@ import { agora } from '../gen/agora.js';
 import type { Device } from './approval';
 import { signedBoardFinish } from './boardFinish';
 import type { Live } from './live';
-import { boardFullKey, refusalKey } from './refusal';
+import { boardFullKey, refusalCode, refusalKey } from './refusal';
 import { answerLost } from './requestKey';
 import { t } from '../i18n';
 import { refusalOf, refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
@@ -202,7 +202,7 @@ export function boardEditError(error: unknown): string {
   if (code === 'link.away') return 'link-offline';
   // ADR-0163 Amendment B: the machine did not take this window's signature on a finish; an older hub drops it on the way.
   if (code === 'approval.signature_invalid') return params?.hub === 'old' ? 'board-task-finish-hub-old' : 'board-task-finish-signature';
-  return (code && refusalKey(code)) || 'board-task-request-failed';
+  return (code && refusalKey(refusalCode(code, params))) || 'board-task-request-failed';
 }
 
 /** F518994: `api` while the window's link is away: the same slots, so an open editor stays as it was, and every request refused unsent

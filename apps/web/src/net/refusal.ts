@@ -20,7 +20,12 @@ export function failure(node: string, e: unknown): ActionResult {
   }
   // The one limit that has its own words: too many requests waiting for this agent (the others read as the machine's general limit).
   if (err.code === 'node.resource_limit' && err.params?.resource === 'skip_approvals_agent') return 'node.resource_limit.skip_approvals_agent';
-  return err.code ?? false;
+  return err.code ? refusalCode(err.code, err.params) : false;
+}
+
+// Keep the one flow refusal that tells the person how to take this card.
+export function refusalCode(code: string, params?: Record<string, string>): string {
+  return code === 'flow.not_enabled' && params?.reason === 'giving' ? 'flow.not_enabled.giving' : code;
 }
 
 const KEYS: Record<string, string> = {
@@ -35,6 +40,7 @@ const KEYS: Record<string, string> = {
   'agent.not_found': 'refusal-agent-gone',
   // ADR-0095: giving a board task to an agent (net/give.ts adds the refusals whose words depend on
   // their parameters or that only giving a task gives, such as `mesh.recipient_unknown`).
+  'flow.not_enabled.giving': 'refusal-flow-giving',
   'task.not_open': 'refusal-task-taken',
   'task.blocked': 'refusal-task-blocked',
   // ADR-0163 Amendment A: Mark done on a parent whose subtasks are not all done.

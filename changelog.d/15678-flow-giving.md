@@ -1,0 +1,1 @@
+- The window now explains how to take a card that a flow is about to assign.

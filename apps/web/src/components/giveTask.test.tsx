@@ -7,7 +7,8 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel, SessionModel } from '../model';
 import { declineGive, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveCandidates, giveRefusal, giveRequest, giveTask, noteRefusal, offersGive, resendGive, type GiveResult, type GiveTask, tasksForAgent } from '../net/give';
 import { grantFor } from '../net/grant';
-import { REFUSAL_KEYS, refusalKey } from '../net/refusal';
+import { boardProblem } from '../net/boardEdit';
+import { failure, REFUSAL_KEYS, refusalKey } from '../net/refusal';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardColumns } from './BoardView';
 import { StartAgent } from './StartAgent';
@@ -182,6 +183,20 @@ describe('Give to an agent on the board', () => {
 describe('the dispatch command', () => {
   it('goes to the agent\'s machine with the agent\'s own id and an empty byUser (the hub writes who asked)', () => {
     expect(giveRequest(agent('n2/agent-7'), theTask)).toEqual({ node: 'n2', body: { taskDispatch: { projectId: 'p', taskId: 't-1', agentId: 'agent-7', byUser: '' } } });
+  });
+
+  it('explains only a flow that is giving the card, without changing unrelated refusals', async () => {
+    const code = 'flow.not_enabled';
+    const error = { code, params: { reason: 'giving' } };
+    const key = 'refusal-flow-giving';
+    expect(await giveTask(async () => { throw error; }, agent('n1/a-1'), theTask)).toEqual({ ok: false, key });
+    expect(boardProblem(error)).toBe(key);
+    expect(refusalKey(String(failure('n1', error)))).toBe(key);
+    for (const params of [undefined, { reason: 'stopped' }]) {
+      expect(giveRefusal(code, params)).toEqual({ key: 'give-failed' });
+      expect(failure('n1', { code, params })).toBe(code);
+    }
+    expect(giveRefusal('task.not_open', error.params)).toEqual({ key: 'refusal-task-taken' });
   });
 
   it('reads queued from the answer, and a refusal as its sentence', async () => {

@@ -3722,6 +3722,7 @@ refusal-unknown-option = Bu seçim doğrulanamıyor. Ajan bu seçeneği artık s
 refusal-limit = Bu makinede çok fazla istek bekliyor. Birini yanıtlayın veya bekleyin, sonra yeniden deneyin.
 refusal-skip-agent-limit = Bu ajanın onayınızı bekleyen çok fazla isteği var. Bekleyeni yanıtlayın veya biraz bekleyin, sonra yeniden deneyin.
 refusal-agent-gone = O ajan artık çalışmıyor.
+refusal-flow-giving = Bir akış bu kartı bir ajana vermeye hazırlanıyor. Kartı kendiniz almak için önce “Bu görev için durdur”u seçin.
 refusal-task-taken = Bu görevi bir ajan zaten aldı ya da görev bitti.
 refusal-task-blocked = Bu görev, önce başka bir görevin bitmesini bekliyor.
 refusal-task-open-subtasks = Alt görevlerinin hepsi henüz bitmedi. Önce onları bitirin ya da arşivleyin.

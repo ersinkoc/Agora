@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { agora } from '../gen/agora.js';
 import { helperTree, type AgentTileModel } from '../model';
 import type { CommandBody } from './live';
-import { refusalKey } from './refusal';
+import { refusalCode, refusalKey } from './refusal';
 import { actsFreely } from '../components/sessionChoice';
 import { sameProject } from '../terminal/typingGrant';
 
@@ -134,7 +134,7 @@ export function giveRefusal(code: string, params: Record<string, string> = {}): 
     case 'mesh.recipient_unknown': return { key: 'give-refused-other-project' };
     case 'node.offline': return { key: 'give-refused-offline' };
     case 'auth.forbidden': return { key: 'give-refused-forbidden' };
-    default: return { key: refusalKey(code) ?? 'give-failed' };
+    default: return { key: refusalKey(refusalCode(code, params)) ?? 'give-failed' };
   }
 }
 
