@@ -2068,5 +2068,18 @@ fn fresh_pins_go_on_with_the_run_of_the_agent_they_name_and_end_it_for_any_other
     }
     assert!(s.sent().1.is_empty(), "no check of it");
     assert!(s.run().run.is_none());
+    // t-15828: the person moves the card: it is the flow's again.
+    assert_eq!(s.run().stopped, [task.as_str()]);
+    let to_do = v::board_edit::Edit::Reopen(v::BoardTaskReopen {
+        task_id: task.clone(),
+        stage: v::TaskStage::Todo as i32,
+    });
+    let to_do = v::BoardEdit {
+        project_id: "p".into(),
+        edit: Some(to_do),
+    };
+    s.hub.board_edit("owner", to_do, s.now + 8_000).unwrap();
+    s.drive(9_000);
+    assert_eq!(s.run().task.as_deref(), Some(task.as_str()));
     s.end();
 }

@@ -3795,7 +3795,8 @@ impl MeshServer {
         } else {
             None
         };
-        boards.mutate_readable(&self.mesh, project, |m| {
+        let to_do = agora_mesh::flow_drive::put_in_to_do(&edit).map(str::to_owned);
+        boards.mutate_by_person(&self.mesh, project, to_do.as_deref(), |m| {
             let actor = match &edit {
                 Edit::Create(_) => {
                     m.check_shared_task_capacity(project, 1)?;

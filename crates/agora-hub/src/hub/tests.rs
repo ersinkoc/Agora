@@ -9,7 +9,6 @@ pub(super) mod hub_tests {
 
     /// Every open card of project `p` put into To do, as a person does: an agent's new card starts in the Backlog, where no flow takes it.
     pub(in crate::hub) fn all_to_do(hub: &Hub, now_ms: u64) {
-        use agora_protocol::v1;
         let open: Vec<String> = hub
             .view()
             .0
@@ -2153,7 +2152,8 @@ pub(super) mod hub_tests {
             );
             // The same text enabled as an ordinary flow never resumes a pinned run: it starts afresh (fresh pins: `flow_faults_tests`).
             card("Second");
-            all_to_do(&hub, now);
+            // Only the new card: the stopped one would be the flow's again too (t-15828).
+            to_do(&hub, "t-2", now);
             assert_eq!(hub.drive_shared_flows(now + 2000), 2);
             assert_eq!(paused(&hub).1.as_deref(), Some("t-2"));
             let flow = flow_named("lead-dev-b");
@@ -4107,6 +4107,43 @@ pub(super) mod hub_tests {
             )
             .collect();
         assert_eq!(replaced, [sha("bug")]);
+        // t-15828: a card stopped in both is both flows' again by the person's one To do.
+        let stopped = |hub: &Hub| {
+            let runs = hub.boards.flows("p").into_iter();
+            runs.map(|(_, f)| f.run.stopped).collect::<Vec<_>>()
+        };
+        let card = many
+            .hub
+            .board_edit(
+                "owner",
+                v1::BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                        title: "Stopped".into(),
+                        ..Default::default()
+                    })),
+                },
+                many.now,
+            )
+            .unwrap();
+        for (_, mut flow) in many.hub.boards.flows("p") {
+            flow.run.stopped = vec!["t-99".into(), card.clone()];
+            many.hub.boards.set_flow("p", Some(flow));
+        }
+        let by_flow = v1::board_edit::Edit::Change(v1::BoardTaskChange {
+            task_id: card.clone(),
+            stage: Some(v1::TaskStage::Todo as i32),
+            ..Default::default()
+        });
+        let flow = agora_mesh::broker::Mesh::FLOW_RELEASER;
+        let view = many.hub.view().0;
+        many.hub
+            .boards
+            .edit_board(&view, "p", flow, by_flow, many.now)
+            .unwrap();
+        assert!(stopped(&many.hub).iter().all(|s| s.contains(&card)));
+        to_do(&many.hub, &card, many.now);
+        assert_eq!(stopped(&many.hub), [["t-99"], ["t-99"]]);
         // A hash that is no flow in force is a stale view of the flows.
         assert_eq!(
             many.enable("chore", Some(vec![7; 32])).unwrap_err(),
@@ -5370,6 +5407,30 @@ pub(super) mod hub_tests {
         );
         assert!(gives(&mut rx).is_empty());
         assert!(hub.boards.flow("p").unwrap().1.run.task.is_none());
+        // t-15828: only the person's To do gives it back to the flow: not another edit, nor a refused one.
+        let edit = |title: Option<&str>, stage: Option<v::TaskStage>| {
+            let edit = v::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(v::board_edit::Edit::Change(v::BoardTaskChange {
+                    task_id: "t-1".into(),
+                    title: title.map(str::to_string),
+                    stage: stage.map(|s| s as i32),
+                    ..Default::default()
+                })),
+            };
+            hub.board_edit("owner", edit, now + 1_500)
+        };
+        edit(Some("other words"), None).unwrap();
+        edit(None, Some(v::TaskStage::Unspecified)).unwrap();
+        edit(Some(" "), Some(v::TaskStage::Todo)).unwrap_err();
+        let run = hub.boards.flow("p").unwrap().1.run;
+        assert_eq!(run.stopped, ["t-1"]);
+        to_do(&hub, "t-1", now + 1_800);
+        let run = hub.boards.flow("p").unwrap().1.run;
+        assert!(run.stopped.is_empty());
+        hub.drive_shared_flows(now + 2_000);
+        let run = hub.boards.flow("p").unwrap().1.run;
+        assert_eq!(run.task.as_deref(), Some("t-1"), "a new run of it");
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 

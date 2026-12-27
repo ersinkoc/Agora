@@ -103,7 +103,8 @@ pub struct FlowRuntime {
     /// t-6003 Q7(a): the review task the flow made for the task in hand.
     pub review_task: Option<String>,
     /// t-6653 (ADR-0169 decision 7): the tasks whose run the owner stopped under this flow, newest last, at most [`MAX_STOPPED`]. A
-    /// `take` passes over them, so a card stopped while still open is never taken again by the same flow.
+    /// `take` passes over them, so a card stopped while still open is not taken again by the same flow until the person puts it in To do
+    /// ([`Self::take_again`]).
     pub stopped: Vec<String>,
     /// Amendment E decision 6: while the run is paused over a check its machine refused, the reason when it gave one the card can say.
     /// Never in the stored run, which an older release refuses with a field it does not know: a board keeps it beside.
@@ -170,6 +171,25 @@ impl FlowRuntime {
             went_back: run.as_ref().map_or(0, |r| r.loop_count),
         })
     }
+
+    /// t-15828: the person put the card `task` in To do: a run of it that was ended before no longer keeps the flow's `take` from it.
+    /// Whether it did.
+    pub fn take_again(&mut self, task: &str) -> bool {
+        let before = self.stopped.len();
+        self.stopped.retain(|id| id != task);
+        self.stopped.len() != before
+    }
+}
+
+/// t-15828: the card a person's `edit` puts in To do ([`FlowRuntime::take_again`]); `None` for any other edit.
+pub fn put_in_to_do(edit: &v1::board_edit::Edit) -> Option<&str> {
+    use v1::board_edit::Edit;
+    let (task, stage) = match edit {
+        Edit::Change(change) => (&change.task_id, change.stage?),
+        Edit::Reopen(reopen) => (&reopen.task_id, reopen.stage),
+        _ => return None,
+    };
+    (stage == v1::TaskStage::Todo as i32).then_some(task.as_str())
 }
 
 impl FlowRuntime {

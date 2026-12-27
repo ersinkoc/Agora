@@ -2483,7 +2483,21 @@ impl Boards {
         if matches!(edit, Edit::Create(_)) {
             Self::skip_logged_numbers(mesh, view, project)?;
         }
+        // t-15828: a flow's own move of a card (it reopens work it sends back) is no word of the person's.
+        let to_do = agora_mesh::flow_drive::put_in_to_do(&edit)
+            .filter(|_| actor != Mesh::FLOW_RELEASER)
+            .map(str::to_owned);
         let id = mesh.edit_board(project, actor, edit, now_ms)?;
+        if let Some(task) = to_do {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            for flow in flows
+                .get_mut(project)
+                .into_iter()
+                .flat_map(|f| f.values_mut())
+            {
+                flow.run.take_again(&task);
+            }
+        }
         mesh.pin_shared_board();
         Ok((id.as_str().to_owned(), mesh.take_events()))
     }

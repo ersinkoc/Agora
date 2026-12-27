@@ -652,6 +652,35 @@ impl LocalBoards {
     }
 }
 
+impl LocalBoards {
+    /// A person's edit of this node's own board ([`Self::mutate_readable`]). t-15828: one that puts the card `to_do` in To do gives it back
+    /// to the flows whose run of it was ended, in the same write.
+    pub(in crate::mesh_server) fn mutate_by_person<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        to_do: Option<&str>,
+        change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+    ) -> Result<T, agora_protocol::Error> {
+        let mut again = self.flows.get(project).cloned().unwrap_or_default();
+        let mut cleared = false;
+        for rt in again.values_mut() {
+            cleared |= to_do.is_some_and(|task| rt.take_again(task));
+        }
+        if !cleared {
+            return self.mutate_readable(mesh, project, change);
+        }
+        let before = self.flows.insert(project.to_string(), again);
+        let made = self.mutate_readable(mesh, project, change);
+        if made.is_err() {
+            if let Some(before) = before {
+                self.flows.insert(project.to_string(), before);
+            }
+        }
+        made
+    }
+}
+
 /// A board change a flow's step makes, applied to the staged broker of its project.
 pub(in crate::mesh_server) type BoardChange<'a> =
     dyn FnMut(&mut Mesh) -> Result<(), agora_protocol::Error> + 'a;

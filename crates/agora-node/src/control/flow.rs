@@ -1957,6 +1957,42 @@ next = "take"
             .code,
             ErrorCode::FlowNotEnabled
         );
+        // t-15828: only the person's To do gives the stopped card back to the flow, as a new run: not another edit, a refused one, nor
+        // the same flow started again. It is written with the edit.
+        let passed_over = |n: &Node| stored(n)["flows"][0]["stopped"].clone();
+        assert_eq!(passed_over(&n), serde_json::json!([first]));
+        let edit = |title: Option<String>, stage: Option<v1::TaskStage>| {
+            v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: first.clone(),
+                title,
+                stage: stage.map(|s| s as i32),
+                ..Default::default()
+            })
+        };
+        let person = |edit| n.mesh.edit_own_board(P, edit, now + 3000);
+        person(edit(Some("other words".into()), None)).unwrap();
+        person(edit(None, Some(v1::TaskStage::Unspecified))).unwrap();
+        person(edit(Some(" ".into()), Some(v1::TaskStage::Todo))).unwrap_err();
+        info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 2),
+        )
+        .unwrap();
+        assert_eq!(passed_over(&n), serde_json::json!([first]));
+        person(edit(None, Some(v1::TaskStage::Todo))).unwrap();
+        assert!(passed_over(&n).is_null(), "{}", stored(&n));
+        info(
+            &n,
+            Cmd::FlowStop(v1::FlowStop {
+                project_id: P.into(),
+                flow_sha256: flow.flow_sha256.clone(),
+                task_id: second,
+            }),
+        )
+        .unwrap();
+        n.mesh.drive_flows(now + 4000, &mut cache);
+        n.mesh.drive_flows(now + 5000, &mut cache);
+        assert_eq!(stored(&n)["flows"][0]["task"], first.as_str());
     }
 
     /// ADR-0169 Amendment D (t-11088 b4a, the node's twin of the hub's b3a): a machine's own board keeps a run for each flow in force,
@@ -5093,6 +5129,29 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             }
             assert_eq!(stored_flow(&n)["run"], serde_json::Value::Null);
             assert_eq!(checks.running(), 0);
+            // t-15828: the card whose run the fresh pins ended is the flow's again once the person puts it in To do.
+            // Its return from Review is not that yet.
+            let returned = v1::LocalTaskReviewDecide {
+                project_id: P.into(),
+                task_id: task.clone(),
+                report_revision: task_of(&n, &task).review.unwrap().metadata.report_revision,
+                decision: v1::TaskReviewDecision::Return as i32,
+                authorization: None,
+            };
+            n.mesh
+                .local_review_decide(&returned, "dev-1", crate::grants::now_ms())
+                .unwrap();
+            assert_eq!(stored_flow(&n)["stopped"], serde_json::json!([task]));
+            let to_do = v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: task.clone(),
+                stage: Some(v1::TaskStage::Todo as i32),
+                ..Default::default()
+            });
+            n.mesh
+                .edit_own_board(P, to_do, crate::grants::now_ms())
+                .unwrap();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(stored_flow(&n)["task"], task.as_str());
             assert!(flow_steps_told(&n, "a")
                 .iter()
                 .all(|t| !t.contains("Passed")));

@@ -147,7 +147,9 @@ force (`flow.not_enabled` when it is not a flow in force). One that has spent it
 its place and its cards are free for another flow. With `task_id` it stops one task's run instead (t-6653,
 decision 7): that of the task in hand, or of the review task the flow made for it (`flow.not_enabled` when the flow holds no such run).
 The flow stays enabled, the run ends and is written durably first, and both tasks are kept with the flow (at most 64, the oldest first
-out) so its next `take` passes over them; then the gives of that task not typed yet are taken back and a check out for it is ended.
+out) so its `take` passes over them, also after the same flow is enabled again, until the person puts the card in To do (t-15828: an edit
+that names To do, also where it stands there, or a Done card reopened to it; a return from Review is not one; it clears the card in every flow of the board, in
+the same write). An agent's call, a flow's own move and an edit of the title, the labels or the priority do not. Then the gives of that task not typed yet are taken back and a check out for it is ended.
 On a shared project the Stop of one card does not reach a prompt that still waits for a busy agent on its machine: to be sure, stop the
 whole flow, or take the card back from that agent (ADR-0169 Amendment H, proposed, would change that).
 A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it. The Stop of a shared project's flow goes to the hub, and a
@@ -334,7 +336,8 @@ end, its answer dropped. A shared card shows its run as a machine's card does: t
 with each change of the card it stores (`TaskChanged.flow_run`), and again, the card otherwise as it stands, when only the run moved
 (a give answered, a check sent, a pause), a restatement that moves no claim revision, so the holder's checkpoint stays.
 The owner's Stop of one task's run (`FlowStop.task_id`, t-6653) ends it here as on a machine's board: the run ends, the history entry
-is `<step> · stopped · went back <n>` on the task (and the review task the flow made for it), and the next `take` passes over both.
+is `<step> · stopped · went back <n>` on the task (and the review task the flow made for it), and `take` passes over both
+until the person puts the card in To do (t-15828).
 The machines are not told, because a node of today reads a relayed `FlowStop` as the whole flow's (Amendment A decision 1): a give
 already on its way is refused at its claim (its run is gone), one already claimed stays with its agent, and a check out for the task
 is ended on its machine when it agreed `flow.check_end.v1` (ADR-0191, which names only that check), else runs to its end there, its

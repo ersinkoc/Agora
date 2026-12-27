@@ -126,7 +126,7 @@ ordinary flow.
 
 **Fresh pins confirm the same flow** (t-15713, both boards). The run goes on at the same step, under the new pins, when the agent that
 holds or reported its card is still the one named for every slot it had, or when nobody has the card (it is given to the agent the new pins
-name). Otherwise the run ends there: the card stays with its agent, the flow does not take it again until the person moves it, the card's
+name). Otherwise the run ends there: the card stays with its agent, the flow does not take it again until the person puts it in To do, the card's
 history says `agent_not_confirmed`, and the leader is told. So nothing such an agent reports, before the confirm or after it, takes a step
 of the flow. One exception: while the work is under review the agent looked at is the reviewer, so fresh pins that keep the reviewer and
 name another developer go on with the work the old one reported. That report was made under pins the owner had signed, and work sent back
