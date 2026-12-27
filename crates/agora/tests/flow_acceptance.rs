@@ -98,6 +98,8 @@ fn without_review() -> String {
 }
 
 const ALL_THE_WAY: &str = "[flow accept] A card went all the way.";
+/// The message step's own words, whichever flow says them.
+const WENT: &str = " A card went all the way.";
 const REFUSED: &str = "the machine or the board refused its next step";
 const BLOCKED: &str =
     "[flow accept] The flow moved this task to Blocked and stopped working on it. If its agent gave it back, the reason is on the card. \
@@ -326,14 +328,14 @@ impl Hand {
             .iter()
             .filter_map(|m| m["body"].as_str())
             .filter(|b| b.starts_with("[flow "))
-            .map(|b| match b.strip_prefix(ALL_THE_WAY) {
+            .map(|b| match b.split_once(WENT) {
                 // t-15894: a message step's text names its task after it; the rows compare the owner's words.
-                Some(task) => {
+                Some((flow, task)) => {
                     let id = task
                         .strip_prefix(" (task t-")
                         .and_then(|t| t.strip_suffix(')'));
                     assert!(id.is_some_and(|n| n.parse::<u64>().is_ok()), "{b}");
-                    ALL_THE_WAY.to_string()
+                    format!("{flow}{WENT}")
                 }
                 None => b.to_string(),
             })
@@ -484,13 +486,25 @@ impl<'a> Row<'a> {
 
     /// [`Self::enable`] with the role that reviews and the number of cards the owner allows.
     fn enable_with(&mut self, flow: &str, reviewer: TeamRole, tasks: Option<u32>) {
-        let mut statement = self.statement(flow, reviewer, tasks);
+        let statement = self.statement(flow, reviewer, tasks);
+        self.sign_and_enable(statement, false);
+    }
+
+    /// The owner enables `flow`, called `name`, beside the one in force.
+    fn enable_beside(&mut self, flow: &str, name: &str) {
+        let mut statement = self.statement(flow, TeamRole::Reviewer, None);
+        statement.name = name.into();
+        self.sign_and_enable(statement, true);
+    }
+
+    fn sign_and_enable(&mut self, mut statement: v1::FlowStatement, beside: bool) {
         // As the window signs it: a flow in force is replaced by its own hash, any other is added; with a machine that knows one flow only
         // the statement takes the place of whatever there was.
         let many = agora_protocol::handshake::FLOW_MANY_V1;
         let message = if self.world.agreed.contains(&many) {
             let in_force = [v1::FlowState::Enabled, v1::FlowState::BudgetSpent];
-            if let Some((_, sha)) = self.flow_now().filter(|(now, _)| in_force.contains(now)) {
+            let now = self.flow_now().filter(|(now, _)| in_force.contains(now));
+            if let Some((_, sha)) = now.filter(|_| !beside) {
                 statement.replaces_flow_sha256 = sha;
             }
             agora_protocol::flow::message_v2_of(&statement)
@@ -726,8 +740,14 @@ impl<'a> Row<'a> {
 
     /// A card in To do, made by the leader and put there by the owner.
     fn add(&mut self, title: &str) -> String {
-        self.hand("lead")
-            .call("task_create", serde_json::json!({ "title": title }));
+        self.add_labelled(title, &[])
+    }
+
+    fn add_labelled(&mut self, title: &str, labels: &[&str]) -> String {
+        self.hand("lead").call(
+            "task_create",
+            serde_json::json!({ "title": title, "labels": labels }),
+        );
         let mut id = None;
         wait("the card on the row's board", || {
             id = self
@@ -1603,6 +1623,54 @@ fn the_named_agent_is_restarted(world: &World) -> Row<'_> {
     row
 }
 
+/// Two flows of one project that take cards by other labels: each has a card in hand at the same time, neither touches the other's or one
+/// without a label, and the leader hears each under its own name.
+fn two_flows_by_label(world: &World) -> Row<'_> {
+    const DEVS: &[&str] = &["dev", "dev2"];
+    let mut agents = AGENTS.to_vec();
+    agents.push(("dev2", "beta", TeamRole::Developer));
+    let mut row = Row::new(world, "two", &agents);
+    let taking = |label: &str| {
+        let take = "kind = \"take\"\n";
+        without_review().replace(take, &format!("{take}label = \"{label}\"\n"))
+    };
+    row.enable(&taking("web"));
+    let second = taking("engine").replace("name = \"accept\"", "name = \"second\"");
+    row.enable_beside(&second, "second");
+    let left = row.add("No label");
+    let web = [
+        row.add_labelled("Web one", &["web"]),
+        row.add_labelled("Web two", &["web"]),
+    ];
+    let engine = [
+        row.add_labelled("Engine one", &["engine"]),
+        row.add_labelled("Engine two", &["engine"]),
+    ];
+    for i in 0..2 {
+        // Both flows have their card out, and only these.
+        let who = [&web[i], &engine[i]].map(|card| row.given_to(card, DEVS));
+        for next in web[i + 1..].iter().chain(&engine[i + 1..]).chain([&left]) {
+            assert_eq!(row.task(next).claimed_by_agent_id, "");
+        }
+        // The one taken last goes on first: neither waits for the other.
+        for (card, who) in [(&engine[i], who[1]), (&web[i], who[0])] {
+            row.hand(who).report(card);
+            let review = row.asked(card, 1);
+            row.hand("rev").report(&review);
+        }
+    }
+    wait("the leader told of each card", || {
+        row.hand("lead").flow_notices().len() == 4
+    });
+    let mut told = row.hand("lead").flow_notices();
+    told.sort();
+    let second = "[flow second] A card went all the way.";
+    assert_eq!(told, [ALL_THE_WAY, ALL_THE_WAY, second, second]);
+    assert_eq!(row.task(&left).claimed_by_agent_id, "");
+    row.closing_look();
+    row
+}
+
 /// The long row: five cards in one project, one after the other: one plain, one its review gives back, one that fails its check, one
 /// handed on to the other developer and stopped for (t-15843), one archived while its review is out.
 fn five_cards(world: &World) -> Row<'_> {
@@ -1899,6 +1967,7 @@ const ROWS: &[(&str, Body)] = &[
     ("ended", the_developer_ends),
     ("restarted", the_named_agent_is_restarted),
     ("five", five_cards),
+    ("two", two_flows_by_label),
     ("paused", the_checks_machine_is_paused),
     ("queue-stop", stopped_with_a_give_queued),
     ("queue-end", expired_with_a_give_queued),
