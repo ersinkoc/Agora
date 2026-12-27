@@ -51,7 +51,7 @@
 //! - anything else: works, appends the text back as a chat item (followed by a second one, `source:INPUT_SOURCE_MESH`, when the
 //!   prompt's `source` is `INPUT_SOURCE_MESH`, ADR-0167), reports usage, goes idle.
 //!
-//! With `--session-waits=FILE` a session opens only once FILE is there, at most 30 s; one that says `end` ends the adapter (t-15569).
+//! With `--session-waits=FILE` a session opens only once FILE is there, at most 120 s; one that says `end` ends the adapter (t-15569).
 //! With `--relay-session` it carries a test's connections to the mesh socket its `session/start` names (`relay::start_for_session`).
 //!
 //! With `--cuts` it declares `chat.cuts` (ADR-0111: it reports every cut it makes); `cut:` reports its cut either way.
@@ -217,13 +217,13 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                 if std::env::args().any(|a| a == "--relay-session") {
                     crate::relay::start_for_session(&servers);
                 }
-                // t-15569: with `--session-waits=FILE` the session opens only once FILE is there (at most 30 s), as an agent that
+                // t-15569: with `--session-waits=FILE` the session opens only once FILE is there (at most 120 s), as an agent that
                 // waits for its mesh server before it answers.
                 if let Some(file) = std::env::args().find_map(|a| {
                     a.strip_prefix("--session-waits=")
                         .map(std::path::PathBuf::from)
                 }) {
-                    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
                     while !file.exists() && std::time::Instant::now() < end {
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }

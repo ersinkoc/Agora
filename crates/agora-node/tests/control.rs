@@ -1185,7 +1185,10 @@ fn a_mesh_call_during_a_start_ends_and_a_failed_start_ends_its_connection() {
     let (said, err) = own.tool("inbox", json!({}));
     assert!(err && said.to_string().contains("mesh.timeout"), "{said}");
     assert!(own.rpc("ping", json!({}))["result"].is_object());
-    std::fs::write(&opens, "end").unwrap();
+    // Whole at once: the adapter reads the file as soon as it is there.
+    let written = e.dir.join("opens.new");
+    std::fs::write(&written, "end").unwrap();
+    std::fs::rename(&written, &opens).unwrap();
     first
         .join()
         .unwrap()
