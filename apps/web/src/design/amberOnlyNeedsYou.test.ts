@@ -78,6 +78,7 @@ const TAB_ID: Record<string, { uses: number; why: string }> = {
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
   'App.tsx': { uses: 1, why: "the phone's Needs you screen given to PhoneHome (t-4269)" },
   'net/placeAddress.ts': { uses: 3, why: 'the old and new address words: the old Needs you addresses and a request\'s address open Home (t-11050, t-11053)' },
+  'demoNavigation.ts': { uses: 1, why: "the phone's Needs you screen in the demo (t-15863)" },
   'phone/nav.ts': { uses: 2, why: "the phone's Needs you screen: its kind in PhoneScreen and the address that opens it (t-4269)" },
   'phone/Phone.tsx': { uses: 2, why: "the phone's Needs you address: the view's type, and that address drawn as Home with every request card unfolded (t-4269, t-11613)" },
 };
