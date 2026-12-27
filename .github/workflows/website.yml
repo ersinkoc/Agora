@@ -15,7 +15,11 @@ on:
       - 'docs/skills/agora-mesh/SKILL.md'
       - 'docs/security/threat-model.md'
       - 'docs/adr/0190-*.md'
-      - 'apps/web/public/icon.svg'
+      - 'apps/web/**'
+      - 'schema/**'
+      - 'locales/**'
+      - 'scripts/gen-ts.sh'
+      - 'Cargo.toml'
       - 'manifests/agents/**/icons/*.svg'
   workflow_dispatch:
 
@@ -37,7 +41,10 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --prefix website
-      - run: node --check website/public/docs.js && node --check website/public/site.js && node --check website/public/demo.js && node website/build.mjs
+      - run: node --check website/public/docs.js && node --check website/public/site.js && node --check website/public/demo.js
+      - run: npm ci --prefix apps/web
+      - run: sh scripts/gen-ts.sh
+      - run: npm --prefix website run build
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: website/dist

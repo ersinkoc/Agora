@@ -26,7 +26,9 @@
     if (!q) return;
     results.textContent = "…";
     try {
-      index ??= fetch("/docs/search.json").then((r) => r.json());
+      index ??= fetch(
+        "/docs/search-" + document.documentElement.lang + ".json",
+      ).then((r) => r.json());
       const data = await index;
       if (search.value.toLocaleLowerCase().trim() !== q) return;
       const matches = data.filter((row) =>
@@ -37,7 +39,7 @@
           Number(b[1].toLowerCase().includes(q)) -
           Number(a[1].toLowerCase().includes(q)),
       );
-      results.textContent = matches.length ? "" : "0";
+      results.textContent = matches.length ? "" : results.dataset.empty;
       for (const [url, title, heading] of matches.slice(0, 40)) {
         const a = document.createElement("a");
         a.href = url;

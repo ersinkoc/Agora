@@ -1,7 +1,7 @@
 import { documentation } from "./docs.mjs";
 import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { diagram } from "./diagram.mjs";
+
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const read = (p) => readFileSync(p, "utf8").trim();
 const t = Object.fromEntries(
@@ -115,14 +115,9 @@ const landing = `<div class="waves" aria-hidden="true"><svg viewBox="0 0 1440 62
 <section id="demo" aria-label="${t.inside}">
 <div class="demoBar"><img src="/icon.svg" width="25" alt=""><b id="crumb"></b><span> / ${t.demoProject}</span>
 <div class="demoControls"><span><i></i> ${t.sample}</span><button id="autoplay"></button><button id="step" title="${t.step}" aria-label="${t.step}">${icon("arrow")}</button><button id="restart" title="${t.reset}" aria-label="${t.reset}">${icon("sync")}</button></div></div>
-<div class="desk">
-<div class="rail">${all(t.views, (s, i) => '<button data-pane="' + i + '" title="' + s + '" aria-label="' + s + '">' + icon(["bot", "tasks", "git", "chat", "screen"][i]) + "<span>" + s + "</span></button>")}</div>
-<div class="people"><h2>${t.views.split("|")[0]}</h2><strong>⌄　${t.demoProject}</strong><div id="roster"></div>
-<button id="summary"></button></div>
-<div class="work"><div id="scene"></div><div id="map" hidden>${diagram(t)}<p>${t.about}</p></div></div>
-<div id="chat"><h2>${t.team}</h2><form><input maxlength="240" required aria-label="${t.message}" placeholder="${t.message}"><button aria-label="${t.send}">${icon("arrow")}</button></form><div id="typing"></div><div id="thread" tabindex="0"></div></div>
-</div><div class="demoFoot"><span id="counts"></span><span>${t.offline}</span></div></section>
-<script type="application/json" id="words">${JSON.stringify(Object.fromEntries(Object.entries(t).slice(Object.keys(t).indexOf("inside"), Object.keys(t).indexOf("quick"))))}</script><script defer src="/demo.js"></script>
+<div class="viewport"><iframe id="client" loading="lazy" src="/console/?demo-team-post#/demo" title="${t.inside}"></iframe></div>
+<div class="demoFoot"><span id="counts"></span><span>${t.offline}</span></div></section>
+<script type="application/json" id="words">${JSON.stringify(Object.fromEntries(Object.entries(t).slice(Object.keys(t).indexOf("inside"), Object.keys(t).indexOf("quick"))))}</script><script src="/demo.js"></script>
 <div class="agents"><small>${t.agents}</small>${agents}</div>
 <section id="features"><small>${t.features}</small><h2>${t.overview}</h2>${cards(t.cards, ["terminal", "team", "git", "shield", "sync", "screen"])}</section>`;
 const escape = (s) =>
@@ -164,14 +159,14 @@ const pages = [
   ["404", t.missing, link("/", t.back)],
 ];
 const urls = [];
-for (const [slug, heading, body] of pages) {
+for (const [slug, heading, body, lang = "en"] of pages) {
   const path = slug && slug !== "404" ? slug + "/" : "";
   mkdirSync("dist/" + path, { recursive: true });
   const title = slug
     ? heading + " · " + t.name
     : t.name + " — " + t.intro.replace(/<br>/, " ").replace(/<[^>]+>/g, "");
   if (slug !== "404") urls.push(home + "/" + path);
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+  const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
 <meta name="description" content="${t.description}"><meta property="og:title" content="${title}"><meta property="og:image" content="${home}/screens/home-dark.png">
 <link rel="canonical" href="${home}/${path}"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/oxog.css"><link rel="stylesheet" href="/demo.css"><link rel="stylesheet" href="/console.css"><link rel="stylesheet" href="/docs.css"><script src="/site.js"></script></head>
 <body>${header}<main class="wrap" id="main">${slug.startsWith("docs") ? body : slug ? `<section class="page"><small>${t[slug] || "404"}</small><h1>${heading}</h1>${body}</section>` : body}</main>${footer}</body></html>`;

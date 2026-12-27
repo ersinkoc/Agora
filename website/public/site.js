@@ -35,6 +35,13 @@ function apply() {
 apply();
 system.onchange = reduced.onchange = apply;
 document.addEventListener("DOMContentLoaded", () => {
+  try {
+    if (one(".languages")) localStorage.docsLanguage = root.lang;
+    if (localStorage.docsLanguage === "tr")
+      many('a[href="/docs/"]:not(.languages a, .reading a, #topics a)').forEach(
+        (a) => (a.href = "/docs/tr/"),
+      );
+  } catch {}
   function close(focus = false) {
     many('header [aria-expanded="true"]').forEach((b) => {
       b.setAttribute("aria-expanded", false);

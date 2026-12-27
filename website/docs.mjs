@@ -19,6 +19,12 @@ const markdown = (folder) =>
     .map((f) => folder + "/" + f);
 
 export function documentation(t, repo) {
+  const tr = Object.fromEntries(
+    readFileSync("locales/tr.ftl", "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.split(" = ")),
+  );
   const guides = markdown("guides");
   const index = "guides/README.md";
   const order = [...read(index).matchAll(/\]\(([\w-]+\.md)/g)].map(
@@ -58,14 +64,68 @@ export function documentation(t, repo) {
       return [file, { file, title, slug, group, text }];
     }),
   );
-  const groups = [t.guides, t.manuals, t.turkish, t.reference];
+  const trIndex = "tr-index";
+  const turkish = (r) => r.group === t.turkish;
+  const turkishGuides = [...records.values()].filter(
+    (r) => turkish(r) && r.file.startsWith("guides/"),
+  );
+  records.set(trIndex, {
+    file: trIndex,
+    title: tr.intro,
+    slug: "docs/tr",
+    group: t.turkish,
+    text: [
+      "# " + tr.intro,
+      tr.summary,
+      "## " + tr.setup,
+      tr.install,
+      "**Linux / macOS**",
+      "```sh\ncurl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh\n```",
+      "**Windows PowerShell**",
+      "```powershell\nirm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex\n```",
+      "## " + tr.first,
+      tr.run,
+      "## " + tr.join,
+      tr.pair,
+      "## " + tr.guides,
+      turkishGuides
+        .map((r) => "- [" + r.title + "](" + r.file + ")")
+        .join("\n"),
+    ]
+      .join("\n\n")
+      .replaceAll("<code>", String.fromCharCode(96))
+      .replaceAll("</code>", String.fromCharCode(96)),
+  });
+  const groups = [t.guides, t.manuals, t.reference, t.turkish];
   const entries = groups.flatMap((g) =>
     [...records.values()].filter((r) => r.group === g),
   );
-  const search = [];
+  const search = { en: [], tr: [] };
   const sections = new Set();
   const references = [];
   const pages = entries.map(({ file, title, slug, group, text }, i) => {
+    const isTr = group === t.turkish,
+      lang = isTr ? "tr" : "en",
+      ui = isTr ? tr : t;
+    const peers = entries
+      .filter((e) => turkish(e) === isTr)
+      .sort((a, b) => Number(b.file === trIndex) - Number(a.file === trIndex));
+    const current = peers.findIndex((e) => e.file === file);
+    const pair = file.startsWith("manual/")
+      ? isTr
+        ? file.replace("manual/tr/", "manual/")
+        : file.replace("manual/", "manual/tr/")
+      : isTr
+        ? file.replace("-tr.md", ".md")
+        : file.replace(".md", "-tr.md");
+    const other =
+      (pair !== file ? records.get(pair) : undefined) ??
+      records.get(isTr ? index : trIndex);
+    if (file === index)
+      text = text
+        .split("\n")
+        .filter((line) => !line.includes("-tr.md)"))
+        .join("\n");
     const toc = [];
     const renderer = new marked.Renderer();
     renderer.html = escape;
@@ -84,9 +144,12 @@ export function documentation(t, repo) {
           (fragment && target !== "../README.md" ? "#" + fragment : "");
       }
       if (href.startsWith("#") || href.startsWith("/docs/")) {
-        references.push([file, href.startsWith("#") ? "/" + slug + "/" + href : href]);
+        references.push([
+          file,
+          href.startsWith("#") ? "/" + slug + "/" + href : href,
+        ]);
       }
-      return `<a href="${escape(href)}">${label}</a>`;
+      return `<a href="${escape(href)}">${label}${isTr && href.startsWith("/docs/") && !href.includes("/tr/") && !href.includes("-tr/") ? " (EN)" : ""}</a>`;
     };
     renderer.heading = (html, level, raw, slugger) => {
       const id = slugger.slug(raw);
@@ -103,24 +166,38 @@ export function documentation(t, repo) {
         .trim();
     for (const section of content.split(/(?=<h2 id=)/)) {
       const heading = section.match(/^<h2 id="([^"]+)">(.*?)<\/h2>/);
-      search.push([
+      search[lang].push([
         "/" + slug + "/" + (heading ? "#" + heading[1] : ""),
         title,
         heading ? clean(heading[2]) : "",
         clean(section),
       ]);
     }
-    const sidebar = groups
-      .map(
-        (g) =>
-          `<strong>${g}</strong>${entries
-            .filter((e) => e.group === g)
+    const sidebar = (isTr ? [tr.guides, tr.manuals] : groups.slice(0, 3))
+      .map((g) => {
+        const topics = peers.filter((e) =>
+          isTr
+            ? (e.file.startsWith("manual/") ? tr.manuals : tr.guides) === g
+            : e.group === g,
+        );
+        return (
+          "<strong>" +
+          g +
+          "</strong>" +
+          topics
             .map(
               (e) =>
-                `<a href="/${e.slug}/" ${file === e.file ? 'aria-current="page"' : ""}>${escape(e.title)}</a>`,
+                '<a href="/' +
+                e.slug +
+                '/" ' +
+                (file === e.file ? 'aria-current="page"' : "") +
+                ">" +
+                escape(e.title) +
+                "</a>",
             )
-            .join("")}`,
-      )
+            .join("")
+        );
+      })
       .join("");
     function adjacent(e, dir) {
       return e
@@ -128,19 +205,24 @@ export function documentation(t, repo) {
         : "<span></span>";
     }
     const body = `<div class="library">
- <aside><button id="browse" aria-expanded="false">${t.browse} ⌄</button>
- <input id="find" type="search" placeholder="${t.search}" aria-label="${t.search}" autocomplete="off">
- <div id="results" hidden></div><div id="topics">${sidebar}</div></aside>
- <div class="reading" lang="${group === t.turkish ? "tr" : "en"}"><small>${t.docs} / ${group}</small>${content}
- <div class="adjacent">${adjacent(entries[i - 1], t.prev)}${adjacent(entries[i + 1], t.next)}</div></div>
- ${toc.length ? `<div class="contents"><strong>${t.onpage}</strong>${toc.join("")}</div>` : ""}</div>
+ <aside><div class="languages" role="group" aria-label="${ui.language}">${["en", "tr"].map((l) => `<a lang="${l}" hreflang="${l}" href="/${lang === l ? slug : other.slug}/" ${lang === l ? 'aria-current="page"' : ""}>${l === "en" ? "English" : "Türkçe"}</a>`).join("")}</div><button id="browse" aria-expanded="false">${ui.browse} ⌄</button>
+ <input id="find" type="search" placeholder="${ui.search}" aria-label="${ui.search}" autocomplete="off">
+ <div id="results" data-empty="${ui.empty}" hidden></div><div id="topics">${sidebar}</div></aside>
+ <div class="reading" lang="${group === t.turkish ? "tr" : "en"}"><small>${ui.docs} / ${isTr ? (file.startsWith("manual/") ? tr.manuals : tr.guides) : group}</small>${content}
+ <div class="adjacent">${adjacent(peers[current - 1], ui.prev)}${adjacent(peers[current + 1], ui.next)}</div></div>
+ ${toc.length ? `<div class="contents"><strong>${ui.onpage}</strong>${toc.join("")}</div>` : ""}</div>
  <script defer src="/docs.js"></script>`;
-    return [slug, escape(title), body];
+    return [slug, escape(title), body, lang];
   });
   for (const [file, target] of references) {
-    if (!sections.has(decodeURI(target))) throw Error(`${file} links to missing ${target}`);
+    if (!sections.has(decodeURI(target)))
+      throw Error(`${file} links to missing ${target}`);
   }
   mkdirSync("dist/docs", { recursive: true });
-  writeFileSync("dist/docs/search.json", JSON.stringify(search));
+  for (const lang of ["en", "tr"])
+    writeFileSync(
+      "dist/docs/search-" + lang + ".json",
+      JSON.stringify(search[lang]),
+    );
   return pages;
 }

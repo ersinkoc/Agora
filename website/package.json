@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs && node build-demo.mjs"
   },
   "devDependencies": {
     "marked": "4.3.0"

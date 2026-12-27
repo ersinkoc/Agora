@@ -1,23 +1,12 @@
 .agents img[src="/antigravity.svg"] {
   filter: none;
 }
+
 #demo {
-  --surface: #121521;
-  --ground: #07080d;
-  --well: #0b0d17;
-  --stroke: #282d42;
-  --faint: #a1acc7;
-  --fg: #f4f6ff;
-  --selected: #252743;
-  --blue: #8ebeff;
-  --green: #57eab8;
-  --amber: #ffd353;
-  --red: #ff90a2;
-  --focus: #aa9aff;
-  background: var(--ground);
-  color: var(--fg);
-  border: 1px solid var(--stroke);
-  border-radius: 18px;
+  background: var(--plate);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
   margin: 0 auto 72px;
   padding: 0;
   box-shadow:
@@ -26,655 +15,78 @@
   font:
     13px/1.5 system-ui,
     sans-serif;
-  scroll-margin-top: 96px;
+  scroll-margin-top: 94px;
   overflow: hidden;
-}
-[data-mode="light"] #demo {
-  --surface: #f0f2f9;
-  --ground: #fff;
-  --well: #fafbff;
-  --stroke: #dbe0ef;
-  --faint: #545f7d;
-  --fg: #14172a;
-  --selected: #e7e7fa;
-  --blue: #2552a1;
-  --green: #097059;
-  --amber: #885411;
-  --red: #b41542;
-  --focus: #6750ce;
-}
-#demo :is(h2, h3) {
-  font:
-    650 17px/1.3 system-ui,
-    sans-serif;
-  letter-spacing: -0.03em;
-  margin: 0 0 16px;
-}
-#demo button {
-  border-radius: 9px;
-  color: inherit;
-  line-height: 1.35;
-}
-#demo button:hover {
-  background: var(--selected);
-}
-#demo button:disabled {
-  opacity: 0.55;
-}
-#demo button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-#demo :is(input, select) {
-  background: var(--well);
-  color: var(--fg);
-  border-radius: 9px;
-  border: 1px solid var(--stroke);
-  font: inherit;
-  padding: 9px;
-  min-width: 0;
 }
 .demoBar,
 .demoControls,
-.demoControls > span,
 .demoBar button,
-.demoFoot,
-#roster button,
-.tabline,
-.subline,
-.ticket,
-.post,
-#chat form,
-.rail button,
-.approval > div {
+.demoControls span,
+.demoFoot {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
 }
-.demoBar {
-  height: 55px;
-  padding: 0 16px;
-}
-.demoBar > span,
-.demoControls > span,
-.subline span,
-.tabline > span:not(.avatar),
+.demoBar,
 .demoFoot {
-  color: var(--faint);
-  font-size: 12px;
+  padding: 10px 15px;
 }
 .demoControls {
   margin-left: auto;
-  gap: 6px;
-}
-.demoControls > span {
-  margin-right: 14px;
 }
 .demoBar button {
-  padding: 7px 10px;
-  border: 1px solid var(--stroke);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
   height: 32px;
-  font-size: 12px;
 }
-.demoBar button svg {
-  width: 15px;
+.demoBar svg {
+  width: 16px;
+}
+.demoControls span,
+.demoFoot,
+.demoBar > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.demoControls span {
+  margin-right: 12px;
 }
 .demoFoot {
   justify-content: space-between;
-  padding: 11px 17px;
-  font-size: 11px;
 }
-#counts:first-letter {
-  color: var(--green);
+.viewport {
+  height: clamp(580px, 52vw, 775px);
+  background: var(--bg);
+  overflow: hidden;
 }
-.desk {
-  display: grid;
-  grid-template-columns: 52px 22% minmax(0, 1fr) 27%;
-  height: 495px;
-  gap: 2px;
-  padding: 0 12px 0 0;
-}
-.rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-.rail button {
-  padding: 10px;
-}
-.rail button span {
-  display: none;
-}
-#demo .rail button[aria-pressed="true"],
-#demo .positive,
-#demo form button {
-  color: white;
-  background: var(--cta);
-}
-.people {
-  padding: 6px 15px 8px 7px;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-}
-.people > strong {
-  font-size: 13px;
-  padding: 8px 0;
-  border-block: 1px solid var(--stroke);
-  margin-bottom: 10px;
-}
-.avatar {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  background: var(--well);
-  border-radius: 50%;
-  border: 1px solid var(--stroke);
-}
-.av0 {
-  background: #a2e8d0;
-  border-color: #51b69f;
-}
-.av1 {
-  background: #bfd4f8;
-  border-color: #719cdc;
-}
-.av2 {
-  background: #ffefd6;
-  border-color: #d1a462;
-}
-#roster button {
+#client {
+  display: block;
   width: 100%;
-  padding: 10px 8px;
-  text-align: left;
-  margin-bottom: 5px;
-  border: 1px solid transparent;
-  border-left: 3px solid var(--stroke);
+  height: 100%;
+  border: 0;
 }
-#demo [data-state="1"] {
-  border-left-color: var(--blue);
-}
-#demo [data-state="blocked"] {
-  border-left-color: var(--amber);
-}
-#roster button[aria-pressed="true"] {
-  background: var(--selected);
-  border-color: var(--focus);
-}
-#roster button span span,
-#roster small {
-  display: block;
-  color: var(--faint);
-  font:
-    12px/1.5 system-ui,
-    sans-serif;
-  letter-spacing: 0;
-  text-transform: none;
-}
-#roster [data-state="1"] span span,
-#summary [data-state="1"] {
-  color: var(--blue);
-}
-#roster [data-state="blocked"] span span {
-  color: var(--amber);
-}
-#roster [data-state="3"] span span,
-#summary [data-state="3"] {
-  color: var(--green);
-}
-#summary {
-  padding: 10px 6px;
-  margin-top: auto;
-  text-align: left;
-}
-#summary b {
-  display: flex;
-  justify-content: space-between;
-}
-#summary > span {
-  display: block;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--faint);
-}
-#summary em {
-  font-size: 15px;
-}
-.work,
-#chat {
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 10px;
-  overflow: auto;
-  min-width: 0;
-  scrollbar-width: thin;
-}
-.work {
-  display: flex;
-  flex-direction: column;
-}
-#scene {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-}
-#scene h2 {
-  padding: 9px 5px;
-}
-.tabline {
-  border-bottom: 1px solid var(--stroke);
-  padding: 4px 5px 12px;
-  flex-wrap: wrap;
-}
-.subline {
-  padding: 9px;
-  font-size: 12px;
-}
-#scene button {
-  border: 1px solid var(--stroke);
-  padding: 7px 10px;
-  font-size: 12px;
-  background: var(--ground);
-}
-#scene .tabline button,
-#scene .subline button {
-  margin-left: auto;
-}
-#scene pre {
-  background: var(--well);
-  padding: 20px 14px;
-  flex: 1;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.9;
-  margin: 0;
-  font: 13px/1.9 var(--mono);
-  border-radius: 10px;
-}
-#scene pre b {
-  color: var(--blue);
-}
-#scene ins,
-#scene strong {
-  color: var(--green);
-  text-decoration: none;
-}
-#scene del {
-  color: var(--red);
-  text-decoration: none;
-}
-.cursor {
-  color: var(--focus);
-}
-.approval {
-  background: var(--well);
-  border: 1px solid var(--stroke);
-  border-left: 3px solid var(--amber);
-  padding: 14px;
-  border-radius: 10px;
-  margin-top: 9px;
-}
-.approval code {
-  display: block;
-  font-size: 12px;
-  color: var(--faint);
-  margin: 7px 0;
-}
-.approval > div {
-  justify-content: flex-end;
-}
-.ticket {
-  border: 1px solid var(--stroke);
-  background: var(--ground);
-  border-radius: 9px;
-  margin-bottom: 12px;
-  padding: 13px;
-  flex-wrap: wrap;
-}
-.ticket select {
-  margin-left: auto;
-}
-.ticket p {
-  color: var(--faint);
-}
-#map {
-  text-align: center;
-  margin: auto;
-}
-#map p {
-  color: var(--faint);
-}
-#chat {
-  display: flex;
-  flex-direction: column;
-  padding: 17px;
-}
-#chat form {
-  padding-bottom: 15px;
-  border-bottom: 1px solid var(--stroke);
-}
-#chat input {
-  flex: 1;
-}
-#demo form button {
-  padding: 7px;
-  display: flex;
-}
-#thread {
-  overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--stroke) transparent;
-  overflow-wrap: anywhere;
-}
-.post {
-  padding: 12px 4px;
-  align-items: start;
-  gap: 8px;
-}
-.post b {
-  font-size: 12px;
-}
-.post .avatar {
-  width: 27px;
-  height: 27px;
-}
-.post p {
-  margin-top: 4px;
-  color: var(--fg);
-}
-.post + .post {
-  border-top: 1px solid var(--stroke);
-}
-.desk:has(#chat) #chat {
-  min-height: 0;
-}
-#demo[data-pane="3"] .work {
-  display: none;
-}
-#demo[data-pane="3"] #chat {
-  grid-column: 3/-1;
-}
-[data-animate="true"] .cursor {
-  animation: blink 1.1s steps(2) infinite;
-}
-[data-animate="true"] .post:first-child,
-[data-animate="true"] .approval,
-[data-animate="true"] .ticket {
-  animation: arrive 0.32s ease-out;
-}
-[data-animate="true"] .demoControls i {
-  animation: glow 2s infinite;
-}
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
-}
-@keyframes arrive {
-  from {
-    transform: translateY(-5px);
-    opacity: 0.2;
-  }
-}
-@keyframes glow {
-  50% {
-    box-shadow: 0 0 0 5px #32dfac30;
-  }
-}
-[data-animate="true"] article:hover {
-  transform: translateY(-4px);
-}
-[data-animate="true"] article {
-  transition:
-    transform 0.23s,
-    border-color 0.23s;
-}
-@media (max-width: 1100px) {
-  .desk {
-    grid-template-columns: 44px 21% minmax(0, 1fr) 28%;
-  }
-  #demo {
-    font-size: 12px;
-  }
-  #roster button {
-    gap: 5px;
-    padding: 9px 5px;
-  }
-  #scene pre {
-    font-size: 12px;
-    padding: 13px 10px;
-  }
-  .people,
-  #chat {
-    padding: 10px;
-  }
-  #summary > span {
-    font-size: 11px;
-  }
-  .tabline > span:not(.avatar) {
-    display: none;
-  }
-}
-@media (max-width: 940px) {
-  .desk {
-    display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-    height: auto;
-    padding: 0 9px 8px;
-    gap: 6px;
-  }
-  .rail,
-  .people {
-    grid-column: 1/-1;
-  }
-  .rail {
-    flex-direction: row;
-    gap: 4px;
-    justify-content: center;
-    flex-wrap: wrap;
-  }
-  .rail button {
-    padding: 8px;
-    gap: 5px;
-  }
-  .rail button span {
-    display: block;
-  }
-  .rail svg {
-    width: 16px;
-  }
-  .people {
-    padding: 0;
-  }
-  #demo .people h2,
-  .people > strong {
-    display: none;
-  }
-  #roster {
-    display: flex;
-    gap: 3px;
-  }
-  #roster button {
-    flex: 1;
-    justify-content: center;
-  }
-  #summary {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 4px 6px;
-    flex-wrap: wrap;
-  }
-  #summary b {
-    gap: 4px;
-  }
-  #summary > span {
-    margin: 0;
-  }
-  #demo[data-pane="3"] #chat {
-    grid-column: 1/-1;
-  }
-  #chat,
-  .work {
-    height: 460px;
+@media (min-width: 780px) and (max-width: 1230px) {
+  #client {
+    width: 125%;
+    height: 125%;
+    transform: scale(0.8);
+    transform-origin: top left;
   }
 }
 @media (max-width: 700px) {
-  .desk {
-    display: flex;
-    flex-direction: column;
-  }
-  .demoBar {
-    gap: 5px;
-    padding: 0 9px;
-  }
-  .demoBar > span,
+  .demoControls span,
   .demoFoot > span + span,
-  .demoControls > span i,
-  .rail svg,
-  #roster small {
+  .demoBar > span {
     display: none;
-  }
-  .demoControls,
-  .demoControls > span {
-    font-size: 10px;
-    gap: 4px;
-    margin: 0 0 0 auto;
   }
   .demoBar button {
-    padding: 5px 7px;
+    padding: 5px 8px;
   }
-  .demoBar img {
-    width: 20px;
-  }
-  .rail {
-    gap: 0;
-    justify-content: space-evenly;
-  }
-  .rail button {
-    font-size: 11px;
-    padding: 8px 5px;
-  }
-  #roster button {
-    flex-direction: column;
-    font-size: 11px;
-    text-align: center;
-    padding: 6px 0;
-  }
-  #roster button span span {
-    font-size: 10px;
-  }
-  #roster .avatar {
-    width: 23px;
-    height: 23px;
-  }
-  #roster .avatar img {
-    width: 14px;
-  }
-  #summary {
-    justify-content: space-between;
-    gap: 3px;
-    padding: 2px;
-  }
-  #summary > span {
-    display: none;
-  }
-  #summary > span:has([data-state="1"]),
-  #summary > span:last-child {
-    display: block;
-  }
-  #summary:has([data-state="1"]) > span:last-child:not(:has([data-state="1"])) {
-    display: none;
-  }
-  #summary > span:has([data-state="1"]) ~ span {
-    display: none;
-  }
-  #chat {
-    height: 235px;
-    order: 2;
-  }
-  .work {
-    height: 352px;
-    order: 3;
-  }
-  #demo[data-pane="1"] .work,
-  #demo[data-pane="2"] .work,
-  #demo[data-pane="4"] .work {
-    order: 1;
-  }
-  #demo[data-pane="3"] #chat {
-    height: 500px;
-  }
-  #chat form {
-    order: 2;
-    padding: 6px 0 0;
-    border: 0;
-  }
-  #chat h2 {
-    margin-bottom: 4px;
-  }
-  #thread {
-    flex: 1;
-  }
-  .post {
-    padding: 7px;
-  }
-  #scene pre {
-    font-size: 11px;
-    line-height: 1.65;
-    padding: 10px;
-  }
-  .tabline {
-    padding: 3px;
-    gap: 5px;
-  }
-  #scene button {
-    padding: 6px;
-  }
-  .approval {
-    padding: 8px;
-    margin-top: 4px;
-  }
-  .approval code {
-    margin: 4px 0;
-  }
-  .demoFoot {
-    padding: 9px;
-  }
-}
-@media (max-width: 395px) {
-  .demoControls > span {
-    display: none;
-  }
-  .rail button {
-    font-size: 10px;
-    padding: 7px 4px;
-  }
-  #roster button {
-    font-size: 10px;
-  }
-  .ticket {
+  .demoBar {
     padding: 8px;
   }
-}
-#typing {
-  min-height: 22px;
-  font-size: 11px;
-  color: var(--faint);
-  padding: 4px 0 0;
-}
-#chat #thread {
-  overflow-anchor: none;
-}
-@media (max-width: 700px) {
-  #chat {
-    height: 250px;
-  }
-  #typing {
-    min-height: 16px;
-    padding: 0;
+  .viewport {
+    height: clamp(470px, 74svh, 690px);
   }
 }

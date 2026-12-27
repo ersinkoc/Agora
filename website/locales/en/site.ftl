@@ -104,3 +104,6 @@ meet = Meet oxog.net
 rights = All rights reserved.
 missing = Page not found
 back = Back home
+
+language = Language
+empty = No topics found.

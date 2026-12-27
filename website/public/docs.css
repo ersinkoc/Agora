@@ -29,7 +29,7 @@
 #results,
 .contents {
   position: relative;
-  max-height: calc(100dvh - 190px);
+  max-height: calc(100dvh - 248px);
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
@@ -166,6 +166,27 @@
     display: none;
   }
   .reading :is(h1, h2, h3, h4) {
-    scroll-margin-top: 148px;
+    scroll-margin-top: 204px;
+  }
+}
+
+.languages {
+  display: flex;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  margin-bottom: 12px;
+  background: var(--plate);
+}
+.languages a {
+  flex: 1;
+  text-align: center;
+  font-weight: 650;
+}
+@media (max-width: 760px) {
+  .languages {
+    grid-column: span 2;
+    margin-bottom: 0;
   }
 }
