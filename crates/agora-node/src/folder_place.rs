@@ -7,8 +7,12 @@
 //! The numbers are read on another thread too, kept for the next look: the folder may lie on a drive that is gone, whose system call
 //! never ends.
 //!
+//! A link in the folder's place (a junction on Windows) is judged by the folder it leads to (t-15664): the project moved, with a link left
+//! behind, stays the agent's.
+//!
 //! What this cannot see: a folder made again within the first moments of a run; a file system that keeps no time of making and gives
-//! the old number again; and a plain folder made again as another plain folder or repository, whose project is its path (ADR-0052).
+//! the old number again; and a plain folder made again as another plain folder or repository, whose project is its path (ADR-0052);
+//! and a link from such a folder to another one with neither Git nor a project file.
 
 use crate::folder_asked::Asked;
 use crate::git::GitError;
@@ -220,8 +224,19 @@ impl Inner {
     }
 }
 
-/// The folder's volume, file number and time of making (0 where the file system keeps none).
+/// The folder's volume, file number and time of making (0 where the file system keeps none). Of a link (a junction on Windows) in the
+/// folder's place: those of the folder it leads to, so that one is judged (t-15664); one that leads nowhere is a folder gone.
 fn numbers(folder: &Path) -> std::io::Result<String> {
+    match own_numbers(folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {
+            own_numbers(&std::fs::canonicalize(folder)?)
+        }
+        n => n,
+    }
+}
+
+/// [`numbers`] of what lies at the path itself: a link is no folder.
+fn own_numbers(folder: &Path) -> std::io::Result<String> {
     let id = agora_platform::directory_identity(folder)?.record_key();
     let made = std::fs::symlink_metadata(folder)?
         .created()
@@ -259,12 +274,26 @@ fn whose_between(node: &str, folder: &Path, project: &str, between: impl FnOnce(
     };
     let its = own
         || agora_core::same_project(&info.project_id, project)
-        || crate::control::continuing_project(node, project, &info, &now).is_some();
+        || crate::control::continuing_project(node, project, &info, &now).is_some()
+        || moved_plain(node, folder, project, &info);
     if its {
         Place::Its
     } else {
         Place::Another
     }
+}
+
+/// t-15664: a project known by its folder's path only, where a link now leads to a folder that has neither Git nor a project file. Nothing
+/// tells it from the project moved there with a link left behind, and that person keeps their agent.
+fn moved_plain(
+    node: &str,
+    folder: &Path,
+    project: &str,
+    info: &agora_protocol::v1::DirectoryInfo,
+) -> bool {
+    !info.portable
+        && info.git_root.is_empty()
+        && agora_core::ProjectId::directory(node, &folder.to_string_lossy()).to_string() == project
 }
 
 #[cfg(test)]
@@ -286,6 +315,11 @@ mod tests {
         std::fs::create_dir_all(&new).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::rename(&new, dir).unwrap();
+    }
+
+    /// Takes the link away, never what it leads to: Unix removes a link as a file, Windows a junction as an empty folder.
+    fn unlink_dir(link: &Path) -> std::io::Result<()> {
+        std::fs::remove_dir(link).or_else(|_| std::fs::remove_file(link))
     }
 
     #[test]
@@ -476,6 +510,156 @@ mod tests {
             Place::Its,
             "the folder as it is now is asked about anew"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// t-15664: the agent's folder gave way to a link. Whose it is now goes by where the link leads: the very folder it was, moved, asks
+    /// nothing; another folder is asked about as one made again; nothing there is a folder gone.
+    #[test]
+    fn a_link_in_the_folders_place_is_judged_by_where_it_leads() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let dir = scratch("linked");
+        let (moved, other) = (dir.with_extension("moved"), dir.with_extension("other"));
+        for d in [&moved, &other] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        std::fs::create_dir_all(&other).unwrap();
+        let places = Places::asking(
+            "n",
+            None,
+            |_, _, _| {
+                ASKED.fetch_add(1, SeqCst);
+                Place::Another
+            },
+            numbers,
+        );
+        let look = || places.look(&dir, "p");
+        assert_eq!(look(), Place::Its);
+        std::fs::rename(&dir, &moved).unwrap();
+        agora_platform::link_dir(&moved, &dir).unwrap();
+        assert_eq!(look(), Place::Its, "moved, with a link left behind");
+        assert_eq!(ASKED.load(SeqCst), 0);
+        unlink_dir(&dir).unwrap();
+        agora_platform::link_dir(&other, &dir).unwrap();
+        assert_eq!(look(), Place::Another, "a link to another folder");
+        assert_eq!(ASKED.load(SeqCst), 1);
+        std::fs::remove_dir_all(&other).unwrap();
+        assert_eq!(look(), Place::Gone, "a link to nothing");
+        unlink_dir(&dir).unwrap();
+        std::fs::rename(&moved, &dir).unwrap();
+        assert_eq!(look(), Place::Its, "moved back");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Once a link's target was said to be the agent's project, a Git that fails later about the very same folder takes nothing back; one
+    /// that fails about a target it never spoke of is no answer, asked again.
+    #[test]
+    fn a_yes_about_a_links_target_outlives_a_git_that_fails_later() {
+        static SAYS: AtomicUsize = AtomicUsize::new(0);
+        let dir = scratch("outlives");
+        let (was, away, third) = (dir.join("was"), dir.join("away"), dir.join("third"));
+        for d in [&was, &away, &third] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let places = Places::asking(
+            "n",
+            None,
+            |_, _, _| match SAYS.load(SeqCst) {
+                0 => Place::Its,
+                _ => Place::NoAnswer,
+            },
+            numbers,
+        );
+        let look = || places.look_within(&was, "p", PATIENCE, Duration::from_secs(60));
+        assert_eq!(look(), Place::Its);
+        std::fs::remove_dir(&was).unwrap();
+        agora_platform::link_dir(&away, &was).unwrap();
+        assert_eq!(look(), Place::Its, "Git said so");
+        SAYS.store(1, SeqCst);
+        std::fs::write(away.join("a"), "x").unwrap();
+        for _ in 0..3 {
+            assert_eq!(look(), Place::Its, "the same folder: the yes stays");
+        }
+        unlink_dir(&was).unwrap();
+        agora_platform::link_dir(&third, &was).unwrap();
+        assert_eq!(look(), Place::NoAnswer, "never spoken of");
+        unlink_dir(&was).unwrap();
+        agora_platform::link_dir(&away, &was).unwrap();
+        assert_eq!(look(), Place::Its, "back, and nobody is asked");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same, asked of Git and the project file themselves.
+    #[test]
+    fn a_links_target_is_its_own_project_another_or_cannot_be_told() {
+        const MINE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        const OTHER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let dir = scratch("target");
+        let of = |id: &str| {
+            let d = dir.join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            if id.len() > 30 {
+                let file = d.join(crate::directory::METADATA);
+                std::fs::write(file, format!(r#"{{"project_id":"{id}"}}"#)).unwrap();
+            }
+            d
+        };
+        // Copied to another drive: the same project file, another folder. (`was` is where the agent started, now a link.)
+        let was = agora_platform::canonicalize_plain(&dir)
+            .unwrap()
+            .join("was");
+        let said = |target: &Path, project: &str| {
+            agora_platform::link_dir(target, &was).unwrap();
+            let said = whose("n", &was, project);
+            unlink_dir(&was).unwrap();
+            said
+        };
+        let mine = format!("id:{MINE}");
+        let by_path = agora_core::ProjectId::directory("n", &was.to_string_lossy()).to_string();
+        assert_eq!(said(&of(MINE), &mine), Place::Its);
+        assert_eq!(said(&of(OTHER), &mine), Place::Another);
+        assert_eq!(
+            said(&of("plain"), &mine),
+            Place::Another,
+            "it had a project file"
+        );
+        assert_eq!(said(&of(OTHER), &by_path), Place::Another);
+        assert_eq!(
+            said(&of("plain"), &by_path),
+            Place::Its,
+            "its path is all that is known of it"
+        );
+        let repo = of("repo");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output();
+            assert!(out.unwrap().status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        assert_eq!(
+            said(&repo, &by_path),
+            Place::Another,
+            "a repository of its own"
+        );
+        let its = crate::git::discover_checkout(&repo)
+            .unwrap()
+            .project
+            .to_string();
+        assert_eq!(said(&repo, &its), Place::Its);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

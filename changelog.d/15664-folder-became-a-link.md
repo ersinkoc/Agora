@@ -1,0 +1,1 @@
+- An agent's folder that was replaced by a link to another project is no longer taken for the agent's own: its jobs and checks do not run there, and the other project's changes are not counted as the agent's. A project you moved, with a link left at the old place, stays the agent's.

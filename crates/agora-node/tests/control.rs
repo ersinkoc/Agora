@@ -4348,6 +4348,72 @@ fn a_folder_made_again_as_another_project_is_not_shown_under_the_agents_own() {
     a_folder_made_again("madeagainruns", false);
 }
 
+/// t-15664: a running agent's folder gave way to a link. Where it leads to another project, that one's commit is not counted as the
+/// agent's; where it leads to the agent's own project, moved, it is again. (Windows: a folder a program runs in cannot be moved.)
+#[cfg(unix)]
+#[test]
+fn a_link_to_another_project_is_not_counted_under_an_agent_and_its_own_moved_project_is() {
+    if !sh_on_path() || !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("linkplace");
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let info = match ok(c.call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+        path: e.repo.to_string_lossy().into_owned(),
+        create_project_id: false,
+        authorization: None,
+    })))
+    .result
+    {
+        Some(Ok_::DirectoryInfo(i)) => i,
+        other => panic!("{other:?}"),
+    };
+    ok(c.call(Cmd::AgentLaunch(v1::AgentLaunch {
+        path: info.path,
+        project_id: info.project_id,
+        kind: "shell".into(),
+        ..Default::default()
+    })));
+    let heads = || -> Vec<String> {
+        let events = n.events.events_after(0).into_iter();
+        events
+            .filter_map(|ev| match ev.body {
+                Some(v1::event::Body::WorkspaceStatusChanged(s)) => Some(s.head_commit),
+                _ => None,
+            })
+            .collect()
+    };
+    let until = |what: &str, is: &dyn Fn(&str) -> bool| {
+        let end = Instant::now() + Duration::from_secs(120);
+        while !heads().last().is_some_and(|h| is(h)) {
+            assert!(Instant::now() < end, "{what}: {:?}", heads());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        heads().pop().unwrap()
+    };
+    let its = until("its own commit", &|h| !h.is_empty());
+    let other = e.repo.with_extension("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("a.txt"), "another's").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-q", "-m", "another"]);
+    let moved = e.repo.with_extension("moved");
+    std::fs::rename(&e.repo, &moved).unwrap();
+    agora_platform::link_dir(&other, &e.repo).unwrap();
+    until("a link to another project", &str::is_empty);
+    std::fs::remove_file(&e.repo).unwrap();
+    agora_platform::link_dir(&moved, &e.repo).unwrap();
+    until("a link to its own, moved", &|h| h == its);
+    // Never the other project's, not even for a moment.
+    assert!(
+        heads().iter().all(|h| h.is_empty() || *h == its),
+        "{:?}",
+        heads()
+    );
+}
+
 /// t-15598: whose a folder is, the node asks Git within 3 s; on a loaded Windows machine Git's process starts alone can take longer
 /// (6 or 7 of them a look, each 0.1 to 0.4 s on WHITE). Then the node says `node.timeout`, the right answer for a slow machine: it
 /// shows nothing of the folder and is asked again. Any other answer counts at once, a file of another project too.
