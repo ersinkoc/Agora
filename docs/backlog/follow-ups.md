@@ -8,11 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A card handed to a developer on another machine does not get through its flow's check** (t-15843, since t-15681, 2026-12-27). The hub sends
-  the check to the new holder's machine, which has no record of giving that card and refuses it (`flow.check_refused`, `checkout`); the run
-  pauses. When the new holder reports before the hub's next pass, the hub does not see the change of hands and the check runs on the old
-  holder's machine, in the old holder's folder. `flow_acceptance` rows `five` and `inside` are green only that way; `five` was red once in
-  five runs on blackview. Whose folder a check runs in is a decision's matter (ADR-0169 Amendment A).
+- **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
+  The hub asks the new holder’s machine even if the agent has already reported. That machine has no record of assigning the card,
+  so it refuses the check (`checkout`). No check runs in the previous holder’s folder. The open question is whether the new
+  holder’s report should let the machine run the check.
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.
@@ -34,10 +33,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   gives the card again. A check already running is ended then too, without a word, so its run pauses as lost a minute after the check's own
   limit. A person who starts a flow again early, well before its end, sees none
   of it.
-- **A flow paused because a machine never took it says only "refused" on the card** (t-15829, 2026-12-27). The leader is told the reason. A
+- **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started
-  again** (t-15822, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
+  again** (t-15822, **decision**, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
   check. Keeping the record aside changes ADR-0169 Amendment A decision 2, so it waits for the maintainer's word.
 - **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
   2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
@@ -53,7 +52,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.
 - **A check put off takes back the last one counted** (`RunState::check_not_begun`, t-15712). Right while a flow has one check out at a
   time; with several cards a flow it must know which check was put off.
-- **A shared board cannot call one give back** (t-15781, from reading, 2026-12-27). Once the hub has sent a flow's give to a machine and it
+- **A shared board cannot call one give back** (t-15781, **decision**, from reading, 2026-12-27). Once the hub has sent a flow's give to a machine and it
   waits there untyped, the person's decision on the work, like the owner's Stop of one task, does not reach it: the agent still gets that
   prompt. No message of `flow.proto` names one give to take back; a new one needs the maintainer's yes (one more reason for ADR-0169
   Amendment H). A machine's own board takes it back.
@@ -94,7 +93,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Resource temporarily unavailable (os error 11)`, `timed out`) while the test then finds scope units `loaded active running` and calls
   them left behind. It is the machine's systemd user instance making the scope slowly, not the code; it was green in the 0.3.104 landing
   run the same day. A run of `agora`'s own tests alone on a quiet machine decides.
-- **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532). Open Settings, Keyboard,
+- **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532, **human**). Open Settings, Keyboard,
   focus Find a command or a key, type, then dismiss the keyboard. In a WebKit component test with a simulated
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
   Safari panning to the field. Check visibility and scroll position on a device before changing the layout.
@@ -125,19 +124,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     decode and fold on three threads (25–40% slower, 2026-12-15); moving a message into its ring instead of copying it (no gain);
     skipping kinds before the decode (nearly every common kind changes the view, and each event counts for the forged check and its
     machine's last-event time). The fold is the largest part and is spread over all kinds.
-  - **Question for the maintainer: may a replay checkpoint outlive an update?** Only the first start after an update replays the whole
-    log. From a checkpoint a start took 55–64 ms where the whole log of 1,100,000 events took 0.95–0.98 s (t-13514), and it stays near
-    that however long the log is. Today a checkpoint is read only by the version that wrote it. Two things in it depend on the build.
-    Its layout is already guarded: `FORMAT` has to be raised when a view struct changes, and a test fails until it is. Its content is
-    not: it is what this build's `View::apply_at` and task history made of the events, so a release that reads an event differently (a
-    new field filled from old events, a corrected rule) would go on with the older reading, silently, until the log is replayed whole.
-    A version number of its own would therefore promise "the same events give the same view", and that promise is broken by an edit no
-    test sees today. A way: a fixed made-up log with every kind in the tests, whose view's hash is stored beside the number, so a
-    changed fold is red until the number is raised; a change no such log shows would still pass, so also a whole replay in the
-    background after an update that is compared with the running view and replaces the checkpoint when they differ. That costs one
-    replay of processor time per update, beside the running hub, instead of a wait. It needs an ADR (it amends ADR-0135) and nothing
-    is built. Until a hub has several million events the gain is a second or two, once per update,
-    so the advice is: not now (agent-305, 2026-12-24).
+  - The first start after an update still replays the whole log by design (t-14091, [decision 30](decisions.md#decided-waiting-on-the-build),
+    2026-12-25). A checkpoint from another version may reflect different rules for reading the same events.
 - **An ended run that an older node kept counts the agent's own items when it decides what is in doubt** (t-15601 review, agent-169,
   by reading). `InboxStore::unread_of_run` gives `doubt_of_mark_alone` every item of an unread kind (`is_unread_kind`), while the
   broker's `restore_mark_alone` leaves out the agent's own (`counts_as_unread`). In a run kept by a node from before 0.3.105, the agent's
@@ -205,7 +193,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session
   is listed, and its load is WrongStack's to answer.
 
-- **The window does not name a changed older agent description in a machine's manifests folder** (t-15503 B). An unchanged shipped
+- **The window does not name a changed older agent description in a machine's manifests folder** (t-15503 B, **decision**). An unchanged shipped
   copy is passed over by itself; a changed one older than the built-in kind is named only by `agora update`, `agora doctor` and the
   node's log, with `agora manifests set-aside KIND`. Showing it in the window needs a schema step, proposed in
   [ADR-0215](../adr/0215-the-window-names-an-older-agent-description.md) (t-15526); it waits for the maintainer.
@@ -221,7 +209,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `crates/agora-hub/src/server/accept.rs:220` still call into the store. In a single-worker measurement, 100 finished audit writes under a repeated 20/25 ms hold delayed another window's heartbeat by up to 29.1 ms; one write under a 500 ms hold delayed it by 500.9 ms. Moving the write off the worker needs a pending-row handoff through cancellation and an uncontended direct path. See the [window access wait report](../reviews/2026-12-23-window-access-wait.md).
 - **Window access queue under 64 competing windows** (t-13504 follow-up). The fair queue kept a second window's heartbeat live during a 500 ms store hold, but raised route p95 by roughly 50–75 ms under a repeated 20/25 ms hold on Linux; remeasure and tune if this load becomes typical.
 - **An audit first write can be lost when the hub crashes before a routed command answers** (t-13600 follow-up, T108). Answer-time retry and the local `agora status` loss count cover completed replies; they cannot recover a command whose process died before its answer. Counts reset at hub restart; a full disk can also refuse the count file, leaving stale counts for that run until a later write succeeds and the hub log as the remaining signal. The hub writers covered in t-13612 count and log a failed row without retry; whether any of those rows should get a retry remains open. CLI catalog commands log a failed row or show a local warning, and do not enter the running hub's count.
-- **Check a slow send and draft recovery on real phones** (t-13424). On an iPhone and an Android phone, hold back the
+- **Check a slow send and draft recovery on real phones** (t-13424, **human**). On an iPhone and an Android phone, hold back the
   answer to a text send. Check that the composer explains the wait after 1.5 seconds and keeps the words until the answer.
   Try the [draft recovery limits](../ux/image-paste.md) too. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
 - **The window does not say why an agent with an unsaved last state was not brought back** (t-15507, ADR-0060 Amendment D, schema).
@@ -270,11 +258,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the exclusions rest on the 2.1.319–2.1.351 captures.
 - **Two models in one WrongStack session file** (left from t-12073, 2026-12-20): one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
-- **The refocus check of ADR-0200's card is owed** (t-12689, from the ADR's "Owed after the push"). With a real Claude Code on Linux and
+- **The refocus check of ADR-0200's card is owed** (t-12689, **human**, from the ADR's "Owed after the push"). With a real Claude Code on Linux and
   a card open in Needs you, give the window the focus again and see that the card stays and still answers. It needs a person with a login
   there; no code waits for it.
 
-- **Check terminal scrolling on an iPhone and an Android phone** (t-12031). In WrongStack, drag down for earlier messages and up
+- **Check terminal scrolling on an iPhone and an Android phone** (t-12031, **human**). In WrongStack, drag down for earlier messages and up
   for newer ones. Check that a tap or sideways drag does not scroll and that a long press still selects text. The desktop browser
   tests simulate touch events and cannot check native selection on a phone.
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
@@ -310,7 +298,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **An agent is not told what it missed on a channel while its machine was offline** (t-15572). A `#channel` post is not kept for a
   machine that is offline (`docs/specs/mesh-tools.md`), so after a sleep its inbox goes on as if nothing had been said. Direct messages
   are refused to their sender with `node.offline`. Left as it is until it hurts somebody.
-- **The real-turn check of an image path is owed for Claude Code, Codex and WrongStack** (ADR-0199, t-11671, 2026-12-20; WrongStack
+- **The real-turn check of an image path is owed for Claude Code, Codex and WrongStack** (ADR-0199, t-11671, **human**, 2026-12-20; WrongStack
   t-12335, 2026-12-21): their manifests say `[paste] image = "path"` from the tools' documented behaviour (and `codex --image` at
   launch), and for WrongStack 1.8.18 from a reading of its source (white/agent-167), but nobody has pasted an image into a running
   Claude Code, Codex or WrongStack pane and seen the model describe it. One person with a login, once per kind: paste an image into the
@@ -332,7 +320,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A full block would be an empty network namespace in
   namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window says
   "Confined to its folder, no internet" on such a machine since 2026-12-25 (t-10728).
-- **The linker's identical-code folding for the Linux binary** (t-10993, 2026-12-19; a build setting, so a decision of its own, not
+- **The linker's identical-code folding for the Linux binary** (t-10993, **decision**, 2026-12-19; a build setting, so a decision of its own, not
   option D). `-C link-arg=-Wl,--icf=all` with rust-lld (stable) makes the 474c794e4 `release-lto` binary 738,560 smaller (`.text`
   567,632, unwind tables 170,840): it folds 550 KB of identical code, 203 KB of it `prost`. `--icf=safe` folds nothing (byte-identical:
   rustc gives the linker no address-significance tables). Two risks are unmeasured: performance, and code (ours, a dependency's or
@@ -439,7 +427,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     confined start on pipes is refused on Windows today (`confine_command` has no Windows arm), so the node asks the holder for kept
     terminal agents only. The holder answers mode 1 (pipes) already; the node's side waits until a confined adapter runs on Windows
     at all.
-- **The real-turn check of Claude Code's task plan is owed** (ADR-0168 Amendment B, t-12009, 2026-12-20): the fold that makes Claude
+- **The real-turn check of Claude Code's task plan is owed** (ADR-0168 Amendment B, t-12009, **human**, 2026-12-20): the fold that makes Claude
   Code's `TaskCreate`/`TaskUpdate`/`TaskGet`/`TaskList` calls its plan takes their keys from Anthropic's published Agent SDK
   reference, not from a session (t-11616: no real session files), so nobody has seen a real turn's task list become the plan in the
   Chat view. One person with a login, once: start Claude Code in Agora on a model that offers its Task tools (the default where any
@@ -447,7 +435,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   work goes on. If the calls show only as steps, a record's keys differ from `task_update`/`task_result` in
   `crates/agora-adapters/src/transcript.rs`. Known limit, not a bug: a task made before the node began reading shows only once
   something names it.
-- **The real-turn check of Claude Code's todo plan is owed** (ADR-0168, t-12000, 2026-12-20): the reader takes a `TodoWrite` call's
+- **The real-turn check of Claude Code's todo plan is owed** (ADR-0168, t-12000, **human**, 2026-12-20): the reader takes a `TodoWrite` call's
   keys (`todos`, `content`, `status`) from Anthropic's published Agent SDK reference (`TodoWriteInput`), not from a session (t-11616:
   no real session files), so nobody has seen a real Claude Code turn's todo list become the plan in the Chat view. One person with a
   login, once: start Claude Code in Agora on a model that offers its todo tools, with `CLAUDE_CODE_ENABLE_TASKS=0`, ask for a task of
@@ -572,7 +560,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   manifest without that line in the node's manifests folder, one message to a real agent of each arrives whole; then the line goes. A
   Claude Code text over 800 code units goes in one write in any case: a capture of its box after one character and then a long text
   would show whether the placeholder rule can take it.
-- **Check the first frame of the desktop window on Linux and Windows** (t-12496). On a dark system, look for a white
+- **Check the first frame of the desktop window on Linux and Windows** (t-12496, **human**). On a dark system, look for a white
   flash before the page appears. The colour set in `ground.rs` fixed it on macOS (16/16 starts). The other two systems
   still need a measurement.
 - **Restart after a manual Linux install** (t-6046). [The commands manual](../manual/commands.md) covers the restart.
@@ -594,10 +582,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   took 766 → 960, slower in every pair. The render call fell from 188 to 29, but the longest task stayed at 261 → 262.
   The main remaining block is the environment map (`PMREMGenerator.fromScene`, about 212 ms in both). Kept the current
   code. Neither WebView2 nor a visible window was measured.
-- **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
+- **A phone's frame time in the 3D Office** (t-6313, **human**, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
-- **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
+- **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, **decision**, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
 - **After a killed node, a job's double fork can run on** (t-12903, t-15627, ADR-0197; macOS, and on Linux a job with no scope). A child that
   made a session of its own is kept by a look every 2 s and ended by the next node; one whose parent was gone before a look is not. No
   scope holds it there; nothing known would find it surely.
@@ -616,7 +604,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   terminals only (`mesh_notice.rs`), and `mesh.tell_idle`, for agents another agent started, is off by default. The sender is told; the
   chat agent is not. Covering chats under the same line is a change of ADR-0167's rule, so an amendment first.
 
-- **A first standby wake does not look at the plan** (t-15534, a question for the maintainer). Since ADR-0167 Amendment E a telling
+- **A first standby wake does not look at the plan** (t-15534, **decision**, a question for the maintainer). Since ADR-0167 Amendment E a telling
   again waits while the agent's kind has a plan window at `critical` or `exhausted`; the first wake for a new item does not, as before
   (`Notices::plan_limit` is read only by the resume for mail and the tellings again). Holding the first wake too would change what an
   enrolled agent does today; decide before building it.
@@ -671,11 +659,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   nothing on Windows) are Unix by nature; `private_worktrees.rs` and `local_stream_wait.rs` have their Windows cases since;
   `git_config_cleanup.rs` is in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
   Windows only with Git's `usr\bin` on PATH.
-- **Does Modern Standby count toward a job or check's time limit?** (t-14364). Windows uses `QueryUnbiasedInterruptTime`.
+- **Does Modern Standby count toward a job or check's time limit?** (t-14364, **human**). Windows uses `QueryUnbiasedInterruptTime`.
   On a laptop where `powercfg /a` lists S0 low-power idle as available (WHITE lacks it), start a long job with a one-hour
   limit and close the lid for two hours. Does it time out on wake? Ordinary sleep and hibernation do not count.
 
-- **What agents exit with at a real Windows sign-out** ([F518467](../reviews/2026-12-22-windows-machine-restart.md), t-13371, t-15523).
+- **What agents exit with at a real Windows sign-out** ([F518467](../reviews/2026-12-22-windows-machine-restart.md), t-13371, **human**, t-15523).
   An end by itself in the 10 s before the session's end is offered since t-15523 (ADR-0060's note of 2026-12-26), shown with a posted
   `WM_ENDSESSION`. Not seen: Windows' real order, and what Claude Code and Codex exit with when their console closes. With the person's
   permission, one real sign-out on AERO (see #1231).
@@ -729,8 +717,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   until its limit. `scripts/browser-harness.mjs` should give git empty settings, as `check-test-agent-probes.sh` does.
 - **`flood_latency` `a_paced_window_is_sent_no_more_than_its_credit` red once under load** (WHITE, 2026-12-27, in a whole run: "352256 while
   paying as it reads"); 3 of 3 green alone on the same build.
-- **An agent's first board call right after its start can be refused** (t-15731, blackview, 2026-12-27): `agent.not_found`, while the hub has not
-  taken the start in. Seen under load in `e2e-live-controls` and `e2e-task-handoff-status`; each is green when run again alone.
+- **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the
+  calling agent while the same run is alive, with a three-second retry budget. If the hub still has not heard of the start, the
+  refusal reaches the agent. On a recurrence in `e2e-live-controls` or `e2e-task-handoff-status`, check when the hub heard of it.
 - **Two time limits red once under load on 2026-12-27**, each green when run again alone. `scripts/e2e-changes-large.mjs` on blackview,
   beside two other browser scripts: "side by side" took 107 ms of its 100, alone 60 and 63 ms (red once in the round before as well).
   `flow_checks::tests::a_noisy_check_keeps_only_its_last_output_and_never_blocks` on WHITE, 61 % busy with other programs: over its 30 s.
@@ -810,7 +799,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-13417, web build `4d8706f62`), the frame stayed mounted, held the keyboard in 0/20 samples each time and the
   shortcut opened `/?safe#/demo` both times.
 
-- **A Mac can lose its hub after an update when the hub has a LAN address** (M7.8, t-601, **mac**). On this fleet's Mac 0.3.14, 0.3.38,
+- **A Mac can lose its hub after an update when the hub has a LAN address** (M7.8, t-601, **decision**, **mac**). On this fleet's Mac 0.3.14, 0.3.38,
   0.3.39 and 0.3.41 lost macOS's Local Network permission (`No route to host`, once unnoticed for nine hours) until the person allowed it
   again; 0.3.40 and 0.3.44 did not. Not met since, only because that Mac reaches the hub over Tailscale. Those updates were made by hand;
   one from the window, and its hint for this, have not been seen on a Mac. A window opened after the restart shows only the plain Offline
@@ -873,7 +862,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
-- **A one-machine board's card can still be lost when the node does not stop by itself** (t-15228). The answer to the agent comes before
+- **A one-machine board's card can still be lost when the node does not stop by itself** (t-15228, **decision**). The answer to the agent comes before
   the write: the file is written every half second and at each stop. A crash, a kill or a power cut loses the changes since the last
   pass. Closing it means a write before each answer.
   Measured on gmktec with a trial that writes before it answers (debug build, 2026-12-26), ms from the call to "made", middle / 95 %:
