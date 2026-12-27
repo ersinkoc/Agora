@@ -196,6 +196,7 @@ Machine grouping appears only when the project spans at least two machines. Grou
 - The leader also gets a notice when the flow pauses or reaches its task limit, but not when the owner stops it.
 - If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.
 - When you confirm the flow again with the same agents in their roles, it resumes at the same step. If you replace the agent holding the card, the card stays with that agent but leaves the flow.
+- If you stopped the flow for one card, or the flow set a card aside, move it to To do and the flow takes it again, even if it’s already there. Moving it to Backlog or editing it doesn’t do this.
 - If the machine restarts before a busy agent has received the task, the card opens again and is not lost. On the machine's own board the flow gives it again by itself.
 - If a review reopens without a reason, the flow reassigns it up to three times per review step. If the reviewer gives it back with a reason, the flow takes the return path immediately.
 - If you accept or return the work, the flow acts on your decision without waiting for a review in progress. A late review cannot change your decision. The flow skips any review or check not yet started for that report.

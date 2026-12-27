@@ -49,6 +49,7 @@ gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış i
 10. **Durdurmak için:** Akış sayfasında **Akışı durdur** (ya da panonun üstündeki akış çubuğunda **Durdur**) → açılan pencerede onaylayın.
     Yeni adım başlamaz, çalışan denetim sona erer; verilmiş işler ajanlarında kalır. Bir kart ters giderse yalnızca o kart için
     **Bu görev için durdur** da vardır. Şüphe ettiğiniz an durdurun: akış sonradan yeniden kurulabilir.
+    Yalnızca bir kartı durdurduysanız akışın onu yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
 
 ## Bir şey ters giderse
 
