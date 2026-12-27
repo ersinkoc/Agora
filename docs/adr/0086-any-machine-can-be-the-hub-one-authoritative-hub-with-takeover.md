@@ -757,3 +757,83 @@ conflict, refusal of the extra prompt, unattended takeover and a move back befor
 - Moving back is a new takeover on this machine. Into the old hub's folder it is refused, before anything is signed, while that hub runs
   and without `--replace`; both refusals say what to do. When the settings still name that folder and address nothing is asked, and
   `agora` starts the new hub; when the role was taken out, the first question comes again.
+
+## Amendment G. After a takeover the boards catch up from the log
+
+Status: Proposed
+Date: 2026-12-27
+
+Planned by ersins-macbook-air/agent-36 (t-15693), read by agent-305, and against the code by agent-38. Nothing of it is built before the
+maintainer's decision. It needs no schema change.
+
+**The gap.** A standby copy gets the hub's events within about 50 ms while the stream keeps up. The shared boards are rows of `settings`
+and come with the next round of the table feed, up to about 5 s later. Section 2 says that boards roll back within that window. But the
+log beside them does not roll back, so the new hub contradicts itself: a person's window is built from the log and shows a card as
+claimed or reported, while agents and every change use the board, where it is not. A second agent can claim that card, the first one's
+report is refused, and so is a person's Accept of the report they see. Since t-15684 a flow stops for its owner on such a board; agents
+and people are not protected.
+
+### Proposed choice
+
+The new hub fills its boards from its own log, and marks what it could not get back. This replaces "within the window they roll back" in
+section 2 for what the log holds.
+
+1. **When.** At the hub's start after a takeover, before it takes its first connection. Until a board has its verdict (caught up, or
+   cannot tell) no agent, person or flow reads or changes it, so nobody claims a card in between. The boards looked at are those of the
+   copy together with the projects whose cards the log names: a board made in the last seconds may have no row in the copy at all. Such a
+   board is made from its events when the log has all of them from its first card on, else it cannot tell.
+2. **Which events.** Only the hub's own (producer `hub`), numbered after the board's `hub_seq` and up to the takeover's border. The
+   border is the hub's last number in the copy. It is stored once for each takeover, under the takeover's epoch, before the new hub writes
+   anything of its own. A start that was broken off goes on with the same border, so what the new hub wrote meanwhile, the takeover's
+   record among it, never counts as something to catch up.
+3. **What is applied,** in order, and nothing else: the card as each change states it (title, owner, done); its review (who reported, which
+   report, who decided and when); its fields, archived and deleted included; its parent; its history, for the report's text. A lease, a role
+   in the team and a flow are not cards: none is made or taken away from the log. Agents that hold files claim them again as section 2
+   says, and a team that the log shows as newer than the board's is named in the verdict. A checkpoint stays bound to the claim it was made
+   under, or goes. The board's counter goes above every number in the log.
+4. **All or nothing for each board.** Every number between must be there, at most 10,000 of them, and every one that names a card of the
+   project must fit. Otherwise the verdict is "cannot tell", also for a board that does not say its `hub_seq`: the cards stay as they were
+   copied, and the enabled flows of the project stop for their owner.
+5. **Nothing is invented.** The log does not hold a new card's detail, its dependencies or which card it reviews; for a card that was
+   edited it says that, but not a new detail or new dependencies; and of a report it has at most 2,048 bytes of plain text, without its
+   refs and without a word on whether it was cut. Such a card is marked as incomplete. A new one comes back in the Backlog and not in To
+   do, its detail saying that the text was lost, and no agent may review on its account. A report's text from the history is marked as
+   possibly incomplete, whatever its length.
+6. **An Accept is taken over, not made again.** It keeps its person, report and time. No event is written for it, no notice goes out a
+   second time, and no new decision or signature is claimed. The same holds for a Return and for every other fact.
+7. **Flows stay stopped for their owner,** as t-15684 does now, because what a flow has done is not in the log. The owner starts it
+   again, now on cards that are true.
+8. **The verdict is kept.** It is stored beside the board, with the range it was made for, its reason and the incomplete cards, and not
+   derived again: the board's next ordinary change gives it a new `hub_seq`, after which nothing would show that something was missed. The
+   owner sees it until they put it away, across restarts and in a project without a leader. The audit gets one row for each board. The
+   notice to the leader is an extra, not the way it is told.
+9. **Written in one transaction.** The caught-up cards, the board's new `hub_seq`, the verdict and the audit row are stored together, for
+   one board at a time. A start broken off in the middle leaves each board either as it was copied or finished, and the next start does
+   only the ones without a verdict for this takeover.
+10. **Numbers nobody can know.** What happened after the stream's last event is in neither half, and how much that was cannot be known.
+    With its verdict each board's counter skips 100 numbers, once for each takeover. This makes it unlikely that a number an agent still
+    holds from that moment is given out again; it does not rule it out.
+
+**The old hub coming back** keeps the rule of section 4: what it wrote after the takeover is not applied, and the owner sees it as a list.
+
+**Cost.** An ordinary start does nothing of this. After a takeover the hub reads its own events of about 5 s, by the index on producer and
+number, whatever the size of the boards. A board that is behind is then stored whole once, as any change of it is.
+
+**Not chosen: sending changed rows at once.** The [settings delta](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md)
+would bring a board within the stream's lag and would keep a card's detail too. It needs a schema change, only makes the gap smaller, and
+the rules above would be needed all the same. It can follow.
+
+**To settle when it is built:** where the owner sees and puts away the verdict. A new message for it would be a schema change with its own
+decision; the audit and `agora doctor` can say it without one.
+
+### Tests before it ships
+
+- A claim, a report, an Accept, a Return, a give-back, an archive, an edit and a new card, each in the log and missing on the copied board:
+  the board knows it, and a second agent's claim is refused.
+- One event missing in between: the cards do not change. The verdict is still there after an ordinary change and a restart, also in a
+  project without a leader.
+- 10,000 events to catch up and the takeover's record after them; the hub ended after the first of two boards; a second start: the same
+  border, the finished board not touched, the numbers skipped once.
+- A board with no row in the copy, and a board without its `hub_seq`.
+- An ordinary restart: no event read, nothing written.
+- The takeover drill, with the hub ended between an event and its table round.
