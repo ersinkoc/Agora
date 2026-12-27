@@ -2012,11 +2012,6 @@ next = "take"
             n.mesh.flow_info_by(P, &triage_sha)
         );
         drop(restarted);
-        // A named Stop stops a flow while enabled: the one paused at its budget is not.
-        assert_eq!(
-            info(&n, stop(&triage_sha)).unwrap_err().code,
-            ErrorCode::FlowNotEnabled
-        );
         // No hash with a task: refused, one task's run is always one flow's.
         let every_of = |task: &str| {
             Cmd::FlowStop(v1::FlowStop {
@@ -2156,7 +2151,7 @@ next = "take"
         assert_eq!(replaced[8], e("all"));
         assert_eq!(in_force(), [e("all")]);
         assert_eq!(runs(), 1);
-        // A flow paused at its budget stays in force (it resumes by itself): one beside it whose take could take its cards is refused,
+        // A flow paused at its budget stays in force: one beside it whose take could take its cards is refused,
         // and it stays.
         assert!(n
             .mesh
@@ -2169,6 +2164,17 @@ next = "take"
                 .with("step", "take")
         );
         assert_eq!(in_force(), [("all".to_string(), FlowState::BudgetSpent)]);
+        assert_eq!(runs(), 1);
+        // t-15715: the owner's Stop ends it by its hash, once, and its place and its cards are free.
+        info(&n, stop(&all)).unwrap();
+        assert_eq!(told(), [("all".to_string(), FlowState::Stopped)]);
+        assert_eq!(
+            info(&n, stop(&all)).unwrap_err().code,
+            ErrorCode::FlowNotEnabled
+        );
+        assert!(told().is_empty());
+        enable("more-x", Some("x"), 12, Some(&[])).unwrap();
+        assert_eq!(in_force(), [e("more-x")]);
         assert_eq!(runs(), 1);
     }
 

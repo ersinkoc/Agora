@@ -138,7 +138,8 @@ drop a flow it cannot read) with what it has done since it was enabled: its stat
 with the statement. Enabling the very same flow again (at the next version) goes on with its task in hand; another one starts afresh.
 
 `FlowStop` names the flow in force by its `flow_sha256`; it is written durably before it is answered, and the flow is no longer in
-force (`flow.not_enabled` when it is not the flow kept or it is not enabled). With `task_id` it stops one task's run instead (t-6653,
+force (`flow.not_enabled` when it is not a flow in force). One that has spent its tasks is still in force and is stopped the same way:
+its place and its cards are free for another flow. With `task_id` it stops one task's run instead (t-6653,
 decision 7): that of the task in hand, or of the review task the flow made for it (`flow.not_enabled` when the flow holds no such run).
 The flow stays enabled, the run ends and is written durably first, and both tasks are kept with the flow (at most 64, the oldest first
 out) so its next `take` passes over them; then the gives of that task not typed yet are taken back and a check out for it is ended.

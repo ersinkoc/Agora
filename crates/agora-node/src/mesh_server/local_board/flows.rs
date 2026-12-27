@@ -470,7 +470,12 @@ impl LocalBoards {
         let moved = self.move_flows(
             mesh,
             project,
-            |rt| rt.sha256.as_slice() == sha256 && rt.state == FlowState::Enabled,
+            |rt| {
+                rt.sha256.as_slice() == sha256
+                    && (rt.state == FlowState::Enabled
+                        // t-15715: one paused at its budget is still in force, so the owner's Stop ends it too.
+                        || (state == FlowState::Stopped && rt.state == FlowState::BudgetSpent))
+            },
             state,
         )?;
         Ok(!moved.is_empty())
