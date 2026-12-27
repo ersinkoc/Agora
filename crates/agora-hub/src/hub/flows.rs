@@ -498,6 +498,32 @@ fn stored_statement(record: &[u8]) -> Option<v1::FlowStatement> {
     agora_protocol::flow::record_parts(record).map(|(statement, _)| statement)
 }
 
+/// The history of the run that `ended` before its flow's way did, `why`: a line for its task and one for its review task.
+fn run_ended_bodies(
+    project: &str,
+    kept: &KeptFlow,
+    by: &str,
+    ended: &agora_mesh::flow_drive::StoppedRun,
+    why: &'static str,
+    now_ms: u64,
+) -> Vec<Body> {
+    let statement = stored_statement(&kept.statement).unwrap_or_default();
+    let step_id = agora_core::flow::parse(&statement.flow)
+        .ok()
+        .and_then(|f| f.steps.get(ended.step).map(|s| s.id.clone()))
+        .unwrap_or_default();
+    let taken: Vec<agora_mesh::flow_drive::Taken> = std::iter::once(ended.task.clone())
+        .chain(ended.review_task.clone())
+        .map(|task| agora_mesh::flow_drive::Taken {
+            task,
+            step_id: step_id.clone(),
+            why,
+            went_back: ended.went_back,
+        })
+        .collect();
+    flow_step_bodies(project, &statement.name, by, &taken, now_ms)
+}
+
 /// What a flow's `FlowInfo` says of the flow `kept` for `project` in `state` (the node's `flow_info`).
 pub(crate) fn flow_info(project: &str, kept: &KeptFlow, state: FlowState) -> v1::FlowInfo {
     let name = stored_statement(&kept.statement)
@@ -930,14 +956,32 @@ impl Hub {
                 TeamError::FlowNotInForce => Error::new(ErrorCode::FlowStaleVersion),
                 _ => flow_invalid(),
             })?;
-        // The same flow enabled again goes on with what it did (its paused run resumes); another one starts afresh.
-        let same = old
+        // The same flow enabled again goes on with what it did (its paused run resumes); another one starts afresh. Fresh pins confirm the
+        // same flow (t-15713): the run goes on only for an agent they still name, and otherwise ends here, its card left where it is.
+        let mut same = old
             .iter()
             .find(|(o, _)| {
-                o.sha256 == kept.sha256 && pins_of(&o.statement) == pins_of(&kept.statement)
+                o.sha256 == kept.sha256
+                    && agora_protocol::flow::same_flow(&o.statement, &kept.statement)
             })
-            .map(|(_, f)| &f.run);
-        let mut run = FlowRuntime::enabled_again(kept.sha256, same);
+            .map(|(o, f)| (o, f.run.clone()));
+        let mut unconfirmed = None;
+        if let Some((o, f)) = same
+            .as_mut()
+            .filter(|(o, _)| pins_of(&o.statement) != pins_of(&kept.statement))
+        {
+            let goes_on = stored_statement(&o.statement)
+                .is_some_and(|before| self.boards.run_confirmed(project, f, &before, s));
+            if goes_on {
+                if let Some(run) = f.run.as_mut() {
+                    // Its machine ends what ran under the old pins.
+                    run.check_ended();
+                }
+            } else if let Some(task) = f.task.clone() {
+                unconfirmed = f.stop_task(&task);
+            }
+        }
+        let mut run = FlowRuntime::enabled_again(kept.sha256, same.as_ref().map(|(_, f)| f));
         self.boards.give_again(project, &flow, &mut run);
         self.boards.set_flow(
             project,
@@ -975,10 +1019,30 @@ impl Hub {
             FlowState::Enabled,
             user,
         )));
+        if let Some(ended) = &unconfirmed {
+            let why = agora_mesh::flow_drive::NOT_CONFIRMED;
+            bodies.extend(run_ended_bodies(project, &kept, user, ended, why, now_ms));
+        }
         if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {
             self.boards.restore(project, checkpoint);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
+        }
+        if let Some(ended) = unconfirmed {
+            for n in agora_mesh::flow_drive::not_confirmed_notices(
+                &self.boards.team(project),
+                s,
+                Reach::Anywhere,
+                &ended.task,
+            ) {
+                if !self.flow_notice(&n) {
+                    self.flow_gives
+                        .standing
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .owe(n, now_ms);
+                }
+            }
         }
         self.carry_team_statement(g, project, None);
         Ok(flow_info(project, &kept, FlowState::Enabled))
@@ -1027,23 +1091,7 @@ impl Hub {
             let Some(ended) = flow.run.stop_task(&stop.task_id) else {
                 return Err(not_enabled());
             };
-            let step_id = stored_statement(&kept.statement)
-                .and_then(|s| agora_core::flow::parse(&s.flow).ok())
-                .and_then(|f| f.steps.get(ended.step).map(|s| s.id.clone()))
-                .unwrap_or_default();
-            let name = stored_statement(&kept.statement)
-                .map(|s| s.name)
-                .unwrap_or_default();
-            let taken: Vec<agora_mesh::flow_drive::Taken> = std::iter::once(ended.task.clone())
-                .chain(ended.review_task.clone())
-                .map(|task| agora_mesh::flow_drive::Taken {
-                    task,
-                    step_id: step_id.clone(),
-                    why: "stopped",
-                    went_back: ended.went_back,
-                })
-                .collect();
-            let bodies = flow_step_bodies(project, &name, &flow.by, &taken, now_ms);
+            let bodies = run_ended_bodies(project, &kept, &flow.by, &ended, "stopped", now_ms);
             let state = flow.run.state;
             self.boards.set_flow(project, Some(flow));
             if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {

@@ -141,6 +141,7 @@ impl Stand {
                     vec![
                         "task.dispatch".to_string(),
                         agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                        agora_protocol::handshake::FLOW_SPECIALISTS_V1.to_string(),
                     ],
                 ));
             let mut s = crate::session::NodeSession::new(self.hub.store(), node, &support);
@@ -305,6 +306,84 @@ impl Stand {
 
     fn run(&self) -> agora_mesh::flow_drive::FlowRuntime {
         self.hub.boards.flow("p").unwrap().1.run
+    }
+
+    /// The owner's pinned enable of the flow for `agent` of `node`, which is given a new part of the team for it (ADR-0185).
+    fn confirm(&self, node: &str, agent: &str, first: u8) -> v::FlowInfo {
+        use agora_core::team::specialists::{Assignment, Change, Revision};
+        let made = self.hub.boards.team("p").version() + 1;
+        let part = Revision {
+            id: made,
+            revision: made,
+        };
+        let create = v::specialist_request::Action::Create(v::SpecialistDefinition {
+            name: format!("Part {made}"),
+            icon: "palette".into(),
+            instructions: "Check focus".into(),
+            base: v::TeamRole::Developer as i32,
+            role: None,
+        });
+        let assign = Change::Assign(
+            agora_core::team::AgentIdentity {
+                node: agora_core::NodeId::new(node),
+                agent: agora_core::AgentId::new(agent),
+                first_run: agora_core::RunId::new([first; 16]),
+            },
+            Assignment {
+                role: part,
+                run: agora_core::RunId::new([first + 100; 16]),
+            },
+        );
+        for (at, change) in [
+            (made - 1, agora_mesh::specialists::change(create).unwrap()),
+            (made, assign),
+        ] {
+            self.hub
+                .boards
+                .change_team("p", |t| t.apply_specialist(at, change))
+                .unwrap();
+        }
+        let version = made + 1;
+        let mut enable = v::SpecialistFlowEnable {
+            statement: Some(v::FlowStatement {
+                project_id: "p".into(),
+                name: "triage".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &self.flow)
+                    .as_ref()
+                    .to_vec(),
+                flow: self.flow.clone(),
+                bindings: vec![v::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v::flow_role_binding::To::Agent(v::TeamAgentIdentity {
+                        node_id: node.into(),
+                        agent_id: agent.into(),
+                        first_run_id: vec![first; 16],
+                    })),
+                }],
+                team_version: version + 1,
+                issued_at_ms: self.real,
+                expires_at_ms: self.real + 30 * 60 * 1000,
+                nonce: format!("{version:032x}"),
+                signer_device_id: "d1".into(),
+                signature: vec![0; 64],
+                ..Default::default()
+            }),
+            pins: vec![v::SpecialistFlowBinding {
+                slot: "developer".into(),
+                role: Some(v::SpecialistRevision {
+                    id: made,
+                    revision: made,
+                }),
+                run_id: vec![first + 100; 16],
+            }],
+            expected_team_version: version,
+        };
+        let message = agora_protocol::flow::specialist_message(&enable, self.now).unwrap();
+        enable.statement.as_mut().unwrap().signature = self.key.sign(&message);
+        let mut g = self.hub.lock();
+        self.hub
+            .shared_specialist_enable(&mut g, "p", &enable, "owner", self.now)
+            .unwrap()
     }
 
     /// The one give out, claimed by its agent on its machine, and answered.
@@ -1766,5 +1845,46 @@ fn a_run_that_cannot_be_read_stops_the_flow_for_the_window_too() {
     again(&mut s, None);
     assert_eq!(s.run().state, FlowState::Stopped);
     assert!(s.hub.view().0.flows.is_empty(), "the window is told");
+    s.end();
+}
+
+/// t-15713 (ADR-0185): the owner confirms a pinned flow with fresh pins. For the agent that has the card the same run goes on at the same
+/// step. For another agent the run ends, its card stays with its agent, and that agent's report takes no step of the flow.
+#[test]
+fn fresh_pins_go_on_with_the_run_of_the_agent_they_name_and_end_it_for_any_other() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!("{HOLD}{CHECK}");
+    let mut s = Stand::new("confirm", &rest, both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.confirm("n2", "d2", 5);
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let waits = s.run();
+    assert_eq!(waits.given_agent.as_deref(), Some("n2/d2"));
+    // The same agent, with another part of the team.
+    s.confirm("n2", "d2", 5);
+    s.drive(2_000);
+    let after = s.run();
+    let step =
+        |rt: &agora_mesh::flow_drive::FlowRuntime| rt.run.as_ref().map(|r| (r.step, r.paused));
+    assert_eq!(step(&after), step(&waits));
+    assert_eq!(after.task.as_deref(), Some(task.as_str()));
+    // Another agent.
+    s.confirm("n1", "d1", 3);
+    let ended = s.run();
+    assert!(ended.run.is_none() && ended.task.is_none(), "{ended:?}");
+    assert_eq!(s.status(&task), TaskStatus::Claimed, "it keeps the card");
+    let last = s.hub.lock().view.tasks[&format!("p/{task}")]
+        .flow_run
+        .clone();
+    assert!(last.is_none(), "{last:?}");
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+    for at in 3..8 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.sent().1.is_empty(), "no check of it");
+    assert!(s.run().run.is_none());
     s.end();
 }

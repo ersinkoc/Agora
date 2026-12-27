@@ -364,13 +364,19 @@ pub fn record_parts(
     Some((FlowStatement::decode(record).ok()?, None))
 }
 
-/// The pins a kept flow record holds (none for an ordinary one or one that does not read): a flow enabled again is the same flow only
-/// with the same digest and the same pins.
+/// The pins a kept flow record holds (none for an ordinary one or one that does not read).
 pub fn record_pins(record: &[u8]) -> Vec<crate::v1::SpecialistFlowBinding> {
     record_parts(record)
         .and_then(|(_, e)| e)
         .map(|e| e.pins)
         .unwrap_or_default()
+}
+
+/// Whether a flow of the same digest kept as `new` is the flow kept as `old`, enabled again: both ordinary, or both pinned. Fresh pins
+/// confirm the same flow (ADR-0185); whether its run may go on under them is the board's to say (`FlowRuntime::confirmed_by`). An
+/// ordinary flow over a pinned one, or a pinned one over an ordinary one, is another flow.
+pub fn same_flow(old: &[u8], new: &[u8]) -> bool {
+    record_pins(old).is_empty() == record_pins(new).is_empty()
 }
 
 #[cfg(test)]

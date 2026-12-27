@@ -313,6 +313,14 @@ impl RunState {
         }
     }
 
+    /// t-15713: the machine ended the check that was out (the flow it ran for was confirmed with fresh pins): it is made again, and the
+    /// first one stays counted.
+    pub fn check_ended(&mut self) {
+        if matches!(self.phase, Phase::CheckSent { .. }) {
+            self.phase = Phase::At;
+        }
+    }
+
     /// t-15712: how often the review given at the step the run stands at was left without a word before.
     pub fn times_left(&self) -> u32 {
         let left = (self.step, EdgeKey::GivenBack);

@@ -398,10 +398,10 @@ impl LocalBoards {
     ) -> Result<Vec<[u8; 32]>, TeamWrite<TeamError>> {
         let in_force = self.flows_of(project);
         // The same flow enabled again: its paused runs go on (t-6003 Q4).
-        // ADR-0185: the same digest with other pins (or a pinned flow over an ordinary one) is another flow.
-        let pins = agora_protocol::flow::record_pins(&flow.statement);
+        // ADR-0185: fresh pins confirm the same flow ([`Self::end_unconfirmed`] came first); a pinned flow over an ordinary one is another.
         let same = in_force.iter().find(|(kept, _)| {
-            kept.sha256 == flow.sha256 && agora_protocol::flow::record_pins(&kept.statement) == pins
+            kept.sha256 == flow.sha256
+                && agora_protocol::flow::same_flow(&kept.statement, &flow.statement)
         });
         let mut runtime = FlowRuntime::enabled_again(flow.sha256, same.map(|(_, rt)| rt));
         if let Some(read) = agora_protocol::flow::record_parts(&flow.statement)
@@ -566,6 +566,61 @@ impl LocalBoards {
         if before.state != FlowState::Enabled {
             return Err(not_enabled());
         }
+        self.end_flow_run(mesh, project, &kept, before, task, "stopped")
+    }
+
+    /// t-15713 (ADR-0185): before the pinned `flow` takes the place of the same flow with other pins at version `expected` + 1: its run
+    /// ends when the agent that has its card is not one the new pins name ([`FlowRuntime::confirmed_by`]). Written first and alone, so a
+    /// node that stops here has no run that goes on for an agent nobody confirmed. Returns the run it ended.
+    pub(in crate::mesh_server) fn end_unconfirmed(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        expected: u64,
+        flow: &KeptFlow,
+    ) -> Result<Option<agora_mesh::flow_drive::StoppedRun>, agora_protocol::Error> {
+        use agora_protocol::flow::{record_parts, record_pins, same_flow};
+        let team = self.team(project);
+        let Some((kept, before)) = self.flow_by(project, &flow.sha256) else {
+            return Ok(None);
+        };
+        if team.version() != expected
+            || !same_flow(&kept.statement, &flow.statement)
+            || record_pins(&kept.statement) == record_pins(&flow.statement)
+        {
+            return Ok(None);
+        }
+        let (Some((old, _)), Some((new, _)), Some(task)) = (
+            record_parts(&kept.statement),
+            record_parts(&flow.statement),
+            before.task.clone(),
+        ) else {
+            return Ok(None);
+        };
+        let reach = agora_mesh::flow_drive::Reach::Machine(&self.node);
+        let goes_on = {
+            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            before.confirmed_by(&old, &new, &team, reach, &mesh, project)
+        };
+        if goes_on {
+            return Ok(None);
+        }
+        let why = agora_mesh::flow_drive::NOT_CONFIRMED;
+        self.end_flow_run(mesh, project, &kept, before, &task, why)
+            .map(Some)
+    }
+
+    /// Ends the run `before` of the flow `kept` that holds `task`, and says `why` in the history of its cards.
+    fn end_flow_run(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        kept: &KeptFlow,
+        before: FlowRuntime,
+        task: &str,
+        why: &'static str,
+    ) -> Result<agora_mesh::flow_drive::StoppedRun, agora_protocol::Error> {
+        let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
         let mut next = before;
         let stopped = next.stop_task(task).ok_or_else(not_enabled)?;
         // The hub's runner writes the same lines for a shared project: one for the task, one for its review task (t-6661).
@@ -582,7 +637,7 @@ impl LocalBoards {
             .map(|task| agora_mesh::flow_drive::Taken {
                 task,
                 step_id: step_id.clone(),
-                why: "stopped",
+                why,
                 went_back: stopped.went_back,
             })
             .collect();

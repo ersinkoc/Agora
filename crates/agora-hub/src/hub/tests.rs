@@ -2145,7 +2145,7 @@ pub(super) mod hub_tests {
                     .any(|(_, who)| who == "flow:lead-dev-b"),
                 "the stop is named from the pinned flow"
             );
-            // The same text enabled as an ordinary flow, or with another pin set, never resumes a pinned run: it starts afresh.
+            // The same text enabled as an ordinary flow never resumes a pinned run: it starts afresh (fresh pins: `flow_faults_tests`).
             card("Second");
             all_to_do(&hub, now);
             assert_eq!(hub.drive_shared_flows(now + 2000), 2);

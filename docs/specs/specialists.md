@@ -120,9 +120,16 @@ records remain. A current reader requires exactly one of these keys and refuses 
 The hub's own runner reads a pinned flow (step 06) through one decoder (`stored_statement`) at every site that names the flow, keeps the
 owner vouching for it in the specialist domain (`still_vouched`), and steps it through take, message, move and wait steps as an ordinary
 flow. At a give (or a check, which follows one) the run pauses, refused, for the owner: nothing is given to an agent until the pins are
-rechecked at dispatch (steps 08 and 09). A flow enabled again resumes its paused run only when its digest and its pins are the same; the
-same text with other pins, or as an ordinary flow, starts afresh, and an ordinary flow's pins are none. The owner's stop of a task works
-as for an ordinary flow.
+rechecked at dispatch (steps 08 and 09). A flow enabled again resumes its paused run only when its digest is the same and both are pinned
+or both ordinary; a pinned flow over an ordinary one, or the other way round, starts afresh. The owner's stop of a task works as for an
+ordinary flow.
+
+**Fresh pins confirm the same flow** (t-15713, both boards). The run goes on at the same step, under the new pins, when the agent that
+holds or reported its card is still the one named for every slot it had, or when nobody has the card (it is given to the agent the new pins
+name). Otherwise the run ends there: the card stays with its agent, the flow does not take it again until the person moves it, the card's
+history says `agent_not_confirmed`, and the leader is told. So nothing such an agent reports, before the confirm or after it, takes a step
+of the flow. On a shared board a check that was out is made again, because its machine ended it with the old pins. The counts of a new
+enable apply as for any enable: a fresh number of tasks, the steps of the run and the checks of the last hour as they were.
 
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
@@ -130,8 +137,8 @@ pin requires confirmation. Never substitute another member by base role.
 
 A node's own board does the same (step 07): its flow driver reads the record through `agora_protocol::flow::record_parts` (an ordinary record
 exactly as before), the guard before each step vouches for a pinned run in the specialist domain, the run pauses, refused, before any give
-or check, no check is in force for a pinned flow, an answer to a check of one is dropped, and enabling the flow again resumes a run only
-with the same digest and the same pins. Steps 08 and 09 recheck the pins at dispatch and open the give.
+or check, no check is in force for a pinned flow, an answer to a check of one is dropped, and enabling the flow again resumes a run as on a
+shared board. Steps 08 and 09 recheck the pins at dispatch and open the give.
 
 A check that runs on a machine for a hub-written project (step 09b) is ended by that machine when its holder stops holding the task (the
 agent restarted into a new run, or exited), with no answer: the machine asks again every 200 ms whether the board's holder is still that

@@ -34,6 +34,14 @@ fn board_error(project: &str, e: TeamWrite<TeamError>) -> Error {
     }
 }
 
+/// What enabling a flow did. A run that ended because its agent was not confirmed (t-15713) has ended also when the flow itself could not
+/// be stored, so its gives and its check are taken back either way.
+pub(crate) struct EnabledFlow {
+    /// The flows that left the team for this one.
+    pub(crate) left: Result<Vec<[u8; 32]>, Error>,
+    pub(crate) ended: Option<agora_mesh::flow_drive::StoppedRun>,
+}
+
 impl MeshServer {
     /// Whether this node's board writes `project` without Review (a board adopted for its team): an `ask review` step could never be
     /// decided there (t-6003 Q8). `None` when the board does not write it.
@@ -61,7 +69,7 @@ impl MeshServer {
         expected: u64,
         flow: KeptFlow,
         meaning: Enables,
-    ) -> Result<Vec<[u8; 32]>, Error> {
+    ) -> Result<EnabledFlow, Error> {
         if self.is_shared(project) {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
         }
@@ -99,9 +107,29 @@ impl MeshServer {
                     .with("step", step.as_str()));
             }
         }
-        board
-            .enable_flow(&self.mesh, project, expected, flow, meaning)
-            .map_err(|e| board_error(project, e))
+        let ended = board.end_unconfirmed(&self.mesh, project, expected, &flow)?;
+        let left = board.enable_flow(&self.mesh, project, expected, flow.clone(), meaning);
+        let team = board.team(project);
+        let node = board.node().to_string();
+        drop(boards);
+        if let (Some(run), Some((statement, _))) =
+            (&ended, agora_protocol::flow::record_parts(&flow.statement))
+        {
+            let now_ms = super::now_ms();
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for n in agora_mesh::flow_drive::not_confirmed_notices(
+                &team,
+                &statement,
+                agora_mesh::flow_drive::Reach::Machine(&node),
+                &run.task,
+            ) {
+                mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms);
+            }
+        }
+        Ok(EnabledFlow {
+            left: left.map_err(|e| board_error(project, e)),
+            ended,
+        })
     }
 
     /// ADR-0169 decision 7: the owner's Stop of a flow in force (`sha256` names it). `flow.not_enabled` when it is not a flow in force

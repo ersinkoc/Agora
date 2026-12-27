@@ -149,7 +149,11 @@ fn install_flow(
             return Err(invalid("flow"));
         }
     }
-    let left = mesh.enable_flow(project, expected_team_version, kept.clone(), meaning)?;
+    let enabled = mesh.enable_flow(project, expected_team_version, kept.clone(), meaning)?;
+    if let Some(ended) = &enabled.ended {
+        take_back_task_work(ctx, mesh, project, &kept.sha256, ended);
+    }
+    let left = enabled.left?;
     // ADR-0169 decision 7: a flow in its place gives no more; what it gave and is not typed yet is taken back (ADR-0169 Amendment D:
     // each flow that left the team).
     for old in &left {
@@ -329,6 +333,25 @@ fn take_back_flow_work(ctx: &ControlContext, project: &str, sha256: &[u8]) {
         checks.end(project, sha256, None);
     }
     withdraw_flow_gives(ctx, project, sha256);
+}
+
+/// The same for one task's run that `ended`: its gives not typed yet are taken back and a check out for it is ended.
+fn take_back_task_work(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    project: &str,
+    sha256: &[u8],
+    ended: &agora_mesh::flow_drive::StoppedRun,
+) {
+    for task in std::iter::once(&ended.task).chain(ended.review_task.as_ref()) {
+        let taken = mesh
+            .dispatches()
+            .take_flow_task_gives(project, sha256, task);
+        super::team::give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::FlowStopped);
+        if let Some(checks) = mesh.flow_checks() {
+            checks.end(project, sha256, Some(task.as_str()));
+        }
+    }
 }
 
 /// ADR-0169 decision 3 (t-6003 S3b-3b): a flow's give on this node's own board, as a leader's give is made
@@ -608,20 +631,7 @@ fn flow_stop(
     // passes over it; then its gives not typed yet are taken back and a check out for it is ended. One typed stays with its agent.
     if !stop.task_id.is_empty() {
         let ended = mesh.stop_flow_run(&stop.project_id, &stop.flow_sha256, &stop.task_id)?;
-        for task in std::iter::once(&ended.task).chain(ended.review_task.as_ref()) {
-            let taken =
-                mesh.dispatches()
-                    .take_flow_task_gives(&stop.project_id, &stop.flow_sha256, task);
-            super::team::give_back_untyped(
-                ctx,
-                mesh,
-                taken,
-                v1::DispatchFailureReason::FlowStopped,
-            );
-            if let Some(checks) = mesh.flow_checks() {
-                checks.end(&stop.project_id, &stop.flow_sha256, Some(task.as_str()));
-            }
-        }
+        take_back_task_work(ctx, mesh, &stop.project_id, &stop.flow_sha256, &ended);
         // The flow whose run it was (Amendment D: not the one enabled last, when another).
         return mesh
             .flow_info_by(&stop.project_id, &stop.flow_sha256)
@@ -4510,6 +4520,140 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         let again = stored_flow(&n);
         assert_eq!(again["task"], task.as_str());
         assert!(again["run"].get("paused").is_none(), "{again}");
+    }
+
+    /// Confirms [`own_pinned`]'s flow with `agent` for its part, running `run`, after it was given a new version of that part.
+    fn confirm_with(n: &Node, agent: v1::TeamAgentIdentity, run: [u8; 16]) -> v1::FlowInfo {
+        use v1::specialist_request::Action;
+        let ask = |action| {
+            n.mesh
+                .specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: n.mesh.flow_team(P).version(),
+                        action: Some(action),
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        let made = n.mesh.flow_team(P).version() + 1;
+        ask(Action::Create(v1::SpecialistDefinition {
+            name: "Look".into(),
+            icon: "palette".into(),
+            base: v1::TeamRole::Developer as i32,
+            instructions: "Check colours".into(),
+            role: None,
+        }));
+        ask(Action::Assign(v1::SpecialistAssignment {
+            agent: Some(agent.clone()),
+            run_id: run.to_vec(),
+            role: Some(v1::SpecialistRevision {
+                id: made,
+                revision: made,
+            }),
+        }));
+        let expected = n.mesh.flow_team(P).version();
+        let id = agent.agent_id.clone();
+        let e = pinned_enable_of(
+            n,
+            checked("exit 0"),
+            agent,
+            vec![pin(run, made, made)],
+            expected,
+            "dev-1",
+            true,
+        );
+        let live = |agent: &AgentId| (agent.as_str() == id).then_some(run);
+        let mesh = n.ctx.mesh.as_ref().unwrap();
+        flow_specialist_enable(&n.ctx, mesh, &e, crate::grants::now_ms(), &live).unwrap()
+    }
+
+    /// t-15713 (ADR-0185): the owner confirms with fresh pins. For the agent that has the card: the same run goes on at the
+    /// same step. For another agent: the run ends, its card stays where it is and is not taken again, and nothing its agent reports,
+    /// before the confirm or after it, takes a step of the flow.
+    #[test]
+    fn fresh_pins_go_on_with_the_run_of_the_agent_they_name_and_end_it_for_any_other() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let started = |tag: &str| {
+            let (n, gives, checks, _) = own_pinned(tag, "exit 0");
+            gives.blind.store(false, SeqCst);
+            gives.pins.store(true, SeqCst);
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let task = agent_task(&n, "work");
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            gives.pins.store(false, SeqCst);
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(stored_flow(&n)["run"]["paused"], "refused");
+            gives.pins.store(true, SeqCst);
+            (n, checks, cache, task)
+        };
+        // The same agent, with another part of the team.
+        let (n, _checks, mut cache, task) = started("flow-confirm-same");
+        let before = stored_flow(&n);
+        confirm_with(&n, who("b", 2), [0xb1; 16]);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let after = stored_flow(&n);
+        assert_eq!(after["task"], task.as_str());
+        assert_eq!(after["run"]["step"], before["run"]["step"]);
+        assert!(after["run"].get("paused").is_none(), "{after}");
+        // Another agent, with the work reported before the confirm and without.
+        for reported in [true, false] {
+            let (n, checks, mut cache, task) = started(&format!("flow-confirm-other-{reported}"));
+            if reported {
+                report(&n, &task);
+            }
+            // They change places: `b`, who has the card, gives up its part and leads now.
+            let version = n.mesh.flow_team(P).version();
+            n.mesh
+                .specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: version,
+                        action: Some(v1::specialist_request::Action::Remove(
+                            v1::SpecialistRevision { id: 3, revision: 3 },
+                        )),
+                    },
+                    |_| true,
+                )
+                .unwrap();
+            let version = version + 1;
+            n.run(set(version, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+                .unwrap();
+            n.run(set(
+                version + 1,
+                who("b", 2),
+                &[0xb1; 16],
+                v1::TeamRole::Leader,
+            ))
+            .unwrap();
+            confirm_with(&n, who("a", 1), RUN_A);
+            let told = flow_notices(&n, "b");
+            assert!(
+                told.iter()
+                    .any(|t| t.contains("confirmed without the agent")),
+                "{told:?}"
+            );
+            let ended = stored_flow(&n);
+            assert!(ended["run"].is_null() && ended["task"].is_null(), "{ended}");
+            let history = n.mesh.read_own_board(P, &task).unwrap().history;
+            assert_eq!(
+                history.last().map(|e| e.text.as_str()),
+                Some("wait · agent_not_confirmed · went back 0")
+            );
+            if !reported {
+                assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+                report(&n, &task);
+            }
+            for _ in 0..3 {
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            }
+            assert_eq!(stored_flow(&n)["run"], serde_json::Value::Null);
+            assert_eq!(checks.running(), 0);
+            assert!(flow_steps_told(&n, "a")
+                .iter()
+                .all(|t| !t.contains("Passed")));
+        }
     }
 
     /// ADR-0185 step 10: a pinned run merely not seen running (a process starting again) is paused only when seen so again a pass later;

@@ -648,6 +648,22 @@ impl super::Boards {
         }
     }
 
+    /// Whether the owner's fresh pins let the run of `project`'s flow go on ([`FlowRuntime::confirmed_by`], t-15713).
+    pub(crate) fn run_confirmed(
+        &self,
+        project: &str,
+        run: &FlowRuntime,
+        old: &agora_protocol::v1::FlowStatement,
+        new: &agora_protocol::v1::FlowStatement,
+    ) -> bool {
+        let team = self.team(project);
+        let reach = agora_mesh::flow_drive::Reach::Anywhere;
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .get(project)
+            .is_some_and(|mesh| run.confirmed_by(old, new, &team, reach, mesh, project))
+    }
+
     /// ADR-0169 Amendment A (t-6269 S3d-2b): what one of `project`'s flows has done and who enabled it, kept under its own hash
     /// (ADR-0169 Amendment D: the project's other flows keep theirs); `None` forgets every flow of the project.
     pub(crate) fn set_flow(&self, project: &str, flow: Option<HubFlow>) {

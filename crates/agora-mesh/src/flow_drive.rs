@@ -30,9 +30,32 @@ const NO_WAY_ON_NOTICE: &str =
 /// t-15681: the agent that held the flow's task handed it to one the flow would not have given it to: the flow is not its task's any more.
 const HANDED_ON_NOTICE: &str =
     "This task was handed to an agent outside the flow, so the flow stopped working on it. Nothing it still had to do will happen by itself: ";
+/// t-15713: the owner confirmed the flow with fresh pins that do not name the agent of this task.
+const NOT_CONFIRMED_NOTICE: &str =
+    "The flow was confirmed without the agent that has this task, so the flow stopped working on it. It stays with its agent: ";
+/// The history word of a run that ended so.
+pub const NOT_CONFIRMED: &str = "agent_not_confirmed";
 /// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
 const SPENT_NOTICE: &str =
     "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
+
+/// The posts to `project`'s leader about a `task` whose run ended [`NOT_CONFIRMED`].
+pub fn not_confirmed_notices(
+    team: &TeamState,
+    statement: &v1::FlowStatement,
+    reach: Reach<'_>,
+    task: &str,
+) -> Vec<Notice> {
+    recipients(team, statement, &MessageTo::Leader, reach)
+        .into_iter()
+        .map(|i| Notice {
+            to: i.agent,
+            node: i.node,
+            flow: statement.name.clone(),
+            text: format!("{NOT_CONFIRMED_NOTICE}{task}"),
+        })
+        .collect()
+}
 
 /// The flow's post to the leader about `task` whose give waits on plan limits (S3d-3b-2), with the flow's other posts' words.
 pub fn spent_notice(task: &str) -> String {
@@ -169,6 +192,47 @@ impl FlowRuntime {
             runtime.stopped = old.stopped.clone();
         }
         runtime
+    }
+
+    /// t-15713 (ADR-0185): the owner confirmed the pinned flow, kept as `old`, with the fresh pins of `new`. Whether its run may go on: the
+    /// agent that holds or reported the card its run is at is still the one named for each part it had, or nobody has that card. An
+    /// agent the new pins do not name takes no step of the flow, with what it did before or after them.
+    pub fn confirmed_by(
+        &self,
+        old: &v1::FlowStatement,
+        new: &v1::FlowStatement,
+        team: &TeamState,
+        reach: Reach<'_>,
+        mesh: &Mesh,
+        project: &str,
+    ) -> bool {
+        let (Some(run), Some(task), Some(given)) = (&self.run, &self.task, &self.given_agent)
+        else {
+            return true;
+        };
+        let card = match run.given_to {
+            Holder::Task => Some(task),
+            Holder::Review => self.review_task.as_ref(),
+        };
+        let open = card.is_some_and(|c| {
+            mesh.board_task(project, c)
+                .is_ok_and(|e| e.status == TaskStatus::Open)
+        });
+        if open {
+            return true;
+        }
+        let has = |statement: &v1::FlowStatement, slot: &str| {
+            slot_agents(team, statement, slot, reach)
+                .iter()
+                .any(|i| reach.board_id(i).as_str() == given)
+        };
+        let mut had = old
+            .bindings
+            .iter()
+            .map(|b| b.slot.as_str())
+            .filter(|slot| has(old, slot))
+            .peekable();
+        had.peek().is_some() && had.all(|slot| has(new, slot))
     }
 
     /// t-15681: the same `flow` was enabled again, and the card its run waits for lies open on `mesh` with no reason: no agent said no to
