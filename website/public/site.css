@@ -109,7 +109,6 @@ nav,
 .actions,
 .agents,
 .agents span,
-.promo,
 .bottom,
 .tabs,
 .guides,
@@ -252,16 +251,14 @@ em {
   font-style: normal;
   color: var(--accent);
 }
-h1 em,
-.promo em {
+h1 em {
   background: linear-gradient(108deg, var(--shine), var(--accent), var(--pink));
   background-clip: text;
   color: transparent;
 }
 p,
 li,
-footer,
-#screenshots > span {
+footer {
   color: var(--muted);
 }
 .hero p {
@@ -328,8 +325,7 @@ h2 {
   gap: 18px;
 }
 article,
-.command,
-.shot {
+.command {
   background: linear-gradient(
     135deg,
     color-mix(in srgb, var(--plate) 85%, transparent),
@@ -350,18 +346,13 @@ h3,
   margin: 22px 0 12px;
   letter-spacing: -0.035em;
 }
-#screenshots {
-  text-align: center;
-  border-top: 1px solid var(--line);
-}
+
 .tabs {
   gap: 6px;
   flex-wrap: wrap;
   margin: 25px 0;
 }
-#screenshots .tabs {
-  justify-content: center;
-}
+
 .tabs button {
   border: 1px solid transparent;
   border-radius: 10px;
@@ -372,50 +363,6 @@ h3,
 button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
-}
-.shot {
-  display: block;
-  width: 100%;
-  cursor: zoom-in;
-  padding: 12px;
-  background: linear-gradient(125deg, #757fff66, #a849ff30, var(--plate));
-}
-.shot img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1.6;
-  object-fit: contain;
-  border-radius: 8px;
-}
-dialog {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  max-width: 98vw;
-  max-height: 99vh;
-  cursor: zoom-out;
-}
-dialog::backdrop {
-  background: #030510e8;
-}
-dialog button {
-  position: fixed;
-  right: 14px;
-  top: 10px;
-  background: var(--plate);
-  border-radius: 50%;
-  width: 44px;
-  font-size: 26px;
-}
-dialog img {
-  max-width: 96vw;
-  max-height: 95vh;
-  display: block;
-}
-#caption {
-  margin: 25px 0 5px;
-  font-size: 20px;
-  color: var(--ink);
 }
 .page {
   max-width: 990px;
@@ -470,45 +417,8 @@ footer {
   font-size: 11px;
 }
 footer b,
-footer .brand,
-.promo h2 {
+footer .brand {
   color: var(--ink);
-}
-.promo {
-  position: relative;
-  gap: 5%;
-  padding: 38px 5%;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 15%, #9b50f532, transparent 36%),
-    linear-gradient(120deg, #af67ff0d, #fa5baf0d);
-  margin: 55px 0 30px;
-}
-.promo h2 {
-  margin: 6px 0;
-  font-size: clamp(24px, 3vw, 40px);
-}
-.promo b {
-  margin-left: auto;
-}
-.oxog-mark {
-  width: 18%;
-  max-width: 165px;
-  overflow: visible;
-}
-.oxog-orbits {
-  stroke: var(--accent);
-  opacity: 0.37;
-}
-.oxog-pink {
-  stroke: var(--pink);
-}
-.oxog-purple {
-  stroke: var(--shine);
-}
-.oxog-satellite {
-  fill: var(--pink);
 }
 .bottom {
   padding: 20px 0 36px;
@@ -587,17 +497,6 @@ footer .brand,
   .columns {
     grid-template-columns: 1.4fr 1fr;
   }
-  .promo {
-    flex-direction: column;
-    text-align: center;
-    gap: 20px;
-  }
-  .promo b {
-    margin: auto;
-  }
-  .oxog-mark {
-    width: 115px;
-  }
   section {
     padding: 60px 0;
   }
@@ -615,12 +514,6 @@ footer .brand,
   }
   .tabs button {
     padding: 6px 10px;
-  }
-  .shot {
-    padding: 4px;
-  }
-  .shot:has(img[src*="phone"]) img {
-    aspect-ratio: 0.86;
   }
 }
 @media (max-width: 540px) {

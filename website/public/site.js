@@ -3,10 +3,11 @@ const system = matchMedia("(prefers-color-scheme: dark)");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const one = (s) => document.querySelector(s),
   many = (s) => document.querySelectorAll(s);
-let theme = "dark",
+let theme = "system",
   motion = true;
 try {
-  theme = localStorage.theme || theme;
+  if (["light", "dark", "system"].includes(localStorage.theme))
+    theme = localStorage.theme;
   motion = localStorage.motion !== "off";
 } catch {}
 function apply() {
@@ -16,17 +17,19 @@ function apply() {
   many("[data-theme]").forEach((b) =>
     b.setAttribute("aria-pressed", b.dataset.theme === theme),
   );
+  many("[data-choice]").forEach((b) => (b.hidden = b.dataset.choice !== theme));
   if (one("#motion")) {
-    one("#motion").checked = motion && !reduced.matches;
+    one(".trigger").setAttribute(
+      "aria-label",
+      one("#prefs strong").textContent +
+        " · " +
+        one("[data-choice]:not([hidden])").textContent,
+    );
+    one("#motion").setAttribute("aria-pressed", root.dataset.animate);
     one("#motion").disabled = reduced.matches;
-  }
-  const active = one('[data-view][aria-pressed="true"]');
-  if (active) {
-    const img = one(".shot img");
-    img.src =
-      "/screens/" + active.dataset.view + "-" + root.dataset.mode + ".png";
-    img.alt = active.dataset.caption;
-    one("#caption").textContent = active.dataset.caption;
+    one("#scheme").textContent = one(
+      '[data-theme][aria-pressed="true"]',
+    ).dataset.hint;
   }
 }
 apply();
@@ -49,8 +52,10 @@ document.addEventListener("DOMContentLoaded", () => {
     close();
     if (open) {
       button.setAttribute("aria-expanded", true);
-      if (button.getAttribute("aria-controls") === "prefs")
+      if (button.getAttribute("aria-controls") === "prefs") {
         one("#prefs").hidden = false;
+        one("[data-theme][aria-pressed=true]").focus({ preventScroll: true });
+      }
     }
   });
   many("[data-theme]").forEach(
@@ -63,33 +68,19 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch {}
       }),
   );
-  one("#motion").onchange = (e) => {
-    motion = e.target.checked;
+  one("#motion").onclick = () => {
+    motion = !motion;
     apply();
     try {
       localStorage.motion = motion ? "on" : "off";
     } catch {}
   };
-  const dialog = one("dialog");
-  if (dialog) {
-    many("[data-view]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          many("[data-view]").forEach((other) =>
-            other.setAttribute("aria-pressed", b === other),
-          );
-          apply();
-        }),
-    );
-    one("[data-view]").click();
-    one(".shot").onclick = () => {
-      const img = one(".shot img");
-      one("dialog img").src = img.src;
-      one("dialog img").alt = img.alt;
-      dialog.showModal();
-    };
-    dialog.onclick = () => dialog.close();
-  }
+  new IntersectionObserver((entries) =>
+    entries.forEach((e) => (e.target.dataset.visible = e.isIntersecting)),
+  ).observe(one(".oxog-studio"));
+  document.addEventListener("focusin", (e) => {
+    if (!e.target.closest("#prefs,.trigger") && !one("#prefs").hidden) close();
+  });
   const copy = one(".command button");
   if (copy) {
     const label = copy.textContent,

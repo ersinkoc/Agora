@@ -1,0 +1,151 @@
+.oxog-studio {
+  margin: 52px 0 30px;
+  --oxog-purple: #692d91;
+  --oxog-text: #191c32;
+  --oxog-muted: #65605a;
+  --oxog-line: #ded4c2;
+  --oxog-accent: #333957;
+  display: flex;
+  align-items: center;
+  gap: clamp(30px, 4vw, 70px);
+  padding: 35px 45px;
+  border: 1px solid var(--oxog-line);
+  border-radius: 7px;
+  background: radial-gradient(
+    ellipse at 15% 30%,
+    color-mix(in srgb, #ed0878 4%, transparent),
+    transparent 65%
+  );
+  color: var(--oxog-text);
+  font:
+    400 15px / 1.7 Space,
+    sans-serif;
+}
+[data-mode="dark"] .oxog-studio {
+  --oxog-purple: #b477e4;
+  --oxog-text: #f6f0e4;
+  --oxog-muted: #b5b2b9;
+  --oxog-line: #373b50;
+  --oxog-accent: #e7d2a4;
+}
+.oxog-studio .oxog-mark {
+  width: 105px;
+  height: auto;
+}
+.oxog-studio .oxog-eyebrow {
+  display: block;
+  margin-bottom: 9px;
+  color: var(--oxog-accent);
+  font:
+    400 8px / 1.6 "SFMono-Regular",
+    Consolas,
+    "Liberation Mono",
+    monospace;
+  letter-spacing: 0.12em;
+}
+.oxog-studio h2 {
+  margin: 0;
+  color: var(--oxog-text);
+  font:
+    500 35px / 1.12 Space,
+    sans-serif;
+  letter-spacing: -0.045em;
+}
+.oxog-studio h2 > span {
+  color: var(--oxog-muted);
+}
+.oxog-studio p {
+  margin: 9px 0 0;
+  color: var(--oxog-muted);
+  font-size: 11px;
+}
+.oxog-studio-link {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--oxog-accent);
+}
+.oxog-studio:hover {
+  border-color: #ed0878;
+}
+.oxog-studio:focus-visible {
+  outline-color: var(--oxog-accent);
+  border-radius: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .oxog-studio[data-visible="true"] .oxog-mark path {
+    stroke-dasharray: 400;
+    animation: oxog-draw 6s ease-in-out var(--draw-delay, 0s) infinite;
+  }
+  .oxog-mark path:nth-child(2) {
+    --draw-delay: 0.15s;
+  }
+  .oxog-mark path:nth-child(3) {
+    --draw-delay: 0.3s;
+  }
+  .oxog-mark path:nth-child(4) {
+    --draw-delay: 0.45s;
+  }
+  [data-animate="false"] .oxog-mark path {
+    animation: none;
+  }
+}
+@keyframes oxog-draw {
+  0% {
+    stroke-dashoffset: 400;
+  }
+  33%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+@media (max-width: 1100px) {
+  .oxog-studio {
+    padding: 30px;
+    gap: 30px;
+  }
+  .oxog-studio h2 {
+    font-size: 29px;
+  }
+}
+@media (max-width: 800px) {
+  .oxog-studio {
+    flex-wrap: wrap;
+  }
+  .oxog-studio-link {
+    width: 100%;
+    margin: 0;
+    justify-content: end;
+  }
+}
+@media (max-width: 520px) {
+  .oxog-studio {
+    padding: 25px;
+    gap: 22px;
+  }
+  .oxog-studio .oxog-mark {
+    width: 65px;
+  }
+  .oxog-copy {
+    flex: 1;
+    min-width: 0;
+  }
+  .oxog-studio .oxog-eyebrow {
+    font-size: 6px;
+  }
+  .oxog-studio h2 {
+    font-size: 25px;
+  }
+  .oxog-studio h2 > span {
+    display: block;
+  }
+  .oxog-studio p {
+    font-size: 9px;
+  }
+  .oxog-studio-link {
+    font-size: 10px;
+  }
+}
