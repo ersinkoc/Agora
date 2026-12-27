@@ -67,14 +67,18 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-follow-not-joined"), &[]);
         return ExitCode::from(1);
     };
+    // Let go while the person reads: this machine's node may take a newer record meanwhile and pin its CA, which asks for the same guard.
+    // All of it is looked at again before anything is written.
+    let old_url = read("url");
+    drop(held);
     let devices = agora_node::device_trust::DeviceTrust::new(
         node_id.trim(),
         &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
     );
     let kept = hub_record::read(&data);
-    let check = |kept: Option<&agora_protocol::v1::HubRecord>| {
+    let check = |kept: Option<&agora_protocol::v1::HubRecord>, pinned: &str| {
         let taken =
-            hub_record::check_follow(&r, kept, &pinned, &devices, agora_node::grants::now_ms());
+            hub_record::check_follow(&r, kept, pinned, &devices, agora_node::grants::now_ms());
         // An older takeover's record names a CA this machine no longer pins, which the check reads as another Agora's: the person is
         // told what it is, a record older than the one kept.
         match (taken, kept) {
@@ -90,7 +94,7 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
             (taken, _) => taken,
         }
     };
-    let new_ca = match check(kept.as_ref()) {
+    let new_ca = match check(kept.as_ref(), &pinned) {
         Err(e) => {
             say.remote_error(&e.to_info());
             return ExitCode::from(1);
@@ -108,7 +112,7 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
     let old = kept
         .as_ref()
         .map(|k| shown(&k.hub_name))
-        .or_else(|| read("url").map(|u| shown(u.trim())))
+        .or_else(|| old_url.map(|u| shown(u.trim())))
         .unwrap_or_default();
     let fp = fingerprint_text(&r.ca_fingerprint);
     say.out(
@@ -159,9 +163,31 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    // Checked again on what is kept now: while the person read the question, this machine's node may have taken a newer record from its
-    // hub, which is never replaced by an older one (t-12881).
-    let new_ca = match check(hub_record::read(&data).as_ref()) {
+    // Checked again on what is kept and pinned now: while the person read the question, this machine's node may have taken a newer record
+    // from its hub, which is never replaced by an older one (t-12881). The record's lock first, then the link folder's guard, as the node
+    // takes them; both held until the last write (t-15663).
+    let _locked = match hub_record::hold(&data, hub_record::LOCK_WAIT) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+            say.err(key!("cli-follow-busy"), &[]);
+            return ExitCode::from(1);
+        }
+        Err(_) => {
+            say.err(key!("cli-follow-failed"), &[]);
+            return ExitCode::from(1);
+        }
+    };
+    let Ok(held) = crate::hubcli::hold_link(&link) else {
+        say.err(key!("cli-follow-failed"), &[]);
+        return ExitCode::from(1);
+    };
+    let read = |name: &str| std::fs::read_to_string(held.dir().join(name)).ok();
+    // Joined to another hub or under another name meanwhile: another machine to the record than the one the person was asked about.
+    let Some(pinned) = read("ca.pem").filter(|_| read("node-id").as_ref() == Some(&node_id)) else {
+        say.err(key!("cli-follow-failed"), &[]);
+        return ExitCode::from(1);
+    };
+    let new_ca = match check(hub_record::read(&data).as_ref(), &pinned) {
         Err(e) => {
             say.remote_error(&e.to_info());
             return ExitCode::from(1);

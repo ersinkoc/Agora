@@ -347,6 +347,86 @@ pub fn check_follow(
 /// One record checked and taken at a time on this node.
 static TAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// t-15663: the lock every writer of the kept record holds, from its last look at the kept one to its last write: this node's process,
+/// `agora node follow` and a join. [`TAKING`] holds only one process's threads apart. One order for everybody, so nobody waits for
+/// another in a circle: [`TAKING`], this lock, the link folder's guard (this node asks for that guard to pin a CA while it holds this
+/// one). A lock whose process died is free at once: it is the open file's, on every system.
+pub const LOCK_FILE: &str = "hub-record.lock";
+/// How long this node, a follow and a takeover wait for [`LOCK_FILE`].
+pub const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The kept record's lock, let go when dropped (or when its process ends).
+#[derive(Debug)]
+pub struct Held(#[allow(dead_code)] std::fs::File);
+
+/// Holds the kept record of `dir` against every other process, waiting at most `wait`: `TimedOut` when another one held it all that
+/// time, any other error at once when the lock cannot be had here at all.
+pub fn hold(dir: &Path, wait: std::time::Duration) -> std::io::Result<Held> {
+    use std::io::ErrorKind as K;
+    let end = std::time::Instant::now() + wait;
+    loop {
+        let late = std::time::Instant::now() >= end;
+        // On Windows another program (a virus scanner) can keep the file from being opened for a moment.
+        match agora_platform::open_lock_private(&dir.join(LOCK_FILE)) {
+            Ok(file) => match file.try_lock() {
+                Ok(()) => return Ok(Held(file)),
+                Err(std::fs::TryLockError::WouldBlock) if late => return Err(K::TimedOut.into()),
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            },
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    K::NotFound
+                        | K::PermissionDenied
+                        | K::ReadOnlyFilesystem
+                        | K::InvalidInput
+                        | K::Unsupported
+                ) =>
+            {
+                return Err(e)
+            }
+            Err(_) if late => return Err(K::TimedOut.into()),
+            Err(_) => {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// [`hold`] for a takeover, which only reads the kept record: `None` where no process can hold it, as the lock file is not there and
+/// cannot be made (no data folder, or one that cannot be written), or the disk is read-only. The node holds the same lock to take a
+/// record, so it takes none there either, and such a machine can still bring the hub back. A lock file that is there and cannot be
+/// opened is an error: it may be another user's, whose node can still hold it.
+pub fn hold_if_any(dir: &Path, wait: std::time::Duration) -> std::io::Result<Option<Held>> {
+    use std::io::ErrorKind as K;
+    let e = match hold(dir, wait) {
+        Ok(held) => return Ok(Some(held)),
+        Err(e) => e,
+    };
+    let none = match e.kind() {
+        K::ReadOnlyFilesystem => true,
+        // Whether it is there must be known: a folder that cannot be looked into says neither.
+        K::NotFound | K::PermissionDenied => {
+            std::fs::symlink_metadata(dir.join(LOCK_FILE)).is_err_and(|e| e.kind() == K::NotFound)
+        }
+        _ => false,
+    };
+    if none {
+        Ok(None)
+    } else {
+        Err(e)
+    }
+}
+
+/// t-15663: per data folder, the record offered while another process held the kept one: judged again at the link's next look
+/// ([`Retake::look`]), as the hub offers a record only when it is published and at a connection.
+static MISSED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, HubRecord>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn missed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<PathBuf, HubRecord>> {
+    MISSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The hub's `HubRecordOffer`: checked ([`check`]) and, when newer, kept (written whole, owner-only, before the answer). Returns what
 /// was decided; the caller answers the hub with it.
 pub fn offer(
@@ -356,12 +436,42 @@ pub fn offer(
     now_ms: u64,
 ) -> Result<Taken, Error> {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
-    // An older record must not take the place of a kept one that cannot be read now: the hub offers its record again.
-    let kept = read_kept(&place.dir).map_err(|e| {
-        crate::log_line!("hub record: the kept one cannot be read ({e}); nothing taken");
-        Error::new(ErrorCode::Internal).with("incident_id", "hub-record-read")
-    })?;
-    let taken = check(r, kept.as_ref(), &place.ca_pem, devices, now_ms);
+    let look = || {
+        // An older record must not take the place of a kept one that cannot be read now: the hub offers its record again.
+        let kept = read_kept(&place.dir).map_err(|e| {
+            crate::log_line!("hub record: the kept one cannot be read ({e}); nothing taken");
+            Error::new(ErrorCode::Internal).with("incident_id", "hub-record-read")
+        })?;
+        let taken = check(r, kept.as_ref(), &place.ca_pem, devices, now_ms);
+        Ok::<_, Error>((kept, taken))
+    };
+    let (mut kept, mut taken) = look()?;
+    // t-15663: one to take is judged again under the lock, on what is kept then: a person's `agora node follow` may have kept a newer
+    // one since. Held until the pin below is done.
+    let mut _held = None;
+    if matches!(taken, Ok(Taken::New { .. })) {
+        match hold(&place.dir, LOCK_WAIT) {
+            Ok(h) => _held = Some(h),
+            Err(e) => {
+                // Said once, however often it is tried.
+                if missed().insert(place.dir.clone(), r.clone()).as_ref() != Some(r) {
+                    crate::log_line!(
+                        "hub record: the kept one is held by another process ({e}); epoch {} serial {} is judged again soon",
+                        r.epoch,
+                        r.serial
+                    );
+                }
+                return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-record-lock"));
+            }
+        }
+        (kept, taken) = look()?;
+    }
+    {
+        let mut missed = missed();
+        if missed.get(&place.dir) == Some(r) {
+            missed.remove(&place.dir);
+        }
+    }
     // Every refusal goes to the node's device-trust log; a conflicting record or one of another Agora also to `agora status`.
     if let Err(e) = &taken {
         let code = e.code.as_str();
@@ -495,7 +605,8 @@ pub struct Retake {
 }
 
 impl Retake {
-    /// Judges the kept offer again if trust changed since the last look; `None` when nothing was judged.
+    /// Judges the kept offer again if trust changed since the last look, and one that came while another process held the kept record
+    /// (t-15663) at every look but the first; `None` when nothing was judged.
     pub fn look(
         &mut self,
         place: &Place,
@@ -504,6 +615,11 @@ impl Retake {
     ) -> Option<Result<Taken, Error>> {
         let stamp = trust_stamp(devices);
         let changed = self.seen.as_ref().is_some_and(|seen| *seen != stamp);
+        let again = missed().get(&place.dir).cloned();
+        if let Some(r) = again.filter(|_| self.seen.is_some()) {
+            // A change of trust since the last look stays for the next one.
+            return Some(offer(place, devices, &r, now_ms));
+        }
         self.seen = Some(stamp);
         if !changed || !place.dir.join(UNTRUSTED_FILE).exists() {
             return None;
@@ -576,9 +692,23 @@ fn stands(dir: &Path, r: &HubRecord, pinned_ca_pem: &str) -> Stands {
 /// ([`set_aside`]) before the new link is saved, so that Agora's CA is never pinned again by it and its epoch never told to the new hub.
 /// Joining the same hub again keeps it. A file that is no record goes too: it says nothing of this hub. One that cannot be read just now
 /// (its rights, the disk) is an error and nothing moves: it may be this hub's, with the epoch this node must not forget. Returns where
-/// the record is now.
-pub fn leave_for(dir: &Path, ca_pem: &str, unix_secs: u64) -> std::io::Result<Option<PathBuf>> {
-    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+/// the record is now. `held` is the caller's hold on the kept record since before it took the link folder's guard (t-15663); without one,
+/// as before there is a data folder, a record found here all the same is not touched.
+pub fn leave_for(
+    dir: &Path,
+    ca_pem: &str,
+    unix_secs: u64,
+    held: Option<&Held>,
+) -> std::io::Result<Option<PathBuf>> {
+    let kept_here = BESIDE.iter().any(|n| {
+        !std::fs::symlink_metadata(dir.join(n))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    });
+    match held {
+        _ if !kept_here => return Ok(None),
+        None => return Err(std::io::ErrorKind::WouldBlock.into()),
+        Some(_) => {}
+    }
     let kept = match read_kept(dir) {
         Ok(kept) => kept,
         // A folder, a link, far too long: no record, whatever its rights.
@@ -601,7 +731,15 @@ pub fn leave_for(dir: &Path, ca_pem: &str, unix_secs: u64) -> std::io::Result<Op
 /// during the join). It is set aside, never deleted, and said in the log and by `agora doctor`. Never on a hub's word.
 pub fn leave_strange(dir: &Path, pinned_ca_pem: &str, unix_secs: u64) {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(r) = read(dir).filter(|r| stands(dir, r, pinned_ca_pem) == Stands::Left) else {
+    let strange = || read(dir).filter(|r| stands(dir, r, pinned_ca_pem) == Stands::Left);
+    if strange().is_none() {
+        return;
+    }
+    // t-15663: looked at again under the lock; not to be had, the next dial looks again.
+    let Ok(_held) = hold(dir, LOCK_WAIT) else {
+        return;
+    };
+    let Some(r) = strange() else {
         return;
     };
     match set_aside(dir, unix_secs) {
@@ -684,10 +822,11 @@ pub fn reconcile(
     now_ms: u64,
 ) -> Option<String> {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
-    let r = read(dir)?;
-    if stands(dir, &r, pinned_ca_pem) != Stands::Unfinished {
-        return None;
-    }
+    let unfinished = || read(dir).filter(|r| stands(dir, r, pinned_ca_pem) == Stands::Unfinished);
+    unfinished()?;
+    // t-15663: looked at again under the lock; not to be had, the next dial finishes it.
+    let _held = hold(dir, LOCK_WAIT).ok()?;
+    let r = unfinished()?;
     if !takeover_passes(&r, devices, now_ms) {
         return None;
     }
@@ -1687,16 +1826,20 @@ pub(crate) mod tests {
         // record left in the same second gets a name of its own.
         let d = base.join("join");
         std::fs::create_dir_all(&d).unwrap();
-        assert_eq!(leave_for(&d, &other.0, 7).unwrap(), None, "none kept");
+        let leave = |ca: &str, secs: u64| {
+            let held = hold(&d, LOCK_WAIT).unwrap();
+            leave_for(&d, ca, secs, Some(&held))
+        };
+        assert_eq!(leave(&other.0, 7).unwrap(), None, "none kept");
         keep(&d, &takeover, &old.0).unwrap();
         leave_strange(&d, &new.0, 7);
-        assert_eq!(leave_for(&d, &new.0, 7).unwrap(), None);
+        assert_eq!(leave(&new.0, 7).unwrap(), None);
         assert_eq!(epoch(&d), 2);
-        let one = leave_for(&d, &other.0, 7).unwrap().unwrap();
+        let one = leave(&other.0, 7).unwrap().unwrap();
         assert_eq!(epoch(&d), 0);
         assert_eq!(read_file(&one), Some(takeover.clone()));
         keep(&d, &takeover, &old.0).unwrap();
-        let two = leave_for(&d, &other.0, 7).unwrap().unwrap();
+        let two = leave(&other.0, 7).unwrap().unwrap();
         assert_ne!(one, two);
         assert_eq!(read_file(&two), Some(takeover.clone()));
         // The old hub, still connected during the join, offers its record once more: it is left at the next dial.
@@ -1714,10 +1857,10 @@ pub(crate) mod tests {
         assert_eq!((epoch(&d), left(&d).len()), (0, 3));
         // A file that is no record says nothing of the hub joined now, so it goes too.
         std::fs::write(d.join(FILE), b"not a record").unwrap();
-        let odd = leave_for(&d, &other.0, 9).unwrap().unwrap();
+        let odd = leave(&other.0, 9).unwrap().unwrap();
         assert!(odd.ends_with(format!("{FILE}.{LEFT}unknown.9")));
         std::fs::create_dir_all(d.join(FILE)).unwrap();
-        assert!(leave_for(&d, &other.0, 10).unwrap().is_some());
+        assert!(leave(&other.0, 10).unwrap().is_some());
         // One that cannot be read just now may be this very hub's: nothing moves.
         #[cfg(unix)]
         {
@@ -1725,8 +1868,8 @@ pub(crate) mod tests {
             seal(&d.join(FILE), 0o000);
             // The administrator reads every file.
             if std::fs::read(d.join(FILE)).is_err() {
-                leave_for(&d, &new.0, 11).unwrap_err();
-                leave_for(&d, &other.0, 11).unwrap_err();
+                leave(&new.0, 11).unwrap_err();
+                leave(&other.0, 11).unwrap_err();
             }
             seal(&d.join(FILE), 0o600);
             assert_eq!(epoch(&d), 2);
@@ -1799,6 +1942,96 @@ pub(crate) mod tests {
         crate::device_trust::confirm(&file, "web-later", key().public_key().as_ref(), true)
             .unwrap();
         assert_eq!(retake.look(&place, &devices, now), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15663: while another process holds the kept record, an offer writes nothing, and the link's next look takes it once it is let
+    /// go; a join gives up after its wait and moves nothing.
+    #[test]
+    fn a_kept_record_another_process_holds_is_not_written_and_the_offer_is_judged_again() {
+        let d = dir("held");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let browser = key();
+        crate::device_trust::confirm(&file, "web-browser", browser.public_key().as_ref(), true)
+            .unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        let first = sign(&browser, record(&pinned, 1, 1, ""), "web-browser");
+        offer(&place, &devices, &first, now).unwrap();
+        let mut retake = Retake::default();
+        assert_eq!(retake.look(&place, &devices, now), None);
+        // Another handle of the same file is held apart as another process is.
+        let held = hold(&d, LOCK_WAIT).unwrap();
+        let next = sign(&browser, record(&pinned, 1, 2, ""), "web-browser");
+        let refused = offer(&place, &devices, &next, now).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Internal);
+        assert_eq!(
+            refused.params.get("incident_id"),
+            Some(&agora_protocol::ParamValue::Str("hub-record-lock".into()))
+        );
+        assert_eq!(read(&d), Some(first.clone()));
+        // The same record again needs no lock: nothing would be written.
+        assert_eq!(offer(&place, &devices, &first, now), Ok(Taken::Same));
+        let late = hold(&d, std::time::Duration::from_millis(50)).unwrap_err();
+        assert_eq!(late.kind(), std::io::ErrorKind::TimedOut);
+        let left = leave_for(&d, "", 1, None).unwrap_err();
+        assert_eq!(left.kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(read(&d), Some(first));
+        drop(held);
+        assert!(matches!(
+            retake.look(&place, &devices, now),
+            Some(Ok(Taken::New { .. }))
+        ));
+        assert_eq!(read(&d), Some(next));
+        assert_eq!(retake.look(&place, &devices, now), None, "judged once");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15663: a takeover goes on without the lock only where nobody can have it. Held by another, or there and not to be opened (a
+    /// folder of that name; another user's file, here one without any right), it is an error.
+    #[test]
+    fn a_takeover_goes_without_the_lock_only_where_none_can_be_made() {
+        let wait = std::time::Duration::from_millis(50);
+        let d = dir("lock-if-any");
+        let held = hold_if_any(&d, wait).unwrap();
+        assert!(held.is_some());
+        let late = hold_if_any(&d, wait).unwrap_err();
+        assert_eq!(late.kind(), std::io::ErrorKind::TimedOut);
+        drop(held);
+        let lock = d.join(LOCK_FILE);
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(hold_if_any(&d, wait).is_err());
+        std::fs::remove_dir(&lock).unwrap();
+        assert!(hold_if_any(&d.join("none"), wait).unwrap().is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path, m| {
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+            };
+            mode(&d, 0o500);
+            // As root nothing is refused, so there is nothing to see.
+            if std::fs::write(d.join("probe"), b"").is_err() {
+                assert!(hold_if_any(&d, wait).unwrap().is_none());
+                mode(&d, 0o700);
+                std::fs::write(&lock, b"").unwrap();
+                mode(&lock, 0o000);
+                for folder in [0o700, 0o500, 0o000] {
+                    mode(&d, folder);
+                    let refused = hold_if_any(&d, wait).unwrap_err();
+                    let kind = refused.kind();
+                    assert_eq!(kind, std::io::ErrorKind::PermissionDenied, "{folder:o}");
+                }
+            }
+            mode(&d, 0o700);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

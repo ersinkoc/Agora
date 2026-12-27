@@ -146,6 +146,12 @@ since B issues from the new CA, the node's old client certificate is B's to chec
   pinned is the one the record was taken from (a machine since joined to another Agora stays there, t-15485): the kept record
   is checked again (the owner's device trusted here now, the signature, the CA hashing to its fingerprint, alone in its PEM) and only
   then pinned. So the folder never pins a CA without the record that names it;
+- every writer of the kept record (the node, `agora node follow`, a join) looks at it once more and writes under `<data>/hub-record.lock`
+  (t-15663). The lock comes first, then the link folder's guard, for everybody. The node waits at most 5 s for it and judges the offer
+  again at its link's next look; `agora node follow` holds nothing while it asks the person, waits 5 s after the answer and then changes
+  nothing; a join with a code takes both before it asks the hub, so one that gives up has used no code. A takeover only
+  reads the record, and goes on without the lock where the lock file is not there and cannot be made (a data folder that cannot be
+  written): the node takes no record there either;
 - the dial trusts only the first certificate of `link/ca.pem` (F2415: a folder that pinned a PEM with a certificate appended, before a
   record's PEM had to be one block, trusts only the first, the one the owner signed);
 - the node dials the record's addresses first after a takeover (the link's own URL, the old hub's, last);

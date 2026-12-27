@@ -820,9 +820,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   refused a machine's certificate of the first hub (`unknown ca`), and the machine had to enroll again. After one takeover the same machine
   stayed connected. If a takeover the person confirmed took the epoch after the newest one the machine knows, one step would do, and the
   first hub's certificates might stay valid. That changes what an epoch says, so it needs an ADR-0086 amendment.
-- **`agora node follow` and a standby's takeover look at this machine's kept hub record again after the person's answer, but not under a
-  lock** (t-12881, F517601 and F517602). The command and the node are two processes and share no lock for `hub-record`, so a newer record
-  the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
+- **A takeover does not see a newer hub record that this machine's node takes right after it** (t-12881, F517602; narrowed by t-15663).
+  The takeover looks at the kept record a last time under the record's lock, right before it makes its own. A lock cannot close what is
+  left: the takeover writes nothing the node looks at before the new hub runs, so a newer record a moment after its commit is as bad as
+  one a moment before, and two hubs would claim to follow the same one.
+- **A takeover from an export that is refused after its copy does not say the next step** (t-15663). The copied database stays in the hub
+  folder, so the same command is refused until it says `--replace`. Only the stop for the record's lock names that; the other refusals
+  behind the copy (a newer record found, the key does not sign, the hub refuses the record) leave it to the next try's refusal.
 - **An L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
   `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`, and so does
   the node for a hook's request; an L3 adapter's detail passes as it is, as the node cannot tell it from the bridge's. Such an adapter can only

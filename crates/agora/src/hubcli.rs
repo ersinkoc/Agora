@@ -4657,7 +4657,7 @@ fn enroll_into(
     replace: bool,
     enroll: &dyn Fn(&str) -> Result<agora_protocol::v1::EnrollResponse, LinkError>,
 ) -> Result<Option<Vec<agora_protocol::v1::DeviceInfo>>, EnrollFailure> {
-    let held = hold_link_within(dir, wait).map_err(|e| EnrollFailure::Other(e.to_string()))?;
+    let held = hold_to_join(dir, data, wait).map_err(|e| EnrollFailure::Other(e.to_string()))?;
     if !replace && held.dir.join("node-id").exists() {
         return Ok(None);
     }
@@ -4822,6 +4822,8 @@ fn write_link(
 pub(crate) struct HeldLink {
     dir: PathBuf,
     _guard: std::fs::File,
+    /// t-15663: the kept hub record's lock, taken before the guard ([`hold_to_join`]) and let go after it.
+    record: Option<agora_node::hub_record::Held>,
 }
 
 impl HeldLink {
@@ -4850,10 +4852,11 @@ impl HeldLink {
     /// The person joins the hub whose CA is `ca_pem`: what this machine keeps of another Agora's hub is set aside, never deleted, before
     /// the new link is saved ([`Self::store`]). In the data folder `data` that is its hub record, which would pin that Agora's CA again
     /// and tell its epoch to the new hub; in this folder the CAs and addresses from before its takeovers, whose names a takeover of the
-    /// new hub needs. A stop before the save leaves the old link, whose hub offers its record again.
+    /// new hub needs. The folder is held with [`hold_to_join`]. A stop before the save leaves the old link, whose hub offers its record
+    /// again.
     pub(crate) fn leave_other(&self, data: &Path, ca_pem: &str) -> std::io::Result<()> {
         let secs = server::now_ms() / 1000;
-        if agora_node::hub_record::leave_for(data, ca_pem, secs)?.is_none() {
+        if agora_node::hub_record::leave_for(data, ca_pem, secs, self.record.as_ref())?.is_none() {
             return Ok(());
         }
         for e in std::fs::read_dir(&self.dir)?.flatten() {
@@ -4877,7 +4880,28 @@ fn hold_link_within(dir: &Path, wait: std::time::Duration) -> std::io::Result<He
     let dir = std::fs::canonicalize(dir)?;
     let guard = link_guard(&dir, wait)?;
     close_link_folder(&dir);
-    Ok(HeldLink { dir, _guard: guard })
+    Ok(HeldLink {
+        dir,
+        _guard: guard,
+        record: None,
+    })
+}
+
+/// [`hold_link`] for a join, which may set the hub record kept in `data` aside ([`HeldLink::leave_other`]): that record's lock first, then
+/// the guard, the order this machine's node takes them in (t-15663). So a join with a code gives up before the hub is asked. Without a
+/// data folder there is no record and nothing to hold.
+pub(crate) fn hold_to_join(
+    dir: &Path,
+    data: &Path,
+    wait: std::time::Duration,
+) -> std::io::Result<HeldLink> {
+    let record = match agora_node::hub_record::hold(data, wait) {
+        Ok(held) => Some(held),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let held = hold_link_within(dir, wait)?;
+    Ok(HeldLink { record, ..held })
 }
 
 /// Closes the resolved link folder to every other user (issue #877) without giving its owner anything (a folder kept read-only stays
@@ -4896,7 +4920,7 @@ fn close_link_folder(dir: &Path) {
 /// margin. A save, a join's look and save and a read hold it for milliseconds. So a second `agora` that waits while the first enrolls is
 /// never given up before the first ends; the wait runs out only when the holder is stopped or hangs (a holder that dies lets go at
 /// once: the lock is the operating system's), and then the waiter fails with `TimedOut`, changing nothing.
-const LINK_GUARD_WAIT: std::time::Duration =
+pub(crate) const LINK_GUARD_WAIT: std::time::Duration =
     std::time::Duration::from_secs(SILENCE_DEADLINE.as_secs() + 15 + 10);
 
 /// Holds `<dir>/lock` exclusively (an OS file lock, released when the returned file is dropped or the process ends), waiting at most
@@ -5323,8 +5347,20 @@ mod store_tests {
         assert!(join(&link, &data, &|_| Err(LinkError::Silent)).is_err());
         assert_eq!(hub_record::epoch(&data), 2);
         assert_eq!(std::fs::read_to_string(link.join("ca.pem")).unwrap(), "old");
+        // t-15663: another process holds the kept record: the join ends before the hub is asked, with the folder free again.
+        let other_process = hub_record::hold(&data, FREE_WAIT).unwrap();
+        let asked = Cell::new(false);
+        let ask = |csr: &str| {
+            asked.set(true);
+            Ok(answer(csr))
+        };
+        assert!(join(&link, &data, &ask).is_err());
+        assert!(!asked.get());
+        assert!(hold_link_within(&link, FREE_WAIT).is_ok());
+        drop(other_process);
+        assert_eq!(hub_record::epoch(&data), 2);
         // The stop between the two.
-        let held = hold_link_within(&link, FREE_WAIT).unwrap();
+        let held = hold_to_join(&link, &data, FREE_WAIT).unwrap();
         held.leave_other(&data, ca.cert_pem()).unwrap();
         drop(held);
         assert_eq!(hub_record::epoch(&data), 0);

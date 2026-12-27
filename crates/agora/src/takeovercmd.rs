@@ -729,17 +729,15 @@ pub(crate) fn take_over_from(
     }
     // Looked at again after the question: another machine may have taken over while the person read it, and this machine's node have
     // taken that record; going on would make a second hub of the same epoch (t-12881).
-    match check_kept(&data, &before) {
+    let still = || match check_kept(&data, &before) {
         // The one the person was told of before the question, and no other.
-        Err(Refusal::Newer) if told.is_some() && agora_node::hub_record::read(&data) == told => {}
-        looked => looked.map_err(|r| r.said(say))?,
-    }
-    let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&record)) else {
-        say.err(key!("cli-follow-failed"), &[]);
-        return Err(ExitCode::from(1));
+        Err(Refusal::Newer) if told.is_some() && agora_node::hub_record::read(&data) == told => {
+            Ok(())
+        }
+        looked => looked.map_err(|r| r.said(say)),
     };
-    record.signature = signature;
-    // The state put in place, then the record made the one in force on it.
+    still()?;
+    // The state put in place, then the record signed and made the one in force on it.
     let kept = match crate::hubcli::import_db(&dir, src) {
         Ok(kept) => kept,
         Err(reason) => {
@@ -761,9 +759,34 @@ pub(crate) fn take_over_from(
         }
     };
     hub.set_record_facts(Box::new(move || Some(facts.clone())));
+    // t-15663: and once more after the copy, which can take long, held against the node over the takeover itself; while another
+    // process has it nothing is signed and no record is made. One the node takes right after is beyond any lock: the takeover writes
+    // nothing the node looks at.
+    // Where nobody can have the lock (a data folder that cannot be written), the node can take no record either, and the takeover goes on:
+    // such a machine must still be able to bring the hub back.
+    let locked = agora_node::hub_record::hold_if_any(&data, agora_node::hub_record::LOCK_WAIT);
+    still()?;
+    if locked.is_err() {
+        // An export's copy stays in the hub folder, which the next try takes only with `--replace`; a standby's copy goes with its
+        // staging folder, and that command takes no `--replace`.
+        say.err(
+            match source {
+                Source::Export => key!("cli-takeover-busy"),
+                Source::Standby(_) => key!("cli-follow-failed"),
+            },
+            &[],
+        );
+        return Err(ExitCode::from(1));
+    }
+    let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&record)) else {
+        say.err(key!("cli-follow-failed"), &[]);
+        return Err(ExitCode::from(1));
+    };
+    record.signature = signature;
     if let Err(e) = hub.take_over(&record, now) {
         return Err(refused(say, e));
     }
+    drop(locked);
     // F2403: a takeover from a standby copy whose head did not come on the stream never knew how far behind the copy was (the head
     // moved only at a welcome): its audit says so, with when the head was learned (0 when not even that is known), next to the
     // takeover's own row. A known lag (ADR-0086 Amendment D) writes no such row.

@@ -290,6 +290,67 @@ fn a_newer_record_that_comes_during_the_question_stops_the_takeover() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// t-15663: the newer record comes while the takeover copies the database, after its last look before the copy: it looks again, holding the
+/// kept record against the node, and makes no record of its own.
+#[test]
+fn a_newer_record_that_comes_during_the_copy_stops_the_takeover() {
+    use agora_node::hub_record::{hold, keep, LOCK_WAIT};
+    use std::time::{Duration, Instant};
+    let s = setup("newer-in-copy", true, true);
+    let data = s.home.join("data");
+    let hub_dir = s.root.join("hub");
+    let held = hold(&data, LOCK_WAIT).unwrap();
+    let (code, out) = std::thread::scope(|threads| {
+        let run = threads.spawn(|| takeover(&s, &["--yes", "--old-hub", "blackview"]));
+        // The database is in its place: only the look under the lock is left.
+        let end = Instant::now() + Duration::from_secs(30);
+        while !hub_dir.join("hub.db").exists() && !run.is_finished() {
+            assert!(Instant::now() < end, "no database");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let waited = !run.is_finished();
+        keep(&data, &elsewhere(&s), "").unwrap();
+        drop(held);
+        let done = run.join().unwrap();
+        assert!(waited, "it did not wait: {}", done.1);
+        done
+    });
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("newer address"), "{out}");
+    assert_eq!(record_in(&hub_dir.join("hub.db")).unwrap().epoch, 1);
+    assert!(!hub_dir.join("hub-record-epoch2.bin").exists());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// t-15663: the kept record stays held by another process for longer than the takeover waits: it ends before anything is signed or made.
+/// The copy is in place by then, so the next try is refused until it says `--replace`, as after every refusal behind the copy.
+#[test]
+fn a_takeover_that_cannot_have_the_kept_records_lock_makes_nothing() {
+    use agora_node::hub_record::{hold, LOCK_WAIT};
+    let s = setup("record-held", true, true);
+    let hub_dir = s.root.join("hub");
+    let held = hold(&s.home.join("data"), LOCK_WAIT).unwrap();
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Nothing was lost; the copied data is kept"),
+        "{out}"
+    );
+    assert!(out.contains("again with --replace"), "{out}");
+    let there = record_in(&hub_dir.join("hub.db")).unwrap();
+    assert_eq!(there.epoch, 1, "no record of its own");
+    assert!(!hub_dir.join("hub-record-epoch2.bin").exists());
+    drop(held);
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("--replace"), "{out}");
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview", "--replace"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(record_in(&hub_dir.join("hub.db")).unwrap().epoch, 2);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
 /// The hub of epoch 2 is lost for good, this machine follows its record, and only the export of epoch 1 is left: a person told so takes
 /// over from it, then from an export of what that made. This machine refuses the first record and follows the second (epoch 3).
 #[test]

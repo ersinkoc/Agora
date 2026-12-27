@@ -702,7 +702,12 @@ fn a_machine_that_followed_a_takeover_can_join_another_agora() {
     assert_eq!(claim(&new), None);
     // Back to the first Agora, as `agora join` does it: it offers its record again and the machine takes it.
     m.uplink = None;
-    agora_node::hub_record::leave_for(&m.data, &old_ca, 1).unwrap();
+    let data = m.data.clone();
+    let leave = |ca: &str, secs: u64| {
+        use agora_node::hub_record::{hold, leave_for, LOCK_WAIT};
+        leave_for(&data, ca, secs, Some(&hold(&data, LOCK_WAIT).unwrap()))
+    };
+    leave(&old_ca, 1).unwrap();
     put(&old_url, &old_ca, &cert, &key);
     m.connect(&old_url, &old_ca, &cert, &key);
     wait("the machine back at epoch 2", within, || {
@@ -713,7 +718,7 @@ fn a_machine_that_followed_a_takeover_can_join_another_agora() {
     wait("the machine gone from the new hub", within, || {
         !new.online("laptop")
     });
-    let kept = agora_node::hub_record::leave_for(&m.data, &new_ca, 2).unwrap();
+    let kept = leave(&new_ca, 2).unwrap();
     put(&new_url, &new_ca, &new_cert, &new_key);
     m.connect(&new_url, &new_ca, &new_cert, &new_key);
     wait("the machine at the other hub again", within, || {

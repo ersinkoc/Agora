@@ -98,6 +98,24 @@ fn takeover(m: &Machine, signer: &EcdsaKeyPair, device: &str) -> (HubRecord, Pat
     (r, file)
 }
 
+/// A record of `epoch` that names `ca`, signed by the owner's device.
+fn of_epoch(m: &Machine, epoch: u64, ca: &str) -> HubRecord {
+    let (mut r, _) = takeover(m, &m.owner, "web-owner");
+    r.epoch = epoch;
+    r.ca_cert_pem = ca.to_string();
+    r.ca_fingerprint = agora_node::hub_record::fingerprints(ca)[0].clone();
+    r.signature = m
+        .owner
+        .sign(
+            &SystemRandom::new(),
+            &agora_protocol::hub_record::signed_message(&r),
+        )
+        .unwrap()
+        .as_ref()
+        .to_vec();
+    r
+}
+
 fn follow(m: &Machine, args: &[&str]) -> (i32, String) {
     let out = Command::new(AGORA)
         .args(["node", "follow"])
@@ -324,22 +342,7 @@ fn a_newer_record_taken_while_the_question_stands_is_not_replaced() {
     let m = machine("newer-meanwhile");
     let data = m.home.join("data");
     // This machine follows epoch 1 already.
-    let old = |epoch: u64| {
-        let (mut r, _) = takeover(&m, &m.owner, "web-owner");
-        r.epoch = epoch;
-        r.ca_cert_pem = m.old_ca.clone();
-        r.ca_fingerprint = agora_node::hub_record::fingerprints(&m.old_ca)[0].clone();
-        r.signature = m
-            .owner
-            .sign(
-                &SystemRandom::new(),
-                &agora_protocol::hub_record::signed_message(&r),
-            )
-            .unwrap()
-            .as_ref()
-            .to_vec();
-        r
-    };
+    let old = |epoch: u64| of_epoch(&m, epoch, &m.old_ca);
     agora_node::hub_record::keep(&data, &old(1), &m.old_ca).unwrap();
     let newer = old(3);
     let (_, file) = takeover(&m, &m.owner, "web-owner");
@@ -386,4 +389,151 @@ fn a_newer_record_taken_while_the_question_stands_is_not_replaced() {
     let (code, out) = follow(&m, &[file.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("hub.record_stale"), "{out}");
+}
+
+/// t-15663: another process holds this machine's kept record when the follow wants to write. It waits; the newer record written meanwhile
+/// is found and stays. Held for longer than the follow waits, it ends with its sentence and nothing is changed.
+#[test]
+fn a_follow_waits_for_the_kept_records_lock_and_never_writes_over_a_newer_one() {
+    use agora_node::hub_record::{epoch, hold, keep, LOCK_WAIT};
+    use std::io::Read;
+    let m = machine("lock");
+    let data = m.home.join("data");
+    keep(&data, &of_epoch(&m, 1, &m.old_ca), &m.old_ca).unwrap();
+    let (r, file) = takeover(&m, &m.owner, "web-owner");
+    let args = [
+        file.to_str().unwrap(),
+        "--yes",
+        "--fingerprint",
+        &r.ca_fingerprint,
+    ];
+    let held = hold(&data, LOCK_WAIT).unwrap();
+    let began = Instant::now();
+    let (code, out) = follow(&m, &args);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Nothing was changed; try again"), "{out}");
+    assert!(began.elapsed() < Duration::from_secs(60), "{out}");
+    assert_eq!(epoch(&data), 1);
+    assert_eq!(pinned(&m), m.old_ca);
+    assert!(!m.home.join("link").join("ca.pem.before-2").exists());
+
+    let mut child = Command::new(AGORA)
+        .args(["node", "follow"])
+        .args(args)
+        .env("AGORA_HOME", &m.home)
+        .env("AGORA_LANG", "en")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It has said the fingerprint, the last thing before it writes.
+    let mut out = child.stdout.take().unwrap();
+    let mut seen = Vec::new();
+    let last = r.ca_fingerprint[62..].to_uppercase();
+    while !String::from_utf8_lossy(&seen).contains(&format!(":{last}")) {
+        let mut b = [0u8; 256];
+        let n = out.read(&mut b).unwrap();
+        assert!(n > 0, "{}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&b[..n]);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "it did not wait");
+    keep(&data, &of_epoch(&m, 3, &m.old_ca), &m.old_ca).unwrap();
+    drop(held);
+    let done = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success(), "{said}");
+    assert!(said.contains("hub.record_stale"), "{said}");
+    assert_eq!(epoch(&data), 3);
+    assert_eq!(pinned(&m), m.old_ca);
+}
+
+/// The link folder as the node pins in it: under the folder's guard.
+struct Folder(PathBuf);
+
+impl agora_node::uplink_client::CertSource for Folder {
+    fn current(&self) -> Option<(String, String)> {
+        None
+    }
+    fn welcomed(&self, _capabilities: &[String]) {}
+    fn accepted(&self, _cert_pem: &str) {}
+    fn pin_ca(&self, ca_pem: &str, _epoch: u64, _url: Option<&str>) -> std::io::Result<()> {
+        let guard = agora_platform::open_lock_private(&self.0.join("lock"))?;
+        let end = Instant::now() + Duration::from_secs(30);
+        while guard.try_lock().is_err() {
+            if Instant::now() >= end {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::write(self.0.join("ca.pem"), ca_pem)
+    }
+}
+
+/// t-15663: while the person sits at the question, the node takes a newer takeover's record and pins its CA, waiting for nobody. The
+/// person's yes then finds the newer record: the follow says that its own is older, and nothing of it is written.
+#[test]
+fn a_follow_at_its_question_keeps_no_newer_record_from_being_taken_and_pinned() {
+    use agora_platform::{spawn, PtyConfig};
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let m = machine("crossing");
+    let data = m.home.join("data");
+    agora_node::hub_record::keep(&data, &of_epoch(&m, 1, &m.old_ca), &m.old_ca).unwrap();
+    let (_, file) = takeover(&m, &m.owner, "web-owner");
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "node".into(),
+        "follow".into(),
+        file.display().to_string(),
+    ]);
+    cfg.env
+        .push(("AGORA_HOME".into(), m.home.display().to_string()));
+    cfg.env.push(("AGORA_LANG".into(), "en".into()));
+    let mut p = spawn(&cfg).expect("spawn follow");
+    let mut seen = String::new();
+    let end = Instant::now() + Duration::from_secs(15);
+    while !seen.contains("[y/N]") {
+        assert!(Instant::now() < end, "never asked; got: {seen:?}");
+        if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+    let third = agora_hub::ca::Ca::generate("third")
+        .unwrap()
+        .cert_pem()
+        .to_string();
+    let newer = of_epoch(&m, 3, &third);
+    let place = agora_node::hub_record::Place {
+        dir: data.clone(),
+        ca_pem: m.old_ca.clone(),
+        pin: Some(std::sync::Arc::new(Folder(m.home.join("link")))),
+    };
+    let devices = agora_node::device_trust::DeviceTrust::new(
+        "laptop",
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+    );
+    let node = std::thread::spawn(move || {
+        agora_node::hub_record::offer(&place, &devices, &newer, agora_node::grants::now_ms())
+    });
+    let end = Instant::now() + Duration::from_secs(15);
+    while !node.is_finished() {
+        assert!(Instant::now() < end, "the node waits for the person");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(pinned(&m), third);
+    std::thread::sleep(Duration::from_millis(900));
+    p.write_input(b"y\r").unwrap();
+    let status = p.wait().unwrap();
+    while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert!(!status.success(), "{seen}");
+    assert!(seen.contains("hub.record_stale"), "{seen}");
+    assert!(node.join().unwrap().is_ok(), "{seen}");
+    assert_eq!(agora_node::hub_record::epoch(&data), 3);
+    assert_eq!(pinned(&m), third);
+    assert!(!m.home.join("link").join("ca.pem.before-2").exists());
 }

@@ -303,6 +303,9 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
   `agora hub record` (416e6339a). Step 2 is done. A hub that listens on loopback only drafts a record with no address (a record never
   carries a loopback address, and its host name is not reachable there), and the window offers no card until it listens on the
   network; a record already in force stays as it is (t-5296).
+  For information (t-15663): on a machine the node, `agora node follow` and a join write `<data>/hub-record` and the files beside it,
+  each under the lock `<data>/hub-record.lock` from its last look at the kept record to its last write; a takeover only reads it, under
+  the same lock.
 
 Step 3 (manual takeover), built (a6d071aef..879125d95, 2026-12-03; ea90af470 closes the old CA after its window): the design agreed with agent-113 on 2026-12-02 is `docs/design/hub-takeover.md`. It keeps this
 ADR's choices (option E, fencing by epoch, manual only), and adds:

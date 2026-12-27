@@ -2543,7 +2543,7 @@ where
                         );
                         if let Some(Ok(_)) = judged {
                             crate::log_line!(
-                                "hub record: taken again after this machine trusted its signer"
+                                "hub record: one offered before was judged again and taken"
                             );
                         }
                     });

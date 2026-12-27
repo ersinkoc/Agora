@@ -12,7 +12,7 @@ use agora_hub::ca::{csr_der, new_device_request};
 use agora_i18n::key;
 use agora_node::pairing_client::{pair, split_address, PairError, Timeouts, Wanted};
 
-use crate::hubcli::{hold_link, link_dir, EnrollmentStart};
+use crate::hubcli::{hold_to_join, link_dir, EnrollmentStart, LINK_GUARD_WAIT};
 use crate::{Opts, Say};
 
 /// A machine that joined: the id the hub knows it by, and the devices the hub listed with its approval (ADR-0065 decision 5).
@@ -422,11 +422,12 @@ pub(crate) fn run(
             // it replaced is revoked, so keeping that link would keep one that no longer works (Codex review of F890). The look and
             // the save hold the folder's guard together (audit F1032): a save that was under way when the join came here is over
             // before the look, so its link is seen and kept. The guard is let go before anything is printed (Codex review of F1032).
+            // The kept hub record's lock is taken before it (t-15663).
             let url = format!("wss://{dial}");
             // ADR-0212: asked before the save, since a running node sets the record aside at its next dial.
             let data = crate::home().join("data");
             let stays = agora_node::daemon::record_of_another_hub(&data, &v.ca_pem);
-            let saved = hold_link(&link).and_then(|held| {
+            let saved = hold_to_join(&link, &data, LINK_GUARD_WAIT).and_then(|held| {
                 let d = decide(held.dir(), &id, &v.ca_pem, &v.cert_pem, replace);
                 if d == Decision::Store {
                     held.leave_other(&data, &v.ca_pem)?;
