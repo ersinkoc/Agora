@@ -870,6 +870,51 @@ fn stop(s: &Stand, sha256: &[u8]) {
         .unwrap();
 }
 
+/// t-15713: the owner confirms the flow for another agent while a give is on its way: the agent the old pins named may not claim it any
+/// more, and the next give goes to the one the new pins name. Confirmed twice, since only the first enable differs in the tasks counted.
+#[test]
+fn a_give_on_its_way_when_the_owner_confirms_for_another_agent_is_not_taken() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new(
+        "confirm-on-its-way",
+        &format!("{HOLD}take\"\n"),
+        both,
+        false,
+    );
+    let task = s.add("First", v::TaskStage::Todo);
+    s.confirm("n1", "d1", 3);
+    s.drive(0);
+    let _ = s.sent();
+    s.confirm("n2", "d2", 5);
+    let mut out = None;
+    for at in 1..12 {
+        s.drive(at * 1_000);
+        out = out.or(s.sent().0.pop());
+    }
+    let (node, d) = &out.expect("a give under the second pins");
+    assert_eq!((node.as_str(), d.agent_id.as_str()), ("n2", "d2"));
+    let before = s.run();
+    s.confirm("n1", "d1", 3);
+    assert_eq!(s.run(), before, "the run does not tell the two apart");
+    let claim = format!(r#"{{"task_id":"{task}"}}"#);
+    let a = s.call_with(node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+    assert!(!done(&a), "confirmed for another agent");
+    s.hub
+        .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, s.now);
+    for at in 12..90 {
+        s.drive(at * 1_000);
+    }
+    let (gives, _) = s.sent();
+    let to: Vec<_> = gives
+        .iter()
+        .map(|(node, d)| (node.as_str(), d.agent_id.as_str()))
+        .collect();
+    assert_eq!(to.first(), Some(&("n1", "d1")), "{to:?}");
+    assert!(!to.contains(&("n2", "d2")), "{to:?}");
+    assert!(s.run().paused_why().is_empty());
+    s.end();
+}
+
 /// t-15725: the person accepts the work while its review is on its way to an agent: the claim is refused and nobody holds the review.
 #[test]
 fn a_review_on_its_way_when_the_person_accepts_the_work_is_not_taken() {

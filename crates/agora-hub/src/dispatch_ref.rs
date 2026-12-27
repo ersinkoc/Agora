@@ -57,6 +57,9 @@ struct Issued {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FlowBound {
     pub(crate) sha256: [u8; 32],
+    /// The owner's statement the hub gave under, as it was kept (its pins with it): enabled again since, with whatever agents, the claim
+    /// does not go on (t-15713).
+    pub(crate) statement: Vec<u8>,
     pub(crate) before: agora_mesh::flow_drive::FlowRuntime,
     pub(crate) after: agora_mesh::flow_drive::FlowRuntime,
     pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,

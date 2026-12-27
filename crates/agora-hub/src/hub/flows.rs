@@ -2739,6 +2739,7 @@ impl Hub {
         after.given_agent = Some(id_of(target));
         let bound = crate::dispatch_ref::FlowBound {
             sha256: kept.sha256,
+            statement: kept.statement.clone(),
             before: before.run.clone(),
             after,
             taken: give.taken.clone(),
@@ -3026,7 +3027,8 @@ impl Hub {
 
     /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
     /// is still the one enabled on `project`, and its run is still the one it gave from (stopped, replaced or moved on: the claim is
-    /// refused, `flow.not_enabled`, and nothing moves). So is one whose work the person accepted or returned in between (t-15725): the
+    /// refused, `flow.not_enabled`, and nothing moves). So is one made under an earlier statement of the owner's: the flow was enabled again
+    /// since, and the next pass gives to an agent this one names (t-15713). So is one whose work the person accepted or returned in between (t-15725): the
     /// next pass reads the decision.
     ///
     /// ADR-0185 step 10: a pinned flow's give is claimed only while its pins hold now, as at the give: an assignment cleared while
@@ -3046,6 +3048,7 @@ impl Hub {
                 .flow_by(project, &bound.sha256)
                 .is_some_and(|(kept, flow)| {
                     kept.sha256 == bound.sha256
+                        && kept.statement == bound.statement
                         && flow.run.state == FlowState::Enabled
                         && flow.run == bound.before
                         && pinned_of(&kept.statement).is_none_or(|enable| {

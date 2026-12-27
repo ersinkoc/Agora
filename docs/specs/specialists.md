@@ -128,8 +128,11 @@ ordinary flow.
 holds or reported its card is still the one named for every slot it had, or when nobody has the card (it is given to the agent the new pins
 name). Otherwise the run ends there: the card stays with its agent, the flow does not take it again until the person moves it, the card's
 history says `agent_not_confirmed`, and the leader is told. So nothing such an agent reports, before the confirm or after it, takes a step
-of the flow. On a shared board a check that was out is made again, because its machine ended it with the old pins. The counts of a new
-enable apply as for any enable: a fresh number of tasks, the steps of the run and the checks of the last hour as they were.
+of the flow. One exception: while the work is under review the agent looked at is the reviewer, so fresh pins that keep the reviewer and
+name another developer go on with the work the old one reported. That report was made under pins the owner had signed, and work sent back
+goes to the new developer. A give still on its way to its machine when the flow is enabled again is refused at its claim, and the next pass
+gives to an agent the new statement names. On a shared board a check that was out is made again, because its machine ended it with the old
+pins. The counts of a new enable apply as for any enable: a fresh number of tasks, the steps of the run and the checks of the last hour as they were.
 
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
