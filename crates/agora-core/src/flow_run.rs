@@ -1171,10 +1171,11 @@ impl Runner<'_> {
             (EdgeKey::IfFalse, if_false)
         };
         self.follow(run, used, branch, key, edge);
-        // t-15587: a branch may stand before its check in the file. Whether the task goes back is told by where the two edges led
-        // together, seen from the later of the two, not by the way over the branch: a passed check goes on to the review.
+        // t-15587 / t-15905: a branch may stand before its check in the file. The pair counts as sent back when the branch's own edge
+        // goes back (including an `if_true` sent back on purpose), or when a failed check lands before the check itself. A passed check
+        // whose `if_true` edge moves forward from the branch goes on to the review even when the target sits before the check.
         if matches!(run.phase, Phase::At) {
-            run.sent_back = sent_back || run.step <= at.max(branch);
+            run.sent_back = sent_back || run.step <= branch || (!outcome && run.step <= at);
         }
         true
     }
@@ -1433,6 +1434,122 @@ next = "take"
         );
         assert_eq!(used.next_take, 0);
         assert_eq!(run.loop_count, 0);
+    }
+
+    #[test]
+    fn a_passed_check_whose_branch_and_target_stand_before_it_goes_to_review() {
+        // t-15905: branch(1) < give-reviewer(2) < give-developer(4) < tests(6).
+        let text = r#"format = 1
+name = "branch-before-check"
+slots = ["developer", "reviewer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give-developer"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "give-reviewer"
+if_false = "give-developer"
+
+[[steps]]
+id = "give-reviewer"
+kind = "give"
+slot = "reviewer"
+next = "review"
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "take"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["cargo", "test"]
+next = "tests-passed"
+"#;
+        let flow = parse(text.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            give("reviewer", GiveTarget::Review, None)
+        );
+        // Same flow with `sends_reported_back = false` must still give the review, not pause refused.
+        let r_no_reopen = Runner {
+            sends_reported_back: false,
+            ..r
+        };
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r_no_reopen, &mut used);
+        assert!(r_no_reopen.check_result(&mut run, ID, true, None, &mut used));
+        assert_eq!(
+            r_no_reopen.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            give("reviewer", GiveTarget::Review, None)
+        );
+        // Opposite case: `if_true` deliberately goes back to `give-developer` (<= branch) must still count as sent back.
+        let back_on_pass = r#"format = 1
+name = "pass-goes-back"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "give-developer"
+if_false = "give-developer"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["cargo", "test"]
+next = "tests-passed"
+"#;
+        let flow = parse(back_on_pass.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            give("developer", GiveTarget::Task { reopen: true }, None)
+        );
     }
 
     #[test]

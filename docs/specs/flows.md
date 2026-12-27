@@ -57,7 +57,10 @@ An edge is either a step id (`next = "tests"`) or an inline table:
 
 A card counts as **sent back** when a back edge that judges the work leads to a give: a failed check, a give-back, a person's return. Time
 running out judges nothing: a `timeout`, and a message or a move only timeouts lead to, such as a reminder on the way back to its wait
-(t-15675). Work reported after a reminder gets its review like any other.
+(t-15675). Work reported after a reminder gets its review like any other. When a `branch` stands before its `check` in the file, the two
+edges together count as sent back when the branch's own edge goes back (including `if_true` sent back on purpose) or when a failed check
+lands before the `check`; a passed check whose `if_true` edge moves forward from the `branch` goes on to the review even if its target
+stands before the `check` (t-15905).
 
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
