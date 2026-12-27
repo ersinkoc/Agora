@@ -133,7 +133,7 @@ pub fn ssh_args(m: &Machine, hub: &str, guard: Option<u64>) -> Vec<String> {
 /// Why a tunnel is dialed without [`GUARD`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoGuard {
-    /// The account runs no command for us. Kept until the hub starts again.
+    /// The account runs no command for us. Kept until the hub starts again; the settings are still asked for at each dial.
     Account,
     /// The person's `ssh` settings for this machine share one connection between sessions (`ControlPath`), so the far process belongs to
     /// their other sessions too and is not ours to end; or they set a command or an input of their own, which leaves ours no place.
@@ -240,14 +240,31 @@ fn shared_args(m: &Machine, hub: &str, path: &str, what: &str) -> Option<Vec<Str
     Some(a)
 }
 
+/// Something a [`Dialer`] that goes waits for.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A forward of ours on a connection the person's settings share: a dial that asked for it ended well, which leaves it with the shared
-/// connection. Counted, so a [`Dialer`] that goes waits until it is taken away.
+/// connection. Counted until it is taken away.
 struct Held<'a> {
     path: String,
     m: &'a Machine,
     program: &'a str,
     hub: &'a str,
-    count: &'a AtomicUsize,
+    /// Let go after [`Held`]'s own end.
+    _counted: Counted<'a>,
 }
 
 impl Drop for Held<'_> {
@@ -256,7 +273,6 @@ impl Drop for Held<'_> {
         if let Some(args) = shared_args(self.m, self.hub, &self.path, "cancel") {
             let _ = asked(self.program, &args, SHARED_WAIT, None);
         }
-        self.count.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -420,7 +436,7 @@ pub type OnChild = Arc<dyn Fn(&str, Option<u32>) + Send + Sync>;
 /// Runs one supervised tunnel per machine until dropped.
 pub struct Dialer {
     stop: Arc<AtomicBool>,
-    /// How many tunnels are held by a connection the person's settings share.
+    /// How many tunnels are held by a connection the person's settings share, or may be: a dial on one runs, or is being asked about.
     held: Arc<AtomicUsize>,
 }
 
@@ -429,7 +445,9 @@ impl Drop for Dialer {
         self.stop.store(true, Ordering::SeqCst);
         // An own `ssh` ends with its tunnel; a forward on a shared connection stays unless it is taken away, so that is waited for.
         let started = Instant::now();
-        while self.held.load(Ordering::SeqCst) > 0 && started.elapsed() < SHARED_WAIT + SAID_WAIT {
+        // The end of a dial, the question whether that connection answers, and the taking away.
+        let limit = SAID_WAIT + 2 * SHARED_WAIT;
+        while self.held.load(Ordering::SeqCst) > 0 && started.elapsed() < limit {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -550,12 +568,16 @@ fn supervise(
     'dial: while !stop.load(Ordering::SeqCst) {
         let mut args = ssh_args(m, hub, Some(b.look.as_secs()));
         // Asked before every dial: the settings are a file the person may change while the hub runs.
-        let (no_guard, shared) = if runs_commands {
-            let (ours, path) = own_session(program, &args, stop);
-            (ours.err(), path)
+        // An account that runs no command is asked about too: a shared connection takes its forward over as well.
+        let (ours, shared) = own_session(program, &args, stop);
+        let no_guard = if runs_commands {
+            ours.err()
         } else {
-            (Some(NoGuard::Account), None)
+            Some(NoGuard::Account)
         };
+        // Counted from before the dial, and before the look at `stop`: a hub that stops while the dial runs, or while its end is asked
+        // about, waits for what this dial left with the shared connection.
+        let mut asking = shared.is_some().then(|| Counted::new(count));
         if stop.load(Ordering::SeqCst) {
             return;
         }
@@ -607,8 +629,15 @@ fn supervise(
                     .zip(child.stdout.take())
                     .map(|(to, from)| keep_guard(to, from, b.look));
                 let mut up = held.is_some();
+                let mut stopped: Option<Instant> = None;
                 loop {
-                    if stop.load(Ordering::SeqCst) {
+                    // A dial on a shared connection ends by itself in an instant, and only its end says whether it left a forward there. One
+                    // that stays is a connection of its own, and its forward ends with it.
+                    if stop.load(Ordering::SeqCst)
+                        && (up
+                            || asking.is_none()
+                            || stopped.get_or_insert_with(Instant::now).elapsed() >= SAID_WAIT)
+                    {
                         let _ = child.kill();
                         let _ = child.wait();
                         on_child(&m.name, None);
@@ -637,15 +666,16 @@ fn supervise(
                                     .is_some();
                                 if there {
                                     if held.is_none() {
-                                        count.fetch_add(1, Ordering::SeqCst);
                                         held = Some(Held {
                                             path,
                                             m,
                                             program,
                                             hub,
-                                            count,
+                                            _counted: asking
+                                                .take()
+                                                .unwrap_or_else(|| Counted::new(count)),
                                         });
-                                        if !up {
+                                        if !up && !stop.load(Ordering::SeqCst) {
                                             on_state(&m.name, &State::Up);
                                         }
                                     }
@@ -680,6 +710,10 @@ fn supervise(
         };
         // Refused, or the shared connection is gone: what it held for us is not there any more, or is asked for anew.
         held = None;
+        drop(asking);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         if started.elapsed() >= b.healthy {
             wait = b.initial;
         }
@@ -1023,6 +1057,73 @@ mod tests {
             );
             let unguarded = |s: &&State| matches!(s, State::Unguarded(_));
             assert_eq!(seen.iter().filter(unguarded).count(), 1);
+        }
+
+        /// t-15662: a shared connection the person turns on later is used, also by the tunnel of an account that runs no command.
+        #[test]
+        fn an_account_that_runs_no_command_follows_a_shared_connection_turned_on_later() {
+            let dir = tmp("later");
+            let (log, on) = (dir.join("log"), dir.join("on"));
+            let program = fake_with(
+                &dir,
+                &format!(
+                    "echo hostname h; if [ -e {} ]; then echo 'controlpath /home/u/.ssh/cm'; fi",
+                    on.display()
+                ),
+                &format!(
+                    "case \"$*\" in *{GUARD_READY}*) exit 1;; esac\necho \"$*\" >> {}\ncase \"$*\" in *'-O '*) exit 0;; esac\n[ -e {} ] && exit 0\nexit 255",
+                    log.display(),
+                    on.display()
+                ),
+            );
+            let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            let d = Dialer::start(
+                vec![Machine::new("box", "u@h", 17443).unwrap()],
+                "127.0.0.1:7443",
+                &program,
+                quick(),
+                Arc::new(move |_, st| s.lock().unwrap().push(st.clone())),
+            );
+            until("a plain dial", || dials(&log) >= 1);
+            assert!(!seen.lock().unwrap().contains(&State::Up));
+            std::fs::write(&on, "").unwrap();
+            until("up", || seen.lock().unwrap().contains(&State::Up));
+            drop(d);
+            let said = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(said.matches("-O cancel").count(), 1, "{said}");
+            let unguarded = |s: &&State| matches!(s, State::Unguarded(_));
+            assert_eq!(seen.lock().unwrap().iter().filter(unguarded).count(), 1);
+        }
+
+        /// t-15662: a hub that stops while the dial runs, or while the shared connection is asked about it, still takes its forward away. The
+        /// fake goes on only once the stop was asked for.
+        #[test]
+        fn a_stop_in_the_middle_leaves_no_forward_on_the_shared_connection() {
+            for (tag, slow_dial) in [("dial", true), ("check", false)] {
+                let dir = tmp(&format!("mid{tag}"));
+                let (at, go) = (dir.join("at"), dir.join("go"));
+                let slow = format!(
+                    "echo > {}; while [ ! -e {} ]; do sleep 0.01; done; exit 0",
+                    at.display(),
+                    go.display()
+                );
+                let (dial, check) = if slow_dial {
+                    (slow.as_str(), "exit 0")
+                } else {
+                    ("exit 0", slow.as_str())
+                };
+                let (d, seen, log) = on_a_shared_connection(&dir, dial, check);
+                until(tag, || at.exists());
+                let stop = Arc::clone(&d.stop);
+                let gone = std::thread::spawn(move || drop(d));
+                until("the stop", || stop.load(Ordering::SeqCst));
+                std::fs::write(&go, "").unwrap();
+                gone.join().unwrap();
+                let said = std::fs::read_to_string(&log).unwrap();
+                assert_eq!(said.matches("-O cancel").count(), 1, "{tag}: {said}");
+                assert!(!seen.lock().unwrap().contains(&State::Up), "{tag}");
+            }
         }
 
         /// What the tunnels of a hub said and what their `ssh` was asked, on a connection the settings share. `dial` and `check` are what a

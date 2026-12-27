@@ -107,13 +107,15 @@ Where the account may run a command, the tunnel runs one small `sh` script on th
   `ssh -O check` answers; one of the two is not enough. The same dial is made again every 15 seconds, which shows whether the forward is
   still there. It also keeps a connection with `ControlPersist` open for as long as the tunnel is wanted. When the tunnel is no longer
   wanted, `ssh -O cancel` takes away this one forward, asked by the connection's path without the person's settings, since `ssh` would
-  otherwise end their own forwards with it. The connection itself is never ended. Windows' OpenSSH shares no connections: nothing changes
-  there.
+  otherwise end their own forwards with it. The connection itself is never ended. A hub that stops
+  while such a dial runs or is asked about waits for its end, a few seconds at most, and takes the forward away the same way. A dial
+  that has not ended a second after the stop is ended, and may leave its forward there. Windows' OpenSSH shares no connections: nothing
+  changes there.
 - When its input ends, the script ends at once and touches nothing: a clean close is not a cut. No process of it is left behind.
 - An account without a shell, with a forced command, or on Windows falls back to `-N` as today. The hub remembers this until it
-  starts again, so it does not try at every dial. "The account needs no shell
-  privileges" stays true; such a machine only lacks the guard, and the guide names `ClientAliveInterval 15` and `ClientAliveCountMax 3`
-  for its `sshd`.
+  starts again, so it does not try at every dial. The settings are still asked for before each dial, so a shared connection turned on
+  later is used. "The account needs no shell privileges" stays true; such a machine only lacks the guard, and the guide names
+  `ClientAliveInterval 15` and `ClientAliveCountMax 3` for its `sshd`.
 - A session an older version left behind has no guard. The hub says that the port is held there, and does not try to end it: nothing
   proves whose it is.
 
