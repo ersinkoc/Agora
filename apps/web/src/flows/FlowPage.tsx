@@ -13,7 +13,7 @@ import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { slotWord, type FlowBinding } from './flow';
+import { pauseExplanation, slotWord, type FlowBinding } from './flow';
 import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
@@ -170,11 +170,15 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
         <div className="grid content-start gap-3">
           <Panel title={t('flow-tasks-title')}>
             {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
-              {tasks.map((task) => <li key={task.id} className="flow-task">
-                <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
-                <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
-                {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} />}
-              </li>)}
+              {tasks.map((task) => {
+                const why = phone && task.flowRun && pauseExplanation(task.flowRun);
+                return <li key={task.id} className="flow-task">
+                  <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
+                  <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
+                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} />}
+                  {why && <span className="wrap-anywhere text-caption text-muted" data-flow-pause-reason="">{why}</span>}
+                </li>;
+              })}
             </ul>}
           </Panel>
           <Panel title={t('flow-parts-title')}>

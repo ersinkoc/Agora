@@ -40,7 +40,8 @@ after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To d
 the slot's name), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
 (an Ask, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
 **The flow is paused**. When the machine or the hub gives a known reason, the tooltip and the card’s Flow section explain why and
-what the owner can do. Missing or unknown reasons keep the short wording. On a machine’s board without Details, the card shows the
+what the owner can do. On a phone, the Flow page also shows that explanation below the task’s run line.
+Missing or unknown reasons keep the short wording. On a machine’s board without Details, the card shows the
 explanation below the run line even when there is no note, with **Last note** and the check’s output folded below it when available.
 
 ## A card's Flow section (frame 2)

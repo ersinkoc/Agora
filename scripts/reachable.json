@@ -7,6 +7,7 @@
     {"id": "demo.phone.real", "steps": [{"click": "[data-phone-tab=agents]"}, {"hash": "#/agents"}], "expect": "main.signin .signin__code"}
   ],
   "pausedFlow": [
+    {"id": "gallery.flow-phone-pause", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-phone-flow] .flow-task [data-flow-pause-reason]:has-text('could not use')", "wait": 60000},
     {"id": "gallery.flow-return-card", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-board] [data-task-id='t1'] [data-flow-return]", "wait": 60000},
     {"id": "gallery.flow-return-details", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-board] [data-task-id='t1'] button[aria-label^='Details for']"}], "expect": "[data-board-task-dialog] [data-flow-section] [data-flow-return]", "wait": 60000},
     {"id": "gallery.flow-history", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-board] [data-task-id='t1'] button[aria-label^='Details for']"}], "expect": "[data-board-task-dialog] [data-flow-history-step]", "wait": 60000},

@@ -314,6 +314,19 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('none');
     expect(host.textContent).toContain('No flow yet');
   });
+  it.each([true, false])('shows a known pause reason under just its task on the phone (phone=%s)', (phone) => {
+    const paused = { ...runs.get(2)!, state: 'paused', pausedWhy: 'checkout' } as const;
+    const tasks = [
+      { ...board.tasks[0]!, flowRun: { ...paused, pausedWhy: undefined } },
+      { ...board.tasks[1]!, flowRun: paused },
+    ];
+    mount(fixedFlowSource('p', AT), <FlowPage board={{ ...board, tasks }} phone={phone} />);
+    const rows = host.querySelectorAll('.flow-task');
+    expect(rows[0]!.querySelector('[data-flow-pause-reason]')).toBeNull();
+    expect(rows[1]!.querySelector('[data-flow-run]')!.getAttribute('title')).toContain(pauseExplanation(paused));
+    expect(rows[1]!.querySelector('[data-flow-pause-reason]')?.textContent).toBe(phone ? pauseExplanation(paused) : undefined);
+  });
+
   it('leaves setting up to a wider window on a phone, with Stop flow across the page', () => {
     mount({ ...fixedFlowSource('p', AT), enable: async () => {} }, <FlowPage board={board} phone />);
     expect(host.querySelector('[data-flow-setup-open]')).toBeNull();
