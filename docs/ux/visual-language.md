@@ -292,6 +292,16 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   the kit's rules. The `--line-*` hairlines are
   decoration around a tinted surface whose icon and words carry the meaning, never the only sign of a control or a state, so they are
   only held visible (about 1.5–2:1), not to 3:1.
+- **Scrollbars:** fine-pointer screens share a thin bar with a transparent track, a visible quiet thumb, and stronger hover/drag
+  colours derived from the theme. Native bars are 8 px where the browser supports an exact width (Firefox uses its `thin` width).
+  Existing hidden tab bars stay hidden. Touch-only devices keep system bars; a hybrid device with a mouse uses the same thin bars
+  as other fine-pointer screens. Forced colours keep a clear system-colour bar.
+  Terminals paint a 6 px stripe inside xterm's unchanged 14 px hit rail: fitting, columns and automatic hiding stay the same.
+  There is no reserved gutter and no scroll listener. The quiet resting thumb reaches 1.8:1 on every shipped theme's surfaces and its
+  terminal background, including both sides of starter themes; hover and drag reach 3:1. A person asking for more contrast gets
+  3:1 at rest too. `design/scrollbars.test.ts` checks the real palette tokens.
+  In a narrow Agents panel a group's heading keeps the name's twelve-character floor and shortens its middle, and a machine's has smaller gaps;
+  counts, icons, offline words and row height stay in place. The complete name and offline context remain in the tooltip.
 - **Component gallery:** every component rendered in all states, both themes, and an RTL locale; this is the
   review surface for UI pull requests. The widget kit is its first section.
 - **Visual regression tests:** screenshot tests for components and key screens in CI.

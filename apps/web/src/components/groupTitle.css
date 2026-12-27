@@ -27,6 +27,13 @@
   [data-title-look=card] > .ide-group__head > .ide-row { gap: 0.375rem; }
 }
 
+/* The 8 px scrollbar belongs inside a narrow panel too. A machine's head holds the most (its offline time beside the counts), so it alone
+   takes smaller gaps, in every look, the card's narrow one above included. The other heads keep theirs: a project's counts still fold to
+   what needs you. Names retain their twelve-character floor; only their middle gives way. */
+@container shell-side (max-width: 20rem) {
+  .ide-group[data-machine-id] > .ide-group__head > .ide-row { column-gap: var(--space-1); }
+}
+
 /* Under the pointer the ground moves away from the words, so they never read worse, and a thin line shows it where the colour can hardly
    move. A colour of a person's own brings the words that read on it (`--group-ink`) and its ground under the pointer (`--group-lift`). */
 .ide-group[data-title-look=solid] { --group-head: var(--group-colour); --group-hover: var(--group-lift, color-mix(in oklab, var(--text) 14%, var(--group-head))); }

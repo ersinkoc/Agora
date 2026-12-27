@@ -35,6 +35,20 @@
   --radius-l: 20px;
   --board-column-min: 280px;
   --tap: 44px; /* the smallest hit area of anything a finger presses (WCAG 2.2 target size, 2.5.5) */
+  --scrollbar-size: 8px;
+  --scrollbar-edge: 1px;
+  --scrollbar-inset: 2px;
+  --scrollbar-terminal-thumb-size: 6px;
+  --scrollbar-radius: 3px;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-muted) 50%, transparent);
+  --scrollbar-thumb-contrast: color-mix(in srgb, var(--text-muted) 80%, transparent);
+  --scrollbar-thumb-hover: var(--text-muted);
+  --scrollbar-thumb-active: var(--text);
+  --scrollbar-terminal-thumb: color-mix(in srgb, var(--terminal-foreground, var(--text)) 33%, transparent);
+  --scrollbar-terminal-thumb-contrast: color-mix(in srgb, var(--terminal-foreground, var(--text)) 60%, transparent);
+  --scrollbar-terminal-thumb-hover: color-mix(in srgb, var(--terminal-foreground, var(--text)) 70%, transparent);
+  --scrollbar-terminal-thumb-active: color-mix(in srgb, var(--terminal-foreground, var(--text)) 85%, transparent);
+  --scrollbar-forced-thumb: CanvasText;
   /* One motion vocabulary (ADR-0024 Amendment B, visual-language.md "Motion"): three durations and an enter, three easings, the spring
      only for a press and a selection. Motion with a purpose only; never in the terminal or any hot path, never in the way of input
      (ADR-0022). `--motion-fast`, `--motion-base` and `--ease-emphasis` are the older names, kept as aliases until the screens move. */
@@ -48,6 +62,13 @@
   --ease-emphasis: var(--ease-out);
   --motion-fast: var(--duration-1);
   --motion-base: var(--duration-2);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--scrollbar-thumb-contrast);
+    --scrollbar-terminal-thumb: var(--scrollbar-terminal-thumb-contrast);
+  }
 }
 
 :root,

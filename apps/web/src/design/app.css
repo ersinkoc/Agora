@@ -4,6 +4,7 @@
 @import 'tailwindcss';
 @import './tokens.css';
 @import './parts/base.css';
+@import './parts/scrollbars.css';
 @import './parts/shared.css';
 @import './parts/panes.css';
 @import './parts/home.css';

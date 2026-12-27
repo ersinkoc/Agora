@@ -101,7 +101,9 @@ const server = await createServer({
 });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/__agents-list-fit.html`;
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+// Match the full-window harness: headless Chromium otherwise hides native bars, concealing the width this check must cover.
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'],
+  ...(process.env.AGORA_SCROLLBARS ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
 let failed = 0;
 // ALL_TR=1: the Turkish pass over everything the English one measures.
 const ALL = process.env.ALL_TR === '1';

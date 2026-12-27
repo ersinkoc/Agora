@@ -1,0 +1,53 @@
+/* One quiet bar for every native scroller. Leave the system's touch-only and forced-colour bars alone.
+   Deliberately hidden bars still win in the components layer. No gutter: the content gains the difference from the system's width.
+   Firefox exposes `thin`, not a pixel width; Chromium/WebKit use the exact token below. */
+@layer base {
+  @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    @supports not selector(::-webkit-scrollbar) {
+      * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+      *:hover, *:focus-visible { scrollbar-color: var(--scrollbar-thumb-hover) transparent; }
+    }
+
+    /* Either non-auto standard property takes precedence over WebKit's pseudo-elements in Chromium. */
+    @supports selector(::-webkit-scrollbar) {
+      *::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+      *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+      *::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        background-clip: padding-box;
+        border: var(--scrollbar-edge) solid transparent;
+        border-radius: var(--scrollbar-radius);
+      }
+      *:hover::-webkit-scrollbar-thumb, *:focus-visible::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb-hover); }
+      *::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-active); }
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    /* xterm 6 owns this DOM, its 14 px hit rail, fitting and auto-hide. Paint only: never change its inline width, visibility,
+       opacity or overview ruler. In particular, making an invisible slider opaque would draw a fake bar on an empty terminal.
+       Keep the selector contract covered when xterm is upgraded (scrollbars.test.ts and the browser scrollbar check). */
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider,
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider:hover,
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider.active { background: transparent; }
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider::before {
+      content: '';
+      position: absolute;
+      inset-block: var(--scrollbar-inset);
+      right: var(--scrollbar-inset);
+      width: var(--scrollbar-terminal-thumb-size);
+      border-radius: var(--scrollbar-radius);
+      background: var(--scrollbar-terminal-thumb);
+      pointer-events: none;
+    }
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider:hover::before { background: var(--scrollbar-terminal-thumb-hover); }
+    .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider.active::before { background: var(--scrollbar-terminal-thumb-active); }
+}
+
+/* xterm's custom rail is still custom in forced colours. Give it a system-colour thumb and keep its existing show/hide rules. */
+@media (forced-colors: active) {
+  .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider,
+  .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider:hover,
+  .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider.active { background: var(--scrollbar-forced-thumb); }
+}

@@ -27,6 +27,7 @@ import { useAgentRoles } from './useAgentRole';
 import { leaderFirst, type AgentRoleV } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
+import { MiddleEllipsis } from './MiddleEllipsis';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { assignProjectColours, useProjectColourOf } from '../net/projectColour';
 import { toggleFolded, useFoldedGroups } from '../net/foldedGroups';
@@ -490,7 +491,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim())))));
   const groupCounts = (list: readonly AgentTileModel[], sp?: ProjectSpread) => <GroupCounts list={list} spread={sp} />;
   // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238).
-  const groupName = (title: string) => <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name>{title}</span>;
+  const groupName = (title: string) => <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name><MiddleEllipsis name={title} /></span>;
   // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
   // screen, where they always show, they have room of their own.
   const groupActions = projectRowActions;
@@ -623,13 +624,15 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         // ADR-0070: an offline machine says when it was last heard from: "offline · 2 hr" on the row, the full words in its tooltip.
         const dot = <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />;
         const seen = m && !m.online ? t('machine-last-seen', { when: ago(m.lastSeenMs, now) }) : undefined;
+        const qualified = !!m && sharesName(m, machines);
+        const nameTip = [visible(name), qualified && m ? visible(m.id) : '', seen ? `${t('machine-offline')} · ${seen}` : ''].filter(Boolean).join(' · ');
         return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group" {...headOf(m?.id ?? machine)}>
           <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!closed} aria-label={t('ide-toggle-machine', { name: visible(name) })} title={seen ? `${t('machine-offline')} · ${seen}` : undefined} onClick={() => fold(machine)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${closed ? 'rtl:rotate-180' : 'rotate-90'}`} />
               {carded ? <TitleMark by="machine" groupKey={machine}>{dot}</TitleMark> : dot}
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
-              <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name>{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
+              <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name><MiddleEllipsis name={visible(name)} title={nameTip} />{m && qualified && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
               {/* Whole or not at all: where the name's floor and the folded counts leave no room for it, its words wrap out of the
                   one line shown. The dot and the row's tooltip still say it. */}
               {m && !m.online && <span className="flex h-4 min-w-0 flex-initial flex-wrap justify-end overflow-hidden text-xs font-normal text-muted" data-last-seen>
