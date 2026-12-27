@@ -2764,6 +2764,8 @@ mod hub_refusal_tests;
 #[cfg(test)]
 mod own_board_edit_tests;
 #[cfg(test)]
+mod run_end_inbox_tests;
+#[cfg(test)]
 mod stand_tests;
 #[cfg(test)]
 mod team_tools_tests;

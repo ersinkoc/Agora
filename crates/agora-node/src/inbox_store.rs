@@ -492,6 +492,11 @@ impl InboxStore {
         let _ = std::fs::remove_file(self.above_path(&hex(run)));
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_bound_for_test(&self, agent: &AgentId) -> bool {
+        self.bound.contains_key(agent)
+    }
+
     /// `agent`'s run ended: its files go.
     pub(crate) fn unbind(&mut self, agent: &AgentId) {
         if let Some(b) = self.bound.remove(agent) {
