@@ -590,8 +590,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The first opening of the 3D Office on Windows holds the page twice** (measured 2026-12-25, main `76c412b49`, headless Chrome over
   Direct3D 11, 6 agents, five cold runs a card; no need to mend it now). Cold, the picture comes after 0.85 to 0.98 s, with two blocks
   one after the other, 295 to 363 ms and 225 to 292 ms (Intel UHD and RTX 3080 Laptop). About 0.5 s of it is `getProgramInfoLog` for 12
-  shader programs, by reading the wait for the driver's compile. The same page loaded again: 0.41 to 0.53 s, longest block 114 ms. An idea,
-  not tried: three.js' `compileAsync` before the first draw. Not measured: the desktop app's WebView2, a window on the screen.
+  shader programs, by reading the wait for the driver's compile. The same page loaded again: 0.41 to 0.53 s, longest block 114 ms.
+  On 2026-12-27 (t-15859, WHITE, round 36, headless Chrome 159, RTX 5080 over Direct3D 11), we tried three.js
+  `compileAsync` before the first draw. Six agents, reduced motion, five alternating pairs per path, fresh browser processes
+  with the shader disk cache disabled. Medians in ms, current then trial, to the frame after the first render. Opening Office
+  directly took 1,552 → 1,731 (longest main-thread task during scene startup 715 → 697). From a settled Plan, first 3D
+  took 766 → 960, slower in every pair. The render call fell from 188 to 29, but the longest task stayed at 261 → 262.
+  The main remaining block is the environment map (`PMREMGenerator.fromScene`, about 212 ms in both). Kept the current
+  code. Neither WebView2 nor a visible window was measured.
 - **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
