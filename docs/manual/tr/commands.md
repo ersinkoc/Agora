@@ -41,7 +41,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora agent resume AGENT_ID [--again] [--socket PATH]` — Durmuş bir ajanı çalışan Agora üzerinden sürdürür; `--again` verilirse yeniden dener (ayrıntı: `agora manual scripting`).
 - `agora agent resume --paused [--socket PATH]` — Duraklatılmış tüm ajanları geri getirir (ayrıntı: `agora manual scripting`).
 - `agora agent list [--socket PATH] [--data DIR]` — Çalışan Agora'daki veya seçilen kayıtlı verideki ajanları değiştirmeden listeler (ayrıntı: `agora manual scripting`).
-- `agora agent standby AGENT_ID on|off | show [--data DIR]` — Bir ajanı mesajlar için beklemeye alır, beklemeden çıkarır veya durumunu gösterir; çalışan Agora bunu veri klasöründen alır.
+- `agora agent standby AGENT_ID on|off | show [--data DIR]` — Ajanın yalnızca mevcut çalışması için mesaj bekleme kipini açar, kapatır veya durumunu gösterir. İsteği veri klasörü üzerinden çalışan Agora’ya iletir.
 - `agora agent kinds [--socket PATH]` — Bu makinedeki kullanılabilir ajan türlerini çalışan Agora üzerinden değiştirmeden listeler.
 - `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]` — Kayıtlı bir terminal ekranının ajan türünün kurallarıyla nasıl eşleştiğini açıklar; çalışan Agora'ya bağlanmaz.
 - `agora terminal attach AGENT_ID [--socket PATH]` — Bu terminali çalışan bir ajana bağlar; ajanın işini değiştirmez (ayrıntı: `agora manual scripting`).
@@ -50,7 +50,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 
 - `agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]` — Paylaşılan hizmeti önde çalıştırır; bu Agora'yı makinelerine ve pencerelerine açar.
 - `agora hub code [--hub-dir DIR]` — Bu Agora'ya makine eklemek için on dakikalık kod oluşturur.
-- `agora hub fingerprint [--hub-dir DIR]` — Bu Agora'nın sertifika parmak izini diskten okur; çalışan Agora'yı değiştirmez.
+- `agora hub fingerprint [--hub-dir DIR]` — Bu Agora'nın sertifika parmak izini diskten okuyup yazdırır; çalışan Agora'yı değiştirmez.
 - `agora hub ca [path] [--hub-dir DIR]` — Bu Agora'nın açık sertifikasını veya yolunu gösterir; çalışan Agora'yı değiştirmez.
 - `agora hub token list | rotate [--hub-dir DIR]` — Betik erişim anahtarının nerede saklandığını gösterir veya değerini yazdırmadan yeniler. Yenilemeden önce eski anahtarı kullanan betikleri bulun ve onları güncellemeyi planlayın.
 - `agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]` — Bu çalışan Agora'daki kişileri ve oturum açma kodlarını yönetir. Bir kişiyi kaldırmadan önce işlerini devredin ve başka bir sahip oturumunu koruyun.
@@ -86,7 +86,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora hub export FILE [--hub-dir DIR]` — Bu Agora'nın veritabanını taşımak için dışa aktarır; çalışan durumunu değiştirmez.
 - `agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]` — Bu Agora'nın ve makinelerinin dayandığı imzalı adresi ve devralma seçimlerini gösterir veya değiştirir.
 - `agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]` — Yeni makinede dışa aktarılmış kayıttan devralır; makinelerin hangi Agora'yı izleyeceğini değiştirir. Devralmadan önce eski durumu yedekleyin ve önceki hizmeti durdurun.
-- `agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]` — Yedek kopyadan devralır; makinelerin hangi Agora'yı izleyeceğini değiştirir. Devralmadan önce yakın tarihli bir yedeği saklayın ve önceki hizmetin artık yanıt vermediğinden emin olun.
+- `agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]` — Yedek kopyadan devralır; makinelerin hangi Agora'yı izleyeceğini değiştirir. Devralmadan önce yakın tarihli bir yedeği saklayın ve önceki hizmetin artık yanıt veremeyeceğinden emin olun.
 - `agora wing follow FILE [--yes --fingerprint FP]` — Bu makinenin kayıtlı bağlantısını imzalı kayıtta adı verilen yeni Agora'ya taşır. Önce mevcut bağlantıyı saklayın ve yeni sertifikanın parmak izini ayrı bir kanaldan karşılaştırın.
 - `agora hub import FILE [--replace] [--hub-dir DIR]` — Dışa aktarılmış veritabanını durmuş bir Agora'ya aktarır; sonraki açılışta kullanacağı durumu değiştirir. İçe aktarmadan önce hedef Agora'yı durdurun ve mevcut veritabanını yedekleyin.
 - `agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]` — Çalışan Agora'daki makineleri listeler veya unutur; `--refuse-return` unutulan makinenin yeniden bağlanmasını da engeller. `--refuse-return` öncesinde makinenin bağlantı bilgilerini saklayın ve gerekirse yeniden kaydetmeyi planlayın.
@@ -105,14 +105,14 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora quota show [--project PROJECT_ID] [--hub-dir DIR]` — Bir projenin plan sınırı yollarını veya sahibin makine gruplarını gösterir; Agora'yı değiştirmez.
 - `agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]` — Bir görevin nereye gidebileceğini sıralar ve dışlanan seçenekleri gösterir; görevi taşımaz.
 - `agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]` — Bir görevin mevcut sahibini ve son devretme noktasını gösterir; çalışan Agora'yı değiştirmez.
-- `agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]` — Bir görevi sahibinin kayıtlı devretme noktasında çalışan Agora'daki başka bir ajana aktarır.
+- `agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]` — Görevi, sahibinin kaydettiği devir noktasından aynı Agora’da çalışan başka bir ajana devreder.
 - `agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]` — Tutulan görevi açık listeye geri alır ve ajana durmasını söyler; çalışan Agora'yı değiştirir.
 
 ## Katılma ve bu makine
 
 - `agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]` — Bu makineyi var olan bir Agora'ya bağlar; bağlantı ve güven bilgilerini kaydeder.
 - `agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]` — Kod ve sertifikayla bu makinenin yerel hizmetini var olan bir Agora'ya kaydeder.
-- `agora panel` — Bu makinenin katıldığı Agora'ya yerel tarayıcı bağlantısı açar ve yerel bağlantı noktasını kaydeder.
+- `agora panel` — Bu makinenin katıldığı Agora'ya yerel tarayıcı bağlantısı açar ve yerel portu kaydeder.
 - `agora wing trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]` — Sahibinin bir cihaz anahtarını bu makinenin yerel güven listesine ekler; hangi onayları kabul edeceğini etkiler.
 - `agora wing trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]` — Bu makineye sahibinin güvenilen cihazlarını çalışan Agora'dan önerir; onayladıklarınızı yerel olarak kaydeder.
 - `agora wing untrust DEVICE_ID [--data DIR]` — Bu makinenin yerel güven listesinden bir cihaz anahtarını kaldırır; kabul ettiği onayları değiştirir.
@@ -121,7 +121,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora wing flow status | off | give | give_and_check [--data DIR]` — Bir ajanın akışının hangi yerel işlemleri yapabileceğini gösterir veya değiştirir; bu makinenin kayıtlı kuralını günceller.
 - `agora wing secret set NAME | list | remove NAME [--data DIR]` — Bu makinenin ajanları için gizli değerleri saklar veya kaldırır ya da yalnız adlarını listeler; değerler bu makinede kalır.
 - `agora wing reset-buffer [--data DIR]` — Yerel hizmet durmuşken bu makinenin gönderilmemiş güncellemelerini ayırır. Önce yerel hizmeti durdurun ve gönderilmemiş güncellemelerin kopyasını saklayın.
-- `agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]` — Bu makinenin ajan hesaplarını yerel dosyalarda ekler, seçer, denetler, açar, güvenir veya kaldırır.
+- `agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]` — Bu makinenin yerel dosyalarına ajan hesabı ekler, hesap seçer, denetler veya kaldırır. Hesapla oturum açar ya da hesabı güvenilir olarak işaretler.
 - `agora history purge [--data DIR]` — Bu makinenin seçilen veri klasöründeki kayıtlı ajan sohbet geçmişini siler; çalışan ajan işlemlerini değiştirmez. Sohbet kayıtlarını silmeden önce gerekenleri dışa aktarın.
 - `agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]` — Bu makinenin ajan çalışma alanlarını ve neden tutulduklarını listeler; çalışan Agora'yı değiştirmez.
 - `agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]` — Saklanacak işi olmayan eski, kullanılmayan çalışma alanlarını kaldırır; `--dry-run` yalnızca gösterir. Önce `--dry-run` ile çalıştırın ve hâlâ gereken listelenmiş klasörleri kopyalayın.
@@ -133,7 +133,7 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Bu makinedeki ajan bağdaştırıcılarını kurar, günceller, listeler veya kaldırır; onları hemen çalıştırmaz.
 - `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Bu makineye imzalı listeden bir ajan programı kurar; programı başlatmaz.
 - `agora agent source add FILE` — Bu makinenin ajan programı listesine kaynak ekler; çalışan Agora'ya bağlanmaz.
-- `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Bu makinenin çalışan Agora'sı üzerinden projenin GitHub bağlantısını kurar, keser, unutur veya proje işlemi gönderir (ayrıntı: `agora manual github`).
+- `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Bu makinede çalışan Agora üzerinden projenin GitHub bağlantısını kurar veya keser ya da GitHub’a bir proje işlemi gönderir. `forget ACTION` sonucu bilinmeyen işlemin kaydını kaldırır (ayrıntı: `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Bu makinede eklenti oluşturur, denetler veya paketler; çalışan Agora'ya bağlanmaz (ayrıntı: `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Bu makinenin kurulumunu ve bağlantılarını denetler; çalışan Agora'yı değiştirmez.
 - `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Bu makinedeki, Agora'ya yerleşik olanlardan eski ajan tanımlarını listeler ya da birini yeni bir adla kenara koyar; böylece yerleşik olan kullanılır.

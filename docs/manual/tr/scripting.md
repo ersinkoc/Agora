@@ -5,7 +5,7 @@ Buradaki komutlar makinenizdeki yerel hizmete Agora klasöründeki (`$AGORA_HOME
 Bu seçeneği destekleyen komutlarda `--socket PATH` kullanabilirsiniz. Örneğin `agora agent list --socket PATH` komutunu çalıştırabilirsiniz.
 `agora status` makinede yapılandırılmış hizmetleri denetler. `wing` aynı programı çalıştırır; `wing run`, `agora wing run` komutudur. Güncellemeden sonra `wing` komutu yoksa terminalde bir kez daha `agora update` çalıştırın. Eski `node` sözcüğü `wing` için kalıcı takma addır: `agora node run` ile `agora wing run` aynı komutu çalıştırır.
 
-Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Sınırlı ajanlar bu soketi açamaz.
+Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Kısıtlı ajanlar bu soketi açamaz.
 Agora içindeki bir ajan diğer ajanlarla Mesh araçları üzerinden konuşur. Ayrıntılar için `agora manual mesh` komutunu çalıştırın.
 
 ## PowerShell’de bozuk görünen harfler
@@ -56,7 +56,7 @@ yardımcıyı düzenlerken **İlk mesaj** alanına bakın. Komut paletinden **Ya
   yeniden gönderme düğmesi görünmez. Pencereyi yenilemeden veya kapatmadan önce gereken metni kopyalayın.
 
 Henüz iş vermediğiniz bir terminal ajanının ilk turunu proje liderinin doğrudan mesajı başlatabilir. Koşullar için
-Mesh kılavuzuna bakın.
+`agora manual mesh` komutunu çalıştırın.
 
 ## Başlatma, talimat gönderme, bekleme ve durdurma
 
@@ -75,7 +75,7 @@ agora agent resume agent-1 --again
   `--worktree` bu klasör için yeni bir Git çalışma ağacı açar. `--setting ID=VALUE` ile ajan türünün tanımladığı bir başlangıç ayarını (örneğin `model` veya `effort`) belirleyin.
   Yerel hizmet tanımsız ayarları reddeder. `--option ID` ile türün tanımladığı bir başlangıç seçeneğini kullanabilirsiniz.
   Örneğin `skip-permissions` ajanı size sormadan işlem yapacak şekilde başlatır. Komut satırında bunu belirtmeniz onay sayılır.
-  Makinenin `skip_permissions` ilkesi yine geçerlidir. `forbid` seçeneği reddeder, `confined_only` yalnızca sınırlı ajanlara izin verir.
+  Makinenin `skip_permissions` ilkesi yine geçerlidir. `forbid` seçeneği reddeder, `confined_only` yalnızca kısıtlı ajanlara izin verir.
   `--prompt TEXT` ajan hazır olduğunda ilk talimatı gönderir. En fazla 2 dakika bekler ve beklerken stderr üzerinden bilgi verir.
   Komut yeni ajanın kimliğini bir cümle içinde gösterir. Kimliği veri olarak almak için `agora agent list` kullanın.
   Ajan başlar ama ilk talimat gönderilemezse komut yine 0 ile çıkar, stderr üzerinden nedeni ve ajanı bildirir.
@@ -87,8 +87,9 @@ agora agent resume agent-1 --again
   `exited` yalnızca sürecin bitmesini bekler. `--until` belirtmezseniz `idle,done,blocked` kullanılır.
 - Her iki komut da stdout üzerine `AGENT_ID<TAB>STATE` yazar. Süreç bittiğinde durum `exited` olur. Olağan dışı bir bitişin nedeni stderr üzerine yazılır.
 - `agora agent stop AGENT_ID` ajanı ve süreç grubunu durdurur. Linux'ta iki saniye sonra ajanın kapsamında kalan
-  yardımcı süreçler de varsayılan olarak sonlandırılır. WrongStack ve WrongStack ACP başka istemcilere hizmet veren
-  yardımcıları korumak için bu son adımı atlar. Bu durumda yalnız o ajana ait bir yardımcı da açık kalabilir.
+  yardımcı süreçler, `setsid` veya `nohup` ile başlatılmış olsalar bile varsayılan olarak sonlandırılır.
+  WrongStack ve WrongStack ACP başka istemcilere hizmet veren yardımcıları korumak için bu son adımı atlar.
+  Bu durumda yalnızca durdurulan ajana hizmet eden, süreç grubundan ayrılmış bir yardımcı da çalışmaya devam edebilir.
   Paylaşılan yardımcıları ajanın kapsamı dışında, ayrı bir birimde çalıştırın. Windows'ta iş nesnesindeki tüm süreçler
   her durumda sonlandırılır. macOS'ta Linux'a özgü bu ek temizlik adımı yoktur.
   Hizmet zorla kapatıldığında ajan hâlâ çalışıyorsa Durdur, elle sonlandıracağınız süreci adlandırabilir.
@@ -112,7 +113,7 @@ kullanır. Kök commit veya mevcut uzak adres değişirse o klasörde yeni bir a
 
 Yerel hizmet yeniden başladıktan sonra, üst ajanı çalışmadığı için geri dönemeyen bir yardımcı ajan aynı üst ajanı bekler. Üst ajan yeniden başlamadan sonraki bir saat içinde başlatılır veya sürdürülürse yerel hizmet yardımcıyı geçerli sürdürme ilkesiyle bir kez daha dener.
 
-Makine yeniden başladığında bir ajan geri dönmediyse penceredeki satırına bakın. Makine nedenini bildiriyorsa orada
+Yeniden başlatma sonrasında bir ajan geri dönmediyse penceredeki satırına bakın. Makine nedenini bildiriyorsa orada
 başlatma girişiminin başarısız olduğunu, sürdürülecek bir konuşma kalmadığını ya da kararın size bırakıldığını
 görebilirsiniz. **Devam et** konuşmayı sürdürür. **Yeniden başlat** aynı klasörde yeni bir konuşma açar.
 

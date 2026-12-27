@@ -24,18 +24,18 @@ Kurulum için paket dosyası gerekir. Klasör kabul edilmez. Önce `agora plugin
 
 ## Paket
 
-En fazla 2 MiB büyüklüğündeki tek JSON dosyasında bildirim dosyası ve diğer dosyaların her biri base64 biçiminde yer alır.
+En fazla 2 MiB büyüklüğündeki tek JSON dosyasında tanım dosyası ve diğer dosyaların her biri base64 biçiminde yer alır.
 
 ```json
 { "agora-plugin-bundle": 1, "files": { "agora-plugin.json": "BASE64", "panel.js": "BASE64" } }
 ```
 
-- Dosya adları en fazla 100 karakter olabilir. Klasör veya `..` içeremez ve noktayla başlayamaz. Bildirim dışında en fazla 64 dosya ekleyebilirsiniz.
+- Dosya adları en fazla 100 karakter olabilir. Klasör veya `..` içeremez ve noktayla başlayamaz. Tanım dosyası dışında en fazla 64 dosya ekleyebilirsiniz.
 - İzin verilen uzantılar `js`, `css`, `json`, `txt`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `woff` ve `woff2` olarak belirlenmiştir.
-- Bildirimin `files` alanında kendisi dışındaki tüm dosyalar SHA-256 değerleriyle (küçük harfli onaltılık biçimde) listelenir.
+- Tanım dosyasının `files` alanında kendisi dışındaki tüm dosyalar SHA-256 değerleriyle (küçük harfli onaltılık biçimde) listelenir.
   Listede olmayan bir dosya, listedeki bir dosyanın eksikliği veya yanlış özet tüm paketin reddedilmesine yol açar.
 
-## Bildirim dosyası `agora-plugin.json`
+## Tanım dosyası `agora-plugin.json`
 
 | Alan | Kural |
 | --- | --- |
@@ -51,7 +51,7 @@ En fazla 2 MiB büyüklüğündeki tek JSON dosyasında bildirim dosyası ve di�
 | `entry` | Çalışacak tek betiktir. `files` içinde listelenen bir `.js` dosyası olmalıdır. |
 | `files` | Diğer tüm dosyaları SHA-256 değerleriyle içerir. |
 
-Bildirim dosyasının hiçbir yerinde başka alan kabul edilmez.
+Tanım dosyasının hiçbir yerinde başka alan kabul edilmez.
 
 ## Yetenekler
 
@@ -116,17 +116,17 @@ Yalnızca giriş betiği çalışır. Tüm kodu bu betikte birleştirin. Saniyed
 
 ## Oluşturma, denetleme ve paketleme
 
-`agora plugin new ID` eklenti kimliğini taşıyan bir klasör oluşturur. Klasörde bildirim dosyası, `panel.js`, `panel.css`, README ve
+`agora plugin new ID` eklenti kimliğini taşıyan bir klasör oluşturur. Klasörde tanım dosyası, `panel.js`, `panel.css`, README ve
 `agora` ile her yeteneğin yanıt türlerini tanımlayan `agora-plugin.d.ts` bulunur.
 `panel.js` içindeki `// @ts-check` düzenleyicinin her çağrıyı denetlemesini sağlar.
-`agora plugin pack FOLDER` klasörü paketler. Bildirimdeki özetleri güncellemek için `--write-hashes`, dosyalar her kaydedildiğinde yeniden paketlemek için `--watch` ekleyin.
+`agora plugin pack FOLDER` klasörü paketler. Tanım dosyasındaki özetleri güncellemek için `--write-hashes`, dosyalar her kaydedildiğinde yeniden paketlemek için `--watch` ekleyin.
 `agora plugin check PATH` pencerenin kontrollerini klasöre veya pakete uygular. Reddedildiğinde kod (`hash`, `unlisted`, `manifest`, `not-a-file` vb.) ve dosya veya alan gösterilir.
 `README.md` ve `agora-plugin.d.ts` pakete girmez. Paket kaynak klasörün içine yazılmaz.
 Örneğin önce `agora plugin new agents-list`, ardından `agora plugin pack agents-list --out agents-list.json --write-hashes --watch` çalıştırın.
 Pencerede `agents-list.json` dosyasını yükleyin. `agora plugin check agents-list.json` pencerenin neleri reddedeceğini gösterir.
 
 Elle paketlemek için tüm dosyaları tek klasöre koyup aşağıdaki betiği orada çalıştırın.
-Betik önce her dosyanın özetini bildirime, ardından paketi `agents-plugin.json` dosyasına yazar. `names` içinde bildirim dışındaki tüm dosyaları listeleyin.
+Betik önce her dosyanın özetini tanım dosyasına, ardından paketi `agents-plugin.json` dosyasına yazar. `names` içinde tanım dosyası dışındaki tüm dosyaları listeleyin.
 
 ```sh
 python3 - <<'EOF'

@@ -8,7 +8,7 @@ Penceredeki **Ekip** görünümü ve aşağıdaki komutlar aynı ekibi okur ve d
 Bu komutları `agora pair open` gibi Agora’nın çalıştığı makinede, Agora’nın sahibi olarak çalıştırın.
 Komutlar için Agora’nın çalışması gerekir. Bağlantısı kesilen makinedeki ajanlar yerel işlerini sürdürür.
 O makineden paylaşılan panoya yapılan `task_list` gibi çağrılar `board.unavailable` hatası verir.
-Bağlantı geri geldiğinde işlem yapmadan önce panoyu yeniden okuyun. Bağlantısı süren kişiler ve ajanlar görevleri taşımış olabilir.
+Bağlantı geri geldiğinde işlem yapmadan önce görev listesini yeniden okuyun. Bağlantısı süren kişiler ve ajanlar görevleri taşımış olabilir.
 
 Bir proje akışının ilk denemesini Türkçe olarak adım adım `docs/guides/flow-trial-tr.md` dosyasında bulabilirsiniz.
 
@@ -69,7 +69,7 @@ Mesaj gönderirken sayfa yeniden yüklenirse **Ekip sohbeti** bölümündeki gö
 önce alıcıyı ve mesajın kopyasını son mesajlarınızla karşılaştırın. Metnin eşleşmesi tek başına mesajın ulaştığını
 göstermez. **Bu kopyayı kaldır** ile uyarıdaki kopyayı silebilirsiniz.
 
-Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Makine komutu göndermeden önce çevrimdışıysa hiçbir işlem yapılmamıştır.
+Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Siz komutu göndermeden önce makine çevrimdışıysa hiçbir işlem yapılmamıştır.
 
 ## Herkese mesaj gönderme
 
@@ -133,7 +133,7 @@ agora team grant github.com/acme/shop#9f1c2d end
 - İzin bu makinenin terminal anahtarıyla imzalanır. Bu anahtar liderin makinesinde size ait cihazlardan biri olarak kayıtlı olmalıdır.
   Liderin makinesi imzayı denetler. Liderin görev verip veremeyeceğini makinenin `team.leader_give` ilkesi belirler.
 - Birden çok makinede paylaşılan projede Agora izni saklar ve projenin bulunduğu her makineye bildirir.
-  Her makine izni sahibinin güvendiği cihaz kayıtlarıyla doğrular. Hedef makinenin ilkesi `team.leader_give = other_machines` ise lider oradaki bir ajana (`machine/agent_id`) görev verebilir.
+  Her makine izni doğrularken yalnızca sahibin cihazları arasından güvendiği cihazların kayıtlarını kullanır. Hedef makinenin ilkesi `team.leader_give = other_machines` ise lider oradaki bir ajana (`machine/agent_id`) görev verebilir.
 - Lider değiştiğinde, yeniden başladığında veya `end` kullandığınızda izin sona erer. Lider yeniden başladıktan sonra izni tekrar verin.
 - Pencerede **Ekip** sekmesindeki **Lidere izin ver…** aynı seçenekleri paylaşılan projelerde de sunar.
   İzin pencerenin açık olduğu cihazla imzalanır. Liderin makinesi bu cihaza güvenmelidir.
@@ -151,7 +151,7 @@ agora
 ```
 
 - Her makine paylaşılan bir proje için Agora’dan aldığı en yeni ekip sürümünü saklar ve daha eskisini reddeder.
-  Böylece eski bir kopyadan geri yüklenen veya son değişiklikler olmadan yönetimi devralan Agora, süresi bitmiş izni geri getiremez.
+  Böylece eski bir kopyadan geri yüklenen veya son değişiklikler olmadan yönetimi devralan Agora, sona ermiş izni geri getiremez.
   Agora’daki sürüm saklanan sürümü geçene kadar makine kendi ekibini korur. Agora günlüğünde ve etkinlik kaydında reddeden makine ve iki sürüm de görünür.
   Sahibin penceresinde makine satırında ve projenin **Ekip** sekmesinde bu bilgiyle birlikte kopyalanabilecek komut yer alır.
 - İlgili makinede yerel hizmet durmuşken `reset-kept` komutunu çalıştırırsanız projenin saklanan ekip bilgisi silinir.

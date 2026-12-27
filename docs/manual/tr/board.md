@@ -1,9 +1,9 @@
-# Görev panosu
+# Görev listesi
 
 Web penceresinde **Projeler** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
 Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl K ile komutları açıp panoyu seçin.
 Ajan aynı projenin görevlerini `task_list` adlı Mesh aracıyla okur.
-Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart kimliğini (`t-6641`) **Ayrıntılar** düğmesinin yanında (o düğme yoksa başlığının yanında) gösterir;
+Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart kimliğini (`t-6641`) **Ayrıntılar** düğmesinin yanında (o düğme yoksa başlığından sonra) gösterir;
 tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yazarak görevi bulabilirsiniz. Komut paletinde (Ctrl K) numarayı yazmak
 pencerenin her yerinden görevin ayrıntılarını Projeler'de açar; Ekip sohbetinde, bir ajanın yanıtında ya da görev ayrıntılarında yazılı bir
 görev numarasına tıklamak da aynısını yapar. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.
@@ -14,7 +14,7 @@ Değişiklikler, GitHub ve Proje ayarları'dır; projede olmayan sekme gösteril
 sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerini belirler. Projenin yanındaki liste **Tüm projeler** ile başlar;
 **Tümü** ve **Benim** (kendi ajanlarınızdan birinin çalıştığı projeler) çipleri listeyi daraltır.
 
-**Görevler** üzerinde **Bu görev listesinin kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
+**Görevler** üzerinde **Bu görev listesinin kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan görev listesi kullanılamaz.
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
 İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni görev listesi başlat…** ile boş bir pano açabilirsiniz.
 
@@ -82,7 +82,7 @@ Açık kartı **Boştaki bir ajana sun** ile işaretleyin. Uygun makinelerin yer
 `task_take_next` kullanma izni olan boştaki bir ajan hazır olduğunda bu aracı çağırır.
 Agora oluşturulma sırasına göre ajanın üstlenebileceği, dayandığı her görev bitmiş ya da İnceleme'de bekleyen ilk işaretli açık görevi sunar.
 Ajan üstlendiği görevi araç yanıtından okur. Araç ajanın zaten üstlendiği görevi de döndürebilir veya uygun görev bulunmadığını bildirebilir.
-Bu işlem ajan başlatmaz ve talimat yazmaz. Sormadan çalışan ajanlar görev alamaz.
+Bu işlem ajan başlatmaz ve talimat yazmaz. Sormadan çalışan ajanlar bu yolla görev alamaz.
 Görev alındığında web kartında **Üstlenildi** görünebilir. Kurallar için ADR-0131’e bakın.
 
 ## Devirler ve tutulan dosyalar

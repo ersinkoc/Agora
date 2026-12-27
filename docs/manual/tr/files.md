@@ -106,8 +106,8 @@ diğer pencereler de güncellenir. Güncellemeden sonra **Yeniden yükle** düğ
 
 Bitmiş bir sohbet ajanının kayıtlı konuşmasını, makinesindeki hizmet yeniden başladıktan sonra da okuyabilirsiniz.
 
-Sona eren bir sohbet yüklenmezse **Yeniden dene** seçeneğini kullanın. Makinede ajanın kaydı artık yoksa **Devam et**
-ve **Yeniden başlat** işlemleri kullanılamaz. Yeni bir konuşma için **Ajan başlat** seçeneğini kullanın.
+Sona eren bir sohbet yüklenmezse **Yeniden dene** seçeneğini kullanın. Makinede ajanın kaydı artık yoksa ne **Devam et**
+ne de **Yeniden başlat** kaybolan konuşmayı geri getirebilir. Yeni bir konuşma için **Ajan başlat** seçeneğini kullanın.
 
 Telefonda, sona eren terminal ajanının özetinde **Son çıktı** ile saklanan son ekranı ve son satırları okuyabilirsiniz.
 Bu ekrana yazamazsınız. Makine en son biten 16 ajanın çıktısını en fazla 24 saat bellekte tutar. Toplam 8 MiB sınırına
@@ -123,7 +123,7 @@ Güncelleme sırasında sohbet ajanı çalışmayı sürdürse bile sırasını 
 Yeniden başlatma sonrasında konuşmada **Gönderilmedi** işaretini arayın. **Yeniden gönder** ile saklanan metni mesaj
 kutusuna geri alın. Göndermeden önce metnin sonunu kontrol edin ve eksik resimleri yeniden ekleyin.
 
-Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini, ayrıca yarım kalmış bir görevin metnini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kişiyle veya başka bir Agora’ya giriş yapıldığında kaydedilmiş taslaklar temizlenir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
+Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini, ayrıca yarım kalmış bir görevin metnini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kullanıcı olarak veya başka bir Agora’da oturum açtığınızda kayıtlı taslaklar silinir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
 
 ## Örnek
 
@@ -207,11 +207,11 @@ Son iki seçenek ajanların akış görevi almasını sağlar. `give_and_check` 
 Hizmet `--data DIR` ile başladıysa komutlarda aynı değeri kullanın. Hizmet ayarı Agora’ya bildirdiğinde pencerede görürsünüz.
 Diğer izinlerin ilke kayıtları korunur. `docs/guides/flow-permission.md` kılavuzu penceredeki **Akış izni** bölümünü açıklar.
 
-## Windows’ta sınırlı ajanlar
+## Windows’ta kısıtlı ajanlar
 
-Windows’ta makine etkinleştirmedikçe sınırlama kapalıdır. Sınırlı ajan hesabınızın kayıt defterini (`HKCU`) okuyamaz.
+Windows’ta makine etkinleştirmedikçe sınırlama kapalıdır. Kısıtlı ajan hesabınızın kayıt defterini (`HKCU`) okuyamaz.
 Profilinizdeki dosyalar gibi ayarlarınız, kurulu program adlarınız ve ilkeleriniz de erişime kapalıdır.
-Windows PowerShell 5.1 ve PowerShell 7 her başlangıçta `HKCU` içinden bir ilke değeri okudukları için sınırlı ajanda başlamaz.
+Windows PowerShell 5.1 ve PowerShell 7 her başlangıçta `HKCU` içinden bir ilke değeri okudukları için kısıtlı ajanda başlamaz.
 Ajanın kabuğu `cmd` olur. `agora doctor` nedenini açıklar. Bu davranış kayıt defterinizi koruyan kuralın sonucudur. Hata bildirmeniz gerekmez.
 
 ## Windows’ta ortak Git klasörünü kontrol etme

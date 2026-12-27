@@ -7,7 +7,7 @@ GitHub’a veya izleyen makineye ulaşılamadığında son başarılı sonuç du
 Makine istekleri birleştirir ve GitHub’ın istek sınırına uyar. Pencere kapalıyken de beş dakikada bir kontrol yapılır.
 Agora bağlantısı varken sekme projeyi okuyamazsa yeniden yüklemek için **Yeniden dene** seçeneğini kullanın.
 
-Projenin paylaşılan görev panosu varsa proje sahibi bir pull request veya issue üzerinde **Görev listesine ekle** seçeneğini kullanabilir.
+Projenin paylaşılan görev listesi varsa proje sahibi bir pull request veya issue üzerinde **Görev listesine ekle** seçeneğini kullanabilir.
 **Görevler** sekmesi açılır ve **Bekleyen** sütununda öğeye bağlı bir görev oluşturulur. İncelemeyi atamak için kartta **Bir ajana ver** seçeneğini kullanın.
 Aynı öğe için ikinci bir istekte var olan etkin görev kullanılır. Ajan inceleme raporuna türü belirtilmiş bir işlem önerisi ekleyebilir.
 Pencere açıkken yeni önerileri görmek için **GitHub** sekmesinde **Taslakları yenile** seçeneğini kullanın. Taslakta önerinin hangi inceleme görevinden geldiği görünür.
@@ -30,7 +30,7 @@ Tarayıcı işlemi güvenilen cihaz anahtarıyla imzalar. Makine göndermeden ö
 **Son işlemler** listesi doğrulanmamış denemeler dahil makinedeki gönderim kayıtlarını gösterir.
 Doğrulanmamış bir deneme aynı öğede yeni işlem yapılmasını engeller. Böyle bir denemede **GitHub’da kontrol et** seçeneğini kullanın.
 Kapatma ve yeniden açma işlemleri makine istenen issue durumunu gördüğünde doğrulanır.
-Yorum veya inceleme için öğede uygulamanın imzalı metniyle eşleşen tek bir kayıt bulunmalıdır.
+Yorum veya inceleme için öğede hem uygulamanın gönderdiği hem de imzalı metinle eşleşen tek bir kayıt bulunmalıdır.
 Gizli satır varsa yalnızca aynı işlemin kaydı eşleşir. Böylece metni aynı olan iki deneme ayırt edilir.
 **Kapalı issue için yeniden açma taslağı oluştur** seçeneğini kullanıp issue numarasını girin. Makine hazırlık sırasında issue’nun kapalı olduğunu doğrular.
 Yerel hizmet süresi geçen hazırlık metinlerini düzenli olarak siler.
@@ -104,7 +104,7 @@ Pull request, issue ve push olaylarına abone olun. HTTPS bağlantısını izley
 Bu yolu `127.0.0.1:9737` adresine yönlendirin. Yapılandırılmış Host değerini, GitHub başlıklarını ve özgün istek baytlarını Content-Length ile birlikte iletin.
 Yerel hizmet en fazla 1 MiB gövde kabul eder. İstek gövdesini iletmeden önce vekil sunucuda tamponlayın.
 Örneğin nginx için `proxy_request_buffering on;` kullanın. Yavaş gelen gövdeler dört çalışanın tamamını meşgul edip çekirdek kuyruğundaki bildirimleri geciktirebilir.
-Yerel bağlantı noktasını dışarıya açmayın. Bildirim ayarlarını veya gizli değeri değiştirdikten sonra yerel hizmeti yeniden başlatın.
+Yerel portu dışarıya açmayın. Bildirim ayarlarını veya gizli değeri değiştirdikten sonra yerel hizmeti yeniden başlatın.
 Ayarın açıklamasını nginx vekil modülü belgelerinde (`proxy_request_buffering`) bulabilirsiniz.
 
 Yerel hizmet doğruladığı bildirimi kaydettikten sonra alındığını bildirir. Özel gelen kutusunda en fazla 2.048 alındı kaydı tutar.
