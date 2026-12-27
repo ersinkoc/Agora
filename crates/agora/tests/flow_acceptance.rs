@@ -152,6 +152,8 @@ impl World {
             agora_protocol::handshake::FLOW_CHECK_END_V1,
             agora_protocol::handshake::FLOW_MANY_V1,
             agora_protocol::handshake::BOARD_EDIT_V1,
+            agora_protocol::handshake::TEAM_SPECIALISTS_V1,
+            agora_protocol::handshake::FLOW_SPECIALISTS_V1,
         ]);
         agreed.extend_from_slice(agora_node::uplink_client::CAPABILITIES);
         agreed.sort_unstable();
@@ -378,14 +380,7 @@ impl<'a> Row<'a> {
     fn set_role(&mut self, key: &str, role: TeamRole) {
         let mut live = None;
         wait("the agent and its run on the hub", || {
-            live = self
-                .world
-                .served
-                .get()
-                .snapshot()
-                .agents
-                .into_iter()
-                .find(|a| a.agent_id == key && a.first_run_id.len() == 16 && a.run_id.len() == 16);
+            live = self.live(key);
             live.is_some()
         });
         let live = live.unwrap();
@@ -430,6 +425,27 @@ impl<'a> Row<'a> {
 
     /// [`Self::enable`] with the role that reviews and the number of cards the owner allows.
     fn enable_with(&mut self, flow: &str, reviewer: TeamRole, tasks: Option<u32>) {
+        let mut statement = self.statement(flow, reviewer, tasks);
+        // As the window signs it: a flow in force is replaced by its own hash, any other is added.
+        if let Some((v1::FlowState::Enabled | v1::FlowState::BudgetSpent, sha)) = self.flow_now() {
+            statement.replaces_flow_sha256 = sha;
+        }
+        let message = agora_protocol::flow::message_v2_of(&statement);
+        statement.signature = self.world.ground.owner.sign(&message);
+        self.world.command(Cmd::FlowEnable(v1::FlowEnable {
+            expected_team_version: self.version,
+            statement: Some(statement),
+        }));
+        self.version += 1;
+    }
+
+    /// The owner's statement of `flow` for the team as it is now, not signed yet.
+    fn statement(
+        &mut self,
+        flow: &str,
+        reviewer: TeamRole,
+        tasks: Option<u32>,
+    ) -> v1::FlowStatement {
         let check = [
             fake_agent_bin::path(),
             "--stand-in-check".into(),
@@ -444,7 +460,7 @@ impl<'a> Row<'a> {
         };
         self.enabled += 1;
         let now = server::now_ms();
-        let mut statement = v1::FlowStatement {
+        v1::FlowStatement {
             project_id: self.project.into(),
             name: "accept".into(),
             flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
@@ -465,18 +481,94 @@ impl<'a> Row<'a> {
             nonce: format!("{:032x}", self.enabled),
             signer_device_id: "dev-1".into(),
             ..Default::default()
-        };
-        // As the window signs it: a flow in force is replaced by its own hash, any other is added.
-        if let Some((v1::FlowState::Enabled | v1::FlowState::BudgetSpent, sha)) = self.flow_now() {
-            statement.replaces_flow_sha256 = sha;
         }
-        let message = agora_protocol::flow::message_v2_of(&statement);
-        statement.signature = self.world.ground.owner.sign(&message);
-        self.world.command(Cmd::FlowEnable(v1::FlowEnable {
-            expected_team_version: self.version,
-            statement: Some(statement),
+    }
+
+    /// The owner names the agent `name` as the developer: gives the run it has now the specialist's role, made at the first time, and
+    /// enables `flow` pinned to it (ADR-0185).
+    fn enable_naming(&mut self, flow: &str, name: &str) {
+        use v1::specialist_request::Action;
+        let read = self.specialists(Action::Read(true));
+        if read.definitions.is_empty() {
+            self.specialists(Action::Create(v1::SpecialistDefinition {
+                role: None,
+                name: "Engines".into(),
+                icon: "code".into(),
+                base: TeamRole::Developer as i32,
+                instructions: "Look after the engines.".into(),
+            }));
+        }
+        let role = self.specialists(Action::Read(true)).definitions[0].role;
+        let live = self.live(self.key(name)).unwrap();
+        let (node, agent) = self.key(name).split_once('/').unwrap();
+        let agent = v1::TeamAgentIdentity {
+            node_id: node.into(),
+            agent_id: agent.into(),
+            first_run_id: live.first_run_id,
+        };
+        self.specialists(Action::Assign(v1::SpecialistAssignment {
+            agent: Some(agent.clone()),
+            run_id: live.run_id.clone(),
+            role,
         }));
+        let mut statement = self.statement(flow, TeamRole::Reviewer, None);
+        statement.bindings[0].to = Some(v1::flow_role_binding::To::Agent(agent));
+        // The message is made only of a statement whose shape is whole.
+        statement.signature = vec![0; 64];
+        let mut enable = v1::SpecialistFlowEnable {
+            statement: Some(statement),
+            pins: vec![v1::SpecialistFlowBinding {
+                slot: "developer".into(),
+                role,
+                run_id: live.run_id,
+            }],
+            expected_team_version: self.version,
+        };
+        let message = agora_protocol::flow::specialist_message(&enable, server::now_ms()).unwrap();
+        enable.statement.as_mut().unwrap().signature = self.world.ground.owner.sign(&message);
+        self.world.command(Cmd::SpecialistFlowEnable(enable));
         self.version += 1;
+    }
+
+    /// The owner's word about the project's specialists, and the catalogue after it.
+    fn specialists(&mut self, action: v1::specialist_request::Action) -> v1::SpecialistCatalogue {
+        let said = self
+            .world
+            .command(Cmd::SpecialistRequest(v1::SpecialistRequest {
+                project_id: self.project.into(),
+                expected_team_version: self.version,
+                action: Some(action),
+            }));
+        let v1::command_ok::Result::SpecialistCatalogue(catalogue) = said else {
+            panic!("not a catalogue: {said:?}");
+        };
+        self.version = catalogue.team_version;
+        catalogue
+    }
+
+    /// The agent `key` as the hub shows it, once its first run and its run are known.
+    fn live(&self, key: &str) -> Option<v1::AgentSnapshot> {
+        let agents = self.world.served.get().snapshot().agents;
+        agents
+            .into_iter()
+            .find(|a| a.agent_id == key && a.first_run_id.len() == 16 && a.run_id.len() == 16)
+    }
+
+    /// The process of the agent `name` ends without anybody's word, and its machine starts it again: the same agent on another run.
+    fn crash(&mut self, name: &str) {
+        let key = self.key(name).to_string();
+        let (machine, agent) = key.split_once('/').unwrap();
+        let on = self.world.machine(machine);
+        let before = self.live(&key).unwrap().run_id;
+        let id = agora_core::AgentId::new(agent);
+        let pid = {
+            let s = on.node.supervisor.lock().unwrap();
+            s.terminal(&id).unwrap().pid()
+        };
+        agora_platform::terminate_process(pid).unwrap();
+        wait("the agent on another run", || {
+            self.live(&key).is_some_and(|a| a.run_id != before)
+        });
     }
 
     /// The newest word of the hub about the row's flow: its state and hash.
@@ -490,6 +582,15 @@ impl<'a> Row<'a> {
             })
             .rfind(|f| f.project_id == self.project)
             .map(|f| (f.state(), f.flow_sha256))
+    }
+
+    /// The leader is told that the flow's time is over.
+    fn hears_of_the_end(&mut self) {
+        wait("the leader told of the end", || {
+            let told = self.hand("lead").flow_notices();
+            told.iter()
+                .any(|t| t.contains("the time its owner allowed is over"))
+        });
     }
 
     /// The owner stops the flow.
@@ -1055,6 +1156,35 @@ fn the_developer_ends(world: &World) -> Row<'_> {
     row
 }
 
+/// t-15835: a flow that names its developer, whose process ends and is started again while the check of its work runs: that check is
+/// ended and the flow waits for the owner, who names the same agent as it runs now. The check is made again and the flow goes on.
+fn the_named_agent_is_restarted(world: &World) -> Row<'_> {
+    let mut row = Row::new(world, "restarted", AGENTS);
+    row.enable_naming(&without_review(), "dev");
+    let card = row.add("One");
+    row.typed("dev", &card, 1);
+    let hold = row.hold_checks();
+    row.hand("dev").report(&card);
+    wait("the check running", || row.checks_run() == 1);
+    row.crash("dev");
+    row.pauses_once(&card, REFUSED);
+    row.lost = 1;
+    std::fs::remove_file(hold).unwrap();
+    // The owner confirms the role for the run it has now, then the flow. The restart changed the team: read it again first.
+    row.specialists(v1::specialist_request::Action::Read(true));
+    let dev = row.key("dev").to_string();
+    row.set_role(&dev, TeamRole::Developer);
+    row.enable_naming(&without_review(), "dev");
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    wait("the leader told of the end", || {
+        row.hand("lead").flow_notices().len() > 1
+    });
+    assert_eq!(row.hand("lead").flow_notices()[1..], [ALL_THE_WAY]);
+    row.closing_look();
+    row
+}
+
 /// The long row: five cards in one project, one after the other: one plain, one its review gives back, one that fails its check, one
 /// handed on to the other developer, one archived while its review is out.
 fn five_cards(world: &World) -> Row<'_> {
@@ -1267,6 +1397,9 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
         std::thread::sleep(std::time::Duration::from_secs(1));
         world.command(to_do(row.project, card.clone()));
     } else if how != LetGo::Confirmed {
+        if how == LetGo::Expiry {
+            row.hears_of_the_end();
+        }
         row.holds_for_ms = 60 * 60 * 1000;
         row.enable(&flow);
     }
@@ -1311,6 +1444,7 @@ const ROWS: &[(&str, Body)] = &[
     ("inside", handed_on_to_a_developer),
     ("outside", handed_on_to_somebody_else),
     ("ended", the_developer_ends),
+    ("restarted", the_named_agent_is_restarted),
     ("five", five_cards),
     ("paused", the_checks_machine_is_paused),
     ("queue-stop", stopped_with_a_give_queued),

@@ -334,8 +334,10 @@ if such an edge asks for one, as untrusted output; `TaskDispatch` itself carries
 A check (S3d-4b) is stored as sent, with the steps the run took to it, and then goes as `FlowCheckRun` to the machine of the agent the
 run gave its task to, only one that agreed on `flow.shared.v1` (none: the check waits, said once in the log). That machine runs it only
 for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). The owner enabling the same flow again keeps that record
-(t-15822): it counts while the new statement and the team bind that very agent on the machine, for a pinned flow only while it pins the same
-run. A Stop or the end date drops it. Its result, taken once and only for that check, moves
+(t-15822): it counts while the new statement and the team bind that very agent on the machine. Which run of it may
+hold a pinned flow's check is judged by the owner's statement in force, at the check's start and while it runs (an
+agent it names without a pin may hold it on any run), so fresh pins confirm an
+agent that was restarted (ADR-0185, t-15835). A Stop or the end date drops it. Its result, taken once and only for that check, moves
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
 by itself, and the owner enabling the flow again resumes it. An answer the hub's store does not take (a full disk) is kept in memory

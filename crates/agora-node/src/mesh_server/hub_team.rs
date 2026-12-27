@@ -116,11 +116,10 @@ pub(crate) struct FlowGiven {
     /// written before it, which goes with that statement.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub first_run: String,
-    /// t-15822: the run (hex) the flow's statement pinned the agent to at the give, empty for none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub pinned: String,
-    /// t-15822: the owner enabled the flow again since: the give counts only while the statement kept now still binds the agent, and to
-    /// the same pinned run.
+    /// t-15835: the flow named its agents with pins (ADR-0185) at the give. The run they pinned is not kept: the pins in force judge the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_pins: bool,
+    /// t-15822: the owner enabled the flow again since: the give counts only while the statement kept now still binds the agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carried: bool,
 }
@@ -201,11 +200,9 @@ pub(crate) fn bound_to_slot(
     }
 }
 
-/// t-15822: the run (hex) the kept flow record `record` pins `agent` of `node` to; empty for none.
-fn pinned_in(record: &[u8], node: &str, agent: &str) -> String {
-    agora_protocol::flow::record_parts(record)
-        .and_then(|(_, enable)| Some(hex(pinned_run_of(&enable?, node, agent)?)))
-        .unwrap_or_default()
+/// Whether the kept flow record `record` is an enable with pins (ADR-0185).
+fn has_pins(record: &[u8]) -> bool {
+    agora_protocol::flow::record_parts(record).is_some_and(|(_, enable)| enable.is_some())
 }
 
 /// The most gives of one kept flow remembered.
@@ -807,7 +804,8 @@ impl HubTeams {
     /// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the agent this node recorded giving card `task` of `project` to under the flow
     /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word. t-15822: a give made before
     /// the owner enabled the flow again counts only while that newer statement and the team kept now bind the agent, on this node, to
-    /// a slot of the flow.
+    /// a slot of the flow. t-15835: which run the agent may hold the check in is not judged here but by the pins in force
+    /// ([`super::MeshServer::holds_pinned_run`]), as the check starts and while it runs, so fresh pins confirm a restarted agent.
     pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
         let kept = self.kept(project)?;
         // The flows kept, ordinary or pinned (ADR-0185 step 09b; ADR-0169 Amendment D: any of them): the holder a check runs for is the
@@ -821,10 +819,8 @@ impl HubTeams {
         let node = self.grants.node_id();
         let bound =
             |slot: &str| bound_to_slot(s, &kept.members, slot, node, &g.agent, &g.first_run);
-        (!g.carried
-            || pinned_in(record, node, &g.agent) == g.pinned
-                && s.bindings.iter().any(|b| bound(&b.slot)))
-        .then_some(g.agent)
+        (!g.carried || has_pins(record) == g.by_pins && s.bindings.iter().any(|b| bound(&b.slot)))
+            .then_some(g.agent)
     }
 
     /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
@@ -860,7 +856,7 @@ impl HubTeams {
             agent: agent.to_owned(),
             flow: hex(sha256),
             first_run: first_run.to_owned(),
-            pinned: pinned_in(record, self.grants.node_id(), agent),
+            by_pins: has_pins(record),
             carried: false,
         };
         let mut after = before.clone();
@@ -2260,10 +2256,10 @@ if_false = { to = "give", tail = true, max = 1 }
         assert_eq!(holder(&t, "t-1"), None, "stopped, then started");
     }
 
-    /// t-15822: a pinned flow enabled again keeps a give only for an agent it pins to the same run as before, and none across an ordinary
-    /// enable of the same flow.
+    /// t-15822, t-15835: a pinned flow enabled again keeps a give for the agent it still names, on whatever run it pins now, and none across
+    /// an ordinary enable of the same flow.
     #[test]
-    fn a_pinned_flow_enabled_again_keeps_the_gives_of_the_same_pinned_run_only() {
+    fn a_pinned_flow_enabled_again_keeps_the_gives_of_the_agents_it_names() {
         let hour = NOW + 60 * 60 * 1000;
         let owner = key();
         let held = |tag: &str, again: &dyn Fn(&HubTeams)| {
@@ -2298,7 +2294,7 @@ if_false = { to = "give", tail = true, max = 1 }
             }
         };
         assert_eq!(held("pins-same", &pinned(7)).as_deref(), Some("dev"));
-        assert_eq!(held("pins-moved", &pinned(8)), None);
+        assert_eq!(held("pins-moved", &pinned(8)).as_deref(), Some("dev"));
         let ordinary = |t: &HubTeams| {
             t.take_flow(&flow_statement(&owner, "d1", 3, b"one", hour), NOW)
                 .unwrap();
