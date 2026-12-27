@@ -7,8 +7,8 @@
 //!   on Windows the few variables programs find their own files by ([`agora_platform::check_env`]) and the flow's own variables.
 //!   No input.
 //! - The agent's own confinement when the agent is confined; where that cannot be enforced, the check does not run.
-//! - A time limit: past it the whole process tree is ended and the output dropped. The tree is ended after a normal exit too, so
-//!   nothing it started stays behind.
+//! - A time limit: past it the output is dropped. Exit, timeout and Stop end the check's group or job. On macOS the node
+//!   also ends descendants it observed and can still identify. A child reparented before observation may be missed.
 //! - All output is read (a full pipe never stops the check), and the last [`KEPT_OUTPUT`] bytes are kept: the declared metric is
 //!   read from them, and their last [`MAX_TAIL`] bytes, with the node's known secret values replaced first, are the untrusted tail.
 
@@ -323,28 +323,43 @@ fn run_timed(
     };
     let limit = check.timeout.min(MAX_TIMEOUT);
     let began = awake();
+    let mut children = agora_platform::CheckChildren::new(&child);
+    let mut next_look = Duration::from_millis(500);
     let status = loop {
         while let Ok(chunk) = rx.try_recv() {
             kept.push(&chunk);
         }
         if stop.load(Ordering::SeqCst) {
-            agora_platform::kill_tree(&mut child, &tree);
-            return Ended::Stopped;
+            break Err(Ended::Stopped);
         }
         match agora_platform::try_wait_tree(&mut child, &tree) {
-            Ok(Some(s)) => break s,
-            Ok(None) if awake().saturating_sub(began) >= limit => {
-                agora_platform::kill_tree(&mut child, &tree);
-                return Ended::Timeout {
-                    limit_s: limit.as_secs(),
-                };
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) => {
+                let elapsed = awake().saturating_sub(began);
+                if elapsed >= limit {
+                    break Err(Ended::Timeout {
+                        limit_s: limit.as_secs(),
+                    });
+                }
+                if elapsed >= next_look {
+                    children.observe();
+                    next_look = elapsed.saturating_add(Duration::from_secs(2));
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => {
-                agora_platform::kill_tree(&mut child, &tree);
-                return Ended::Refused(Refused::Start);
-            }
+            Err(_) => break Err(Ended::Refused(Refused::Start)),
         }
+    };
+    // After a normal exit the root is gone, but known children may have started
+    // more of their own. Otherwise read the tree before ending the group.
+    children.observe();
+    if status.is_err() {
+        agora_platform::kill_tree(&mut child, &tree);
+    }
+    children.end();
+    let status = match status {
+        Ok(s) => s,
+        Err(ended) => return ended,
     };
     // What the readers still hold comes for a moment, never waiting on a pipe something the check started may keep open.
     let until = Instant::now() + Duration::from_millis(500);
@@ -1323,6 +1338,172 @@ mod tests {
             Ended::Refused(Refused::Checkout)
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "macos")]
+    mod separate_session {
+        use super::*;
+        const HELPER: &str = "flow_checks::tests::separate_session::separate_session_helper";
+
+        fn spawn_role(role: &str) -> std::process::Child {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", HELPER])
+                .env("FLOW_TEST_ROLE", role)
+                .spawn()
+                .unwrap()
+        }
+
+        fn wait_for(marker: &str) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !Path::new(marker).exists() {
+                assert!(Instant::now() < deadline, "missing {marker}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        // Some roles deliberately exit before their child. Every sleeper is bounded.
+        #[test]
+        #[ignore = "started by the separate-session flow check tests"]
+        #[allow(clippy::zombie_processes)]
+        fn separate_session_helper() {
+            let role = std::env::var("FLOW_TEST_ROLE").unwrap();
+            match role.as_str() {
+                "child" | "a" | "b" => {
+                    agora_platform::start_new_session().unwrap();
+                    let pid = std::process::id();
+                    assert!(agora_platform::leads_session(pid));
+                    let started = agora_platform::process_start_time(pid).unwrap();
+                    std::fs::write("ready.tmp", format!("{pid} {started}")).unwrap();
+                    std::fs::rename("ready.tmp", if role == "b" { "ready-b" } else { "ready" })
+                        .unwrap();
+                    if role == "a" {
+                        wait_for("adopted");
+                        spawn_role("b").wait().unwrap();
+                    } else {
+                        std::thread::sleep(Duration::from_secs(8));
+                    }
+                }
+                "nested" | "last" => {
+                    assert!(spawn_role("middle").wait().unwrap().success());
+                    std::fs::write("adopted", "").unwrap();
+                    wait_for("ready-b");
+                    if role == "nested" {
+                        std::thread::sleep(Duration::from_millis(2600));
+                    }
+                }
+                "exit" | "late" | "middle" => {
+                    if role == "late" {
+                        std::thread::sleep(Duration::from_secs(3));
+                    }
+                    let _child = spawn_role(if role == "middle" { "a" } else { "child" });
+                    wait_for("ready");
+                    std::thread::sleep(Duration::from_millis(if role == "late" {
+                        2600
+                    } else {
+                        1150
+                    }));
+                }
+                "stop" | "timeout" => {
+                    spawn_role("child").wait().unwrap();
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        fn separate_session_end(mode: &str) {
+            let d = temp(mode);
+            let mut c = check(vec![
+                std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "--ignored".into(),
+                "--exact".into(),
+                HELPER.into(),
+            ]);
+            c.env.push(("FLOW_TEST_ROLE".into(), mode.into()));
+            c.timeout = Duration::from_secs(if matches!(mode, "late" | "nested" | "last") {
+                12
+            } else {
+                4
+            });
+            let stop = AtomicBool::new(false);
+            let result = std::thread::scope(|scope| {
+                if mode == "stop" {
+                    scope.spawn(|| {
+                        let until = Instant::now() + Duration::from_secs(3);
+                        while !d.join("ready").exists() && Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        stop.store(true, Ordering::SeqCst);
+                    });
+                }
+                run(&c, &here(&d), &plain, &stop)
+            });
+            let identity = |marker: &str| {
+                let value =
+                    std::fs::read_to_string(d.join(marker)).expect("child started its session");
+                let (pid, start) = value.split_once(' ').unwrap();
+                (pid.parse::<u32>().unwrap(), start.parse::<u64>().unwrap())
+            };
+            let mut children = vec![identity("ready")];
+            if matches!(mode, "nested" | "last") {
+                children.push(identity("ready-b"));
+            }
+            let alive = || {
+                children
+                    .iter()
+                    .any(|&(pid, start)| agora_platform::process_start_time(pid) == Some(start))
+            };
+            let until = Instant::now() + Duration::from_secs(1);
+            while alive() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let survived = alive();
+            // On a regression let the bounded helper finish, without signalling a PID from a file.
+            let until = Instant::now() + Duration::from_secs(9);
+            while alive() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            match mode {
+                "exit" | "late" | "nested" | "last" => assert_eq!(ran(result).exit_status, 0),
+                "timeout" => assert_eq!(result, Ended::Timeout { limit_s: 4 }),
+                "stop" => assert_eq!(result, Ended::Stopped),
+                _ => unreachable!(),
+            }
+            assert!(
+                !survived,
+                "{mode}: descendant still running after check ended"
+            );
+        }
+
+        #[test]
+        fn separate_session_child_born_just_before_exit_ends_on_the_final_reading() {
+            separate_session_end("last");
+        }
+
+        #[test]
+        fn separate_session_child_born_after_its_parent_was_reparented_ends_on_exit() {
+            separate_session_end("nested");
+        }
+
+        #[test]
+        fn separate_session_child_started_after_three_seconds_ends_on_exit() {
+            separate_session_end("late");
+        }
+
+        #[test]
+        fn separate_session_child_ends_on_exit() {
+            separate_session_end("exit");
+        }
+        #[test]
+        fn separate_session_child_ends_on_timeout() {
+            separate_session_end("timeout");
+        }
+        #[test]
+        fn separate_session_child_ends_on_stop() {
+            separate_session_end("stop");
+        }
     }
 
     // The test executable plays both the check and its descendant. No shell, external

@@ -390,8 +390,12 @@ own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes
 - **Confinement.** When the task holder runs confined (ADR-0047), the check runs under the same confinement. Where this machine cannot
   put it on a command the check does not run (`confinement`): never unconfined in its place. On Windows this is every confined agent's
   check in phase (a), since there the confinement is put on an agent's terminal only.
-- **Time.** At most `timeout_s`. Past it the check and everything it started are ended and its output is dropped (`flow.check_timeout`
-  `limit_s`). Whatever the check started is ended after a normal exit too.
+- **Time.** At most `timeout_s`. Past it the check ends and its output is dropped (`flow.check_timeout`, `limit_s`).
+  Long-lived helpers started by the check, such as build servers, also shut down with it.
+  On exit, timeout or Stop the node ends the process group on Unix or the job on Windows. On macOS it also tracks up to 256
+  descendants, first after half a second and then every two seconds, with a final look at exit, timeout or Stop. A child
+  in another session can still be ended if the node observed its ancestry and can verify its identity again. A child that
+  leaves the group and is reparented before it is observed can survive. The node leaves uncertain identities alone.
 - **Output.** All of it is read, so a full pipe never holds the check, and its last 64 KiB are kept. The metric is read from them (the
   number after the last `after` text: an optional sign, digits and an optional fraction, after spaces or tabs). The tail is their last
   4 KiB: the node's known secret values are replaced first, over the 64 KiB (so a secret cut in half at the edge never shows), then

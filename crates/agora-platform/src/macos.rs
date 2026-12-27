@@ -3911,6 +3911,129 @@ pub(crate) fn kill_process_if_same(
     )
 }
 
+/// Remember only descendants observed below the running check. A name, time or
+/// process group alone cannot establish that the check started a process.
+pub(crate) struct CheckChildren {
+    root: u32,
+    started: Option<u64>,
+    seen: std::collections::BTreeSet<(u32, u64)>,
+    incomplete: bool,
+}
+
+impl CheckChildren {
+    pub(crate) fn new(root: u32) -> Self {
+        let (started, incomplete) = match running_record(root) {
+            Ok(r) if r.parent == std::process::id() && r.started != 0 => (Some(r.started), false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (None, false),
+            _ => (None, true),
+        };
+        Self {
+            root,
+            started,
+            seen: Default::default(),
+            incomplete,
+        }
+    }
+
+    // A process exiting between readings is ordinary. Only a failed inspection
+    // leaves us unsure whether work remains.
+    fn same(pid: u32, birth: u64, incomplete: &mut bool) -> bool {
+        match running_record(pid) {
+            Ok(r) => r.started == birth,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => {
+                *incomplete = true;
+                false
+            }
+        }
+    }
+
+    pub(crate) fn observe(&mut self) {
+        let Some(started) = self.started else { return };
+        self.seen
+            .retain(|&(pid, birth)| Self::same(pid, birth, &mut self.incomplete));
+        // An observed child may have outlived its parent and started a new family
+        // since the previous observation. Walk it even if the root cannot reach it.
+        let mut pending = Vec::with_capacity(self.seen.len() + 1);
+        pending.extend(self.seen.iter().copied());
+        pending.push((self.root, started));
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some((parent, birth)) = pending.pop() {
+            if !visited.insert((parent, birth)) || !Self::same(parent, birth, &mut self.incomplete)
+            {
+                continue;
+            }
+            let kids = match children(parent) {
+                Ok(kids) => kids,
+                Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
+                Err(_) => {
+                    self.incomplete = true;
+                    continue;
+                }
+            };
+            for pid in kids {
+                if pid <= 1 || pid == self.root || pid == std::process::id() {
+                    continue;
+                }
+                let child = match running_record(pid) {
+                    Ok(r) => r,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => {
+                        self.incomplete = true;
+                        continue;
+                    }
+                };
+                // The PPID and start time came from one kernel record. The process named
+                // by that PPID must still be the same parent on the far side of the read.
+                if child.parent != parent || !Self::same(parent, birth, &mut self.incomplete) {
+                    continue;
+                }
+                if child.started == 0 {
+                    self.incomplete = true;
+                    continue;
+                }
+                if self.seen.len() >= 256 && !self.seen.contains(&(pid, child.started)) {
+                    self.incomplete = true;
+                    return;
+                }
+                self.seen.insert((pid, child.started));
+                pending.push((pid, child.started));
+            }
+        }
+    }
+
+    pub(crate) fn end(mut self) {
+        if self.seen.is_empty() && !self.incomplete {
+            return;
+        }
+        let ops = SingleOps {
+            token_of: &process_audit_token,
+            by_token: signal_with_audit_token(),
+        };
+        for (pid, started) in self.seen {
+            if !Self::same(pid, started, &mut self.incomplete) {
+                continue;
+            }
+            // No fallback to a bare PID or a process group. The token must still name
+            // the observed child when the kernel acts, even if its parent has gone.
+            if !matches!(
+                kill_single(
+                    pid as libc::pid_t,
+                    || start_time(pid) == Some(started),
+                    &ops
+                ),
+                Some(Ok(true))
+            ) && Self::same(pid, started, &mut self.incomplete)
+            {
+                self.incomplete = true;
+            }
+        }
+        if self.incomplete {
+            eprintln!("agora-platform: flow check descendant cleanup incomplete");
+        }
+    }
+}
+
 /// What `<sys/proc_info.h>` says of a socket descriptor (`struct socket_fdinfo`, 792 bytes: a 24-byte `proc_fileinfo`, then a 768-byte
 /// `socket_info`), read as bytes at the offsets the header gives (checked against the system's header with `offsetof`; `libc` has no
 /// binding for it). The Mac's header is stable across the releases this builds for, and a result that does not fit is skipped.
@@ -4398,6 +4521,45 @@ mod member_tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    #[test]
+    fn check_children_a_reaped_root_does_not_make_the_final_reading_incomplete() {
+        let mut root = Scratch(
+            std::process::Command::new("/bin/sleep")
+                .arg("15")
+                .spawn()
+                .unwrap(),
+        );
+        let mut tracked = CheckChildren::new(root.0.id());
+        assert!(tracked.started.is_some());
+        root.0.kill().unwrap();
+        root.0.wait().unwrap();
+        tracked.observe();
+        assert!(!tracked.incomplete);
+    }
+
+    #[test]
+    fn check_children_leave_a_reused_pid_and_an_unrelated_process_alone() {
+        let sleep = || {
+            Scratch(
+                std::process::Command::new("/bin/sleep")
+                    .arg("15")
+                    .spawn()
+                    .unwrap(),
+            )
+        };
+        let mut root = sleep();
+        let mut other = sleep();
+        let mut tracked = CheckChildren::new(root.0.id());
+        tracked.observe();
+        assert!(tracked.seen.is_empty());
+        let pid = other.0.id();
+        let started = start_time(pid).unwrap();
+        tracked.seen.insert((pid, started.wrapping_add(1)));
+        tracked.end();
+        assert!(other.0.try_wait().unwrap().is_none());
+        assert!(root.0.try_wait().unwrap().is_none());
     }
 
     /// The kernel side, on a scratch process: a token whose process generation no longer matches (a reused PID) is

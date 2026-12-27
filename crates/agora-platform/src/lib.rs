@@ -8518,6 +8518,35 @@ pub fn start_piped_through_holder_with_step(
     }
 }
 
+/// The descendants of one flow check that may outlive its process group. The caller still
+/// uses `try_wait_tree` and `kill_tree` for the process group or Windows job.
+pub struct CheckChildren {
+    #[cfg(target_os = "macos")]
+    inner: macos::CheckChildren,
+}
+
+impl CheckChildren {
+    /// Start tracking while the check is still our unreaped child.
+    pub fn new(_child: &std::process::Child) -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            inner: macos::CheckChildren::new(_child.id()),
+        }
+    }
+
+    /// Read the check and its known descendants, including any that outlived it.
+    pub fn observe(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.inner.observe();
+    }
+
+    /// Finish the descendants identified while the check was running.
+    pub fn end(self) {
+        #[cfg(target_os = "macos")]
+        self.inner.end();
+    }
+}
+
 /// [`try_wait_group`] for a child of [`start_piped_tree`]: once it has ended, what is left of its tree is ended too (Windows: the
 /// job; Unix: its process group, before it is collected).
 pub fn try_wait_tree(
