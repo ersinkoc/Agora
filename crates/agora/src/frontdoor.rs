@@ -683,9 +683,10 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     } else {
         up(say, &h, &m, resume)
     };
-    if let Err(code) = started {
-        return code;
-    }
+    let in_job = match started {
+        Ok(in_job) => in_job,
+        Err(code) => return code,
+    };
     // The same invocation starts a stopped service. Only a listener still at its old address needs a restart.
     if listen_changed {
         let addr = [("addr", m.hub_listen.as_str().into())];
@@ -719,14 +720,14 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     }
     let ui = ui.unwrap_or(m.ui);
     if ui == Ui::Desktop {
-        return open_desktop(say, &h, &m);
+        return open_desktop(say, &h, &m, in_job);
     }
     // M7.6: a machine that joined a hub elsewhere opens the hub's panel through its node, as `agora web` does there (ADR-0056
     // Amendment A); it runs while the panel does.
     if opens_hubs_panel(&m, ui) {
         return crate::panelcmd::panel(say);
     }
-    open(say, &h, &m, ui)
+    open(say, &h, &m, ui, in_job)
 }
 
 /// Whether the front door's window on this machine is the hub's panel: the browser is the interface and the machine runs a node and
@@ -831,13 +832,14 @@ pub fn web(say: &Say) -> ExitCode {
         settings_error(say, &h);
         return ExitCode::from(1);
     };
-    if let Err(code) = up(say, &h, &m, None) {
-        return code;
-    }
+    let in_job = match up(say, &h, &m, None) {
+        Ok(in_job) => in_job,
+        Err(code) => return code,
+    };
     if !m.has("hub") && m.has("node") {
         return crate::panelcmd::panel(say);
     }
-    open(say, &h, &m, Ui::Web)
+    open(say, &h, &m, Ui::Web, in_job)
 }
 
 /// `agora desktop` (ADR-0048 Amendment F): `agora web` with the installed desktop app instead of the browser, on this machine's hub or,
@@ -848,10 +850,11 @@ pub fn desktop(say: &Say) -> ExitCode {
         settings_error(say, &h);
         return ExitCode::from(1);
     };
-    if let Err(code) = up(say, &h, &m, None) {
-        return code;
-    }
-    open_desktop(say, &h, &m)
+    let in_job = match up(say, &h, &m, None) {
+        Ok(in_job) => in_job,
+        Err(code) => return code,
+    };
+    open_desktop(say, &h, &m, in_job)
 }
 
 /// Where the desktop app gets its releases from: the page beside the binaries `agora update` fetches.
@@ -891,9 +894,9 @@ fn desktop_args(hub: &str, ca: &Path) -> Vec<std::ffi::OsString> {
 
 /// Opens the installed desktop app on [`desktop_hub`], saying the CA's fingerprint the app shows, so the person can compare them. No app
 /// found, or none that started: says where to get it, and opens the browser as `agora web` does.
-fn open_desktop(say: &Say, home: &Path, m: &Machine) -> ExitCode {
+fn open_desktop(say: &Say, home: &Path, m: &Machine, in_job: InJob) -> ExitCode {
     let Some((hub, ca)) = desktop_hub(home, m) else {
-        say.out(key!("frontdoor-running"), &[]);
+        say.out(running_key(in_job), &[]);
         return ExitCode::SUCCESS;
     };
     let fingerprint = std::fs::read_to_string(&ca)
@@ -929,7 +932,7 @@ fn open_desktop(say: &Say, home: &Path, m: &Machine) -> ExitCode {
         ),
     }
     if m.has("hub") {
-        open(say, home, m, Ui::Web)
+        open(say, home, m, Ui::Web, in_job)
     } else {
         crate::panelcmd::panel(say)
     }
@@ -1038,18 +1041,18 @@ fn failed(say: &Say, reason: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-fn open(say: &Say, home: &Path, m: &Machine, ui: Ui) -> ExitCode {
+fn open(say: &Say, home: &Path, m: &Machine, ui: Ui, in_job: InJob) -> ExitCode {
     let (Some(addr), true) = (hub_addr(home, m), m.has("hub")) else {
         // A machine that joined a hub elsewhere has nothing to open here: its window is the hub's.
-        say.out(key!("frontdoor-running"), &[]);
+        say.out(running_key(in_job), &[]);
         return ExitCode::SUCCESS;
     };
     match ui {
         Ui::None => {
-            say.out(key!("frontdoor-running"), &[]);
+            say.out(running_key(in_job), &[]);
             ExitCode::SUCCESS
         }
-        Ui::Desktop => open_desktop(say, home, m),
+        Ui::Desktop => open_desktop(say, home, m, in_job),
         Ui::Tui => crate::tuicmd::tui(
             say,
             &Opts {
@@ -1618,8 +1621,28 @@ pub(crate) fn ensure(
     m: &Machine,
     role: Role,
     resume: Option<bool>,
-) -> Result<(), ExitCode> {
+) -> Result<InJob, ExitCode> {
     bring_up(say, home, m, role, resume).map_err(|e| e.said(say, m))
+}
+
+/// t-15858: whether a role started now could not leave the job of the terminal that started it (Windows), so it ends when that terminal
+/// closes. The last line then keeps that warning instead of promising it keeps running.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct InJob(pub(crate) bool);
+
+impl InJob {
+    fn or(self, other: InJob) -> InJob {
+        InJob(self.0 || other.0)
+    }
+}
+
+/// The last line of a start: that Agora runs, and, after a start that stayed in its terminal's job, that it ends with that terminal.
+fn running_key(in_job: InJob) -> &'static str {
+    if in_job.0 {
+        key!("frontdoor-running-in-job")
+    } else {
+        key!("frontdoor-running")
+    }
 }
 
 /// Why [`bring_up`] did not bring a role up.
@@ -1674,7 +1697,7 @@ fn bring_up(
     m: &Machine,
     role: Role,
     resume: Option<bool>,
-) -> Result<(), NotUp> {
+) -> Result<InJob, NotUp> {
     let lock = role.lock(home);
     let log = role.log(home);
     let unheld = holder(home, role).is_none();
@@ -1685,6 +1708,7 @@ fn bring_up(
         return Err(NotUp::AddressTaken);
     }
     let mut started_here = false;
+    let mut in_job = InJob::default();
     if unheld && !answers {
         let mine = claim(&lock).map_err(|e| lock_failed(say, &lock, &e))?;
         if let Claim::Mine = mine {
@@ -1698,6 +1722,7 @@ fn bring_up(
                 .and_then(|mut c| agora_platform::spawn_detached(&mut c, &log))
                 .map(|d| {
                     if d.in_job {
+                        in_job = InJob(true);
                         // Windows: the terminal's job would not let it go, so closing that terminal ends it. Said here and in its log.
                         let text = say.text(
                             key!("frontdoor-in-job"),
@@ -1793,7 +1818,7 @@ fn bring_up(
         }
         // One found here that was just ending (its supervisor killed a moment ago) is no failed start: it is started now.
         if ended && !started_here {
-            return bring_up(say, home, m, role, resume);
+            return bring_up(say, home, m, role, resume).map(|j| j.or(in_job));
         }
         if ended || Instant::now() > end {
             say.err(
@@ -1828,22 +1853,23 @@ fn bring_up(
             return Err(ExitCode::from(1).into());
         }
     }
-    Ok(())
+    Ok(in_job)
 }
 
 /// Brings up what the machine remembers: the hub, the node's enrollment with it (the first time), the node, and waits until the node
 /// shows up at the hub.
 /// `resume`: `agora --resume ask|auto` for this run, passed to the node's supervisor (only a node started now uses it).
-fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), ExitCode> {
+fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<InJob, ExitCode> {
     prepare(say, home, m)?;
+    let mut in_job = InJob::default();
     if m.has("hub") {
-        ensure(say, home, m, Role::Hub, None)?;
+        in_job = in_job.or(ensure(say, home, m, Role::Hub, None)?);
     }
     if m.has("node") {
         if m.has("hub") && !crate::hubcli::link_dir().join("node-id").exists() {
             enroll_self(say, home, m)?;
         }
-        ensure(say, home, m, Role::Node, resume)?;
+        in_job = in_job.or(ensure(say, home, m, Role::Node, resume)?);
         if m.has("hub") {
             wait_linked(say, home, m)?;
         }
@@ -1851,21 +1877,32 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
     // ADR-0086 step 4: the standby copy, on a machine whose node is enrolled (`agora hub standby enable` lists it).
     // Optional: a standby that does not start is said (by `ensure`) and never keeps the window from opening.
     if m.has("standby") && crate::hubcli::link_dir().join("node-id").exists() {
-        let _ = ensure(say, home, m, Role::Standby, None);
+        if let Ok(j) = ensure(say, home, m, Role::Standby, None) {
+            in_job = in_job.or(j);
+        }
     }
-    Ok(())
+    Ok(in_job)
 }
 
 /// [`up`] at the end of a first run, whose port was chosen by looking (`free_port`): one that somebody else took before the hub listened
 /// is replaced by the next free one, in `m` and in its file. Only here: nobody has been given the address yet.
-fn first_up(say: &Say, home: &Path, m: &mut Machine, resume: Option<bool>) -> Result<(), ExitCode> {
+fn first_up(
+    say: &Say,
+    home: &Path,
+    m: &mut Machine,
+    resume: Option<bool>,
+) -> Result<InJob, ExitCode> {
     let mut chosen = m.clone();
+    let mut in_job = InJob::default();
     if chosen.has("hub") {
         prepare(say, home, &chosen)?;
         let mut left = FIRST_PORTS;
         loop {
             match bring_up(say, home, &chosen, Role::Hub, None) {
-                Ok(()) => break,
+                Ok(j) => {
+                    in_job = j;
+                    break;
+                }
                 Err(NotUp::AddressTaken) if left > 0 => {
                     left -= 1;
                     let next = chosen.hub_listen.parse::<SocketAddr>().ok().and_then(|a| {
@@ -1883,7 +1920,7 @@ fn first_up(say: &Say, home: &Path, m: &mut Machine, resume: Option<bool>) -> Re
         }
     }
     *m = chosen;
-    up(say, home, m, resume)
+    up(say, home, m, resume).map(|j| j.or(in_job))
 }
 
 /// How many times a first run goes on to another port.
@@ -3205,6 +3242,31 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    /// t-15858: a start whose role could not leave its terminal's job (Windows) never ends on the promise that Agora keeps running when the
+    /// window closes; its last line keeps the warning, in English and in Turkish. Any other start keeps the promise.
+    #[test]
+    fn a_start_held_in_its_terminals_job_is_never_promised_to_outlive_it() {
+        assert_eq!(running_key(InJob(false)), "frontdoor-running");
+        assert_ne!(running_key(InJob(true)), "frontdoor-running");
+        assert_eq!(InJob(false).or(InJob(true)), InJob(true));
+        assert_eq!(InJob(false).or(InJob(false)), InJob(false));
+        for (locale, promise) in [
+            ("en", "keeps running when you close"),
+            ("tr", "kapatsanız da"),
+        ] {
+            let say = Say(Catalog::for_locale(locale));
+            let promised = say.text(running_key(InJob(false)), &[]);
+            assert!(promised.contains(promise), "{locale}: {promised}");
+            let held = say.text(running_key(InJob(true)), &[]);
+            assert_ne!(
+                held,
+                running_key(InJob(true)),
+                "{locale}: the line is in the catalog"
+            );
+            assert!(!held.contains(promise), "{locale}: {held}");
+        }
     }
 
     #[test]

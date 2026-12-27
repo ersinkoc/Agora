@@ -1386,6 +1386,7 @@ frontdoor-not-ready = The { $role } did not start within { $seconds } s. What it
 frontdoor-node-still-starting = It is still starting. It may be waiting for a project folder that gives no answer, such as one on a network drive that is gone; then it goes on without that folder within a minute. `agora status` says when it runs.
 frontdoor-not-linked = This machine did not connect to its Agora service within { $seconds } s. What it wrote is in { $log }
 frontdoor-running = Agora is running on this machine. It keeps running when you close this window; `agora status` shows it, `agora down` stops it.
+frontdoor-running-in-job = Agora is running on this machine for now, but it ends when the terminal that started it closes, as said above. `agora status` shows it, `agora down` stops it.
 frontdoor-web-failed = Could not sign the browser in: { $reason }. Run `agora web` again; `agora status` shows whether Agora is running.
 frontdoor-web-opened = Opened Agora in your browser, signed in.
 frontdoor-web-url = Open this address in your browser to sign in (it works once, for 10 minutes; if it expired, run `agora web` again): { $url }

@@ -1300,6 +1300,7 @@ frontdoor-not-ready = { $role } { $seconds } sn içinde başlamadı. Yazdıklar�
 frontdoor-node-still-starting = Hâlâ açılıyor. Yanıt vermeyen bir proje klasörünü bekliyor olabilir (örneğin artık bağlı olmayan bir ağ sürücüsünde); öyleyse en geç bir dakika içinde o klasör olmadan devam eder. Ne zaman çalıştığını `agora status` söyler.
 frontdoor-not-linked = Bu makine { $seconds } sn içinde Agora'ya bağlanamadı. Yazdıkları: { $log }
 frontdoor-running = Agora bu makinede çalışıyor. Bu pencereyi kapatsanız da çalışmaya devam eder; `agora status` durumu gösterir, `agora down` durdurur.
+frontdoor-running-in-job = Agora şimdilik bu makinede çalışıyor, ancak yukarıda yazdığı gibi onu başlatan terminal kapanınca durur. `agora status` durumu gösterir, `agora down` durdurur.
 frontdoor-web-failed = Tarayıcıda oturum açılamadı: { $reason }. `agora web` komutunu yeniden çalıştırın; `agora status` Agora'nın çalışıp çalışmadığını gösterir.
 frontdoor-web-opened = Agora tarayıcınızda, oturum açılmış olarak açıldı.
 frontdoor-web-url = Oturum açmak için bu adresi tarayıcınızda açın (bir kez, 10 dakika geçerli; süresi dolduysa `agora web` komutunu yeniden çalıştırın): { $url }
