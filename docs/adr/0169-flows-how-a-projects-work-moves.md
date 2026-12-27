@@ -961,3 +961,39 @@ whole flow, or take the card back from that agent, to be sure.
   an agent can be in a turn when the give arrives.
 
 **Question for the maintainer.** May the hub relay the Stop of one card under the new capability `flow.stop_task.v1` (recommended)?
+
+## Amendment I (Proposed): the hub gives a card again whose prompt a restart lost
+
+Asked in t-15701 (2026-12-27).
+
+### Today
+
+A flow's give to a busy agent is claimed on the board and its prompt waits on the machine. When the node starts again in between, it gives
+the card back at that claim (t-15701). The hub reads every card given back alike: the run takes its `given_back` edge, by default
+Blocked and the leader told. So an update of a machine moves cards to Blocked although nobody said no to them. On a machine's own board
+the node knows the cause itself; the hub cannot: `DispatchFailureReason` says that the leader changed, the flow stopped, the give expired
+or the machine refused it, and nothing else.
+
+### Decision
+
+1. One new value: `DISPATCH_FAILURE_REASON_NOT_DELIVERED = 5`: the prompt never reached the agent, and nobody refused the task.
+2. A node sets it only at its start, for a give whose prompt it knows was not typed, and only toward a hub that offers
+   `task.not_delivered.v1`. To any other hub it says what it says today (unspecified).
+3. For a card a flow gave and that comes back with this reason at the run's own claim, the hub's run stands at that give again, with the
+   note it carried, and gives the card as any other: to an agent that is free now. At most three times for one card in one run; then the
+   `given_back` way, as today.
+4. The card's history shows "Agora restarted before the agent was told" for this reason. An older window shows its general line.
+
+### Not chosen
+
+- **Read "unspecified" as "not delivered".** A paste that failed and an agent that stopped are unspecified too, and a card nobody can be
+  given would go round.
+- **Keep the claim and type the prompt after the start.** The prompt would have to be on disk, and the agent may have moved on.
+
+### Tests, red first
+
+- Two machines, one hub: a give waits, the node starts again, the card is given once more and reaches the agent once; the fourth time it
+  goes to Blocked and the leader is told.
+- A hub without the capability, and a node without it: as today.
+
+**Question for the maintainer.** May the protocol get this one word?
