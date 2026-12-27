@@ -2413,6 +2413,20 @@ impl Boards {
             .board_task(project, task)
     }
 
+    /// The reviewer's reason of a review task a flow made for `task`, given back and not closed yet (t-15676).
+    pub(crate) fn flow_refused_review(
+        &self,
+        project: &str,
+        review: &str,
+        task: &str,
+    ) -> Option<String> {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)?
+            .flow_refused_review(project, review, task)
+    }
+
     pub(crate) fn take_back(
         &self,
         project: &str,

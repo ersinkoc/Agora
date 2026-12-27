@@ -1276,8 +1276,41 @@ impl MeshServer {
                         g.now_ms,
                     )?;
                 }
-                m.flow_dispatch(project, agent, task, note, tail)
-                    .map_err(|e| e.to_error(&limits))
+                // t-15676: work a reviewer gave back goes to its holder with the reviewer's reason, and that review is closed with
+                // it: the next report gets a review task of its own.
+                let refused = g
+                    .before
+                    .review_task
+                    .as_deref()
+                    .and_then(|r| Some((r, m.flow_refused_review(project, r, task)?)));
+                let prompt = m
+                    .flow_dispatch(
+                        project,
+                        agent,
+                        task,
+                        note,
+                        tail,
+                        refused.as_ref().map(|(r, why)| (*r, why.as_str())),
+                    )
+                    .map_err(|e| e.to_error(&limits))?;
+                if let Some((review, _)) = refused {
+                    // The work goes back all the same; a review that cannot be closed stays on the board.
+                    if let Err(e) = m.edit_board(
+                        project,
+                        "flow",
+                        v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                            task_id: review.to_owned(),
+                            archived: true,
+                        }),
+                        g.now_ms,
+                    ) {
+                        crate::log_line!(
+                            "flow: {project}: review {review} not closed ({:?})",
+                            e.code
+                        );
+                    }
+                }
+                Ok(prompt)
             },
         )?;
         Ok(DispatchClaim {

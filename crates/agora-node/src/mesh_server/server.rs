@@ -3907,24 +3907,18 @@ impl MeshServer {
                 agora_mesh::dispatch::TransferLines::default(),
                 limits.max_body_bytes,
             ),
-            // A signed flow can request just the check output, without a note.
-            None if retry
-                || (flow.is_some()
-                    && (reply["flow_note"].is_string()
-                        || reply["flow_check_tail"].is_string())) =>
-            {
-                flow_give_prompt(
-                    project,
-                    task_id,
-                    (&title, &detail),
-                    &reply,
-                    flow.as_ref()
-                        .and_then(|hash| self.hub_statements()?.give_statement(project, hash))
-                        .and_then(|statement| agora_core::flow::parse(&statement.flow).ok())
-                        .as_ref(),
-                    limits.max_body_bytes,
-                )
-            }
+            // Every give of a signed flow, with or without a note: a review's prompt must say that it is one (t-15676).
+            None if flow.is_some() => flow_give_prompt(
+                project,
+                task_id,
+                (&title, &detail),
+                &reply,
+                flow.as_ref()
+                    .and_then(|hash| self.hub_statements()?.give_statement(project, hash))
+                    .and_then(|statement| agora_core::flow::parse(&statement.flow).ok())
+                    .as_ref(),
+                limits.max_body_bytes,
+            ),
             None => agora_mesh::dispatch::build_prompt_with_note(
                 project,
                 task_id,
@@ -5427,7 +5421,8 @@ fn shared_checkpoint(v: &Value) -> Option<agora_core::task_transfer::TaskCheckpo
 /// the give and, when that edge keeps it, the failing check's output tail as untrusted data. The hub names them in its claim reply, but
 /// the note is shown only if it is one of the owner's signed edge notes of the flow in force (`kept`, the statement this node keeps
 /// when it is the very flow the give names), and the tail only if such an edge asks for one: a hub can choose among the owner's notes,
-/// never write its own words into the prompt.
+/// never write its own words into the prompt. `flow_reviews` is the task this one reviews, for a review a flow made. A refused review's
+/// reason (`flow_review_note`, of `flow_review_task`) is another agent's text and goes in as untrusted data, as the check's output does.
 pub(crate) fn flow_give_prompt(
     project: &str,
     task_id: &str,
@@ -5449,8 +5444,20 @@ pub(crate) fn flow_give_prompt(
         (said.is_none() || note.is_some())
             && edges().any(|edge| edge.tail && edge.note.as_deref() == note)
     });
+    let named = |key: &str| reply[key].as_str().filter(|id| !id.is_empty());
+    let refused = named("flow_review_task").zip(named("flow_review_note"));
     agora_mesh::dispatch::build_flow_prompt(
-        project, task_id, title, detail, None, note, tail, max_bytes,
+        project,
+        task_id,
+        title,
+        detail,
+        agora_mesh::dispatch::FlowExtras {
+            reviews: named("flow_reviews"),
+            note,
+            refused,
+            tail,
+        },
+        max_bytes,
     )
 }
 

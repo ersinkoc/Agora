@@ -196,7 +196,9 @@ an agent that acts without asking unless the statement names `include_skip_permi
 second per giver, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
 `TaskDispatched`. The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
 reason the card was given back with is cleared. The prompt is the task's, then the note the last edge carried in a block of its own
-(a check's output tail, from S3b-3c, in another, as untrusted data).
+(a check's output tail, from S3b-3c, in another, as untrusted data). Work a reviewer gave back carries the reviewer's reason too, in a
+block of untrusted data that names the review task (t-15676). When all does not fit, the check's output goes first, then the reason, then the
+note.
 
 - No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once). So does a
   review whose free agent did the work itself while another reviewer is busy (t-15712). A review its agent let go without a word goes to
@@ -222,7 +224,13 @@ reason the card was given back with is cleared. The prompt is the task's, then t
   runs, nothing is typed, a give in a structured agent's queue is held there, and nothing is paused or taken back.
 - **A give after the task was reported gives a review task** (t-6003 Q7(a), ADR-0155): the flow makes one for it, titled as the
   task, linked to it (`reviews`) and created by `flow`, written in one commit with the run that names it, then gives it as above. Its
-  prompt says which task it reviews. An agent that held the task never takes it: the slot's other agents come first, and with only
+  prompt says which task it reviews, that the work is done and not to be done again, and the reviewer's two answers: `task_complete`
+  passes the work, whatever its summary says (no step reads an agent's words); `task_release` with a reason sends it back along the
+  `wait`'s `given_back` edge, by default to Blocked. The give that returns the work closes (archives) the refused review task in the
+  same commit, its reason kept on it, and the next report gets a review task of its own (t-15676). A shared board is the same: the
+  hub's answer to the claim names the reviewed task (`flow_reviews`), the refused review (`flow_review_task`) and its reason
+  (`flow_review_note`); an older hub sends none, and the prompt then lacks only that. A refused claim closes no review. A review card a
+  person or an agent made by hand is given with its own words only. An agent that held the task never takes it: the slot's other agents come first, and with only
   such agents bound the run pauses (refused), the review task left open. A restart gives the review task the run made, never a
   second; one still open and given back by no one is given again at the next give of that step. The `wait` after it reads the review
   task's report. On a machine's board without Review, a back edge can reopen the reported task and give it again if that

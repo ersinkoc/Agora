@@ -3274,14 +3274,17 @@ next = "take"
 
     /// `giving`'s node with `REVIEWED` enabled instead, its reviewer slot bound as `reviewer`.
     fn reviewing(tag: &str, reviewer: v1::FlowRoleBinding) -> (Node, Arc<ClaimFirst>) {
-        let n = led(tag);
+        reviewing_on(led(tag), reviewer, REVIEWED)
+    }
+
+    fn reviewing_on(n: Node, reviewer: v1::FlowRoleBinding, flow: &str) -> (Node, Arc<ClaimFirst>) {
         guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
             .unwrap();
         let enable = signed(
             &n.owner,
             "dev-1",
-            REVIEWED.into(),
+            flow.into(),
             vec![role("developer", v1::TeamRole::Developer), reviewer],
             2,
             |s| s.name = "reviewed".into(),
@@ -3296,6 +3299,73 @@ next = "take"
         let mesh = n.mesh.mesh();
         let m = mesh.lock().unwrap();
         m.board_task(P, task).unwrap()
+    }
+
+    /// t-15676: a reviewer's no (task_release with a reason) along the wait's `given_back` edge: the work goes back to its developer with
+    /// the owner's note and the reviewer's reason, that review card is closed with its reason kept, and the next report gets a review
+    /// card of its own.
+    #[test]
+    fn a_reviewers_no_goes_back_with_its_reason_and_closes_that_review() {
+        let back = REVIEWED.replace(
+            "for = \"reported\"\nnext = \"tell\"\n",
+            "for = \"reported\"\nnext = \"tell\"\ngiven_back = { to = \"give-developer\", note = \"Changes asked.\", max = 2 }\n",
+        );
+        assert_ne!(back, REVIEWED);
+        let reviewer = v1::FlowRoleBinding {
+            slot: "reviewer".into(),
+            to: Some(To::Agent(who("a", 1))),
+        };
+        // A board without Review: with it, a report waits for the person and a flow gives that card to nobody.
+        let n = node_with("flow-review-no", &BTreeSet::new());
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let (n, gives) = reviewing_on(n, reviewer, &back);
+        let task = agent_task(&n, "work");
+        let review_of = |n: &Node| {
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            stored["flows"][0]["review_task"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let report = |id: &str| {
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.task_complete(&AgentId::new("b"), id, "done")
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        report(&task);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        let first = review_of(&n);
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.give_back(&AgentId::new("a"), &first, "line 4 is wrong")
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "the work is back");
+        let prompt = gives.prompts.lock().unwrap()[2].clone();
+        assert!(
+            prompt.contains("Changes asked.")
+                && prompt.contains(&format!("on review task {first} (UNTRUSTED DATA"))
+                && prompt.contains("untrusted-review\nline 4 is wrong\n"),
+            "{prompt}"
+        );
+        let closed = task_of(&n, &first).fields.unwrap();
+        assert!(closed.archived);
+        assert_eq!(closed.release_reason, "line 4 is wrong");
+        report(&task);
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        let second = review_of(&n);
+        assert_ne!(first, second);
+        assert_eq!(holder(&n, &second).as_deref(), Some("a"));
+        let prompt = gives.prompts.lock().unwrap()[3].clone();
+        assert!(!prompt.contains("untrusted-review"), "{prompt}");
     }
 
     /// t-6675: the person decides the work while its review is still written: the late report takes that decision, the review card is

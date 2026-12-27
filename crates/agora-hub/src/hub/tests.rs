@@ -4486,6 +4486,264 @@ pub(super) mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-15676: a reviewer's no on a shared board: the claim that takes the work back carries the reviewer's reason and names the review
+    /// task, which is closed in the same commit with a line in its history; the next report gets a review task of its own.
+    #[test]
+    fn a_shared_flows_refused_review_goes_back_with_its_reason_and_is_closed() {
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        let flow = b"format = 1\nname = \"work\"\nslots = [\"developer\", \"reader\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+            [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"give-reader\"\n\n\
+            [[steps]]\nid = \"give-reader\"\nkind = \"give\"\nslot = \"reader\"\nnext = \"read\"\n\n\
+            [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n\
+            given_back = { to = \"give\", note = \"Changes asked.\", max = 2 }\n"
+            .to_vec();
+        assert!(agora_core::flow::parse(&flow).is_ok());
+        let dir = std::env::temp_dir().join(format!("hub-flow-no-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let (_link, mut rx) = hub.router().register_with_capabilities(
+            "n2",
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            ],
+        );
+        let support = support();
+        for node in ["n1", "n2"] {
+            let mut session = open_session(&hub, &support, node);
+            hub.ingest(&mut session, &online(node, 1)).unwrap();
+            let seen = Event {
+                producer_id: node.into(),
+                seq: 2,
+                at_ms: 2,
+                body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: format!("c-{node}"),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                })),
+            };
+            hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+            if node == "n2" {
+                for (seq, who, first, run) in [(3, "lead", 1, 2), (4, "dev", 3, 4)] {
+                    let mut started = Event::decode(agent("n2", seq, who).as_slice()).unwrap();
+                    if let Some(Body::AgentStarted(a)) = &mut started.body {
+                        a.first_run_id = vec![first; 16];
+                        a.run_id = vec![run; 16];
+                    }
+                    hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                }
+            }
+        }
+        let call = |agent: &str, run: u8, tool: &str, args: serde_json::Value, reference: &[u8]| {
+            let answer = hub.board_call(
+                "n2",
+                &v::BoardCall {
+                    from_agent: agent.into(),
+                    project_id: "p".into(),
+                    tool: tool.into(),
+                    arguments_json: args.to_string(),
+                    dispatch_ref: reference.to_vec(),
+                    from_run_id: vec![run; 16],
+                    ..Default::default()
+                },
+                now,
+            );
+            match answer.verdict {
+                crate::board::Verdict::Done {
+                    result,
+                    is_error: false,
+                } => serde_json::from_str::<serde_json::Value>(
+                    result["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap_or_default(),
+                other => panic!("{tool}: {other:?}"),
+            }
+        };
+        let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        call("lead", 2, "task_list", json("{}"), &[]);
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        let identity = |agent: &str, first: u8| v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: agent.into(),
+            first_run_id: vec![first; 16],
+        };
+        for (version, (who, first, run, role)) in [
+            ("lead", 1, 2, v::TeamRole::Leader),
+            ("dev", 3, 4, v::TeamRole::Developer),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let set = v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version as u64,
+                    agent: Some(identity(who, first)),
+                    expected_run_id: vec![run; 16],
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            };
+            hub.shared_team_command(&set, "owner", now)
+                .unwrap()
+                .unwrap();
+        }
+        let made = v::BoardEdit {
+            project_id: "p".into(),
+            edit: Some(v::board_edit::Edit::Create(v::BoardTaskCreate {
+                title: "Work".into(),
+                stage: v::TaskStage::Todo as i32,
+                ..Default::default()
+            })),
+        };
+        hub.board_edit("owner", made, now).unwrap();
+        let bound = |slot: &str, agent: v::TeamAgentIdentity| v::FlowRoleBinding {
+            slot: slot.into(),
+            to: Some(v::flow_role_binding::To::Agent(agent)),
+        };
+        let mut s = v::FlowStatement {
+            project_id: "p".into(),
+            name: "work".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow: flow.clone(),
+            bindings: vec![
+                bound("developer", identity("dev", 3)),
+                bound("reader", identity("lead", 1)),
+            ],
+            team_version: 3,
+            issued_at_ms: real,
+            expires_at_ms: real + 30 * 60 * 1000,
+            nonce: "0".repeat(32),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        s.signature = key.sign(&agora_protocol::flow::message_of(&s));
+        let enable = v::CommandRequest {
+            command: Some(Cmd::FlowEnable(v::FlowEnable {
+                expected_team_version: 2,
+                statement: Some(s),
+            })),
+            ..Default::default()
+        };
+        hub.shared_flow_command(&enable, "owner", now)
+            .unwrap()
+            .unwrap();
+        // The next give the machine is sent, claimed as the machine claims it: the card and the hub's answer.
+        let mut at = now;
+        let mut give = |to: &str, run: u8| {
+            at += 1000;
+            hub.drive_shared_flows(at);
+            while let Ok(sent) = rx.try_recv() {
+                let crate::router::ToNode::Command { request, .. } = sent else {
+                    continue;
+                };
+                if let Some(Cmd::TaskDispatch(d)) = request.command {
+                    assert_eq!(d.agent_id, to);
+                    let id = serde_json::json!({ "task_id": d.task_id });
+                    // The other agent claims it first and is refused: the card and a refused review stand as they were.
+                    let (other, other_run) = if to == "dev" { ("lead", 2) } else { ("dev", 4) };
+                    let before = hub.boards.snapshot("p", 0);
+                    let refused = hub.board_call(
+                        "n2",
+                        &v::BoardCall {
+                            from_agent: other.into(),
+                            project_id: "p".into(),
+                            tool: "task_claim".into(),
+                            arguments_json: id.to_string(),
+                            dispatch_ref: d.dispatch_ref.clone(),
+                            from_run_id: vec![other_run; 16],
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    assert!(!matches!(
+                        refused.verdict,
+                        crate::board::Verdict::Done {
+                            is_error: false,
+                            ..
+                        }
+                    ));
+                    assert_eq!(hub.boards.snapshot("p", 0), before);
+                    return (
+                        d.task_id.clone(),
+                        call(to, run, "task_claim", id, &d.dispatch_ref),
+                    );
+                }
+            }
+            panic!("no give to {to}");
+        };
+        let report = |agent: &str, run: u8, id: &str| {
+            let args = serde_json::json!({ "task_id": id, "summary": "done" });
+            call(agent, run, "task_complete", args, &[]);
+        };
+        let (work, answer) = give("dev", 4);
+        assert!(answer["flow_review_task"].is_null(), "{answer}");
+        report("dev", 4, &work);
+        let (first, answer) = give("lead", 2);
+        assert_ne!(first, work);
+        assert_eq!(answer["flow_reviews"].as_str(), Some(work.as_str()));
+        assert!(answer["flow_review_task"].is_null(), "{answer}");
+        let no = serde_json::json!({ "task_id": first, "reason": "line 4 is wrong" });
+        call("lead", 2, "task_release", no, &[]);
+        let (again, answer) = give("dev", 4);
+        assert_eq!(again, work);
+        assert_eq!(
+            (
+                answer["flow_note"].as_str(),
+                answer["flow_review_note"].as_str(),
+                answer["flow_review_task"].as_str()
+            ),
+            (
+                Some("Changes asked."),
+                Some("line 4 is wrong"),
+                Some(first.as_str())
+            ),
+            "{answer}"
+        );
+        let closed = hub.boards.board_task("p", &first).unwrap().fields.unwrap();
+        assert!(closed.archived && closed.release_reason == "line 4 is wrong");
+        let lines: Vec<(v::TaskHistoryKind, String)> = hub
+            .store()
+            .events_after(0, 10_000)
+            .unwrap()
+            .iter()
+            .filter_map(
+                |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                    Some(Body::TaskHistoryRecorded(h)) if h.task_id == first => h.entry,
+                    _ => None,
+                },
+            )
+            .map(|e| (e.kind(), e.actor_agent_id))
+            .collect();
+        assert!(
+            lines.contains(&(v::TaskHistoryKind::Archived, "flow:work".to_string())),
+            "{lines:?}"
+        );
+        report("dev", 4, &work);
+        let (second, answer) = give("lead", 2);
+        assert!(second != first && second != work);
+        assert!(answer["flow_review_task"].is_null(), "{answer}");
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): the hub gives a shared flow's task to the first agent bound to the slot on a
     /// machine that agreed on `flow.shared.v1` (none such: the give waits), with a reference bound to the run; until it is answered it
     /// gives nothing more. The machine's claim with that reference stores the run with the give in it and the give's history; a claim

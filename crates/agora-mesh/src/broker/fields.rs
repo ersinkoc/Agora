@@ -933,6 +933,7 @@ impl Mesh {
         id: &str,
         note: Option<&str>,
         tail: Option<&str>,
+        refused: Option<(&str, &str)>,
     ) -> Result<String, super::MeshError> {
         if self.agents.get(target).is_none_or(|a| a.project != project) {
             return Err(super::MeshError::RecipientUnknown(
@@ -959,15 +960,41 @@ impl Mesh {
             id,
             &rec.task.title,
             &rec.detail,
-            rec.reviews.as_ref().map(TaskId::as_str),
-            note,
-            tail,
+            crate::dispatch::FlowExtras {
+                // A review a person or an agent made by hand keeps its own words: the line is for one a flow made.
+                reviews: rec
+                    .reviews
+                    .as_ref()
+                    .filter(|_| {
+                        rec.fields
+                            .as_ref()
+                            .is_some_and(|f| f.created_by == Self::FLOW_RELEASER)
+                    })
+                    .map(TaskId::as_str),
+                note,
+                refused,
+                tail,
+            },
             self.limits.max_body_bytes,
         );
         if cleared {
             self.emit_task_fields(&tid);
         }
         Ok(prompt)
+    }
+
+    /// t-15676: the reviewer's reason when `review`, a review task a flow made for `task`, was given back by its reviewer and still
+    /// stands on the board. `None` for a card the flow itself parked, a review of another task, and one closed already.
+    pub fn flow_refused_review(&self, project: &str, review: &str, task: &str) -> Option<String> {
+        let row = self.tasks.get(&TaskId::new(review))?;
+        let fields = row.fields.as_ref()?;
+        (row.project == project
+            && !fields.archived
+            && row.reviews.as_ref().is_some_and(|r| r.as_str() == task)
+            && matches!(row.task.state(), TaskState::Open)
+            && fields.released_by != Self::FLOW_RELEASER
+            && !fields.release_reason.is_empty())
+        .then(|| fields.release_reason.clone())
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): the agent whose checkout a flow's check of task `id` of `project` runs in: the one that
@@ -1654,7 +1681,7 @@ mod tests {
         mesh.flow_set_aside("p", work.as_str(), Some("blocked"))
             .unwrap();
         let prompt = mesh
-            .flow_dispatch("p", &holder, work.as_str(), Some("Try again."), None)
+            .flow_dispatch("p", &holder, work.as_str(), Some("Try again."), None, None)
             .unwrap();
         assert!(prompt.contains("flow-note\nTry again.\n"), "{prompt}");
         assert!(matches!(mesh.tasks[&work].task.state(), TaskState::Claimed(h) if *h == holder));
@@ -1664,13 +1691,20 @@ mod tests {
             ("", "")
         );
         assert!(mesh
-            .flow_dispatch("p", &holder, work.as_str(), None, None)
+            .flow_dispatch("p", &holder, work.as_str(), None, None, None)
             .is_err());
         let other = mesh
             .edit_board("p", "owner", new_task("other", &[]), 0)
             .unwrap();
         assert!(mesh
-            .flow_dispatch("p", &AgentId::new("node/x"), other.as_str(), None, None)
+            .flow_dispatch(
+                "p",
+                &AgentId::new("node/x"),
+                other.as_str(),
+                None,
+                None,
+                None
+            )
             .is_err());
         assert!(matches!(mesh.tasks[&other].task.state(), TaskState::Open));
     }
@@ -1693,10 +1727,10 @@ mod tests {
         assert_eq!(row.reviews.as_ref(), Some(&work));
         assert_eq!(row.fields.as_ref().unwrap().created_by, Mesh::FLOW_RELEASER);
         assert!(mesh
-            .flow_dispatch("p", &author, review.as_str(), None, None)
+            .flow_dispatch("p", &author, review.as_str(), None, None, None)
             .is_err());
         let prompt = mesh
-            .flow_dispatch("p", &reviewer, review.as_str(), None, None)
+            .flow_dispatch("p", &reviewer, review.as_str(), None, None, None)
             .unwrap();
         assert!(
             prompt.contains(&format!(
@@ -1706,6 +1740,17 @@ mod tests {
             "{prompt}"
         );
         assert!(mesh.flow_create_review("q", work.as_str(), 0).is_err());
+        // One made by hand is given with its own words only: the flow did not make it (t-15676).
+        let by_hand = mesh
+            .task_create_reviewing(&author, "look at the colours", "", &[], work.as_str())
+            .unwrap();
+        let prompt = mesh
+            .flow_dispatch("p", &reviewer, by_hand.as_str(), None, None, None)
+            .unwrap();
+        assert!(
+            prompt.contains("look at the colours") && !prompt.contains("a review of task"),
+            "{prompt}"
+        );
     }
 
     #[test]
@@ -1726,7 +1771,7 @@ mod tests {
             mesh.task_claim(&author, work.as_str()).unwrap();
             mesh.task_complete(&author, work.as_str(), "done").unwrap();
             let review = mesh.flow_create_review("p", work.as_str(), 2).unwrap();
-            mesh.flow_dispatch("p", &reviewer, review.as_str(), None, None)
+            mesh.flow_dispatch("p", &reviewer, review.as_str(), None, None, None)
                 .unwrap();
             mesh.task_complete(&reviewer, review.as_str(), "reviewed")
                 .unwrap();

@@ -1218,7 +1218,7 @@ mod board_tests {
         mesh.task_claim(&author, work.as_str()).unwrap();
         mesh.task_complete(&author, work.as_str(), "done").unwrap();
         let review = mesh.flow_create_review("p", work.as_str(), 2).unwrap();
-        mesh.flow_dispatch("p", &reviewer, review.as_str(), None, None)
+        mesh.flow_dispatch("p", &reviewer, review.as_str(), None, None, None)
             .unwrap();
         mesh.task_complete(&reviewer, review.as_str(), "review checked")
             .unwrap();

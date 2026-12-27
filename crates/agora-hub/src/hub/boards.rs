@@ -1350,6 +1350,9 @@ impl Hub {
             moved_from = Some((holder, task.to_owned()));
         }
         settings.extend(draft);
+        // t-15676: what the give's prompt says of a review: the task the card reviews, for a review a flow made, and the refused
+        // review's task and its reviewer's reason, for work sent back.
+        let (mut flow_reviews, mut refused_review) = (None, None);
         // S3d-3b: the claim a flow's give made stores the run with the give in it, and the steps it took, in its own transaction.
         if let (Some(bound), Some(task)) = (&flow_give, task) {
             let agent = crate::projection::qualified(node, &call.from_agent);
@@ -1363,8 +1366,50 @@ impl Hub {
                 matches!(e, Body::TaskChanged(c)
                     if c.task_id == task && c.claimed_by_agent_id == agent && !c.done)
             });
+            // Only a claim that stands: at a refused one the review keeps its card and its reason for the next give.
             if claimed {
-                events.extend(self.flow_claimed(project, bound, claim_revision, now_ms));
+                flow_reviews = self.boards.board_task(project, task).ok().and_then(|t| {
+                    let by_flow =
+                        t.fields.as_ref()?.created_by == agora_mesh::broker::Mesh::FLOW_RELEASER;
+                    t.reviews
+                        .filter(|_| by_flow)
+                        .map(|id| id.as_str().to_owned())
+                });
+                refused_review = bound.before.review_task.as_deref().and_then(|review| {
+                    let reason = self.boards.flow_refused_review(project, review, task)?;
+                    Some((review.to_owned(), reason))
+                });
+                // Closed in the same commit: the next report gets a review task of its own.
+                let mut closed_review = None;
+                if let Some((review, _)) = &refused_review {
+                    match self.boards.edit_board(
+                        &g.view,
+                        project,
+                        agora_mesh::broker::Mesh::FLOW_RELEASER,
+                        v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                            task_id: review.clone(),
+                            archived: true,
+                        }),
+                        now_ms,
+                    ) {
+                        Ok((_, mut closed)) => {
+                            events.append(&mut closed);
+                            closed_review = Some(review.as_str());
+                        }
+                        // The work goes back all the same; the refused review stays on the board.
+                        Err(e) => crate::log_line!(
+                            "flow: {project}: review {review} not closed ({:?})",
+                            e.code
+                        ),
+                    }
+                }
+                events.extend(self.flow_claimed(
+                    project,
+                    bound,
+                    claim_revision,
+                    closed_review,
+                    now_ms,
+                ));
             }
         }
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
@@ -1410,6 +1455,13 @@ impl Hub {
                     if let Some(note) = flow_give.as_ref().and_then(|bound| bound.note.as_ref()) {
                         answer["flow_note"] = serde_json::json!(note.text);
                         answer["flow_check_tail"] = serde_json::json!(note.tail);
+                    }
+                    if let Some((review, reason)) = &refused_review {
+                        answer["flow_review_task"] = serde_json::json!(review);
+                        answer["flow_review_note"] = serde_json::json!(reason);
+                    }
+                    if let Some(reviews) = &flow_reviews {
+                        answer["flow_reviews"] = serde_json::json!(reviews);
                     }
                     *result = agora_mesh::mcp::ok_tool_result(&answer);
                 }

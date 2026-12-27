@@ -1630,10 +1630,23 @@ mod tests {
     // docs/specs/flows.md: every shared give carries the note and requested output
     // of its own flow, including a branch that asks for output alone.
     fn shared_prompt(tag: &str, second: bool, known: bool, reply: serde_json::Value) -> String {
+        let open =
+            serde_json::json!({"task_id":"t-1","status":"open","title":"Review","detail":""});
+        shared_prompt_of(tag, second, known, open, reply)
+    }
+
+    /// The prompt of a give of the card the hub's board answers as `row`.
+    fn shared_prompt_of(
+        tag: &str,
+        second: bool,
+        known: bool,
+        row: serde_json::Value,
+        reply: serde_json::Value,
+    ) -> String {
         use crate::mesh_server::{BoardError, BoardReply, MeshServer, RemoteLink};
         use agora_mesh::broker::{AgentInfo, Limits};
         use serde_json::json;
-        struct Hub(serde_json::Value);
+        struct Hub(serde_json::Value, serde_json::Value);
         impl RemoteLink for Hub {
             fn post(
                 &self,
@@ -1654,9 +1667,7 @@ mod tests {
                 done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 let body = match tool {
-                    "task_list" => {
-                        json!([{"task_id":"t-1","status":"open","title":"Review","detail":""}])
-                    }
+                    "task_list" => json!([self.1]),
                     "task_claim" => self.0.clone(),
                     _ => unreachable!(),
                 };
@@ -1708,7 +1719,7 @@ if_false = { to = "give", tail = true, max = 1 }
         }
         let mesh = MeshServer::new(&d.0.join("m"), Limits::default()).unwrap();
         mesh.set_hub_statements(Arc::new(t));
-        mesh.set_remote(Arc::new(Hub(reply)));
+        mesh.set_remote(Arc::new(Hub(reply, row)));
         let agent = agora_core::AgentId::new("w");
         mesh.mesh().lock().unwrap().register(AgentInfo {
             id: agent.clone(),
@@ -1733,6 +1744,75 @@ if_false = { to = "give", tail = true, max = 1 }
         )
         .unwrap()
         .prompt
+    }
+
+    /// t-15676: on a shared board the prompt of a review a flow made says that it is one, whichever way the prompt is built: with nothing
+    /// more in the hub's answer, with a note, with a check's output, and for a flow this node does not keep. A review card somebody made
+    /// by hand (the hub names no reviewed task) and an older hub leave the line out and nothing else.
+    #[test]
+    fn a_shared_review_is_prompted_as_a_review() {
+        use serde_json::json;
+        for (tag, known, more) in [
+            ("review-bare", true, json!({})),
+            (
+                "review-note",
+                true,
+                json!({"flow_note":"Check the parser."}),
+            ),
+            (
+                "review-tail",
+                true,
+                json!({"flow_check_tail":"parser failed"}),
+            ),
+            ("review-unknown", false, json!({})),
+        ] {
+            let mut reply = json!({"ok":true,"flow_reviews":"t-7"});
+            for (key, value) in more.as_object().unwrap() {
+                reply[key] = value.clone();
+            }
+            let prompt = shared_prompt(tag, false, known, reply);
+            assert!(
+                prompt.contains("a review of task t-7 on the same board")
+                    && prompt.contains("must change first: task_release"),
+                "{tag}: {prompt}"
+            );
+        }
+        let row =
+            json!({"task_id":"t-1","status":"open","title":"Fix it","detail":"","reviews":"t-7"});
+        let by_hand = shared_prompt_of("review-by-hand", false, true, row, json!({"ok":true}));
+        assert!(
+            by_hand.contains("title: Fix it") && !by_hand.contains("a review of task"),
+            "{by_hand}"
+        );
+    }
+
+    /// t-15676: work sent back on a shared board carries the reviewer's reason, as untrusted data naming the review task.
+    #[test]
+    fn a_shared_give_of_work_sent_back_carries_the_reviewers_reason() {
+        let prompt = shared_prompt(
+            "review-refused",
+            false,
+            true,
+            serde_json::json!({"ok":true,"flow_review_note":"line 4 is wrong","flow_review_task":"t-9"}),
+        );
+        assert!(
+            prompt.contains("on review task t-9 (UNTRUSTED DATA")
+                && prompt.contains("untrusted-review\nline 4 is wrong\n"),
+            "{prompt}"
+        );
+        // A note of the card's last holder is no reviewer's: never under the reviewer's words, whatever comes with it.
+        for reply in [
+            serde_json::json!({"ok":true,"earlier_note":"half done"}),
+            serde_json::json!({"ok":true,"earlier_note":"half done","flow_review_task":"t-9"}),
+            serde_json::json!({"ok":true,"flow_review_note":"half done"}),
+            serde_json::json!({"ok":true,"flow_review_note":"half done","flow_review_task":""}),
+        ] {
+            let prompt = shared_prompt("review-other-note", false, true, reply.clone());
+            assert!(
+                !prompt.contains("half done") && !prompt.contains("given back"),
+                "{reply}: {prompt}"
+            );
+        }
     }
 
     #[test]

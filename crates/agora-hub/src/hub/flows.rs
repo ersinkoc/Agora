@@ -2915,12 +2915,14 @@ impl Hub {
     }
 
     /// S3d-3b: the claim of a flow's give is made (at `claim_revision`, when the board numbered it): the run with the give in it is set,
-    /// and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it).
+    /// and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it), with a line on `closed`, the
+    /// refused review task closed with it (t-15676).
     pub(super) fn flow_claimed(
         &self,
         project: &str,
         bound: &crate::dispatch_ref::FlowBound,
         claim_revision: Option<u64>,
+        closed: Option<&str>,
         now_ms: u64,
     ) -> Vec<Body> {
         let Some((kept, flow)) = self.boards.flow_by(project, &bound.sha256) else {
@@ -2940,6 +2942,19 @@ impl Hub {
                 by: flow.by.clone(),
             }),
         );
-        flow_step_bodies(project, &name, &flow.by, &bound.taken, now_ms)
+        let mut bodies = flow_step_bodies(project, &name, &flow.by, &bound.taken, now_ms);
+        if let Some(review) = closed {
+            bodies.push(super::task_history::history(
+                project,
+                review,
+                v1::TaskHistoryKind::Archived,
+                now_ms,
+                &flow.by,
+                &format!("flow:{name}"),
+                "",
+                "",
+            ));
+        }
+        bodies
     }
 }
