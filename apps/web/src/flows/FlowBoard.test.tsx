@@ -24,9 +24,87 @@ const mount = (source: FlowSource, node: React.ReactNode) => {
   host = document.createElement('div'); document.body.append(host);
   act(() => createRoot(host).render(<FlowContext.Provider value={source}>{node}</FlowContext.Provider>));
 };
-afterEach(() => { host?.remove(); document.body.innerHTML = ''; });
+afterEach(() => { host?.remove(); document.body.innerHTML = ''; setLanguage('en'); });
 
 describe('a flow on the board (t-6005)', () => {
+  it('explains an exhausted task budget and the way to continue on its flow-list row', () => {
+    const base = fixedFlowSource('p', AT), first = base.flow('p')!;
+    const spent = { ...first, name: 'spent', sha: 'cd'.repeat(32), state: 'budget_spent' as const };
+    mount({ ...base, flow: () => spent, flows: () => [first, spent] }, <FlowPage board={board} />);
+    const line = host.querySelector(`[data-flow-list-row="${spent.sha}"] [data-flow-budget]`);
+    expect(line?.textContent).toContain('All permitted tasks were taken.');
+    expect(line?.textContent).toContain('Set up again to continue.');
+  });
+
+  it('explains an early pending report in the card’s Flow details too', () => {
+    const source = fixedFlowSource('p', AT), flow = source.flow('p')!;
+    const task = { ...board.tasks[0]!, review: { state: 'pending' }, flowRun: { name: flow.name, sha: flow.sha, stepId: 'tests', loopCount: 0, state: 'running' as const } };
+    mount(source, <TaskFlowSection flowKey="p" task={task} />);
+    expect(host.querySelector('[data-flow-section] [data-review-flow]')?.textContent).toContain('The flow hasn’t asked for your decision on this report yet.');
+  });
+
+  it.each(['en', 'tr'])('says an empty Backlog in words in %s', (language) => {
+    setLanguage(language);
+    const base = fixedFlowSource('p', AT);
+    mount({ ...base, matchingTasks: () => 0, backlogTasks: () => 0 }, <FlowPage board={board} />);
+    const text = host.querySelector('[data-flow-no-todo]')?.textContent;
+    expect(text).toContain(language === 'en' ? 'None are in the Backlog either.' : 'Bekleyen sütununda da bu etiketi taşıyan uygun kart yok.');
+    expect(text).not.toContain('0');
+  });
+
+  it('explains an older writer refusing a budget-spent Stop and gives a next step', async () => {
+    const stop = vi.fn(async () => { throw 'flow-refused-not-enabled'; });
+    mount({ ...fixedFlowSource('p', AT, { state: 'budget_spent' }), stop }, <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
+    act(() => host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
+    const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;
+    await act(async () => confirm.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('The stop request was refused. Refresh the board');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('update your Agora or Agora on the machine that keeps this board');
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.disabled).toBe(false);
+  });
+
+  it('says why an enabled flow has no labelled card to take and leads to its board', () => {
+    const onOpenBoard = vi.fn();
+    const base = fixedFlowSource('p', AT);
+    mount({ ...base, matchingTasks: () => 0, backlogTasks: () => 3 }, <FlowPage board={board} onOpenBoard={onOpenBoard} />);
+    const hint = host.querySelector('[data-flow-no-todo]')!;
+    expect(hint?.textContent).toContain('No eligible card labelled “flow” is in To do. Matching cards in the Backlog: 3.');
+    act(() => hint.querySelector<HTMLButtonElement>('button')!.click());
+    expect(onOpenBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not present the total across loops as one incoming edge’s usage', () => {
+    const base = fixedFlowSource('p', AT), current = structuredClone(base.flow('p')!);
+    current.flow!.steps[4] = { id: 'tests-passed', kind: 'branch', ifTrue: { to: 1, max: 1 }, ifFalse: { to: 2, max: 7 } };
+    const run = { ...runs.get(1)!, stepId: 'give-developer', loopCount: 4 };
+    mount({ ...base, flow: () => current }, <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />);
+    expect(host.textContent).toContain('Went back 4 times');
+    expect(host.textContent).not.toContain('4 of 1');
+    expect(host.textContent).not.toContain('4 of 7');
+  });
+
+  it('keeps a budget-spent flow visible and stops its exact version only after confirmation', async () => {
+    const stop = vi.fn(async () => {}), dismiss = vi.fn();
+    const source = { ...fixedFlowSource('p', AT, { state: 'budget_spent' }), stop, dismiss };
+    mount(source, <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
+    expect(host.querySelector('[aria-label="Hide this line"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
+    expect(stop).not.toHaveBeenCalled();
+    const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;
+    await act(async () => confirm.click());
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledWith('p', DEMO_FLOW_SHA, undefined);
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
+  it('shows the single flow in force even when an old dismissal hides the last flow', () => {
+    const base = fixedFlowSource('p', AT, { state: 'budget_spent' });
+    mount({ ...base, flow: () => undefined, flows: () => [base.flow('p')!] }, <FlowPage board={board} />);
+    expect(host.querySelector('[data-flow-page="none"]')).toBeNull();
+    expect(host.querySelector('[data-flow-stop="flow"]')).not.toBeNull();
+  });
+
   it('shows the flow line with what of its limits is used, and Stop asks before it stops', async () => {
     const stop = vi.fn(async () => {});
     mount({ ...fixedFlowSource('p', AT), stop }, <BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} />);
@@ -45,7 +123,7 @@ describe('a flow on the board (t-6005)', () => {
   it('says a paused flow, and draws nothing with no source or no flow', () => {
     mount(fixedFlowSource('p', AT, { state: 'budget_spent' }), <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
     expect(host.textContent).toContain('It took its 10 tasks.');
-    expect(host.querySelector('[data-flow-stop]')).toBeNull();
+    expect(host.querySelector('[data-flow-stop="flow"]')).not.toBeNull();
     host.remove();
     mount(fixedFlowSource('other', AT), <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
     expect(host.textContent).toBe('');
@@ -126,7 +204,7 @@ describe('a flow on the board (t-6005)', () => {
     mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={board.tasks[0]!} />);
     const section = host.querySelector('[data-flow-section]')!;
     expect(section.textContent).toContain('2 · Give it to Developer');
-    expect(section.textContent).toContain('2 of 3 times');
+    expect(section.textContent).toContain('Went back 2 times');
     expect(section.querySelector('.flow-output pre')!.textContent).toContain('41 passed; 1 failed');
     expect(section.querySelector('[data-flow-stop="task"]')).not.toBeNull();
     expect(splitNote('a')).toEqual(['a', undefined]);
@@ -321,8 +399,8 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(host.querySelector('[data-flow-chosen]')?.getAttribute('data-flow-chosen')).toBe(bugs.sha);
     // The chosen flow's page: its tasks (the board's cards run the demo flow, the first one's hash).
     expect(host.textContent).toContain('Keep the cookie');
-    // A paused flow has nothing to stop: Stop is on the running ones.
-    expect(rows[1]!.querySelector('[data-flow-stop="flow"]')).toBeNull();
+    // A flow paused at its budget still occupies a place and can be stopped.
+    expect(rows[1]!.querySelector('[data-flow-stop="flow"]')).not.toBeNull();
     act(() => rows[2]!.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
     expect(document.body.textContent).toContain('Stop the flow review-only?');
     const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;

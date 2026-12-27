@@ -46,7 +46,7 @@ describe('Set up beside the flows in force (ADR-0169 Amendment D, t-11088 c3)', 
     expect(place.textContent).toContain('Replace lead-dev-review');
     expect(q<HTMLInputElement>('[data-flow-place] input[value="add"]')!.checked).toBe(true);
     // The template takes the cards labelled "flow" from To do, as the flow in force does.
-    expect(q('[data-flow-setup-reason]')?.textContent).toBe('This flow could take the same tasks as lead-dev-review, which already runs (step take). Give the two flows different labels.');
+    expect(q('[data-flow-setup-reason]')?.textContent).toBe('This flow could take the same tasks as lead-dev-review, which already runs (step: Take the next task labelled “flow” from To do). Give the two flows different labels.');
     expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(true);
     act(() => q<HTMLInputElement>(`[data-flow-place] input[value="${DEMO_FLOW_SHA}"]`)!.click());
     expect(q('[data-flow-setup-reason]')).toBeNull();

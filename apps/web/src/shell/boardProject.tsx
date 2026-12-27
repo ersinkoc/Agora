@@ -29,7 +29,7 @@ export function Two({ name, line, strong }: { name: string; line: string; strong
 /** The main area's page for the shown board other than its columns, under its name and views (t-10507: GitHub and Board settings were
  *  the old frame's project dialog's alone). GitHub's Investigate goes back to the columns, where the new task is. */
 export function BoardProjectPage({ board, page, machines, phone, onTasks }: { board: BoardModel; page: ProjectSection; machines: readonly { id: string; name: string }[]; phone?: boolean; onTasks?: () => void }) {
-  if (page === 'flow') return <FlowPage board={board} phone={phone} />;
+  if (page === 'flow') return <FlowPage board={board} phone={phone} onOpenBoard={onTasks} />;
   if (page === 'github') return <ProjectGitHub projectId={board.projectId} showDrafts folderNodes={board.folders.map((f) => f.nodeId)} onInvestigated={() => onTasks?.()} />;
   if (page === 'settings') return <div className="grid max-w-3xl content-start gap-4">
     <AppliesTo scope={visible(board.project)} />

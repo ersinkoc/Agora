@@ -6805,3 +6805,22 @@ terminal-last-note = This agent has ended. Its last screen is kept on its machin
 terminal-last-exit = This agent has ended (exit code { $code }). Its last screen is kept on its machine for up to a day.
 terminal-last-stale = Couldn’t refresh. The previous output is still shown.
 office-plan-view = Plan
+
+# A report can be available before its flow reaches the person's decision.
+flow-review-not-ready = The flow hasn’t asked for your decision on this report yet.
+flow-review-step = Step { $n }: { $step }.
+flow-review-early = You can accept now, but checks or review may still be pending.
+flow-review-ready = The flow is waiting for your review.
+flow-review-unknown = This window does not know which step the flow is at.
+flow-edit-text-required = Edit this flow as text. It is too long to save from the visual editor.
+flow-no-todo-label = No eligible card labelled “{ $label }” is in To do. { $count ->
+    [0] None are in the Backlog either.
+   *[other] Matching cards in the Backlog: { $count }.
+    }
+flow-no-todo = No eligible card is in To do. { $count ->
+    [0] None are in the Backlog either.
+   *[other] Eligible cards in the Backlog: { $count }.
+    }
+flow-open-board = Open board
+flow-list-budget-spent = All permitted tasks were taken. Set up again to continue.
+flow-stop-budget-refused = The stop request was refused. Refresh the board to see the flow’s current state. If the flow is still paused at its task limit, update your Agora or Agora on the machine that keeps this board before trying again.

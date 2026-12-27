@@ -11,10 +11,11 @@ import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
-import { blockedByFlow, isBackEdge, loopMax, pauseExplanation, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
+import { blockedByFlow, pauseExplanation, runPhrase, stepSentence, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
+import { flowReviewNotice } from './flowReview';
 import './flows.css';
 
 const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ default: m.SpecialistNotice })));
@@ -89,9 +90,11 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
   // words key of its own: FlowStop rejects with the refusal itself only where flowRefusal has just its general key
   // ('flow-setup-failed', flowRefused), so that key is passed as both key and general one, and a known key stays "not stopped".
   const [failed, setFailed] = useState<{ refusal: unknown }>();
+  const spentStopRefused = flow.state === 'budget_spent' && (failed?.refusal === 'flow-refused-not-enabled'
+    || (typeof failed?.refusal === 'object' && failed.refusal !== null && (failed.refusal as { code?: string }).code === 'flow.not_enabled'));
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  const canStop = !!(source.stop && source.owner(flow.key) && flow.state === 'enabled');
+  const canStop = !!(source.stop && source.owner(flow.key) && flowInForce(flow));
   const taskId = task?.id ?? '';
   useEffect(() => {
     genRef.current += 1;
@@ -118,7 +121,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
       disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(undefined); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
-    {failed && <span role="alert" className="text-caption text-danger">{failed.refusal === 'flow-stop-answer-lost' ? t('flow-stop-answer-lost')
+    {failed && <span role="alert" className="text-caption text-danger">{spentStopRefused ? t('flow-stop-budget-refused') : failed.refusal === 'flow-stop-answer-lost' ? t('flow-stop-answer-lost')
       : sharedRefusal('flow-setup-failed', 'flow-setup-failed', failed.refusal) ?? t('flow-stop-failed')}</span>}
     <StopFlowDialog open={asking} flow={flow} task={task} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;
@@ -165,7 +168,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} fallbackFocus={() => flowControl.current} />
       {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} fallbackFocus={() => flowControl.current} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
-      {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
+      {!flowInForce(flow) && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   </>;
 }
@@ -188,24 +191,9 @@ export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run
   );
 }
 
-/** The back edge a run took last: the branch arm or wait edge that leads to its step, to say "n of max". */
-function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
-  const f = flow.flow;
-  if (!f) return undefined;
-  const to = f.steps.findIndex((s) => s.id === stepId);
-  if (to < 0) return undefined;
-  for (const [from, s] of f.steps.entries()) {
-    const edges: (FlowEdge | undefined)[] = s.kind === 'branch' ? [s.ifTrue, s.ifFalse]
-      : s.kind === 'wait' ? [s.next, s.givenBack, s.timeout]
-      : s.kind === 'ask' ? [s.next, s.returned]
-      : 'next' in s ? [s.next] : [];
-    for (const e of edges) if (e && e.to === to && isBackEdge(f, from, e)) return e;
-  }
-  return undefined;
-}
-
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
 export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
+  review?: { state?: string } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -221,8 +209,8 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
   const sameFlow = flowOfRun(flows, flow, run);
   const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
   const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
-  const back = sameFlow ? backEdgeInto(sameFlow, run.stepId) : undefined;
   const why = pauseExplanation(run);
+  const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run) : undefined;
   const [note, output, head] = noteOf(run);
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
@@ -231,13 +219,14 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
         {/* An ended run has nothing left to stop. */}
         {sameFlow && source && task.taskId && run.state !== 'ended' && <StopFlowButton source={source} flow={sameFlow} fallbackFocus={() => heading.current} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
       </div>
+      {reviewNotice && <p className="m-0 text-caption text-muted" data-review-flow="">{reviewNotice}</p>}
       <dl className="flow-kv">
         <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>
         {why && <><dt>{t('flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
-        {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{back ? t('flow-section-went-back-of', { count: run.loopCount, max: loopMax(back) }) : t('flow-run-went-back', { count: run.loopCount })}</dd></>}
+        {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">
             <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t(head)}</div>

@@ -4,7 +4,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
-import { EmptyState } from '../components/kit';
+import { Button, EmptyState } from '../components/kit';
 import { t } from '../i18n';
 import { resetShortText } from '../net/quota';
 import { hubNow } from '../net/hubClock';
@@ -69,6 +69,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
                 : t('flow-list-hour-used', { used: checks, limit: f.limits.checksPerHour })}</span>}
               <span className="block truncate">{facts[0]}</span>
             </span>
+            {f.state === 'budget_spent' && <span className="block" data-flow-budget="">{t('flow-list-budget-spent')}</span>}
           </span>
         </button>
         {!phone && <StopFlowButton source={source} flow={f} fallbackFocus={fallbackFocus} />}
@@ -79,7 +80,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
 
 /** The Flow page. On a phone (`phone`) setting a flow up or changing it is left to a wider window (docs/ux/flows.md "Phone"), and Stop
  *  takes the whole width. */
-export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean }) {
+export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; phone?: boolean; onOpenBoard?: () => void }) {
   const content = useRef<HTMLDivElement>(null);
   const fallbackFocus = () => content.current;
   const key = flowKey(board);
@@ -88,7 +89,7 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
   if (!source || key === undefined) return null;
   // ADR-0169 Amendment D: with several flows in force, the list over the page, and the page of the one chosen (the one enabled last first).
   const inForce = flows.filter(flowInForce);
-  const flow = inForce.length > 1 ? inForce.find((f) => f.sha === chosen) ?? last ?? inForce[inForce.length - 1] : last;
+  const flow = inForce.find((f) => f.sha === chosen) ?? (last && flowInForce(last) ? last : inForce.at(-1)) ?? last;
   const owner = source.owner(key);
   const machines = source.machines(key);
   const machineList = machines.length > 0 && <Panel title={t('flow-machines-title')}>
@@ -107,6 +108,11 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
   }
   const now = source.now ?? hubNow();
   const tasks = tasksInFlow(board, flow);
+  const takes = new Map(flow.flow?.steps.flatMap((step) => step.kind === 'take' && step.column === 'todo' ? [[step.label?.trim().toLowerCase(), step] as const] : []) ?? []);
+  const emptyTakes = flow.state === 'enabled' ? [...takes.values()].flatMap((step) => {
+    const count = source.backlogTasks?.(key, step.label);
+    return count !== undefined && source.matchingTasks?.(key, 'todo', step.label) === 0 ? [{ step, count }] : [];
+  }) : [];
   const here = new Map<string, number>();
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
   const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
@@ -130,6 +136,10 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
           </>}
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
+        {emptyTakes.map(({ step, count }) => <div key={step.id} className="grid gap-1" data-flow-no-todo={step.id}>
+          <p className="m-0 text-caption text-muted">{t(step.label !== undefined ? 'flow-no-todo-label' : 'flow-no-todo', { label: visible(step.label ?? ''), count })}</p>
+          {onOpenBoard && <Button size="sm" variant="ghost" className="w-fit" onClick={onOpenBoard}>{t('flow-open-board')}</Button>}
+        </div>)}
         {!flow.known && <div className="flow-uses">
           <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} full={full.tasks} />
           {/* t-6579: this hour's checks only while the flow is in force (running, or paused at its limits), not once it stopped or ended. */}

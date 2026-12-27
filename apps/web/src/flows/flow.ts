@@ -3,6 +3,7 @@
 // short phrase, and never shows the TOML names of role slots outside Edit as text (agent-224's review): a slot reads as the role or
 // agent it is bound to, or as its own name in plain words. Pure: no I/O.
 import type { PauseReason } from './flowPause';
+import { holdersAt } from './flowPaths';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
@@ -102,7 +103,7 @@ export interface StepSentence {
   /** A check's command, drawn as code after the text. */
   code?: string;
   /** A branch's two arms. */
-  arms?: { passed: string; failed: string; loop?: string };
+  arms?: { passed: string; failed: string; passedLoop?: string; failedLoop?: string };
   /** Where the step goes next when that is not simply the following step. */
   then?: string;
 }
@@ -135,7 +136,7 @@ export function stepSentence(flow: Flow, index: number, bindings: readonly FlowB
       return { text: t('flow-step-check'), code: visible(commandLine(step.argv)), sub: parts.join(' · ') };
     }
     case 'branch':
-      return { text: t('flow-step-branch'), arms: { passed: edgePhrase(flow, index, step.ifTrue), failed: edgePhrase(flow, index, step.ifFalse), loop: loopPhrase(flow, index, step.ifFalse) ?? loopPhrase(flow, index, step.ifTrue) } };
+      return { text: t('flow-step-branch'), arms: { passed: edgePhrase(flow, index, step.ifTrue), failed: edgePhrase(flow, index, step.ifFalse), passedLoop: loopPhrase(flow, index, step.ifTrue), failedLoop: loopPhrase(flow, index, step.ifFalse) } };
     case 'move':
       return { text: t('flow-step-move', { column: column(step.column) }), then: then(step.next) };
     case 'message': {
@@ -186,9 +187,10 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
     case 'take': return { text: t('flow-run-next'), tone: 'plain', icon: 'take', title };
     case 'give': return { text: t('flow-run-with', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'give', title };
     case 'wait': {
-      // The Wait after a Give: still with that part.
-      const give = flow.steps.slice(0, index).reverse().find((s) => s.kind === 'give');
-      return give && give.kind === 'give' ? { text: t('flow-run-with', { who: slotWord(give.slot, bindings) }), tone: 'plain', icon: 'wait', title } : { text: t('flow-run-waiting'), tone: 'plain', icon: 'wait', title };
+      // The run does not carry its executed path: name a part only when every path agrees.
+      const holders = holdersAt(flow)[index];
+      const holder = holders?.size === 1 ? holders.values().next().value : undefined;
+      return holder !== undefined ? { text: t('flow-run-with', { who: slotWord(holder, bindings) }), tone: 'plain', icon: 'wait', title } : { text: t('flow-run-waiting'), tone: 'plain', icon: 'wait', title };
     }
     // F518990: a check out is `running`; a run that stands at its check without one (its machine away after a resume) only waits.
     case 'check': return run.state === 'running'

@@ -16,6 +16,8 @@ import { refusalKey } from './refusal';
 import { answerLost } from './requestKey';
 import { sameProject } from '../terminal/typingGrant';
 import { teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
+import { BOARD_STAGE_CAPABILITY } from './boardEdit';
+import { STAGE_TODO } from '../components/boardColumns';
 
 // The steps read from a statement's text, once per text: every card's run line asks for its flow on each render, and the view keeps the
 // same bytes until the flow changes.
@@ -102,7 +104,7 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
       flowRun?: TaskFlowRun;
       status?: 'open' | 'claimed' | 'review' | 'done';
       waitsOnArchived?: boolean;
-      fields?: { archived?: boolean | null; waits?: boolean | null; waitsOnArchived?: boolean | null; releasedBy?: string | null; releaseReason?: string | null; labels?: readonly string[] | null } | null;
+      fields?: { stage?: number | null; archived?: boolean | null; waits?: boolean | null; waitsOnArchived?: boolean | null; releasedBy?: string | null; releaseReason?: string | null; labels?: readonly string[] | null } | null;
     }[] }[];
   hubCapabilities: readonly string[];
   machines: readonly { id: string; name: string; online: boolean; os?: string; capabilities?: readonly string[] }[];
@@ -137,6 +139,21 @@ const actsFreelyNow = (a: { skipsPermissions?: boolean; session?: SessionModel }
 export function liveFlowSource<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }>(o: LiveFlowInputs<A>): FlowSource {
   const boardOf = (key: string) => o.boards.find((b) => flowKey(b) === key);
   const writerOf = (key: string) => flowKeyParts(key).writer;
+  const staged = (key: string): boolean => {
+    const writer = writerOf(key);
+    return writer ? !!o.machines.find((m) => m.id === writer)?.capabilities?.includes(BOARD_STAGE_CAPABILITY) : o.hubCapabilities.includes(BOARD_STAGE_CAPABILITY);
+  };
+  const matching = (key: string, column: 'todo' | 'blocked', label?: string, backlog = false): number => {
+    const want = label?.trim().toLowerCase(), wantBlocked = column === 'blocked';
+    const hasStage = staged(key);
+    return (boardOf(key)?.tasks ?? []).filter((task) => {
+      if (task.status !== 'open' || blockedByFlow(task)) return false;
+      if (task.fields?.archived || task.fields?.waits || task.fields?.waitsOnArchived || task.waitsOnArchived) return false;
+      if (!!task.fields?.releaseReason !== wantBlocked) return false;
+      if (!wantBlocked && hasStage && (backlog ? task.fields?.stage === STAGE_TODO : task.fields?.stage !== STAGE_TODO)) return false;
+      return !want || !!task.fields?.labels?.some((l) => l.trim().toLowerCase() === want);
+    }).length;
+  };
   const online = new Set(o.machines.filter((m) => m.online).map((m) => m.id));
   const team = (key: string): TeamV | undefined => {
     const { projectId, writer } = flowKeyParts(key);
@@ -170,13 +187,13 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     },
     flow: (key) => {
       const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
-      return f && f.state !== 'enabled' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
+      return f && f.state !== 'enabled' && f.state !== 'budget_spent' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
     },
     flows: (key) => flowsOf(key, o.changes, o.device),
     manyOffered,
     ...(o.dismiss ? { dismiss: (key: string) => {
       const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
-      if (f && f.state !== 'enabled') o.dismiss?.(key, `${f.sha}:${f.changedAtMs}`);
+      if (f && f.state !== 'enabled' && f.state !== 'budget_spent') o.dismiss?.(key, `${f.sha}:${f.changedAtMs}`);
     } } : {}),
     // A machine's own board gives work to that machine's agents only; the shared board to every machine with a folder of the project.
     machines: (key) => {
@@ -190,18 +207,8 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     owner: () => o.owner,
     project: (key) => boardOf(key)?.project,
     ...(o.device ? { device: o.device.name } : {}),
-    matchingTasks: (key, column, label) => {
-      const tasks = boardOf(key)?.tasks ?? [];
-      const want = label?.trim().toLowerCase();
-      const wantBlocked = column === 'blocked';
-      return tasks.filter((task) => {
-        if (task.status !== 'open' || blockedByFlow(task)) return false;
-        if (task.fields?.archived || task.fields?.waits || task.fields?.waitsOnArchived || task.waitsOnArchived) return false;
-        if (!!task.fields?.releaseReason !== wantBlocked) return false;
-        if (!want) return true;
-        return !!task.fields?.labels?.some((l) => l.trim().toLowerCase() === want);
-      }).length;
-    },
+    matchingTasks: matching,
+    backlogTasks: (key, label) => staged(key) ? matching(key, 'todo', label, true) : undefined,
     review: (key) => !!boardOf(key)?.reviewEnabled,
     // ADR-0125 Amendment C: only a shared board's Review is switched here; a machine's own is that machine's policy.
     reviewSwitch: (key) => {

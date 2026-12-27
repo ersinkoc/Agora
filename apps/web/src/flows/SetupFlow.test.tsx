@@ -9,7 +9,8 @@ import { SetupFlowDialog } from './SetupFlow';
 import { DEMO_TEAM, fixedFlowSource } from './flowDemo';
 import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import type { FlowEnableRequest, FlowSource } from './flowSource';
-import type { FlowStep } from './flow';
+import { commandLine, type FlowStep } from './flow';
+import { readFlow } from './flowRead';
 import { writeFlow } from './flowWrite';
 
 const AT = new Date(2026, 11, 11, 14, 0).getTime();
@@ -29,6 +30,107 @@ const openConfirm = async (btn = q<HTMLButtonElement>('[data-flow-start]')!) => 
 afterEach(() => { setLanguage('en'); host?.remove(); document.body.innerHTML = ''; });
 
 describe('Set up a flow (t-6005)', () => {
+  it.each(['en', 'tr'])('names the overlapping take step as it is shown, without its internal id in %s', (language) => {
+    setLanguage(language);
+    const source = fixedFlowSource('p', AT), first = source.flow('p')!;
+    const text = new TextEncoder().encode(LEAD_DEV_REVIEW_TOML.replace('id = "take"', 'id = "take-internal-id"').replaceAll('next = "take"', 'next = "take-internal-id"'));
+    const r = readFlow(text);
+    if (!r.ok) throw new Error('overlap fixture');
+    const current = { ...first, flow: r.flow, text };
+    mount({ ...source, manyOffered: () => true, flows: () => [current, { ...first, name: 'other', sha: 'cd'.repeat(32) }] }, current);
+    const textShown = q('[data-flow-setup-reason]')?.textContent;
+    expect(textShown).not.toContain('take-internal-id');
+    expect(textShown).toContain(language === 'en' ? 'Take the next task' : 'Sıradaki');
+  });
+
+  it.each(['late team', 'set up again with pins', 'external flow change'])('does not ask to discard untouched choices after %s, but protects a personal change', async (scenario) => {
+    const base = fixedFlowSource('p', AT), first = base.flow('p')!;
+    let current = scenario === 'set up again with pins' ? { ...first, state: 'budget_spent' as const,
+      specialists: { text: first.text!, pins: [{ slot: 'developer', id: 'dev', revision: '1', run: 'ab'.repeat(16) }] } } : first;
+    let team = scenario === 'late team' ? { roles: [], agents: [] } : DEMO_TEAM;
+    const source = { ...base, team: () => team, specialistsOffered: () => true };
+    host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const draw = () => act(() => root.render(<SetupFlowButton source={source} flowKey="p" current={current} label="Set up again" />));
+    try {
+      draw();
+      await act(async () => q<HTMLButtonElement>('[data-flow-setup-open]')!.click());
+      if (scenario === 'late team') team = DEMO_TEAM;
+      if (scenario === 'external flow change') current = { ...first, sha: 'cd'.repeat(32), limits: { ...first.limits, tasks: 3 }, includeSkipPermissions: !first.includeSkipPermissions };
+      draw();
+      act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      expect(q('[data-danger]')).toBeNull();
+      expect(q('[data-flow-setup]')).toBeNull();
+      await act(async () => q<HTMLButtonElement>('[data-flow-setup-open]')!.click());
+      act(() => q<HTMLInputElement>('[data-flow-skip]')!.click());
+      act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      expect(q('[data-danger]')).not.toBeNull();
+    } finally { act(() => root.unmount()); }
+  });
+
+  it('closes without discarding choices after a part and skip choice are restored', () => {
+    mount(fixedFlowSource('p', AT));
+    const select = q<HTMLSelectElement>('[data-flow-part="developer"] select')!, original = select.value;
+    for (const value of ['', original]) act(() => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => { q<HTMLInputElement>('[data-flow-skip]')!.click(); });
+    act(() => { q<HTMLInputElement>('[data-flow-skip]')!.click(); });
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('[data-flow-setup] button')].find((b) => b.textContent === 'Cancel')!.click());
+    expect(q('[data-danger]')).toBeNull();
+  });
+
+  it.each(['part', 'tasks', 'steps', 'checks', 'hours', 'skip', 'placement'])('asks before losing a changed %s choice with unchanged text', (field) => {
+    const source = fixedFlowSource('p', AT);
+    mount({ ...source, manyOffered: () => true, flows: () => [source.flow('p')!] });
+    if (field === 'skip') act(() => q<HTMLInputElement>('[data-flow-skip]')!.click());
+    else if (field === 'placement') act(() => q<HTMLInputElement>('input[name="flow-place"][value="add"]')!.click());
+    else {
+      const select = q<HTMLSelectElement>(field === 'part' ? '[data-flow-part="developer"] select' : `[data-flow-limit="${field}"]`)!;
+      const value = [...select.options].find((o) => o.value !== select.value)!.value;
+      act(() => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('[data-flow-setup] button')].find((b) => b.textContent === 'Cancel')!.click());
+    expect(q('[data-danger]')).not.toBeNull();
+  });
+
+  it('keeps a compact flow in text editing before the first oversized visual rewrite', () => {
+    const compact = ['format=1', 'name="a"', '[[steps]]', 'id="t"', 'kind="take"', 'next="m0"',
+      ...Array.from({ length: 60 }, (_, i) => ['[[steps]]', `id="m${i}"`, 'kind="message"', 'to="person"', `text="${'é'.repeat(512)}"`, `next="${i === 59 ? 't' : `m${i + 1}`}"`]).flat(), ''].join('\n');
+    const text = new TextEncoder().encode(compact), r = readFlow(text);
+    if (!r.ok) throw new Error('compact fixture');
+    const source = fixedFlowSource('p', AT);
+    mount(source, { ...source.flow('p')!, name: 'a', flow: r.flow, text });
+    expect(q('[data-flow-edit-text-required]')).not.toBeNull();
+    expect(q('[data-flow-editor]')).toBeNull();
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    expect(q<HTMLTextAreaElement>('[data-flow-text]')!.value).toBe(compact);
+  });
+
+  it('shows and signs exactly the command words preserved by an unrelated editor change', async () => {
+    const source = fixedFlowSource('p', AT), current = structuredClone(source.flow('p')!);
+    const argv = ['python', '-c', 'print("first")\n\tprint("second")\r', '', 'C:\\work\\file', '\\', '"head', 'Türkçe ıİşğöçü', '🙂'];
+    const check = current.flow!.steps[3]!;
+    if (check.kind !== 'check') throw new Error('check fixture');
+    check.argv = argv; current.text = new TextEncoder().encode(writeFlow(current.flow!));
+    const enable = vi.fn(async (_key: string, _request: FlowEnableRequest) => {});
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    mount({ ...source, team: () => team, enable }, current);
+    act(() => q<HTMLButtonElement>('[data-flow-edit-step="3"]')!.click());
+    const field = q<HTMLInputElement>('[data-flow-edit-field="argv"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, `${field.value} --verbose`);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await openConfirm();
+    expect(q('[data-flow-sign-check="4"]')!.textContent).toContain(commandLine([...argv, '--verbose']));
+    expect(enable).not.toHaveBeenCalled();
+    await act(async () => q<HTMLButtonElement>('[data-flow-sign-go]')!.click());
+    expect(enable).toHaveBeenCalledTimes(1);
+    const r = readFlow(enable.mock.calls[0]![1].text);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.flow.steps[3]).toMatchObject({ argv: [...argv, '--verbose'] });
+  });
+
   it('draws the template, warns it replaces the flow in force, and keeps Start off while a part runs nobody', () => {
     mount(fixedFlowSource('p', AT));
     expect(q('[data-flow-replace]')?.textContent).toContain('lead-dev-review');

@@ -16,7 +16,8 @@ describe('a flow in words (t-6005)', () => {
     expect(stepSentence(F, 4, B).arms).toEqual({
       passed: 'go on to 6',
       failed: 'back to 2 with “The tests failed. Their output is below.” and the check’s output',
-      loop: 'at most 3 times, then move it to Blocked and tell the leader',
+      passedLoop: undefined,
+      failedLoop: 'at most 3 times, then move it to Blocked and tell the leader',
     });
     expect(stepSentence(F, 5, B)).toMatchObject({ text: 'Give it to Reviewer', sub: 'never to an agent that worked on it' });
     expect(stepSentence(F, 7, B)).toMatchObject({ text: 'Wait for your Review decision', sub: 'only you accept or return it; returned: this task leaves the flow' });

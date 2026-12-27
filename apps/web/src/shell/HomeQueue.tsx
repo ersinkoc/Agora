@@ -32,6 +32,7 @@ import { NeedsRequest } from './NeedsRequest';
 import type { PanelState } from '../layout/panels';
 import type { PlaceProps } from './place';
 import { SideHead } from './sideHead';
+import { flowKey } from '../flows/flowSource';
 import { EndedInSideContext, SideShownContext } from './sideShown';
 
 /** How many working agents Home shows under a request or a report (the rest are in the Overview). */
@@ -155,7 +156,7 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
     <MainHead lead={<Icon name="check" className="size-5 text-muted" />} title={visibleText(task.title)} facts={[board.project, task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')}
       state={<span className="kit-tag">{t('board-review-label')}</span>} />
     <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={board.projectId} taskId={task.taskId} review={task.review}
-      writer={writer} frozen={board.frozen} waits={waits} blockedBy={blockedBy} />
+      writer={writer} frozen={board.frozen} waits={waits} blockedBy={blockedBy} flowKey={flowKey(board)} flowRun={task.flowRun} />
   </>;
 }
 

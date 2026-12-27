@@ -9,7 +9,7 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { commandLine, isBackEdge, loopMax, slotWord, stepSentence, type Flow, type FlowBinding, type FlowEdge, type FlowStep, type FlowStepKind } from './flow';
-import { connect, edgeAt, edgeKeysOf, insert, moveStep, remove, setEdge, setStep, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
+import { connect, edgeAt, edgeKeysOf, insert, moveStep, needsTextEdit, remove, setEdge, setStep, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
 import { arcPath, arcsOf, arrowPath, capYPositions, LANES, rowAt, slotAt } from './flowGutter';
 import { MAX_LOOP, type FlowError } from './flowRead';
 import { STEP_ICON } from './FlowSteps';
@@ -48,11 +48,21 @@ export function hasComment(text: string): boolean {
   return false;
 }
 
-/** A command typed as one line, back to its words: split at spaces, a word in double quotes may hold spaces and `\"`. */
-export function commandWords(line: string): string[] {
+/** The inverse of `commandLine`: whitespace separates words, double-quoted words use JSON escapes. Refuse ambiguous or incomplete input. */
+export function commandWords(line: string): string[] | null {
   const words: string[] = [];
-  const re = /"((?:[^"\\]|\\.)*)"|(\S+)/g;
-  for (let m = re.exec(line); m; m = re.exec(line)) words.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]!);
+  const token = /"(?:[^"\\]|\\.)*"|[^\s"]+/y;
+  let at = 0;
+  while (at < line.length) {
+    if (/\s/.test(line[at]!)) { at++; continue; }
+    token.lastIndex = at;
+    const match = token.exec(line);
+    if (!match || (token.lastIndex < line.length && !/\s/.test(line[token.lastIndex]!))) return null;
+    const word = match[0];
+    try { words.push(word.startsWith('"') ? JSON.parse(word) as string : word); }
+    catch { return null; }
+    at = token.lastIndex;
+  }
   return words;
 }
 
@@ -100,7 +110,8 @@ export function FlowEditor({ flow, text, bindings, takeMatches, disabled, onChan
   const [refused, setRefused] = useState<FlowError>();
   const [agreed, setAgreed] = useState(false);
   const commented = useMemo(() => hasComment(text), [text]);
-  const locked = disabled || (commented && !agreed);
+  const textOnly = useMemo(() => needsTextEdit(flow), [flow]);
+  const locked = disabled || textOnly || (commented && !agreed);
   const apply = (e: Edited, choose?: number) => {
     if (!e.ok) { setRefused(e.error); return; }
     setRefused(undefined);
@@ -191,6 +202,7 @@ export function FlowEditor({ flow, text, bindings, takeMatches, disabled, onChan
 
   return (
     <div className="flow-edit" data-flow-editor="" style={{ paddingLeft: gl, paddingRight: gr }}>
+      {textOnly && <p className="flow-replace m-0 mb-2" data-flow-edit-text-required="">{t('flow-edit-text-required')}</p>}
       {commented && !agreed && (
         <p className="flow-replace m-0 mb-2" data-flow-edit-comments="">
           <Icon name="warn" className="size-4 flex-none text-needs-you" />
@@ -249,8 +261,8 @@ export function FlowEditor({ flow, text, bindings, takeMatches, disabled, onChan
                     )}
                     {s.arms && (
                       <span className="flow-step__arms">
-                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--passed">{t('flow-arm-passed')}</b><span>{s.arms.passed}</span></span>
-                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--failed">{t('flow-arm-failed')}</b><span>{s.arms.failed}{s.arms.loop && <span className="text-muted"> · {s.arms.loop}</span>}</span></span>
+                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--passed">{t('flow-arm-passed')}</b><span>{s.arms.passed}{s.arms.passedLoop && <span className="text-muted"> · {s.arms.passedLoop}</span>}</span></span>
+                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--failed">{t('flow-arm-failed')}</b><span>{s.arms.failed}{s.arms.failedLoop && <span className="text-muted"> · {s.arms.failedLoop}</span>}</span></span>
                       </span>
                     )}
                     {s.then && i !== flow.steps.length - 1 && <span className="flow-step__sub">{s.then}</span>}
@@ -371,7 +383,7 @@ function StepFields({ flow, step, bindings, locked, set, refuse }: {
       </>;
     case 'check':
       return <>
-        <TextField label={t('flow-edit-command')} value={commandLine(step.argv)} locked={locked} mono data="argv" onCommit={(v) => set({ argv: commandWords(v) })} />
+        <TextField label={t('flow-edit-command')} value={commandLine(step.argv)} locked={locked} mono data="argv" onCommit={(v) => { const argv = commandWords(v); if (argv === null) refuse('argv'); else set({ argv }); }} />
         <TextField label={t('flow-edit-dir')} value={step.dir} locked={locked} mono data="dir" onCommit={(v) => set({ dir: v.trim() === '' ? undefined : v })} />
         <TextField label={t('flow-edit-timeout')} value={String(step.timeoutS)} locked={locked} data="timeout_s" onCommit={(v) => { const n = wholeNumber(v); if (n === null) refuse('timeout_s'); else set({ timeoutS: n }); }} />
         {(step.env.length > 0 || step.metric) && <p className="m-0 text-caption text-muted">{t('flow-edit-more-in-text')}</p>}

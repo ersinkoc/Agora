@@ -261,6 +261,32 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(src.matchingTasks?.('p2', 'blocked', 'flow')).toBe(1);
     expect(src.matchingTasks?.('p2', 'todo', 'missing')).toBe(0);
   });
+
+  it('cannot dismiss a budget-spent flow and ignores an old dismissal for it', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'alpha', changed(S.FLOW_STATE_BUDGET_SPENT, 3), 500);
+    const hidden = new Map([[alpha, `${HEX}:500`]]);
+    const dismiss = vi.fn();
+    const src = liveFlowSource(inputs({ changes: flows, dismissed: hidden, dismiss }));
+    expect(src.flow(alpha)?.state).toBe('budget_spent');
+    src.dismiss?.(alpha);
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(src.flow(alpha)?.state).toBe('budget_spent');
+  });
+
+  it('counts only To do on staged boards and separately counts eligible labelled Backlog cards', () => {
+    const src = liveFlowSource(inputs({ hubCapabilities: ['board.stage.v1'], boards: [{ projectId: 'p2', folders: [], tasks: [
+      { status: 'open', fields: { stage: 0, labels: [' Flow '] } },
+      { status: 'open', fields: { stage: 1, labels: ['other'] } },
+      { status: 'open', fields: { stage: 0, labels: ['flow'], archived: true } },
+      { status: 'open', fields: { stage: 0, labels: ['flow'], waits: true } },
+    ] }] }));
+    expect(src.matchingTasks?.('p2', 'todo', 'flow')).toBe(0);
+    expect(src.matchingTasks?.('p2', 'todo')).toBe(1);
+    expect(src.backlogTasks?.('p2', 'flow')).toBe(1);
+    const legacy = liveFlowSource(inputs());
+    expect(legacy.backlogTasks?.('p2', 'flow')).toBeUndefined();
+  });
 });
 
 describe('the flow in force from the snapshot (t-6005, Snapshot.flows)', () => {

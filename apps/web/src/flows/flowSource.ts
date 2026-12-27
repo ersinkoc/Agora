@@ -121,6 +121,8 @@ export interface FlowSource {
   device?: string;
   /** Live count of open board tasks matching a take step's column and optional label (t-6976). */
   matchingTasks?: (key: string, column: 'todo' | 'blocked', label?: string) => number;
+  /** Eligible cards left in Backlog, or unknown where this board does not keep a To do stage. */
+  backlogTasks?: (key: string, label?: string) => number | undefined;
   /** Re-renders on a change. */
   version: number;
   /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch

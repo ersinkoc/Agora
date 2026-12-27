@@ -15,7 +15,7 @@ import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { hubNow } from '../net/hubClock';
 import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
-import { commandLine, flowOverlap, slotWord, type Flow, type FlowBinding } from './flow';
+import { commandLine, flowOverlap, slotWord, stepSentence, type Flow, type FlowBinding } from './flow';
 import { errorText, sharedRefusal } from '../net/errorText';
 import { checksByHolder } from './flowCheckHolders';
 import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
@@ -23,6 +23,8 @@ import { readFlow, type FlowError } from './flowRead';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { FlowSetupMachines, type FlowMachineWarning } from './FlowSetupMachines';
 import { FlowEditor } from './FlowEditor';
+import { FlowSteps } from './FlowSteps';
+import { needsTextEdit } from './flowEdit';
 import { confirmedSpecialist } from './SpecialistFlow';
 import { MAX_FLOWS, type SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
@@ -301,6 +303,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   };
   const reading = useMemo(() => readFlow(enc.encode(text)), [text]);
   const flow: Flow | undefined = reading.ok ? reading.flow : undefined;
+  const textOnly = useMemo(() => !!flow && needsTextEdit(flow), [flow]);
   const lastValidFlow = useRef<Flow | undefined>(flow);
   if (flow) lastValidFlow.current = flow;
   const partsFlow = flow ?? lastValidFlow.current;
@@ -409,7 +412,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const beside = manyChoice ? inForce.filter((f) => f !== replaced) : [];
   const overlapped = manyChoice && flow ? flowOverlap(flow, beside.flatMap((f) => (f.flow ? [{ name: f.name, flow: f.flow }] : []))) : undefined;
   const tooMany = manyChoice && !replaced && inForce.length >= MAX_FLOWS;
-  const placeReason = overlapped ? errorText('flow.overlap', { flow: visible(overlapped.flow), step: overlapped.step }) ?? t('flow-refused-overlap')
+  const overlapStep = overlapped && flow ? stepSentence(flow, flow.steps.findIndex((step) => step.id === overlapped.step), bindings).text : undefined;
+  const placeReason = overlapped ? errorText('flow.overlap', { flow: visible(overlapped.flow), step: overlapStep ?? '' }) ?? t('flow-refused-overlap')
     : tooMany ? errorText('flow.too_many', { limit: MAX_FLOWS }) ?? t('flow-refused-too-many') : undefined;
   const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
   // Only a flow this dialog opened on (opened on none, "This replaces …" says the new one), and never while this window's own signing is on
@@ -428,6 +432,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const currentText = current?.specialists?.text ?? current?.text;
   const startAgain = changedElsewhere && current && currentText ? () => {
     clearPending();
+    openedChoices.current = undefined;
     const s = new TextDecoder().decode(currentText);
     setOpenedText(s);
     setConfirmReset(undefined); setFrom('paste'); setText(s); setTemplate(templateOf(s)?.name); setEditing(false);
@@ -557,7 +562,14 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     setChosen(next);
   };
   // Looking through built-in templates leaves nothing the person cannot reopen.
-  const unsaved = text !== openedText && !(templateOf(openedText) && templateOf(text));
+  const choices = JSON.stringify({
+    chosen: [...chosen].filter(([slot, binding]) => bindingValue(binding ?? undefined) !== bindingValue(firstBinding(slot, current))).sort(([a], [b]) => a.localeCompare(b)),
+    pins: [...pinned.values()].sort((a, b) => a.slot.localeCompare(b.slot)),
+    limits, hours, skip, placement,
+  });
+  const openedChoices = useRef<string | undefined>(undefined);
+  openedChoices.current ??= choices;
+  const unsaved = (text !== openedText && !(templateOf(openedText) && templateOf(text))) || choices !== openedChoices.current;
   const { requestClose, question } = useDiscardChanges(unsaved, onClose, () => cancelButton.current);
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) requestClose(); }}>
     <Dialog.Portal>
@@ -628,6 +640,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               {editing || !flow
                 ? <textarea id={textId} dir="ltr" spellCheck={false} rows={18} value={text} disabled={locked} data-flow-text=""
                   className="flow-setup__text" onChange={(e) => { clearPending(); setConfirmReset(undefined); setText(e.target.value); }} />
+                : textOnly ? <div className="kit-card"><p className="flow-replace m-0 mb-2" data-flow-edit-text-required="">{t('flow-edit-text-required')}</p><FlowSteps flow={flow} bindings={bindings} /></div>
                 : <div className="kit-card"><FlowEditor flow={flow} text={text} bindings={bindings}
                   takeMatches={source.matchingTasks ? (col, label) => source.matchingTasks!(flowKey, col, label) : undefined}
                   disabled={locked} onChange={(next) => { clearPending(); setConfirmReset(undefined); setText(next); }} /></div>}

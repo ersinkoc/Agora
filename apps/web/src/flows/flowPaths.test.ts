@@ -1,0 +1,43 @@
+import { expect, it } from 'vitest';
+import { runPhrase, type Flow } from './flow';
+import { checksByHolder } from './flowCheckHolders';
+import { readFlow } from './flowRead';
+import { writeFlow } from './flowWrite';
+
+const checked = (flow: Flow): Flow => {
+  const read = readFlow(new TextEncoder().encode(writeFlow(flow)));
+  expect(read.ok).toBe(true);
+  if (!read.ok) throw new Error(read.error.code);
+  return read.flow;
+};
+const check = (id: string, to: number) => ({ id, kind: 'check' as const, argv: ['true'], dir: '.', timeoutS: 600, env: [], next: { to } });
+
+it('names the holder of a wait by the paths into it, rather than a different branch’s last Give in the file', () => {
+  const flow = checked({ name: 'paths', slots: ['alpha', 'beta'], steps: [
+    { id: 'take', kind: 'take', column: 'todo', next: { to: 1 } },
+    { id: 'alpha', kind: 'give', slot: 'alpha', next: { to: 2 } }, check('check', 3),
+    { id: 'branch', kind: 'branch', ifTrue: { to: 4 }, ifFalse: { to: 5 } },
+    { id: 'message', kind: 'message', to: { leader: true }, text: 'Ready', next: { to: 6 } },
+    { id: 'beta', kind: 'give', slot: 'beta', next: { to: 0 } },
+    { id: 'wait', kind: 'wait', on: 'reported', next: { to: 0 } },
+  ] });
+  expect(runPhrase(flow, { name: flow.name, sha: 'ab', stepId: 'wait', loopCount: 0, state: 'waiting' }).text).toBe('With Alpha');
+  // Both branches can now reach Wait: without the executed path, neither part may be claimed as the holder.
+  const beta = flow.steps[5]!;
+  if (beta.kind !== 'give') throw new Error('give fixture');
+  beta.next = { to: 6 };
+  const joined = checked(flow);
+  expect(runPhrase(joined, { name: joined.name, sha: 'ab', stepId: 'wait', loopCount: 0, state: 'waiting' }).text).toBe('Waiting');
+});
+
+it('warns about check permissions after a second Take starts a new card', () => {
+  const flow = checked({ name: 'two-takes', slots: ['alpha', 'beta'], steps: [
+    { id: 'take-a', kind: 'take', column: 'todo', next: { to: 1 } },
+    { id: 'alpha', kind: 'give', slot: 'alpha', next: { to: 2 } }, check('check-a', 3),
+    { id: 'branch-a', kind: 'branch', ifTrue: { to: 4 }, ifFalse: { to: 0 } },
+    { id: 'take-b', kind: 'take', column: 'todo', label: 'b', next: { to: 5 } },
+    { id: 'beta', kind: 'give', slot: 'beta', next: { to: 6 } }, check('check-b', 7),
+    { id: 'branch-b', kind: 'branch', ifTrue: { to: 0 }, ifFalse: { to: 4 } },
+  ] });
+  expect([...checksByHolder(flow)]).toEqual([['alpha', [3]], ['beta', [7]]]);
+});

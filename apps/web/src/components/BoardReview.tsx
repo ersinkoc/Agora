@@ -4,6 +4,8 @@ import { t } from '../i18n';
 import { visible, type TaskReviewModel } from '../net/view';
 import { TaskRefText } from './TaskRef';
 import { taskNumberOf } from './TaskNumber';
+import type { TaskFlowRun } from '../flows/flow';
+import { useFlowReview } from '../flows/flowReview';
 
 type Read = agora.v1.TaskReviewRead.$Properties;
 type Decide = agora.v1.TaskReviewDecide.$Properties;
@@ -30,8 +32,10 @@ export function reviewMayDecide(api: ReviewApi | undefined, writer: string | und
  *  (Backlog). The person still decides with that button; `n` grows with each request. */
 export type ReviewAsk = { decision: 'accept' | 'return'; n: number; /** ADR-0163: what follows a Return this ask led to (To do's stage). */ then?: () => Promise<void> };
 
-export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline, waits, blockedBy }: {
+export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline, waits, blockedBy, flowKey, flowRun }: {
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
+  flowKey?: string;
+  flowRun?: TaskFlowRun;
   /** t-10701: read in a list's row (Accept several): no rule above it, and a small Read report. */
   inline?: boolean;
   /** ADR-0195: the task builds on one not accepted yet, so Accept waits: it stays readable and focusable, says why, and sends nothing. */
@@ -52,6 +56,8 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const returnButton = useRef<HTMLButtonElement>(null);
   const [first, setFirst] = useState<string>();
   const waitsId = useId();
+  const flowId = useId();
+  const flowNotice = useFlowReview(flowKey, flowRun);
   useEffect(() => {
     setFirst(undefined);
     if (!waits || !blockedBy) return;
@@ -131,6 +137,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   // the decision is always a fresh press.
   const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
   return <div className={`grid min-w-0 gap-1.5 text-sm ${inline ? '' : 'border-t border-line pt-1.5'}`}>
+    {review.state === 'pending' && flowNotice && <p id={flowId} className="m-0 text-caption text-muted" data-review-flow="">{flowNotice}</p>}
     {/* ADR-0195: said before the report is read too, so the person knows which task comes first. */}
     {mayDecide && review.state === 'pending' && waits && <p id={waitsId} className="m-0 text-caption text-muted" data-review-waits="">
       {first && taskNumberOf(first)
@@ -148,7 +155,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
         <button ref={returnButton} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
         <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11"
-          onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={waits || undefined} aria-describedby={waits ? waitsId : undefined}
+          onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={waits || undefined} aria-describedby={[waits ? waitsId : '', flowNotice ? flowId : ''].filter(Boolean).join(' ') || undefined}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
       </div>}
     </>}

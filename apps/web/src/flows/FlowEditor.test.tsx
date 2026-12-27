@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { commandWords, FlowEditor, hasComment, wholeNumber } from './FlowEditor';
+import { commandLine } from './flow';
+import { writeFlow } from './flowWrite';
 import { readFlow } from './flowRead';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 
@@ -80,6 +82,16 @@ const order = () => qa('[data-flow-step]').map((li) => li.dataset.flowStep);
 afterEach(() => { setLanguage('en'); host?.remove(); document.body.innerHTML = ''; });
 
 describe('the flow editor (t-6175)', () => {
+  it('requires text editing before an oversized visual rewrite and preserves the original', () => {
+    const compact = ['format=1', 'name="a"', '[[steps]]', 'id="t"', 'kind="take"', 'next="m0"',
+      ...Array.from({ length: 60 }, (_, i) => ['[[steps]]', `id="m${i}"`, 'kind="message"', 'to="person"', `text="${'é'.repeat(512)}"`, `next="${i === 59 ? 't' : `m${i + 1}`}"`]).flat(), ''].join('\n');
+    mount(compact);
+    expect(q('[data-flow-edit-text-required]')).not.toBeNull();
+    click(q('[data-flow-edit-step="1"]'));
+    expect(q<HTMLTextAreaElement>('[data-flow-edit-field="text"]')!.disabled).toBe(true);
+    expect(latest).toBe(compact);
+  });
+
   it('opens a step’s details under its row and points a way elsewhere, written back as the text', () => {
     mount();
     expect(qa('[data-flow-step]')).toHaveLength(9);
@@ -283,6 +295,45 @@ describe('dragging (t-6175 S3b)', () => {
 });
 
 describe('the editor’s small readings', () => {
+  it('keeps every command word when another argument is appended in the editor', () => {
+    const r = readFlow(enc.encode(LEAD_DEV_REVIEW_TOML));
+    if (!r.ok) throw new Error('fixture');
+    const check = r.flow.steps.find((s) => s.kind === 'check')!;
+    if (check.kind !== 'check') throw new Error('check fixture');
+    const argv = ['python', '-c', 'print("first")\n\tprint("second")\r', '', 'C:\\work\\file', '\\', '"head', 'Türkçe ıİşğöçü', '🙂'];
+    check.argv = argv;
+    mount(writeFlow(r.flow));
+    click(q('[data-flow-edit-step="3"]'));
+    const field = q<HTMLInputElement>('[data-flow-edit-field="argv"]')!;
+    type(field, `${field.value} --verbose`);
+    const changed = readFlow(enc.encode(latest));
+    expect(changed.ok).toBe(true);
+    if (!changed.ok) return;
+    expect(changed.flow.steps[3]).toMatchObject({ argv: [...argv, '--verbose'] });
+    expect(q<HTMLInputElement>('[data-flow-edit-field="argv"]')!.value).toBe(commandLine([...argv, '--verbose']));
+  });
+
+  it('round trips generated argv with controls, quotes, Unicode and backslashes', () => {
+    const alphabet = Array.from({ length: 127 }, (_, i) => String.fromCharCode(i + 1)).concat(['é', '漢', '🙂', '\u0085', '\u2028', '\u2029', '\u00a0']);
+    let seed = 169;
+    const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+    for (let n = 0; n < 512; n++) {
+      const argv = ['tool', '', '\\', '"head', 'Türkçe ıİşğöçü', '🙂', ...Array.from({ length: next() % 16 }, () => Array.from({ length: next() % 48 }, () => alphabet[next() % alphabet.length]!).join(''))];
+      expect(commandWords(commandLine(argv)), `argv sample ${n}`).toEqual(argv);
+    }
+  });
+
+  it('refuses incomplete or ambiguous quoting without changing the saved command', () => {
+    mount();
+    click(q('[data-flow-edit-step="3"]'));
+    const before = latest;
+    for (const line of ['cargo "unfinished', 'cargo "bad\\q"', 'cargo "a"b']) {
+      type(q('[data-flow-edit-field="argv"]'), line);
+      expect(latest).toBe(before);
+      expect(q('[data-flow-edit-refused]')!.dataset.flowEditRefused).toBe('invalid');
+    }
+  });
+
   it('finds a comment only outside strings', () => {
     expect(hasComment(LEAD_DEV_REVIEW_TOML)).toBe(false);
     expect(hasComment('name = "a # b"\n')).toBe(false);

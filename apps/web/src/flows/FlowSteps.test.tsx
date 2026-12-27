@@ -3,9 +3,28 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { FlowSteps } from './FlowSteps';
+import { FlowEditor } from './FlowEditor';
+import { writeFlow } from './flowWrite';
 import { LEAD_DEV_REVIEW, LEAD_DEV_REVIEW_BINDINGS } from './flowDemo';
 
 describe('FlowSteps (t-6005)', () => {
+  it.each(['steps', 'editor'] as const)('shows each branch limit and exhausted way on its own arm in %s', (view) => {
+    for (const both of [false, true]) {
+      const flow = structuredClone(LEAD_DEV_REVIEW);
+      flow.steps[4] = { id: 'tests-passed', kind: 'branch', ifTrue: { to: 1, max: 2, exhausted: { to: 5 } },
+        ifFalse: both ? { to: 2, max: 7, exhausted: { to: 8 } } : { to: 5 } };
+      const host = document.createElement('div'), root = createRoot(host);
+      act(() => root.render(view === 'steps' ? <FlowSteps flow={flow} /> : <FlowEditor flow={flow} text={writeFlow(flow)} onChange={() => {}} />));
+      const arms = host.querySelectorAll('[data-flow-step="tests-passed"] .flow-step__arm');
+      expect(arms[0]!.textContent).toContain('at most 2 times, then go on to 6');
+      expect(arms[0]!.textContent).not.toContain('7 times');
+      if (both) expect(arms[1]!.textContent).toContain('at most 7 times, then go on to 9');
+      else expect(arms[1]!.textContent).not.toContain('at most');
+      expect(arms[1]!.textContent).not.toContain('2 times');
+      act(() => root.unmount());
+    }
+  });
+
   it('draws every step numbered, the branch’s arms, how many tasks are at a step and the loop back to the start', () => {
     const host = document.createElement('div');
     act(() => createRoot(host).render(<FlowSteps flow={LEAD_DEV_REVIEW} bindings={LEAD_DEV_REVIEW_BINDINGS} here={new Map([['tests', 2]])} />));

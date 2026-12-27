@@ -6349,3 +6349,22 @@ terminal-last-note = Bu ajan sona erdi. Son ekranı makinesinde en fazla bir gü
 terminal-last-exit = Bu ajan sona erdi (çıkış kodu { $code }). Son ekranı makinesinde en fazla bir gün tutulur.
 terminal-last-stale = Yenilenemedi. Önceki çıktı gösteriliyor.
 office-plan-view = Plan
+
+# Bir rapor, akış kişinin kararını beklemeden önce sunulabilir.
+flow-review-not-ready = Akış henüz bu rapor için kararınızı beklemiyor.
+flow-review-step = { $n }. adım: { $step }.
+flow-review-early = Raporu şimdi kabul edebilirsiniz, ancak denetimler veya inceleme henüz bitmemiş olabilir.
+flow-review-ready = Akış incelemenizi bekliyor.
+flow-review-unknown = Bu pencerede akışın hangi adımda olduğu görünmüyor.
+flow-edit-text-required = Bu akış görsel düzenleyicide kaydedilemeyecek kadar uzun. Metin olarak düzenleyin.
+flow-no-todo-label = Sıradaki sütununda “{ $label }” etiketli uygun kart yok. { $count ->
+    [0] Bekleyen sütununda da bu etiketi taşıyan uygun kart yok.
+   *[other] Bekleyen sütununda bu etiketi taşıyan { $count } uygun kart var.
+    }
+flow-no-todo = Sıradaki sütununda uygun kart yok. { $count ->
+    [0] Bekleyen sütununda da uygun kart yok.
+   *[other] Bekleyen sütununda { $count } uygun kart var.
+    }
+flow-open-board = Görev listesini aç
+flow-list-budget-spent = İzin verilen görevlerin hepsi alındı. Devam etmek için akışı yeniden kurun.
+flow-stop-budget-refused = Durdurma isteği reddedildi. Akışın güncel durumunu görmek için görev listesini yenileyin. Akış görev sınırına ulaştığı için hâlâ duraklatılmışsa yeniden denemeden önce Agora’nızı veya bu görev listesini tutan makinedeki Agora’yı güncelleyin.

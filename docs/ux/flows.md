@@ -28,7 +28,7 @@ Over the columns, under the filters, while a flow is in force or just ended: **F
 and until when, with **Open**
 (the Flow page) and **Stop** (the owner). A running flow at a limit says so ("all 10 tasks taken", "all 20 checks of this hour used")
 in the needs-you colour, as a plan near its limit does, and its meter on the Flow page says **Limit reached** (t-6579). Paused (its
-limits are spent) is in the needs-you tint with **Set up again…**; Ended and
+limits are spent) is in the needs-you tint with **Set up again…** and **Stop**. It remains in force and cannot be hidden; Ended and
 Stopped can be closed with ×, and come back with the next change. With no flow there is no line. With several flows in force (ADR-0169
 Amendment D) the line says how many ("3 flows") and names each with its state, in the needs-you tint when one is paused, with **Open**;
 each is stopped on the Flow page.
@@ -46,7 +46,7 @@ explanation below the run line even when there is no note, with **Last note** an
 ## A card's Flow section (frame 2)
 
 In the card's details, under **Held by**: **Flow** *name* with the run's state, **Step** n as a sentence and who holds it, **Went back**
-n of the edge's `max` and **Last note**. A check can add up to 4 KiB of output. Both the details and the
+n times across all back edges and **Last note**. This total is not an individual edge's budget. A check can add up to 4 KiB of output. Both the details and the
 folded note put it in a monospace box headed **Check output**, apart from the note. An older board writer sends both as one text; there
 everything after the first blank line stands in the box, headed **Note continued or check output**. Both blocks show untrusted plain text. **Stop for
 this task** (the owner) asks once. The task's history shows each step as "**Flow** *name*, for *the person who set it up*: what and why"
@@ -64,16 +64,26 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
   machine's **Flow permission** section with its current status and local commands. For the machine this desktop app runs on,
   **Change** opens a separate local confirmation. The policy file path is also shown.
 - **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.
+  A flow paused at its budget also keeps **Stop flow**, on narrow screens and in a list of flows too.
+  An enabled flow with no eligible card in To do says how many matching eligible cards remain in Backlog and offers **Open board**.
+  No Backlog count is invented for a board whose To do stage this window does not know.
 - **Several in force** (ADR-0169 Amendment D): a list over the page, "3 flows in force", each row the flow's name, its state, what of
   its limits is used and its own **Stop flow**. Choosing a row shows that flow's page under the list; the one enabled last is shown
   first. A narrow row shows the hourly check limit above task usage. With one flow in force there is no list.
+  A row paused at its task budget also says why it paused and that setting it up again is how to continue.
 
 ## Set up a flow (frames 4, 4b)
 
-If the flow text differs from the version you opened, Escape, Cancel and clicking outside ask whether to discard the changes.
+If the flow text or its parts, specialist pins, limits, duration, skip-permissions choice or add/replace choice differs from the version you opened,
+Escape, Cancel and clicking outside ask whether to discard the changes.
 Browsing unedited built-in templates from another built-in template closes without asking.
 **Keep editing** has focus. Escape in that question returns to the editor with the text intact.
 Starting the flow closes the editor on success.
+
+A pending report can appear before its flow has finished checks or review. The board card and its details, Home's report and the batch confirmation
+say the current step beside the report and the decision. A flow actually waiting at its review question says so; a paused flow keeps
+its explanation, and an unknown step is said as unknown. The person may still accept the current report before the flow finishes.
+For a Wait's holder, the window follows the graph: it names a part only when every possible path agrees, otherwise it says **Waiting**.
 
 The editor reads the text with `flowRead.ts`. The writer and the node read the signed bytes again with `agora_core::flow::parse`.
 Both refuse invalid inputs such as a format of `1e400`, an impossible date or a leap second. The TOML readers can give
@@ -164,7 +174,8 @@ and reads it again, as the machine will.
     stay in the row, so colour is never the only sign.
 - **Choosing a step** (a click or a tap on its row) opens its details under the row, and its lines come forward:
   - its own fields: the column and label of a Take, who a Give goes to, what a Wait waits for, a check's command (one line, a quoted
-    word kept whole), folder and time limit, where a Move goes, a message's reader and text;
+    word kept whole, using JSON escapes for newlines, tabs, quotes and backslashes inside double quotes), folder and time limit, where a Move goes, a message's reader and text;
+    an incomplete or invalid quoted word is refused without changing the saved command;
   - for each of its ways, a **Goes to** choice of every step by number and sentence;
   - a way back adds **At most** *n* **times** (1 to 10), its **Note**, and **When the times are used up** (by default, move it to
     Blocked and tell the leader). A branch's way adds **Add the check's output**;
@@ -181,6 +192,10 @@ and reads it again, as the machine will.
   changes what a flow does.
 - **Comments:** if the text has comments (`#`), the first change waits behind one line ("Changing the steps here writes the text
   again, without its comments") and **Change anyway**. Edit as text keeps them.
+- **Long compact text:** if rewriting the flow from the visual editor would exceed the format's size limit, the steps remain readable
+  and a warning points to **Edit as text** before any visual change. Opening that view keeps the original text.
+- Each branch arm shows its own repeat limit and exhausted way, including a loop on **Passed** or different loops on both arms.
+  Machine warnings include checks after every Take, which begins a fresh card without an inherited holder.
 - **Not offered:** a "Go on?" question for a new Ask (a machine does not take one yet), and a check's settings and the number it reads
   (they change in Edit as text).
 

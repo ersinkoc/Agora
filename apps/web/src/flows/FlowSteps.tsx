@@ -35,8 +35,8 @@ export function FlowSteps({ flow, bindings, here, action }: {
               {s.sub && <span className="flow-step__sub">{s.sub}</span>}
               {s.arms && (
                 <span className="flow-step__arms">
-                  <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--passed">{t('flow-arm-passed')}</b><span>{s.arms.passed}</span></span>
-                  <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--failed">{t('flow-arm-failed')}</b><span>{s.arms.failed}{s.arms.loop && <span className="text-muted"> · {s.arms.loop}</span>}</span></span>
+                  <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--passed">{t('flow-arm-passed')}</b><span>{s.arms.passed}{s.arms.passedLoop && <span className="text-muted"> · {s.arms.passedLoop}</span>}</span></span>
+                  <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--failed">{t('flow-arm-failed')}</b><span>{s.arms.failed}{s.arms.failedLoop && <span className="text-muted"> · {s.arms.failedLoop}</span>}</span></span>
                 </span>
               )}
               {s.then && i !== flow.steps.length - 1 && <span className="flow-step__sub">{s.then}</span>}

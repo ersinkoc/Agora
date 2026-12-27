@@ -14,6 +14,7 @@ import { TITLE_MAX, plain, plainProse } from './boardColumns';
 import { acceptInTurn, choiceOf, type AcceptOutcome, type ReviewChoice } from './reviewAccept';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { flowKey } from '../flows/flowSource';
 
 type Phase = 'confirm' | 'run' | 'result';
 /** What the run sends for each selected report. */
@@ -225,7 +226,7 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
                   : outcome ? <span className="text-risk">{t(words.rowNot)}</span> : t('board-batch-row-next')}</span>}
               </div>
               {phase === 'result' && <span className={`text-caption ${outcome === 'failed' || outcome === 'refused' ? 'text-risk' : 'text-muted'}`}>{why(outcome)}</span>}
-              {phase === 'confirm' && <BoardReview projectId={board.projectId} taskId={choice.taskId} writer={writer} frozen inline
+              {phase === 'confirm' && <BoardReview projectId={board.projectId} taskId={choice.taskId} writer={writer} frozen inline flowKey={flowKey(board)} flowRun={board.tasks.find((task) => task.id === choice.id)?.flowRun}
                 review={{ revision: Number(choice.revision), reportRevision: choice.revision, state: 'pending' }} />}
             </li>;
           })}
