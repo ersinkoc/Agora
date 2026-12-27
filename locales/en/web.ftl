@@ -5975,10 +5975,11 @@ flow-stop-title = Stop the flow { $name }?
 flow-stop-body = No new step starts. Tasks already given stay with their agents, and a check that is running is ended.
 flow-stop-task = Stop for this task
 flow-stop-task-title = Stop the flow for this task?
-flow-stop-task-body-held = “{ $title }” stays with { $agent }. The flow goes on with the other tasks.
-flow-stop-task-body = “{ $title }” leaves the flow. The flow goes on with the other tasks.
+flow-stop-task-body-held = “{ $title }” stays with { $agent }. The flow goes on with the other tasks. To let the flow take this card again, move it to To do.
+flow-stop-task-body = “{ $title }” leaves the flow. The flow goes on with the other tasks. To let the flow take this card again, move it to To do.
 flow-stop-failed = The flow was not stopped. Try again.
 # { $column }: the Board's column of waiting tasks (board-col-blocked).
+flow-return-task = Give back to the flow
 flow-blocked-chip = { $column } by the flow
 flow-section-blocked-line = The flow set it aside as { $column }.
 flow-section-blocked-at = Set aside at

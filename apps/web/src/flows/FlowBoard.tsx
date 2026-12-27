@@ -191,19 +191,30 @@ export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run
   );
 }
 
+export function GiveBackToFlow({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return <Button size="sm" variant="ghost" data-flow-return="" onClick={onClick} disabled={disabled}>
+    <Icon name="step" className="size-3.5" />{t('flow-return-task')}
+  </Button>;
+}
+
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
-export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
+export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
+  onGiveBack?: () => void;
+  pending?: boolean;
+  flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
   review?: { state?: string } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const run = task.flowRun;
   const blocked = blockedByFlow(task);
+  const giveBack = blocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} disabled={pending} />;
   // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
   if (!run) {
     return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
       <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-unknown')}</dd></dl>
+      {giveBack}
     </section> : null;
   }
   const sameFlow = flowOfRun(flows, flow, run);
@@ -234,6 +245,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
           </div>}
         </dd></>}
       </dl>
+      {giveBack}
     </section>
   );
 }

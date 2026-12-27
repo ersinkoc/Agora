@@ -150,6 +150,7 @@ const boardEditing: BoardEditApi = {
   // ADR-0163 Amendment A: Mark done (and, on a board with Review, Send to review) from the card's Move to.
   finish: async () => {},
 };
+const flowBoardEditing: BoardEditApi = { ...boardEditing, stage: true };
 const give: GiveApi = { agents: [chatAgent({ id: 'laptop/a1' })], online: new Set(['laptop']), replacementNodes: new Set(['laptop']), machines: [{ id: 'laptop', name: 'laptop' }], send: async () => ({ ok: true, queued: false }) };
 
 // Usage's glance at each machine: room to spare, a disk running low, one almost full, an offline machine's last figures and a machine
@@ -365,8 +366,8 @@ export function PolishGallery() {
         <AgentMenuContext.Provider value={openAgent}><GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider></AgentMenuContext.Provider>
       </div>
       <FlowContext.Provider value={galleryFlows}>
-        <div data-polish-flow-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
-          <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
+        <div data-polish-flow-board className="flex h-[26rem] max-md:h-[46rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
+          <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={flowBoardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
         </div>
         {new URLSearchParams(location.search).get('demo-flow') === 'paused' && <div className="max-w-4xl">
           <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost', lastNote: flowRuns.get(1)!.lastNote } }} />

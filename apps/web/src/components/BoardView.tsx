@@ -30,7 +30,7 @@ import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } 
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
-import { BoardFlowLine, FlowNoteFold, FlowRunLine } from '../flows/FlowBoard';
+import { BoardFlowLine, GiveBackToFlow, FlowNoteFold, FlowRunLine } from '../flows/FlowBoard';
 import { blockedByFlow } from '../flows/flow';
 import { FlowPage } from '../flows/FlowPage';
 import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
@@ -164,7 +164,7 @@ export function createdByText(createdBy: string, machine?: string): string {
   return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });
 }
 
-function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose, statusOf }: {
+function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, onGiveBack, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose, statusOf }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
@@ -183,6 +183,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   onSelect: () => void;
   onParent: (id: string) => void;
   colours: ReadonlyMap<string, MachineColour>;
+  onGiveBack?: () => void;
   onDetails?: (trigger: HTMLElement) => void;
   moveRights: BoardMoveRights;
   onMove: (move: BoardMove, target: ColumnId, trigger: HTMLElement) => void;
@@ -275,6 +276,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
+        {flowBlocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} />}
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
@@ -570,12 +572,6 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
   const detailsApi = useMemo(() => writerId && dialogEdits
     ? { ...(dialogEdits.read ? { read: dialogEdits.read } : {}), ...(dialogEdits.finish ? { finish: dialogEdits.finish } : {}), ...(dialogEdits.away ? { away: true as const } : {}) }
     : dialogEdits, [writerId, dialogEdits]);
-  const activeDialog = dialog && dialogEdits && detailsApi && (!dialog.task || dialogTask) &&
-    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : dialogEdits}
-      {...(dialogGone ? { gone: true } : {})}
-      lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
-      onOpenTask={id => setDialog(current => current === dialog ? { task: id, trigger: dialog.trigger } : current)}
-      onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));
     for (const task of board.tasks) if (task.machine) ids.add(task.machine.id);
@@ -662,6 +658,13 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
   const toTodo = (task: BoardCard) => async () => {
     if (task.taskId && api?.edit) await api.edit(board.projectId, { change: { taskId: task.taskId, stage: STAGE_TODO } });
   };
+  const activeDialog = dialog && dialogEdits && detailsApi && (!dialog.task || dialogTask) &&
+    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : dialogEdits}
+      onGiveBack={boardTask && rightsFor(boardTask).stage && !api?.away && blockedByFlow(boardTask) ? toTodo(boardTask) : undefined}
+      {...(dialogGone ? { gone: true } : {})}
+      lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
+      onOpenTask={id => setDialog(current => current === dialog ? { task: id, trigger: dialog.trigger } : current)}
+      onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const runMove = (task: BoardCard, move: BoardMove, target: ColumnId, trigger: HTMLElement) => {
     if (!dropFor(columnOf(task, todo), target, rightsFor(task), stageOf(task))) return;
     setMoveStatus('');
@@ -806,6 +809,11 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
                   stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)} statusOf={statusOf}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
+                  onGiveBack={moveRights.stage && !api?.away && blockedByFlow(task) ? () => {
+                    // A flow block can already have the To do stage. Sending it again clears the block.
+                    setMoveStatus('');
+                    void sendEdit({ change: { taskId: task.taskId, stage: STAGE_TODO } });
+                  } : undefined}
                   moveRights={moveRights} onMove={(move, target, trigger) => runMove(task, move, target, trigger)}
                   up={position !== undefined && position > 0 ? () => { void place(task, beforeAt(queue, position - 1)); } : undefined}
                   down={position !== undefined && position < queue.length - 1 ? () => { void place(task, beforeAt(queue, position + 2)); } : undefined}

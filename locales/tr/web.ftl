@@ -5579,10 +5579,11 @@ flow-stop-title = { $name } akışı durdurulsun mu?
 flow-stop-body = Yeni bir adım başlamaz. Verilmiş görevler ajanlarında kalır, çalışan bir denetim sonlandırılır.
 flow-stop-task = Bu görev için durdur
 flow-stop-task-title = Akış bu görev için durdurulsun mu?
-flow-stop-task-body-held = “{ $title }” { $agent } ajanında kalır. Akış diğer görevlerle sürer.
-flow-stop-task-body = “{ $title }” akıştan çıkar. Akış diğer görevlerle sürer.
+flow-stop-task-body-held = “{ $title }” { $agent } ajanında kalır. Akış diğer görevlerle sürer. Akışın kartı yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
+flow-stop-task-body = “{ $title }” akıştan çıkar. Akış diğer görevlerle sürer. Akışın kartı yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
 flow-stop-failed = Akış durdurulamadı. Yeniden deneyin.
 # { $column }: görev listesinin bekleyen görevler sütunu (board-col-blocked).
+flow-return-task = Akışa geri ver
 flow-blocked-chip = Akış: { $column }
 flow-section-blocked-line = Akış onu { $column } olarak kenara koydu.
 flow-section-blocked-at = Kenara koyduğu adım

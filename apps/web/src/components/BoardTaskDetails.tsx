@@ -370,7 +370,8 @@ function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; o
     className="ide-chip max-w-full cursor-pointer text-start text-ink hover:border-accent hover:text-strong">{words}</button>;
 }
 
-function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpenTask, gone }: {
+function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpenTask, onGiveBack, gone }: {
+  onGiveBack?: () => Promise<void>;
   api: BoardEditApi;
   /** F518994: the task was deleted while this was open: kept to show what was typed, nothing can be done with it. */
   gone?: boolean;
@@ -540,7 +541,8 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
     {canEdit && detail && !!leftDraft(taskDraftKey(board, task), fieldsOf(task, detail)) &&
       <p role="status" className="m-0 text-sm text-muted">{t('board-draft-edit')}</p>}
     <Holder task={task} onOpened={onOpened} />
-    <TaskFlowSection flowKey={flowKey(board)} task={task} />
+    <TaskFlowSection flowKey={flowKey(board)} task={task} pending={pending}
+      onGiveBack={onGiveBack && !confirm ? () => void run(onGiveBack) : undefined} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
       {listed && <Tag>{t(`board-col-${columnOf(task, !!(board.shared || board.writer) && !!api.stage)}`)}</Tag>}
@@ -634,7 +636,8 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, onOpenTask, returnFocus, fallbackFocus, gone }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, onOpenTask, returnFocus, fallbackFocus, onGiveBack, gone }: {
+  onGiveBack?: () => Promise<void>;
   board: BoardModel;
   task?: BoardTaskModel;
   /** F518994: `task` is the last the dialog showed; the board no longer has it. */
@@ -670,7 +673,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const title = picked ? visibleText(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   const [saving, setSaving] = useState(false);
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails listed={!!task && !gone} api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
+  if (picked?.taskId) body = <TaskDetails onGiveBack={onGiveBack} listed={!!task && !gone} api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
   else if (!task && api.edit) body = <TaskEditor key={taskDraftKey(board, undefined, todo ? STAGE_TODO : undefined)} board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} {...(api.away ? { paused: 'link-offline' } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>

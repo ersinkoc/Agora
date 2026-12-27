@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BoardEditContext } from '../components/BoardTaskDetails';
+import { STAGE_TODO } from '../components/boardColumns';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardModel } from '../net/view';
 import { BoardFlowLine, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
@@ -463,4 +465,62 @@ it('has words in both languages for every known cause and only while paused', ()
       expect(pauseExplanation(paused)).not.toContain('flow-pause-');
     }
   } finally { setLanguage('en'); }
+});
+
+describe('giving a card back to its flow', () => {
+  const fields = { releaseReason: 'blocked', releasedBy: 'flow' };
+  const task = { ...board.tasks[2]!, fields };
+  const read = async () => ({ history: [] });
+
+  it.each([
+    ['en', 0, 'Give back to the flow', 'Details'],
+    ['tr', STAGE_TODO, 'Akışa geri ver', 'Ayrıntılar'],
+  ] as const)('sends To do from both places even at the same stage (%s)', async (language, stage, label, details) => {
+    setLanguage(language);
+    const edit = vi.fn(async () => {});
+    const card = { ...task, fields: { ...fields, stage }, flowRun: stage ? undefined : task.flowRun };
+    const api = { stage: true, edit, read };
+    const writer = stage ? { writer: { id: 'n', name: 'Local' } } : { shared: true };
+    mount(fixedFlowSource('p', AT), <BoardEditContext.Provider value={stage ? { machine: () => api } : api}>
+      <BoardColumns board={{ ...board, ...writer, tasks: [card] }} />
+    </BoardEditContext.Provider>);
+    const press = async (parent: Element) => {
+      const button = parent.querySelector<HTMLButtonElement>('[data-flow-return]')!;
+      expect(button?.textContent).toBe(label);
+      await act(async () => button.click());
+      expect(edit).toHaveBeenCalledExactlyOnceWith('p', { change: { taskId: 't3', stage: STAGE_TODO } });
+      edit.mockClear();
+    };
+    const row = host.querySelector('[data-task-id="p/t3"]')!;
+    await press(row);
+    await act(async () => Array.from(row.querySelectorAll('button')).find(b => b.textContent === details)!.click());
+    await press(document.querySelector('[data-board-task-dialog] [data-flow-section]')!);
+  });
+
+  const editable = { read, stage: true, edit: async () => {} };
+  it.each([
+    ['read only', { read, stage: true }, false],
+    ['no stage support', { read, edit: editable.edit }, false],
+    ['frozen', editable, true],
+    ['offline', { ...editable, away: true }, false],
+  ] as const)('hides both buttons when the card cannot move (%s)', async (_, value, frozen) => {
+    mount(fixedFlowSource('p', AT), <BoardEditContext.Provider value={value}>
+      <BoardColumns board={{ ...board, shared: true, frozen, tasks: [task] }} />
+    </BoardEditContext.Provider>);
+    expect(host.querySelector('[data-flow-blocked]')).toBeTruthy();
+    expect(host.querySelector('[data-flow-return]')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Details for"]')!.click());
+    expect(document.querySelector('[data-board-task-dialog] [data-flow-blocked]')).toBeTruthy();
+    expect(document.querySelector('[data-flow-return]')).toBeNull();
+  });
+
+  it('excludes claimed, ordinary and agent-released cards', () => {
+    const tasks = [{ ...board.tasks[0]!, fields }, board.tasks[2]!,
+      { ...task, id: 'p/t4', taskId: 't4', fields: { ...fields, releasedBy: 'agent-3' } }];
+    mount(fixedFlowSource('p', AT), <BoardEditContext.Provider value={{ stage: true, edit: async () => {} }}>
+      <BoardColumns board={{ ...board, shared: true, tasks }} />
+    </BoardEditContext.Provider>);
+    expect(host.querySelectorAll('[data-task-id]')).toHaveLength(3);
+    expect(host.querySelector('[data-flow-return]')).toBeNull();
+  });
 });
