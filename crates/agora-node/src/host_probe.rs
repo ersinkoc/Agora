@@ -362,12 +362,11 @@ impl HostAsk {
 /// the node finds it (installed by Agora, the `PATH`, then the kind's install folders); a kind the owner's registry policy turned off
 /// is never probed (ADR-0190, Security).
 pub fn doctor_checks(
-    manifests_dir: &Path,
+    loaded: &[crate::manifests::Loaded],
     home: &Path,
     registry_policy: &crate::manifests::RegistryPolicy,
     node_paths: &[PathBuf],
 ) -> Vec<crate::doctor::Check> {
-    let (loaded, _) = crate::manifests::load(manifests_dir);
     let probes = Probes::default();
     let mut out = Vec::new();
     for l in loaded {

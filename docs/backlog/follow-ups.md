@@ -822,6 +822,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The takeover looks at the kept record a last time under the record's lock, right before it makes its own. A lock cannot close what is
   left: the takeover writes nothing the node looks at before the new hub runs, so a newer record a moment after its commit is as bad as
   one a moment before, and two hubs would claim to follow the same one.
+- **A takeover stops on a file system that knows no file locks** (t-15663). It holds the kept hub record's lock over its last look, and
+  goes on without it only where the lock file cannot be made. Where the file can be made but not locked it stops, which it did not
+  before that lock came.
 - **A takeover from an export that is refused after its copy does not say the next step** (t-15663). The copied database stays in the hub
   folder, so the same command is refused until it says `--replace`. Only the stop for the record's lock names that; the other refusals
   behind the copy (a newer record found, the key does not sign, the hub refuses the record) leave it to the next try's refusal.

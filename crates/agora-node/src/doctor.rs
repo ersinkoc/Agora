@@ -370,6 +370,11 @@ fn runnable(file: &Path) -> bool {
 }
 
 pub fn run(inputs: &Inputs) -> Vec<Check> {
+    run_reading(inputs).0
+}
+
+/// [`run`], and the one reading of the agent descriptions it made, for the checks its caller adds ([`holder_checks`]).
+pub fn run_reading(inputs: &Inputs) -> (Vec<Check>, Reading) {
     let mut out = vec![check("version", Status::Ok, env!("CARGO_PKG_VERSION"))];
 
     out.push(if agora_platform::PTY_SUPPORTED {
@@ -557,30 +562,31 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     // ADR-0117 Amendment A: the signed detection-rule list, as the node reads it (only under `manifests.updates`).
     let rules =
         crate::manifests::rule_updates::kept(policy.manifest_updates, &inputs.agora_home, now_ms());
-    out.extend(manifests(
-        &inputs.manifests_dir,
+    // t-15947: read once, with the list the node uses, and handed to every check below.
+    let reading = crate::manifests::read_all(&inputs.manifests_dir, rules.list());
+    out.extend(manifest_checks(
+        &reading,
         &inputs.agora_home,
         &policy.registry,
         // The node's own paths as far as they are known here: its data and manifests folders (`protected_path_reachable` too).
         &[inputs.data_dir.clone(), inputs.manifests_dir.clone()],
-        rules.list(),
     ));
     out.extend(rule_list_checks(&rules, &inputs.agora_home, now_ms()));
     // ADR-0190 decision 1: for each kind with `[host]`, whether its program is hosted or runs on its screen rules, and why.
     out.extend(crate::host_probe::doctor_checks(
-        &inputs.manifests_dir,
+        &reading.loaded,
         &inputs.agora_home,
         &policy.registry,
         &[inputs.data_dir.clone(), inputs.manifests_dir.clone()],
     ));
-    out.extend(credential_checks(
-        &inputs.manifests_dir,
+    out.extend(credential_checks_of(
+        &reading,
         &crate::credentials::SecretStore::in_data(&inputs.data_dir),
         &policy,
         level != crate::sandbox::Level::Off,
         |n| std::env::var(n).ok(),
     ));
-    out
+    (out, reading)
 }
 
 /// How long each git command the doctor runs (`git --version`, the identity's `git config` reads) may take before it counts as not
@@ -725,22 +731,21 @@ pub(crate) fn output_within(
 /// - `credential-one-pipe` (detail: the kind; `$name`, `$names`): t-6741: the policy lists more than one login the kind reads from a
 ///   descriptor; a start passes one, so `$name` (the one the tool takes, `credential_fd_first`, else the first in the kind's own
 ///   `credential_env` order) goes on the pipe and `$names` are set nowhere.
-fn credential_checks(
-    manifests_dir: &Path,
+fn credential_checks_of(
+    reading: &Reading,
     store: &crate::credentials::SecretStore,
     policy: &crate::daemon::Policy,
     confined: bool,
     env: impl Fn(&str) -> Option<String>,
 ) -> Vec<Check> {
     let creds = crate::credentials::Credentials::new(store.clone(), policy.credentials.clone());
-    let (loaded, _) = crate::manifests::load(manifests_dir);
     let mut out = Vec::new();
     // The same lookup the launch path makes: a stored file counts only when it reads back as a well-formed value.
     let has = |n: &str| {
         store.get(n).is_some()
             || env(n).is_some_and(|v| crate::credentials::Secret::new(&v).is_ok())
     };
-    for l in loaded {
+    for l in &reading.loaded {
         let Some(own) = l
             .manifest
             .accounts
@@ -786,7 +791,7 @@ fn credential_checks(
                 .as_ref()
                 .map(|a| a.credential_fd_env.clone())
                 .unwrap_or_default();
-            let shipped = shipped_fd_names(&kind);
+            let shipped = shipped_fd_names(reading, &kind);
             let in_env: Vec<String> = given
                 .iter()
                 .filter(|n| shipped.contains(n) && !fd_now.contains_key(*n))
@@ -1664,18 +1669,20 @@ fn writable(dir: &Path) -> bool {
 /// runner, which downloads the agent at its first start), not one per kind: there are dozens, most are not installed, and a missing one is not a problem. A registry kind whose program is broken or unsafe still gets its own line.
 /// #1133: the owner's `agents.registry` policy is said too: `registry-off` (all switched off) or `registry-denied` (`$detail`: how many
 /// the deny list switches off); a kind switched off is not counted or checked.
-fn manifests(
-    dir: &Path,
+fn manifest_checks(
+    reading: &Reading,
     home: &Path,
     registry_policy: &crate::manifests::RegistryPolicy,
     node_paths: &[PathBuf],
-    rules: Option<&agora_adapters::rules_update::RulesList>,
 ) -> Vec<Check> {
-    let (loaded, problems) = crate::manifests::load_with(dir, rules);
-    let mut out = vec![check("manifests", Status::Ok, loaded.len().to_string())];
+    let mut out = vec![check(
+        "manifests",
+        Status::Ok,
+        reading.loaded.len().to_string(),
+    )];
     let (mut registry, mut registry_ready, mut registry_fetched, mut denied) =
         (0usize, 0usize, 0usize, 0usize);
-    for l in loaded {
+    for l in &reading.loaded {
         // By origin: a hand-made kind is never switched off by the registry policy, whatever its name.
         if l.source == crate::manifests::Source::Registry
             && registry_policy.refusal(&l.manifest.kind).is_some()
@@ -1756,7 +1763,7 @@ fn manifests(
             out.push(r);
         }
         if !program.is_empty() && install_unsafe(home, &program) {
-            let mut u = check("agent-unsafe", Status::Warn, l.manifest.kind);
+            let mut u = check("agent-unsafe", Status::Warn, l.manifest.kind.clone());
             u.args = vec![("program", program)];
             out.push(u);
         }
@@ -1774,7 +1781,7 @@ fn manifests(
     } else if denied > 0 {
         out.push(check("registry-denied", Status::Ok, denied.to_string()));
     }
-    for (p, why) in problems {
+    for (p, why) in reading.problems.clone() {
         use agora_adapters::manifest::ManifestError;
         let name = p
             .file_name()
@@ -1809,10 +1816,10 @@ fn manifests(
             }
         });
     }
-    out.extend(older_than_built_in(dir));
+    out.extend(older_than_built_in(reading));
     // t-15503: an unchanged copy of an older shipped manifest no longer replaces the built-in one: said as information, not a fault.
-    for (kind, file) in crate::manifests::passed_over(dir) {
-        let mut c = check("manifest-passed-over", Status::Ok, kind);
+    for (kind, file) in &reading.passed_over {
+        let mut c = check("manifest-passed-over", Status::Ok, kind.as_str());
         c.args = vec![(
             "file",
             file.file_name()
@@ -1828,18 +1835,13 @@ fn manifests(
 /// program is updated: it lacks what the newer built-in has (a session id to resume with, a skip-permissions option, the prompt
 /// patterns). Found on a real machine: such copies from 11 Nov made `claude-code` agents impossible to resume. One warning for each
 /// folder file whose version is older than the built-in one of the same kind, naming the file (never its path).
-fn older_than_built_in(dir: &Path) -> Vec<Check> {
-    let (loaded, _) = crate::manifests::load(dir);
+fn older_than_built_in(reading: &Reading) -> Vec<Check> {
     let mut out = Vec::new();
-    for l in loaded {
+    for l in &reading.loaded {
         let crate::manifests::Source::Folder(path) = &l.source else {
             continue;
         };
-        let Some(shipped) = crate::manifests::BUILT_IN
-            .iter()
-            .filter_map(|(_, text)| agora_adapters::manifest::Manifest::parse(text).ok())
-            .find(|m| m.kind == l.manifest.kind)
-        else {
+        let Some(shipped) = reading.built_in.get(&l.manifest.kind) else {
             continue;
         };
         if !version_older(&l.manifest.version, &shipped.version) {
@@ -1848,7 +1850,7 @@ fn older_than_built_in(dir: &Path) -> Vec<Check> {
         let mut c = check("manifest-older", Status::Warn, l.manifest.kind.clone());
         c.args = vec![
             ("from", l.manifest.version.clone()),
-            ("shipped", shipped.version),
+            ("shipped", shipped.version.clone()),
             (
                 "file",
                 path.file_name()
@@ -1861,25 +1863,24 @@ fn older_than_built_in(dir: &Path) -> Vec<Check> {
     out
 }
 
-use crate::manifests::version_older;
+use crate::manifests::{version_older, Reading};
 
 /// ADR-0162 (b): the login names the shipped manifest of `kind` takes on a descriptor (none for a kind not shipped).
-fn shipped_fd_names(kind: &str) -> Vec<String> {
-    crate::manifests::BUILT_IN
-        .iter()
-        .filter_map(|(_, text)| agora_adapters::Manifest::parse(text).ok())
-        .find(|m| m.kind == kind)
-        .and_then(|m| m.accounts)
-        .map(|a| a.credential_fd_env.into_keys().collect())
+fn shipped_fd_names(reading: &Reading, kind: &str) -> Vec<String> {
+    reading
+        .built_in
+        .get(kind)
+        .and_then(|m| m.accounts.as_ref())
+        .map(|a| a.credential_fd_env.keys().cloned().collect())
         .unwrap_or_default()
 }
 
-/// ADR-0162 (b): whether some kind may get its login by descriptor here: this system passes one and a manifest the node loads from
-/// `manifests_dir` declares `[accounts] credential_fd_env`. Until then a holder of link version 3 loses nothing, so `agora doctor`
+/// ADR-0162 (b): whether some kind may get its login by descriptor here: this system passes one and a manifest the node loads
+/// (`reading`) declares `[accounts] credential_fd_env`. Until then a holder of link version 3 loses nothing, so `agora doctor`
 /// does not call it legacy.
-pub fn descriptor_logins_in_use(manifests_dir: &Path) -> bool {
+pub fn descriptor_logins_in_use(reading: &Reading) -> bool {
     agora_platform::PASSES_DESCRIPTORS
-        && crate::manifests::load(manifests_dir).0.iter().any(|l| {
+        && reading.loaded.iter().any(|l| {
             l.manifest
                 .accounts
                 .as_ref()
@@ -1888,8 +1889,8 @@ pub fn descriptor_logins_in_use(manifests_dir: &Path) -> bool {
 }
 
 /// ADR-0093 and ADR-0137: warn about the holder's negotiated link version using the node's note. The check never contacts it.
-pub fn holder_checks(home: &Path, manifests_dir: &Path) -> Vec<Check> {
-    holder_checks_with(home, descriptor_logins_in_use(manifests_dir))
+pub fn holder_checks(home: &Path, reading: &Reading) -> Vec<Check> {
+    holder_checks_with(home, descriptor_logins_in_use(reading))
 }
 
 /// [`holder_checks`] with the ADR-0162 (b) switch given: with `descriptor_logins` a holder below link version 4 is legacy too (the
@@ -2088,6 +2089,30 @@ pub fn healthy(checks: &[Check]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// The manifest checks over a reading of their own.
+    fn manifests(
+        dir: &Path,
+        home: &Path,
+        registry_policy: &crate::manifests::RegistryPolicy,
+        node_paths: &[PathBuf],
+        rules: Option<&agora_adapters::rules_update::RulesList>,
+    ) -> Vec<Check> {
+        let reading = crate::manifests::read_all(dir, rules);
+        manifest_checks(&reading, home, registry_policy, node_paths)
+    }
+
+    /// The credential checks over a reading of their own.
+    fn credential_checks(
+        dir: &Path,
+        store: &crate::credentials::SecretStore,
+        policy: &crate::daemon::Policy,
+        confined: bool,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Vec<Check> {
+        let reading = crate::manifests::read_all(dir, None);
+        credential_checks_of(&reading, store, policy, confined, env)
+    }
 
     /// F518976: a service that holds the data folder runs, whether it takes a connection or not; one that starts gets its moment.
     #[test]
@@ -2974,6 +2999,151 @@ mod tests {
             .iter()
             .any(|c| c.id.starts_with("policy-path")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-15947: one doctor reads the agent descriptions once and hands that reading to every check, also to the ones its caller adds.
+    #[test]
+    fn one_doctor_reads_the_agent_descriptions_once() {
+        let d = tmp("one-reading");
+        let inputs = Inputs {
+            data_dir: d.join("data"),
+            socket: d.join("node.sock"),
+            manifests_dir: d.join("manifests"),
+            agora_home: none_home(),
+        };
+        std::fs::create_dir_all(&inputs.data_dir).unwrap();
+        std::fs::create_dir_all(&inputs.manifests_dir).unwrap();
+        crate::supervisor::fake_agent_bin::hide_installed_host(&d, &inputs.manifests_dir);
+        let count = || crate::manifests::READINGS.with(std::cell::Cell::get);
+        let before = count();
+        let (checks, reading) = run_reading(&inputs);
+        assert_eq!(count() - before, 1);
+        assert!(!find(&checks, "manifests").is_empty(), "{checks:?}");
+        assert!(!find(&checks, "credential-none").is_empty(), "{checks:?}");
+        holder_checks(&d, &reading);
+        assert_eq!(count() - before, 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-15947: what doctor says of a manifests folder with every sort of file in it, and of one it cannot list.
+    #[test]
+    fn every_sort_of_folder_file_is_said_as_before() {
+        let d = tmp("folder-files");
+        let m = d.join("m");
+        let said = |dir: &Path| -> Vec<String> {
+            manifests(dir, &none_home(), &Default::default(), &[], None)
+                .iter()
+                .filter(|c| c.id.starts_with("manifest-"))
+                .map(|c| {
+                    let file = c.args.iter().find(|(k, _)| *k == "file");
+                    let file = file.map(|(_, v)| v.as_str()).unwrap_or_default();
+                    format!("{} {:?} {} {file}", c.id, c.status, c.detail)
+                })
+                .collect()
+        };
+        assert!(said(&m).is_empty(), "no folder");
+        let old = include_str!("manifests/fixtures/wrongstack-v0.2.0.toml");
+        // A folder's name in the place of a file: it cannot be read.
+        std::fs::create_dir_all(m.join("a-folder.toml")).unwrap();
+        std::fs::write(m.join("broken.toml"), "kind = ").unwrap();
+        std::fs::write(
+            m.join("codex.toml"),
+            "kind = \"codex\"\ndisplay_name = \"C\"\nversion = \"2026.1.1.1\"\nmin_engine = 1\n[process]\nlaunch = [\"codex\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            m.join("mine.toml"),
+            "kind = \"mine\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"mine-xyz\"]\n",
+        )
+        .unwrap();
+        std::fs::write(m.join("wrongstack.toml"), old).unwrap();
+        assert_eq!(
+            said(&m),
+            [
+                "manifest-invalid Warn a-folder.toml ",
+                "manifest-parse Warn broken.toml ",
+                "manifest-older Warn codex codex.toml",
+                "manifest-passed-over Ok wrongstack wrongstack.toml",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-15947: of two files of one kind the later one counts. An unchanged old copy after the person's own file is what the node uses,
+    /// so doctor warns about it as an older copy and does not also say that it was passed over.
+    #[test]
+    fn of_two_files_of_one_kind_doctor_names_the_one_the_node_uses() {
+        let d = tmp("two-of-a-kind");
+        std::fs::write(
+            d.join("a-mine.toml"),
+            "kind = \"wrongstack\"\ndisplay_name = \"W\"\nversion = \"9999\"\nmin_engine = 1\n[process]\nlaunch = [\"mine-xyz\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("b-copy.toml"),
+            include_str!("manifests/fixtures/wrongstack-v0.2.0.toml"),
+        )
+        .unwrap();
+        let used = crate::manifests::load(&d).0;
+        let used = used.iter().find(|l| l.manifest.kind == "wrongstack");
+        assert_eq!(
+            used.unwrap().source,
+            crate::manifests::Source::Folder(d.join("b-copy.toml"))
+        );
+        let checks = manifests(&d, &none_home(), &Default::default(), &[], None);
+        assert_eq!(find(&checks, "manifest-older").len(), 1, "{checks:?}");
+        assert!(find(&checks, "manifest-passed-over").is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-15947: doctor judges the folder by the list the node uses. An unchanged copy of the built-in description is passed over by the
+    /// node once a signed list brings newer rules for that kind, and doctor says so; without a list it replaces the built-in one. The
+    /// version it is compared with for "older" stays the shipped one: a person's copy is not called old because of the list.
+    #[test]
+    fn a_copy_the_node_passes_over_for_a_signed_list_is_said() {
+        let d = tmp("passed-for-list");
+        // Only a copy of a released description counts as unchanged, so a kind changed since the last release cannot serve here.
+        let (shipped, table) = crate::manifests::BUILT_IN
+            .iter()
+            .map(|(_, text)| (*text, text.parse::<toml::Table>().unwrap()))
+            .find(|(text, table)| {
+                table.contains_key("rules")
+                    && crate::manifests::released_copy(table["kind"].as_str().unwrap(), text)
+            })
+            .expect("a shipped kind with rules, unchanged since its release");
+        let kind = table["kind"].as_str().unwrap();
+        let mut rules = toml::Table::new();
+        for k in ["detection", "anchor", "rules"] {
+            if let Some(v) = table.get(k) {
+                rules.insert(k.into(), v.clone());
+            }
+        }
+        let list = agora_adapters::rules_update::RulesList {
+            version: 1,
+            expires_ms: u64::MAX,
+            entries: vec![agora_adapters::rules_update::RulesEntry {
+                kind: kind.into(),
+                manifest_version: format!("{}.1", table["version"].as_str().unwrap()),
+                min_engine: 1,
+                rules_toml: toml::to_string(&rules).unwrap(),
+            }],
+        };
+        let said = |rules| -> Vec<(&'static str, String)> {
+            manifests(&d, &none_home(), &Default::default(), &[], rules)
+                .into_iter()
+                .filter(|c| c.id.starts_with("manifest-"))
+                .map(|c| (c.id, c.detail))
+                .collect()
+        };
+        std::fs::write(d.join("copy.toml"), shipped).unwrap();
+        assert!(said(None).is_empty());
+        assert_eq!(
+            said(Some(&list)),
+            [("manifest-passed-over", kind.to_string())]
+        );
+        std::fs::write(d.join("copy.toml"), format!("{shipped}# mine\n")).unwrap();
+        assert!(said(Some(&list)).is_empty());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// t-15503: doctor and the node's load agree: an unchanged copy of an older shipped manifest is said as information (the built-in
@@ -4252,7 +4422,7 @@ mod tests {
         std::fs::create_dir_all(&m).unwrap();
         // Claude Code's shipped manifest passes its API key on a descriptor.
         assert_eq!(
-            descriptor_logins_in_use(&m),
+            descriptor_logins_in_use(&crate::manifests::read_all(&m, None)),
             agora_platform::PASSES_DESCRIPTORS
         );
         // A folder file of the same kind replaces it whole: without the field, no kind uses a descriptor.
@@ -4262,7 +4432,9 @@ mod tests {
              [accounts]\ncredential_env = [\"ANTHROPIC_API_KEY\"]\n",
         )
         .unwrap();
-        assert!(!descriptor_logins_in_use(&m));
+        assert!(!descriptor_logins_in_use(&crate::manifests::read_all(
+            &m, None
+        )));
         std::fs::write(
             m.join("fdkind.toml"),
             "kind = \"fdkind\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 25\n[process]\nlaunch = [\"fdkind\"]\n\
@@ -4270,7 +4442,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            descriptor_logins_in_use(&m),
+            descriptor_logins_in_use(&crate::manifests::read_all(&m, None)),
             agora_platform::PASSES_DESCRIPTORS
         );
         let _ = std::fs::remove_dir_all(d);

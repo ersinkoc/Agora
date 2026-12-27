@@ -426,6 +426,30 @@ pub fn folder_stamp(dir: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTi
 /// The name a [`Problem::Update`] is listed under: the kept list's file, so it reads apart from a folder file's problem.
 pub const UPDATE_PROBLEM_FILE: &str = "detection-rules.json";
 
+/// One reading of all agent descriptions, and what it learned on the way, for a caller that asks several things of them (t-15947:
+/// `agora doctor` read them anew for each).
+#[derive(Debug)]
+pub struct Reading {
+    /// As [`load_with`] gives them.
+    pub loaded: Vec<Loaded>,
+    pub problems: Vec<(PathBuf, Problem)>,
+    /// The folder files this reading passed over, as `(kind, file)`: unchanged copies of an older shipped manifest (t-15503).
+    pub passed_over: Vec<(String, PathBuf)>,
+    /// The shipped files' kinds as they were shipped, without the signed rule list and whatever the folder holds. Not `shell`.
+    pub built_in: BTreeMap<String, Manifest>,
+}
+
+/// [`load_with`], with everything the reading learned.
+pub fn read_all(dir: &Path, rules: Option<&agora_adapters::rules_update::RulesList>) -> Reading {
+    read_from(REGISTRY, BUILT_IN, dir, rules)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read all descriptions.
+    pub(crate) static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// [`load`] over the given compiled-in lists (the tests pass their own).
 fn load_from(
     registry: &[(&str, &str)],
@@ -433,8 +457,22 @@ fn load_from(
     dir: &Path,
     rules: Option<&agora_adapters::rules_update::RulesList>,
 ) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
+    let r = read_from(registry, built_in, dir, rules);
+    (r.loaded, r.problems)
+}
+
+fn read_from(
+    registry: &[(&str, &str)],
+    built_in: &[(&str, &str)],
+    dir: &Path,
+    rules: Option<&agora_adapters::rules_update::RulesList>,
+) -> Reading {
+    #[cfg(test)]
+    READINGS.with(|n| n.set(n.get() + 1));
     let mut by_kind: BTreeMap<String, Loaded> = BTreeMap::new();
     let mut problems = Vec::new();
+    let mut passed_over = Vec::new();
+    let mut shipped = BTreeMap::new();
     for (name, text) in registry {
         match Manifest::parse(text) {
             Ok(m) => {
@@ -452,6 +490,7 @@ fn load_from(
     for (name, text) in built_in {
         match Manifest::parse(text) {
             Ok(m) => {
+                shipped.insert(m.kind.clone(), m.clone());
                 let entry = rules.and_then(|r| r.entry(&m.kind));
                 let loaded = match entry.map(|e| agora_adapters::rules_update::apply(text, e)) {
                     Some(Ok(updated)) => Loaded {
@@ -511,7 +550,9 @@ fn load_from(
                         .map_err(Problem::Manifest)
                 }) {
                 // t-15503: an unchanged copy of an older shipped manifest leaves the built-in kind in place.
-                Ok((m, text)) if passed_over_copy(&m, &text, by_kind.get(&m.kind)) => {}
+                Ok((m, text)) if passed_over_copy(&m, &text, by_kind.get(&m.kind)) => {
+                    passed_over.push((m.kind, p));
+                }
                 Ok((m, _)) => {
                     by_kind.insert(
                         m.kind.clone(),
@@ -526,7 +567,12 @@ fn load_from(
         }
     }
     covered_registry_kinds(&mut by_kind);
-    (by_kind.into_values().collect(), problems)
+    Reading {
+        loaded: by_kind.into_values().collect(),
+        problems,
+        passed_over,
+        built_in: shipped,
+    }
 }
 
 /// Drops each registry kind a hand-made kind already covers: one named by its registry id (`antigravity-acp` covers

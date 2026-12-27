@@ -1733,10 +1733,10 @@ fn open_files_checks_here(home: &std::path::Path) -> Vec<agora_node::doctor::Che
 }
 
 fn doctor(say: &Say, o: &Opts) -> ExitCode {
-    use agora_node::doctor::{healthy, run, Inputs, Status};
+    use agora_node::doctor::{healthy, run_reading, Inputs, Status};
     let h = home();
     let data = o.data.clone().unwrap_or_else(|| h.join("data"));
-    let mut checks = run(&Inputs {
+    let (mut checks, reading) = run_reading(&Inputs {
         data_dir: data.clone(),
         socket: socket_path(o),
         manifests_dir: o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
@@ -1767,10 +1767,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.
     checks.extend(remotecmd::checks(o));
     // ADR-0093 and ADR-0137: warn about the running holder's older link version.
-    checks.extend(agora_node::doctor::holder_checks(
-        &h,
-        &o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
-    ));
+    checks.extend(agora_node::doctor::holder_checks(&h, &reading));
     agora_node::doctor::say_keeper_first(&mut checks);
     // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
     if let Some(m) = frontdoor::load(&h) {
