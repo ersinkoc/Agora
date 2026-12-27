@@ -38,6 +38,11 @@ fn main() -> ExitCode {
     // (`setsid -f sleep 60`, as a tool's background daemon does; a minute, so one a red test leaves ends by itself); the scripted
     // run below skips the pair.
     detached_helpers(&rest);
+    // t-15740: what is typed is written down; a stand-in for the program of a flow's check.
+    agora_fake_agent::record::start(&rest);
+    if let Some(code) = agora_fake_agent::record::check(&rest) {
+        return ExitCode::from(code);
+    }
     // ADR-0166 (t-5518): a stand-in for a tool's own updater.
     if let Some(code) = agora_fake_agent::self_update::run(&rest) {
         return code;
@@ -247,7 +252,7 @@ fn main() -> ExitCode {
             "--settings" => settings = args.next(),
             // ADR-0158: read by the relay (above), which is already running.
             "--relay" | "--relay-config" => {}
-            "--mcp-config" | "--relay-bridge" | "--session-id" => {
+            "--mcp-config" | "--relay-bridge" | "--session-id" | "--record-input" => {
                 args.next();
             }
             _ => {

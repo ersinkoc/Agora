@@ -1,0 +1,80 @@
+//! t-15740: what a flow test counts on its own, so that it does not lean on the hub's word.
+//!
+//! - `--record-input DIR` (beside `--script`): everything typed into the agent's terminal is written to `DIR/<socket name>.typed`, the
+//!   name of the agent's mesh socket (`agent-1.typed`), as it came. Not for a script whose frames read input themselves.
+//! - `--stand-in-check FILE` as the program of a flow's check: adds the folder it runs in as a line to FILE, then ends with the number on
+//!   the first line of `FILE.ends`, which it takes away (nothing there: 0). It says `check <n>` with that number.
+
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+fn after<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
+    let at = args.iter().position(|a| a == name)?;
+    args.get(at + 1)
+}
+
+fn add(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?
+        .write_all(bytes)
+}
+
+/// Starts writing down what is typed, on a thread of its own, when `args` ask for it.
+pub fn start(args: &[String]) {
+    let Some(dir) = after(args, "--record-input") else {
+        return;
+    };
+    let Some(name) = crate::relay::own_socket(args)
+        .as_deref()
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
+        eprintln!(
+            "agora-fake-agent: --record-input: no agora-mesh socket in the MCP configuration"
+        );
+        return;
+    };
+    let file = PathBuf::from(dir).join(format!("{name}.typed"));
+    let _ = std::thread::Builder::new()
+        .name("fake-record-input".into())
+        .spawn(move || {
+            let mut input = std::io::stdin();
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = input.read(&mut buf) {
+                if let Err(e) = add(&file, &buf[..n]) {
+                    eprintln!("agora-fake-agent: {}: {e}", file.display());
+                    return;
+                }
+            }
+        });
+}
+
+/// The check's stand-in, when `args` are one: the number it ends with.
+pub fn check(args: &[String]) -> Option<u8> {
+    let [first, file] = args else {
+        return None;
+    };
+    if first != "--stand-in-check" {
+        return None;
+    }
+    let dir = std::env::current_dir().unwrap_or_default();
+    let ends = PathBuf::from(format!("{file}.ends"));
+    let text = std::fs::read_to_string(&ends).unwrap_or_default();
+    let mut lines = text.lines();
+    let code = lines
+        .next()
+        .and_then(|l| l.trim().parse().ok())
+        .unwrap_or(0);
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
+    if !text.is_empty() && std::fs::write(&ends, rest).is_err() {
+        return Some(3);
+    }
+    if add(Path::new(file), format!("{}\n", dir.display()).as_bytes()).is_err() {
+        return Some(3);
+    }
+    println!("check {code}");
+    Some(code)
+}

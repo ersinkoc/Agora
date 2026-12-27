@@ -51,6 +51,24 @@ pub fn socket_in_config(text: &str) -> Option<PathBuf> {
     args.get(at + 1).map(PathBuf::from)
 }
 
+/// The MCP configuration's text this agent was started with.
+fn own_config(args: &[String]) -> Option<String> {
+    let config = args
+        .iter()
+        .position(|a| a == "--mcp-config")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from);
+    config
+        .into_iter()
+        .chain([PathBuf::from(".mcp.json"), PathBuf::from(".agora-mcp.json")])
+        .find_map(|f| std::fs::read_to_string(f).ok())
+}
+
+/// The mesh socket of the agent started with `args`.
+pub fn own_socket(args: &[String]) -> Option<PathBuf> {
+    socket_in_config(&own_config(args)?)
+}
+
 /// Starts the relay on a thread of its own when `args` ask for one; nothing otherwise. A relay that cannot start says so on standard
 /// error (the test that asked for it then times out waiting for its socket, naming it).
 pub fn start(args: &[String]) {
@@ -64,15 +82,7 @@ pub fn start(args: &[String]) {
     } else {
         return;
     };
-    let config = args
-        .iter()
-        .position(|a| a == "--mcp-config")
-        .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from);
-    let text = config
-        .into_iter()
-        .chain([PathBuf::from(".mcp.json"), PathBuf::from(".agora-mcp.json")])
-        .find_map(|f| std::fs::read_to_string(f).ok());
+    let text = own_config(args);
     let program = args
         .iter()
         .position(|a| a == "--relay-bridge")

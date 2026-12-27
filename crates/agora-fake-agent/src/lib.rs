@@ -7,6 +7,7 @@ pub mod adapter;
 pub mod codex_app_server;
 pub mod fake_git;
 pub mod host;
+pub mod record;
 pub mod relay;
 pub mod self_update;
 
