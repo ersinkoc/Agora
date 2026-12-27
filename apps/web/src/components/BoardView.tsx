@@ -30,7 +30,7 @@ import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } 
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
-import { BoardFlowLine, GiveBackToFlow, FlowNoteFold, FlowRunLine } from '../flows/FlowBoard';
+import { BoardFlowLine, FlowCardStep, GiveBackToFlow, FlowNoteFold, FlowRunLine, StopTaskFlow } from '../flows/FlowBoard';
 import { blockedByFlow } from '../flows/flow';
 import { FlowPage } from '../flows/FlowPage';
 import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
@@ -273,6 +273,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       </div>
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
+      {task.flowRun && !onDetails && <FlowCardStep flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>
         {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
@@ -310,6 +311,8 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
         {holder && <Button size="sm" variant="ghost" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })}
           onClick={() => { agentMenu.open?.(holder); onNavigate?.(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
+        {task.flowRun && !onDetails && !task.taskId?.startsWith('local:') && <StopTaskFlow flowKey={flowKey} task={task}
+          fallbackFocus={() => card.current?.querySelector<HTMLElement>('[data-task-select]') ?? null} />}
         {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} flowKey={flowKey} flowRun={task.flowRun}
           waits={reviewWaits} blockedBy={blockedBy} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}

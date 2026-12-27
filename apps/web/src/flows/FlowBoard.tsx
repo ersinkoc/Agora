@@ -198,6 +198,36 @@ export function GiveBackToFlow({ onClick, disabled }: { onClick: () => void; dis
   </Button>;
 }
 
+/** The step a run is on, as a numbered sentence; nothing where this window does not know the run's own flow version or the step in it. */
+function stepLine(flow: ProjectFlow | undefined, run: TaskFlowRun): string | undefined {
+  const index = flow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
+  if (!flow?.flow || index < 0) return undefined;
+  const step = stepSentence(flow.flow, index, flow.bindings);
+  return t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') });
+}
+
+/** Stop for one task's run, in its details or on a card without them (t-15924): only for the flow version the run is of. An ended run has
+ *  nothing left to stop. */
+export function StopTaskFlow({ flowKey, task, fallbackFocus }: {
+  flowKey: string | undefined; task: { taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun }; fallbackFocus: DialogFocusTarget;
+}) {
+  const { source, flow, flows } = useProjectFlow(flowKey);
+  const run = task.flowRun;
+  const sameFlow = run && flowOfRun(flows, flow, run);
+  if (!run || !sameFlow || !source || !task.taskId || run.state === 'ended') return null;
+  return <StopFlowButton source={source} flow={sameFlow} fallbackFocus={fallbackFocus} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />;
+}
+
+/** A card with no Details says its step in words under its run line, whose own whole sentence is only a tooltip (t-15924). Not
+ *  while a check runs: the run line then names its command itself. */
+export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
+  const { flow, flows } = useProjectFlow(flowKey);
+  const sameFlow = flowOfRun(flows, flow, run);
+  const checking = run.state === 'running' && sameFlow?.flow?.steps.find((s) => s.id === run.stepId)?.kind === 'check';
+  const step = run.state === 'ended' || checking ? undefined : stepLine(sameFlow, run);
+  return step ? <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{t('flow-section-step')} {step}</p> : null;
+}
+
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
 export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
   onGiveBack?: () => void;
@@ -205,7 +235,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
   flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
   review?: { state?: string } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
-  const { source, flow, flows } = useProjectFlow(flowKey);
+  const { flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const run = task.flowRun;
   const blocked = blockedByFlow(task);
@@ -219,8 +249,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
     </section> : null;
   }
   const sameFlow = flowOfRun(flows, flow, run);
-  const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
-  const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
+  const step = stepLine(sameFlow, run);
   const why = pauseExplanation(run);
   const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run) : undefined;
   const [note, output, head] = noteOf(run);
@@ -228,8 +257,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
       <div className="flex min-w-0 items-center gap-2">
         <h3 ref={heading} tabIndex={-1} className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
-        {/* An ended run has nothing left to stop. */}
-        {sameFlow && source && task.taskId && run.state !== 'ended' && <StopFlowButton source={source} flow={sameFlow} fallbackFocus={() => heading.current} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
+        <StopTaskFlow flowKey={flowKey} task={task} fallbackFocus={() => heading.current} />
       </div>
       {reviewNotice && <p className="m-0 text-caption text-muted" data-review-flow="">{reviewNotice}</p>}
       <dl className="flow-kv">
@@ -237,7 +265,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
         {why && <><dt>{t('flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
-        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
+        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? run.stepId}</dd>
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">

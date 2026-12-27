@@ -270,6 +270,69 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelector('[data-flow-section] .flow-output pre')!.textContent).toBe('error: 1 failed');
   });
 
+  // t-15924: a machine's own board has no Details, so its card says the step in words and has Stop for this task.
+  const step = (id: string) => host.querySelector(`[data-task-id="p/${id}"] [data-flow-card-step]`);
+  const stopOf = (id: string) => host.querySelector<HTMLButtonElement>(`[data-task-id="p/${id}"] [data-flow-stop="task"]`);
+
+  it.each([['en', 'Step 2 · Give it to Developer'], ['tr', 'Adım 2 · ']])('says the step in words on a card without Details in %s', (language, words) => {
+    setLanguage(language);
+    mount(fixedFlowSource('p', AT), <BoardColumns board={board} />);
+    expect(step('t1')!.textContent).toContain(words);
+    // An ended run is on no step any more.
+    expect(host.querySelector('[data-task-id="p/t3"] [data-flow-run]')).not.toBeNull();
+    expect(step('t3')).toBeNull();
+    expect(stopOf('t3')).toBeNull();
+  });
+
+  it('leaves the sentence out while a check runs, as the run line names its command, and says it when the check is paused or waits', () => {
+    const at = (state: 'running' | 'paused' | 'waiting') => {
+      host?.remove();
+      mount(fixedFlowSource('p', AT), <BoardColumns board={{ ...board, tasks: [{ ...board.tasks[1]!, flowRun: { ...runs.get(2)!, state } }] }} />);
+      return [host.querySelector('[data-flow-run]')!.textContent!.includes('cargo test'), step('t2')?.textContent, !!stopOf('t2')];
+    };
+    expect(at('running')).toEqual([true, undefined, true]);
+    expect(at('paused')).toEqual([false, 'Step 4 · Check: cargo test', true]);
+    expect(at('waiting')).toEqual([false, 'Step 4 · Check: cargo test', true]);
+  });
+
+  it('stops the flow for this card’s task only, after its one question, and says a refusal on the card', async () => {
+    const stop = vi.fn(async () => { throw 'flow-refused-task-ended'; });
+    mount({ ...fixedFlowSource('p', AT), stop }, <BoardColumns board={board} />);
+    act(() => stopOf('t2')!.click());
+    expect(stop).not.toHaveBeenCalled();
+    const dialog = document.querySelector('[role="dialog"], dialog')!;
+    expect(dialog.textContent).toContain('Read the auth flow');
+    await act(async () => [...dialog.querySelectorAll('button')].find((b) => b.textContent === t('flow-stop-task'))!.click());
+    expect(stop.mock.calls).toEqual([['p', DEMO_FLOW_SHA, 't2']]);
+    expect(host.querySelector('[data-task-id="p/t2"] [role="alert"]')!.textContent).toBe('The flow is no longer running on this task.');
+    expect(host.querySelector('[data-task-id="p/t1"] [role="alert"]')).toBeNull();
+  });
+
+  it('has neither where the window does not know the run’s own flow version, and no Stop for another person or a flow that is over', () => {
+    const base = fixedFlowSource('p', AT);
+    const shown = (source: FlowSource) => {
+      host?.remove();
+      mount(source, <BoardColumns board={board} />);
+      return [!!step('t1'), !!stopOf('t1')];
+    };
+    expect(shown(base)).toEqual([true, true]);
+    expect(shown(fixedFlowSource('p', AT, { sha: 'ab'.repeat(32) }))).toEqual([false, false]);
+    expect(shown({ ...base, owner: () => false })).toEqual([true, false]);
+    expect(shown({ ...base, stop: undefined })).toEqual([true, false]);
+    expect(shown(fixedFlowSource('p', AT, { state: 'stopped' }))).toEqual([true, false]);
+    host.remove();
+    mount(base, <BoardColumns board={{ ...board, tasks: [{ ...board.tasks[0]!, id: 'p/t1', taskId: 'local:t1' }] }} />);
+    expect(stopOf('t1')).toBeNull();
+  });
+
+  it('leaves both to the details on a card that has them', () => {
+    mount(fixedFlowSource('p', AT), <BoardEditContext.Provider value={{ read: vi.fn(), edit: vi.fn() } as unknown as NonNullable<React.ContextType<typeof BoardEditContext>>}>
+      <BoardColumns board={{ ...board, shared: true }} /></BoardEditContext.Provider>);
+    expect(host.querySelector('[data-task-id="p/t1"] button[aria-label^="Details for"]')).not.toBeNull();
+    expect(step('t1')).toBeNull();
+    expect(stopOf('t1')).toBeNull();
+  });
+
   it('does not present the second paragraph as confirmed check output in either view', () => {
     const run = { ...runs.get(1)!, lastNote: 'First paragraph.\n\nSecond paragraph.\n\nMore text.' };
     for (const node of [<FlowNoteFold run={run} />, <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />]) {

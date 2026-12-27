@@ -131,6 +131,13 @@ const manyFlows = (() => {
   // t-11088 c3: and a board that takes several, so its page offers Add a flow….
   return { ...galleryFlows, flow: () => docs, flows: () => flows, manyOffered: () => true };
 })();
+// t-15924: a machine's own board, whose cards have no Details: a card says its step in words and has Stop for this task. The check is
+// paused, so the card says it with its command, a long one for a narrow card.
+const localFlow = galleryFlows.flow('polish-flow')!.flow!;
+const localFlows = fixedFlowSource('polish-flow', AT, { flow: { ...localFlow, steps: localFlow.steps.map((step) => step.kind === 'check'
+  ? { ...step, argv: ['cargo', 'test', '--workspace', '--features=integration-tests-with-a-real-database-and-a-browser', '--', '--test-threads=1'] } : step) } });
+const localFlowBoard: BoardModel = { ...flowBoard, tasks: flowBoard.tasks.flatMap((task) => task.taskId === 't6' ? [task]
+  : task.taskId === 't3' ? [{ ...task, flowRun: { ...flowRuns.get(2)!, state: 'paused' as const, pausedWhy: 'checkout' } }] : []) };
 const boardEditing: BoardEditApi = {
   read: async (_projectId, taskId) => ({
     detail: 'Keep token validation independent of the system clock. Cover expired and valid tokens in the same suite.',
@@ -386,6 +393,12 @@ export function PolishGallery() {
           <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost', lastNote: flowRuns.get(1)!.lastNote } }} />
         </div>}
         <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
+      </FlowContext.Provider>
+      <FlowContext.Provider value={localFlows}>
+        <div data-polish-flow-local className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
+          {/* No editing here: a signed-in window's own would give the cards Details. */}
+          <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={undefined}><BoardColumns board={localFlowBoard} /></BoardEditContext.Provider></AgentMenuContext.Provider>
+        </div>
       </FlowContext.Provider>
       <FlowContext.Provider value={manyFlows}>
         <div data-polish-flow-many className="grid max-w-4xl gap-3">

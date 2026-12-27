@@ -43,6 +43,9 @@ the slot's name), **Checking: cargo test** (a check running, in the working colo
 what the owner can do. On a phone, the Flow page also shows that explanation below the task’s run line.
 Missing or unknown reasons keep the short wording. On a machine’s board without Details, the card shows the
 explanation below the run line even when there is no note, with **Last note** and the check’s output folded below it when available.
+Such a card also says its step in words under the run line (**Step** n and the sentence of the details), as the run line's whole
+sentence is only a tooltip. While a check runs it does not: the run line then names the command itself. Its owner has **Stop for this
+task** among the card's buttons. Both appear only while the run goes on and this window knows the flow version the run is of.
 
 ## A card's Flow section (frame 2)
 

@@ -11,6 +11,7 @@
   ],
   "pausedFlow": [
     {"id": "gallery.flow-phone-pause", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-phone-flow] .flow-task [data-flow-pause-reason]:has-text('could not use')", "wait": 60000},
+    {"id": "gallery.flow-stop-card", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-local] [data-task-id]:has([data-flow-card-step]) [data-flow-stop='task']"}], "expect": "[role='dialog'] button:text-is('Stop for this task')", "wait": 60000},
     {"id": "gallery.flow-return-card", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-board] [data-task-id='t1'] [data-flow-return]", "wait": 60000},
     {"id": "gallery.flow-return-details", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-board] [data-task-id='t1'] button[aria-label^='Details for']"}], "expect": "[data-board-task-dialog] [data-flow-section] [data-flow-return]", "wait": 60000},
     {"id": "gallery.flow-history", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-board] [data-task-id='t1'] button[aria-label^='Details for']"}], "expect": "[data-board-task-dialog] [data-flow-history-step]", "wait": 60000},

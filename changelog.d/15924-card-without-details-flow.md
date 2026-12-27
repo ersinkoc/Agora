@@ -1,0 +1,1 @@
+- On the board of a machine of its own, where a card has no Details, a card in a flow now says its step in words, and its owner can stop the flow for that one task there, on a computer and on a phone.
