@@ -5580,11 +5580,17 @@ flow-parts-unknown = Bu pencere her bölümü kimin yaptığını henüz bilmiyo
 flow-steps-unknown = Bu pencere bu akışın adımlarını henüz bilmiyor.
 flow-refused-team-changed = Bu arada ekip değişti. Ekibe yeniden bakın ve akışı bir kez daha başlatın.
 flow-refused-not-enabled = Bu akış artık çalışmıyor.
+flow-sign-enable-failed = Akış imzalanamadı. Ayarlar → Cihazlar ve güven bölümünde bu cihazı kontrol edip yeniden deneyin.
+flow-sign-preview-failed = Önizleme hazırlanamadı. “Akışı başlat” düğmesine yeniden basın.
+flow-refused-refresh = İstek görev listesinin durumuyla uyuşmadı. Yeniden deneyin.
+flow-refused-specialists = Burada uzmanlar desteklenmiyor. Ajanı rol vermeden kullanın ya da başka bir makine seçin.
+flow-refused-stale = Akış ya da ekip değişti. Akışı yeniden kontrol edin.
+flow-refused-task-ended = Akış artık bu görevde çalışmıyor.
 flow-refused-budget = Bu akış tüm görevlerini aldı.
-flow-refused-signature = Makine bu cihazın imzasını kabul etmedi.
+flow-refused-signature = Bu cihazın izni kaldırılmış olabilir. Ayarlar → Cihazlar ve güven bölümüne bakın.
 flow-refused-forbidden = Akışı yalnızca sahibi kurar ya da durdurur.
-flow-refused-not-offered = Bu görev listesi akış kabul etmiyor.
-flow-refused-flow = Makine akışın metnini kabul etmedi.
+flow-refused-not-offered = Bu görev listesi akışları desteklemiyor. Akışları destekleyen bir görev listesi seçin.
+flow-refused-flow = Akış doğrulanamadı. Akış metnini ve her parçaya atanan ajanları kontrol edin.
 flow-refused-agent = Bir bölüm, bu pencerenin tam olarak adlandıramadığı bir ajana verilmiş. Onu bir role ya da şu an çalışan bir ajana verin.
 flow-open = Aç
 flow-stop = Akışı durdur
@@ -5789,11 +5795,11 @@ flow-part-other = Başkasını seç
 flow-refused-at = { $step } adımı
 flow-refused-at-num = { $n }. adım
 flow-refused-too-large = akış 64 KiB’den uzun
-flow-refused-not-toml = bu bir akış metni değil
+flow-refused-not-toml = Akış metni okunamadı. Akış dosyasındaki metnin tamamını kopyalayıp yeniden yapıştırın.
 flow-refused-format = ilk satır format = 1 demeli
 flow-refused-unknown-key = “{ $key }” bir akışın parçası değil
 flow-refused-missing = “{ $key }” eksik
-flow-refused-argv = komut boş ya da hatalı
+flow-refused-argv = Komut eksik. Önce programın adını, ardından her seçeneği ayrı ayrı yazın.
 flow-refused-invalid = “{ $key }” hatalı
 flow-refused-duplicate = iki adımın adı { $step }
 flow-refused-unknown-step = “{ $key }” olmayan bir adıma gidiyor
@@ -6382,7 +6388,7 @@ flow-no-todo = Sıradaki sütununda uygun kart yok. { $count ->
     }
 flow-open-board = Görev listesini aç
 flow-list-budget-spent = İzin verilen görevlerin hepsi alındı. Devam etmek için akışı yeniden kurun.
-flow-stop-budget-refused = Durdurma isteği reddedildi. Akışın güncel durumunu görmek için görev listesini yenileyin. Akış görev sınırına ulaştığı için hâlâ duraklatılmışsa yeniden denemeden önce Agora’nızı veya bu görev listesini tutan makinedeki Agora’yı güncelleyin.
+flow-stop-budget-refused = Akış durdurulmadı. Görev sınırına ulaştığı için hâlâ duraklatılmışsa görev listesini tutan makinede Agora’yı güncelleyip yeniden deneyin.
 
 # Sentences in a task’s saved flow history. The step id is a separate, wrapping caption.
 flow-word-taken = Akış bu kartı aldı.

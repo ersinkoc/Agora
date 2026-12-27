@@ -101,7 +101,7 @@ describe('a refusal for a trust file the machine cannot read (t-11993)', () => {
     act(() => root.unmount());
     root = createRoot(host);
     document.body.replaceChildren(host);
-    await stopFlow('flow-refused-not-enabled');
+    await stopFlow('flow-setup-failed');
     expect(alertText()).toBe(t('flow-stop-failed'));
   });
 });

@@ -11,7 +11,7 @@ import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, flowKey, type FlowSource, type ProjectFlow } from './flowSource';
 import { FlowEnds } from '../components/FlowEndCard';
 import { pauseReason } from './flowPause';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { blockedByFlow, pauseExplanation } from './flow';
 import { BoardColumns, BoardView } from '../components/BoardView';
 
@@ -61,10 +61,29 @@ describe('a flow on the board (t-6005)', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
     const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;
     await act(async () => confirm.click());
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('The stop request was refused. Refresh the board');
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('update your Agora or Agora on the machine that keeps this board');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('The flow was not stopped. If it is still paused at its task limit, update Agora on the machine that keeps this board');
     expect(stop).toHaveBeenCalledTimes(1);
     expect(host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.disabled).toBe(false);
+  });
+
+  // t-15889: a refused stop says what is true, in both languages, and the general sentence only for a failure nobody can name.
+  it.each([
+    ['en', 'flow-refused-task-ended', 'The flow is no longer running on this task.'],
+    ['tr', 'flow-refused-task-ended', 'Akış artık bu görevde çalışmıyor.'],
+    ['en', 'flow-refused-not-enabled', 'This flow is not running any more.'],
+    ['en', 'flow-refused-forbidden', 'Only the owner sets up or stops a flow.'],
+    ['en', 'flow-setup-failed', 'The flow was not stopped. Try again.'],
+  ])('says in %s why a card’s stop was refused: %s', async (language, refusal, words) => {
+    setLanguage(language);
+    const base = fixedFlowSource('p', AT), flow = base.flow('p')!;
+    const stop = vi.fn(async () => { throw refusal; });
+    const task = { ...board.tasks[0]!, flowRun: { name: flow.name, sha: flow.sha, stepId: 'tests', loopCount: 0, state: 'running' as const } };
+    mount({ ...base, stop }, <TaskFlowSection flowKey="p" task={task} />);
+    act(() => host.querySelector<HTMLButtonElement>('[data-flow-stop="task"]')!.click());
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button, [role=alertdialog] button')].find((b) => b.textContent === t('flow-stop-task'))!;
+    await act(async () => confirm.click());
+    expect(stop).toHaveBeenCalledWith('p', flow.sha, 't1');
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(words);
   });
 
   it('says why an enabled flow has no labelled card to take and leads to its board', () => {

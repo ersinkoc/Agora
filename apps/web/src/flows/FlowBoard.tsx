@@ -86,11 +86,12 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
   const opener = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  // A refused stop: its refusal, said in the shared error words when they can (t-11993), else the general failure. A stop has no
-  // words key of its own: FlowStop rejects with the refusal itself only where flowRefusal has just its general key
-  // ('flow-setup-failed', flowRefused), so that key is passed as both key and general one, and a known key stays "not stopped".
+  // A refused stop: its own words where the window has some (a words key other than the general one), the shared error words for the
+  // refusal itself (t-11993; FlowStop rejects with it only where flowRefusal has just its general key, 'flow-setup-failed', so that key
+  // is passed as both key and general one), else the general failure.
   const [failed, setFailed] = useState<{ refusal: unknown }>();
-  const spentStopRefused = flow.state === 'budget_spent' && (failed?.refusal === 'flow-refused-not-enabled'
+  const ownWords = typeof failed?.refusal === 'string' && failed.refusal !== 'flow-setup-failed' ? failed.refusal : undefined;
+  const spentStopRefused = flow.state === 'budget_spent' && (ownWords === 'flow-refused-not-enabled' || ownWords === 'flow-refused-task-ended'
     || (typeof failed?.refusal === 'object' && failed.refusal !== null && (failed.refusal as { code?: string }).code === 'flow.not_enabled'));
   const busyRef = useRef(false);
   const genRef = useRef(0);
@@ -121,7 +122,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
       disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(undefined); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
-    {failed && <span role="alert" className="text-caption text-danger">{spentStopRefused ? t('flow-stop-budget-refused') : failed.refusal === 'flow-stop-answer-lost' ? t('flow-stop-answer-lost')
+    {failed && <span role="alert" className="text-caption text-danger">{spentStopRefused ? t('flow-stop-budget-refused') : ownWords ? t(ownWords)
       : sharedRefusal('flow-setup-failed', 'flow-setup-failed', failed.refusal) ?? t('flow-stop-failed')}</span>}
     <StopFlowDialog open={asking} flow={flow} task={task} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;

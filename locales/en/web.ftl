@@ -5978,11 +5978,17 @@ flow-parts-unknown = This window does not know who does each part yet.
 flow-steps-unknown = This window does not know this flow’s steps yet.
 flow-refused-team-changed = The team changed meanwhile. Look at it again and start the flow once more.
 flow-refused-not-enabled = This flow is not running any more.
+flow-sign-enable-failed = The flow couldn’t be signed. Check this device under Settings → Devices and trust, then try again.
+flow-sign-preview-failed = The preview couldn’t be prepared. Choose “Start flow” again.
+flow-refused-refresh = The request didn’t match the board. Try again.
+flow-refused-specialists = Specialists aren’t supported here. Use the agent without a role or choose another machine.
+flow-refused-stale = The flow or team has changed. Check the flow again.
+flow-refused-task-ended = The flow is no longer running on this task.
 flow-refused-budget = This flow has taken all its tasks.
-flow-refused-signature = The machine did not accept this device’s signature.
+flow-refused-signature = This device may have lost access. Check Settings → Devices and trust.
 flow-refused-forbidden = Only the owner sets up or stops a flow.
-flow-refused-not-offered = This board does not take flows.
-flow-refused-flow = The machine did not accept the flow’s text.
+flow-refused-not-offered = This board doesn’t support flows. Choose a board that does.
+flow-refused-flow = The flow couldn’t be verified. Check the flow text and the agents assigned to each part.
 flow-refused-agent = A part is given to an agent this window cannot name exactly. Give it to a role, or to an agent that runs now.
 flow-open = Open
 flow-stop = Stop flow
@@ -6203,11 +6209,11 @@ flow-part-other = Choose another
 flow-refused-at = Step { $step }
 flow-refused-at-num = Step { $n }
 flow-refused-too-large = the flow is longer than 64 KiB
-flow-refused-not-toml = this is not a flow’s text
+flow-refused-not-toml = The flow text couldn’t be read. Copy the full text from the flow file and paste it again.
 flow-refused-format = the first line must say format = 1
 flow-refused-unknown-key = “{ $key }” is not part of a flow
 flow-refused-missing = “{ $key }” is missing
-flow-refused-argv = the command is empty or not right
+flow-refused-argv = The command is missing or incomplete. Enter the program name first, then each option separately.
 flow-refused-invalid = “{ $key }” is not right
 flow-refused-duplicate = two steps are called { $step }
 flow-refused-unknown-step = “{ $key }” leads to a step that is not there
@@ -6840,7 +6846,7 @@ flow-no-todo = No eligible card is in To do. { $count ->
     }
 flow-open-board = Open board
 flow-list-budget-spent = All permitted tasks were taken. Set up again to continue.
-flow-stop-budget-refused = The stop request was refused. Refresh the board to see the flow’s current state. If the flow is still paused at its task limit, update your Agora or Agora on the machine that keeps this board before trying again.
+flow-stop-budget-refused = The flow was not stopped. If it is still paused at its task limit, update Agora on the machine that keeps this board, then try again.
 
 # Sentences in a task’s saved flow history. The step id is a separate, wrapping caption.
 flow-word-taken = The flow took this task.

@@ -331,6 +331,8 @@ pub struct Board {
 pub struct FlowStopTarget {
     pub name: String,
     pub sha256: Vec<u8>,
+    /// Paused at its budget: an Agora from before t-15684 refuses to stop it, with the code that else says it has ended.
+    pub spent: bool,
 }
 
 impl Board {
@@ -937,6 +939,7 @@ fn flow_stop_target(
     matches!(change.state(), FlowState::Enabled | FlowState::BudgetSpent).then(|| FlowStopTarget {
         name: one_line(&change.name, NAME_MAX),
         sha256: change.flow_sha256.clone(),
+        spent: change.state() == FlowState::BudgetSpent,
     })
 }
 
@@ -2038,6 +2041,18 @@ pub fn review_refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
     }
 }
 
+/// Why the owner's Stop of `flow` (`whole`), or of one task's run in it, was refused: a Stop's own sentences, else the code's.
+pub fn stop_refusal_text(e: &ErrorInfo, flow: &FlowStopTarget, whole: bool, t: Text<'_>) -> String {
+    let key = match e.code.as_str() {
+        "auth.forbidden" => key!("tui-flow-stop-forbidden"),
+        "flow.not_enabled" if flow.spent => key!("tui-flow-stop-refused"),
+        "flow.not_enabled" if whole => key!("tui-flow-ended"),
+        "flow.not_enabled" => key!("tui-flow-task-ended"),
+        _ => return code_text(e, t),
+    };
+    t(key, &[])
+}
+
 /// What a given task came to: sent, or sent and waiting until the agent's current turn ends.
 pub fn result_text(r: Option<&TaskDispatchResult>, agent: &str, t: Text<'_>) -> String {
     let agent = [("agent", Arg::Str(one_line(agent, FULL)))];
@@ -2111,6 +2126,30 @@ mod tests {
         // A machine's own board and the shared board are two boards.
         assert_eq!(target(&snapshot("m1", FlowState::Enabled), None), None);
         assert!(target(&snapshot("m1", FlowState::Enabled), Some("m1")).is_some());
+        // t-15889: why it was refused, in a Stop's own words; one paused at its budget is known, for an older Agora refuses that.
+        assert!(!on.spent);
+        let spent = target(&snapshot("", FlowState::BudgetSpent), None).unwrap();
+        assert!(spent.spent);
+        let info = |code: &str| ErrorInfo {
+            code: code.into(),
+            ..Default::default()
+        };
+        let said = |code: &str, flow: &FlowStopTarget, whole| {
+            stop_refusal_text(&info(code), flow, whole, &|k: &str, _: &[(&str, Arg)]| {
+                k.to_string()
+            })
+        };
+        for (code, flow, whole, want) in [
+            ("auth.forbidden", &on, true, "tui-flow-stop-forbidden"),
+            ("auth.forbidden", &on, false, "tui-flow-stop-forbidden"),
+            ("flow.not_enabled", &on, false, "tui-flow-task-ended"),
+            ("flow.not_enabled", &on, true, "tui-flow-ended"),
+            ("flow.not_enabled", &spent, false, "tui-flow-stop-refused"),
+            ("flow.not_enabled", &spent, true, "tui-flow-stop-refused"),
+            ("node.offline", &on, true, "node-offline"),
+        ] {
+            assert_eq!(said(code, flow, whole), want, "{code} {whole}");
+        }
         match flow_stop("p", &sha, "") {
             Command::FlowStop(f) => assert_eq!(
                 (

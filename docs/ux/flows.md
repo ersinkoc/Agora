@@ -114,7 +114,7 @@ Owner only, with this device's key; a wide dialog.
   *n* min, on the machine of the agent that holds it; If the check passed: **Passed** → *step*, **Failed** → back to *step* with *note*
   and the check's output, at most *max* times, then *exhausted*; Move it to *column*; Tell *whom* "*text*"; Wait for your Review
   decision / Ask you "*text*"; Then the next task. The steps can be changed in place: see [Editing a flow](#editing-a-flow).
-- **A refusal** (frame 4b) names the step and what is wrong in words ("Step `tests`: the command is empty"), from the reader's stable
+- **A refusal** (frame 4b) names the step and what is wrong in words ("Step 4: The command is missing or incomplete. Enter the program name first, then each option separately."), from the reader's stable
   code, step and key; **Start flow** stays off.
 - **Who does each part:** for each slot, in plain words (Developer, Reviewer; the slot's file name shows only in Edit as text), a role
   (the slot's own name preselects the role of that name) or one agent of the team, with who has it now. When nobody runs it, "not

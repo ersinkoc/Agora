@@ -68,6 +68,17 @@ describe('Set up a flow (t-6005)', () => {
     } finally { act(() => root.unmount()); }
   });
 
+  it('says that the preview could not be prepared, and signs nothing (t-15889)', async () => {
+    const enable = vi.fn(async () => {});
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    mount({ ...fixedFlowSource('p', AT), team: () => team, enable });
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new DOMException('no', 'OperationError'));
+    try { await openConfirm(); } finally { digest.mockRestore(); }
+    const alerts = [...document.querySelectorAll('[data-flow-setup] [role=alert]')].map((a) => a.textContent);
+    expect(alerts).toContain('The preview couldn’t be prepared. Choose “Start flow” again.');
+    expect(enable).not.toHaveBeenCalled();
+  });
+
   it('closes without discarding choices after a part and skip choice are restored', () => {
     mount(fixedFlowSource('p', AT));
     const select = q<HTMLSelectElement>('[data-flow-part="developer"] select')!, original = select.value;

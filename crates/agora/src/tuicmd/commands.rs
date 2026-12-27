@@ -878,9 +878,9 @@ fn stop_flow(
                 &[],
             )
         }
-        Err(e) => {
-            board::review_refusal_text(&e, &|id: &str, args: &[(&str, Arg)]| say.text(id, args))
-        }
+        Err(e) => board::stop_refusal_text(&e, flow, whole, &|id: &str, args: &[(&str, Arg)]| {
+            say.text(id, args)
+        }),
     }
 }
 

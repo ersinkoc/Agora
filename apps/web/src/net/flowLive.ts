@@ -75,17 +75,37 @@ export function flowsOf(key: string, changes: ReadonlyMap<string, FlowChangedV> 
 export function flowRefusal(error: unknown): string {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
   if (code === 'protocol.invalid_message' && (params?.field === 'expected_team_version' || params?.field === 'team_version')) return 'flow-refused-team-changed';
-  if (code === 'flow.stale_version') return 'flow-refused-team-changed';
+  // The team's version moved, or the flow to replace is not in force any more: one code for both.
+  if (code === 'flow.stale_version') return 'flow-refused-stale';
   if (code === 'flow.not_enabled') return 'flow-refused-not-enabled';
   if (code === 'flow.budget_spent') return 'flow-refused-budget';
   if (code === 'flow.overlap') return 'flow-refused-overlap';
   if (code === 'flow.too_many') return 'flow-refused-too-many';
   if (code === 'approval.signature_invalid') return 'flow-refused-signature';
   if (code === 'auth.forbidden') return 'flow-refused-forbidden';
-  if (code === 'protocol.capability_missing') return 'flow-refused-not-offered';
+  if (code === 'protocol.capability_missing') {
+    if (params?.capability === FLOW_SPECIALISTS_CAPABILITY) return 'flow-refused-specialists';
+    if (params?.capability === FLOW_MANY_CAPABILITY) return 'flow-refused-one-flow';
+    return 'flow-refused-not-offered';
+  }
   if (code === 'node.offline') return 'team-refused-offline';
   if (code === 'protocol.invalid_message' && params?.field === 'flow') return 'flow-refused-flow';
+  if (code === 'protocol.invalid_message' && ['pins', 'statement', 'project_id', 'flow_sha256'].includes(params?.field ?? '')) return 'flow-refused-refresh';
   return (code && refusalKey(code)) || 'flow-setup-failed';
+}
+
+/** A refused FlowStop. For one task `flow.not_enabled` says that its run is over, whether the flow goes on with others or not. */
+const stopRefused = (e: unknown, taskId?: string): unknown => {
+  if (answerLost((e ?? {}) as { code?: string })) return 'flow-stop-answer-lost';
+  const refused = flowRefused(e);
+  return taskId && refused === 'flow-refused-not-enabled' ? 'flow-refused-task-ended' : refused;
+};
+
+/** What this device signs, or the refusal that says it could not: a browser's key store may throw as well as answer nothing. */
+async function signedHere<T>(signing: Promise<T | undefined>): Promise<T> {
+  const signed = await signing.catch(() => undefined);
+  if (!signed) throw 'flow-sign-enable-failed';
+  return signed;
 }
 
 /** What a refused FlowEnable or FlowStop rejects with: its words key, or for a code the window has no words of its own for, the refusal
@@ -232,7 +252,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     ...(send && o.owner ? {
       stop: async (key: string, sha: string, taskId?: string) => {
         const { projectId, writer } = flowKeyParts(key);
-        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw answerLost(e as { code?: string }) ? 'flow-stop-answer-lost' : flowRefused(e); }
+        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw stopRefused(e, taskId); }
       },
     } : {}),
     ...(send && o.owner && sign ? {
@@ -253,7 +273,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           includeSkipPermissions: r.includeSkipPermissions, heldVersion: held?.version ?? '0',
           budget: { tasks: r.limits.tasks, stepsPerTask: r.limits.stepsPerTask, checksPerHour: r.limits.checksPerHour } };
         if (r.specialists) {
-          if (!signSpecialist || !specialistsOffered(key)) throw 'flow-refused-not-offered';
+          if (!signSpecialist || !specialistsOffered(key)) throw 'flow-refused-specialists';
           if (!held || r.specialists.teamVersion !== held.version) throw 'flow-refused-team-changed';
           const rows = teamRows(held, o.agents, online);
           for (const pin of r.specialists.pins) {
@@ -261,15 +281,13 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
             if (!b || !('agent' in b) || !rows.some(({ state, member: { identity, boundRun } }) =>
               state === 'live' && boundRun === pin.run && identity.firstRun === b.agent.firstRun
               && identity.agent === b.agent.agent && identity.node === b.agent.node)) throw 'flow-refused-agent';
-            if (!o.machines.find(m => m.id === b.agent.node)?.capabilities?.includes(FLOW_SPECIALISTS_CAPABILITY)) throw 'flow-refused-not-offered';
+            if (!o.machines.find(m => m.id === b.agent.node)?.capabilities?.includes(FLOW_SPECIALISTS_CAPABILITY)) throw 'flow-refused-specialists';
           }
-          const enable = await signSpecialist({ ...request, pins: r.specialists.pins });
-          if (!enable) throw 'flow-setup-failed';
+          const enable = await signedHere(signSpecialist({ ...request, pins: r.specialists.pins }));
           try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw enableRefused(e); }
           return;
         }
-        const enable = await sign(request);
-        if (!enable) throw 'flow-setup-failed';
+        const enable = await signedHere(sign(request));
         try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw enableRefused(e); }
       },
     } : {}),

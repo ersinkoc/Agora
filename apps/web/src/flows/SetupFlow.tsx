@@ -510,7 +510,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     sha256Hex(bytes).then((sha) => {
       if (signSeq.current !== seq) return;
       setPendingSign((cur) => (cur === snap ? { ...cur, sha8: sha.slice(0, 8), sha } : cur));
-    }, () => { if (signSeq.current === seq) { clearPending(); setError({ key: 'flow-setup-failed' }); } });
+    }, () => { if (signSeq.current === seq) { clearPending(); setError({ key: 'flow-sign-preview-failed' }); } });
   };
   const signAndStart = () => {
     if (!pendingSign || !pendingSign.sha8 || !source.enable || busy || signingRef.current) return;

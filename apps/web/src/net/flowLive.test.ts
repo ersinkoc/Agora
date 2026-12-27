@@ -205,7 +205,7 @@ describe('the live flow source (t-6005 S5b)', () => {
     const src = liveFlowSource(inputs({ send: async () => { throw { code: 'flow.stale_version' }; }, sign: (r) => signFlowEnable(d, r) }));
     const base = { text: TEXT, name: 'lead-dev-review', limits: { tasks: 3, stepsPerTask: 50, checksPerHour: 20 }, hours: 2, includeSkipPermissions: false };
     await expect(src.enable?.(alpha, { ...base, bindings: [{ slot: 'developer', agent: { node: 'alpha', agent: 'agent-2', name: 'claude' } }] })).rejects.toBe('flow-refused-agent');
-    await expect(src.enable?.(alpha, { ...base, bindings: [] })).rejects.toBe('flow-refused-team-changed');
+    await expect(src.enable?.(alpha, { ...base, bindings: [] })).rejects.toBe('flow-refused-stale');
     expect(flowRefusal({ code: 'protocol.invalid_message', params: { field: 'expected_team_version' } })).toBe('flow-refused-team-changed');
     expect(flowRefusal({ code: 'flow.not_enabled' })).toBe('flow-refused-not-enabled');
     expect(flowRefusal({ code: 'something.else' })).toBe('flow-setup-failed');
@@ -355,6 +355,40 @@ describe('a flow\'s use from its writer (ADR-0176)', () => {
   });
 });
 
+describe('a refused flow action says what is true (t-15889)', () => {
+  const alpha = teamKey(P, 'alpha');
+  const base = { text: TEXT, name: 'f', limits: { tasks: 3, stepsPerTask: 50, checksPerHour: 20 }, hours: 2, includeSkipPermissions: false, bindings: [] };
+  const refusing = (code: string, params: Record<string, string> = {}) => liveFlowSource(inputs({ send: async () => { throw { code, params }; } }));
+
+  it('tells a card whose run is over from a flow that is over', async () => {
+    const src = refusing('flow.not_enabled');
+    await expect(src.stop!(alpha, 'ab'.repeat(32), 't1')).rejects.toBe('flow-refused-task-ended');
+    await expect(src.stop!(alpha, 'ab'.repeat(32))).rejects.toBe('flow-refused-not-enabled');
+    await expect(refusing('auth.forbidden').stop!(alpha, 'ab'.repeat(32), 't1')).rejects.toBe('flow-refused-forbidden');
+  });
+
+  it('names a missing capability and a request the board does not know', () => {
+    const missing = (capability: string) => flowRefusal({ code: 'protocol.capability_missing', params: { capability } });
+    expect(missing('flow.specialists.v1')).toBe('flow-refused-specialists');
+    expect(missing('flow.many.v1')).toBe('flow-refused-one-flow');
+    expect(missing('flow.v1')).toBe('flow-refused-not-offered');
+    for (const field of ['pins', 'statement', 'project_id', 'flow_sha256']) {
+      expect(flowRefusal({ code: 'protocol.invalid_message', params: { field } })).toBe('flow-refused-refresh');
+    }
+    expect(flowRefusal({ code: 'protocol.invalid_message', params: { field: 'flow' } })).toBe('flow-refused-flow');
+  });
+
+  it.each([
+    ['answers nothing', async () => undefined],
+    ['throws', async () => { throw new DOMException('no key', 'InvalidAccessError'); }],
+  ])('says that nothing was signed when this device’s key %s, and sends nothing', async (_, sign) => {
+    const send = vi.fn(async () => {});
+    const src = liveFlowSource(inputs({ send, sign }));
+    await expect(src.enable!(alpha, base)).rejects.toBe('flow-sign-enable-failed');
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 it('routes specialist enables only to a capable writer for the confirmed team and run, without an ordinary fallback', async () => {
   const d = await device();
   const key = teamKey(P, 'alpha');
@@ -376,7 +410,7 @@ it('routes specialist enables only to a capable writer for the confirmed team an
     send: async r => { sent.push(r); },
   }));
   const caps = ['flow.v1', 'flow.specialists.v1'];
-  await expect(source(['flow.v1']).enable!(key, request)).rejects.toBe('flow-refused-not-offered');
+  await expect(source(['flow.v1']).enable!(key, request)).rejects.toBe('flow-refused-specialists');
   await expect(source(caps, '4').enable!(key, request)).rejects.toBe('flow-refused-team-changed');
   await expect(source(caps, '3', firstRun).enable!(key, request)).rejects.toBe('flow-refused-agent');
   expect(sent).toHaveLength(0);
@@ -393,7 +427,7 @@ it('routes specialist enables only to a capable writer for the confirmed team an
     signSpecialist: r => signSpecialistFlowEnable(d, r),
     send: async r => { sent.push(r); throw { code: 'protocol.capability_missing' }; },
   }));
-  await expect(shared([]).enable!('p2', request)).rejects.toBe('flow-refused-not-offered');
+  await expect(shared([]).enable!('p2', request)).rejects.toBe('flow-refused-specialists');
   expect(sent).toHaveLength(1);
   await expect(shared(caps).enable!('p2', request)).rejects.toBe('flow-refused-not-offered');
   expect(sent).toHaveLength(2);
