@@ -4,8 +4,8 @@ const save = document.getElementById('save');
 const result = document.getElementById('result');
 const choices = form.elements.namedItem('mode');
 
-invoke('flow_settings_form').then(({ snapshot, machine, text }) => {
-  document.documentElement.lang = navigator.language;
+invoke('flow_settings_form').then(({ tag, snapshot, machine, text }) => {
+  document.documentElement.lang = tag;
   document.title = text.title;
   document.getElementById('machine').textContent = machine;
   for (const element of document.querySelectorAll('[data-flow-text]')) {
@@ -37,7 +37,7 @@ invoke('flow_settings_form').then(({ snapshot, machine, text }) => {
         result.textContent = text.changed;
         return;
       }
-      result.textContent = text.failed;
+      result.textContent = text.last_confirmed + ' · ' + text[current.mode];
     }
     saving = false;
     for (const choice of choices) choice.disabled = false;

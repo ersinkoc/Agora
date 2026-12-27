@@ -1,0 +1,1 @@
+- The desktop Flow permission window explains each choice and uses the app’s language for screen readers. If saving fails, it shows the last confirmed permission and keeps your choice ready to retry.

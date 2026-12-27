@@ -63,6 +63,7 @@ pub(crate) struct Snapshot {
 
 #[derive(Serialize)]
 pub(crate) struct Form {
+    tag: &'static str,
     snapshot: Option<Snapshot>,
     machine: String,
     text: std::collections::BTreeMap<&'static str, String>,
@@ -304,6 +305,10 @@ pub(crate) async fn flow_settings_form<R: Runtime>(
         "off",
         "give",
         "give_and_check",
+        "off_help",
+        "give_help",
+        "give_and_check_help",
+        "last_confirmed",
         "save",
         "saved",
         "changed",
@@ -319,6 +324,11 @@ pub(crate) async fn flow_settings_form<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = run_cli(&target, None, None).ok();
         Ok(Form {
+            tag: if agora_i18n::catalog::primary_language(&tag) == "tr" {
+                "tr"
+            } else {
+                "en"
+            },
             snapshot,
             machine: target.machine,
             text,

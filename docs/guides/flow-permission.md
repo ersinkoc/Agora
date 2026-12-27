@@ -19,6 +19,19 @@ A check runs in the project folder on the machine of the agent that holds the ta
 the developer's work before handing it to a reviewer, the developer's machine needs **Receive tasks and run checks**. The
 reviewer's machine needs **Receive tasks** if its agent receives the task and runs no checks later in the flow.
 
+### What happens when you choose Off
+
+This machine takes no new work from a flow. A task waiting to reach an agent goes back to the board. On a shared board the change
+appears when the hub hears from the machine. An agent that already received its instructions keeps working. Older machines may
+still deliver queued instructions.
+
+After about five seconds with permission off, a check running here stops and its flow pauses. This applies to both local and
+shared boards. A flow on this machine’s own board also pauses at its next step. On a shared board, a flow can still use other
+machines. Choosing **Receive tasks** instead of **Receive tasks and run checks** stops a running check here immediately.
+
+To stop a flow now, use **Stop** on the board. If a flow paused because the permission was off, the owner must set up the same flow
+again after restoring the permission.
+
 ## 1. See what a machine allows
 
 Open **Machines**, choose the machine, then open **Permissions** and find **Flow permission**.
@@ -73,5 +86,6 @@ Agora goes by, and it stays when the machine is renamed:
 | --- | --- |
 | **Status unavailable** | The machine is not connected. Start it, then look again. |
 | The flow's setup warns that a part's machine has flow work off, or checks off | Set that machine to **Receive tasks** (or **Receive tasks and run checks**) as above. The warning goes when the window sees the machine's new choice. |
+| The desktop app could not confirm the save | Check the last confirmed permission below the button. Your new choice stays selected so you can try again. If the file changed elsewhere, reopen the window first. |
 | The choice you saved is not shown | The window shows it when the machine reports it again; wait for it to reconnect, or check with `agora node flow status` on the machine. |
 | A flow is running and you need it to stop at once | Stop it from the board: in the terminal client, `x` stops the selected card's run and `X` the whole flow (each asks first); see [the board manual](../manual/board.md). |
