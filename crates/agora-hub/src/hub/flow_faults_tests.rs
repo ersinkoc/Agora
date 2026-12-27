@@ -12,7 +12,7 @@ const TAKE_GIVE: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\
     [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
     [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"";
 
-/// Two machines, `n1` with developer `d1` and `n2` with the leader `lead` and developer `d2`, one shared board.
+/// Two machines, `n1` with the developers `d1` and `d3` and `n2` with the leader `lead` and developer `d2`, one shared board.
 struct Stand {
     hub: Hub,
     dir: std::path::PathBuf,
@@ -132,7 +132,7 @@ impl Stand {
             required: vec![],
         };
         for (node, agents) in [
-            ("n1", vec![("d1", 3u8)]),
+            ("n1", vec![("d1", 3u8), ("d3", 7u8)]),
             ("n2", vec![("lead", 1u8), ("d2", 5u8)]),
         ] {
             self.links
@@ -203,6 +203,7 @@ impl Stand {
         let first = match agent {
             "lead" => 1u8,
             "d1" => 3,
+            "d3" => 7,
             _ => 5,
         };
         self.hub.board_call(
@@ -842,6 +843,66 @@ fn a_review_left_without_a_word_goes_to_the_same_agent_after_a_while() {
     }
     let waits: Vec<u64> = given.windows(2).map(|w| w[1] - w[0]).collect();
     assert_eq!(waits, [6, 11, 21], "given at {given:?}");
+    s.end();
+}
+
+/// While the agent that left the review waits for its next turn, it is no one to ask instead: the other one, which cannot take it yet, is
+/// asked again after its own pause, not at every pass.
+#[test]
+fn an_agent_held_back_from_a_review_does_not_hurry_the_other_one() {
+    let three: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n1", "d3", 7), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("left-two", &rest, three, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let author = s.run().given_agent.unwrap();
+    let (node, agent) = author.split_once('/').unwrap();
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call(node, agent, "task_complete", &report)));
+    // Of the two others, the first one asked takes the review and lets it go without a word; the other one is busy all along.
+    let (mut left, mut author_at, mut busy) = (String::new(), 0, Vec::new());
+    for at in 2..30 {
+        s.drive(at * 1_000);
+        for (node, d) in s.sent().0 {
+            let (id, before) = (format!("{node}/{}", d.agent_id), s.run());
+            let now = s.now + at * 1_000;
+            let answer = if id == author {
+                author_at = at;
+                GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new())
+            } else if left.is_empty() {
+                let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+                let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+                assert!(done(&a), "{:?}", a.verdict);
+                left = id.clone();
+                GiveAnswer::Done
+            } else {
+                if id != left {
+                    busy.push(at);
+                }
+                GiveAnswer::Wait
+            };
+            let gone = answer == GiveAnswer::Done;
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+            if gone {
+                assert!(s.hub.boards.release_for_test("p", &d.task_id, &id));
+            }
+        }
+    }
+    // The author is asked once more for the review given again, and refuses. From then on the other one is alone: asked, then left in
+    // peace for its five seconds, while the one that left the review is still held back.
+    let alone: Vec<u64> = busy
+        .iter()
+        .copied()
+        .filter(|at| (author_at..author_at + 5).contains(at))
+        .collect();
+    assert_eq!(alone.len(), 1, "asked at {busy:?}, author at {author_at}");
     s.end();
 }
 
