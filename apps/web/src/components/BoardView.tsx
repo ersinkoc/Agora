@@ -274,7 +274,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
-      <div className="flex flex-wrap gap-1 empty:hidden">
+      <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>
         {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
         {flowBlocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} />}
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}

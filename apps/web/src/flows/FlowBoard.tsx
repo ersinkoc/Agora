@@ -192,8 +192,8 @@ export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run
 }
 
 export function GiveBackToFlow({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
-  return <Button size="sm" variant="ghost" data-flow-return="" onClick={onClick} disabled={disabled}>
-    <Icon name="step" className="size-3.5" />{t('flow-return-task')}
+  return <Button size="sm" variant="secondary" className="justify-self-start" data-flow-return="" onClick={onClick} disabled={disabled}>
+    <Icon name="wentBack" className="size-3.5" />{t('flow-return-task')}
   </Button>;
 }
 
