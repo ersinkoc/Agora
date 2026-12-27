@@ -15,6 +15,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Preserve browser Find, selection and copy in the initial 3,000-row preview; windowing that preview would lose them. Measure and
   split the remaining work without changing the threshold or discounting elapsed time by CPU load. See the
   [before/after measurement](../reviews/2026-12-27-changes-layout.md).
+- **Two chat rows of the reachable walk can time out behind an approval window** (2026-12-27, seen once in two whole walks on blackview).
+  `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
+  first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
+  (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
 - **Long Cargo target paths break three CLI tests on macOS** (**mac**). With a five-digit PID and the default
   macOS temporary directory, all three failed with a 54-byte `CARGO_TARGET_TMPDIR` and passed five times each
   with a 36-byte one. In `agent_start_options` the node never answers. In `node_start_step` the control socket
