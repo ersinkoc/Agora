@@ -11,6 +11,7 @@ import { setShowCommandNames } from '../keys/commandNames';
 import { loadBarVariant, saveBarVariant } from '../shell/nav';
 import { DEFAULT_PREFS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
 import { themeStore } from '../themes/store';
+import { setAgentLook } from '../themes/agentLook';
 import { SETTINGS_REGISTER } from './register';
 import { exportSettings, importSettings, SETTINGS_FILE_MAX, TRANSFERS } from './transfer';
 
@@ -44,6 +45,7 @@ describe('the settings file', () => {
   it('brings the same choices into another browser', () => {
     themeStore.setMode('dark');
     themeStore.setShape({ corners: 'sharp', room: 'compact' });
+    setAgentLook('character');
     chooseLanguage('tr');
     soundPrefs.set({ on: true, finished: false });
     attentionPrefs.setRemind(30);
@@ -55,7 +57,7 @@ describe('the settings file', () => {
     fresh();
     expect(terminalPrefs().lineHeight).toBe(1);
     const r = importSettings(text);
-    expect(r).toEqual({ bad: false, applied: 16, skipped: 0, notNow: [] });
+    expect(r).toEqual({ bad: false, applied: 17, skipped: 0, notNow: [] });
     expect(loadBarVariant()).toBe('labels');
     expect(themeStore.state().mode).toBe('dark');
     expect(themeStore.shape()).toMatchObject({ corners: 'sharp', room: 'compact' });

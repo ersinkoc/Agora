@@ -8,6 +8,7 @@ import { LanguageControl } from '../components/LanguagePicker';
 import { Button, SegmentedControl, SettingRow, Toggle } from '../components/kit';
 import { PictureChoice } from '../components/kit/Choices';
 import { type Corners, CORNER_RADII, type Room } from '../themes/shape';
+import { type AgentLook, useAgentLook } from '../themes/agentLook';
 import { drawnTokens, looksOf } from '../themes/tokens';
 import { saveBarVariant, useBarVariant } from '../shell/nav';
 import { PHONE_QUERY } from '../phone/nav';
@@ -45,6 +46,7 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
   const shape = useSyncExternalStore(themeStore.subscribe, themeStore.shape, themeStore.shape);
   const corners = bindSetting(SETTINGS.corners, shape.corners);
   const room = bindSetting(SETTINGS.room, shape.room);
+  const agentLook = bindSetting(SETTINGS.agentLook, useAgentLook());
   const activeTheme = themeStore.active();
   const activeScheme = themeStore.scheme();
   const themeRadius = drawnTokens(looksOf(activeTheme)[activeScheme]?.tokens ?? activeTheme.tokens)['radius-s'];
@@ -59,11 +61,16 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
     { value: 'compact', label: t('settings-room-compact'), picture: <span className="inline-flex h-7 w-12 flex-col justify-center gap-0.5 px-1.5"><span className="h-1 rounded-xs bg-muted/60" /><span className="h-1 w-3/4 rounded-xs bg-muted/40" /></span> },
     { value: 'roomy', label: t('settings-room-roomy'), picture: <span className="inline-flex h-7 w-12 flex-col justify-center gap-1.5 px-1.5"><span className="h-1 rounded-xs bg-muted/60" /><span className="h-1 w-3/4 rounded-xs bg-muted/40" /></span> },
   ];
+  const agentLookItems: { value: AgentLook; label: string; picture: ReactNode }[] = [
+    { value: 'logo', label: t('settings-agent-look-logo'), picture: <span className="inline-flex h-7 w-12 items-center justify-center"><span className="inline-flex size-6 items-center justify-center rounded-s border border-line bg-surface-2 text-xs font-semibold text-ink">A</span></span> },
+    { value: 'character', label: t('settings-agent-look-character'), picture: <span className="inline-flex h-7 w-12 items-center justify-center"><span className="inline-flex size-6 items-center justify-center rounded-s border border-line bg-surface-2 text-accent"><svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="4" /><rect x="8" y="10" width="2.5" height="2.5" rx="0.8" fill="var(--surface-2)" /><rect x="13.5" y="10" width="2.5" height="2.5" rx="0.8" fill="var(--surface-2)" /></svg></span></span> },
+    { value: 'emoji', label: t('settings-agent-look-emoji'), picture: <span className="inline-flex h-7 w-12 items-center justify-center text-sm">🤖</span> },
+  ];
 
   return (
     <SettingsCard id="appearance" icon="palette" title={t('device-appearance')}
       description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}
-      end={<ResetSection settings={phone ? [colorScheme, corners, room, languageSetting, sync.setting] : [colorScheme, corners, room, languageSetting, placeNames, sync.setting]} />}>
+      end={<ResetSection settings={phone ? [colorScheme, corners, room, agentLook, languageSetting, sync.setting] : [colorScheme, corners, room, agentLook, languageSetting, placeNames, sync.setting]} />}>
       <PreferenceRow setting={colorScheme}>
         {(labelId) => <SegmentedControl labelledBy={labelId} value={colorScheme.value} onChange={colorScheme.write}
           items={THEME_MODES.map((c) => ({ value: c.id, label: t(c.label), title: t(c.title), icon: <Icon name={c.icon} className="size-3.5" /> }))} />}
@@ -73,6 +80,9 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
       </PreferenceRow>
       <PreferenceRow setting={room}>
         {() => <div data-settings-room=""><PictureChoice label={t('settings-room')} items={roomItems} value={room.value} onChange={room.write} /></div>}
+      </PreferenceRow>
+      <PreferenceRow setting={agentLook}>
+        {() => <div data-settings-agent-look=""><PictureChoice label={t('settings-agent-look')} items={agentLookItems} value={agentLook.value} onChange={agentLook.write} /></div>}
       </PreferenceRow>
       <PreferenceRow setting={languageSetting}>
         {() => <LanguageControl compact preference={languageSetting.value} unsaved={unsaved} onChoose={languageSetting.write} />}

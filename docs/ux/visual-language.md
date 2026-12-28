@@ -156,6 +156,8 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   several agents of the same kind are distinguishable at a glance. Two agents whose generated names read the same get their number
   after it ("shell · rose 2"), in the window and the terminal client alike. The accent is drawn as the agent's avatar (a soft square with a ring
   and the kind's mark, or its first letter when the window has no mark for it) beside its name, never as a coloured edge of a tile or row.
+  In Settings › Appearance, **Agent look** can switch that mark for this window from the default **Logo** to **Character** (a lazy-loaded
+  silhouette mask per kind family) or **Emoji**, keeping the same state ring, needs-you dot, and leader crown.
   The marks are the tools' own one-colour icons from the ACP registry (vendored with it, ADR-0092), drawn in the text colour so they
   follow the theme; `manifests/agents/icons.json` names the icon of each kind that is not a registry kind (Claude Code, Codex, opencode,
   Antigravity, WrongStack): a registry icon, or one of `manifests/agents/icons/`, a tool's own one-colour mark that is not in the

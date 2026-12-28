@@ -76,7 +76,9 @@
   .kit-pictures { @apply flex flex-wrap gap-2; }
   [data-settings-corners] .kit-pictures { @apply grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-settings-room] .kit-pictures { @apply grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  [data-settings-corners] .kit-picture, [data-settings-room] .kit-picture { min-width: 0; }
+  [data-settings-agent-look] .kit-pictures { @apply grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-settings-corners] .kit-picture, [data-settings-room] .kit-picture, [data-settings-agent-look] .kit-picture { min-width: 0; overflow: visible; }
+  [data-settings-corners] .kit-picture__tick, [data-settings-room] .kit-picture__tick, [data-settings-agent-look] .kit-picture__tick { inset-block-start: -0.375rem; inset-inline-end: -0.375rem; width: 1.0625rem; height: 1.0625rem; box-shadow: 0 0 0 2px var(--surface-1); }
   @media (max-width: 699px) {
     [data-settings-corners] .kit-pictures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -143,6 +145,13 @@
   .kit-avatar--s { @apply rounded-xs; width: 1.125rem; height: 1.125rem; font-size: 0.625rem; }
   .kit-avatar--l { width: 2.25rem; height: 2.25rem; font-size: var(--text-strong); }
   .kit-avatar__icon { width: 62%; height: 62%; background-color: currentColor; mask: var(--icon) center / contain no-repeat; -webkit-mask: var(--icon) center / contain no-repeat; }
+  .kit-avatar__emoji { font-size: 1.25rem; line-height: 1; }
+  .kit-avatar--s .kit-avatar__emoji { font-size: 0.875rem; }
+  .kit-avatar--l .kit-avatar__emoji { font-size: 1.75rem; }
+  @keyframes kit-avatar-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .kit-avatar--working .kit-avatar__icon { animation: kit-avatar-bob 1.2s ease-in-out infinite; }
+  }
   /* S7 on WHITE: forced colours set a background to Canvas, so the mark (a background through its mask) was the page's own colour and
      gone, in rings and everywhere else; it takes the text's system colour there. */
   @media (forced-colors: active) { .kit-avatar__icon { forced-color-adjust: none; background-color: CanvasText; } }

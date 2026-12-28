@@ -8,6 +8,7 @@ import type { IdleMinutes } from '../net/idle';
 import { TerminalSection } from '../shell/places/settings/SelfSections';
 import { DEFAULT_PREFS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
 import { themeStore } from '../themes/store';
+import { setAgentLook } from '../themes/agentLook';
 import { themeSync } from '../themes/sync';
 import { AppearanceSettings } from './AppearanceSettings';
 import { SETTINGS_REGISTER } from './register';
@@ -32,6 +33,7 @@ afterEach(() => {
   host.remove();
   themeStore.setMode('system');
   themeStore.setShape({ corners: 'theme', room: 'theme' });
+  setAgentLook('logo');
   themeSync.attach(undefined);
   themeSync.setEnabled(true);
   chooseLanguage('system');

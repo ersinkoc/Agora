@@ -25,7 +25,7 @@ export function StateAvatar({ agent: a, size = 's', needsYou, role, say }: { age
   const shape = shapeOf(a, quiet, useContext(WindowCutOff));
   const words = quiet > 0 ? quietWords(a, quiet) : shape === 'failed' ? t('fleet-failed') : shownState(a).word ?? t(`state-${a.state}`);
   return <StateRing shape={shape} size={size} title={words}>
-    <AgentAvatar accent={a.accent || 'var(--agent-slate)'} kind={agentKind(a)} size={size} needsYou={needsYou} role={role} />
+    <AgentAvatar accent={a.accent || 'var(--agent-slate)'} kind={agentKind(a)} size={size} needsYou={needsYou} role={role} working={shape === 'working'} />
     {say && <span className="sr-only" data-state-words="">{words}</span>}
   </StateRing>;
 }

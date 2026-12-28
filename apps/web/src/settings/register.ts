@@ -7,6 +7,7 @@ import { SETTINGS_SECTIONS, type SettingsSection } from '../shell/places/setting
 import { DEFAULT_PREFS, setTerminalPrefs, type TerminalPrefs } from '../terminal/prefs';
 import { type Mode, themeStore } from '../themes/store';
 import type { Corners, Room } from '../themes/shape';
+import { type AgentLook, setAgentLook } from '../themes/agentLook';
 import type { ThemeSync } from '../themes/sync';
 
 interface SettingDefinition<Value, Source> {
@@ -97,6 +98,11 @@ export const SETTINGS = {
     id: 'room', section: 'appearance', labelKey: 'settings-room', descKey: 'settings-room-hint',
     default: 'theme', defaultName: word('settings-shape-theme'),
     read: (room) => room, write: (_room, next) => themeStore.setShape({ room: next }),
+  }),
+  agentLook: setting<AgentLook, AgentLook>({
+    id: 'agent-look', section: 'appearance', labelKey: 'settings-agent-look', descKey: 'settings-agent-look-hint',
+    default: 'logo', defaultName: word('settings-agent-look-logo'),
+    read: (look) => look, write: (_look, next) => setAgentLook(next),
   }),
   language: control<LanguagePreference>({
     id: 'language', section: 'appearance', labelKey: 'language-label',

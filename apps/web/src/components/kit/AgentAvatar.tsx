@@ -4,6 +4,7 @@ import { kindIcon } from '../../net/kindIcons';
 import { t } from '../../i18n';
 import type { AgentRoleV } from '../../net/team';
 import { Icon } from '../Icon';
+import { useAgentLook, useCharacterLookup } from '../../themes/agentLook';
 
 // Who an agent is: its assigned colour (`accent`, a `var(--agent-*)` value from the model) as a soft square with a ring, and the first letter
 // of its kind. It carries identity wherever the agent appears, instead of a coloured edge. Decorative beside the agent's name; give
@@ -13,14 +14,25 @@ import { Icon } from '../Icon';
 // `useAgentRoles`: the caller has it, so the kit does not pull the team's code into the sign-in screen), a team's leader wears the
 // accent crown on the avatar's corner at the middle and large sizes (t-11062; the small one is too busy with the needs-you dot, the
 // row's Leader chip carries it there), and a standing-alone avatar's name says "Leader" at every size.
-export function AgentAvatar({ accent, kind, size = 'm', needsYou, label, icon, role }: { accent: string; kind: string; size?: 's' | 'm' | 'l'; needsYou?: boolean; label?: string; icon?: string; role?: AgentRoleV }) {
+export function AgentAvatar({ accent, kind, size = 'm', needsYou, label, icon, role, working }: { accent: string; kind: string; size?: 's' | 'm' | 'l'; needsYou?: boolean; label?: string; icon?: string; role?: AgentRoleV; working?: boolean }) {
   const lead = role?.role === 'leader';
+  const look = useAgentLook();
+  const lookup = useCharacterLookup();
+  const character = look !== 'logo' && lookup ? lookup(kind) : undefined;
   const mark = icon ?? kindIcon(kind);
   const letter = Array.from(replaceHidden(kind, '').trim())[0]?.toLocaleUpperCase() ?? '?';
   const a11y = label ? { role: 'img', 'aria-label': lead ? `${label}, ${t('team-role-leader')}` : label } : { 'aria-hidden': true };
+  const body = character && look === 'emoji'
+    ? <span className="kit-avatar__emoji" data-agent-look="emoji">{character.emoji}</span>
+    : character && look === 'character'
+      ? <span className="kit-avatar__icon" data-agent-look="character" style={{ '--icon': `url(${JSON.stringify(character.svg)})` } as CSSProperties} />
+      : mark
+        ? <span className="kit-avatar__icon" style={{ '--icon': `url(${JSON.stringify(mark)})` } as CSSProperties} />
+        : letter;
+  const motion = working && character && look === 'character' ? ' kit-avatar--working' : '';
   return (
-    <span className={`kit-avatar${size === 'm' ? '' : ` kit-avatar--${size}`}`} style={{ '--avatar': accent } as CSSProperties} {...a11y}>
-      {mark ? <span className="kit-avatar__icon" style={{ '--icon': `url(${JSON.stringify(mark)})` } as CSSProperties} /> : letter}
+    <span className={`kit-avatar${size === 'm' ? '' : ` kit-avatar--${size}`}${motion}`} style={{ '--avatar': accent } as CSSProperties} {...a11y}>
+      {body}
       {lead && size !== 's' ? <span className={`kit-avatar__lead${role?.away ? ' kit-avatar__lead--away' : ''}`} data-leader-crown=""><Icon name="crown" className="size-full" /></span> : null}
       {needsYou ? <span className="kit-avatar__dot" /> : null}
     </span>
