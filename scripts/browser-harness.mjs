@@ -125,13 +125,23 @@ const portFree = (port) => new Promise((resolve) => {
   s.once('error', () => resolve(false));
   s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
 });
-// Ends a child and waits until it has exited (SIGKILL after 10 s), so whatever it held (the hub's port, its files) is free after `close`.
+// Ends a child and waits until it has exited (SIGKILL after graceMs), so whatever it held (the hub's port, its files) is free after `close`.
+// On POSIX, each managed child is spawned detached as its own process-group leader so we signal `-c.pid` and sweep any remaining members
+// strictly while closing this still-running child (or right at the exit event we waited for), never for a child that ended earlier.
+const detached = process.platform !== 'win32';
 const ended = (c) => c.exitCode !== null || c.signalCode !== null || c.pid === undefined; // no pid: it never started
-const stopChild = (c) => new Promise((resolve) => {
+const killChild = (c, signal = 'SIGTERM') => {
+  if (c.pid === undefined) return;
+  if (detached) {
+    try { process.kill(-c.pid, signal); return; } catch (e) { if (e.code === 'ESRCH') return; }
+  }
+  try { c.kill(signal); } catch { /* already gone */ }
+};
+const stopChild = (c, graceMs = 10000) => new Promise((resolve) => {
   if (ended(c)) { resolve(); return; }
-  const hard = setTimeout(() => c.kill('SIGKILL'), 10000);
-  c.once('exit', () => { clearTimeout(hard); resolve(); });
-  c.kill();
+  const hard = setTimeout(() => { killChild(c, 'SIGKILL'); resolve(); }, graceMs);
+  c.once('exit', () => { clearTimeout(hard); killChild(c, 'SIGKILL'); resolve(); });
+  killChild(c, 'SIGTERM');
 });
 
 // The page's errors into `errors`. WebKit reports a fetch that a navigation cancelled (the sign-in's reload, a goto) as a page error, "Fetch API
@@ -154,7 +164,7 @@ export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE 
 // Build it first: cargo build -p agora-desktop-tunnel --example mirror_harness
 async function openTunnel(bin, port, hubDir, children) {
   const exe = join(dirname(bin), 'examples', `mirror_harness${process.platform === 'win32' ? '.exe' : ''}`);
-  const tunnel = spawn(exe, [`localhost:${port}`, join(hubDir, 'ca.pem')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const tunnel = spawn(exe, [`localhost:${port}`, join(hubDir, 'ca.pem')], { detached, stdio: ['pipe', 'pipe', 'inherit'] });
   children.push(tunnel);
   const line = await new Promise((resolve, reject) => {
     let said = '';
@@ -216,21 +226,35 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     return ['ignore', fd, fd];
   };
   const children = [];
-  // A script stopped with Ctrl-C (or SIGTERM) must not leave its hub on the port for the next run, nor its temp folder.
-  const onSignal = () => {
-    for (const c of children) c.kill();
-    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* reported by nobody: exiting */ }
-    process.exit(130);
+  // A script stopped with Ctrl-C, SIGTERM, process.exit or an uncaught error must not leave its hub, node, agents or temp folder behind.
+  let browser;
+  let closing;
+  const onExit = () => {
+    // Only children still running now (never one that ended earlier, whose pid/group number may be reused).
+    for (const c of [...children].reverse()) {
+      if (!ended(c)) killChild(c, 'SIGTERM');
+    }
+  };
+  const close = (graceMs = 10000) => {
+    if (closing) return closing;
+    closing = (async () => {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      await browser?.close().catch(() => {});
+      for (const c of [...children].reverse()) await stopChild(c, graceMs);
+      process.off('exit', onExit);
+      // On Windows a process that was just killed still holds its files for a moment.
+      try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
+    })();
+    return closing;
+  };
+  const onSignal = (signal) => {
+    const code = signal === 'SIGTERM' ? 143 : 130;
+    void close(4000).finally(() => process.exit(code));
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
-  let browser;
-  const close = async () => {
-    await browser?.close().catch(() => {});
-    for (const c of children.reverse()) await stopChild(c);
-    // On Windows a process that was just killed still holds its files for a moment.
-    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
-  };
+  process.once('exit', onExit);
   try {
     mkdirSync(join(home, 'manifests'), { recursive: true });
     // `meshRelay`: the Shell kind is the fake agent, which says `up` and waits, and relays each connection to its relay socket
@@ -257,7 +281,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     // 3.5 MB where the embedded window sends 1.08 MB. Bytes or load times measured here are not the product's; for those pass `web: ''`
     // with a binary whose window is embedded (2026-12-23: 35 s against 9.3 s for a first load at 1 Mbit).
     let hub;
-    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(browserRelay ? ['--preview-ports', `${previewPort}-${previewPort}`] : []), ...(assets ? ['--web', assets] : [])], { env, stdio: output('hub') }); children.push(hub); };
+    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(browserRelay ? ['--preview-ports', `${previewPort}-${previewPort}`] : []), ...(assets ? ['--web', assets] : [])], { env, detached, stdio: output('hub') }); children.push(hub); };
     const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
     startHub();
     // Wait until the hub accepts connections (a slow runner needs more than a fixed pause), then give it a moment to write its files.
@@ -291,7 +315,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     // `nodeEnv`: variables for the node alone, such as a HOME of the script's own whose files the node's readers find (e2e-terminal-chat).
     // A HOME of the script's own takes its Windows twins (USERPROFILE, HOMEDRIVE, HOMEPATH) with it, unless the script names them.
     const nodeVars = nodeEnv.HOME && !nodeEnv.USERPROFILE ? { ...scratchHomeEnv(nodeEnv.HOME), ...nodeEnv } : nodeEnv;
-    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeVars }, stdio: output('node') });
+    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeVars }, detached, stdio: output('node') });
     children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
@@ -436,7 +460,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       nodeRun(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', enrollment, '--id', id]);
       let child;
       const launch = () => {
-        child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, stdio: output(`node-${id}`) });
+        child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, detached, stdio: output(`node-${id}`) });
         children.push(child);
       };
       launch();
@@ -449,7 +473,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
         await new Promise(resolve => setTimeout(resolve, 3000));
       };
       const startStandby = () => {
-        children.push(spawn(bin, ['hub', 'standby', 'run'], { env: nodeEnv, stdio: output(`standby-${id}`) }));
+        children.push(spawn(bin, ['hub', 'standby', 'run'], { env: nodeEnv, detached, stdio: output(`standby-${id}`) }));
       };
       return { run: nodeRun, startStandby, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
     };
