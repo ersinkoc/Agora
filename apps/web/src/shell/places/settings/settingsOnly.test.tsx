@@ -43,6 +43,21 @@ describe('one Settings section', () => {
     expect(titles()).toEqual(['Helpers']);
   });
 
+  it('explains unavailable device storage only after loading fails, in both languages', () => {
+    page({ only: 'devices', others: [] });
+    expect(host.querySelector('#settings-device')).toBeNull();
+    page({ only: 'devices', device: null, others: [] });
+    expect(host.textContent).toContain('another browser');
+    expect(host.querySelector('[data-device-name]')).toBeNull();
+    act(() => setLanguage('tr'));
+    try {
+      page({ only: 'devices', device: null, others: [] });
+      expect(host.textContent).toContain('başka bir tarayıcı');
+      page({ only: 'keyboard', device: null });
+      expect(host.textContent).not.toContain('başka bir tarayıcı');
+    } finally { act(() => setLanguage('en')); }
+  });
+
   it('leaves Machines out of every section: it is a place of its own', () => {
     for (const only of ['appearance', 'devices', 'agents', 'helpers'] as const) {
       page({ only });

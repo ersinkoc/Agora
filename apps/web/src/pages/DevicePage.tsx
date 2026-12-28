@@ -44,7 +44,8 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows). Removing another device asks first, in
 // a dialog whose safe answer comes first.
 export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version, hubOwner, linkLive }: {
-  device: Device | undefined;
+  /** Undefined while loading, null when the browser could not keep a key. */
+  device: Device | null | undefined;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
   /** The section whose cards to draw (t-3703; t-5516 step 6 retired the whole page): Settings draws one section at a time, in the shell's
@@ -185,6 +186,9 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
       <div className="set-only__body">
         <div className="set-content">
           <div className="set-group">
+            {device === null && on('devices') && (
+              <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-key-unavailable')} />
+            )}
             {device && on('devices') && (
               <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-desc')} end={trustPill}>
                 {/* t-5434: named as the machines' lists name it (the name it registers under and the end of its id), the whole id in the

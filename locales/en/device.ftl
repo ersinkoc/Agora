@@ -80,6 +80,7 @@ attention-mode-banner = A small banner only
 attention-mode-off = Nothing extra
 attention-mode-hint = A card opens only while this window is focused and you are not typing; otherwise a banner shows it. It never answers for you.
 attention-notify-names = Include the agent and machine name
+device-key-unavailable = This browser couldn’t save the key it needs to be trusted, so try a regular window or another browser.
 device-desc = Machines accept answers only from a device they trust.
 device-fingerprint-hint = Compare it when a machine asks.
 device-trust-on = { $count ->

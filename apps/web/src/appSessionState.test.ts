@@ -20,7 +20,7 @@ const KEPT: Record<string, string> = {
   api: 'the connection: the effect’s cleanup sets it undefined',
   role: 'the effect’s cleanup resets it',
   hubCapabilities: 'the effect’s cleanup resets it',
-  device: 'this browser’s own key',
+  storedDevice: 'this browser’s own key, or that it could keep none',
   deviceFingerprint: 'this browser’s own key’s fingerprint',
   lostGrants: 'a one-time offer to give back the typing grants a machine lost; shown only for grants the signed-in person’s own devices signed (ownLost), so it never shows to another person, and the same person keeps it over a Lock',
 };

@@ -852,9 +852,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
   they wait for the maintainer.
-- **A window that can make no device key says nothing** (seen 2026-12-28, WebKit on macOS in a home without a login keychain). Devices and
-  trust then shows its title alone: no code to trust this browser with, and no word why. A person could meet it where the browser refuses
-  to keep keys. A sentence there would do.
 - **The dimmed agent list flashes while the hub is away** (measured 2026-12-28 on the Mac, WebKit and Chrome). At each try to connect again,
   about every 1.4 s, the list goes from 0.55 to full strength for 10 to 130 ms and back. `e2e-offline-conversation` reads the row once and
   is red when it meets such a moment (WebKit, light, 2 of 2). Keep the list dimmed until the link is live.

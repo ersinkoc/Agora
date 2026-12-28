@@ -77,6 +77,7 @@ attention-mode-banner = Yalnızca küçük bir şerit
 attention-mode-off = Ek bir şey yok
 attention-mode-hint = Kart yalnızca bu pencere odaktayken ve yazmıyorken açılır; aksi halde bir şerit onu gösterir. Sizin yerinize asla yanıt vermez.
 attention-notify-names = Ajanın ve makinenin adını ekle
+device-key-unavailable = Bu tarayıcı güvenilir cihaz anahtarını kaydedemediği için normal bir pencerede veya başka bir tarayıcıda tekrar deneyin.
 device-desc = Makineler yalnızca güvendikleri bir cihazdan gelen yanıtları kabul eder.
 device-fingerprint-hint = Bir makine sorduğunda bunu karşılaştırın.
 device-trust-on = { $count ->

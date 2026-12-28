@@ -306,7 +306,9 @@ export function App() {
   // ADR-0065: machines asking to join (owner only, memory only).
   const [pairListener, setPairListener] = useState<{ token: string; loopbackOnly?: boolean }>();
   // This browser's own key: what the node checks an approval against (ADR-0028).
-  const [device, setDevice] = useState<Device | undefined>();
+  // Keep the Devices page quiet while loading. Only a failed or unavailable store gets the explanation.
+  const [storedDevice, setDevice] = useState<Device | null>();
+  const device = storedDevice ?? undefined;
   // ADR-0067 Amendment A5.2: a window whose device the machines trust can sign the endorsement that trusts a signing-in browser's device.
   const pairSigner = useMemo(() => (device && trustedBy(live?.trusted, device.id).length > 0 ? device : undefined), [device, live?.trusted]);
   const pairing = usePairing(api, link, role, pairListener?.token === hub?.token ? pairListener?.loopbackOnly : undefined, pairSigner);
@@ -646,7 +648,8 @@ export function App() {
   }, [launchAgent, starting]);
   useEffect(() => {
     const store = indexedDbStore();
-    if (store) void thisDevice(store).then(setDevice).catch(() => setDevice(undefined));
+    if (store) void thisDevice(store).then(setDevice).catch(() => setDevice(null));
+    else setDevice(null);
   }, []);
   // ADR-0060: brings back an interrupted agent under the same id, with its own session or (`newSession`) a new one in the same folder.
   // Signed by this browser for exactly that agent and choice; the answer is undefined when it started, else the error code.
@@ -2024,7 +2027,7 @@ export function App() {
   // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).
   const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'only'> = {
     hubOwner: !!hub && role === 'owner',
-    device: device,
+    device: storedDevice,
     onTheme: editTheme,
     onAddPasskey: hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined,
     passkeyNeedsPassword: info.passwordRequired,
