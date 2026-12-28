@@ -251,6 +251,19 @@ describe('the phone bar for what needs you', () => {
       show([ask('D', { action: 'Run id' })]);
       expect(document.activeElement).toBe(other);
       other.remove();
+      // A click on a blank area blurs the answer without a related target.
+      const last = dock()!.querySelector('button')!;
+      act(() => { last.focus(); });
+      expect(document.activeElement).toBe(last);
+      act(() => { last.blur(); });
+      show([ask('E', { action: 'Run ls' })]);
+      expect(document.activeElement).toBe(document.body);
+      // Switching windows sends focusout with no related target but keeps the active element.
+      const current = dock()!.querySelector('button')!;
+      act(() => { current.focus(); current.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+      expect(document.activeElement).toBe(current);
+      show([ask('F', { action: 'Run pwd' })]);
+      expect(document.activeElement).toBe(dock());
     });
   });
   it('writes the agent and machine names in the bar with hidden characters visible, and the machine the agent header names', () => {

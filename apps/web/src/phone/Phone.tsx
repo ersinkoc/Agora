@@ -322,7 +322,10 @@ function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: 
   const off = { disabled: stale || !onResolve, 'aria-disabled': busy || !(id && guard.canAnswer(id)) || undefined, 'aria-describedby': stale ? why : undefined };
   return (
     <section ref={box} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true" className="phone-dock" aria-label={t('phone-needs', { count })}
-      onFocus={() => { had.current = true; }} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) had.current = false; }}>
+      onFocus={() => { had.current = true; }} onBlur={(e) => {
+        // Switching windows keeps the active element. Clicking empty space leaves the bar.
+        if (!e.currentTarget.contains(document.activeElement)) had.current = e.currentTarget.contains(e.relatedTarget as Node | null);
+      }}>
       <div className="phone-dock__head">
         <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{count}</Pill></span>
         {/* The request the bar answers says who and where in its own card; anything else says it here. */}
