@@ -748,6 +748,25 @@ pub(crate) fn take_over_from(
     if stage.is_some() {
         crate::standbyrun::checkpoint("database");
     }
+    // A refusal from here on leaves an export's copy in the hub folder, which the next try takes only with `--replace` (t-16074). A standby's
+    // copy goes with its staging folder, and that command takes no `--replace`.
+    let left = |next_step: bool| {
+        if !matches!(source, Source::Export) {
+            return;
+        }
+        if let Some(name) = &kept {
+            say.err(
+                key!("cli-hub-import-kept"),
+                &[("name", name.as_str().into())],
+            );
+        }
+        if next_step {
+            say.err(
+                key!("cli-takeover-copy-left"),
+                &[("dir", dir.display().to_string().into())],
+            );
+        }
+    };
     let hub = match SqliteStore::open(&db)
         .map_err(|e| e.to_string())
         .and_then(|s| Hub::open(s).map_err(|e| e.to_string()))
@@ -755,6 +774,7 @@ pub(crate) fn take_over_from(
         Ok(h) => h,
         Err(reason) => {
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
+            left(true);
             return Err(ExitCode::from(1));
         }
     };
@@ -765,10 +785,8 @@ pub(crate) fn take_over_from(
     // Where nobody can have the lock (a data folder that cannot be written), the node can take no record either, and the takeover goes on:
     // such a machine must still be able to bring the hub back.
     let locked = agora_node::hub_record::hold_if_any(&data, agora_node::hub_record::LOCK_WAIT);
-    still()?;
+    still().inspect_err(|_| left(true))?;
     if locked.is_err() {
-        // An export's copy stays in the hub folder, which the next try takes only with `--replace`; a standby's copy goes with its
-        // staging folder, and that command takes no `--replace`.
         say.err(
             match source {
                 Source::Export => key!("cli-takeover-busy"),
@@ -776,15 +794,20 @@ pub(crate) fn take_over_from(
             },
             &[],
         );
+        // Its own words say `--replace`.
+        left(false);
         return Err(ExitCode::from(1));
     }
     let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&record)) else {
         say.err(key!("cli-follow-failed"), &[]);
+        left(true);
         return Err(ExitCode::from(1));
     };
     record.signature = signature;
     if let Err(e) = hub.take_over(&record, now) {
-        return Err(refused(say, e));
+        let code = refused(say, e);
+        left(true);
+        return Err(code);
     }
     drop(locked);
     // F2403: a takeover from a standby copy whose head did not come on the stream never knew how far behind the copy was (the head

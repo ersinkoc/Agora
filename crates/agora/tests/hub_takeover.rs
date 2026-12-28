@@ -318,6 +318,11 @@ fn a_newer_record_that_comes_during_the_copy_stops_the_takeover() {
     });
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("newer address"), "{out}");
+    // t-16074: what stays, and the next step, said here and not first by the next try's refusal.
+    assert!(
+        out.contains(&format!("stays, in {}", hub_dir.display())) && out.contains("add --replace"),
+        "{out}"
+    );
     assert_eq!(record_in(&hub_dir.join("hub.db")).unwrap().epoch, 1);
     assert!(!hub_dir.join("hub-record-epoch2.bin").exists());
     let _ = std::fs::remove_dir_all(&s.root);
@@ -338,9 +343,17 @@ fn a_takeover_that_cannot_have_the_kept_records_lock_makes_nothing() {
         "{out}"
     );
     assert!(out.contains("again with --replace"), "{out}");
+    assert!(!out.contains("Only the copied data"), "said once: {out}");
     let there = record_in(&hub_dir.join("hub.db")).unwrap();
     assert_eq!(there.epoch, 1, "no record of its own");
     assert!(!hub_dir.join("hub-record-epoch2.bin").exists());
+    // The next try, still held, moves that copy aside and says under which name.
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview", "--replace"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("kept next to it as hub.db.before-import-"),
+        "{out}"
+    );
     drop(held);
     let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
     assert_eq!(code, 1, "{out}");

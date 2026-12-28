@@ -963,6 +963,7 @@ cli-takeover-auto-refused = The automatic take-over did not start ({ $reason }).
 cli-takeover-auto-after-failed = This machine took over your Agora, but some steps after it did not work ({ $steps }). Start it here with `agora`, and follow its new address with `agora wing follow`.
 cli-takeover-unlogged = This entry of the takeover could not be saved in the activity log: { $entry }. Write it down if you need it: Agora will not add it later.
 cli-takeover-busy = This machine is saving its Agora's address right now, so the takeover stopped. Nothing was lost; the copied data is kept. Run the same command again with --replace.
+cli-takeover-copy-left = Only the copied data stays, in { $dir }. To take over into this folder later, add --replace to the command.
 cli-takeover-standby-still-running = The standby copy could not be stopped, so it was not taken over. Nothing was changed.
 cli-takeover-standby-lag-unproven = How far behind the standby copy is cannot be proven: the latest position in your Agora it knows is from { $seconds } s ago, and it lacked at least { $positions } positions of it. Without a person it is taken over only with --accept-unknown-lag (--max-behind-positions only refuses a copy known to lack more); or run it in a terminal. Nothing was changed.
 cli-takeover-standby-lag-unknown = How far behind the standby copy was is not known (the standby was not running all along since its last contact with your Agora), so it is not taken over without a person: run it in a terminal. Nothing was changed.

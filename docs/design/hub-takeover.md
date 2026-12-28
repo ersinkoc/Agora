@@ -88,6 +88,9 @@ taken, and every machine that kept the newer record refuses it. So:
 - a newer record that arrives while the question stands is refused, since the person was not told of it;
 - a kept record that cannot be read is refused.
 
+A refusal after the import (step 3) leaves the copy in the hub folder, and says so: where it is, that a later takeover into that folder
+needs `--replace`, and the name under which a database that was there before is kept (t-16074).
+
 The right way is an export of the newer hub. When that hub is lost for good, the old export still leads past it, in two steps: take
 over from it into a fresh folder, `agora hub export` that folder, and take over from the new export into a second fresh folder. The
 second record is of the epoch after the lost hub's, so the machines follow it. Measured on Linux on 2026-12-22: the hub it makes

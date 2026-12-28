@@ -828,9 +828,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A takeover stops on a file system that knows no file locks** (t-15663). It holds the kept hub record's lock over its last look, and
   goes on without it only where the lock file cannot be made. Where the file can be made but not locked it stops, which it did not
   before that lock came.
-- **A takeover from an export that is refused after its copy does not say the next step** (t-15663). The copied database stays in the hub
-  folder, so the same command is refused until it says `--replace`. Only the stop for the record's lock names that; the other refusals
-  behind the copy (a newer record found, the key does not sign, the hub refuses the record) leave it to the next try's refusal.
 - **An L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
   `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`, and so does
   the node for a hook's request; an L3 adapter's detail passes as it is, as the node cannot tell it from the bridge's. Such an adapter can only
