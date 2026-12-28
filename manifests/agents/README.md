@@ -25,8 +25,8 @@ drawing of at most 16 KiB). `catalog.json` is what the window's "Add an agent" l
 its reason code, and `SOURCE` the registry commit and date. Every `.toml` is compiled in (`REGISTRY` in
 `crates/agora-node/src/manifests.rs`; a test fails until the list matches the folder). These kinds are **untested**: nobody has run
 them through Agora. A hand-made kind of the same `kind`, or one named by the registry id (`antigravity-acp` for
-`registry-antigravity-acp`), wins and the registry one is not offered. At registry commit `6f2077c` (2026-11-23): 46 entries, 41
-converted; left out: `agoragentic-acp`, `deepagents`, `minion-code` and `vtcode` (`registry.quarantined`: the registry holds them back
+`registry-antigravity-acp`), wins and the registry one is not offered. At registry commit `92b4e7a` (2026-11-30): 46 entries, 40
+converted; left out: `agoragentic-acp`, `deepagents`, `fast-agent`, `minion-code` and `vtcode` (`registry.quarantined`: the registry holds them back
 itself) and `antigravity-acp` (`registry.inconsistent_command`: its arguments differ per platform; the hand-made `antigravity-acp`
 covers it). `registry-opencode` runs the same `opencode acp` as the hand-made `opencode-acp`; both are listed. The maintainer's
 answers (#1133): quarantined entries stay skipped (the conversion refuses a clone without `quarantine.json`); `poolside` keeps its registry id as its program name; the npx and uvx kinds start
