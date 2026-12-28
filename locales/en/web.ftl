@@ -6567,7 +6567,19 @@ flow-specialist-review = Review the specialist and the instructions for this par
 
 # Agent card layouts
 cards-heading = Agent card designs
-cards-open-hint = Choose or edit a design for the Agents list
+
+# The Agents list's View button and its menu (docs/ux/agent-cards.md section 8).
+# { $name } is the chosen view's or card design's name.
+list-view-label = View: { $name }
+list-view-word = View:
+list-view-line = Line
+list-view-line-hint = The most agents on one screen
+list-view-card = Card
+list-view-card-hint = What each agent does and for how long
+# Under the name of the person's chosen card design.
+list-view-design-hint = Your card design
+list-view-classic-hint = Two quiet lines per agent
+list-view-designs = Card designs…
 cards-choose-design = Choose a design
 cards-classic = Classic
 cards-classic-hint = Classic keeps the original two lines. Choose a design to customize it.

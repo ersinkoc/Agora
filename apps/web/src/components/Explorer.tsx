@@ -2,7 +2,7 @@ import { searchFold } from '../searchFold';
 import { QuietNote, StateAvatar } from './StateAvatar';
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack, giveMenu } from './AgentBack';
 import { AgentSheet } from './AgentSheet';
@@ -11,7 +11,6 @@ import { giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { getLanguage, t } from '../i18n';
-import { LimitChip } from './Quota';
 import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
@@ -24,7 +23,7 @@ import { FinishedMark } from './FinishedMark';
 import { showsUnread } from './UnreadChip';
 import { AgentAvatar, Button, FilterField, RoleBadge, StatusMark } from './kit';
 import { useAgentRoles } from './useAgentRole';
-import { leaderFirst, type AgentRoleV } from '../net/team';
+import { leaderFirst } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { MiddleEllipsis } from './MiddleEllipsis';
@@ -32,8 +31,6 @@ import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { assignProjectColours, useProjectColourOf } from '../net/projectColour';
 import { toggleFolded, useFoldedGroups } from '../net/foldedGroups';
 import { modelWords } from './ModelChip';
-import { ContextBar, hasContextBar } from './SessionBar';
-import { plain } from './boardColumns';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { agentKindOf, groupFleet, workingCounts, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { foldProjectId as foldStoredProjectId } from '../net/projectIds';
@@ -42,10 +39,9 @@ import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, projectRowActions, useProjectAdding, useProjectRemoval } from './SidebarProjects';
 import { useCommands } from '../keys/registry';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
-import { agentNumberLabels, matchesAgentNumber, numberAlone, type AgentNumberLabel } from '../net/agentNumber';
+import { agentNumberLabels, matchesAgentNumber, numberAlone } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
-import { CardThemes } from './CardDesigns';
 import { titleProps, TitleMark } from './GroupTitle';
 import { kindColours, titleLook, useGroupTitles } from '../net/groupTitles';
 import { assignMachineColours, knownMachineIds, useMachineColours } from '../net/machineColour';
@@ -58,87 +54,11 @@ import { shownState } from './StateBadge';
 import { onFontsLoaded } from '../design/fontsLoaded';
 import { figureShortWords, figureTitle, staleResources } from '../net/agentResources';
 import './agentTree.css';
+import { AgentFace } from './agentFaces';
+import { ViewMenu } from './ViewMenu';
+import { useListView } from '../net/listView';
 
 const LARGE_FLEET = 120;
-
-// Keep actions, custom layouts and the card back outside this boundary.
-// The default face reads only these fields of a freshly built agent model.
-// Compare time by the displayed words, so a clock tick still updates age and stale figures.
-interface FaceProps {
-  agent: AgentTileModel;
-  number?: AgentNumberLabel;
-  role?: AgentRoleV;
-  doing?: string;
-  age?: string;
-  figure?: string;
-  title?: string;
-  old?: boolean;
-  /** "3 unread", on the phone's list only: a wide window has the chip on the agent's tile and pane. */
-  mail?: string;
-  language: string;
-}
-
-const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, age, figure, title, old, mail }: FaceProps) {
-  return <>
-      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
-        <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
-          {/* The name gives way before its number does (t-2346), but a machine before "#N" gives way before the name (t-15613): it shrinks
-              first, down to " #N", and is whole in the tooltip. */}
-          <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
-          <AgentNumber label={number} fit className="ms-1.5 shrink-[999]" />
-          {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
-          <RoleBadge {...role} fit="row" className="ms-1.5 self-center" />
-          {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
-            {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
-            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block"><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(a.parentName) })}</span>
-          </span>}
-        </span>
-        {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
-        <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
-          <span className="sr-only" data-agent-state-words>{shownState(a).word ?? t(`state-${a.state}`)}{age ? ` · ${age}` : ''}</span>
-          {mail && <span className="flex-none text-ink" data-agent-mail>{mail}</span>}
-          {doing && a.state === 'needs-you' ? (
-            <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
-          ) : (
-            <>
-              <span className="@container flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
-                <span className="min-w-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
-                {visible(plain(a.model ?? '', 48)) && visible(plain(a.effort ?? '', 24)) && (
-                  <span className="hidden flex-none whitespace-nowrap text-muted @[7.5rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
-                )}
-              </span>
-              {/* t-6626: only with a context to show; an empty box would still be a second item on the line. */}
-              {hasContextBar(a.session) && <span className="hidden flex-none items-center @[12rem]:inline-flex" data-agent-context>
-                <ContextBar session={a.session} compact />
-              </span>}
-              {/* t-11669 step 4 (the maintainer asked to see it): what the agent uses, "12% · 1.2 GB", while its machine reads it; it gives way
-                  first where the line is narrow (the pane head and the machine's table still say it). Absent is absent. */}
-              {figure && <span className={`hidden flex-none tabular-nums @[14rem]:inline ${old ? 'italic' : ''}`} data-agent-use-line=""
-                title={title}>{figure}</span>}
-            </>
-          )}
-        </span>
-        <LimitChip agent={a} compact fit />
-      </span>
-      <CardNoAsk agent={a} />
-      <FinishedMark agentId={a.id} compact />
-      <QuietNote agent={a} className="flex-none text-xs font-normal text-muted" />
-  </>;
-}, (prev, next) => {
-  const a = prev.agent, b = next.agent;
-  return prev.language === next.language && prev.age === next.age && prev.doing === next.doing
-    && prev.figure === next.figure && prev.title === next.title && prev.old === next.old && prev.mail === next.mail
-    && prev.number?.text === next.number?.text && prev.number?.full === next.number?.full
-    && prev.role?.role === next.role?.role && prev.role?.away === next.role?.away
-    && a.id === b.id && a.name === b.name && a.kind === b.kind && a.accent === b.accent
-    && a.parentName === b.parentName && a.model === b.model && a.effort === b.effort
-    && a.state === b.state && a.away === b.away && a.closed === b.closed && a.exitCode === b.exitCode
-    && a.interrupted === b.interrupted && a.machineId === b.machineId && a.workspaceRef?.node === b.workspaceRef?.node
-    && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
-    && a.activity?.tool === b.activity?.tool && a.activity?.kind === b.activity?.kind
-    && a.session === b.session && a.skipsPermissions === b.skipsPermissions && a.resumePermissionReason === b.resumePermissionReason;
-});
 
 // A group's head counts what needs you and what works, so a folded group still says it (with the project's spread, `×N`, when it is open
 // on several machines). t-4238: where all the counts and the name's floor (data-group-name's min-width) do not both fit in the head, the
@@ -256,6 +176,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const [designFor, setDesignFor] = useState<string>();
   const cards = useCards();
   const look = useCardLook();
+  const listView = useListView(cards);
   const { viewOf, layouts } = useMemo(() => cardViews(cards, look), [cards, look]);
   const work = useCardWork(...layouts);
   const sessionFor = useCardSessions();
@@ -434,7 +355,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const number = underMachine ? numberAlone(numbers.get(a.id)) : numbers.get(a.id);
     const doing = doingOf?.(a);
     const machine = machineOf.get(machineKey(a));
-    const { layout, titles } = viewOf(a);
+    // A view draws its own face; the designs, chosen by state, agent, project or machine, are drawn when the person's own list is on.
+    const { layout, titles } = listView === 'design' ? viewOf(a) : { layout: undefined, titles: false };
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
     const use = !a.closed ? a.resources : undefined;
@@ -459,9 +381,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} data-view={listView === 'design' ? undefined : listView} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number, role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
-        <DefaultFace mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+        <AgentFace view={listView} unread={showsUnread(a) ? a.unreadMessages : undefined} mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
@@ -557,7 +479,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
-      <CardThemes fleet={fleet} current={current} designFor={designFor} closeDesign={() => setDesignFor(undefined)} factsOf={a => {
+      <ViewMenu view={listView} cards={cards} fleet={fleet} current={current} designFor={designFor} closeDesign={() => setDesignFor(undefined)} factsOf={a => {
         const machine = machineOf.get(machineKey(a));
         return { agent: a, machine, number: numbers.get(a.id), role: roles.get(a.id), doing: doingOf?.(a), now, stale,
           title: !watching ? sessionFor(a, machine)?.title : undefined };
@@ -577,7 +499,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={cardLineCount(layoutOf(cards, undefined, look))} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} data-list-view={listView} data-card-lines={listView === 'design' ? cardLineCount(layoutOf(cards, undefined, look)) : undefined} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
@@ -681,7 +603,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         {(forgetError || !folded.has('~closed')) && <div className="ide-group__body">
         {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{forgetWords(forgetError)}</p>}
         {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => {
-          const design = viewOf(a).layout;
+          const design = listView === 'design' ? viewOf(a).layout : undefined;
           const layout = showsEnd(design) ? design : undefined;
           return <li key={a.id} className="group flex items-center">
             <button type="button" data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={endedWithError(a) ? 'failed' : a.state} style={cardEdge(a.accent)}

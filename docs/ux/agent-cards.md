@@ -199,3 +199,23 @@ thin line, so it never reads worse there (t-15591). A colour that needs other wo
 brings them as `--group-ink`, and its ground under the pointer as `--group-lift`. The same script points at every head and its button, presses it and reaches
 it by the keyboard, in eight themes of both layouts, and measures what is painted, and does so for five hard custom colours: yellow, white,
 black, red and grey.
+
+## 8. The list's views (t-15603, accepted 2026-12-28)
+
+Few people found the 40 designs: behind an icon without a word, and told apart by which facts they hold, not by how they look. So the list
+has **views** that differ at a glance, chosen in the list itself: the button beside the filter says "View: Card" (only "Card" under 320 px),
+and its menu has each view with a picture and a line about it (`components/ViewMenu.tsx`, `components/agentFaces.tsx`).
+
+- **Line:** the most agents on one screen. The mark with its state, the name, unread messages, and "Needs you" or the time. The rest is in the
+  row's tooltip and on its back.
+- **Card**, what a person has who chose nothing: the name; the state in words and since when; what the agent asks or does; model, effort,
+  context and what it uses. An idle agent keeps two lines. Card says everything Classic says at the same width.
+- **Classic, or the person's own design by its name:** the list as the card designs draw it. **Card designs…** opens the gallery.
+
+A view changes what a row says, never what it does: a press opens the agent, and the menu, Rename, More, the sign of an agent that runs
+without asking, the plan limit and who started it stay in every view. No view has an answer to a request in it: a press opens the agent, where
+the request is read before it is answered.
+
+The choice is kept on this device under `fleet.listView.v1`, `{ v: 1, view }` (`net/listView.ts`), a key of its own because an older window
+that saves the designs drops fields it does not know. Without one, a person who chose a design, or set one for a state, an agent, a project or
+a machine, keeps the list they had; all others have Card. Choosing a design shows it, choosing a view leaves the designs as they are.

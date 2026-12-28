@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// The row until 0.3.107, kept as the design Classic (t-15603); the list's views have agentViews.test.tsx.
 // t-4238 (UI round 3, R3-1): the Agents list in the window shell. A project's name is never cut to two letters by its head's counts (they fold
 // into one count whose words are its tooltip and its screen-reader text), an agent that needs you is listed once (in its group, with its
 // ask), and a card's second line is one plain fact: what it asks or does, else its state and for how long. jsdom computes no layout, so
@@ -11,13 +12,14 @@ import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { QuotaProvider } from './Quota';
 import { Explorer } from './Explorer';
+import { chooseListView } from '../net/listView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { chooseListView('design'); setLanguage('en'); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const base = { machine: 'Laptop', machineId: 'laptop', workspace: '/w/webshop', project: 'webshop', projectId: 'id:webshop', preview: '' } as const;

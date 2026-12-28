@@ -127,7 +127,8 @@ try {
 
     // The editor's previews: each design drawn on the sample agent, the gallery scrolling sideways inside the dialog.
     const { editor, cut } = await step('the editor', async () => {
-      await page.locator('[data-card-themes]').filter({ visible: true }).first().click();
+      await page.locator('[data-list-view-menu] button').filter({ visible: true }).first().click();
+      await page.locator('[role=menuitem]').last().click();
       const dialog = page.locator('[role=dialog]').first();
       await dialog.locator('.card-preview').first().waitFor();
       const editor = await dialog.evaluate((d) => {

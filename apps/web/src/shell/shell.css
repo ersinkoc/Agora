@@ -155,9 +155,9 @@
 }
 /* The agent list's head in Agents (t-3977, shell-chrome.md "Second area"): the filter and the project on one row, then "show agents by"
    as four tabs with an accent underline. The gap between the tabs narrows with the area (8 to 16 px), so no word is ever cut. */
-.agent-list-head { gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); }
+.agent-list-head { padding: 0 var(--space-3) var(--space-2); }
 .agent-list-head > label { min-height: 28px; }
-.agent-list-head > span:has(> .agent-list-head__project) { flex: 0 1 auto; min-width: 0; max-width: 40%; }
+.agent-list-head > span:has(> .agent-list-head__project) { flex: 0 1 auto; min-width: 0; max-width: 55%; }
 .agent-list-head__project { max-width: 100%; border: 1px solid var(--border); background: var(--surface-1); }
 .agent-list-head__tabs { display: flex; column-gap: clamp(8px, 6%, 16px); padding: 0 var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--text-12); }
 .agent-list-head__tabs [role='tab'] { padding: 6px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 500; white-space: nowrap; }

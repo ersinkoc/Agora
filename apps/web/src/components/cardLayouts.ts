@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { chooseListView } from '../net/listView';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { AgentTileModel, UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
@@ -228,6 +229,9 @@ function subscribe(fn: () => void) {
   };
 }
 
+const differ = (a: Record<string, string> = {}, b: Record<string, string> = {}) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k]);
+
 // Only touch the designs edited or explicitly removed in this dialog. A stale edit of the same
 // design must not overwrite a newer version or undo a deletion in another window.
 export async function saveCards(base: Preferences, changes: Preferences, removed: ReadonlySet<string>) {
@@ -277,6 +281,8 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
     if (pinned.length) next.pinned = pinned;
     localStorage.setItem(key, JSON.stringify(next));
     current = next;
+    // A design chosen for all cards or for some is asked to be seen: the list draws the designs.
+    if (changes.selected !== base.selected || differ(changes.byState, base.byState) || differ(changes.targets, base.targets)) chooseListView('design');
     listeners.forEach(fn => fn());
     return undefined;
   };

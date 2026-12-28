@@ -1,0 +1,3 @@
+- The Agents list has views, chosen with the View button beside the filter. Card, the new default, says each agent's state in words, since when, and
+  what it does or asks, beside its model, context and use. Line shows the most agents on one screen. Classic is the list as it was. Who had chosen
+  a card design keeps it, and all designs are one press further, under Card designs….

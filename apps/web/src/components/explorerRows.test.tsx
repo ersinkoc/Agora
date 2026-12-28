@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// The row until 0.3.107, kept as the design Classic (t-15603); the list's views have agentViews.test.tsx.
 // #945: in the Agents list a helper row kept only "." of its name at 125 %: the name shared one truncating box with "started by …" and gave
 // way to the badges, which never shrank. jsdom has no layout, so this pins the markup the fix relies on; scripts/e2e-helper-rows.mjs
 // measures the real rows in Chromium.
@@ -12,12 +13,13 @@ import type { AgentTileModel } from '../model';
 import type { GroupBy } from '../net/fleet';
 import { saveCards } from './cardLayouts';
 import { Explorer } from './Explorer';
+import { chooseListView } from '../net/listView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { chooseListView('design'); setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const base = { machine: 'Laptop', machineId: 'laptop', workspace: 'proj', project: 'proj', state: 'working', preview: '', accent: 'var(--agent-amber)', shared: true, skipsPermissions: true } as const;

@@ -1,0 +1,54 @@
+/* The Agents list's views (t-15603, docs/ux/agent-cards.md section 8): what tells them apart is room and tone, never a line round a row. */
+.view-menu { display: inline-flex; min-width: 0; flex: none; max-width: 45%; }
+.view-menu__button { min-width: 0; max-width: 100%; gap: var(--space-1); }
+.view-menu__word { color: var(--text-muted); font-weight: 400; }
+@container shell-side (max-width: 20rem) { .view-menu__word { display: none; } }
+.view-picture { width: 32px; height: 22px; flex: none; border-radius: var(--radius-xs); background: var(--surface-0); fill: var(--text-muted); }
+.view-picture [data-card] { fill: var(--surface-2); }
+.view-picture [data-first] { fill: var(--accent); }
+@media (forced-colors: active) { .view-picture { forced-color-adjust: none; background: Canvas; fill: CanvasText; } .view-picture [data-card] { fill: none; stroke: CanvasText; stroke-width: 0.75; } .view-picture [data-first] { fill: Highlight; } }
+
+.agent-unread { display: inline-flex; flex: none; align-items: center; gap: 0.125rem; color: var(--text); font-size: var(--text-12); font-weight: 500; font-variant-numeric: tabular-nums; }
+.agent-state-word { flex: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 600; }
+[data-state='needs-you'] .agent-state-word { color: var(--state-needs-you); }
+[data-state='working'] .agent-state-word { color: var(--state-working); }
+[data-state='finished'] .agent-state-word { color: var(--state-finished); }
+
+[data-list-view='line'] { --explorer-row-size: 2rem; }
+[data-list-view='card'] { --explorer-row-size: 4.5rem; }
+:is(.shell-side, .phone-agents) {
+  .ide-card[data-view='line'] { min-height: 30px; align-items: center; margin-block: 0; padding-block: 2px; }
+  .ide-card[data-view='line'] > :is(.state-ring, .kit-avatar, [data-no-ask]) { margin-top: 0; }
+  .ide-card[data-view='card']:not([data-state='idle']) { padding-block: var(--space-2); }
+  .ide-card[data-view='card']:not([data-state='idle'], [aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
+  .ide-card[data-view='card']:not([data-state='idle'], [aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
+  .ide-card[data-view='card'][data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
+}
+@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view='card'] { border-color: var(--border); } }
+
+/* A touch screen always shows the row's presses. They stand on the name's line inside the one card, and the lines under it have its whole
+   width; Line keeps their room at its end. */
+@media (hover: none) {
+  :is(.shell-side, .phone-agents) {
+    --row-tools: calc(3 * var(--tap));
+    .group.group:has(> .ide-card.ide-card[data-view]) > [data-agent-actions] { position: absolute; inset-block: 0 auto; inset-inline-end: 0; margin: 0; padding: 0; background: transparent; box-shadow: none; opacity: 1; }
+    .group.group:has(> .ide-card.ide-card[data-view]) > [data-agent-actions] .ide-iconbtn { width: var(--tap); height: var(--tap); }
+    .ide-card[data-view] [data-agent-lines] { display: flex; align-items: stretch; }
+    .ide-card[data-view] [data-agent-name-cell] { display: flex; }
+    .ide-card[data-view] [data-agent-name-cell] > .\@container { width: auto; }
+    .ide-card[data-view='line'] { min-height: var(--tap); padding-inline-end: var(--row-tools); }
+    .ide-card[data-view='line'] [data-agent-lines] { align-items: center; }
+    .ide-card.ide-card[data-view='card'] { padding-block: 0 var(--space-2); }
+    .ide-card[data-view='card'] [data-agent-lines] > :first-child { min-height: var(--tap); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    /* The state stands close under the name; its words end before the presses begin. An idle agent, which has its time beside the name
+       elsewhere, says both there too: the presses make that room anyway. */
+    .ide-card[data-view='card'] [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
+    .ide-card[data-view='card'] [data-agent-age] { display: none; }
+    .ide-card[data-view='card'] [data-agent-state-words] { margin-top: calc(var(--space-3) * -1); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    .ide-card[data-view='card'] > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
+    .ide-card[data-view='card'] > [data-no-ask] { align-self: flex-end; }
+  }
+  .phone-agents { --row-tools: var(--tap); }
+}
+@media (hover: none) and (pointer: coarse) { @container shell-side (max-width: 24rem) { .shell-side [data-agent-count] { --row-tools: var(--tap); } } }
+@media (pointer: coarse) { [data-list-view='line'] { --explorer-row-size: var(--tap); } [data-list-view='card'] { --explorer-row-size: 6rem; } }

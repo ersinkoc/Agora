@@ -108,10 +108,10 @@ describe('the editor\'s "Follow the theme"', () => {
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => {
-      root.render(<CardThemes fleet={[agent]} current={agent.id} closeDesign={() => {}} factsOf={(a) => ({ agent: a, now: 1 })} />);
+      root.render(<CardThemes fleet={[agent]} current={agent.id} open onClose={() => {}} from={{ current: null }} closeDesign={() => {}} factsOf={(a) => ({ agent: a, now: 1 })} />);
     });
     // The editor is loaded when it is opened.
-    await act(async () => { document.querySelector<HTMLButtonElement>('[data-card-themes]')!.click(); await import('./CardThemes'); });
+    await act(async () => { await import('./CardThemes'); });
     const choice = document.querySelector<HTMLButtonElement>('[data-design-theme]')!;
     await act(async () => { choice.click(); });
     return { choice, close: () => { act(() => root.unmount()); host.remove(); } };

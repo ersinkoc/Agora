@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// The row until 0.3.107, kept as the design Classic (t-15603); the list's views have agentViews.test.tsx.
 // t-11669 step 4 (ADR-0197, docs/ux/agent-resources.md section 3): what an agent uses on the Agents list. The default card (no design
 // chosen) says "12% · 1.2 GB" on its second line while its machine reads it (the maintainer asked to see it), with the whole words in its
 // title; a design can show the `cpu` and `ram` fields, and the Agent resources design puts them on its own last line. Absent is absent: no
@@ -13,13 +14,14 @@ import type { MachineModel } from '../net/view';
 import { CardFace, cardValue } from './CardFace';
 import { fields, presets } from './cardLayouts';
 import { Explorer } from './Explorer';
+import { chooseListView } from '../net/listView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { chooseListView('design'); setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const noop = () => {};

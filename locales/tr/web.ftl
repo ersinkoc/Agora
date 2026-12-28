@@ -6130,7 +6130,16 @@ flow-specialist-review = Bu bölüm için uzmanı ve talimatları gözden geçir
 
 # Agent card layouts
 cards-heading = Ajan kartı tasarımları
-cards-open-hint = Ajan listesindeki kartlar için tasarım seçin veya düzenleyin
+
+list-view-label = Görünüm: { $name }
+list-view-word = Görünüm:
+list-view-line = Satır
+list-view-line-hint = Ekrana en çok ajan sığar
+list-view-card = Kart
+list-view-card-hint = Her ajan ne yapıyor, ne kadar süredir
+list-view-design-hint = Seçtiğiniz kart tasarımı
+list-view-classic-hint = Ajan başına iki sade satır
+list-view-designs = Kart tasarımları…
 cards-choose-design = Tasarım seç
 cards-classic = Klasik
 cards-classic-hint = Klasik görünüm ilk iki satırlı düzeni korur. Özelleştirmek için bir tasarım seçin.

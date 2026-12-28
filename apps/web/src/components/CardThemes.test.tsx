@@ -368,7 +368,7 @@ describe('agent card designs', () => {
     const root = createRoot(host);
     const other = { ...agent, id: 'm/agent-2', name: 'Vega' };
     const show = (fleet: AgentTileModel[]) => act(async () => {
-      root.render(<CardThemes fleet={fleet} current={other.id} designFor={agent.id} closeDesign={() => {}}
+      root.render(<CardThemes fleet={fleet} current={other.id} designFor={agent.id} closeDesign={() => {}} open={false} onClose={() => {}} from={{ current: null }}
         factsOf={a => ({ agent: a, now: 1 })} />);
     });
     try {
