@@ -3451,6 +3451,12 @@ chat-images = { $count ->
 }
 chat-image = { $kind } görseli, { $size }
 chat-image-type = { $kind } görseli
+chat-image-open = Aç: { $what }
+chat-image-save = Görseli kaydet
+chat-image-close = Kapat
+chat-image-previous = Önceki görsel
+chat-image-next = Sonraki görsel
+chat-image-place = { $n } / { $total }
 chat-agent = Ajan
 chat-copy-reply = Yanıtı kopyala
 chat-copy-message = Mesajı kopyala

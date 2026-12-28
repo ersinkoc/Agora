@@ -3627,6 +3627,13 @@ chat-images = { $count ->
 }
 chat-image = { $kind } image, { $size }
 chat-image-type = { $kind } image
+# $what: "PNG image, 240 KB"
+chat-image-open = Open { $what }
+chat-image-save = Save image
+chat-image-close = Close
+chat-image-previous = Previous image
+chat-image-next = Next image
+chat-image-place = { $n } of { $total }
 chat-agent = Agent
 chat-copy-reply = Copy reply
 chat-copy-message = Copy message

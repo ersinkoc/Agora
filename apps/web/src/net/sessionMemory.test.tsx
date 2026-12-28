@@ -190,6 +190,7 @@ const STORES: Record<string, string> = {
   'net/reloadDrafts.ts:adopted': 'kept: whether the stored task drafts are in `kept` by now; clearReloadDrafts() starts it anew',
   'net/reloadDrafts.ts:watching': 'this tab’s UI state',
   'net/sentImages.ts:held': 'forgotten',
+  'net/sentImages.ts:version': 'kept: counter',
   'net/skipApproval.ts:answers': 'forgotten',
   'net/skipApproval.ts:capable': 'forgotten',
   'net/skipApproval.ts:dismissedUnknown': 'kept: NOT cleared',

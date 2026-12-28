@@ -181,23 +181,29 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 
 ## 5a. The images in a sent message's bubble (ADR-0199 Amendment A, built)
 
-- **Where:** in the person's bubble, above its words, a row of the composer's 56 px squares (`chat-images` in `design/parts/chat.css`), wrapping
-  and kept to the bubble's end; no remove button. The node names them (upload id, the type it decided, the stored size) only once the agent
-  took the message, so a refused message never shows any, and a message's images appear when the agent takes it, never at the end of its
+- **Where:** in the person's bubble, above its words (`components/ChatImages.tsx`, `chat-images` in `design/parts/chat.css`), kept to the
+  bubble's end; no remove button. One picture keeps its own shape, at most 320 px on its longer side; several are 120 px squares that wrap.
+  The node names them (upload id, the type it decided, the stored size) only once the agent took the message, so a refused message never shows any, and a message's images appear when the agent takes it, never at the end of its
   turn. The window holds the entry to the node's own bounds: at most 6, each a 16-byte id and one of the four types, and only on a person's
   text entry (`chatLine` in `net/chat.ts`).
-- **The picture:** only the window that sent the message has it: the composer's thumbnail, remembered by upload id when the image is uploaded
-  (`net/sentImages.ts`, memory only, the last 60). Its name is the file's (the title) and its words say the type and size ("PNG image,
-  240 KB"). Nothing is ever fetched by id: an id names nothing that can be read.
-- **Elsewhere** (another window, a phone, a reload, an image the browser could not draw): a tile in the same square, an image icon and the
-  size, its name "PNG image, 240 KB". The list is named "2 images sent with this message".
+- **The picture:** only the window that sent the message has it, remembered by upload id when the image is uploaded (`net/sentImages.ts`,
+  memory only, the last 60). It is drawn beside the sending (`net/viewImage.ts`), so it never holds up the message; until then the composer's
+  thumbnail stands there. Its name is the file's (the title) and its words say the type and size ("PNG image, 240 KB"). Nothing is ever
+  fetched by id: an id names nothing that can be read.
+- **Large (t-16000):** a press on a picture opens it over the window (`components/ImageView.tsx`), as large as fits. Escape, Close and a press
+  beside it close it, and the keyboard is back on the picture. The arrow keys and two buttons go through the pictures of the same message
+  ("2 of 3"). **Save image** saves the copy the window holds: the image as it was sent up to 1 MiB, a larger one drawn again smaller, a
+  moving GIF over that as one still picture. The window holds at most 24 MiB of these; past it the oldest open as their small copy, with
+  nothing to save.
+- **Elsewhere** (another window, a phone, a reload, an image the browser could not draw): a 56 px tile, an image icon and the
+  size, its name "PNG image, 240 KB"; it does not open. The list is named "2 images sent with this message".
 - **Copy** copies the words only.
 - **Images with no words (ADR-0199 Amendment B, built):** for an agent whose machine offers `chat.images_only.v1` (and `agent.attach.v1`),
   Send goes with an image alone and the "Add a message" line is not shown; spaces alone are no words, so the message goes with empty text.
   Such a bubble is its images only: no empty line under them, no Copy, waiting or not (`UserText`). For any other agent Send still waits
   for words, as before. The terminal client says "You: 2 images (PNG · 240 KB, JPEG · 1.1 MB)" (`tui-chat-images`).
-- **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `components/chatLog.test.tsx`, `components/composerImages.test.tsx`; e2e
-  `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG thumbnail, tiles only after a reload) and I13 (an image alone, Amendment B).
+- **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `net/viewImage.test.ts`, `components/chatImages.test.tsx`, `components/chatLog.test.tsx`,
+  `components/composerImages.test.tsx`; e2e `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG picture and its large view, tiles only after a reload) and I13 (an image alone, Amendment B).
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at

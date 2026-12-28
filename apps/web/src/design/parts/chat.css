@@ -92,12 +92,31 @@
 .composer-images__name { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
   padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12); text-align: center; }
 .composer-images__name > .truncate { max-inline-size: 100%; }
-/* ADR-0199 Amendment A (docs/ux/image-paste.md section 5a): the images a sent message carried, in its bubble above its words. The composer's
-   56 px squares, without remove; one this window did not send (or no longer holds) is a tile with its size, its type in its name. */
+/* ADR-0199 Amendment A (docs/ux/image-paste.md section 5a): the images a sent message carried, in its bubble above its words. One picture
+   keeps its own shape; several are equal squares. One this window did not send (or no longer holds) is a 56 px tile with its size, its type
+   in its name. */
 .chat-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 /* ADR-0199 Amendment B: images with no words under them end the bubble, so no gap is left for words. */
 .chat-images:last-child { margin-bottom: 0; }
 .chat-images__item { flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
+.chat-images__item[data-chat-image="picture"] { inline-size: 7.5rem; block-size: 7.5rem; max-inline-size: 100%; }
+.chat-images[data-single] > [data-chat-image="picture"] { inline-size: auto; block-size: auto; }
+.chat-images__open { display: block; inline-size: 100%; block-size: 100%; padding: 0; overflow: hidden; cursor: zoom-in; border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-2); }
+.chat-images__open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chat-images__picture { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+/* One picture: its own shape, from the component. A tiny one still gives a finger something to press; a very long one is whole, with room beside it. */
+.chat-images[data-single] .chat-images__open { min-inline-size: 2.75rem; min-block-size: 2.75rem; max-inline-size: 100%; max-block-size: 20rem; }
+.chat-images[data-single] .chat-images__picture { object-fit: contain; }
+/* t-16000: a picture opened large (components/ImageView.tsx). The box is as large as what it shows, so a press beside it closes it. */
+.image-view { position: fixed; inset-block-start: 50%; inset-inline-start: 50%; z-index: 50; translate: -50% -50%; display: grid; gap: var(--space-2); justify-items: center; min-inline-size: min(16rem, calc(100vw - 2rem)); max-inline-size: calc(100vw - 2rem);
+  padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface-raised); box-shadow: var(--shadow-pop); color: var(--text); }
+.image-view:dir(rtl) { translate: 50% -50%; }
+.image-view:focus { outline: none; }
+.image-view__bar { display: flex; align-items: center; gap: var(--space-2); inline-size: 100%; min-inline-size: 0; }
+.image-view__title { flex: 1; min-inline-size: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-13); font-weight: 600; text-transform: none; letter-spacing: normal; }
+.image-view__picture { display: block; inline-size: auto; block-size: auto; max-inline-size: calc(100vw - 4rem); max-block-size: calc(100dvh - 10rem); object-fit: contain; border-radius: var(--radius-s); background: var(--surface-2); }
+.image-view__steps { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-12); }
+.image-view__steps [aria-disabled="true"] { opacity: 0.4; cursor: default; }
 .chat-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-2); }
 .chat-images__tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
   border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12); }

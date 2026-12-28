@@ -17,7 +17,8 @@
 //   I10 (local Linux, t-11900) a scripted fake reads the quoted path. Check permissions, bytes, the 32 MiB cap and cleanup on exit.
 //   I11 a photo's metadata never reaches the agent: a JPEG the browser drew, with a camera's EXIF (GPS, orientation 6) and a comment added,
 //       is pasted; the file on the node holds no GPS, no comment and no camera data, keeps the orientation, and its scan byte for byte.
-//   I12 (ADR-0199 Amendment A) the sent message's bubble names its images: this window's thumbnail, or a tile with the size; after a
+//   I12 (ADR-0199 Amendment A, t-16000) the sent message's bubble names its images: this window's picture, or a tile with the size; a
+//       press opens the picture large, Escape closes it and the keyboard is back on it; after a
 //       reload, tiles only (the window keeps no picture).
 //   I13 (ADR-0199 Amendment B) on a node that offers chat.images_only.v1, an image alone is a message: Send goes with no words, the fake
 //       ACP agent gets the image block and no text block ("images-only:1"), and the bubble is the image only: no line of words, no Copy.
@@ -450,16 +451,26 @@ try {
   const gifTile = await bubbleImages(-1).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
   check(gifTile && (await bubbleImages(-1).count()) === 1 && (await bubbleImages(-1).first().getAttribute('data-chat-image')) === 'tile'
     && /^GIF image, \d+ B$/.test((await bubbleImages(-1).first().locator('[role=img]').getAttribute('aria-label')) ?? ''), 'I12 the sent message\'s bubble names its image: a GIF tile with its size');
-  // A picture this window drew shows as its thumbnail. The agent says it is not the image it checks for, which does not matter here: the
+  // A picture this window drew shows as itself. The agent says it is not the image it checks for, which does not matter here: the
   // node named it because the agent took the message.
   const [pngChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
   await pngChooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
   await page.locator('[data-composer-image] img').waitFor({ timeout: 10000 });
   await page.fill('form textarea', 'and this one');
   await page.click('[data-send]');
-  const thumbShown = await page.locator('[role=log] [data-user-message]').last().locator('[data-chat-image="thumb"] img').waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const thumbShown = await page.locator('[role=log] [data-user-message]').last().locator('[data-chat-image="picture"] img').waitFor({ timeout: 10000 }).then(() => true, () => false);
   check(thumbShown && (await bubbleImages(-1).first().getAttribute('title')) === 'dot.png'
-    && /^PNG image, \d+ B$/.test((await bubbleImages(-1).first().locator('img').getAttribute('alt')) ?? ''), 'I12 an image this window drew shows as its thumbnail in the bubble, named by its file');
+    && /^Open PNG image, \d+ B$/.test((await bubbleImages(-1).first().locator('button').getAttribute('aria-label')) ?? ''), 'I12 an image this window drew shows in the bubble, named by its file');
+  await bubbleImages(-1).first().locator('button').click();
+  const large = page.locator('[data-image-view] img');
+  const opened = await large.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const save = await page.locator('[data-image-view] [data-image-save]').count();
+  if (shots) await page.screenshot({ path: join(shots, 'image-paste-e2e-large.png') });
+  await page.keyboard.press('Escape');
+  await large.waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+  // The dialog gives the keyboard back a moment after it is gone from the page.
+  const back = await page.waitForFunction(() => !!document.activeElement?.closest('[data-chat-image]'), null, { timeout: 5000 }).then(() => true, () => false);
+  check(opened && save === 1 && (await large.count()) === 0 && back, `I12 a press opens it large with Save image, and Escape closes it, back on the picture (opened ${opened}, save ${save}, back ${back})`);
   if (shots) {
     for (const theme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: theme });

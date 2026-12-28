@@ -8,7 +8,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AttachRefusal, AttachTarget, ImageType } from '../net/attachImage';
 import type { PromptResult } from './chatActions';
-import { rememberSent, sentEra } from '../net/sentImages';
+import { addPicture, rememberSent, sentEra } from '../net/sentImages';
 
 /** At most this many images go with one message (ADR-0199; the node's `PER_MESSAGE`). */
 export const COMPOSER_MAX_IMAGES = 6;
@@ -171,6 +171,8 @@ export function useComposerImages(agentKey: string) {
         image.sent = { to, id };
         // ADR-0199 Amendment A: the bubble of the message that carries it shows this thumbnail (net/sentImages.ts).
         rememberSent(id, { name: image.name, ...(image.thumb ? { thumb: image.thumb } : {}) }, era);
+        // t-16000: its picture follows on its own, so drawing it never holds up the message.
+        void import('../net/viewImage').then((m) => m.sentPicture(image.bytes, image.type)).then((picture) => { if (picture) addPicture(id, picture, era); }, () => {});
         ids.push(id);
       }
       return ids;
