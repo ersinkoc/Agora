@@ -264,6 +264,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
     {list?.body?.((id, where) => {
       const m = all.find((machine) => machine.id === id);
       return m && <MachineListActions m={m} where={where} acts={{ ...cardActions(m), onStart, onNewTerminal }}
+        takeOverMenu={takeOverItems(m, takeOver, setTakingOver)}
         onForget={onForget ? (opener) => setForgetting({ list: [m], cleanup: false, opener }) : undefined} />;
     })}
     {!fleetLines && <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
@@ -337,7 +338,7 @@ export interface MachineActs {
   onPause?: (opener?: HTMLElement) => void;
 }
 /** Buttons only: no grant/resource readers are mounted by an inline row. The parent owns every existing question. */
-function MachineListActions({ m, where, acts: a, onForget }: { m: MachineModel; where: 'row' | 'expanded'; acts: MachineActs; onForget?: (opener: HTMLElement) => void }) {
+function MachineListActions({ m, where, acts: a, onForget, takeOverMenu = [] }: { m: MachineModel; where: 'row' | 'expanded'; acts: MachineActs; onForget?: (opener: HTMLElement) => void; takeOverMenu?: MenuItem[] }) {
   if (where === 'row') return <div className="machine-list__actions">
     {m.online && a.onStart && <Tooltip text={t('machine-start-here')}><Button size="sm" data-machine-list-start onClick={() => a.onStart?.(m.id)}><Icon name="plus" /><span className="machine-list__start-label">{t('machine-start-here')}</span></Button></Tooltip>}
     <Button size="sm" variant="ghost" aria-label={t('machine-more', { name: visible(m.name) })} aria-haspopup="menu"
@@ -350,6 +351,7 @@ function MachineListActions({ m, where, acts: a, onForget }: { m: MachineModel; 
           onPause: a.onPause && (() => a.onPause?.(button)),
           onCleanUp: a.onCleanUp && (() => a.onCleanUp?.(button)),
         });
+        items.push(...takeOverMenu);
         if (!m.online && onForget) items.push({ label: t('forget-machine-action'), danger: true, run: () => onForget(button) });
         openContextMenu(t('machine-more', { name: visible(m.name) }), items, rect.right, rect.bottom, button);
       }}><Icon name="more" /></Button>

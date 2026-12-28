@@ -47,8 +47,8 @@ try {
   };
   await page.goto(`${origin}/#/`);
   await goPlace(page, 'Machines');
-  // The Machines place opens on every machine's health; the machine's card opens its page, whose address names it.
-  await page.locator('main .machine-health-row').first().click();
+  // The Machines place opens All; its name link opens the machine's page, whose address names it.
+  await page.locator('main [data-machine-health-row] [data-machine-page]').first().click();
   await page.waitForFunction(() => /^#\/machines\/[^/]+/.test(location.hash) && !/^#\/machines\/(plans|map)\b/.test(location.hash));
   const machine = await page.evaluate(() => decodeURIComponent(location.hash.split('/')[2] ?? ''));
   const openDialog = async () => {

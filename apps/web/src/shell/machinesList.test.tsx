@@ -37,12 +37,14 @@ it('keeps the name as a full-page link and disclosure as a separate keyboard con
   act(() => root.render(list([machine])));
   const toggle = host.querySelector<HTMLButtonElement>('.machine-list__toggle')!;
   const name = host.querySelector<HTMLAnchorElement>('[data-machine-page]')!;
+  expect(toggle.hasAttribute('aria-controls')).toBe(false);
   expect(name.getAttribute('href')).toBe('#/machines/m%2F1');
   expect(toggle.contains(name)).toBe(false);
   toggle.focus(); expect(document.activeElement).toBe(toggle);
   name.focus(); expect(document.activeElement).toBe(name);
   expect(host.querySelector('[data-machine-inline]')).toBeNull();
   act(() => toggle.click());
+  expect(toggle.getAttribute('aria-controls')).toBe(host.querySelector('[data-machine-inline]')?.id);
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(host.querySelector('[data-machine-inline]')?.id).toBe(toggle.getAttribute('aria-controls'));
   expect(host.querySelector('.machine-list__all-agents')?.getAttribute('href')).toBe(name.getAttribute('href'));
@@ -204,4 +206,35 @@ it('opens the existing questions without sending an action or re-reading grants/
   expect(fleetQuestion).not.toBeNull(); expect(update).not.toHaveBeenCalled();
   act(() => fleetQuestion.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await vi.waitFor(() => expect(document.activeElement).toBe(fleetButton));
+});
+
+
+it('keeps the machine online word when only this window loses the hub', () => {
+  act(() => root.render(<MachinesList machines={[machine]} fleet={[]} health={machineHealth([machine], new Map())}
+    now={now} live={false} />));
+  act(() => host.querySelector<HTMLButtonElement>('.machine-list__toggle')!.click());
+  const connection = [...host.querySelectorAll('.machine-list__fact')].find(row => row.firstElementChild?.textContent === t('machine-list-link'))!;
+  expect(host.querySelector('[data-health-stale]')).not.toBeNull();
+  expect(connection.lastElementChild?.textContent).toBe(t('machine-online'));
+});
+
+it('uses decorative faces for a coarse pointer and retains the complete agents door', () => {
+  const previous = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ matches: query === '(pointer: coarse)', media: query,
+    addEventListener() {}, removeEventListener() {} })) as never;
+  try {
+    const open = vi.fn();
+    const fleet = [1, 2, 3, 4, 5].map(agent);
+    act(() => root.render(<MachinesList machines={[machine]} fleet={fleet} health={machineHealth([machine], new Map())}
+      now={now} live onOpenMachine={open} />));
+    const faces = host.querySelector('[data-coarse]')!;
+    expect(faces).not.toBeNull();
+    expect(faces.querySelector('a, button')).toBeNull();
+    expect(faces.querySelectorAll(':scope > [aria-hidden]')).toHaveLength(4);
+    act(() => host.querySelector<HTMLButtonElement>('.machine-list__toggle')!.click());
+    const all = host.querySelector<HTMLAnchorElement>('.machine-list__all-agents')!;
+    expect(all.getAttribute('href')).toBe('#/machines/m%2F1');
+    act(() => all.click());
+    expect(open).toHaveBeenCalledExactlyOnceWith(machine.id);
+  } finally { window.matchMedia = previous; }
 });

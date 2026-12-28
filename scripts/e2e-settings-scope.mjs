@@ -76,7 +76,7 @@ try {
       else await page.locator(`main[data-place="${place}"]`).waitFor();
       // All machines in the shell draws its machines view as lines only, each there when it applies (a release to offer, the steps
       // of a join, no release kept once the hub has answered), so it can have no height yet: drawn is enough (CI 50613528688).
-      if (place === 'machines') await page.locator('main .machines').waitFor({ state: 'attached' });
+      if (place === 'machines') await page.locator(width === 390 ? 'main .machines' : 'main .machines--list').waitFor({ state: 'attached' });
       if (place === 'board') await page.locator('[data-flow-page]').first().waitFor();
       console.log('ok search', width, query, place);
     }

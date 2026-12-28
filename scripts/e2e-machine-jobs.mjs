@@ -63,7 +63,7 @@ try {
 
   // 1. The Machines place's row.
   await goPlace(page, 'Machines');
-  await page.locator('[data-machine-health-row="laptop"]').first().click();
+  await page.locator('[data-machine-health-row="laptop"] [data-machine-page]').first().click();
   const list = page.locator('[data-machine-jobs]').first();
   const running = list.locator('[data-job-state="running"]');
   check(await running.first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false), 'the machine lists its running job');

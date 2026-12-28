@@ -1,5 +1,5 @@
 /* Machines' All list: the name remains a link; the quiet space is its separate disclosure button. */
-.machine-list { min-width: 0; container-type: inline-size; --machine-columns: minmax(12rem, 1.4fr) minmax(6rem, .7fr) minmax(6rem, .8fr) minmax(14rem, 1.4fr) 4.5rem; }
+.machine-list { min-width: 0; container-type: inline-size; --machine-actions-width: 4.5rem; --machine-os-size: calc(var(--space-1) * 9); --machine-name-line: calc(var(--text-13) * 1.5); --machine-name-inset: calc(var(--space-4) + var(--space-2) + var(--machine-os-size) + var(--space-3)); --machine-columns: minmax(12rem, 1.4fr) minmax(6rem, .7fr) minmax(6rem, .8fr) minmax(14rem, 1.4fr) var(--machine-actions-width); }
 /* Fleet notices may be hidden independently; their grid gap must not separate the tabs from the list. */
 .machines.machines--list { display: block; }
 .machine-list .machine-health-side--main { max-width: none; gap: var(--space-3); }
@@ -14,19 +14,22 @@
 .machine-list__toggle { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; border: 0; border-radius: inherit; background: transparent; color: var(--text-muted); }
 .machine-list__chevron { position: absolute; inset-inline-start: var(--space-1); top: calc(50% - .45rem); }
 .machine-list__identity { display: flex; align-items: center; gap: var(--space-3); padding-inline-start: var(--space-2); min-width: 0; }
-.machine-list__identity .os-tile { flex: 0 0 auto; }
+.machine-list__identity .os-tile { flex: 0 0 auto; width: var(--machine-os-size); height: var(--machine-os-size); }
+.machine-list__row:is(:hover, [data-expanded]) .os-tile { background: var(--surface-1); }
 .machine-list__name-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .machine-list__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); text-decoration: none; text-decoration-color: color-mix(in oklab, var(--accent) 45%, transparent); text-underline-offset: .2em; font-size: var(--text-13); font-weight: 650; }
 .machine-list__name:hover, .machine-list__name:focus-visible { text-decoration-line: underline; }
 .machine-list__identity .kit-tip-host { display: block; min-width: 0; pointer-events: auto; }
 .machine-list__facts { display: block; min-width: 0; margin-block-start: var(--space-1); font-size: var(--text-caption); color: var(--text-muted); }
-.machine-list__brief { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.machine-list__brief-item { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.machine-list__brief { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); overflow: hidden; }
+.machine-list__brief-item { position: relative; display: inline-flex; align-items: center; white-space: nowrap; }
+/* A separator occupies only the gap before an item; at a wrapped line's start it is clipped outside the brief. */
+.machine-list__brief-item::before { content: '·'; position: absolute; inset-inline-start: calc(-1 * var(--space-2)); width: var(--space-2); text-align: center; }
 .machine-list__brief-time { white-space: nowrap; flex-shrink: 0; }
-.machine-list__facts .shell-dot { display: inline-block; margin-inline-end: var(--space-1); }
+.machine-list__facts .shell-dot { display: inline-block; margin-inline-end: 0; }
 .machine-list__agents { display: grid; gap: var(--space-1); min-width: 0; }
 .machine-list__faces { display: flex; align-items: center; padding-inline-start: var(--space-1); }
-.machine-list__faces > a { display: inline-flex; margin-inline-start: calc(-1 * var(--space-1)); border-radius: var(--radius-m); }
+.machine-list__faces > :is(a, span) { display: inline-flex; margin-inline-start: calc(-1 * var(--space-1)); border-radius: var(--radius-m); }
 .machine-list__faces .machine-list__more { margin-inline-start: var(--space-2); }
 .machine-list__projects { display: flex; flex-wrap: wrap; align-content: center; gap: var(--space-1); min-width: 0; }
 .machine-list__projects > .machine-list__project { max-width: calc((100% - var(--space-1)) / 2); }
@@ -38,15 +41,15 @@ a.machine-list__project:hover { text-decoration: underline; }
 .machine-list__summary > .machine-list__figures { pointer-events: auto; }
 .machine-list__figures > .kit-tip-host, .machine-list__meter-tip { display: block; min-width: 0; }
 .machine-list .machine-health-meters { width: 100%; }
-.machine-list .machine-health-meter[data-tone='busy'] .machine-meter__bar > span { background: var(--accent); }
 .machine-list__age { color: var(--text-muted); font-size: var(--text-caption); }
 .machine-list__row[data-stale] .machine-health-meters { color: var(--text-muted); }
 .machine-list__row[data-stale] .machine-health-meters .machine-meter__bar > span { background: var(--text-muted); }
 .machine-list__actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-1); }
-.machine-list__actions .kit-btn { width: 2rem; min-width: 2rem; padding-inline: 0; white-space: nowrap; }
+.machine-list__actions .kit-btn { padding-inline: 0; white-space: nowrap; }
 .machine-list__actions .kit-tip { inset-inline-start: auto; inset-inline-end: 0; }
 .machine-list__start-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .machine-list__reason, .machine-list__away { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-caption); color: var(--text-muted); }
+.machine-list__away { margin-block-start: var(--space-2); padding-inline-start: var(--machine-name-inset); }
 .machine-list__expanded { display: grid; grid-template-columns: minmax(12rem, 1.1fr) minmax(10rem, .8fr) minmax(15rem, 1.3fr); gap: var(--space-4); padding: var(--space-4); border-top: 1px solid var(--edge); }
 .machine-list__expanded > section { min-width: 0; }
 .machine-list__expanded h3 { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--text-caption); font-weight: 600; }
@@ -59,19 +62,32 @@ a.machine-list__project:hover { text-decoration: underline; }
 .machine-list__fact > span { color: var(--text-muted); }
 .machine-list__all-projects, .machine-list__commands { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .machine-list__all-projects { margin-block-start: var(--space-3); }
-.machine-list__commands .kit-btn { max-width: 100%; height: auto; min-height: 2rem; white-space: normal; text-align: start; }
+.machine-list__commands .kit-btn { max-width: 100%; height: auto; white-space: normal; text-align: start; }
+@media (pointer: fine) {
+  .machine-list__actions .kit-btn { width: 2rem; min-width: 2rem; }
+  .machine-list__commands .kit-btn { min-height: 2rem; }
+}
+@media (pointer: coarse) {
+  .machine-list { --machine-actions-width: calc(var(--tap) * 2 + var(--space-1)); --machine-name-line: var(--tap); }
+  .machine-list__actions .kit-btn { min-width: var(--tap); width: var(--tap); flex: 0 0 var(--tap); }
+  .machine-list__name { display: inline-block; min-width: var(--tap); min-height: var(--tap); max-width: 100%; line-height: var(--tap); }
+  .machine-list__identity .os-tile { align-self: flex-start; margin-block-start: calc((var(--tap) - var(--machine-os-size)) / 2); }
+  .machine-list__faces[data-coarse] > span { cursor: default; }
+  .machine-list__consumer, .machine-list__all-agents, a.machine-list__project, .machine-list__projects > button { min-height: var(--tap); min-width: var(--tap); }
+}
 @container (max-width: 900px) {
-  .machine-list__columns, .machine-list__summary { grid-template-columns: minmax(9.5rem, 1.5fr) minmax(5rem, .8fr) minmax(10.5rem, 1.5fr) 4.5rem; gap: var(--space-3); }
+  .machine-list__columns, .machine-list__summary { grid-template-columns: minmax(9.5rem, 1.5fr) minmax(5rem, .8fr) minmax(10.5rem, 1.5fr) var(--machine-actions-width); gap: var(--space-3); }
   .machine-list__projects, .machine-list__columns > :nth-child(3) { display: none; }
   .machine-list__figures .machine-health-meter__words { display: flex; flex-direction: column; overflow: visible; white-space: normal; }
   .machine-list__expanded { grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr); }
   .machine-list__expanded > :last-child { grid-column: 1 / -1; }
 }
 @container (max-width: 580px) {
+  .machine-list__chevron { top: calc(var(--space-2) + (var(--machine-name-line) - .875rem) / 2); }
   .machine-list__columns { display: none; }
   .machine-list__summary { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
   .machine-list__identity { grid-column: 1; grid-row: 1; }
-  .machine-list__actions { grid-column: 2; grid-row: 1; }
+  .machine-list__actions { grid-column: 2; grid-row: 1; align-self: start; }
   .machine-list__agents { grid-column: 1 / -1; grid-row: 2; padding-inline-start: var(--space-2); }
   .machine-list__projects { display: flex; grid-column: 1 / -1; grid-row: 3; padding-inline-start: var(--space-2); }
   .machine-list__figures { grid-column: 1 / -1; grid-row: 4; padding-inline-start: var(--space-2); }

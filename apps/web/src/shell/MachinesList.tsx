@@ -14,6 +14,7 @@ import { glanceOf } from '../components/MachineGauges';
 import { systemName } from '../components/pairChoice';
 import { Pill, Tooltip } from '../components/kit';
 import { HealthSide, MachineHealthMeters, reasonText } from './MachineHealth';
+import { useTouch } from '../terminal/KeyBar';
 import './machinesList.css';
 
 type Controls = (id: string, where: 'row' | 'expanded') => ReactNode;
@@ -30,6 +31,7 @@ export function MachinesList({ machines, fleet, health, now, live, controls, onO
   machines: readonly MachineModel[]; fleet: readonly AgentTileModel[]; health: MachineHealth; now: number; live: boolean; controls?: Controls; onOpenMachine?: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState<string>();
+  const coarse = useTouch();
   const groups = useMemo(() => {
     const ids = new Map<string, AgentTileModel[]>();
     const names = new Map<string, AgentTileModel[]>();
@@ -49,13 +51,13 @@ export function MachinesList({ machines, fleet, health, now, live, controls, onO
     <HealthSide inMain health={health} machines={machines} now={now} live={live} onOpenMachine={() => {}}
       renderRow={(m, reasons) => <MachineListRow m={m} agents={[...(groups.ids.get(m.id) ?? []), ...(groups.names.get(m.name) ?? [])]}
         reasons={reasons} now={now} live={live} expanded={expanded === m.id}
-        toggle={() => setExpanded((id) => id === m.id ? undefined : m.id)} reveal={() => setExpanded(m.id)} controls={controls} onOpenMachine={onOpenMachine} />} />
+        toggle={() => setExpanded((id) => id === m.id ? undefined : m.id)} reveal={() => setExpanded(m.id)} controls={controls} onOpenMachine={onOpenMachine} coarse={coarse} />} />
   </div>;
 }
 
-function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, reveal, controls, onOpenMachine }: {
+function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, reveal, controls, onOpenMachine, coarse }: {
   m: MachineModel; agents: readonly AgentTileModel[]; reasons: readonly HealthReason[]; now: number; live: boolean;
-  expanded: boolean; toggle: () => void; reveal: () => void; controls?: Controls; onOpenMachine?: (id: string) => void;
+  expanded: boolean; toggle: () => void; reveal: () => void; controls?: Controls; onOpenMachine?: (id: string) => void; coarse: boolean;
 }) {
   const projects = useMemo(() => [...new Map(agents.filter(a => a.project).map(a => [a.projectId ?? a.project!, { id: a.projectId, name: a.project! }])).values()], [agents]);
   const project = (p: { id?: string; name: string }) => p.id
@@ -73,9 +75,9 @@ function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, revea
       // Facts receive real hover events. Their pointer clicks share the disclosure; links and buttons retain their own actions.
       if (!(event.target as Element).closest('a, button') && !window.getSelection()?.toString()) toggle();
     }}>
-      <button type="button" className="machine-list__toggle" aria-expanded={expanded} aria-controls={region}
+      <button type="button" className="machine-list__toggle" aria-expanded={expanded} aria-controls={expanded ? region : undefined}
         aria-label={t('machine-list-toggle', { name: visible(m.name) })} onClick={toggle}>
-        <Icon name="chevron" className={`machine-list__chevron size-3.5 ${expanded ? 'rotate-90' : ''}`} />
+        <Icon name="chevron" className={`machine-list__chevron size-3.5 rtl:rotate-180 ${expanded ? 'rotate-90!' : ''}`} />
       </button>
       <div className="machine-list__identity">
         <OsTile os={m.os} />
@@ -86,15 +88,18 @@ function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, revea
           <Tooltip text={heard}><span className="machine-list__facts">
             <span className="sr-only"><MachineFacts m={m} now={now} /></span>
             <span className="machine-list__brief" aria-hidden><span className={`shell-dot ${!stale ? 'shell-dot--on' : ''}`} />
-              <span>{systemName(m.os)}</span>{m.build && <span className="machine-list__brief-item"><span>·</span><code>{visible(m.build)}</code></span>}
-              <span className="machine-list__brief-item"><span>·</span><span className="machine-list__brief-time">{m.lastSeenMs > 0 ? agoWords(m.lastSeenMs, now) : t('network-never')}</span></span>
+              <span>{systemName(m.os)}</span>{m.build && <span className="machine-list__brief-item"><code>{visible(m.build)}</code></span>}
+              <span className="machine-list__brief-item"><span className="machine-list__brief-time">{m.lastSeenMs > 0 ? agoWords(m.lastSeenMs, now) : t('network-never')}</span></span>
             </span>
           </span></Tooltip>
         </div>
       </div>
       <div className="machine-list__agents">
-        <div className="machine-list__faces">{agents.slice(0, 3).map(a => <a key={a.id} href={`#/agent/${encodeURIComponent(a.id)}`} title={visible(a.name)} aria-label={visible(a.name)}><StateAvatar agent={a} /></a>)}
-          {agents.length > 3 && <a className="machine-list__more" href={machinesHash(m.id)} onClick={event => openMachinePage(event, m.id, onOpenMachine)} aria-label={t('machine-list-all-agents', { count: agents.length })}>+{agents.length - 3}</a>}
+        <div className="machine-list__faces" data-coarse={coarse || undefined}>{agents.slice(0, 3).map(a => coarse
+          ? <span key={a.id} aria-hidden><StateAvatar agent={a} /></span>
+          : <a key={a.id} href={`#/agent/${encodeURIComponent(a.id)}`} title={visible(a.name)} aria-label={visible(a.name)}><StateAvatar agent={a} /></a>)}
+          {agents.length > 3 && (coarse ? <span className="machine-list__more" aria-hidden>+{agents.length - 3}</span>
+            : <a className="machine-list__more" href={machinesHash(m.id)} onClick={event => openMachinePage(event, m.id, onOpenMachine)} aria-label={t('machine-list-all-agents', { count: agents.length })}>+{agents.length - 3}</a>)}
         </div>
         <span className="text-caption text-muted">{t('ide-status-agents', { count: agents.length })}{m.jobs?.some(j => j.state === 'running' || j.state === 'waiting') && ` · ${t('machine-list-jobs', { count: m.jobs.filter(j => j.state === 'running' || j.state === 'waiting').length })}`}</span>
       </div>
@@ -113,7 +118,7 @@ function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, revea
       <MachineTopAgents agents={agents} now={now} machine={m.id} onOpenMachine={onOpenMachine} />
       <section><h3>{t('machine-list-about')}</h3>
         {m.build && <p className="machine-list__fact"><span>{t('machine-list-version')}</span><b>{visible(m.build)}</b></p>}
-        <p className="machine-list__fact"><span>{t('machine-list-link')}</span><b>{t(stale ? 'machine-offline' : 'machine-online')}</b></p>
+        <p className="machine-list__fact"><span>{t('machine-list-link')}</span><b>{t(m.online ? 'machine-online' : 'machine-offline')}</b></p>
         {projects.length > 0 && <div className="machine-list__all-projects">{projects.map(project)}</div>}
       </section>
       <section><h3>{t('machine-list-do-here')}</h3>{controls?.(m.id, 'expanded')}</section>

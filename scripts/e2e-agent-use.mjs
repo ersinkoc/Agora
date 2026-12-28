@@ -32,7 +32,7 @@ try {
   if (shell) setTimeout(() => { try { run(['agent', 'prompt', shell, 'sleep 300']); } catch { /* checked in part 6 */ } }, 2000);
   check(!!chat && !!shell, `a chat agent (${chat}) and a shell (${shell}) started`);
   await goPlace(page, 'Machines');
-  await page.locator('[data-machine-health-row="laptop"]').first().click();
+  await page.locator('[data-machine-health-row="laptop"] [data-machine-page]').first().click();
   const table = page.locator('[data-agent-use]');
   const drawn = await table.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
   check(drawn, 'the machine row lists what its agents use, from the node\'s readings');
