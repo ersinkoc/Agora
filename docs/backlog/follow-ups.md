@@ -15,8 +15,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
-- **A lone pane's head has free room beside the avatar at 340 to 360 px** (2026-12-28, t-15999's mend). Below 22rem the agent's name
-  gives way to the avatar, and about 80 px stay empty. For the new look: use them, for a short name or larger buttons.
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
   The hub asks the new holder’s machine even if the agent has already reported. That machine has no record of assigning the card,
   so it refuses the check (`checkout`). No check runs in the previous holder’s folder. The open question is whether the new

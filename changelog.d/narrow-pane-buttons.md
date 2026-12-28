@@ -1,0 +1,1 @@
+- In a narrow pane that shows one agent, the view buttons are larger: they take the room the agent's name leaves.

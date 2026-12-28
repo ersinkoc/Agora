@@ -337,6 +337,12 @@
 /* 22rem, once 17 and then 20: Conversation (ADR-0186) and Tasks (t-15999) are one more button each in every agent's card, and below this
    line the name was left under the 48 px a name needs to be read. */
 @container pane-head (max-width: 22rem) { .pane-head--bar [data-head-view='agent'] .pane-head__names { @apply sr-only; } }
+/* The room the name leaves goes to the view buttons, up to 32 px each, until the spacer goes too (18.5rem). */
+@container pane-head (width > 18.5rem) and (width <= 22rem) {
+  .pane-head--bar [data-head-view='agent'] { flex: none; }
+  .pane-head--bar [data-head-view='agent'] ~ .pane-views { flex: 0 1 auto; min-width: 0; }
+  .pane-head--bar [data-head-view='agent'] ~ .pane-views > .pane-head__btn { flex: 0 1 auto; justify-content: center; width: 2rem; min-width: min-content; }
+}
 /* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin) and the grip's gap halves, so the
    avatar with the state's mark, the whole views and ⋯ with Close still fit a card of 13rem. The card itself is the query's container,
    so its own gap cannot change here. */
