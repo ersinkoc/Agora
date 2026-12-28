@@ -384,6 +384,43 @@ and after, on Linux, macOS and Windows, with 0, 8 and 40 agents:
 
 The delay of input and what a crash loses are limits, not something to trade for the gain: a variant that makes either worse is out.
 
+**Baseline of today's 50 ms on Linux (t-16250, 2026-12-28).** blackview, **release** build of `ba6699a67`, quiet window (no other
+`cargo`/`rustc`/`vitest`/`playwright`; load fell from 4.52 right after the compile to 1.12 at the end),
+`crates/agora/tests/event_path_bench.rs` (`cargo test --release -p agora --test event_path_bench -- --ignored --nocapture --test-threads=1`,
+169.47 s total, 1 s silence between the 10 single events; full 60 s silence and 1,000-event delay bursts are behind `EP_LONG=1`). In-process
+hub + node + real loopback TLS WebSocket window on a throw-away home.
+
+Delays come from a separate pass with 0.2 ms hub/ack pollers (`d=`). `WAL commits`, `WAL bytes/1k` and `Net CPU ms/1k` come from a separate
+pass with no pollers running (`c=`), after `PRAGMA wal_checkpoint(TRUNCATE)` from a second SQLite connection before each burst: `WAL commits`
+counts frames in `hub.db-wal` whose `db_size_after_commit` field is non-zero (exact), `WAL bytes/1k` is the resulting `hub.db-wal` length per
+1,000 events, and `Net CPU ms/1k` uses `agora_platform::process_cpu_usec` minus `Idle CPU × elapsed`, where `Idle CPU` is measured over 10 s
+with no pollers and no emitted events. The error beside `Net CPU ms/1k` is one 10 ms Linux clock tick on the burst plus one tick on the 10 s
+idle baseline scaled by `elapsed`. Single events and `1/s` show `-` for net CPU. An earlier run right after a compile (load 4.91) had one
+791.9 ms single-event ack outlier at 0 agents; here all 30 single events stayed under 122 ms.
+
+| Agents | Scenario | Hub commit ms (p50/p99/max) | Window ms (p50/p99/max) | Ack ms (p50/p99/max) | WAL commits (ev/commit) | WAL bytes/1k | Net CPU ms/1k | Idle CPU | Load 1m |
+| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 0 | single x10 (1s quiet) | 8.4 / 39.4 / 39.4 | 20.9 / 47.6 / 47.6 | 85.7 / 107.4 / 107.4 | 1 (1.00) | 16512000 | - | 7.0 ms/s | 4.52 |
+| 0 | 1/s (d=5, c=5) | 34.3 / 38.3 / 38.3 | 38.4 / 48.0 / 48.0 | 95.2 / 104.5 / 104.5 | 5 (1.00) | 16486400 | - | 7.0 ms/s | 3.82 |
+| 0 | 100/s (d=200, c=2000) | 26.4 / 51.3 / 51.5 | 37.8 / 66.9 / 70.9 | 208.1 / 607.1 / 617.1 | 228 (8.77) | 2062076 | 234.8 ± 15.0 | 7.0 ms/s | 3.31 |
+| 0 | 1000/s (d=200, c=2000) | 25.2 / 56.8 / 58.4 | 39.3 / 65.6 / 67.6 | 84.4 / 116.4 / 118.4 | 194 (10.31) | 2070316 | 67.7 ± 6.0 | 7.0 ms/s | 2.86 |
+| 8 | single x10 (1s quiet) | 7.5 / 48.2 / 48.2 | 15.6 / 51.4 / 51.4 | 72.1 / 113.0 / 113.0 | 1 (1.00) | 16512000 | - | 13.0 ms/s | 2.38 |
+| 8 | 1/s (d=5, c=5) | 35.8 / 43.1 / 43.1 | 42.7 / 54.2 / 54.2 | 97.0 / 111.8 / 111.8 | 5 (1.00) | 16486400 | - | 13.0 ms/s | 2.02 |
+| 8 | 100/s (d=200, c=2000) | 26.7 / 51.8 / 54.9 | 37.1 / 67.7 / 69.5 | 157.1 / 648.6 / 668.7 | 229 (8.73) | 2070316 | 189.4 ± 15.0 | 13.0 ms/s | 2.02 |
+| 8 | 1000/s (d=200, c=2000) | 26.3 / 50.9 / 51.9 | 37.9 / 71.4 / 73.4 | 75.9 / 121.1 / 123.1 | 193 (10.36) | 2072376 | 66.4 ± 6.0 | 13.0 ms/s | 1.71 |
+| 40 | single x10 (1s quiet) | 7.1 / 50.4 / 50.4 | 15.2 / 69.7 / 69.7 | 71.7 / 121.6 / 121.6 | 1 (1.00) | 16512000 | - | 20.0 ms/s | 1.65 |
+| 40 | 1/s (d=5, c=5) | 26.3 / 48.1 / 48.1 | 40.5 / 62.2 / 62.2 | 85.0 / 114.1 / 114.1 | 5 (1.00) | 18134400 | - | 20.0 ms/s | 1.47 |
+| 40 | 100/s (d=200, c=2000) | 26.4 / 50.7 / 51.2 | 37.1 / 68.0 / 72.4 | 106.3 / 311.5 / 323.8 | 229 (8.73) | 2066196 | 194.3 ± 15.0 | 20.0 ms/s | 1.24 |
+| 40 | 1000/s (d=200, c=2000) | 25.4 / 51.1 / 51.4 | 36.8 / 70.7 / 72.7 | 77.1 / 111.0 / 112.1 | 191 (10.47) | 2064136 | 68.8 ± 6.1 | 20.0 ms/s | 1.12 |
+
+At 1,000/s all three agent counts agree within their error band (66.4–68.8 ± 6.0 ms/1k). At 100/s, 8 and 40 agents agree (189.4 and
+194.3 ± 15.0 ms/1k); 0 agents ran at load 3.31 right after the release compile (234.8 ± 15.0 ms/1k).
+
+Why acknowledgements take ~150–190 ms (up to 690 ms) at 100/s but only ~79–86 ms (max 121 ms) at 1,000/s: the hub sends `EVENT_ACK` when
+`idle || since_ack >= ACK_BATCH` (`crates/agora-hub/src/server/node.rs:1314`), with `ACK_IDLE = 50 ms` and `ACK_BATCH = 64`
+(`crates/agora-hub/src/server/mod.rs:108,110`). At 100/s, events and pings keep arriving before `ACK_IDLE` expires, so the link is not idle and
+the hub waits for 64 events (~640 ms); at 1,000/s, 64 events arrive in ~64 ms.
+
 **On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
 without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the
 keeper 21; the supervisor 0. The threads are the same with the same figures: uplink 48, inbox writer 20, keeper 21, the hub's links 52, stop
