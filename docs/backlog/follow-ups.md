@@ -683,8 +683,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **`flood_latency` `a_paced_window_is_sent_no_more_than_its_credit` red once under load** (WHITE, 2026-12-27, in a whole run: "352256 while
-  paying as it reads"); 3 of 3 green alone on the same build.
 - **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the
   calling agent while the same run is alive, with a three-second retry budget. If the hub still has not heard of the start, the
   refusal reaches the agent. On a recurrence in `e2e-live-controls` or `e2e-task-handoff-status`, check when the hub heard of it.

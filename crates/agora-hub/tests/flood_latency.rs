@@ -637,25 +637,35 @@ async fn a_paced_window_is_sent_no_more_than_its_credit() {
     me.send(&credit(first)).await.unwrap();
     let mut paid_for = 0u64;
     let mut owed = 0u64;
-    let end = Instant::now() + Duration::from_millis(500);
-    while let Ok(Ok(Some(fr))) =
-        tokio::time::timeout(end.saturating_duration_since(Instant::now()), me.recv()).await
-    {
-        if fr.stream_id == FIRST_DYNAMIC_STREAM + 1
-            && fr.kind == agora_protocol::frame::STREAM_CLOSE
-        {
-            me.send(&subscribe_pane(1)).await.unwrap();
-        }
-        if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
-            paid_for += fr.payload.len() as u64;
-            owed += fr.payload.len() as u64;
-            if owed >= 32 * 1024 {
-                me.send(&credit(owed)).await.unwrap();
-                owed = 0;
+    let paying_since = Instant::now();
+    // Count progress, not the machine's throughput in half a second. The limit covers receiving, resubscribing and paying.
+    let paid = tokio::time::timeout(Duration::from_secs(20), async {
+        while paid_for <= 4 * budget {
+            let Some(fr) = me.recv().await.unwrap() else {
+                break;
+            };
+            if fr.stream_id == FIRST_DYNAMIC_STREAM + 1
+                && fr.kind == agora_protocol::frame::STREAM_CLOSE
+            {
+                me.send(&subscribe_pane(1)).await.unwrap();
+            }
+            if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+                paid_for += fr.payload.len() as u64;
+                owed += fr.payload.len() as u64;
+                if owed >= 32 * 1024 {
+                    me.send(&credit(owed)).await.unwrap();
+                    owed = 0;
+                }
             }
         }
-    }
-    assert!(paid_for > 4 * budget, "{paid_for} while paying as it reads");
+    })
+    .await;
+    assert!(
+        paid.is_ok() && paid_for > 4 * budget,
+        "{paid_for} bytes while paying as it reads after {:?}; expected more than {} bytes within 20 s",
+        paying_since.elapsed(),
+        4 * budget
+    );
     // A credit never raises the room above the budget, however large: what was in flight plus one budget, then quiet.
     me.send(&credit(10 * 1024 * 1024)).await.unwrap();
     let (capped, _) = relayed_within(&mut me, Duration::from_millis(500)).await;
