@@ -2234,7 +2234,7 @@ mod tests {
         let dir = lines
             .by_ref()
             .map_while(Result::ok)
-            .find_map(|l| l.strip_prefix("dir ").map(PathBuf::from))
+            .find_map(|l| crate::child_output::after_prefix(&l, "dir ").map(PathBuf::from))
             .expect("the node names the folder its check writes its pids in");
         // What the node says next (how its check ended, if it ended by itself) is kept, to name the cause when the gate fails.
         let (said_tx, said) = std::sync::mpsc::channel::<String>();

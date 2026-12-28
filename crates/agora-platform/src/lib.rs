@@ -7,6 +7,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
+#[cfg(test)]
+#[path = "../../agora-fake-agent/support/child_output.rs"]
+mod child_output;
+
 mod boot;
 pub use boot::{boot_id, restarted_since};
 mod confined;

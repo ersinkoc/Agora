@@ -3500,7 +3500,10 @@ mod end_with_parent_tests {
             lines
                 .by_ref()
                 .map_while(Result::ok)
-                .find_map(|l| l.strip_prefix(prefix).and_then(|p| p.trim().parse().ok()))
+                .find_map(|l| {
+                    crate::child_output::after_prefix(&l, prefix)
+                        .and_then(|p| p.trim().parse().ok())
+                })
                 .expect("the middle process names its child and grandchild")
         };
         let child = pid_after("child ");

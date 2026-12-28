@@ -7,6 +7,9 @@
 #[path = "support/download.rs"]
 mod scratch_folder;
 
+#[path = "../../agora-fake-agent/support/child_output.rs"]
+mod child_output;
+
 use agora_platform::{
     sandbox_supported, start_piped_forked, start_piped_through_step, PipedStart, Sandbox,
     START_STEP_SUPPORTED,
@@ -271,7 +274,7 @@ fn a_bound_program_and_its_group_end_when_its_starter_is_killed() {
         lines
             .by_ref()
             .map_while(Result::ok)
-            .find_map(|l| l.strip_prefix(prefix).map(|p| p.trim().to_string()))
+            .find_map(|l| child_output::after_prefix(&l, prefix).map(|p| p.trim().to_string()))
             .expect("the middle process says what it started")
     };
     let child: u32 = after("child ").parse().unwrap();

@@ -2825,6 +2825,8 @@ mod tests {
         }
         let stdin = io::stdin();
         let mut out = io::stdout().lock();
+        // End libtest's unfinished serial test-name line before the first JSON response.
+        writeln!(out).unwrap();
         for line in stdin.lock().lines() {
             let Ok(line) = line else { break };
             let Ok(Message::Request { id, method, .. }) = parse_line(&line) else {

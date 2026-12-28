@@ -1,6 +1,10 @@
 //! Node daemon: supervises terminals and agents, serves files and git, enforces leases, buffers events while the hub is unreachable.
 #![cfg_attr(not(test), deny(clippy::print_stderr))]
 
+#[cfg(test)]
+#[path = "../../agora-fake-agent/support/child_output.rs"]
+mod child_output;
+
 /// A stop request or an early operating-system shutdown notice has reached the node.
 pub(crate) fn stop_or_shutdown() -> bool {
     agora_platform::stop_requested() || agora_platform::os_shutdown_coming()

@@ -5406,7 +5406,10 @@ mod end_with_parent_tests {
             lines
                 .by_ref()
                 .map_while(Result::ok)
-                .find_map(|l| l.strip_prefix(prefix).and_then(|p| p.trim().parse().ok()))
+                .find_map(|l| {
+                    crate::child_output::after_prefix(&l, prefix)
+                        .and_then(|p| p.trim().parse().ok())
+                })
                 .expect("the middle process names its child and grandchild")
         };
         let child = pid_after("child ");
@@ -5506,7 +5509,9 @@ mod end_with_parent_tests {
         let child: u32 = out
             .lines()
             .map_while(Result::ok)
-            .find_map(|l| l.strip_prefix("child ").and_then(|p| p.trim().parse().ok()))
+            .find_map(|l| {
+                crate::child_output::after_prefix(&l, "child ").and_then(|p| p.trim().parse().ok())
+            })
             .expect("the middle process names its child");
         assert!(crate::process_exists(child));
         // SAFETY: a signal to the process this test started.
