@@ -26,6 +26,11 @@ this page's history at 3284eebb2).
 
 ## Waiting for an answer
 
+- [ADR-0118 Amendment F](../adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (t-16181). When a person begins or
+  opens another conversation in a Codex agent's terminal, Agora does not follow it: the agent no longer waits for messages at the end of a
+  turn, and starting it again opens the old conversation. We recommend yes to following it, as for Claude Code. Two things are asked: the
+  amendment, and first a capture with a Codex login (event names and yes or no only). The price: Codex asks the person once more on each
+  machine to review Agora's hooks. No schema.
 - [ADR-0199 Amendment C](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) (t-16000). A picture sent to an agent shows
   only in the browser that sent it, and one the agent gives shows nowhere. We recommend that a window may ask the agent's machine for the
   pictures of a conversation it may read, kept there up to 30 days. Three questions: may viewers see them too, may the machine keep them,

@@ -689,3 +689,64 @@ points the text above did not settle:
   ADR-0190 Amendment D: the ledger keeps the mode, so the token is given and taken back too.
 - The holder turns `PR_SET_DUMPABLE` off right before it keeps its first token, not at its start: a holder with no token keeps
   nothing it did not before, and the holder tests that check its descriptors through `/proc` keep working.
+
+## Amendment F (Proposed): follow a Codex terminal agent to the conversation its person switched to
+
+Status: Proposed (t-16181, 2026-12-28). Nothing of it is built. It waits for the maintainer's decision.
+
+What was seen. On AERO a Codex agent's program (codex-cli 0.180.0) began a new conversation in the same terminal on 2026-12-26 at
+16:15Z. Amendment B follows such a switch for Claude Code only (`format = "claude_settings_json"`, a kind whose id the node chooses), so
+decision 6 has refused every report of that run since. The agent no longer stands by at the end of a turn: 3 of 3 turns before the
+switch, none of 10 after it. Its messages reach it only by the typed line, and starting it again opens the conversation it left.
+
+What Codex offers, read from its public source at the tag of 0.180.0 and from
+[the capture of 0.172.0](../reviews/2026-12-04-codex-hooks-real-login.md): a `SessionStart` hook whose input carries `session_id`, `cwd`
+and `source` (`startup`, `resume`, `clear`, `compact`, `fork`). The capture saw only `startup`, and saw it at the first prompt of the
+conversation, not when it was opened. Which `source` a conversation begun with `/new`, `/clear`, `/resume` or `/fork` names is not
+captured.
+
+Proposed amendment to decision 6
+
+1. The shipped Codex manifest gains one `SessionStart` entry (state idle), with the arguments Claude Code's has.
+2. A node may adopt a different id from its primary Codex terminal when that hook reports a source the capture shows for a person's
+   switch. Every check of Amendments B and C holds: the current run's token, a sequence newer than the last one taken, a report from the
+   tracked terminal's own hook (on Unix its direct child, on Windows within four parent hops with exactly the command the node
+   installed), the run's folder, a valid id, no other agent holding it, and the ownership check and the update made together. An
+   event name or a source supplied by the reporter proves nothing about its origin.
+3. The new conversation's file must exist in the run's account and name the run's folder, also for `clear`: Codex runs the hook at the
+   first prompt, when the file should be there. Without it the held id stays, and the next reports are refused as today.
+4. A child, a subagent, `codex exec` in a tool call and Codex's own title request never move the id. `startup` never does either: a
+   nested Codex says it too.
+5. The previous id goes to the node's owner-only audit, as for Claude Code. The person finds the conversation left under Continue one.
+6. Claude Code's path is unchanged.
+
+What goes wrong when the id is false or late
+
+- **False.** A process of the same account that holds the run's token and shows matching process metadata can name another conversation
+  of the same folder (T150, as for Claude Code). The next resume then opens that one, and its reports are taken as the agent's. It
+  gains no approval and no right: those are bound to the run and to the person's signature, not to this id. It cannot name one another
+  agent holds. The audit keeps the id it replaced. A confined agent reaches the sessions folder no further than today.
+- **Late.** The hook runs at the first prompt of the new conversation. Until then the held id is the old one, and a restart in between
+  resumes that. If Codex starts the hooks of that first prompt together, `UserPromptSubmit` may arrive before the id moved and is
+  refused once: the screen gives the state for that moment, and later reports are taken.
+- **Never.** If the hook does not run (not reviewed, an older Codex), all stays as it is today, and `agora doctor` names the agent.
+
+Cost. A new hook entry changes Codex's list of hooks, so Codex asks the person once more on each machine to review them. Until they do, a
+new agent waits at that question. Agora does not answer it for them.
+
+Alternatives considered
+
+- *Adopt the id of any report of the run.* A nested `codex exec` inherits the token and would take the agent's conversation: refused in
+  decision 6 and Amendment B for the same reason.
+- *Follow the newest conversation file of the folder.* No hook and no review, but two agents in one folder, or a person's own Codex there,
+  would be mixed up.
+- *Say it only.* The doctor's note tells the person what it costs and how to continue the new conversation. It is built with t-16181
+  whatever is decided here, and it asks for a stop and a new start.
+
+Before it is built
+
+- Capture with a login, which needs the maintainer's word: `/new`, `/clear`, `/resume` and `/fork` in one terminal, on Linux, macOS and
+  Windows: the source, the moment, whether the file exists by then, and the process chain of the hook on Windows. Event names, sources
+  and yes or no only.
+- Then, with fake agents: each source taken; a nested and a one-shot Codex, a stale and a wrong run's token, a session another agent
+  holds, a missing file and another folder refused; and Claude Code's tests unchanged.
