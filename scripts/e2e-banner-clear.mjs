@@ -66,6 +66,39 @@ try {
       await page.emulateMedia({ colorScheme: null });
     }
   }
+  // t-16363: the banner follows a composer that grows and the one of another agent, and none of it writes a custom property on the
+  // page's root, which would style the whole page anew at every pick.
+  await page.goto(`${origin}/#/agent/${first}`);
+  await page.locator('.attention-banner').waitFor();
+  await page.evaluate(() => {
+    window.__rootWrites = [];
+    const set = CSSStyleDeclaration.prototype.setProperty, remove = CSSStyleDeclaration.prototype.removeProperty, rootStyle = document.documentElement.style;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) { if (this === rootStyle && name.startsWith('--')) window.__rootWrites.push(`set ${name}`); return set.call(this, name, ...rest); };
+    CSSStyleDeclaration.prototype.removeProperty = function (name) { if (this === rootStyle && name.startsWith('--')) window.__rootWrites.push(`remove ${name}`); return remove.call(this, name); };
+  });
+  const gap = () => page.evaluate(() => {
+    const banner = document.querySelector('.attention-banner')?.getBoundingClientRect();
+    const form = document.querySelector('form:has(textarea)')?.getBoundingClientRect();
+    return { banner: banner && Math.round(banner.bottom), form: form && Math.round(form.top) };
+  });
+  const follows = async (words) => {
+    await page.waitForTimeout(400);
+    const at = await gap();
+    if (!at.banner || !at.form || at.banner > at.form) fail(`${words}: the banner ends at ${at.banner}, the composer begins at ${at.form}`);
+    else ok(`${words}: the banner ends at ${at.banner}, over the composer at ${at.form}`);
+  };
+  const input = page.locator('form textarea');
+  await input.waitFor();
+  await input.fill(Array.from({ length: 6 }, (_, i) => `line ${i + 1}`).join('\n'));
+  await follows('a composer grown to six lines');
+  await input.fill('');
+  await page.evaluate((id) => { window.__form = document.querySelector('form textarea'); location.hash = `#/agent/${id}`; }, second);
+  await page.waitForFunction(() => { const now = document.querySelector('form textarea'); return now && now !== window.__form; });
+  await follows('another agent picked');
+  // `--toast-end` belongs to the shell's right column (toastRoom.ts), which a pick does not take away.
+  const clearWrites = (await page.evaluate(() => window.__rootWrites)).filter((w) => !w.endsWith(' --toast-end'));
+  if (clearWrites.length) fail(`the page's root was written ${clearWrites.length} times: ${[...new Set(clearWrites)].join(', ')}`);
+  else ok("no custom property was written on the page's root at a pick");
   assert.deepEqual(errors, []);
 } finally {
   await stack.close();

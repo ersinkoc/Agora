@@ -1,5 +1,6 @@
 import { tellChances, whenToldHere } from '../net/tellOnce';
 import * as Dialog from './kit/Dialog';
+import { clearedBanner } from './composerClear';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { type AttentionMode, attentionPrefs, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, remindText, shorten, shownKey, waitedFor, WHO_MAX, whoOf, type NotifyMode, type Presence, type RemindEvery } from '../net/attention';
@@ -292,7 +293,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     <>
       {quiet && !phone && mode !== 'off' && <ShellNotice items={items} stale={stale} />}
       {showBanner && (
-        <div role="status" aria-live="polite" className="attention-banner fixed bottom-[max(1rem,var(--composer-clear,0px))] end-4 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 shadow-card">
+        <div ref={clearedBanner} role="status" aria-live="polite" className="attention-banner fixed bottom-[max(1rem,var(--composer-clear,0px))] end-4 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 shadow-card">
           <span className="min-w-0 flex-1 text-sm font-medium text-needs-you">{t('attention-banner', { count: counted.length })}</span>
           <button type="button" className="button" onClick={reveal}>{t('attention-review')}</button>
         </div>

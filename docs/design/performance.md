@@ -3524,6 +3524,22 @@ click-to-frame timer starts when the row is ready. The runner counts samples tha
 The median reaches one 60 Hz interval in this fixture. The p95 remains just above 16.7 ms. Both builds reached the end of the
 tree and visited 20 agent rows with 40 consecutive Tab presses.
 
+**A pick styles what it changes, not the page (t-16363).** By 0.3.108 a pick had grown to three times its budget, and the time was the
+browser's: it worked out the style of the whole page two or three times in one pick. Two things made it do so. Every composer that came or
+went wrote `--composer-clear` on the page's root, and a custom property there styles every element anew; it is on the banner that reads it
+now. And two `:has()` rules (the list head's and the phone subtitle's, which cost in the wide window too) are plain rules now. Middle of 8 picks a
+run, three runs with Chromium and one with WebKit, both builds on one machine (gmktec-ubuntu, headless, software drawing, other work beside):
+
+| Pick → frame, middle | Before | After |
+| --- | --- | --- |
+| 500 agents, Chromium | 183–197 ms | 46–62 ms |
+| 30 agents, Chromium | 81–88 ms | 25 ms (one run 55) |
+| 500 agents, WebKit | 218 ms | 56 ms |
+| 30 agents, WebKit | 142 ms | 37 ms |
+
+So nothing that comes and goes with an agent writes a style on the page's root: `src/design/pickCost.test.ts` names who may, and
+`scripts/e2e-banner-clear.mjs` fails on any such write at a pick.
+
 **A diff of 10 000 changed lines** is drawn as a window since #511, in the review screen and in `DiffDialog` (it uses the same
 `ChangesView`): `scripts/e2e-changes-large.mjs` opens a file rewritten whole (20 000 rows), Show all and side by side with **no
 main-thread task over 50 ms** and 72 rows in the DOM.

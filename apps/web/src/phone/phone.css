@@ -281,9 +281,10 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-activity > bdi { grid-area: 1 / 1; }
 .phone-activity:not(:has([data-phone-doing])) { visibility: hidden; }
 .phone-activity::before { content: '·'; position: absolute; inset-inline-end: 100%; width: var(--space-3); text-align: center; }
-/* The warning and role together can leave less than a few letters for the machine. Share the activity line then. */
+/* The warning and role together can leave less than a few letters for the machine. Share the activity line then. The subtitle says so
+   itself (`data-crowded`, PhoneAgent.tsx): asked with :has(), the browser styled the whole page anew at every pick, the wide window's too (t-16363). */
 @container (width < 10.5rem) {
-  .phone-subtitle:has([data-context-high]):has([data-team-role-badge]):has(.phone-activity) {
+  .phone-subtitle[data-crowded] {
     display: grid;
     grid-template-columns: 35% minmax(0, 1fr);
     & .phone-identity { display: contents; }

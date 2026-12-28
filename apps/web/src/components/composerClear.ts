@@ -2,7 +2,9 @@ import { useEffect, type RefObject } from 'react';
 
 // t-11614 (F5): the "N things need you" banner sits in the window's bottom-right corner (AttentionLayer), where a composer that reaches
 // that corner has its Send button. Each composer drawn says how far up from the window's bottom it reaches when it is under the
-// banner's place; the banner stands above the highest of them, through one custom property on the page (`--composer-clear`).
+// banner's place; the banner stands above the highest of them, through one custom property on the banner itself (`--composer-clear`).
+// t-16363: never on the page's root. A property there styles every element of the page anew, and a pick, which takes one composer away and
+// draws another, wrote it twice: with 500 agents that was 100 of a pick's 170 ms, and no banner stood at all.
 // t-11614 (agent-272's read at 1440): what stands stacked right above a composer in its own footer (the request pinned in an open chat,
 // the queue, the plan strip) counts with it, so the banner never lands on a pinned card's right edge either.
 
@@ -22,11 +24,14 @@ export function clearOf(box: Box, view: { width: number; height: number }, rem =
 }
 
 const clears = new Map<symbol, number>();
+let banner: HTMLElement | null = null;
 function apply() {
+  if (!banner) return;
   const most = Math.max(0, ...clears.values());
-  const style = document.documentElement.style;
-  if (most > 0) style.setProperty('--composer-clear', `${most}px`); else style.removeProperty('--composer-clear');
+  if (most > 0) banner.style.setProperty('--composer-clear', `${most}px`); else banner.style.removeProperty('--composer-clear');
 }
+/** The banner's `ref`: it takes what the composers say as it is put on the page, so its first picture stands clear of them already. */
+export function clearedBanner(el: HTMLElement | null): void { banner = el; apply(); }
 
 export function useComposerClear(ref: RefObject<HTMLElement | null>, on = true): void {
   useEffect(() => {

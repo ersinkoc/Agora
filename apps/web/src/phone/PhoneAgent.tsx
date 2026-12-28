@@ -170,7 +170,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
               nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance.
               t-12619: let the activity wrap as a unit. During gaps in a turn keep its space without
               announcing it. Idle and ended agents need only the state line. */}
-          {agent && status && <span className="phone-subtitle text-caption text-muted">
+          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={high && role && (doing || inTurn) ? '' : undefined}>
             <span className="phone-identity flex min-w-0 items-center gap-2">
               <span className="flex items-center gap-2 @max-[15rem]:gap-1">
                 <StatusPill state={status.state} label={status.short} failed={endedWithError(agent)} />

@@ -8,7 +8,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel, ConfigCategory, ConfigOptionModel, SessionModel } from '../model';
 import { PromptBox, SENT_NOTE_MS } from './PromptBox';
 import { SessionBar } from './SessionBar';
-import { clearOf } from './composerClear';
+import { clearedBanner, clearOf } from './composerClear';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLElement;
@@ -246,16 +246,48 @@ describe('the banner keeps clear of a composer in its corner (F5)', () => {
     expect(clearOf(composer, view, 16, [{ top: 640, bottom: 782, right: 900 }, { top: 500, bottom: 500, right: 1400 }])).toBe(118);
     expect(clearOf({ top: 790, bottom: 886, right: 900 }, view, 16, [{ top: 640, bottom: 782, right: 1400 }])).toBe(0);
   });
-  it('sets one property on the page while such a composer is drawn, and takes it away after', () => {
+  it('tells the banner while such a composer is drawn, a banner that comes later too, and writes nothing on the page itself (t-16363)', () => {
+    const banner = document.createElement('div');
+    const said = () => banner.style.getPropertyValue('--composer-clear');
+    const onPage = vi.spyOn(document.documentElement.style, 'setProperty');
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 600, bottom: 760, right: 1000, left: 300, width: 700, height: 160, x: 300, y: 600, toJSON: () => ({}) } as DOMRect);
     Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
     act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
-    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('176px');
+    expect(said()).toBe('');
+    clearedBanner(banner);
+    expect(said()).toBe('176px');
+    // Another agent is picked: its composer comes, this one goes.
+    act(() => root.render(<PromptBox key="b" agent={agent({ id: 'n/b' })} send={async () => true} />));
+    expect(said()).toBe('176px');
     act(() => root.render(<div />));
-    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('');
+    expect(said()).toBe('');
+    clearedBanner(null);
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    expect(onPage).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute('style') ?? '').not.toContain('--composer-clear');
+    onPage.mockRestore();
+    rect.mockRestore();
+  });
+  it('stands over the highest of two composers in a split, and over the other once that one goes', () => {
+    const banner = document.createElement('div');
+    clearedBanner(banner);
+    const tall = (el: Element) => !!el.closest('[data-tall]') || !!el.querySelector('[data-tall]');
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = tall(this) ? 500 : 700;
+      return { top, bottom: 760, right: 1000, left: 300, width: 700, height: 760 - top, x: 300, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
+    const pane = (id: string, high = false) => <div key={id} {...(high ? { 'data-tall': '' } : {})}><PromptBox agent={agent({ id })} send={async () => true} /></div>;
+    act(() => root.render(<>{pane('n/a')}{pane('n/b', true)}</>));
+    expect(banner.style.getPropertyValue('--composer-clear')).toBe('276px');
+    act(() => root.render(<>{pane('n/a')}</>));
+    expect(banner.style.getPropertyValue('--composer-clear')).toBe('76px');
+    clearedBanner(null);
     rect.mockRestore();
   });
   it('learns of a composer that moves without resizing, when what stands beside it or above it resizes (a split opening, the sidebar folding)', () => {
+    const banner = document.createElement('div');
+    clearedBanner(banner);
     const watched = new Set<Element>();
     const callbacks: Array<() => void> = [];
     class Watch { constructor(cb: () => void) { callbacks.push(cb); } observe(el: Element) { watched.add(el); } unobserve() {} disconnect() { watched.clear(); } }
@@ -266,13 +298,14 @@ describe('the banner keeps clear of a composer in its corner (F5)', () => {
     const above = document.createElement('div');
     host.before(above);
     act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
-    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('');
+    expect(banner.style.getPropertyValue('--composer-clear')).toBe('');
     // A pane above the composer closes and the composer drops to the bottom: its own box keeps its size, and so does its parent; only the box above it changes.
     top = 700;
     expect(watched.has(above)).toBe(true);
     for (const cb of callbacks) cb();
-    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('76px');
+    expect(banner.style.getPropertyValue('--composer-clear')).toBe('76px');
     act(() => root.render(<div />));
+    clearedBanner(null);
     above.remove();
     rect.mockRestore();
     vi.unstubAllGlobals();

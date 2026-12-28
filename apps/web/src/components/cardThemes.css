@@ -157,8 +157,6 @@
   .card-line [data-fact] > svg, .card-line [data-fact=context] { display: none; }
   .card-line { gap: var(--space-1); }
 }
-.agent-list-head:has([data-card-themes]) { gap: var(--space-1); }
-.agent-list-head:has([data-card-themes]) > span:has(> .agent-list-head__project) { max-width: 40%; }
 .card-choice-main > .card-preview { pointer-events: none; }
 [data-card-lines="4"] { --explorer-row-size: 5.625rem; }
 [data-card-lines="5"] { --explorer-row-size: 6.75rem; }

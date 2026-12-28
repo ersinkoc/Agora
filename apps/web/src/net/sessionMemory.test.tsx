@@ -50,6 +50,7 @@ const STORES: Record<string, string> = {
   'components/CloseAgent.tsx:ownerSubs': 'kept: subscriptions',
   'components/CloseAgent.tsx:restartSent': 'forgotten',
   'components/composerClear.ts:clears': 'this tab’s UI state',
+  'components/composerClear.ts:banner': 'this tab’s UI state',
   'components/DeferredMachineJobs.tsx:loading': 'this tab’s UI state',
   'components/DeferredMachineJobs.tsx:ready': 'this tab’s UI state',
   'components/FileManager.tsx:EMPTY_MARKS': 'constant',
