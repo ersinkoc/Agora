@@ -65,6 +65,11 @@ Read on AERO, 2026-12-26. Current source: main `5c572e650` plus agent-5's staged
 
 15. The phone must retain tap targets, full action names, keyboard/focus restoration on dialogs, named menu groups and all existing reachable rows. Row clicks currently navigate; opening an inline row is a planned before→now move, so name that move explicitly for the maintainer. The two shown project names plus `+N` and the avatar stack need an actual route to their hidden agents/projects rather than becoming dead decorative facts.
 
+16. Also today, found by agent-12 on 2026-12-28 and named here so that they are not lost: Rename and Copy machine ID work for an offline machine;
+after Restart the dialog keeps Close and gives the focus back where it was; a Mac that does not come back after an update gets the hint about
+macOS's Local Network permission (`machine-local-network-title`, in the machine's page and in the update dialog); and where a release is not kept,
+the command to run by hand is shown. Where each stands: the table "Machines: the places the pictures leave out" in the README.
+
 ## Reachable rows to walk on the exact built tree
 
 `place.machines`; `machines.health`, `.plans`, `.agents-use`, `.jobs`, `.job-output`, `.map`, `.map.canvas`; `machine.update.maintenance`, `.pause-agents`, `.clean-up.folders`, `.standby-check`; `layout.machines-update`, `layout.phone-machine-actions`; `phone.disconnected.machines`, `phone.machines`, `.machines.agents-use`, `.machines.jobs`, `.bar.machines`, `.more-from.machines`, `.map-flat`; all `phone.machine.overview/updates/permissions/settings`, `.address.*`, `.missing`, `.missing-back`; and `phone.tap.machine-agents`. Keep the job/maintenance gallery rows as well. This report does not remove or rewrite any row.

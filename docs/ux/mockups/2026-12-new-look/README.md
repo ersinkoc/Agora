@@ -104,6 +104,26 @@ Nothing goes. "Moves" names the new place.
 Before a page is built, its rows of `scripts/reachable.json` are walked one by one against the drawing; this table is by subject, not
 by row.
 
+### Machines: the places the pictures leave out
+
+In words, for whoever builds slice 7; from agent-12's reading of [machines-checklist.md](machines-checklist.md) on 2026-12-28. Names are
+today's words unless marked as new. Nothing here changes who may do a thing, or with how many presses.
+
+| Today | Place in the new page |
+| --- | --- |
+| All agents of a machine, sorted by agent, CPU or memory | Under the three that use the most stands one line with the whole count, "All agents (9)" (new words). It opens the machine's own page at that list, with today's three sort buttons, the totals, the rest of the machine, and what could not be measured named apart |
+| Health's four sets: Needs a look, Fine, no figures, Offline | On All, in this order. Each set has a head with its name and count and folds by itself, as today; a set with nothing in it is not drawn. With one set only, its head is left out |
+| A machine with no figures | The row keeps its name, agents and jobs; where the three bars stand it says that there are no figures yet, in words. No empty bar and no zero |
+| Not connected, last known figures | The bars stay with the figures in the muted colour, and the line under them says how old they are, as today |
+| Add a machine: command, code, "Allow a new machine to join" | The button in the page's head opens today's dialog, unchanged: the code, the window that is open for 10 minutes with its time left, and Close. While it is open, a line above the first set says so and can close it, so it is not forgotten behind the dialog |
+| A machine that waits to join | A card above the first set on All, before "Needs a look": its name, its number, the trust choice, Deny and Review; Allow is the second press, on the page that Review opens. Only for who may answer it today; it counts in the bar's Machines and Needs you |
+| The door "Permissions and settings" | It opens the machine's own page. Its four parts and their addresses stay: Overview, Updates, Permissions, Settings. The door goes to Permissions; Settings is the tab beside it. In Permissions each of today's forms stands under its own title with its own button and question: taking over, helpers, starting agents, flows, typing. In Settings: Rename, Copy machine ID, Agent settings, the colour |
+| The row's faces and "+4" | A face opens its agent, its name in the tooltip and read out. "+4" opens the line "All agents" above. Never a dead number |
+| The row's projects and "+2" | A project opens the project. "+2" opens the row in place, where all of them are listed |
+| Update everything | In the head of the Updates tab, over both lists, since it covers both. Its question, its order and its result per machine as today. "Update all agents" and "Update machines" stay in the head of their own list |
+| Old machines | The folded line opens in place, on All, with one row for each: name, last seen, Manage, Forget. Clean up stays on the line. Forget asks each time and keeps the choice about its return; the result stands on the row |
+| An offline machine | Its row and its page keep Rename and Copy machine ID beside Forget; what needs the machine itself says why it is off |
+
 ### Every line of today's menus
 
 Read in the code of 0.3.104. "Same" means the same menu, with an icon and its name.
