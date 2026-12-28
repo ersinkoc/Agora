@@ -27,10 +27,11 @@ describe('a project\'s plan limits view (ADR-0156 slice 2)', () => {
     expect(quotaViewOf(undefined)).toMatchObject({ share: false, routes: [], agents: [] });
   });
 
-  it('says danger only for a route used up or with little left, and names each state', () => {
+  it('says danger only for a route used up, amber for one from 80 percent, and names each state', () => {
     expect(routeTone(route({ state: 'exhausted' }))).toBe('danger');
-    expect(routeTone(route({ level: 'critical' }))).toBe('danger');
-    for (const r of [route(), route({ level: 'low' }), route({ state: 'reset' }), route({ state: 'unknown', reason: 'aged' })]) {
+    expect(routeTone(route({ level: 'critical' }))).toBe('needs'); // nearly used up: amber, as the chip, the rings and Usage
+    expect(routeTone(route({ level: 'low' }))).toBe('needs');
+    for (const r of [route(), route({ state: 'reset' }), route({ state: 'unknown', reason: 'aged' })]) {
       expect(routeTone(r)).toBe('plain');
     }
     expect(routeStateKey(route())).toBe('quota-view-state-ok');

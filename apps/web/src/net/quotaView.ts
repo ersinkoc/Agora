@@ -66,10 +66,10 @@ export const quotaViewOf = (v: agora.v1.IProjectQuotaView | null | undefined): P
   agents: (v?.agents ?? []).map((a) => ({ agentId: a.agentId ?? '', machine: a.nodeId ?? '', kind: a.kind ?? '', route: a.route ?? '', give: a.give ?? '' })),
 });
 
-/** The tone a route's state is shown with (one meaning per colour, ADR-0102): used up or little left is danger; every other state is a
- *  plain fact, said by its word, never amber (amber is only "needs you"). */
-export const routeTone = (r: RouteState): 'danger' | 'plain' =>
-  r.state === 'exhausted' || (r.state === 'fresh' && r.level === 'critical') ? 'danger' : 'plain';
+/** The tone a route's state is shown with, as on the chip, the rings and Usage: a limit that is used up is danger, one from 80 percent
+ *  is amber (the second thing amber may say, beside "needs you"); every other state is a plain fact, said by its word. */
+export const routeTone = (r: RouteState): 'danger' | 'needs' | 'plain' =>
+  r.state === 'exhausted' ? 'danger' : r.state === 'fresh' && (r.level === 'low' || r.level === 'critical') ? 'needs' : 'plain';
 
 /** The locale key of a route's state word. */
 export function routeStateKey(r: RouteState): string {

@@ -60,6 +60,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/NetworkView.tsx': { uses: 1, why: 'My machines: the Needs you count in the hub strip, when an agent waits (redesign PR 9)' },
   'components/MachineGauges.tsx': { uses: 4, why: 'a disk running low needs you (ADR-0136): its words on the machine card, its line and the callout tone in Home\'s Needs you, and the warning sign of the window shell\'s one-line disk warning on Home (t-4241)' },
   'components/PairRequest.tsx': { uses: 1, why: 'a request to join that waits on the owner: the needs tone of its card (redesign PR 9)' },
+  'net/quotaView.ts': { uses: 2, why: 'the state of a plan limit that is nearly used up, as the chip and the rings say it: its type and where it is picked' },
   'components/quotaRings.css': { uses: 1, why: 'the plan limit ring from 80 percent, in the quota meter family' },
   'components/Quota.tsx': { uses: 11, why: 'the quota warning sign (triangle and percentage)' },
   'components/sessionChoice.ts': { uses: 2, why: 'the context meter at 80 % or more, the quota warning sign family' },

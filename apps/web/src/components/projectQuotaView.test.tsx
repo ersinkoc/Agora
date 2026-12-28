@@ -40,7 +40,7 @@ describe('a project\'s plan limits (ADR-0156 slice 2, t-2155)', () => {
     }
     expect(text).toContain('laptop');
     expect(text).not.toMatch(/\d+\s?%/);
-    expect(host.querySelector('[data-quota-route="team-max"] .kit-tone-danger')).not.toBeNull();
+    expect(host.querySelector('[data-quota-route="team-max"] .kit-tone-needs')).not.toBeNull();
   });
 
   it('is in the project menu for anyone whose hub answers, read only, and says when the project does not share', async () => {
