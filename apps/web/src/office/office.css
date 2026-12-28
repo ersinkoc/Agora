@@ -773,7 +773,11 @@
   font-size: var(--text-13);
   min-height: 2.25rem;
 }
-.office-find .office-search, .office-find .office-project-filter select, .office-find .office-filter {
+.office-find .office-search {
+  background: var(--inputs-surface, var(--field));
+  border-color: var(--inputs-line, var(--edge));
+}
+.office-find .office-project-filter select, .office-find .office-filter {
   background: var(--surface-0);
   border-color: var(--edge);
 }
@@ -816,7 +820,7 @@
 .office-machines h3 .office-numeric {
   display: inline-block;
   padding-inline: var(--space-2);
-  border-radius: var(--pill);
+  border-radius: var(--radius-full);
   background: var(--surface-2);
   color: var(--text-muted);
   font-size: var(--text-caption);
