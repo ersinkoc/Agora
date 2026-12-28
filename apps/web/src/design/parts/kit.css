@@ -329,7 +329,7 @@
   @container (max-width: 40rem) { .kit-gallery__lists { grid-template-columns: minmax(0, 1fr); } }
   .kit-gallery__list { @apply grid gap-0.5 rounded-m border border-edge bg-surface-1 p-2; box-shadow: var(--card-shadow); }
   .kit-gallery__list > .kit-seg { margin-bottom: var(--space-2); }
-  .kit-gallery__detail { @apply grid min-w-0 gap-3; }
+  .kit-gallery__detail { @apply grid min-w-0 gap-3; grid-template-columns: minmax(0, 1fr); }
   .kit-gallery__detail .shell-main-head { margin-bottom: 0; }
 
   /* A dialog (an overlay: the raised surface and the one shadow, ADR-0102): an icon chip, a 16 px title, a muted line, the answers at the end. */

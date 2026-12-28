@@ -196,7 +196,7 @@ export function makeGallery({
       },
     };
     return <div data-quota-view-gallery>
-      <Button onClick={() => setOpen(true)}>{t('quota-view-title')}</Button>
+      <Button className="h-auto min-h-8 max-w-full whitespace-normal" onClick={() => setOpen(true)}>{t('quota-view-title')}</Button>
       {open && <ProjectQuotaViewDialog access={access} projectId="github.com/acme/shop" name="shop" onClose={() => setOpen(false)} />}
     </div>;
   }
@@ -299,7 +299,7 @@ export function makeGallery({
     const shared: BoardModel = { projectId: 'github.com/acme/shop', project: 'shop', shared: true, folders: [], leases: [], tasks: [] };
     const sharedCard = { ...card, lastTransfer: undefined, checkpoint: { ...checkpoint, holderAgentId: 'laptop/agent-1', check: undefined } };
     return <GiveContext.Provider value={give}>
-      <div data-task-checkpoint-gallery className="grid max-w-xl gap-3">
+      <div data-task-checkpoint-gallery className="grid max-w-xl grid-cols-1 gap-3">
         <div className="rounded-m border border-line bg-surface-raised p-4">
           <CheckpointSection board={board} task={card} transfer={async () => ({ claimRevision: 5, replayed: false })} onMoved={() => {}} />
         </div>

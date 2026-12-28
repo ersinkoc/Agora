@@ -58,17 +58,22 @@
 .flow-run--needs { color: var(--state-needs-you); font-weight: 600; }
 .flow-run__back { flex: none; display: inline-flex; align-items: center; gap: 0.1875rem; padding: 0 0.3125rem; border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* A card's Flow section. */
-.flow-section { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+/* A card's Flow section. In a narrow one each name stands over its words, so the words and the check's output have the whole width (t-16016). */
+.flow-section { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
 .flow-kv { display: grid; grid-template-columns: minmax(5.75rem, auto) minmax(0, 1fr); gap: 0.375rem 0.75rem; margin: 0; font-size: var(--text-body); }
 .flow-kv dt { color: var(--text-muted); font-size: var(--text-caption); padding-top: 0.0625rem; }
 .flow-kv dd { margin: 0; min-width: 0; }
+@container (max-width: 16rem) {
+  .flow-section .flow-kv { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; }
+  .flow-section .flow-kv dd { margin-bottom: 0.375rem; }
+}
 .flow-note { min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
 .flow-note__head { cursor: pointer; width: fit-content; border-radius: var(--radius-xs); }
 .phone .flow-note__head { min-height: var(--tap); align-content: center; }
 .flow-note[open] > .flow-note__head { margin-bottom: 0.25rem; color: var(--text); }
 .flow-output { margin-top: 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
 .flow-output__head { display: flex; align-items: center; gap: 0.375rem; padding: 0.3125rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--text-caption); color: var(--text-muted); }
+.flow-output__head > svg { flex: none; }
 .flow-output pre { margin: 0; padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 
 /* The Flow page. */

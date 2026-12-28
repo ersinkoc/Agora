@@ -31,6 +31,8 @@
   .team-card__task { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-s border border-line bg-surface-0 px-1.5 py-0.5 text-ink; }
   .team-card__task:hover:not(:disabled) { @apply border-accent; }
   .team-card__task-id { @apply shrink-0 font-mono text-muted; }
+  /* What a leader may do is read whole: in a narrow card a long one wraps (t-16016). */
+  [data-team-permission] .kit-tag { height: auto; min-height: 1.25rem; white-space: normal; }
   .team-card__leases { @apply inline-flex items-center gap-1 text-muted; }
   @container (max-width: 36rem) {
     .team-card [data-team-detail], .team-card__where { display: none; }

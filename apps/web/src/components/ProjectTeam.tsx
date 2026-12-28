@@ -327,7 +327,7 @@ function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove
   startsOn?: readonly { id: string; name: string }[];
 }) {
   const kept = state === 'in-force' || state === 'expired';
-  return <div className="grid min-w-0 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
+  return <div className="grid min-w-0 grid-cols-1 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
     <h4 className="m-0 text-xs font-medium text-muted">{t('team-permission-heading')}</h4>
     {state === 'none' && <p className="m-0 text-xs text-muted">{t('team-permission-none')}</p>}
     {state === 'other-run' && <p className="m-0 text-xs text-muted">{t('team-permission-other-run')}</p>}

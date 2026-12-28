@@ -52,7 +52,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The leader hears only once that a card's give waits on plan limits** (t-15826, from reading, 2026-12-27). After the flow is stopped or
   started again, or in another flow, the same card's wait is not told again until its give went out or the hub restarted (`tell_spent`,
   `crates/agora-hub/src/hub/flows.rs`).
-- **Narrow gallery and flow details** (t-15815, 2026-12-27). At 288 px, `?demo-flow=paused#/gallery` scrolls sideways by 5 px in English and 8 px in Turkish. Open the first flow card’s details in Turkish and “Denetim çıktısı” breaks into individual letters. Both predate the return button.
 
 - **A flow judges by the clock whether a machine that linked again has told the hub all it missed** (t-15779, 2026-12-27). A card whose agent
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
