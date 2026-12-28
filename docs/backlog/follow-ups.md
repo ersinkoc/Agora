@@ -86,10 +86,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
   [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
-- **A queued task prompt over a node's restart on a hub's shared board: not run** (F519067). On a board the node keeps
-  (`board.local_review`) the task is open again and its prompt is never sent (`hold_node_pipes.rs`
-  `a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart`); whether a shared board's claim stays with the kept agent
-  that never saw the prompt was not run (that rig has no hub).
 - **One plan account on two machines splits into two Usage cards at each reset** (t-13705, run in `usageKnownDay.test.ts`, not
   built). A fold by readings (ADR-0156 Amendment A) lasts only while both machines hold a fresh reading of a shared window, so right
   after the window resets the card separates until both report again. Read in t-13705's follow-up (agent-169, not built): the window keeps
